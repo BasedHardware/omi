@@ -10,7 +10,7 @@ secret is encrypted with the owner's key and never leaves this module through a 
 
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Dict, List, Literal, NamedTuple, Optional
+from typing import Any, Callable, Dict, List, Literal, NamedTuple, Optional, Sequence
 
 from google.api_core.exceptions import NotFound
 from google.cloud.firestore_v1 import FieldFilter
@@ -167,8 +167,8 @@ def get_listening_key(uid: str, key_id: str, *, firestore_client: Any = None) ->
     return {**key_data, 'id': key_id}
 
 
-def find_listening_key(uid: str, *, firestore_client: Any = None) -> Optional[Dict[str, Any]]:
-    """The newest key whose agent has a webhook or asked for prompts just now."""
+def find_listening_keys(uid: str, *, firestore_client: Any = None) -> List[Dict[str, Any]]:
+    """The keys whose agent has a webhook or asked for prompts just now, newest first."""
     client = firestore_client or get_firestore_client()
     rows = client.collection('mcp_api_keys').where(filter=FieldFilter('user_id', '==', uid)).stream()
     keys = [{**(row.to_dict() or {}), 'id': row.id} for row in rows]
@@ -177,7 +177,25 @@ def find_listening_key(uid: str, *, firestore_client: Any = None) -> Optional[Di
         for key in keys
         if key_supports_voice_inbox(key.get('name')) and (voice_inbox_summary(key) or {}).get('listening')
     ]
-    return max(listening, key=lambda key: key['created_at'], default=None)
+    return sorted(listening, key=lambda key: key['created_at'], reverse=True)
+
+
+def list_event_keys(uid: str, event: str, *, firestore_client: Any = None) -> List[Dict[str, Any]]:
+    """The user's keys, with their ``id``, whose agents asked for ``event`` and have a way to get it."""
+    client = firestore_client or get_firestore_client()
+    rows = client.collection('mcp_api_keys').where(filter=FieldFilter('user_id', '==', uid)).stream()
+    keys = [{**(row.to_dict() or {}), 'id': row.id} for row in rows]
+    return [key for key in keys if event in event_names(key) and voice_inbox_config(key).get('mode')]
+
+
+def event_names(key_data: Dict[str, Any]) -> List[str]:
+    names = voice_inbox_config(key_data).get('events')
+    return [name for name in names if isinstance(name, str)] if isinstance(names, list) else []
+
+
+def save_event_names(key_id: str, events: Sequence[str], *, firestore_client: Any = None) -> None:
+    """Raises NotFound when the key is gone."""
+    _key_ref(key_id, firestore_client).update({'voice_inbox.events': list(events)})
 
 
 def set_lead_agent_key_id(
@@ -188,6 +206,45 @@ def set_lead_agent_key_id(
     if key_id is None:
         row['agent_requests_agreed'] = []  # The person wants Omi to answer, so an earlier yes ends.
     merge_user_row(uid, row, client=client)
+
+
+def rotate_lead_agent_key(
+    uid: str,
+    old_key_id: str,
+    new_key_id: str,
+    *,
+    firestore_client: Any = None,
+) -> bool:
+    """Atomically move ``lead_agent_key_id`` from ``old_key_id`` to ``new_key_id``.
+
+    Returns True only when the stored pointer still named ``old_key_id`` and
+    ``new_key_id`` still exists for ``uid``. Preserves ``lead_agent_chosen``
+    verbatim: a legacy row without the field stays without it instead of
+    promoting non-consent into explicit consent.
+    """
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    if get_owned_key(uid, new_key_id, firestore_client=client) is None:
+        return False
+    moved = False
+
+    def rotate(row: Dict[str, Any]) -> Dict[str, Any]:
+        nonlocal moved
+        moved = False
+        if row.get('lead_agent_key_id') != old_key_id:
+            return {}
+        if get_owned_key(uid, new_key_id, firestore_client=client) is None:
+            return {}
+        patch: Dict[str, Any] = {
+            'lead_agent_key_id': new_key_id,
+            'lead_agent_set_at': datetime.now(timezone.utc),
+        }
+        if 'lead_agent_chosen' in row:
+            patch['lead_agent_chosen'] = row['lead_agent_chosen']
+        moved = True
+        return patch
+
+    _save_agreed(uid, rotate, client)
+    return moved
 
 
 def read_stored_lead_agent(uid: str, *, firestore_client: Any = None) -> StoredLeadAgent:

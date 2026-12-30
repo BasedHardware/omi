@@ -120,6 +120,10 @@ envFrom:
 runtimeConfigMapName: prod-omi-backend-config
 
 env:
+  - name: GO_RECORD_SEAL
+    value: "false"
+  - name: GO_RECORDING_SHADOW
+    value: "false"
   - name: CONVERSATIONS_V3_WAKE_COALESCE
     value: "passes"
   - name: CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT
@@ -267,6 +271,8 @@ env:
     value: "0"
   - name: PLAYBACK_ON_DEMAND_ENABLED
     value: "true"
+  - name: PLAYBACK_INDEX_READ_DERIVE
+    value: "shadow"
   - name: AUDIO_ARCHIVE_LIVE_ENABLED
     value: "true"
   - name: AUDIO_ARCHIVE_READ_ENABLED

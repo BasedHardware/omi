@@ -588,6 +588,35 @@ class AppLocalizationsTe extends AppLocalizations {
       'ఇది డివైస్‌ను విచ్ఛిన్నం చేస్తుంది కాబట్టి దానిని మరొక ఫోన్‌కు కనెక్ట్ చేయవచ్చు. ప్రక్రియను పూర్తి చేయడానికి మీరు సెట్టింగ్‌లు > బ్లూటూత్‌కు వెళ్లి డివైస్‌ను మర్చిపోవాలి.';
 
   @override
+  String get deviceLastKnownLocation => 'చివరిగా తెలిసిన స్థానం';
+
+  @override
+  String get deviceApproximateLocation => 'చివరి సుమారు స్థానం';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'చివరిగా కనిపించింది $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'ఇప్పుడే చివరిగా కనిపించింది';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'స్థానం సేవ్ చేయబడింది $when, డిస్‌కనెక్ట్ కావడానికి ముందు';
+  }
+
+  @override
+  String get openInMaps => 'మ్యాప్స్‌లో తెరవండి';
+
+  @override
+  String get deviceSaveLastLocation => 'చివరి స్థానాన్ని సేవ్ చేయండి';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'మీ డివైస్ తదుపరిసారి ఎక్కడ డిస్‌కనెక్ట్ అవుతుందో చూడటానికి లొకేషన్ యాక్సెస్‌ను అనుమతించండి.';
+
+  @override
   String get deviceNotConnected => 'డివైస్ కనెక్ట్ చేయబడలేదు';
 
   @override
@@ -18662,4 +18691,19 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get connectDotSetUp => 'Dot లో సెటప్ చేయండి';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'ఆఫ్‌లైన్ · $time నవీకరించబడింది';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'రిఫ్రెష్ చేయలేకపోయింది · $time నవీకరించబడింది';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'చివరిగా నవీకరించబడిన సమయం $time';
+  }
 }

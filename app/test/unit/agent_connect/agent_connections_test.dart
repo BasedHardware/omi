@@ -334,10 +334,12 @@ void main() {
   group('AgentConnectService', () {
     test('preparePrompt names the key for the agent and puts only the link in the prompt', () async {
       final names = <String>[];
+      final ttls = <int?>[];
       final service = AgentConnectService(
         apiBase: 'https://api.example.test/',
-        createKey: (name) async {
+        createKey: (name, {unclaimedTtlSeconds}) async {
           names.add(name);
+          ttls.add(unclaimedTtlSeconds);
           return created('k9', name);
         },
         share: (secret) async {
@@ -347,6 +349,7 @@ void main() {
       );
       final prepared = await service.preparePrompt(instinct);
       expect(names, ['Instinct (Omi app)']);
+      expect(ttls, [linkKeyUnclaimedTtlSeconds]);
       expect(prepared.keyId, 'k9');
       expect(prepared.prompt, contains('https://zkr.scalingforever.com/a/x#v1.K.T'));
       expect(prepared.prompt, contains('Server: https://api.example.test/v1/mcp'));
@@ -361,7 +364,7 @@ void main() {
       ];
       final service = AgentConnectService(
         apiBase: 'https://api.example.test/',
-        createKey: (name) async => created('k-new', name),
+        createKey: (name, {unclaimedTtlSeconds}) async => created('k-new', name),
         share: (_) async => const ZkrShare(id: 'x', agentLink: 'https://zkr.scalingforever.com/a/x#v1.K.T'),
         loadGrants: () async => const McpOauthGrants(grants: []),
         loadKeys: () async => keys,
@@ -396,21 +399,24 @@ void main() {
       expect((await service.load()).keyFor(instinct)!.id, 'k-new');
     });
 
-    test('createRawKey names the key for the agent', () async {
+    test('createRawKey names the key for the agent and omits unclaimed TTL', () async {
       final names = <String>[];
-      final service = AgentConnectService(createKey: (name) async {
+      final ttls = <int?>[];
+      final service = AgentConnectService(createKey: (name, {unclaimedTtlSeconds}) async {
         names.add(name);
+        ttls.add(unclaimedTtlSeconds);
         return created('k1', name);
       });
       final made = await service.createRawKey(KeyAgent.named('Codex'));
       expect(names, ['Codex (Omi app)']);
+      expect(ttls, [null]);
       expect(made.key, 'omi_mcp_secretvalue');
     });
 
     test('a failed new link leaves the existing key alone', () async {
       final deleted = <String>[];
       final service = AgentConnectService(
-        createKey: (name) async => created('k-new', name),
+        createKey: (name, {unclaimedTtlSeconds}) async => created('k-new', name),
         share: (_) async => throw const ZkrShareException('down'),
         loadKeys: () async => [key('k-old', 'Instinct (Omi app)')],
         deleteKey: (id) async => deleted.add(id),
@@ -422,7 +428,7 @@ void main() {
     test('a failed link deletes the key it just made', () async {
       final deleted = <String>[];
       final service = AgentConnectService(
-        createKey: (name) async => created('k9', name),
+        createKey: (name, {unclaimedTtlSeconds}) async => created('k9', name),
         share: (_) async => throw const ZkrShareException('down'),
         deleteKey: (id) async => deleted.add(id),
       );
@@ -529,6 +535,7 @@ void main() {
       expect(bodies.single, {
         'name': 'Instinct (Omi app)',
         'scopes': ['memories.read', 'conversations.read', 'action_items.read', 'goals.read'],
+        'unclaimed_ttl_seconds': linkKeyUnclaimedTtlSeconds,
       });
       final sentScopes = (bodies.single['scopes'] as List).cast<String>();
       expect(sentScopes, isNot(contains('memories.write')));
@@ -536,6 +543,18 @@ void main() {
       expect(sentScopes, isNot(contains('screen_activity.read')));
       expect(sentScopes, isNot(contains('people.read')));
       expect(sentScopes, isNot(contains('people.rename')));
+    });
+
+    test('Copy Key Instead createRawKey omits unclaimed_ttl_seconds on the wire', () async {
+      final service = AgentConnectService(apiBase: 'https://api.example.test/');
+      final bodies = await _captureCreateKeyRequests(() => service.createRawKey(instinct));
+
+      expect(bodies, hasLength(1));
+      expect(bodies.single, {
+        'name': 'Instinct (Omi app)',
+        'scopes': ['memories.read', 'conversations.read', 'action_items.read', 'goals.read'],
+      });
+      expect(bodies.single.containsKey('unclaimed_ttl_seconds'), isFalse);
     });
   });
 

@@ -1588,6 +1588,7 @@ export interface Conversation {
   apps_results?: Array<AppResult>;
   arrival_at?: string | null;
   audio_files?: Array<AudioFile>;
+  audio_status?: "sound unavailable" | null;
   audio_timeline?: AudioTimelineProvenance | null;
   calendar_event?: CalendarEventLink | null;
   calendar_event_id?: string | null;
@@ -1810,6 +1811,7 @@ export interface ConversationSearchItem {
   apps_results?: Array<AppResult>;
   arrival_at?: string | null;
   audio_files?: Array<AudioFile>;
+  audio_status?: "sound unavailable" | null;
   audio_timeline?: AudioTimelineProvenance | null;
   calendar_event?: CalendarEventLink | null;
   calendar_event_id?: string | null;
@@ -3805,6 +3807,7 @@ export interface McpApiKey {
 export interface McpApiKeyCreate {
   name: string;
   scopes?: Array<string> | null;
+  unclaimed_ttl_seconds?: number | null;
 }
 
 export interface McpApiKeyCreated {
@@ -7131,6 +7134,10 @@ export interface VoiceInboxConfigUpdate {
   webhook_url?: string | null;
 }
 
+export interface VoiceInboxEvents {
+  events: Array<"conversation.ready">;
+}
+
 export interface VoiceInboxItem {
   created_at: string;
   delivered_at?: string | null;
@@ -7155,6 +7162,7 @@ export interface VoiceInboxStatus {
 
 export interface VoiceInboxStatusResponse {
   active_lead_agent_name?: string | null;
+  events?: Array<string>;
   is_lead_agent: boolean;
   last_delivery_error?: string | null;
   last_seen_at?: string | null;
@@ -7178,6 +7186,7 @@ export interface VoiceInboxTestResponse {
 }
 
 export interface VoiceInboxWake {
+  conversation_ids?: Array<string> | null;
   cursor: string;
   message_ids: Array<string>;
   pending_count?: number | null;
@@ -8313,6 +8322,7 @@ export interface OmiApiSchemas {
   "VoiceInboxAck": VoiceInboxAck;
   "VoiceInboxConfigResponse": VoiceInboxConfigResponse;
   "VoiceInboxConfigUpdate": VoiceInboxConfigUpdate;
+  "VoiceInboxEvents": VoiceInboxEvents;
   "VoiceInboxItem": VoiceInboxItem;
   "VoiceInboxResponse": VoiceInboxResponse;
   "VoiceInboxStatus": VoiceInboxStatus;
@@ -11587,6 +11597,16 @@ export interface OmiApiPaths {
       operationId: "configure_voice_inbox_v1_mcp_voice_inbox_config_put";
       responses: {
         "200": VoiceInboxConfigResponse;
+        "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
+  "/v1/mcp/voice-inbox/events": {
+    put: {
+      operationId: "set_voice_inbox_events_v1_mcp_voice_inbox_events_put";
+      responses: {
+        "200": VoiceInboxEvents;
         "401": void;
         "422": HTTPValidationError;
       };
@@ -20659,6 +20679,23 @@ export async function get_voice_inbox_config_v1_mcp_voice_inbox_config_get(init?
 export async function configure_voice_inbox_v1_mcp_voice_inbox_config_put(body: VoiceInboxConfigUpdate, init?: OmiApiClientInit): Promise<VoiceInboxConfigResponse> {
   const _base = init?.baseURL ?? "";
   const _path = `/v1/mcp/voice-inbox/config`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "PUT",
+    headers: {
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
+export async function set_voice_inbox_events_v1_mcp_voice_inbox_events_put(body: VoiceInboxEvents, init?: OmiApiClientInit): Promise<VoiceInboxEvents> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/mcp/voice-inbox/events`;
   const _search = "";
   const _res = await fetch(`${_base}${_path}${_search}`, {
     method: "PUT",

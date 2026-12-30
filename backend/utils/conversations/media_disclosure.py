@@ -890,12 +890,12 @@ def read_card(
         shared: list[_Window] = []
         elsewhere: list[dict[str, Any]] = []
         if (preview or listed) and 'transcript_segments' not in row:
-            if copy_sources != {} and (ids or copies.has_sync(row)):
+            if copy_sources and (ids or copies.has_sync(row)):
                 return CardRead(None, needs_lines=listed)
             if (
                 preview
                 and any(copies.has_sync(sources[r][0] or {}) for r in ids)
-                and copies.evidence(uid, [row], client=client, cards=True) != {}
+                and copies.evidence(uid, [row], client=client, cards=True)
             ):
                 return CardRead(None)
         if preview:
@@ -1008,6 +1008,16 @@ def read_card(
         raise CardUnreadable from error
     except (ValueError, OverflowError):
         return CardRead(None, holds_deleted=True, releasing=releasing)
+
+
+def admit_text(uid: str, cid: str, row: dict[str, Any]) -> CardRead:
+    """The read before the model gets the text of ``row``; ``refuse_deleted_text`` is the one before the save."""
+    card = read_card(uid, cid, row, owner=True, for_notes=True)
+    if card.holds_deleted and not card.releasing:
+        raise ProcessingPersistenceFenced(PIECE_DELETED)
+    if card.holds_deleted or card.view is None:
+        raise CardUnreadable
+    return card
 
 
 def refuse_deleted_text(
@@ -1292,7 +1302,7 @@ def page_views(uid, rows, budget, load, *, capture=False):
     affected = [
         row
         for row in candidates
-        if (copy_sources != {} and (copies.has_sync(row) or row.get('v3_recording_ids')))
+        if (copy_sources and (copies.has_sync(row) or row.get('v3_recording_ids')))
         or has_ranges(row)
         or row.get('claims')
         or affected_sources.intersection(_ids(row.get('v3_recording_ids')))

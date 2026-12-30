@@ -697,6 +697,14 @@
     "@unpairDialogMessage": {
         "description": "Unpair dialog message"
     },
+    "deviceLastKnownLocation": "Zadnja znana lokacija",
+    "deviceApproximateLocation": "Približna zadnja lokacija",
+    "deviceLastSeenWhen": "Nazadnje videno {when}",
+    "deviceLastSeenJustNow": "Nazadnje videno pravkar",
+    "deviceLocationSavedWhen": "Lokacija shranjena {when}, pred odklopom",
+    "openInMaps": "Odpri v Zemljevidih",
+    "deviceSaveLastLocation": "Shrani zadnjo lokacijo",
+    "deviceSaveLastLocationDesc": "Omogočite dostop do lokacije, da boste naslednjič videli, kje se naprava odklopi.",
     "deviceNotConnected": "Naprava ni priključena",
     "@deviceNotConnected": {
         "description": "Device not connected header"
@@ -13009,5 +13017,8 @@
     "syncInvalidFile": "Omi ni uspelo naložiti datoteke v tem formatu. Za pomoč kontaktirajte podporo.",
     "transcriptReadUnavailable": "Trenutno ne moremo naložiti tega prepisa.",
     "connectDotStepPaste": "Prilepite kopirano sporočilo v svoj Dot",
-    "connectDotSetUp": "Nastavi v aplikaciji Dot"
+    "connectDotSetUp": "Nastavi v aplikaciji Dot",
+    "homeOfflineUpdated": "Brez povezave · Posodobljeno {time}",
+    "homeCouldNotRefreshUpdated": "Ni mogoče osvežiti · Posodobljeno {time}",
+    "homeLastUpdated": "Zadnja posodobitev {time}"
 }

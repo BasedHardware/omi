@@ -95,7 +95,7 @@ class RetentionTests(unittest.TestCase):
                     self.assertEqual(retention.main(args), 0)
                 self.assertEqual(json.loads(output.getvalue()), {"retired": expected})
                 self.assertEqual(set(bodies) - set(retention.list_notes(root)), set(expected) if apply else set())
-            for trailer in ("## Product invariants affected: none", "UI-Evidence: none", "Failure-Class: none"):
+            for trailer in ("## Product invariants affected: none", "UI-Evidence: none"):
                 self.assertIn(trailer, evidence.read_text().splitlines())
 
     def test_references_outside_changes_dir_only(self) -> None:

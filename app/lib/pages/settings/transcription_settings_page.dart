@@ -212,18 +212,17 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
       _omiParakeet = !_useCustomStt && SharedPreferencesUtil().transcriptionModel == 'parakeet';
       _selectedProvider = activeConfig.provider == SttProvider.omi ? SttProvider.openai : activeConfig.provider;
 
-      // Load all provider configs from preferences
       _loadAllProviderConfigs();
 
-      // If current provider has no saved config but active config matches, use it
-      if (_configsPerProvider[_selectedProvider] == null && activeConfig.provider == _selectedProvider) {
+      // Both OpenAI presets now share a slot. Keep the active credentials and
+      // audio-sharing choice even if a different OpenAI preset was saved.
+      if (activeConfig.provider == _selectedProvider &&
+          (_selectedProvider == SttProvider.openai || _configsPerProvider[_selectedProvider] == null)) {
         _configsPerProvider[_selectedProvider] = activeConfig;
       }
 
-      // Populate UI from current provider's config
       _populateUIFromConfig(_configsPerProvider[_selectedProvider]);
 
-      // Initialize JSON configs for all providers
       _initializeJsonConfigs();
 
       // Auto-expand advanced if current provider has modified configs
@@ -238,7 +237,7 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
       if (provider != SttProvider.omi) {
         final savedConfig = SharedPreferencesUtil().getConfigForProvider(provider);
         if (savedConfig != null) {
-          _configsPerProvider[provider] = savedConfig;
+          _configsPerProvider.putIfAbsent(savedConfig.provider, () => savedConfig);
         }
       }
     }
@@ -270,7 +269,8 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
 
     // Restore JSON configs if customized
     if (config != null) {
-      final hasCustomRequest = config.requestType != null ||
+      final hasCustomRequest = (config.provider == SttProvider.openaiDiarize && config.url != null) ||
+          config.requestType != null ||
           config.headers != null ||
           config.params != null ||
           config.audioFieldName != null;
@@ -336,14 +336,12 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
   }
 
   void _initializeJsonConfigs() {
-    // Initialize JSON configs for all providers
-    for (final config in SttProviderConfig.allProviders) {
+    for (final config in SttProviderConfig.forSelection(_selectedProvider)) {
       // Skip if already loaded as customized (from _populateUIFromConfig)
       if (_requestJsonCustomized[config.provider] != true) {
         _regenerateRequestJson(config.provider);
         _requestJsonCustomized[config.provider] = false;
       }
-      // Only set schema if not already set
       if (_schemaJsonPerProvider[config.provider] == null) {
         final template = CustomSttConfig.getFullTemplateJson(config.provider);
         _schemaJsonPerProvider[config.provider] = const JsonEncoder.withIndent(
@@ -445,10 +443,10 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
     if ((_showAdvanced || _currentProviderConfig?.schemaJson != null) && _currentSchemaJson.isNotEmpty) {
       try {
         schemaJson = jsonDecode(_currentSchemaJson);
+        if (schemaJson?.isEmpty == true) schemaJson = null;
       } catch (_) {}
     }
 
-    // Extract values from request JSON if customized
     String? url;
     String? requestType;
     Map<String, String>? headers;
@@ -740,15 +738,16 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
         _languageOverridden[_selectedProvider] =
             language != null && language != SttLanguage.derived(_selectedProvider, _primaryLanguage);
 
-        // Update UI fields
         _apiKeyController.text = config.apiKey ?? '';
         _urlController.text = config.url ?? '';
         _hostController.text = config.host ?? '127.0.0.1';
         _portController.text = (config.port ?? 8080).toString();
         _sendRawAudioToOmi = config.sendRawAudioToOmi;
 
-        // Update JSON configs
-        if (config.requestType != null || config.headers != null || config.params != null) {
+        if (config.provider == SttProvider.openaiDiarize) {
+          _populateUIFromConfig(config);
+          _initializeJsonConfigs();
+        } else if (config.requestType != null || config.headers != null || config.params != null) {
           final requestConfig = <String, dynamic>{};
           if (config.url != null) requestConfig['url'] = config.url;
           if (config.requestType != null) requestConfig['request_type'] = config.requestType;
@@ -1059,7 +1058,7 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
         TranscriptionDropdown<SttProvider>(
           value: _selectedProvider,
           items: [
-            for (final config in SttProviderConfig.allProviders)
+            for (final config in SttProviderConfig.forSelection(_selectedProvider))
               if (config.provider != SttProvider.onDeviceWhisper)
                 DropdownMenuItem<SttProvider>(
                   value: config.provider,

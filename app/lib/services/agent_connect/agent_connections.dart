@@ -525,13 +525,18 @@ class AgentConnections {
 /// [appPage] for the agent's own app.
 typedef HostedAgentSetup = ({String message, Uri page, Uri? appPage});
 
+/// How long a key minted for a one-time zkr link stays claimable before expiring unused:
+/// the 1-hour zkr link TTL plus a 1-hour grace window for the agent to finish setup and
+/// make its first authenticated call. Raw keys ("Copy Key Instead") omit this TTL.
+const linkKeyUnclaimedTtlSeconds = zkrShareTtlSeconds * 2;
+
 /// The calls the agent screens in Integrations make. Fields are seams for tests.
 class AgentConnectService {
   AgentConnectService({
     Future<McpOauthGrants> Function()? loadGrants,
     Future<void> Function(String grantId)? revokeGrant,
     Future<List<McpApiKey>> Function()? loadKeys,
-    Future<McpApiKeyCreated> Function(String name)? createKey,
+    Future<McpApiKeyCreated> Function(String name, {int? unclaimedTtlSeconds})? createKey,
     Future<void> Function(String keyId)? deleteKey,
     Future<ZkrShare> Function(String secret)? share,
     Future<LeadAgentStatus> Function()? loadLeadAgent,
@@ -558,7 +563,7 @@ class AgentConnectService {
   final Future<McpOauthGrants> Function() _loadGrants;
   final Future<void> Function(String grantId) _revokeGrant;
   final Future<List<McpApiKey>> Function() _loadKeys;
-  final Future<McpApiKeyCreated> Function(String name) _createKey;
+  final Future<McpApiKeyCreated> Function(String name, {int? unclaimedTtlSeconds}) _createKey;
   final Future<void> Function(String keyId) _deleteKey;
   final Future<ZkrShare> Function(String secret) _share;
   final Future<LeadAgentStatus> Function() _loadLeadAgent;
@@ -729,11 +734,12 @@ class AgentConnectService {
   String previewPrompt(KeyAgent agent, {bool signedIn = false}) =>
       _prompt(agent, '<one-time secure link — made when you copy>', signedIn: signedIn);
 
-  /// Creates a key named for [agent], seals it in a one-time link, and returns the prompt that
-  /// carries the link. If the link cannot be made, the new key is deleted again. Older keys stay:
-  /// [load] retires them once the agent has used the new one.
+  /// Creates a key named for [agent] with an unclaimed TTL matching the one-time link plus
+  /// setup grace, seals it in a one-time link, and returns the prompt that carries the link.
+  /// If the link cannot be made, the new key is deleted again. Older keys stay until the
+  /// agent uses the new one (retired on first use by the backend, with [load] as fallback).
   Future<PreparedAgentPrompt> preparePrompt(KeyAgent agent, {bool signedIn = false}) async {
-    final created = await _createKey(agent.keyName);
+    final created = await _createKey(agent.keyName, unclaimedTtlSeconds: linkKeyUnclaimedTtlSeconds);
     try {
       final share = await _share(created.key);
       return PreparedAgentPrompt(

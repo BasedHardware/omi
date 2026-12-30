@@ -227,5 +227,5 @@ func audioPorts(t *testing.T, e env) synchttp.AudioPorts {
 		r := f.Given.Rule
 		return rules.FlagSnapshot{Loaded: true, Configured: true, Rules: []rules.FlagRule{{Key: "free-history-30d", Active: r.Active, Rollout: r.Rollout, Payload: r.Payload}}}
 	}}
-	return synchttp.AudioPorts{CloseFastPath: captureconfig.DefaultOn(v["PUSHER_RECORD_CLOSE_FAST_PATH_ENABLED"]), History: playbackwire.History(e.Docs, e.Clock, gate, ""), Artifacts: objects, Encode: syncstore.PlaybackJSON, Row: syncstore.PlaybackRow(e.Docs, playbackwire.Allows), Dispatch: d.Dispatch, Clock: e.Clock, Demand: demand}
+	return synchttp.AudioPorts{CloseFastPath: captureconfig.DefaultOn(v["PUSHER_RECORD_CLOSE_FAST_PATH_ENABLED"]), History: playbackwire.History(e.Docs, e.Clock, gate, ""), Artifacts: objects, Encode: syncstore.PlaybackJSON, Row: syncstore.PlaybackRow(e.Docs, playbackwire.Allows, nil), Dispatch: d.Dispatch, Clock: e.Clock, Demand: demand}
 }

@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-home-freshness-offline-dark.png",
+      "platform": "mobile-ios",
+      "description": "Home offline with cached yesterday conversations showing quiet freshness line in dark mode",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-home-freshness-offline-light.png",
+      "platform": "mobile-ios",
+      "description": "Home offline with cached yesterday conversations showing quiet freshness line in light mode",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

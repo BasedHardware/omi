@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
+	"errors"
 	"net/http"
 	"os/exec"
 	"slices"
@@ -21,6 +22,7 @@ import (
 )
 
 type recordSource struct {
+	Digest   string           `json:"source_digest,omitempty"`
 	Revision int64            `json:"revision"`
 	Tail     recordaudio.Tail `json:"tail"`
 	Meta     session.Metadata `json:"meta"`
@@ -59,13 +61,14 @@ func recordWAV(pcm []byte) []byte {
 }
 
 type recordManifest struct {
+	Digest string                   `json:"source_digest"`
 	Keys   []session.IdempotencyKey `json:"chunk_keys"`
 	Ranges []session.RecordRange    `json:"record_ranges"`
 }
 
 func (s sessionHTTP) readRecord(ctx context.Context, p sessionOwnerProof, src recordSource, stage func(session.Audio) error) (recordManifest, error) {
 	var m recordManifest
-	err := recordaudio.Read(ctx, s.walkRecord, p.uid, src.Meta.ConversationID, src.Tail, func(at float64, pcm []byte) error {
+	summary, err := recordaudio.Read(ctx, s.walkRecord, p.uid, src.Meta.ConversationID, src.Tail, func(at float64, pcm []byte) error {
 		wav := recordWAV(pcm)
 		input, _, reason, _ := s.admissionChunks(p.uid, session.NativeRecord, []sessionAudioWire{{Bytes: wav, Capture: at, Route: session.GPU, Meta: src.Meta}}, p.funding)
 		if reason != "" {
@@ -82,6 +85,13 @@ func (s sessionHTTP) readRecord(ctx context.Context, p sessionOwnerProof, src re
 		}
 		return nil
 	})
+	if err != nil {
+		return recordManifest{}, err
+	}
+	if summary.InventoryDigest() != src.Tail.Inventory {
+		return recordManifest{}, session.ErrRecordManifestKey
+	}
+	m.Digest, err = summary.Digest()
 	return m, err
 }
 
@@ -110,23 +120,33 @@ func (s sessionHTTP) admitSource(w http.ResponseWriter, r *http.Request, p sessi
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), limit)
 	defer cancel()
+	select {
+	case s.recordSlots <- struct{}{}:
+		defer func() { <-s.recordSlots }()
+	default:
+		s.refuseSource(w, r, "record_busy")
+		return
+	}
+	if ctx.Err() != nil {
+		s.refuseSource(w, r, "record_timeout")
+		return
+	}
 	if src.Prepare {
-		m, err := s.readRecord(ctx, p, *src, nil)
-		if err != nil || !rules.CompleteRecord(m.Ranges, src.Revision, len(m.Keys)) {
-			batchComputeError(w, http.StatusServiceUnavailable)
-			return
-		}
-		writeBatchCompute(w, http.StatusOK, m)
+		s.prepareSource(ctx, w, r, p, *src)
 		return
 	}
 	d, status, _ := wire.uploadDetails(true)
-	if status != 0 || wire.Files != len(d.Keys) || !rules.CompleteRecord(d.RecordRanges, src.Revision, len(d.Keys)) {
+	if len(src.Digest) != 64 || status != 0 || wire.Files != len(d.Keys) || !rules.CompleteRecord(d.RecordRanges, src.Revision, len(d.Keys)) {
 		batchComputeError(w, http.StatusUnprocessableEntity)
 		return
 	}
 	d.Allowance = p.allowance
 	d.AcceptBy = p.expires
 	receipt, err := s.commitSource(ctx, p, *src, d)
+	if errors.Is(err, errRecordTimeout) {
+		s.refuseSource(w, r, "record_timeout")
+		return
+	}
 	err = s.settleRefusal(ctx, p.uid, err)
 	s.recordIntake(err)
 	if err != nil {
@@ -141,8 +161,32 @@ func (s sessionHTTP) admitSource(w http.ResponseWriter, r *http.Request, p sessi
 	writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "upload_id": receipt.Handle, "disposition": disposition})
 }
 
+// Only refusals proven to precede publication can release Python's claim.
+var errRecordTimeout = errors.New("record read timed out before admission")
+
+func (s sessionHTTP) prepareSource(ctx context.Context, w http.ResponseWriter, r *http.Request, p sessionOwnerProof, src recordSource) {
+	m, err := s.readRecord(ctx, p, src, nil)
+	if ctx.Err() != nil {
+		s.refuseSource(w, r, "record_timeout")
+		return
+	}
+	if err != nil || !rules.CompleteRecord(m.Ranges, src.Revision, len(m.Keys)) {
+		batchComputeError(w, http.StatusServiceUnavailable)
+		return
+	}
+	writeBatchCompute(w, http.StatusOK, m)
+}
+
+func (s sessionHTTP) refuseSource(w http.ResponseWriter, r *http.Request, reason string) {
+	if s.observeIntake != nil {
+		s.observeIntake(reason)
+	}
+	s.rejectSession(w, r, http.StatusServiceUnavailable, reason, "")
+}
+
 func (s sessionHTTP) commitSource(ctx context.Context, p sessionOwnerProof, src recordSource, d session.UploadDetails) (session.UploadReceipt, error) {
 	var receipt session.UploadReceipt
+	readComplete := false
 	err := s.admitUpload(ctx, p.uid, func() ([]sessionprivacy.Capture, error) {
 		spans := make([]sessionprivacy.Capture, len(d.Keys))
 		for i, v := range d.RecordRanges {
@@ -163,14 +207,20 @@ func (s sessionHTTP) commitSource(ctx context.Context, p sessionOwnerProof, src 
 			if stopped {
 				return
 			}
-			if readErr == nil && (!slices.Equal(m.Ranges, d.RecordRanges) || !slices.Equal(m.Keys, d.Keys)) {
+			if readErr == nil && (m.Digest != src.Digest || !slices.Equal(m.Ranges, d.RecordRanges) || !slices.Equal(m.Keys, d.Keys)) {
 				readErr = session.ErrRecordManifestKey
 			}
 			if readErr != nil {
 				yield(session.Audio{}, readErr)
+				return
 			}
+			readComplete = true
 		})
 		return e
 	})
+	// A lost response after staging may hide a committed upload. Never tag it.
+	if !readComplete && err != nil && (ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded)) {
+		return receipt, errRecordTimeout
+	}
 	return receipt, err
 }

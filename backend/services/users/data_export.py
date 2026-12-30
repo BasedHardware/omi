@@ -11,6 +11,7 @@ from database import chat as chat_db
 from database.conversation_markers import ConversationMarkersUnavailable
 from database.conversation_disclosure import Disclosure, disclose, project_intervals
 from utils.conversations import recording_intervals as copies
+from models.playback_spans import display_audio
 from utils.conversations.list_rows import readable_list_transcript
 from utils.conversations.media_disclosure import outside_ranges, pairing_allows, project_card, retain_content
 from database import conversations as conversations_db
@@ -521,7 +522,7 @@ def _iter_user_data_export_from_spool(
             # The first names a conversation the user deleted, and only a vendor send check reads it. The second is the
             # server's own record of the tasks they deleted.
             shown = {key: value for key, value in visible.row.items() if key not in (SEND_BLOCKED, RECEIPT)}
-            yield "    " + _dumps_record(shown, indent=4)
+            yield "    " + _dumps_record(display_audio(shown), indent=4)
     except ConversationMarkersUnavailable:
         if memories_spool is not None or recheck:
             raise

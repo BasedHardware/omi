@@ -68,6 +68,8 @@ type span struct{ start, end float64 }
 
 // recordingLook is one read of an owner's conversations: how many it may read, and what it found.
 type recordingLook struct {
+	onDamage     func()
+	unknown      map[capture][]span // damaged recording, neither a repeat nor safe to release
 	limit, reads int
 	audio        map[capture][]span // has its words
 	waiting      map[capture][]span // still waits for its words
@@ -144,6 +146,8 @@ func (s *Store) compareRecordings(ctx context.Context, a queue.Admitting, chunks
 		case !copies.available(c):
 		case !c.dated:
 			out[c.key] = 0
+		case overlaps(c.at, look.unknown[c.by]):
+			continue
 		// The first goes by what was read, or one crowded half day would block the rest.
 		case look.complete.start <= c.at.start-longestRecording && c.at.end <= look.complete.end || (!compared && !c.due):
 			repeat := repeated(c.at, look.audio[c.by])
@@ -167,6 +171,7 @@ func (s *Store) readRecordings(ctx context.Context, a queue.Admitting, around []
 			return err
 		}
 	}
+	look.onDamage = s.ObserveDamage
 	return s.Plans.recordedAudio(ctx, a, disjoint(around), look)
 }
 
@@ -177,6 +182,7 @@ func (p *PlanReader) recordedAudio(ctx context.Context, a queue.Admitting, windo
 		slices.Reverse(windows)
 	}
 	err := p.Docs.ReadTenant(ctx, a, func(tx docstore.TenantReadTx) error {
+		look.unknown = nil
 		look.audio, look.waiting = map[capture][]span{}, map[capture][]span{}
 		look.complete, look.reads = span{math.Inf(-1), math.Inf(1)}, 0
 		for i, w := range windows {
@@ -190,7 +196,7 @@ func (p *PlanReader) recordedAudio(ctx context.Context, a queue.Admitting, windo
 					"sync_merged_from", "smart_merge", "external_data.merge_metadata", "audio_files", "record_audio_closed",
 					"record_upload_sessions", "record_upload_failed", "record_audio_partial", "record_transcription_empty",
 					"retained_without_transcription_at", "status", "deleted", "discarded", "record_lane_owner", "finished_at",
-					"server_batch_audio_received", "server_batch_audio_closed", "server_batch_audio_end"},
+					"server_batch_audio_received", "server_batch_audio_closed", "server_batch_audio_end", "v3_derived"},
 				Filters: []docstore.Filter{{Field: "started_at", Operator: ">=", Value: moment(w.start)}, {Field: "started_at", Operator: "<=", Value: moment(w.end)}},
 				Orders:  []docstore.ScanOrder{{Field: "started_at", Descending: look.newest}},
 			}, look.record); err != nil || look.reads > look.limit {
@@ -219,8 +225,17 @@ func (look *recordingLook) record(row docstore.ScanRow) (bool, error) {
 		look.stopAt(span{at, at})
 		return true, nil
 	}
-	if err := audiospans.Expand(row.Fields); err != nil {
-		return false, err
+	if err := audiospans.Expand(row.Fields, look.onDamage); err != nil {
+		if row.Fields["v3_derived"] == true {
+			return false, nil
+		}
+		at := damagedRecordingSpan(row)
+		if look.unknown == nil {
+			look.unknown = map[capture][]span{}
+		}
+		by := recordedBy(row)
+		look.unknown[by] = append(look.unknown[by], at)
+		return false, nil
 	}
 	by, spans := conversationAudio(row)
 	look.audio[by] = append(look.audio[by], spans...)
@@ -228,6 +243,38 @@ func (look *recordingLook) record(row docstore.ScanRow) (bool, error) {
 		look.waiting[recordedBy(row)] = append(look.waiting[recordedBy(row)], open)
 	}
 	return false, nil
+}
+
+func damagedRecordingSpan(row docstore.ScanRow) span {
+	start, _ := epoch(row.Fields["started_at"])
+	finish, _ := epoch(row.Fields["finished_at"])
+	last, _ := epoch(row.Fields["server_batch_audio_end"])
+	end := max(finish, last)
+	if end <= start {
+		end = start + longestRecording
+	}
+	// A close can precede stored sound. Allow a minute per key and keep any longer
+	// projected file extent. Without keys the hold still belongs to this row alone.
+	for _, raw := range as[[]any](row.Fields["audio_files"]) {
+		file := as[map[string]any](raw)
+		first, hasFirst := epoch(file["started_at"])
+		hasKey := false
+		for _, stamp := range as[[]any](file["chunk_timestamps"]) {
+			if at, ok := epoch(stamp); ok && at > 0 && !math.IsInf(at, 0) {
+				hasKey = true
+				start, end = min(start, at), max(end, at+60)
+				if !hasFirst || at < first {
+					first, hasFirst = at, true
+				}
+			}
+		}
+		if duration, ok := epoch(file["duration"]); hasFirst && ok && duration > 0 && !math.IsInf(duration, 0) {
+			start, end = min(start, first), max(end, first+duration)
+		} else if !hasKey && finish > 0 {
+			end = max(end, finish+60)
+		}
+	}
+	return span{start, end}
 }
 
 func recordedBy(row docstore.ScanRow) capture {

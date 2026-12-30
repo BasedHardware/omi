@@ -1,9 +1,8 @@
-// Package mcpoauth defines MCP and integrations HTTP routes.
+// Package mcpoauth defines hosted MCP reads and discovery routes.
 package mcpoauth
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 	"time"
 
@@ -13,73 +12,16 @@ import (
 type object = map[string]any
 type output = apix.Output
 
-// Credentials are request scoped. Each factory invocation returns operations bound to ctx and the live call.
-// Only verified Firebase consent or consumed provider state can supply an
-// owner when the public route has no principal.
-type Credentials interface {
-	CreateKey(string, []string, bool) (object, error)
-	DeleteKey(string) error
-	Grants() ([]object, error)
-	Revoke(string) (bool, error)
-	MemoryAccess(credentialID string, oauth, write bool) (bool, error)
-}
-
-// Connections handles tenant settings and one-use exchanges.
-type Connections interface {
-	Integration(string, object, bool) (object, error)
-	State(string, bool) (string, string, error)
-	Consume(string, string, bool) (string, string, error)
-	Consent(string, string, string, string, []string) (string, error)
-	Exchange(map[string]string) (object, error)
-}
-
-// Storage is bound to one request with its cancellation and deletion fence.
-type Storage interface {
-	Credentials
-	Connections
-}
-
-// OAuthProviderClient exchanges a code using configured provider credentials.
-type OAuthProviderClient interface {
-	ExchangeCode(context.Context, apix.Call, ProviderRequest) (ProviderTokens, error)
-}
-
-// ProviderRequest contains only server-selected routing and consumed proof.
-type ProviderRequest struct{ Provider, Code, RedirectURI, Verifier string }
-
-// ProviderTokens must never be serialized into a callback response.
-type ProviderTokens struct{ AccessToken, RefreshToken, Scope string }
-
-// OutboundWebhookSender validates public targets and pins them again during delivery.
-type OutboundWebhookSender interface {
-	PublicTarget(context.Context, apix.Call, string) bool
-	SetupComplete(context.Context, apix.Call, string, string) (bool, error)
-}
-
-// App holds the verified app configuration and authorization decisions.
-type App struct {
-	Name, Home, SetupURL                              string
-	External, PrivateDenied, PaymentRequired, Enabled bool
-}
-
-// Accounts verifies identity and enforces deletion and entitlement checks.
-type Accounts interface {
-	VerifyFirebase(context.Context, apix.Call, string) (string, error)
-	App(context.Context, apix.Call, string, string) (App, bool, error)
-	Enable(context.Context, apix.Call, string, string) error
-}
-
-// Product owns canonical writes, memory grants, locked previews and transcript
-// visibility. No raw Firestore document may be returned by this port.
+// Product executes admitted MCP reads and returns their public projections.
 type Product interface {
 	Execute(context.Context, apix.Call, Operation) (Result, error)
 }
 
 // Operation identifies a product action after transport authorization.
 type Operation struct {
-	Name, AppID string
-	Arguments   object
-	RPC         bool
+	Name      string
+	Arguments object
+	RPC       bool
 }
 
 // Result is the public product projection and any paging headers.
@@ -88,24 +30,9 @@ type Result struct {
 	Headers map[string]string
 }
 
-// Client describes one registered OAuth client with a hashed secret.
-type Client struct {
-	Method, SecretHash           string
-	Disabled                     bool
-	Redirects, Resources, Scopes []string
-}
-
-// Ports contains immutable configuration and request-bound dependencies.
+// Ports binds hosted reads to a verified product and its limiter.
 type Ports struct {
-	Store                                     func(context.Context, apix.Call, string) Storage
-	Accounts                                  Accounts
-	Provider                                  OAuthProviderClient
-	Webhooks                                  OutboundWebhookSender
-	Product                                   Product
-	Clients                                   map[string]Client
-	BaseURL, Issuer, Resource, GoogleClientID string
-	GoogleConfigured                          bool
-	// registry is the generated tool registry, loaded by Unit.
+	Issuer   string
 	registry registry
 	hosted   HostedProduct
 }
@@ -117,9 +44,6 @@ func Reasons() []apix.Reason { return []apix.Reason{rejected} }
 func problem(status int, detail string) *apix.Error {
 	return &apix.Error{Status: status, Detail: detail, Reason: rejected}
 }
-func missing(where, name string) *apix.Error {
-	return apix.Invalid(apix.Issue{Type: "missing", Loc: []any{where, name}, Msg: "Field required"})
-}
 func last(values []string) string {
 	if len(values) == 0 {
 		return ""
@@ -127,16 +51,6 @@ func last(values []string) string {
 	return values[len(values)-1]
 }
 func str(o object, k string) string { s := valueOrZero[string](o[k]); return s }
-func body(in apix.Input) (object, *apix.Error) {
-	var d object
-	if len(in.Body) == 0 {
-		return nil, apix.Invalid(apix.Issue{Type: "missing", Loc: []any{"body"}, Msg: "Field required"})
-	}
-	if err := json.Unmarshal(in.Body, &d); err != nil || d == nil {
-		return nil, apix.BadJSON(0)
-	}
-	return d, nil
-}
 
 type handler func(context.Context, apix.Call, apix.Input) (output, error)
 type routes []apix.Route
@@ -149,17 +63,11 @@ func (r *routes) add(method, path string, auth []apix.AuthClass, surface apix.Su
 	if method == "POST" || method == "PUT" {
 		policy.MaxBodyBytes = 1 << 20
 	}
-	if path == "/token" {
-		policy.Headers = []string{"Content-Type"}
-	}
 	if surface == apix.SurfaceMCP && auth[0] == apix.AuthMCPKey {
 		policy.RateLimit = mcpLimit(method, path)
 		policy.Headers = []string{"Accept", "Mcp-Protocol-Version", "Mcp-Method", "Mcp-Name"}
 	}
 	route := apix.Route{Method: method, Pattern: path, Policy: policy, Handle: apix.Typed(func(i apix.Input) (apix.Input, *apix.Error) { return i, nil }, h, func(o output) output { return o })}
-	if auth[0] == apix.AuthSignedToken {
-		route.Verify = verifyCSRF
-	}
 	*r = append(*r, route)
 }
 func mcpLimit(method, path string) apix.RateLimit {
@@ -184,53 +92,11 @@ func mcpLimit(method, path string) apix.RateLimit {
 	return limit
 }
 
-const (
-	read  = apix.EffectPureRead
-	write = apix.EffectMutation
-)
+const read = apix.EffectPureRead
 
-func user() []apix.AuthClass   { return []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID} }
 func public() []apix.AuthClass { return []apix.AuthClass{apix.AuthNone} }
 func mcp() []apix.AuthClass    { return []apix.AuthClass{apix.AuthMCPKey, apix.AuthMCPOAuth} }
 
-// Unit builds a dark route set without installing it.
-func Unit(p Ports) apix.Unit {
-	if p.Issuer == "" {
-		p.Issuer = "https://api.omi.me"
-	}
-	if p.Resource == "" {
-		p.Resource = "https://api.omi.me/v1/mcp"
-	}
-	p.Resource = strings.TrimSuffix(strings.TrimRight(p.Resource, "/"), "/sse")
-	// The embedded file is checked by TestRegistry; an unreadable one serves no tools.
-	if reg, err := loadRegistry(registryGen); err == nil {
-		p.registry = reg
-	}
-	var r routes
-	r.management(p)
-	r.discovery(p)
-	r.data(p)
-	r.add("GET", "/v2/integrations/{app_key}/callback", public(), apix.SurfaceOAuth, apix.DomainCredentials, write, p.callback)
-	r.add("GET", "/v1/oauth/authorize", public(), apix.SurfaceOAuth, apix.DomainAuth, read, p.appAuthorize)
-	r.add("POST", "/v1/oauth/token", []apix.AuthClass{apix.AuthSignedToken}, apix.SurfaceOAuth, apix.DomainAuth, write, p.appToken)
-	r.add("POST", "/token", public(), apix.SurfaceOAuth, apix.DomainAuth, write, p.token)
-	r.add("GET", "/authorize", public(), apix.SurfaceOAuth, apix.DomainAuth, read, p.authorize(false))
-	r.add("POST", "/authorize", public(), apix.SurfaceOAuth, apix.DomainAuth, write, p.authorize(true))
-	return apix.Unit{Name: "gp-mcp-oauth", Reasons: Reasons(), Routes: r}
-}
-func (r *routes) management(p Ports) {
-	add := func(method, path string, e apix.Effect, h handler) {
-		r.add(method, path, user(), apix.SurfaceFirstPartyApp, apix.DomainCredentials, e, h)
-	}
-	add("POST", "/v1/mcp/keys", write, p.createKey)
-	add("DELETE", "/v1/mcp/keys/{key_id}", write, p.deleteKey)
-	add("GET", "/v1/mcp/oauth/grants", read, p.grants)
-	add("DELETE", "/v1/mcp/oauth/grants/{grant_id}", write, p.revoke)
-	const base = "/v1/integrations/{app_key}"
-	add("PUT", base, write, p.connect)
-	add("DELETE", base, write, p.disconnect)
-	add("GET", base+"/oauth-url", write, p.oauthURL)
-}
 func constant(o output) handler {
 	return func(context.Context, apix.Call, apix.Input) (output, error) { return o, nil }
 }

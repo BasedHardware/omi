@@ -697,6 +697,14 @@
     "@unpairDialogMessage": {
         "description": "Unpair dialog message"
     },
+    "deviceLastKnownLocation": "शेवटचे ज्ञात स्थान",
+    "deviceApproximateLocation": "अंदाजे शेवटचे स्थान",
+    "deviceLastSeenWhen": "शेवटचे दिसले: {when}",
+    "deviceLastSeenJustNow": "शेवटचे दिसले: आत्ताच",
+    "deviceLocationSavedWhen": "स्थान {when} सेव्ह केले (डिस्कनेक्ट होण्यापूर्वी)",
+    "openInMaps": "नकाशात उघडा",
+    "deviceSaveLastLocation": "शेवटचे स्थान सेव्ह करा",
+    "deviceSaveLastLocationDesc": "तुमचे डिव्हाइस पुढे कुठे डिस्कनेक्ट होते हे पाहण्यासाठी स्थानाची परवानगी द्या.",
     "deviceNotConnected": "डिव्हाइस कनेक्ट नाही",
     "@deviceNotConnected": {
         "description": "Device not connected header"
@@ -13009,5 +13017,8 @@
     "syncInvalidFile": "Omi या फॉरमॅटमधील फाइल अपलोड करू शकला नाही. मदतीसाठी सपोर्टशी संपर्क साधा.",
     "transcriptReadUnavailable": "सध्या हा प्रतिलेख लोड होऊ शकत नाही.",
     "connectDotStepPaste": "कॉपी केलेला संदेश आपल्या Dot मध्ये पेस्ट करा",
-    "connectDotSetUp": "Dot मध्ये सेटअप करा"
+    "connectDotSetUp": "Dot मध्ये सेटअप करा",
+    "homeOfflineUpdated": "ऑफलाइन · {time} अपडेट केलं",
+    "homeCouldNotRefreshUpdated": "रीफ्रेश करता आलं नाही · {time} अपडेट केलं",
+    "homeLastUpdated": "शेवटचं अपडेट {time}"
 }

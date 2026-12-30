@@ -1273,6 +1273,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'developingLogic',
     'device',
     'deviceAlsoCatchingUp',
+    'deviceApproximateLocation',
     'deviceCalendarAccessOff',
     'deviceCalendarConnectBody',
     'deviceCalendarNoCalendars',
@@ -1295,6 +1296,8 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'deviceId',
     'deviceIdLabel',
     'deviceInfoSection',
+    'deviceLastKnownLocation',
+    'deviceLastSeenJustNow',
     'deviceLinkNotConnected',
     'deviceLinkNotNearbyHint',
     'deviceMayWarmUp',
@@ -1370,6 +1373,8 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'deviceRequirements',
     'deviceRightNow',
     'deviceSafeOnPhone',
+    'deviceSaveLastLocation',
+    'deviceSaveLastLocationDesc',
     'deviceSettings',
     'deviceStorageNearlyFull',
     'deviceStorageTitle',
@@ -2794,6 +2799,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'openChatGpt',
     'openConversation',
     'openInGoogleCalendar',
+    'openInMaps',
     'openLoopAnswerDone',
     'openLoopAnswerDrop',
     'openLoopAnswerRemind',
@@ -4889,9 +4895,11 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'deviceCatchingUpProgress': ['done', 'total'],
     'deviceDisconnectedBody': ['deviceName'],
     'deviceDisconnectedTitle': ['deviceName'],
+    'deviceLastSeenWhen': ['when'],
     'deviceLinkNotConnectedSince': ['time'],
     'deviceLinkNotNearby': ['device'],
     'deviceLiveEpisode': ['duration'],
+    'deviceLocationSavedWhen': ['when'],
     'deviceOfflineWakeHint': ['deviceName'],
     'deviceOnboardingAllSetReplayHint': ['settings', 'deviceSettings', 'deviceTutorial'],
     'deviceOnboardingVoiceReplyPreviewThroughDevice': ['device'],
@@ -4998,6 +5006,9 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'heresWhatWeDiscussed': ['link'],
     'hints': ['text'],
     'homeBackgroundLine': ['items'],
+    'homeCouldNotRefreshUpdated': ['time'],
+    'homeLastUpdated': ['time'],
+    'homeOfflineUpdated': ['time'],
     'homeRowCouldNotFinish': ['title'],
     'importErrorGeneric': ['error'],
     'importErrorOpeningFilePicker': ['message'],
@@ -10626,6 +10637,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
       RemoteCopy.active?.text('deviceAlsoCatchingUp', localeName) ?? super.deviceAlsoCatchingUp;
 
   @override
+  String get deviceApproximateLocation =>
+      RemoteCopy.active?.text('deviceApproximateLocation', localeName) ?? super.deviceApproximateLocation;
+
+  @override
   String get deviceCalendarAccessOff =>
       RemoteCopy.active?.text('deviceCalendarAccessOff', localeName) ?? super.deviceCalendarAccessOff;
 
@@ -10724,6 +10739,18 @@ mixin RemoteCopyOverrides on AppLocalizations {
   String get deviceInfoSection => RemoteCopy.active?.text('deviceInfoSection', localeName) ?? super.deviceInfoSection;
 
   @override
+  String get deviceLastKnownLocation =>
+      RemoteCopy.active?.text('deviceLastKnownLocation', localeName) ?? super.deviceLastKnownLocation;
+
+  @override
+  String get deviceLastSeenJustNow =>
+      RemoteCopy.active?.text('deviceLastSeenJustNow', localeName) ?? super.deviceLastSeenJustNow;
+
+  @override
+  String deviceLastSeenWhen(String when) =>
+      RemoteCopy.active?.format('deviceLastSeenWhen', localeName, [when]) ?? super.deviceLastSeenWhen(when);
+
+  @override
   String get deviceLinkNotConnected =>
       RemoteCopy.active?.text('deviceLinkNotConnected', localeName) ?? super.deviceLinkNotConnected;
 
@@ -10743,6 +10770,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String deviceLiveEpisode(String duration) =>
       RemoteCopy.active?.format('deviceLiveEpisode', localeName, [duration]) ?? super.deviceLiveEpisode(duration);
+
+  @override
+  String deviceLocationSavedWhen(String when) =>
+      RemoteCopy.active?.format('deviceLocationSavedWhen', localeName, [when]) ?? super.deviceLocationSavedWhen(when);
 
   @override
   String get deviceMayWarmUp => RemoteCopy.active?.text('deviceMayWarmUp', localeName) ?? super.deviceMayWarmUp;
@@ -11086,6 +11117,14 @@ mixin RemoteCopyOverrides on AppLocalizations {
 
   @override
   String get deviceSafeOnPhone => RemoteCopy.active?.text('deviceSafeOnPhone', localeName) ?? super.deviceSafeOnPhone;
+
+  @override
+  String get deviceSaveLastLocation =>
+      RemoteCopy.active?.text('deviceSaveLastLocation', localeName) ?? super.deviceSaveLastLocation;
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      RemoteCopy.active?.text('deviceSaveLastLocationDesc', localeName) ?? super.deviceSaveLastLocationDesc;
 
   @override
   String get deviceSettings => RemoteCopy.active?.text('deviceSettings', localeName) ?? super.deviceSettings;
@@ -13856,8 +13895,17 @@ mixin RemoteCopyOverrides on AppLocalizations {
       RemoteCopy.active?.format('homeBackgroundLine', localeName, [items]) ?? super.homeBackgroundLine(items);
 
   @override
+  String homeCouldNotRefreshUpdated(String time) =>
+      RemoteCopy.active?.format('homeCouldNotRefreshUpdated', localeName, [time]) ??
+      super.homeCouldNotRefreshUpdated(time);
+
+  @override
   String get homeFinishingOpensWhenReady =>
       RemoteCopy.active?.text('homeFinishingOpensWhenReady', localeName) ?? super.homeFinishingOpensWhenReady;
+
+  @override
+  String homeLastUpdated(String time) =>
+      RemoteCopy.active?.format('homeLastUpdated', localeName, [time]) ?? super.homeLastUpdated(time);
 
   @override
   String get homeListeningHintMessage =>
@@ -13876,6 +13924,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
 
   @override
   String get homeNoiseFoldShow => RemoteCopy.active?.text('homeNoiseFoldShow', localeName) ?? super.homeNoiseFoldShow;
+
+  @override
+  String homeOfflineUpdated(String time) =>
+      RemoteCopy.active?.format('homeOfflineUpdated', localeName, [time]) ?? super.homeOfflineUpdated(time);
 
   @override
   String get homeOlderNotesSubtitle =>
@@ -17058,6 +17110,9 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get openInGoogleCalendar =>
       RemoteCopy.active?.text('openInGoogleCalendar', localeName) ?? super.openInGoogleCalendar;
+
+  @override
+  String get openInMaps => RemoteCopy.active?.text('openInMaps', localeName) ?? super.openInMaps;
 
   @override
   String get openLoopAnswerDone =>

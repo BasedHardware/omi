@@ -697,6 +697,14 @@
     "@unpairDialogMessage": {
         "description": "Unpair dialog message"
     },
+    "deviceLastKnownLocation": "آخرین موقعیت شناخته‌شده",
+    "deviceApproximateLocation": "آخرین موقعیت تقریبی",
+    "deviceLastSeenWhen": "آخرین بار {when} دیده شد",
+    "deviceLastSeenJustNow": "آخرین بار همین حالا دیده شد",
+    "deviceLocationSavedWhen": "موقعیت {when} ذخیره شد، پیش از قطع‌شدن",
+    "openInMaps": "باز کردن در نقشه‌ها",
+    "deviceSaveLastLocation": "ذخیره آخرین موقعیت",
+    "deviceSaveLastLocationDesc": "برای دیدن اینکه دفعه بعد دستگاه‌تان کجا قطع می‌شود، اجازه دسترسی به موقعیت را بدهید.",
     "deviceNotConnected": "دستگاه متصل نیست",
     "@deviceNotConnected": {
         "description": "Device not connected header"
@@ -13009,5 +13017,8 @@
     "syncInvalidFile": "Omi نتوانست فایلی با این قالب را بارگذاری کند. برای راهنمایی با پشتیبانی تماس بگیرید.",
     "transcriptReadUnavailable": "در حال حاضر نمی‌توانیم این متن مکالمه را بارگذاری کنیم.",
     "connectDotStepPaste": "پیام کپی‌شده را در Dot خود بچسبانید",
-    "connectDotSetUp": "راه‌اندازی در Dot"
+    "connectDotSetUp": "راه‌اندازی در Dot",
+    "homeOfflineUpdated": "آفلاین · {time} به‌روزرسانی شد",
+    "homeCouldNotRefreshUpdated": "بازخوانی نشد · {time} به‌روزرسانی شد",
+    "homeLastUpdated": "آخرین به‌روزرسانی: {time}"
 }

@@ -697,6 +697,14 @@
     "@unpairDialogMessage": {
         "description": "Unpair dialog message"
     },
+    "deviceLastKnownLocation": "చివరిగా తెలిసిన స్థానం",
+    "deviceApproximateLocation": "చివరి సుమారు స్థానం",
+    "deviceLastSeenWhen": "చివరిగా కనిపించింది {when}",
+    "deviceLastSeenJustNow": "ఇప్పుడే చివరిగా కనిపించింది",
+    "deviceLocationSavedWhen": "స్థానం సేవ్ చేయబడింది {when}, డిస్‌కనెక్ట్ కావడానికి ముందు",
+    "openInMaps": "మ్యాప్స్‌లో తెరవండి",
+    "deviceSaveLastLocation": "చివరి స్థానాన్ని సేవ్ చేయండి",
+    "deviceSaveLastLocationDesc": "మీ డివైస్ తదుపరిసారి ఎక్కడ డిస్‌కనెక్ట్ అవుతుందో చూడటానికి లొకేషన్ యాక్సెస్‌ను అనుమతించండి.",
     "deviceNotConnected": "డివైస్ కనెక్ట్ చేయబడలేదు",
     "@deviceNotConnected": {
         "description": "Device not connected header"
@@ -13009,5 +13017,8 @@
     "syncInvalidFile": "Omi ఈ ఫార్మాట్‌లో ఉన్న ఫైల్‌ను అప్‌లోడ్ చేయలేకపోయింది. సహాయం కోసం సపోర్ట్‌ను సంప్రదించండి.",
     "transcriptReadUnavailable": "మేము ప్రస్తుతం ఈ ట్రాన్‌స్క్రిప్ట్‌ను లోడ్ చేయలేకపోతున్నాము.",
     "connectDotStepPaste": "కాపీ చేసిన సందేశాన్ని మీ Dot లో పేస్ట్ చేయండి",
-    "connectDotSetUp": "Dot లో సెటప్ చేయండి"
+    "connectDotSetUp": "Dot లో సెటప్ చేయండి",
+    "homeOfflineUpdated": "ఆఫ్‌లైన్ · {time} నవీకరించబడింది",
+    "homeCouldNotRefreshUpdated": "రిఫ్రెష్ చేయలేకపోయింది · {time} నవీకరించబడింది",
+    "homeLastUpdated": "చివరిగా నవీకరించబడిన సమయం {time}"
 }

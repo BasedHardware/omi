@@ -202,7 +202,13 @@ func pieceAlias(id string, files []fields, piece fields) fields {
 	return nil
 }
 
-func (p AudioPorts) pieceFingerprint(ctx context.Context, c apix.Call, id string, row fields) (string, error) {
+type playbackWindows struct {
+	damaged bool
+	usable  map[string]bool
+}
+
+func (p AudioPorts) pieceFingerprint(ctx context.Context, c apix.Call, id string, row fields, windows *playbackWindows) (string, error) {
+	windows.usable = map[string]bool{}
 	files := audioFiles(row)
 	parts := []any{}
 	for _, v := range items(row["recording_pieces"]) {
@@ -217,6 +223,11 @@ func (p AudioPorts) pieceFingerprint(ctx context.Context, c apix.Call, id string
 		if err != nil {
 			return "", err
 		}
+		if damaged(alias) || damaged(file) {
+			windows.damaged = true
+			part["damaged"] = true
+			continue
+		}
 		if o.Status != 0 {
 			continue
 		}
@@ -226,6 +237,9 @@ func (p AudioPorts) pieceFingerprint(ctx context.Context, c apix.Call, id string
 			continue
 		}
 		if intervals := pieceIntervals(piece, record, origin); intervals != nil {
+			if len(intervals) > 0 {
+				windows.usable[plain(alias["id"])] = true
+			}
 			part["recording_id"], part["source"], part["origin"], part["intervals"] = rid, file, origin, intervals
 		}
 	}

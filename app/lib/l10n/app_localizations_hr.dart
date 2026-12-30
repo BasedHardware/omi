@@ -587,6 +587,35 @@ class AppLocalizationsHr extends AppLocalizations {
       'Ovo će ukloniti uređaj kako bi se mogao spajati na drugi telefon. Trebat će ti ići na Postavke > Bluetooth i zaboraviti uređaj kako bi završio proces.';
 
   @override
+  String get deviceLastKnownLocation => 'Zadnja poznata lokacija';
+
+  @override
+  String get deviceApproximateLocation => 'Približna zadnja lokacija';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'Zadnji put viđeno $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'Zadnji put viđeno upravo sada';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'Lokacija spremljena $when, prije odspajanja';
+  }
+
+  @override
+  String get openInMaps => 'Otvori u kartama';
+
+  @override
+  String get deviceSaveLastLocation => 'Spremi zadnju lokaciju';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'Omogući pristup lokaciji da vidiš gdje će se tvoj uređaj sljedeći put odspojiti.';
+
+  @override
   String get deviceNotConnected => 'Uređaj nije spojen';
 
   @override
@@ -18643,4 +18672,19 @@ class AppLocalizationsHr extends AppLocalizations {
 
   @override
   String get connectDotSetUp => 'Postavi u Dotu';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'Offline · Ažurirano $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'Osvježavanje nije uspjelo · Ažurirano $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'Zadnje ažuriranje: $time';
+  }
 }

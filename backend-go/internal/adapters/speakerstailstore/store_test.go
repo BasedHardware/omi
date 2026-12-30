@@ -172,3 +172,16 @@ func TestRollback(t *testing.T) {
 		t.Fatal("leaked failed assignment")
 	}
 }
+
+func TestDamagedClip(t *testing.T) {
+	b := open(t)
+	b.seed(t)
+	key := "users/" + b.uid + "/conversations/c"
+	m := b.read(t, key)
+	m["audio_files"] = []any{row{"chunk_spans": "z1:bad", "chunk_timestamps": []any{1.0}}}
+	b.put(t, key, m)
+	b.request(t, 4, "", clipQuery, 404, "No audio")
+	if b.svc.clips != 0 {
+		t.Fatal("cut a damaged clip")
+	}
+}

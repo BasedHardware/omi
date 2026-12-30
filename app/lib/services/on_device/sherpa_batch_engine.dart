@@ -12,8 +12,7 @@ import 'package:omi/services/on_device/asr_model_catalog.dart';
 import 'package:omi/services/on_device/on_device_engine.dart';
 import 'package:omi/services/on_device/on_device_tuning.dart';
 import 'package:omi/services/on_device/sherpa_decode_guard.dart';
-import 'package:omi/services/sockets/on_device_transcript_quality_gate.dart';
-import 'package:omi/utils/audio/wav_bytes.dart';
+import 'package:omi/services/on_device/tiny_asr_batch_engine.dart';
 import 'package:omi/utils/isolate_parent_exit.dart';
 import 'package:omi/utils/logger.dart';
 
@@ -132,61 +131,45 @@ List<OnDeviceWord> wordsFromTokens(List<String> tokens, List<double> timestamps,
 }
 
 /// The sherpa-onnx recognizer config for [spec] installed in [dir].
-sherpa.OfflineRecognizerConfig sherpaConfigFor(AsrModelSpec spec, String dir, String language,
-    {int threads = sherpaDecodeThreads}) {
+sherpa.OfflineRecognizerConfig sherpaConfigFor(AsrModelSpec spec, String dir,
+    {String language = '', int threads = sherpaDecodeThreads}) {
   String path(String suffix) => '$dir/${spec.file(suffix).name}';
   final tokens = path('tokens.txt');
-  switch (spec.id) {
-    case AsrModelId.parakeetV3:
-      return sherpa.OfflineRecognizerConfig(
-        model: sherpa.OfflineModelConfig(
-          transducer: sherpa.OfflineTransducerModelConfig(
-            encoder: path('encoder.int8.onnx'),
-            decoder: path('decoder.int8.onnx'),
-            joiner: path('joiner.int8.onnx'),
-          ),
-          tokens: tokens,
-          modelType: 'nemo_transducer',
-          numThreads: threads,
-          debug: false,
+  if (spec.id == AsrModelId.whisperTiny) {
+    if (!spec.languages.contains(language)) throw ArgumentError.value(language, 'language');
+    return sherpa.OfflineRecognizerConfig(
+      model: sherpa.OfflineModelConfig(
+        whisper: sherpa.OfflineWhisperModelConfig(
+          encoder: path('encoder.int8.onnx'),
+          decoder: path('decoder.int8.onnx'),
+          language: language,
+          task: 'transcribe',
         ),
-      );
-    case AsrModelId.senseVoice:
-      return sherpa.OfflineRecognizerConfig(
-        model: sherpa.OfflineModelConfig(
-          senseVoice: sherpa.OfflineSenseVoiceModelConfig(
-            model: path('model.int8.onnx'),
-            language: senseVoiceLanguageHint(language),
-            useInverseTextNormalization: true,
-          ),
-          tokens: tokens,
-          numThreads: threads,
-          debug: false,
-        ),
-      );
-    case AsrModelId.whisperSmall:
-    case AsrModelId.whisperBase:
-      return sherpa.OfflineRecognizerConfig(
-        model: sherpa.OfflineModelConfig(
-          whisper: sherpa.OfflineWhisperModelConfig(
-            encoder: path('encoder.int8.onnx'),
-            decoder: path('decoder.int8.onnx'),
-            language: whisperLanguageHint(language),
-            task: 'transcribe',
-          ),
-          tokens: tokens,
-          numThreads: threads,
-          debug: false,
-        ),
-      );
+        tokens: tokens,
+        numThreads: threads,
+      ),
+    );
   }
+  return sherpa.OfflineRecognizerConfig(
+    model: sherpa.OfflineModelConfig(
+      transducer: sherpa.OfflineTransducerModelConfig(
+        encoder: path('encoder.int8.onnx'),
+        decoder: path('decoder.int8.onnx'),
+        joiner: path('joiner.int8.onnx'),
+      ),
+      tokens: tokens,
+      modelType: 'nemo_transducer',
+      numThreads: threads,
+      debug: false,
+    ),
+  );
 }
 
 class _WorkerStart {
   const _WorkerStart(this.reply, this.parent, this.spec, this.dir, this.language, this.guard);
   final SendPort reply;
   final Isolate parent;
-  final AsrModelId spec;
+  final AsrModelSpec spec;
   final String dir;
   final String language;
   final SherpaDecodeGuard? guard;
@@ -195,9 +178,14 @@ class _WorkerStart {
 /// One recognizer in a worker isolate, loaded once and reused for every window of a run, so the
 /// UI isolate never blocks on a decode. The runner calls [transcribe] one window at a time.
 class SherpaBatchEngine {
-  SherpaBatchEngine._(this.spec, this._isolate, this._requests, this._replies);
+  SherpaBatchEngine._(this.spec, this._language, this._isolate, this._requests, this._replies);
 
   final AsrModelSpec spec;
+  final String _language;
+  // Whisper binds its language at creation. TinyASR binds it per file.
+  bool supportsLanguage(String code) =>
+      spec.languages.contains(code) && (spec.id != AsrModelId.whisperTiny || code == _language);
+
   final Isolate _isolate;
   final SendPort _requests;
   final StreamIterator<dynamic> _replies;
@@ -214,18 +202,17 @@ class SherpaBatchEngine {
   /// Loads [spec] from [dir]. Throws (audio stays queued) when the native library or model fails.
   static Future<SherpaBatchEngine> open(AsrModelSpec spec, String dir,
       {required String language, SherpaDecodeGuard? guard}) async {
-    requireCompatibleOnnx();
+    if (spec.id != AsrModelId.tinyAsr) requireCompatibleOnnx();
     final port = ReceivePort();
     final replies = StreamIterator<dynamic>(port);
     Isolate? isolate;
     try {
-      isolate = await Isolate.spawn(
-          _worker, _WorkerStart(port.sendPort, Isolate.current, spec.id, dir, language, guard),
+      isolate = await Isolate.spawn(_worker, _WorkerStart(port.sendPort, Isolate.current, spec, dir, language, guard),
           onError: port.sendPort, onExit: port.sendPort, debugName: 'sherpa-asr');
       if (!await replies.moveNext()) throw StateError('Speech engine did not start');
       final first = replies.current;
       if (first is! SendPort) _throwWorkerFailure(first, spec);
-      return SherpaBatchEngine._(spec, isolate, first, replies);
+      return SherpaBatchEngine._(spec, language, isolate, first, replies);
     } catch (_) {
       isolate?.kill(priority: Isolate.immediate);
       port.close();
@@ -237,7 +224,7 @@ class SherpaBatchEngine {
   /// The engine's language is fixed when it opens. Longer recordings are decoded in bounded windows.
   Future<OnDeviceBatchResult> transcribe(Uint8List wav, {required String language, bool allowLongAudio = false}) async {
     if (_closed) throw StateError('Speech engine closed');
-    _requests.send((TransferableTypedData.fromList([wav]), allowLongAudio));
+    _requests.send((TransferableTypedData.fromList([wav]), allowLongAudio, language));
     if (!await _replies.moveNext()) throw StateError('Speech engine stopped');
     final reply = _replies.current;
     if (reply is OnDeviceBatchResult) return reply;
@@ -269,12 +256,17 @@ class SherpaBatchEngine {
   }
 
   static Future<void> _worker(_WorkerStart start) async {
-    final spec = asrModelSpec(start.spec);
-    final sherpa.OfflineRecognizer recognizer;
+    final spec = start.spec;
+    sherpa.OfflineRecognizer? recognizer;
+    TinyAsrBatchEngine? tiny;
     try {
-      await start.guard?.checkModel();
-      sherpa.initBindings();
-      recognizer = sherpa.OfflineRecognizer(sherpaConfigFor(spec, start.dir, start.language));
+      if (spec.id == AsrModelId.tinyAsr) {
+        tiny = TinyAsrBatchEngine.open(spec, start.dir, '${start.dir}/silero_vad.onnx');
+      } else {
+        await start.guard?.checkModel();
+        sherpa.initBindings();
+        recognizer = sherpa.OfflineRecognizer(sherpaConfigFor(spec, start.dir, language: start.language));
+      }
     } on SherpaDecodeQuarantined catch (error) {
       start.reply.send(error);
       return;
@@ -282,26 +274,29 @@ class SherpaBatchEngine {
       start.reply.send('load: $error');
       return;
     }
-    final isWhisper = spec.id == AsrModelId.whisperSmall || spec.id == AsrModelId.whisperBase;
-    final whisperGate = isWhisper ? OnDeviceTranscriptQualityGate() : null;
     // Also ends when a destroyed engine never sends null, so the recognizer and the isolate group go too.
     final port = WorkerPort(start.parent);
     start.reply.send(port.sendPort);
     try {
       await for (final message in port.requests) {
         try {
-          final (buffer, allowLongAudio) = message as (TransferableTypedData, bool);
+          final (buffer, allowLongAudio, language) = message as (TransferableTypedData, bool, String);
           final (audio, rate) = _readWav(buffer.materialize().asUint8List());
           final windowBytes = rate * 2 * OnDeviceTuning.decodeChunkSeconds;
           if (!allowLongAudio && audio.length > windowBytes) {
             throw const FormatException('WAV exceeds the native decode window');
+          }
+          if (tiny != null) {
+            final code = normalizeAsrLanguage(language, deviceLocale: start.language);
+            start.reply.send(tiny.transcribe(audio, rate, code));
+            continue;
           }
           final texts = <String>[];
           final words = <OnDeviceWord>[];
           for (final (:offset, bytes: window) in sherpaPcmWindows(audio, rate, model: spec.id)) {
             final pcm = _decodePcm(window, rate, spec.id);
             sherpa.OfflineRecognizerResult decode() {
-              final stream = recognizer.createStream();
+              final stream = recognizer!.createStream();
               try {
                 stream.acceptWaveform(samples: pcm.samples, sampleRate: pcm.sampleRate);
                 recognizer.decode(stream);
@@ -313,15 +308,9 @@ class SherpaBatchEngine {
 
             final guard = start.guard;
             final result = guard == null ? decode() : await guard.decode('$rate:${sha256.convert(window)}', decode);
-            var text = result.text.trim();
-            if (whisperGate != null) {
-              final windowWav = WavBytes.fromPcm(window, sampleRate: rate, numChannels: 1).asBytes();
-              text = whisperGate.filter(text, audioData: windowWav) ?? '';
-            }
+            final text = result.text.trim();
             if (text.isNotEmpty) texts.add(text);
-            var localWords = spec.id == AsrModelId.parakeetV3
-                ? wordsFromTokens(result.tokens, result.timestamps, pcm.seconds)
-                : <OnDeviceWord>[];
+            var localWords = wordsFromTokens(result.tokens, result.timestamps, pcm.seconds);
             if (audio.length > windowBytes && localWords.isEmpty && text.isNotEmpty) {
               localWords = [OnDeviceWord(text, 0, pcm.seconds)];
             }
@@ -339,7 +328,8 @@ class SherpaBatchEngine {
         }
       }
     } finally {
-      recognizer.free();
+      tiny?.close();
+      recognizer?.free();
       port.close();
     }
   }

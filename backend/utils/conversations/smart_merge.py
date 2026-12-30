@@ -922,10 +922,8 @@ def _cleanup_donor(uid: str, donor_id: str, donor: Mapping[str, Any], survivor_i
             )
     if needs_copy:
         copy_sync_bridge_audio(uid, donor_id, survivor_id)
-        audio_files = conversations_db.create_audio_files_from_chunks(uid, survivor_id)
-        if audio_files:
-            files_payload = [audio_file.dict() for audio_file in audio_files]
-            conversations_db.update_conversation(uid, survivor_id, {'audio_files': files_payload})
+        files_payload = conversations_db.rebuild_playback_list(uid, survivor_id, caller='smart_merge')
+        if files_payload:
             if is_audio_merge_dispatch_enabled():
                 enqueue_conversation_artifact_build(
                     uid, survivor_id, compute_audio_files_fingerprint(files_payload), caller='smart_merge'

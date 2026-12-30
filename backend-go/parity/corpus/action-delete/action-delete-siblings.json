@@ -1,0 +1,486 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-01T12:00:00Z",
+    "firestore": {
+      "users/uid-test-w1/action_items/first": {
+        "fields": {
+          "completed": {
+            "booleanValue": false
+          },
+          "conversation_id": {
+            "stringValue": "c"
+          },
+          "description": {
+            "stringValue": "keep first"
+          },
+          "id": {
+            "stringValue": "first"
+          }
+        }
+      },
+      "users/uid-test-w1/action_items/last": {
+        "fields": {
+          "completed": {
+            "booleanValue": false
+          },
+          "conversation_id": {
+            "stringValue": "c"
+          },
+          "description": {
+            "stringValue": "keep last"
+          },
+          "id": {
+            "stringValue": "last"
+          }
+        }
+      },
+      "users/uid-test-w1/action_items/target": {
+        "fields": {
+          "completed": {
+            "booleanValue": false
+          },
+          "conversation_id": {
+            "stringValue": "c"
+          },
+          "description": {
+            "stringValue": "remove me"
+          },
+          "id": {
+            "stringValue": "target"
+          }
+        }
+      },
+      "users/uid-test-w1/conversations/c": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-12-01T09:00:00Z"
+          },
+          "data_protection_level": {
+            "stringValue": "standard"
+          },
+          "finished_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          },
+          "id": {
+            "stringValue": "c"
+          },
+          "started_at": {
+            "timestampValue": "2026-12-01T09:00:00Z"
+          },
+          "status": {
+            "stringValue": "completed"
+          },
+          "structured": {
+            "mapValue": {
+              "fields": {
+                "action_items": {
+                  "arrayValue": {
+                    "values": [
+                      {
+                        "mapValue": {
+                          "fields": {
+                            "completed": {
+                              "booleanValue": false
+                            },
+                            "description": {
+                              "stringValue": "keep first"
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "mapValue": {
+                          "fields": {
+                            "completed": {
+                              "booleanValue": false
+                            },
+                            "description": {
+                              "stringValue": "remove me"
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "mapValue": {
+                          "fields": {
+                            "completed": {
+                              "booleanValue": false
+                            },
+                            "description": {
+                              "stringValue": "keep last"
+                            }
+                          }
+                        }
+                      }
+                    ]
+                  }
+                },
+                "emoji": {
+                  "stringValue": "📋"
+                },
+                "overview": {
+                  "stringValue": "Tasks"
+                },
+                "title": {
+                  "stringValue": "Tasks"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "id_seed": 7
+  },
+  "id": "action-delete-siblings",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "6831053566398f44314d0ab48822759015e7a13a",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "delete-by-description"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "status": "Ok"
+    },
+    "cost": {
+      "firestore_deletes": 2,
+      "firestore_reads": 21,
+      "firestore_writes": 7,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "pinecone_partition_routes/749bebba672788c25eb9c8c7161760ce4663d74bad2d68602afe02e207335b56": {
+        "fields": {
+          "family": {
+            "stringValue": "ns4"
+          },
+          "index_name": {
+            "stringValue": "hermetic-e2e-index"
+          },
+          "latest_write_lsn": {
+            "integerValue": "1"
+          },
+          "mode": {
+            "stringValue": "legacy"
+          },
+          "pending": {
+            "mapValue": {}
+          },
+          "primary_namespace": {
+            "stringValue": "ns4"
+          },
+          "revision": {
+            "integerValue": "2"
+          },
+          "schema_version": {
+            "integerValue": "1"
+          },
+          "uid": {
+            "stringValue": "uid-test-w1"
+          },
+          "uncertain_count": {
+            "integerValue": "0"
+          },
+          "unknown_freshness": {
+            "booleanValue": true
+          }
+        }
+      },
+      "users/uid-test-w1/action_items/target": null,
+      "users/uid-test-w1/conversations/c": {
+        "fields": {
+          "action_item_refresh": {
+            "mapValue": {
+              "fields": {
+                "generation": {
+                  "integerValue": "0"
+                },
+                "keys": {
+                  "mapValue": {
+                    "fields": {
+                      "d10e112d346987c7b51a557de5863e0a6a3fcaf31e0bd063c0e559eb51bb933a": {
+                        "arrayValue": {
+                          "values": [
+                            {
+                              "stringValue": "target"
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                },
+                "removed": {
+                  "mapValue": {
+                    "fields": {
+                      "target": {
+                        "mapValue": {
+                          "fields": {
+                            "at": {
+                              "integerValue": "<server-timestamp>"
+                            },
+                            "lines": {
+                              "arrayValue": {}
+                            },
+                            "sketch": {
+                              "bytesValue": "iiWiS8ChiE0ea3Av/cO2R7xu3eLfwAJbC++m7j8RER8="
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "created_at": {
+            "timestampValue": "2026-12-01T09:00:00Z"
+          },
+          "data_protection_level": {
+            "stringValue": "standard"
+          },
+          "finished_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          },
+          "home_source_version": {
+            "stringValue": "88b90c41be2e488b9131b2c8abe0d499"
+          },
+          "id": {
+            "stringValue": "c"
+          },
+          "started_at": {
+            "timestampValue": "2026-12-01T09:00:00Z"
+          },
+          "status": {
+            "stringValue": "completed"
+          },
+          "structured": {
+            "mapValue": {
+              "fields": {
+                "action_items": {
+                  "arrayValue": {
+                    "values": [
+                      {
+                        "mapValue": {
+                          "fields": {
+                            "candidate_action": {
+                              "nullValue": null
+                            },
+                            "capture_confidence": {
+                              "nullValue": null
+                            },
+                            "capture_kind": {
+                              "nullValue": null
+                            },
+                            "capture_owner": {
+                              "nullValue": null
+                            },
+                            "completed": {
+                              "booleanValue": false
+                            },
+                            "completed_at": {
+                              "nullValue": null
+                            },
+                            "concrete_deliverable": {
+                              "nullValue": null
+                            },
+                            "context": {
+                              "nullValue": null
+                            },
+                            "conversation_id": {
+                              "nullValue": null
+                            },
+                            "created_at": {
+                              "nullValue": null
+                            },
+                            "description": {
+                              "stringValue": "keep first"
+                            },
+                            "due": {
+                              "nullValue": null
+                            },
+                            "due_at": {
+                              "nullValue": null
+                            },
+                            "due_certainty": {
+                              "nullValue": null
+                            },
+                            "owner_name": {
+                              "nullValue": null
+                            },
+                            "ownership_confidence": {
+                              "nullValue": null
+                            },
+                            "reminder_intent": {
+                              "nullValue": null
+                            },
+                            "reminder_origin": {
+                              "nullValue": null
+                            },
+                            "source_segment_ids": {
+                              "arrayValue": {}
+                            },
+                            "target_task_id": {
+                              "nullValue": null
+                            },
+                            "updated_at": {
+                              "nullValue": null
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "mapValue": {
+                          "fields": {
+                            "candidate_action": {
+                              "nullValue": null
+                            },
+                            "capture_confidence": {
+                              "nullValue": null
+                            },
+                            "capture_kind": {
+                              "nullValue": null
+                            },
+                            "capture_owner": {
+                              "nullValue": null
+                            },
+                            "completed": {
+                              "booleanValue": false
+                            },
+                            "completed_at": {
+                              "nullValue": null
+                            },
+                            "concrete_deliverable": {
+                              "nullValue": null
+                            },
+                            "context": {
+                              "nullValue": null
+                            },
+                            "conversation_id": {
+                              "nullValue": null
+                            },
+                            "created_at": {
+                              "nullValue": null
+                            },
+                            "description": {
+                              "stringValue": "keep last"
+                            },
+                            "due": {
+                              "nullValue": null
+                            },
+                            "due_at": {
+                              "nullValue": null
+                            },
+                            "due_certainty": {
+                              "nullValue": null
+                            },
+                            "owner_name": {
+                              "nullValue": null
+                            },
+                            "ownership_confidence": {
+                              "nullValue": null
+                            },
+                            "reminder_intent": {
+                              "nullValue": null
+                            },
+                            "reminder_origin": {
+                              "nullValue": null
+                            },
+                            "source_segment_ids": {
+                              "arrayValue": {}
+                            },
+                            "target_task_id": {
+                              "nullValue": null
+                            },
+                            "updated_at": {
+                              "nullValue": null
+                            }
+                          }
+                        }
+                      }
+                    ]
+                  }
+                },
+                "emoji": {
+                  "stringValue": "📋"
+                },
+                "overview": {
+                  "stringValue": "Tasks"
+                },
+                "title": {
+                  "stringValue": "Tasks"
+                }
+              }
+            }
+          },
+          "user_action_items_revision": {
+            "stringValue": "9e25de38cfad471e92bee68708bbe876"
+          }
+        }
+      },
+      "users/uid-test-w1/episode_links/c": {
+        "fields": {
+          "home_dirty": {
+            "booleanValue": true
+          }
+        }
+      },
+      "users/uid-test-w1/episode_links/home_feed_control": {
+        "fields": {
+          "generation": {
+            "stringValue": "aaae1618f9cf4c858b511321a8f43376"
+          },
+          "ready": {
+            "booleanValue": false
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "redis_changed": {
+      "ail:ver:uid-test-w1": {
+        "ttl": 604800,
+        "type": "string",
+        "value": "1"
+      },
+      "external-action-items:v1:{b398d575d5afc684507484fd2a2f1ca32ad8e9f13e7aee71dd0e163e77ecaa98}": {
+        "ttl": 604800,
+        "type": "string",
+        "value": "35b986a539004386ba21e5f8c24aaa54"
+      },
+      "people_stats:v1:uid-test-w1:generation": {
+        "ttl": 86400,
+        "type": "string",
+        "value": "ede331648c4a481db774222fc841a7c4"
+      }
+    },
+    "status": 200
+  },
+  "unit": "action-delete",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "json": {
+      "completed": false,
+      "description": "remove me"
+    },
+    "method": "DELETE",
+    "path": "/v1/conversations/c/action-items"
+  }
+}

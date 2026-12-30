@@ -759,6 +759,7 @@ CASES = [
     {'name': 'photo-bad-content-type', 'rows': [base(photos=[{'base64': '', 'content_type': 'text/plain', 'created_at': T0}])]},
     {'name': 'photo-null-storage-id', 'rows': [base(photos=[{'base64': 'x', 'storage_id': None, 'content_type': None, 'created_at': T0}])]},
     {'name': 'photo-missing-created-at', 'rows': [base(photos=[{'base64': 'x'}])]},
+    {'name': 'audio-damaged', 'rows': [base(audio_status='sound unavailable')]},
     {'name': 'audio-file-missing-required', 'rows': [base(audio_files=[{'id': 'a', 'uid': 'u', 'duration': 1}])]},
     {'name': 'apps-results-to-plugins', 'rows': [base(apps_results=[{'app_id': 'a', 'content': 'c'}], plugins_results=[])]},
     {'name': 'apps-results-missing-app-id', 'rows': [base(apps_results=[{'content': 'c'}])]},

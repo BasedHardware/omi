@@ -590,6 +590,35 @@ class AppLocalizationsIt extends AppLocalizations {
       'Questo disaccoppierà il dispositivo in modo che possa essere connesso a un altro telefono. Dovrai andare su Impostazioni > Bluetooth e dimenticare il dispositivo per completare il processo.';
 
   @override
+  String get deviceLastKnownLocation => 'Ultima posizione nota';
+
+  @override
+  String get deviceApproximateLocation => 'Ultima posizione approssimativa';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'Visto l\'ultima volta $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'Visto l\'ultima volta proprio ora';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'Posizione salvata $when, prima della disconnessione';
+  }
+
+  @override
+  String get openInMaps => 'Apri in Mappe';
+
+  @override
+  String get deviceSaveLastLocation => 'Salva ultima posizione';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'Consenti l\'accesso alla posizione per vedere dove il tuo dispositivo si disconnetterà la prossima volta.';
+
+  @override
   String get deviceNotConnected => 'Dispositivo Non Connesso';
 
   @override
@@ -18696,4 +18725,19 @@ class AppLocalizationsIt extends AppLocalizations {
 
   @override
   String get connectDotSetUp => 'Configura in Dot';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'Offline · Aggiornato $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'Impossibile aggiornare · Aggiornato $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'Ultimo aggiornamento $time';
+  }
 }

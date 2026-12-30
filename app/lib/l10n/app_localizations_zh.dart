@@ -575,6 +575,34 @@ class AppLocalizationsZh extends AppLocalizations {
   String get unpairDialogMessage => '这将取消配对设备，使其可以连接到其他手机。您必须前往 设置 > 蓝牙 并遗忘该设备以完成此过程。';
 
   @override
+  String get deviceLastKnownLocation => '最后已知位置';
+
+  @override
+  String get deviceApproximateLocation => '最后的大致位置';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return '最后出现于 $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => '最后出现于刚刚';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return '位置保存于 $when，在断开连接之前';
+  }
+
+  @override
+  String get openInMaps => '在地图中打开';
+
+  @override
+  String get deviceSaveLastLocation => '保存最后位置';
+
+  @override
+  String get deviceSaveLastLocationDesc => '允许获取位置权限，以便查看您的设备下次在何处断开连接。';
+
+  @override
   String get deviceNotConnected => '设备未连接';
 
   @override
@@ -18264,4 +18292,19 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get connectDotSetUp => '在 Dot 中设置';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return '离线 · 更新于 $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return '无法刷新 · 更新于 $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return '上次更新于 $time';
+  }
 }

@@ -1013,5 +1013,7 @@ def test_mixed_card_export_marks_unavailable_evidence_incomplete(fake_db, monkey
     monkeypatch.setattr(data_export.copies, 'evidence', lambda *a, **kw: evidence)
     payload = json.loads(_export_body(True))
     (card,) = payload['conversations']
-    assert [s['text'] for s in card['transcript_segments']] == [SEGMENTS[0]['text']]
+    # Without a page or a readable marker nothing proves a copy, so the line stays and the export says it is incomplete.
+    kept = ['Second capture'] if failure in ('page', 'marker') else []
+    assert [s['text'] for s in card['transcript_segments']] == [SEGMENTS[0]['text'], *kept]
     assert payload['export_complete'] is False
