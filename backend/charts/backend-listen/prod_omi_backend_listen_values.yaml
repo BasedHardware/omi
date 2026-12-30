@@ -340,6 +340,8 @@ env:
     value: "3600"
   - name: PLAYBACK_ON_DEMAND_ENABLED
     value: "true"
+  - name: PLAYBACK_INDEX_READ_DERIVE
+    value: "shadow"
   - name: STALE_IN_PROGRESS_RECOVERY_ENABLED
     value: "true"
   - name: CONVERSATIONS_V3_RECORDING_ROTATION

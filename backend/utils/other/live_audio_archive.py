@@ -10,6 +10,7 @@ from collections import deque
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import nullcontext, suppress
 
+from config.playback_index import read_mode
 from config.refactor_modes import live_audio_hold_enabled, serving_for
 from config.audio_archive import admitted
 from config.audio_outbox import enabled as audio_outbox_enabled
@@ -1031,7 +1032,8 @@ class LiveAudioArchive:
                 # A later receipt may arrive while it is in flight.
                 window.stage = 'projection_due'
                 observed = self._unmarked.get(cid)
-                await run_blocking(db_executor, record_projection_rebuild.mark_due, request.uid, cid)
+                if read_mode() != 'serve':
+                    await run_blocking(db_executor, record_projection_rebuild.mark_due, request.uid, cid)
                 if observed is not None and self._unmarked.get(cid) is observed:
                     del self._unmarked[cid]
             if getattr(self.host, 'server_batch_only', False) is True and pack.conversation_id:
