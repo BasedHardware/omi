@@ -624,6 +624,34 @@ checks:
     triggers: [".github/workflows/firmware_release.yml", "omi/firmware/scripts/ci/**", ".github/scripts/check-release-process-guards.py", ".github/scripts/test_check_release_process_guards.py", ".github/scripts/git_bash.py", "codemagic.yaml", ".github/scripts/fixtures/codemagic_workflow_contract/**", "scripts/run-release-process-guard-tests.sh", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "#10351: the 94-test self-suite behind the release-process guard ran in no lane, so guard regressions accumulated silently until the suite itself was red on main"
+  # requires_pr_body below also makes main pushes judge each merged PR on its own and skips the
+  # nightly all-files run: both rules are about what one PR contains.
+  - id: oracle-judge-separation
+    command: ["python3", ".github/scripts/check_oracle_judge_separation.py", "--changed-files", "{changed_files}"]
+    triggers: ["backend-go/cmd/apidreplay/**", "backend-go/parity/port_goldens/snapshot.py", "backend-go/parity/port_goldens/test_harness.py", "backend-go/internal/api/**", "backend-go/internal/adapters/**", ".github/scripts/check_oracle_judge_separation.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    local: fast
+    ci_p90_s: 0.1
+    requires_pr_body: true
+    reason: "SCA-10339: a port must not edit the parity comparator in the same PR as the Go code it judges (#31283 changed replay_test.go alongside the handlers under test)"
+  - id: oracle-judge-separation-tests
+    command: ["python3", ".github/scripts/test_check_oracle_judge_separation.py"]
+    triggers: [".github/scripts/check_oracle_judge_separation.py", ".github/scripts/test_check_oracle_judge_separation.py", "backend-go/cmd/apidreplay/**", "backend-go/parity/port_goldens/*.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "the judge fence must keep refusing co-edits and keep naming files that exist"
+  - id: no-dual-backend-paired-patch
+    command: ["python3", ".github/scripts/check_dual_backend_paired_patch.py", "--base", "{base}", "--head", "{head}", "--pr-body-file", "{pr_body_file}"]
+    triggers: ["backend/routers/**", "backend-go/internal/api/**", ".github/scripts/check_dual_backend_paired_patch.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    local: fast
+    ci_p90_s: 0.8
+    requires_pr_body: true
+    reason: "R-20261230-02: no Python freeze, but one PR patches one backend per route domain (#31443 hand-patched conversations in both)"
+  - id: no-dual-backend-paired-patch-tests
+    command: ["python3", ".github/scripts/test_check_dual_backend_paired_patch.py"]
+    triggers: [".github/scripts/check_dual_backend_paired_patch.py", ".github/scripts/test_check_dual_backend_paired_patch.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "paired edits must fail while Python-only, Go-only, graduation and declared changes pass"
   - id: check-manifest-contract
     command: ["python3", ".github/scripts/test_run_checks.py"]
     triggers: ["all"]
