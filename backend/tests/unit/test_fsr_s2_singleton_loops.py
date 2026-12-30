@@ -10,6 +10,7 @@ import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -500,7 +501,7 @@ def _main_loop_functions():
         ],
         type_ignores=[],
     )
-    namespace = {
+    namespace: dict[str, Any] = {
         'os': os,
         'asyncio': asyncio,
         'db_executor': None,
