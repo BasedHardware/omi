@@ -64,7 +64,8 @@ func TestServeRequiresLiveAdaptersAndSufficientMemory(t *testing.T) {
 		"SPEAKER_LEARNING_TASKS_INVOKER_SA":  "learning@example.iam.gserviceaccount.com",
 		"SPEAKER_LEARNING_TASKS_HANDLER_URL": "https://backend-sync.example/v1/speaker-learning-jobs/run",
 	})
-	if _, err := readConfig(liveEnv(base)); err == nil || !strings.Contains(err.Error(), "approved backend-sync learning readback") {
+	_, err = readConfig(liveEnv(base))
+	if err == nil || !strings.Contains(err.Error(), "approved backend-sync learning readback") {
 		t.Fatalf("live speaker learning without readback: %v", err)
 	}
 	base["PUSHD_SPEAKER_LEARNING_READBACK"] = "approved"
