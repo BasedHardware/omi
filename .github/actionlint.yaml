@@ -7,6 +7,10 @@ self-hosted-runner:
 config-variables: null
 
 paths:
+  .github/workflows/gcp_backend.yml:
+    ignore:
+      # actionlint 1.7.12 predates queue. check-deployment-concurrency.py enforces its value.
+      - 'unexpected key "queue" for "concurrency" section'
   .github/workflows/mobile_daily_train.yml:
     ignore:
       # actionlint 1.7.12 predates queue. check-deployment-concurrency.py enforces its value.
