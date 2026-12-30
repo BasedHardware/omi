@@ -1121,6 +1121,9 @@ class WorkflowContractTests(unittest.TestCase):
                 ({"name": "SYNC_PART_CUSTODY", "value": "false"}, True),
                 ({"name": "SYNC_PART_TRANSCRIBE", "value": "false"}, True),
                 ({"name": "SYNC_PART_UNKNOWN", "value": "false"}, False),
+                ({"name": "GO_ALLOWANCE_COLDLINE_COPY_ENABLED", "value": "false"}, True),
+                ({"name": "GO_RECORD_SEAL", "value": "false"}, True),
+                ({"name": "GO_RECORD_SEAL", "value": "true"}, False),
             ):
                 changed = json.loads(json.dumps(live).replace(digest, target))
                 changed["spec"]["template"]["spec"]["containers"][0]["env"].append(env_entry)

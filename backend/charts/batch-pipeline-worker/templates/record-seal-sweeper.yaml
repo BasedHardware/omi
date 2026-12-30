@@ -86,6 +86,7 @@ spec:
               command: [python, scripts/record_seal_sweep.py]
               env:
                 - {name: QUEUE_FLOW_LOG_EXPORT, value: "true"}
+                - {name: GO_RECORD_SEAL, value: {{ .Values.GO_RECORD_SEAL | quote }}}
                 - {name: GO_RECORDING_SHADOW, value: {{ .Values.GO_RECORDING_SHADOW | quote }}}
                 - {name: SYNC_PART_CUSTODY, value: {{ .Values.SYNC_PART_CUSTODY | quote }}}
                 - {name: SYNC_PART_TRANSCRIBE, value: {{ .Values.SYNC_PART_TRANSCRIBE | quote }}}

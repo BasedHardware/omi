@@ -1,3 +1,4 @@
+GO_RECORD_SEAL: "false"
 GO_RECORDING_SHADOW: "false"
 SYNC_PART_CUSTODY: "false"
 SYNC_PART_TRANSCRIBE: "false"
@@ -392,6 +393,7 @@ liveEmbedding:
 podMonitoring:
   enabled: true
 recordSealRepair:
+  playbackIndexReadDerive: "off"
   shards: 1
   # Independently pin the repair artifact; never change the GPU image for a repair-only patch.
   imageRepository: ""

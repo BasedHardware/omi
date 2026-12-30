@@ -11,9 +11,6 @@ import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
 enum PhoneTranscriptionHelp {
-  /// Android 17: the offline decoder is held back there.
-  android17,
-
   /// The phone does not run arm64 code, the only build the speech engine ships in.
   processor,
 
@@ -29,7 +26,6 @@ enum PhoneTranscriptionHelp {
   /// Why [controller]'s phone cannot transcribe: the same reason the capability event reports.
   static PhoneTranscriptionHelp unsupportedReason(OnDeviceTranscriptionController controller) =>
       switch (OnDeviceCapabilityTelemetry.blockedReason(controller)) {
-        OnDeviceCapabilityObservedBlockedReason.android17 => android17,
         OnDeviceCapabilityObservedBlockedReason.notArm64 => processor,
         _ => unavailable,
       };
@@ -104,7 +100,6 @@ class _HelpBody extends StatelessWidget {
           else
             Text(
               switch (help) {
-                PhoneTranscriptionHelp.android17 => l.phoneHelpAndroid17Body,
                 PhoneTranscriptionHelp.processor => l.phoneHelpProcessorBody,
                 PhoneTranscriptionHelp.linked => l.phoneHelpLinkedBody,
                 _ => l.phoneHelpUnavailableBody,

@@ -194,30 +194,29 @@ func (status *UploadStatus) addChunk(result *UploadResult, state session.State, 
 	}
 }
 
-// Group four distinct handles per GIN bitmap. One bitmap per handle repeats
-// the scan setup, while one unbounded overlap makes a hot owner compare every
-// matching chunk with every handle. Recheck the exact pair within its group.
-// Check each matched tenant once. Only the presence of each state matters
-// to waiting and Processed == Total.
-// Collapse identical states before the two primary-key lookups. A different
-// session, result presence or set-aside decision can change the answer.
-const finishedSQL = `WITH w AS MATERIALIZED (
-			SELECT uid,handle,(dense_rank() OVER (ORDER BY handle)-1)/4 AS grp
-			FROM (SELECT DISTINCT uid,handle FROM unnest($1::text[],$2::text[]) AS u(uid,handle)) pairs),
-		c AS MATERIALIZED (
-			SELECT g.grp,c.upload_ids,c.uid,c.session_id,c.state,c.allowance_deadline,c.authorized_at,
-				c.result IS NOT NULL AS has_result,c.metadata
+// Check each waiting owner once, then scan up to 64 distinct handles per GIN
+// bitmap. Expand the matched chunks' handles before joining so even one busy
+// owner's waits can join by equality on the full pair. Include the group since
+// a shared chunk can be read in multiple bitmaps. Keep the wide chunk rows
+// out of a materialized CTE and collapse equal states before probing sessions.
+const finishedSQL = `WITH pairs AS (
+			SELECT o.uid,unnest(o.handles) AS handle
+			FROM (SELECT uid,array_agg(DISTINCT handle) AS handles
+				FROM unnest($1::text[],$2::text[]) AS u(uid,handle) GROUP BY uid) o
+			CROSS JOIN LATERAL (SELECT 1 FROM queue_tenants WHERE uid=o.uid LIMIT 1) t),
+		w AS MATERIALIZED (
+			SELECT uid,handle,(dense_rank() OVER (ORDER BY handle)-1)/64 AS grp FROM pairs),
+		c AS (
+			SELECT g.grp,unnest(c.upload_ids) AS handle,c.uid,c.session_id,c.state,
+				c.allowance_deadline,c.authorized_at,c.result IS NOT NULL AS has_result,c.metadata
 			FROM (SELECT grp,array_agg(DISTINCT handle) AS ids FROM w GROUP BY grp) g
 			JOIN session_chunks c ON c.upload_ids && g.ids),
 		m AS MATERIALIZED (
 			SELECT DISTINCT w.uid,w.handle,c.session_id,c.state,` + setAside + ` AS aside,c.has_result
-			FROM w JOIN c ON c.grp=w.grp AND c.uid=w.uid AND w.handle=ANY(c.upload_ids)),
-		tenants AS MATERIALIZED (
-			SELECT o.uid FROM (SELECT DISTINCT uid FROM m) o
-			CROSS JOIN LATERAL (SELECT 1 FROM queue_tenants WHERE uid=o.uid LIMIT 1) t)
+			FROM w JOIN c ON c.grp=w.grp AND c.uid=w.uid AND c.handle=w.handle)
 		SELECT m.uid,m.handle,m.state,m.aside,s.deleted_at IS NOT NULL,
 			COALESCE(s.revision>s.flushed,false),m.has_result,COALESCE(s.conversation_id,'')
-		FROM m JOIN tenants t ON t.uid=m.uid
+		FROM m
 		LEFT JOIN LATERAL (SELECT deleted_at,revision,flushed,conversation_id
 			FROM sessions WHERE uid=m.uid AND session_id=m.session_id LIMIT 1) s ON true`
 
@@ -237,7 +236,8 @@ func (s *Store) Finished(ctx context.Context, uploads []Upload) ([]Upload, error
 		uids[i], handles[i] = u.UID, u.Handle
 	}
 	// The array selectivity estimate on a large table can trigger expensive JIT
-	// compilation on every poll. SET LOCAL lasts only for this implicit transaction.
+	// compilation on every poll. Give SET LOCAL an explicit transaction so
+	// PostgreSQL accepts it without a warning and restores jit on rollback.
 	var batch pgx.Batch
 	batch.Queue("SET LOCAL jit = off")
 	statuses := map[Upload]*UploadStatus{}
@@ -259,7 +259,9 @@ func (s *Store) Finished(ctx context.Context, uploads []Upload) ([]Upload, error
 		}
 		return rows.Err()
 	})
-	if err := s.pool.SendBatch(ctx, &batch).Close(); err != nil {
+	if err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		return tx.SendBatch(ctx, &batch).Close()
+	}); err != nil {
 		return nil, err
 	}
 	var finished []Upload

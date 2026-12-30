@@ -246,13 +246,24 @@ func TestPostFenceStallCannotBeSetOutsideTheDevProject(t *testing.T) {
 	}
 }
 
-func TestRecordingKillSwitch(t *testing.T) {
-	for value, want := range map[string]bool{"": true, "unknown": true, "false": false, "0": false, "on": true} {
+func TestRecordingKillSwitches(t *testing.T) {
+	for _, tc := range []struct {
+		shadow, coldline, seal        string
+		observe, copyAudio, sealAudio bool
+	}{
+		{"", "", "", true, true, true},
+		{"unknown", "unknown", "unknown", true, true, true},
+		{"false", "on", "on", false, true, true},
+		{"on", "0", "on", true, false, true},
+		{"on", "on", "false", true, true, false},
+	} {
 		env := fixtureEnv()
-		env["GO_RECORDING_SHADOW"] = value
+		env["GO_RECORD_SEAL"] = tc.seal
+		env["GO_RECORDING_SHADOW"] = tc.shadow
+		env["GO_ALLOWANCE_COLDLINE_COPY_ENABLED"] = tc.coldline
 		cfg, err := readConfig(envLookup(env), false)
-		if err != nil || cfg.recordingShadow != want {
-			t.Fatalf("shadow=%q: observe=%t err=%v", value, cfg.recordingShadow, err)
+		if err != nil || cfg.recordingShadow != tc.observe || cfg.allowanceColdline != tc.copyAudio || cfg.recordingSeal != tc.sealAudio {
+			t.Fatalf("switches %+v: observe=%t copy=%t seal=%t err=%v", tc, cfg.recordingShadow, cfg.allowanceColdline, cfg.recordingSeal, err)
 		}
 	}
 }

@@ -62,6 +62,7 @@ overlay:
       values_file: backend/charts/parakeet/prod_omi_parakeet_lid_values.yaml
     backend-listen:
       env:
+        GO_RECORD_SEAL: {value: 'false', category: ops_kill}
         GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
         SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
         SYNC_PART_TRANSCRIBE: {value: 'false', category: ops_kill}
@@ -171,6 +172,7 @@ overlay:
         SERVER_BATCH_UNSUPPORTED_LANGUAGES: {value: 'af,ar,az,be,bn,bs,ca,cy,eu,fa,gl,gu,he,hi,id,kk,kn,ko,mk,ml,mr,ms,no,pa,sq,sr,sw,ta,te,th,tl,tr,ur,vi,zh', category: ops_kill}
         STT_NON_EN_MULTI_PREFER_HINTABLE_PERCENT: {value: '0', category: rollout}
         PLAYBACK_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
+        PLAYBACK_INDEX_READ_DERIVE: {value: 'shadow', category: rollout}
         # Replay uses the existing singleton loop; live admission stays inline.
         LISTEN_FINALIZATION_REPLAY_ENABLED:
           value: 'true'
@@ -377,6 +379,7 @@ overlay:
           category: rollout
     pusher:
       env:
+        GO_RECORD_SEAL: {value: 'false', category: ops_kill}
         GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
         SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
         SYNC_PART_TRANSCRIBE: {value: 'false', category: ops_kill}
@@ -443,6 +446,7 @@ overlay:
         # artifacts on open/play/download only. Kill switch: set false.
         STT_GPU_FLEET_OFF: {value: 'true', category: ops_kill}
         PLAYBACK_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
+        PLAYBACK_INDEX_READ_DERIVE: {value: 'shadow', category: rollout}
         OMI_FLAGS_FIRESTORE_PROJECT: {value: based-hardware, category: service_discovery}
         OMI_FLAGS_FIRESTORE_DATABASE: {value: omi-flags, category: service_discovery}
         OMI_FLAGS_SOURCE: {value: posthog, category: rollout}
@@ -633,6 +637,7 @@ overlay:
       name: prod-omi-backend-config
   desktop_backend:
     env:
+      GO_RECORD_SEAL: {value: 'false', category: ops_kill}
       GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
       SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
       SYNC_PART_TRANSCRIBE: {value: 'false', category: ops_kill}
@@ -798,6 +803,7 @@ overlay:
             secret: PLAY_ACCOUNT_ID_HMAC_KEY
             version: latest
         env:
+          GO_RECORD_SEAL: {value: 'false', category: ops_kill}
           GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
           SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
           SYNC_PART_TRANSCRIBE: {value: 'false', category: ops_kill}
@@ -899,7 +905,7 @@ overlay:
           OMI_INDEXED_LIST_READS_ENABLED: {value: 'true', category: rollout}
           # SCA-7207 step 2b (same authority): stable owner percent 5 -> 25 -> 100, 60-min readback each step.
           # Rollback: delete this line (unset restores digest-only admission).
-          OMI_HOME_LIST_TRANSCRIPT_V1_PERCENT: {value: '25', category: rollout}
+          OMI_HOME_LIST_TRANSCRIPT_V1_PERCENT: {value: '100', category: rollout}
           FAIR_USE_ENABLED: {value: 'true', category: rollout}
           BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
           AUDIO_MERGE_DISPATCH_MODE: {value: 'cloud_tasks', category: rollout}
@@ -1012,6 +1018,7 @@ overlay:
           # Graduation of the David-approved on-demand playback (DEC-BTR-004): build playback
           # artifacts on open/play/download only. Kill switch: set false.
           PLAYBACK_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
+          PLAYBACK_INDEX_READ_DERIVE: {value: 'shadow', category: rollout}
           # SCA-3504: client job-status GETs are served by backend. Rollback sets enabled to false.
           # SCA-4102: named Home owners remain empty until all writer receipts,
           # client qualification, ordered shadow, clean legacy audit and Margin GO are recorded.
@@ -1425,6 +1432,7 @@ overlay:
             secret: OMI_PLUGIN_TRANSPORT_JSON
             version: latest
         env:
+          GO_RECORD_SEAL: {value: 'false', category: ops_kill}
           GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
           SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
           SYNC_PART_TRANSCRIBE: {value: 'false', category: ops_kill}
@@ -1639,6 +1647,7 @@ overlay:
           # Graduation of the David-approved on-demand playback (DEC-BTR-004): build playback
           # artifacts on open/play/download only. Kill switch: set false.
           PLAYBACK_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
+          PLAYBACK_INDEX_READ_DERIVE: {value: 'shadow', category: rollout}
           OMI_FLAGS_FIRESTORE_PROJECT: {value: based-hardware, category: service_discovery}
           OMI_FLAGS_FIRESTORE_DATABASE: {value: omi-flags, category: service_discovery}
           OMI_FLAGS_SOURCE: {value: posthog, category: rollout}
@@ -2045,6 +2054,7 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
+          GO_RECORD_SEAL: {value: 'false', category: ops_kill}
           GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
           SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
           SYNC_PART_TRANSCRIBE: {value: 'false', category: ops_kill}
@@ -2224,6 +2234,7 @@ overlay:
           # Graduation of the David-approved on-demand playback (DEC-BTR-004): build playback
           # artifacts on open/play/download only. Kill switch: set false.
           PLAYBACK_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
+          PLAYBACK_INDEX_READ_DERIVE: {value: 'shadow', category: rollout}
           # O4 excluded consumer: preserve decision cache 0, owner enforcement 0,
           # shadow 10, negative/TTL60 caches 0 (Release 2026-11-17 reconciliation).
           # This does not admit backfill enforcement when the shared kill switch clears.
@@ -2547,6 +2558,7 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
+          GO_RECORD_SEAL: {value: 'false', category: ops_kill}
           GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
           SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
           SYNC_PART_TRANSCRIBE: {value: 'false', category: ops_kill}
@@ -2794,6 +2806,7 @@ overlay:
           # Graduation of the David-approved on-demand playback (DEC-BTR-004): build playback
           # artifacts on open/play/download only. Kill switch: set false.
           PLAYBACK_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
+          PLAYBACK_INDEX_READ_DERIVE: {value: 'shadow', category: rollout}
           # Margin-40 O2b stage 2, 2026-11-17: API owner-memo enforcement 100,
           # shadow 0; decision/negative/TTL60 caches 0. Preserve all other map entries.
           # Runtime inverse: enforce 0 + shadow 10 via the existing Release route,
@@ -3046,6 +3059,7 @@ overlay:
             secret: REDIS_DB_PASSWORD
             version: latest
         env:
+          GO_RECORD_SEAL: {value: 'false', category: ops_kill}
           GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
           SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
           SYNC_PART_TRANSCRIBE: {value: 'false', category: ops_kill}
@@ -3104,6 +3118,7 @@ overlay:
         flags:
           --service-account: backend-runtime@based-hardware.iam.gserviceaccount.com
         env:
+          GO_RECORD_SEAL: {value: 'false', category: ops_kill}
           GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
           SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
           SYNC_PART_TRANSCRIBE: {value: 'false', category: ops_kill}
@@ -3126,6 +3141,7 @@ overlay:
             secret: SERVICE_ACCOUNT_JSON
             version: latest
         env:
+          GO_RECORD_SEAL: {value: 'false', category: ops_kill}
           GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
           SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
           SYNC_PART_TRANSCRIBE: {value: 'false', category: ops_kill}
@@ -3140,6 +3156,7 @@ overlay:
         flags:
           --service-account: backend-jobs-runtime@based-hardware.iam.gserviceaccount.com
         env:
+          GO_RECORD_SEAL: {value: 'false', category: ops_kill}
           GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
           SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
           SYNC_PART_TRANSCRIBE: {value: 'false', category: ops_kill}

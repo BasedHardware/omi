@@ -21,6 +21,9 @@ environments:
         - conversation.finalize.persisted
         - memory.canonical.mutate
         env:
+          GO_RECORD_SEAL:
+            value: 'false'
+            category: ops_kill
           GO_RECORDING_SHADOW:
             value: 'false'
             category: ops_kill
@@ -506,6 +509,9 @@ environments:
         - memory.canonical.mutate
         values_file: backend/charts/pusher/dev_omi_pusher_values.yaml
         env:
+          GO_RECORD_SEAL:
+            value: 'false'
+            category: ops_kill
           GO_RECORDING_SHADOW:
             value: 'false'
             category: ops_kill
@@ -899,6 +905,9 @@ environments:
     region: us-central1
     desktop_backend:
       env:
+        GO_RECORD_SEAL:
+          value: 'false'
+          category: ops_kill
         GO_RECORDING_SHADOW:
           value: 'false'
           category: ops_kill
@@ -1055,6 +1064,9 @@ environments:
               secret: POSTHOG_PROJECT_API_KEY
               version: latest
           env:
+            GO_RECORD_SEAL:
+              value: 'false'
+              category: ops_kill
             GO_RECORDING_SHADOW:
               value: 'false'
               category: ops_kill
@@ -1510,6 +1522,9 @@ environments:
               secret: POSTHOG_PROJECT_API_KEY
               version: latest
           env:
+            GO_RECORD_SEAL:
+              value: 'false'
+              category: ops_kill
             GO_RECORDING_SHADOW:
               value: 'false'
               category: ops_kill
@@ -1958,6 +1973,9 @@ environments:
               secret: POSTHOG_PROJECT_API_KEY
               version: latest
           env:
+            GO_RECORD_SEAL:
+              value: 'false'
+              category: ops_kill
             GO_RECORDING_SHADOW:
               value: 'false'
               category: ops_kill
@@ -2385,6 +2403,9 @@ environments:
               secret: POSTHOG_PROJECT_API_KEY
               version: latest
           env:
+            GO_RECORD_SEAL:
+              value: 'false'
+              category: ops_kill
             GO_RECORDING_SHADOW:
               value: 'false'
               category: ops_kill
@@ -2807,6 +2828,9 @@ environments:
               secret: PINECONE_API_KEY
               version: latest
           env:
+            GO_RECORD_SEAL:
+              value: 'false'
+              category: ops_kill
             GO_RECORDING_SHADOW:
               value: 'false'
               category: ops_kill
@@ -2904,6 +2928,9 @@ environments:
               secret: REDIS_DB_PASSWORD
               version: latest
           env:
+            GO_RECORD_SEAL:
+              value: 'false'
+              category: ops_kill
             GO_RECORDING_SHADOW:
               value: 'false'
               category: ops_kill
@@ -2977,6 +3004,9 @@ environments:
               secret: POSTHOG_PROJECT_API_KEY
               version: latest
           env:
+            GO_RECORD_SEAL:
+              value: 'false'
+              category: ops_kill
             GO_RECORDING_SHADOW:
               value: 'false'
               category: ops_kill
@@ -3053,6 +3083,9 @@ environments:
               secret: LIFECYCLE_EMAIL_SIGNING_SECRET
               version: latest
           env:
+            GO_RECORD_SEAL:
+              value: 'false'
+              category: ops_kill
             GO_RECORDING_SHADOW:
               value: 'false'
               category: ops_kill
@@ -3169,6 +3202,9 @@ environments:
         - conversation.finalize.persisted
         - memory.canonical.mutate
         env:
+          GO_RECORD_SEAL:
+            value: 'false'
+            category: ops_kill
           GO_RECORDING_SHADOW:
             value: 'false'
             category: ops_kill
@@ -3665,6 +3701,7 @@ environments:
           STT_GPU_FLEET_OFF:
             value: 'true'
             category: ops_kill
+          PLAYBACK_INDEX_READ_DERIVE: {value: shadow, category: rollout}
           LISTEN_FINALIZATION_REPLAY_ENABLED:
             value: 'true'
             category: ops_kill
@@ -3815,6 +3852,9 @@ environments:
         - memory.canonical.mutate
         values_file: backend/charts/pusher/prod_omi_pusher_values.yaml
         env:
+          GO_RECORD_SEAL:
+            value: 'false'
+            category: ops_kill
           GO_RECORDING_SHADOW:
             value: 'false'
             category: ops_kill
@@ -4027,6 +4067,7 @@ environments:
           STT_GPU_FLEET_OFF:
             value: 'true'
             category: ops_kill
+          PLAYBACK_INDEX_READ_DERIVE: {value: shadow, category: rollout}
           OMI_FLAGS_FIRESTORE_PROJECT:
             value: based-hardware
             category: service_discovery
@@ -4224,6 +4265,9 @@ environments:
     region: us-central1
     desktop_backend:
       env:
+        GO_RECORD_SEAL:
+          value: 'false'
+          category: ops_kill
         GO_RECORDING_SHADOW:
           value: 'false'
           category: ops_kill
@@ -4497,6 +4541,9 @@ environments:
               secret: PLAY_ACCOUNT_ID_HMAC_KEY
               version: latest
           env:
+            GO_RECORD_SEAL:
+              value: 'false'
+              category: ops_kill
             GO_RECORDING_SHADOW:
               value: 'false'
               category: ops_kill
@@ -4907,7 +4954,7 @@ environments:
             OMI_HOME_VISIBILITY_INDEX_AUDIT_PERCENT: {value: '100', category: rollout}
             OMI_HOME_VISIBILITY_INDEX_WRITERS_SERVING_AT: {value: '2026-12-02T05:15:00Z', category: rollout}
             OMI_INDEXED_LIST_READS_ENABLED: {value: 'true', category: rollout}
-            OMI_HOME_LIST_TRANSCRIPT_V1_PERCENT: {value: '25', category: rollout}
+            OMI_HOME_LIST_TRANSCRIPT_V1_PERCENT: {value: '100', category: rollout}
             FAIR_USE_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
             AUDIO_MERGE_DISPATCH_MODE: {value: cloud_tasks, category: rollout}
@@ -5063,6 +5110,7 @@ environments:
             ENRICHMENT_TASKS_OIDC_AUDIENCE:
               value: https://backend-integration-hhibjajaja-uc.a.run.app/v2/enrichment/run
               category: service_auth
+            PLAYBACK_INDEX_READ_DERIVE: {value: shadow, category: rollout}
             OMI_FLAGS_FIRESTORE_PROJECT:
               value: based-hardware
               category: service_discovery
@@ -5297,6 +5345,9 @@ environments:
               secret: OMI_PLUGIN_TRANSPORT_JSON
               version: latest
           env:
+            GO_RECORD_SEAL:
+              value: 'false'
+              category: ops_kill
             GO_RECORDING_SHADOW:
               value: 'false'
               category: ops_kill
@@ -5863,6 +5914,7 @@ environments:
             PROVIDER_STT_TASKS_OIDC_AUDIENCE:
               value: https://backend-integration-hhibjajaja-uc.a.run.app
               category: service_auth
+            PLAYBACK_INDEX_READ_DERIVE: {value: shadow, category: rollout}
             OMI_FLAGS_FIRESTORE_PROJECT:
               value: based-hardware
               category: service_discovery
@@ -6089,6 +6141,9 @@ environments:
               secret: OMI_PLUGIN_TRANSPORT_JSON
               version: latest
           env:
+            GO_RECORD_SEAL:
+              value: 'false'
+              category: ops_kill
             GO_RECORDING_SHADOW:
               value: 'false'
               category: ops_kill
@@ -6609,6 +6664,7 @@ environments:
             ENRICHMENT_TASKS_OIDC_AUDIENCE:
               value: https://backend-integration-hhibjajaja-uc.a.run.app/v2/enrichment/run
               category: service_auth
+            PLAYBACK_INDEX_READ_DERIVE: {value: shadow, category: rollout}
             BUCKET_AUDIO_CANONICAL_REGIONAL: {value: omi-audio-canonical-uc1, category: rollout}
             AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
             AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '100', category: rollout}
@@ -6820,6 +6876,9 @@ environments:
               secret: BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_OWNERS
               version: '1'
           env:
+            GO_RECORD_SEAL:
+              value: 'false'
+              category: ops_kill
             GO_RECORDING_SHADOW:
               value: 'false'
               category: ops_kill
@@ -7373,6 +7432,7 @@ environments:
             PROVIDER_STT_TASKS_OIDC_AUDIENCE:
               value: https://backend-integration-hhibjajaja-uc.a.run.app
               category: service_auth
+            PLAYBACK_INDEX_READ_DERIVE: {value: shadow, category: rollout}
             SUMMARY_DEBT_REPAIR_ENABLED: {value: 'true', category: rollout}
             SUMMARY_DEBT_REPAIR_ADMISSION_LIMIT:
               value: '8'
@@ -7550,6 +7610,9 @@ environments:
               secret: REDIS_DB_PASSWORD
               version: latest
           env:
+            GO_RECORD_SEAL:
+              value: 'false'
+              category: ops_kill
             GO_RECORDING_SHADOW:
               value: 'false'
               category: ops_kill
@@ -7673,6 +7736,9 @@ environments:
               secret: REDIS_DB_PASSWORD
               version: latest
           env:
+            GO_RECORD_SEAL:
+              value: 'false'
+              category: ops_kill
             GO_RECORDING_SHADOW:
               value: 'false'
               category: ops_kill
@@ -7753,6 +7819,9 @@ environments:
               secret: SERVICE_ACCOUNT_JSON
               version: latest
           env:
+            GO_RECORD_SEAL:
+              value: 'false'
+              category: ops_kill
             GO_RECORDING_SHADOW:
               value: 'false'
               category: ops_kill
@@ -7834,6 +7903,9 @@ environments:
               secret: LIFECYCLE_EMAIL_SIGNING_SECRET
               version: latest
           env:
+            GO_RECORD_SEAL:
+              value: 'false'
+              category: ops_kill
             GO_RECORDING_SHADOW:
               value: 'false'
               category: ops_kill

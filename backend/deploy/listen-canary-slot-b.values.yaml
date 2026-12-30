@@ -1,6 +1,7 @@
 # Dark resources for the separate Listen Helm release. Use with the production
 # values and a pinned image. The rollout controller owns any future scale-up.
 replicaCount: 0
+GO_RECORD_SEAL: "false"
 GO_RECORDING_SHADOW: "false"
 SYNC_PART_CUSTODY: "false"
 SYNC_PART_TRANSCRIBE: "false"

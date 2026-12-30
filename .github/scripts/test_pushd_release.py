@@ -134,6 +134,7 @@ class PushdReleaseTest(unittest.TestCase):
             ],
         )
         deployment["spec"]["template"] = {"spec": pod}
+        pins = {name: "false" for name in proof_images}
         coverage = {name: "pusher,pushd" for name in proof_images}
 
         slots = {"prod-omi-backend-listen": {}, "prod-omi-backend-listen-slot-b": deployment}
@@ -148,6 +149,7 @@ class PushdReleaseTest(unittest.TestCase):
                 image=proof_images[name],
                 env=[
                     dict(name=prefix + "_ENABLED", value="true"),
+                    dict(name="GO_RECORD_SEAL", value=pins[name]),
                     dict(name=prefix + "_MODE", value="apply"),
                     dict(name="RECORD_PRODUCER_PROOF_COVERAGE", value=coverage[name]),
                 ],
@@ -156,6 +158,10 @@ class PushdReleaseTest(unittest.TestCase):
 
         with patch.object(release, "get", side_effect=get):
             release.preflight(gate)
+            with patch.dict(pins, {name: "true" for name in pins}):
+                with self.assertRaises(SystemExit):
+                    release.preflight(gate)
+                release.preflight({**gate, "record_seal": True})
             with patch.dict(
                 slots,
                 {"prod-omi-backend-listen": {"spec": {"replicas": 1}, "status": {}, "metadata": {"generation": 1}}},

@@ -33,7 +33,6 @@ from pr_metadata import (
 from pr_preflight import (
     changed_files,
     current_branch,
-    format_failure_class_suggest,
     resolve_pr_metadata,
     run_git,
     run_python_capture,
@@ -328,7 +327,7 @@ class MetadataTests(unittest.TestCase):
         self.assertNotIn("2403 ->\n", resolved)
 
     def test_main_push_body_keeps_commit_message_when_live_pr_body_is_empty(self) -> None:
-        commit = "Cut the Windows app's idle volume (#11835)\n\nFailure-Class: FC-example\n"
+        commit = "Cut the Windows app's idle volume (#11835)\n\nINV-EXAMPLE-1\n"
         metadata = type("M", (), {"body": "  \n", "number": 11835})()
 
         self.assertEqual(
@@ -534,7 +533,7 @@ class SelectionTests(unittest.TestCase):
             self.assertEqual(changed_files(root, "HEAD", "HEAD~0", include_worktree=True), [])
 
     def test_metadata_selection_preserves_every_body_dependent_contract(self) -> None:
-        # #12935 reran code tests for a description edit; the body needs four checks.
+        # #12935 reran code tests for a description edit; only body checks belong here.
         names = {
             check.name
             for check in select_checks(
@@ -548,9 +547,8 @@ class SelectionTests(unittest.TestCase):
             {
                 "product-file-line-count-ratchet",
                 "product-invariants",
-                "failure-class-protocol",
-                "failure-class-guard-artifact-ratchet",
                 "company-metrics-guard",
+                "no-dual-backend-paired-patch",
                 "prose-hold-guard",
             },
         )
@@ -871,8 +869,6 @@ class SelectionTests(unittest.TestCase):
                 "git-author-identity",
                 "architecture-guardrails",
                 "product-invariants",
-                "failure-class-protocol",
-                "failure-class-guard-artifact-ratchet",
                 "company-metrics-guard",
                 "prose-hold-guard",
                 "pr-head-repo",
@@ -1008,40 +1004,6 @@ class SelectionTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("## Product invariants affected", result.stdout)
-        self.assertIn("## Failure class (fixes)", result.stdout)
-        self.assertIn("No `fix:` commits were detected", result.stdout)
-
-    def test_failure_class_suggestion_keeps_classification_manual(self) -> None:
-        output = format_failure_class_suggest(
-            {
-                "requires_declaration": True,
-                "pr_body_patch": {"text": "Failure-Class: none\n"},
-                "advisory_candidates": [
-                    {
-                        "id": "FC-malformed-doc-read",
-                        "violated_contract": "Stored documents must be validated at the read boundary.",
-                    }
-                ],
-            }
-        )
-        self.assertIn("Failure-Class: none", output)
-        self.assertIn("does not infer a class from paths or diffs", output)
-        self.assertIn("scripts/failure-class explain FC-<slug> --format json", output)
-        self.assertIn("FC-malformed-doc-read", output)
-
-    def test_failure_class_suggestion_tags_candidates_with_their_family(self) -> None:
-        output = format_failure_class_suggest(
-            {
-                "requires_declaration": True,
-                "pr_body_patch": {"text": "Failure-Class: none\n"},
-                "advisory_candidates": [
-                    {"id": "FC-a", "family": "write-fence", "violated_contract": "Late writers lose."},
-                    {"id": "FC-b", "violated_contract": "No family field yet."},
-                ],
-            }
-        )
-        self.assertIn("- FC-a [write-fence]: Late writers lose.", output)
-        self.assertIn("- FC-b: No family field yet.", output)
 
     def test_pr_body_file_env_is_honored(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
