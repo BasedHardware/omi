@@ -81,7 +81,7 @@ func (s *Store) discardEmpty(ctx context.Context, a queue.Admitting, id string, 
 	if err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	return s.commitEmpty(ctx, tx, a, row)
 }
 
 // An older pod can settle a final GPU failure without a revision.

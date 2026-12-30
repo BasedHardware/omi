@@ -275,6 +275,10 @@
     "policy": "storage",
     "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
   },
+  "backend/database/playback_list.py:get_conversation_raw_snapshot": {
+    "policy": "storage",
+    "reason": "Playback-list CAS rebuild fence: reads only audio_files, deleted, and v3_audio_erased for the owner-scoped conversation before a fenced save or repair mark; returns no transcript or content to callers."
+  },
   "backend/database/processing_attention.py:collection": {
     "policy": "storage",
     "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
@@ -839,6 +843,10 @@
     "policy": "both",
     "reason": "Owner-scoped sync measurement checks recording-layer live intervals and deletion markers. Only aggregate counts and durations leave the observer."
   },
+  "backend/utils/conversations/recording_intervals.py:collection": {
+    "policy": "both",
+    "reason": "Owner-scoped range evidence for the current page. Nearby recording lines are used only to compare sync copies."
+  },
   "backend/utils/conversations/media_disclosure.py:collection": {
     "policy": "both",
     "reason": "Owner-scoped masked recording metadata and claim checks before disclosing derived conversation intervals."
@@ -926,6 +934,10 @@
   "backend/utils/conversations/process_conversation.py:get_conversation": {
     "policy": "both",
     "reason": "Mixed boundary: capture/finalize/audio opt in; product operations reject recordings. The processor has a no-model recording guard."
+  },
+  "backend/utils/conversations/process_conversation.py:get_conversation_raw_snapshot": {
+    "policy": "conversations",
+    "reason": "Reprocess checks the current recording marker before generating notes. The projection returns no content."
   },
   "backend/utils/conversations/process_conversation.py:get_in_progress_conversation": {
     "policy": "both",

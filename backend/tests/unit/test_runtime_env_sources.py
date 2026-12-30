@@ -274,3 +274,24 @@ def test_request_tracing_is_off_in_production():
     found = [setting for source in sources for setting in settings(source)]
     assert len(found) >= 7
     assert {value for _, value in found} == {'false'}
+
+
+def test_recording_shadow_is_dark_until_reader_and_retention_are_live():
+    key = 'GO_RECORDING_SHADOW'
+    for stage, env in COMPOSER['compose_manifest']()['environments'].items():
+        cloud = env['cloud_run']
+        for service in (env['desktop_backend'], *cloud['services'].values(), *cloud['jobs'].values()):
+            assert service['env'][key] == {'value': 'false', 'category': 'ops_kill'}
+        for chart in ('backend-listen', 'pusher'):
+            assert env['gke'][chart]['env'][key] == {'value': 'false', 'category': 'ops_kill'}
+            folder = ROOT / 'backend/charts' / chart
+            for filename in ('values.yaml', f"{stage}_omi_{chart.replace('-', '_')}_values.yaml"):
+                values = yaml.load((folder / filename).read_text(), Loader=SAFE_LOADER)
+                assert [item['value'] for item in values['env'] if item['name'] == key] == ['false']
+
+    for folder in ('backend-go/deploy/pushd', 'backend-go/deploy/workerd', 'backend/charts/batch-pipeline-worker'):
+        directory = ROOT / folder
+        for manifest in (directory / 'values.yaml', *directory.glob('*prod*.yaml')):
+            assert yaml.load(manifest.read_text(), Loader=SAFE_LOADER)[key] == 'false', manifest
+    slot = ROOT / 'backend/deploy/listen-canary-slot-b.values.yaml'
+    assert yaml.load(slot.read_text(), Loader=SAFE_LOADER)[key] == 'false'

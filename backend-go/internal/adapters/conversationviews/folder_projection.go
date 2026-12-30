@@ -124,7 +124,7 @@ func (s *Store) projectFolder(ctx context.Context, tx docstore.TenantReadTx, own
 	if err != nil {
 		return folderProjectionError(err)
 	}
-	raw, err := convwire.Encode(served)
+	raw, err := convwire.Encode(served, s.ObserveDamage)
 	if err != nil {
 		return folderProjectionError(err)
 	}

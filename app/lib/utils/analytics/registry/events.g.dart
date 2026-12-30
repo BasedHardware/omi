@@ -4803,7 +4803,11 @@ enum SubscriptionCancelOfferShownOffer {
   none("none"),
   trialExtension("trial_extension"),
   firstYear199("first_year_199"),
-  yearlyFirstYear199("yearly_first_year_199");
+  yearlyFirstYear199("yearly_first_year_199"),
+  trialTo30("trial_to_30"),
+  trialTo45("trial_to_45"),
+  paidMonth1("paid_month_1"),
+  paidYearHalf("paid_year_half");
   const SubscriptionCancelOfferShownOffer(this.wireName);
   final String wireName;
 }
@@ -4836,7 +4840,11 @@ final class SubscriptionCancelOfferShown extends RegisteredEvent {
 enum SubscriptionCancelOfferAcceptedOffer {
   trialExtension("trial_extension"),
   firstYear199("first_year_199"),
-  yearlyFirstYear199("yearly_first_year_199");
+  yearlyFirstYear199("yearly_first_year_199"),
+  trialTo30("trial_to_30"),
+  trialTo45("trial_to_45"),
+  paidMonth1("paid_month_1"),
+  paidYearHalf("paid_year_half");
   const SubscriptionCancelOfferAcceptedOffer(this.wireName);
   final String wireName;
 }

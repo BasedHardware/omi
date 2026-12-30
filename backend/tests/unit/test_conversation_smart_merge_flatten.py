@@ -1109,7 +1109,7 @@ def test_flatten_cleanup_copies_donor_and_ancestor_audio_once(world, monkeypatch
             self._uid = uid
             self._cid = cid
 
-        def dict(self):
+        def model_dump(self):
             return {
                 'id': f'af-{self._ts}',
                 'uid': self._uid,
@@ -1140,11 +1140,15 @@ def test_flatten_cleanup_copies_donor_and_ancestor_audio_once(world, monkeypatch
         return [_AudioFile(name, uid, cid) for name in sorted(blobs) if name.startswith(f'chunks/{uid}/{cid}/')]
 
     monkeypatch.setattr(conversations_db, 'create_audio_files_from_chunks', create_files)
-    monkeypatch.setattr(
-        conversations_db,
-        'update_conversation',
-        lambda uid, cid, payload: world.raw(cid).update(payload) or True,
-    )
+
+    def save(uid, cid, payload, *, expected_audio_files, saved_audio_files_out):
+        assert expected_audio_files == (world.raw(cid).get('audio_files') or [])
+        world.raw(cid).update(payload)
+        saved_audio_files_out.extend(payload['audio_files'])
+        return True
+
+    monkeypatch.setattr(conversations_db, 'get_conversation_raw_snapshot', lambda uid, cid, **kw: world.raw(cid))
+    monkeypatch.setattr(conversations_db, 'update_conversation', save)
     monkeypatch.setattr(smart_merge, 'copy_sync_bridge_audio', merge_conversations.copy_sync_bridge_audio)
     _setup_pair(world)
     for cid in ('p', 'n', 'g1', 'g2'):
@@ -1256,6 +1260,8 @@ def test_flattened_lineage_delete_purges_every_source(world, monkeypatch):
         }
         doc.collection('photos').document('ph').data = {'url': 'synthetic'}
         doc.collection('deepgram_streaming').document('seg').data = {'text': 'synthetic'}
+        facts = store.collection('users').document(UID).collection('recording_facts')
+        facts.document(f'fact-{cid}').data = {'conversation_id': cid}
 
     memory_map = {f'{cid}-mem': {'conversation_id': cid, 'text': 'synthetic'} for cid in ('p', 'n', 'g1', 'g2')}
     task_map = {
@@ -1332,6 +1338,7 @@ def test_flattened_lineage_delete_purges_every_source(world, monkeypatch):
         assert f'users/{UID}/conversations/{cid}' in deleted
         assert f'users/{UID}/conversations/{cid}/photos/ph' in deleted
         assert f'users/{UID}/conversations/{cid}/deepgram_streaming/seg' in deleted
+        assert f'users/{UID}/recording_facts/fact-{cid}' in deleted
         assert cid in calls['vector']
     assert sorted(calls['batch_purge']) == ['g1', 'g2', 'n']
     assert calls['survivor'] == ['p']

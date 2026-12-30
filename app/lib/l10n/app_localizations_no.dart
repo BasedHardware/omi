@@ -587,6 +587,34 @@ class AppLocalizationsNo extends AppLocalizations {
       'Dette vil fjerne paringen av enheten slik at den kan kobles til en annen telefon. Du må gå til Innstillinger > Bluetooth og glemme enheten for å fullføre prosessen.';
 
   @override
+  String get deviceLastKnownLocation => 'Siste kjente posisjon';
+
+  @override
+  String get deviceApproximateLocation => 'Omtrentlig siste posisjon';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'Sist sett $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'Sist sett akkurat nå';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'Posisjon lagret $when, før den koblet fra';
+  }
+
+  @override
+  String get openInMaps => 'Åpne i Kart';
+
+  @override
+  String get deviceSaveLastLocation => 'Lagre siste posisjon';
+
+  @override
+  String get deviceSaveLastLocationDesc => 'Gi tilgang til posisjon for å se hvor enheten din kobler fra neste gang.';
+
+  @override
   String get deviceNotConnected => 'Enhet ikke tilkoblet';
 
   @override
@@ -17406,6 +17434,118 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get cancelOfferConfirmKeep => 'Behold abonnementet mitt';
+
+  @override
+  String get cancelTrialTitle30 => 'Få 30 dager gratis';
+
+  @override
+  String get cancelTrialTitle45 => 'Få 15 dager til gratis';
+
+  @override
+  String get cancelTrialSub30 => 'En uke går fort. Vi spanderer hele måneden.';
+
+  @override
+  String get cancelTrialSub45 => 'Ikke sikker ennå? Ta deg god tid, vi spanderer.';
+
+  @override
+  String get cancelTrialBadge => 'Engangstilbud';
+
+  @override
+  String get cancelTrialWas7 => '7 dager';
+
+  @override
+  String get cancelTrialWas30 => '30 dager';
+
+  @override
+  String get cancelTrialFree30 => '30 dager\ngratis';
+
+  @override
+  String get cancelTrialFree45 => '45 dager\ngratis';
+
+  @override
+  String get cancelTrialUnit => 'med Omi Pro';
+
+  @override
+  String get cancelTrialToday => '\$0 i dag';
+
+  @override
+  String get cancelTrialTodayBody => 'Alt i Pro forblir låst opp.';
+
+  @override
+  String get cancelTrialReminder => 'Ingen overraskelser';
+
+  @override
+  String get cancelTrialReminderBody => 'Vi minner deg på det 3 dager før det slutter.';
+
+  @override
+  String cancelTrialTermsYear(String date, String price) {
+    return 'Gratis til $date, deretter $price i året. Avslutt når som helst før det.';
+  }
+
+  @override
+  String cancelTrialTermsMonth(String date, String price) {
+    return 'Gratis til $date, deretter $price i måneden. Avslutt når som helst før det.';
+  }
+
+  @override
+  String get cancelTrialAccept30 => 'Få 30 gratis dager';
+
+  @override
+  String get cancelTrialAccept45 => 'Få 15 gratis dager til';
+
+  @override
+  String cancelPaidTitleMonth(String price) {
+    return 'Neste måned for $price';
+  }
+
+  @override
+  String get cancelPaidTitleYear => 'Vi betaler halvparten av neste år';
+
+  @override
+  String get cancelPaidSubtitle => 'Fortsett med Omi Pro og behold alt du har.';
+
+  @override
+  String cancelPaidAcceptMonth(String price) {
+    return 'Få en måned for $price';
+  }
+
+  @override
+  String get cancelPaidAcceptYear => 'Få 6 måneder gratis';
+
+  @override
+  String get cancelPaidFreeYear => '6 måneder\ngratis';
+
+  @override
+  String get cancelPaidUnitYear => 'i neste abonnementsår';
+
+  @override
+  String get cancelPaidUnitMonth => 'for en hel måned med Omi Pro';
+
+  @override
+  String cancelPaidTodayYear(String date) {
+    return 'Du har betalt frem til $date.';
+  }
+
+  @override
+  String cancelPaidTodayMonth(String price, String date) {
+    return 'Måneden din til $price starter $date.';
+  }
+
+  @override
+  String get cancelPaidFact => 'Alt er fortsatt tilgjengelig';
+
+  @override
+  String get cancelPaidFactBody => 'Behold alle funksjonene i Omi Pro.';
+
+  @override
+  String cancelPaidTermsMonth(String price, String date, String renewal, String renewalDate) {
+    return '$price den $date, deretter $renewal i måneden fra $renewalDate. Si opp når som helst.';
+  }
+
+  @override
+  String cancelPaidTermsYear(String price, String date, String renewal, String renewalDate) {
+    return '$price for året den $date, deretter $renewal i året fra $renewalDate. Si opp når som helst.';
+  }
 
   @override
   String get deviceCalendarTitle => 'Enhetskalender';

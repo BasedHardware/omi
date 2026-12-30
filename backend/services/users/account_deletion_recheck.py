@@ -73,7 +73,10 @@ def _storage_targets(uid: str, *, include_expiring: bool) -> list[tuple[str, tup
     batch_bucket = (os.getenv('BUCKET_BATCH_PIPELINE') or '').strip() or None
     if batch_bucket and stage:
         owner = privacy_owner_key(uid)
-        batch_prefixes = [f'batch-pipeline/batch_pipeline_{stage}/owners/{owner}/']
+        batch_prefixes = [
+            f'batch-pipeline/batch_pipeline_{stage}/owners/{owner}/',
+            f'batch-pipeline/batch_pipeline_{stage}/session-held/owners/{owner}/',
+        ]
         if include_expiring:
             batch_prefixes.append(f'batch-pipeline/batch_pipeline_{stage}/session-staging/owners/{owner}/')
         targets.append((batch_bucket, tuple(batch_prefixes)))

@@ -20,6 +20,7 @@ void main() {
     SharedPreferences.setMockInitialValues({
       'btDevice': '{"id":"AA:BB"}',
       'deviceName': 'Omi',
+      'singleTapAction': 3,
       'doubleTapAction': 2,
       'showShortConversations': true,
       'uid': 'user-123',
@@ -103,6 +104,7 @@ void main() {
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getString('btDevice'), '{"id":"AA:BB"}');
     expect(prefs.getString('deviceName'), 'Omi');
+    expect(prefs.getInt('singleTapAction'), 3);
     expect(prefs.getInt('doubleTapAction'), 2);
     expect(prefs.getBool('showShortConversations'), isTrue);
   });

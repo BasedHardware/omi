@@ -17,6 +17,7 @@ import 'package:omi/utils/platform/platform_manager.dart';
 
 import '../helpers/render_shells.dart';
 import '../spine/c7_registry_test.dart' show RecordingAdapter;
+import 'paid_cancel_fixture.dart';
 
 // The last cancel step of the cancel-flow test (product/experiments/cancel-flow-offer.md), drawn with the real
 // widgets: control, each offer, and the confirm step where the amount billed leads (App Review 3.1.2). Layout is
@@ -95,11 +96,13 @@ void main() {
     Brightness brightness = Brightness.light,
     String Function(AppLocalizations l10n)? reason,
     bool acceptOk = true,
+    wire.GeneratedPaidRenewalOfferResponse? paid,
   }) async {
     await pumpRenderApp(
       tester,
       CancelSubscriptionFlow(
         loadOffer: () async => null,
+        loadPaidOffer: () async => paid,
         loadTestOffer: (_) async => answer,
         acceptTestOffer: (_) async => acceptOk,
       ),
@@ -127,6 +130,18 @@ void main() {
 
   for (final brightness in Brightness.values) {
     final tone = brightness.name;
+
+    for (final yearly in [false, true]) {
+      final interval = yearly ? 'year' : 'month';
+      testWidgets('paid renewal, $interval, $tone', (tester) async {
+        await lastStep(tester, paidSubscription(), null, paid: paidQuote(yearly: yearly), brightness: brightness);
+        await tester
+            .tap(find.text(AppLocalizations.of(tester.element(find.byType(OmiButton).last)).cancelSubscription));
+        await settleRenderFrames(tester, frames: 10);
+        expect(find.byKey(const ValueKey('cancel_paid_offer_price')), findsOneWidget);
+        await captureRenderFrame(tester, 'cancel-paid-$interval-$tone');
+      });
+    }
 
     testWidgets('control, $tone', (tester) async {
       await lastStep(tester, _trial(),
@@ -164,6 +179,34 @@ void main() {
       await lastStep(tester, _trial(), moreDays, brightness: brightness, reason: (l) => l.cancelReasonNotUsing);
       await captureRenderFrame(tester, 'cancel-flow-offer-more-days-$tone');
     });
+
+    for (final (offer, group, amount) in [
+      ('trial_to_30', 'yearly_trial', 26991),
+      ('trial_to_45', 'monthly_trial', 2999),
+    ]) {
+      testWidgets('longer trial, $offer, $tone', (tester) async {
+        final end = _s(_trialEnd.add(const Duration(days: 23)));
+        await lastStep(
+            tester,
+            _trial(),
+            wire.GeneratedCancelFlowOfferResponse(
+              experiment: 'cancel-trial-extension',
+              arm: 'extend_offer',
+              offer: offer,
+              group: group,
+              trialEnd: end,
+              renewalAmount: amount,
+              chargeDate: end,
+              currency: 'usd',
+            ),
+            brightness: brightness);
+        await tester
+            .tap(find.text(AppLocalizations.of(tester.element(find.byType(OmiButton).last)).cancelSubscription));
+        await settleRenderFrames(tester, frames: 10);
+        expect(find.byKey(const ValueKey('cancel_trial_offer_price')), findsOneWidget);
+        await captureRenderFrame(tester, 'cancel-$offer-$tone');
+      });
+    }
 
     testWidgets('trial, another reason, the accept fails, $tone', (tester) async {
       await lastStep(tester, _trial(), moreDays,

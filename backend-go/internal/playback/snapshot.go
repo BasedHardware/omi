@@ -327,6 +327,12 @@ func Snapshot(id string, owner Doc, recordings map[string]Doc) (Plan, error) {
 			}
 		}
 		source, r := Resolve(id, owner, alias, recordings)
+		_, badAlias := alias["chunk_spans"].(string)
+		_, badSource := source["chunk_spans"].(string)
+		if badAlias || badSource {
+			parts = append(parts, Doc{"piece": piece, "damaged": true})
+			continue
+		}
 		entry, err := p.add(piece, source, r, started)
 		if err != nil {
 			return Plan{}, err

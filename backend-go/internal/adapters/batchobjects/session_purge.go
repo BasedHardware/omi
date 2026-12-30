@@ -17,7 +17,7 @@ var (
 	ErrStagingChunk  = errors.New("invalid session staging chunk")
 )
 
-// RemoveStaged addresses only the session staging subtree. A chunk key comes from the
+// RemoveStaged addresses both chunk stores within the same erase gate. A chunk key comes from the
 // owner's SQL rows and narrows a conversation purge to that chunk's versions.
 // It stops cleanly once spent says so, and reports whether everything is gone.
 func (s SessionObjects) RemoveStaged(ctx context.Context, uid, chunk string, spent func() bool) (bool, error) {
@@ -32,12 +32,18 @@ func (s SessionObjects) RemoveStaged(ctx context.Context, uid, chunk string, spe
 		}
 		prefix += chunk + "/"
 	}
-	for {
-		gone, err := s.deletePage(ctx, prefix, spent)
-		if err != nil || gone || spent() {
-			return gone, err
+	for _, root := range []string{prefix, heldPrefix(prefix)} {
+		for {
+			gone, err := s.deletePage(ctx, root, spent)
+			if err != nil || !gone && spent() {
+				return false, err
+			}
+			if gone {
+				break
+			}
 		}
 	}
+	return true, nil
 }
 
 func (s SessionObjects) deletePage(ctx context.Context, prefix string, spent func() bool) (bool, error) {

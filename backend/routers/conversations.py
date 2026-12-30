@@ -35,6 +35,7 @@ import database._client as db_client_module
 import database.action_items as action_items_db
 import database.redis_db as redis_db
 from database import processing_attention as attention_db
+from database import recording_writes
 from database.account_deletion_marker import account_deletion_blocks_user_work
 import database.users as users_db
 from utils.unsourced_reminders import cancel_unsourced_reminders, unsourced
@@ -1554,6 +1555,8 @@ def _prepare_reprocess(
                                 emit_title=None if preserve_title else lambda text: emit('title', text),
                             )
                         )
+                token = recording_writes.admission.set((uid, conversation_id))
+                stack.callback(recording_writes.admission.reset, token)
                 result = execute_reprocess(
                     uid,
                     conversation_id,
@@ -1576,6 +1579,8 @@ def _prepare_reprocess(
             raise _restore_retry_http_exception() from error
         except Exception as error:
             attention_db.finish(uid, operation, 'failed')
+            if isinstance(error, recording_writes.SourceChanged):
+                raise HTTPException(status_code=404, detail='Conversation not found') from error
             retry_response = error
             if isinstance(error, (ProcessingNotCompleted, ProcessingPersistenceFenced)):
                 retry_response = reprocess_not_completed_http_exception(error)
@@ -2098,8 +2103,20 @@ def get_conversations(
         check_finish_deadline()
         admissions = transcribing_hold.read_admissions(uid, rows, budget=budget)
         history = history_gate.HistoryGate(uid)
-        for row in rows:
+        views = media_disclosure.page_views(
+            uid,
+            rows,
+            budget,
+            lambda ids: conversations_db.get_conversations_by_id_without_photos(
+                uid, ids, include_discarded, read_budget=budget
+            ),
+            capture=status_filter == ['in_progress'],
+        )
+        for stored in rows:
             check_finish_deadline()
+            row = views.get(stored.get('id'), stored)
+            if row is None:
+                continue
             projected = history.row(
                 historical_projection.project(
                     transcribing_hold.project(
@@ -2112,7 +2129,7 @@ def get_conversations(
             if wall_budget:
                 redact_conversations_for_list([projected])
                 check_finish_deadline()
-            finished.append((projected, checkpoints.get(id(row))))
+            finished.append((projected, checkpoints.get(id(stored))))
         if not wall_budget:
             redact_conversations_for_list([row for row, _ in finished])
 
@@ -2798,7 +2815,7 @@ def delete_conversation(
     condition = None
     voice_samples_too = cascade and delete_was_tapped(http_request)
     everything = conversation_tombstones.DeleteScope.EVERYTHING
-    asked_again = wider = False
+    asked_again = wider = already_deleted = False
     if values:
         condition = conversation_tombstones.DeleteCondition(_parse_delete_revision(values), cascade, voice_samples_too)
     else:
@@ -2810,18 +2827,18 @@ def delete_conversation(
             if taken_over:
                 voice_samples_too = None  # the voices live on in the merged conversation
             # An app removed it by itself and left the voice samples. Now a person asks.
-            if deleted and observed_row is None and voice_samples_too:
+            gone = deleted and observed_row is None
+            if gone and voice_samples_too:
                 asked_again = conversation_tombstones.left_voice_samples(uid, conversation_id)
-            # The delete on record covered less than this one does.
             wider = deleted and cascade and wider_delete.adds(uid, conversation_id, everything)
             asked_again = asked_again or (wider and observed_row is None)
+            if (already_deleted := gone and not asked_again) and not _legal_hold_defers_delete(uid):
+                conversations_db.delete_pipeline_ledger_row(uid, conversation_id)
         except Exception as error:
             raise HTTPException(
                 status_code=503, detail='Conversation storage deletion is busy, please retry'
             ) from error
-        if (deleted and observed_row is None and not asked_again) or (
-            observed_row and observed_row.get('sync_merged_into')
-        ):
+        if already_deleted or (observed_row and observed_row.get('sync_merged_into')):
             return Response(status_code=204, headers={'X-Omi-Delete-Outcome': 'already_deleted'})
 
     try:
@@ -3880,9 +3897,8 @@ def _get_conversation_to_share(uid: str, conversation_id: str, *, allow_hidden_h
     Stored note text can still hold transcript ids in parentheses. They are taken out for a shared
     page, its Markdown and JSON copies and the summary email.
     """
-    return present_shared_note(
-        _get_valid_conversation_by_id(uid, conversation_id, allow_hidden_history=allow_hidden_history)
-    )
+    raw = _get_valid_conversation_by_id(uid, conversation_id, allow_hidden_history=allow_hidden_history)
+    return conversations_db.SnapshotRow.projected(raw, present_shared_note(raw))
 
 
 def _require_shareable_conversation(uid: str, conversation_id: str) -> None:
