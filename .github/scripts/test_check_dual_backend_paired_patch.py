@@ -81,7 +81,23 @@ class PairedPatchTests(unittest.TestCase):
 
     def test_graduation_deleting_a_python_route_passes(self) -> None:
         graduated = PY_BASE.split("\n\n@router.delete")[0].replace("return 1", "return 3")
+        self.assertEqual(self.run_check({PY: graduated, GO: GO_BASE + "// changed\n"})[0], 1)
+        graduated = PY_BASE.split("\n\n@router.delete")[0]
         self.assertEqual(self.run_check({PY: graduated, GO: GO_BASE + "// changed\n"})[0], 0)
+
+    def test_changed_helper_counts_for_its_file(self) -> None:
+        self.base = self.commit({PY: PY_BASE + "\n\ndef _shape():\n    return 1\n"})
+        files = {PY: PY_BASE + "\n\ndef _shape():\n    return 2\n", GO: GO_BASE + "// changed\n"}
+        self.assertEqual(self.run_check(files)[0], 1)
+
+    def test_go_paths_joined_to_a_version_prefix_count(self) -> None:
+        files = {
+            "backend/routers/apps.py": "@router.post('/v1/apps/enable')\ndef enable():\n    return 1\n",
+            "backend-go/internal/api/appswrite/unit.go": (
+                'package a\n\nvar p = "/v1/" + path\nvar r = route("POST", "apps/enable", "enable")\n'
+            ),
+        }
+        self.assertEqual(self.run_check(files)[0], 1)
 
     def test_deleted_router_file_with_go_edit_passes(self) -> None:
         self.assertEqual(self.run_check({PY: None, GO: GO_BASE + "// changed\n"})[0], 0)

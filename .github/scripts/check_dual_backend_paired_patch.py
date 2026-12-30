@@ -3,13 +3,14 @@
 
 R-20261230-02 keeps Python open (no freeze) and has the Go loop re-port changed Python routes, so
 one PR should edit one side. A domain is the path segment after /vN in the touched Python router
-files and Go api units. Deletion-only files never count, removing a Python route (graduation)
-clears its domain, and a `DUAL_BACKEND_REASON:` PR-body line declares a shared contract change.
+files and Go api units. In Python only added or modified definitions count, so deleting a route
+(graduation) does not, and a `DUAL_BACKEND_REASON:` PR-body line declares a shared contract change.
 """
 
 from __future__ import annotations
 
 import argparse
+import ast
 import os
 import re
 import subprocess
@@ -19,7 +20,8 @@ ROUTERS = "backend/routers/"
 GO_API = "backend-go/internal/api/"
 DOMAIN = re.compile(r"""['"`](?:[A-Z]+ )?/v\d+/([\w-]+)""")
 PREFIX = re.compile(r"""(\w*router)\s*=\s*APIRouter\([^)]*?prefix\s*=\s*['"]([^'"]*)""")
-ROUTE = re.compile(r"""@(\w*router)\.(get|post|put|patch|delete|head|websocket|api_route)\(\s*(['"])(.*?)\3""")
+# Go units also pass the path without /vN to a route helper: route("POST", "apps/enable", ...).
+GO_RELATIVE = re.compile(r'''"(?:GET|POST|PUT|PATCH|DELETE|HEAD)",\s*(?:\w+\s*\+\s*)?"/?(?!v\d+/)([\w-]+)''')
 REASON = re.compile(r"^DUAL_BACKEND_REASON:[ \t]*\S", re.MULTILINE)
 
 
@@ -39,9 +41,50 @@ def is_go_handler(path: str) -> bool:
     return path.startswith(GO_API) and name.endswith(".go") and not name.endswith(("_test.go", "_gen.go", ".pb.go"))
 
 
-def routes(source: str) -> set[tuple[str, str]]:
+def definitions(path: str, source: str) -> dict[tuple[str, str], str]:
+    """Top-level code of a router file: routes keyed by (method, full path), the rest by (file, name)."""
     prefixes = dict(PREFIX.findall(source))
-    return {(method, prefixes.get(router, "") + path) for router, method, _, path in ROUTE.findall(source)}
+    found: dict[tuple[str, str], str] = {}
+    for node in ast.parse(source).body:
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            continue
+        dump = ast.dump(node)
+        keys = [
+            (call.func.attr, prefixes.get(getattr(call.func.value, "id", ""), "") + call.args[0].value)
+            for call in getattr(node, "decorator_list", [])
+            if isinstance(call, ast.Call)
+            and isinstance(call.func, ast.Attribute)
+            and getattr(call.func.value, "id", "").endswith("router")
+            and call.args
+            and isinstance(call.args[0], ast.Constant)
+        ]
+        for key in keys or [(path, getattr(node, "name", dump))]:
+            found[key] = dump
+    return found
+
+
+def python_domains(base: str, head: str, paths: list[str]) -> set[str]:
+    """Domains of the added or modified code; a changed helper stands for every route in its file."""
+    before: dict[tuple[str, str], str] = {}
+    for path in paths:
+        before |= definitions(path, show(base, path))
+    domains: set[str] = set()
+    for path in paths:
+        source = show(head, path)
+        for key, dump in definitions(path, source).items():
+            if before.get(key) != dump:
+                domains.update(DOMAIN.findall(source if key[0] == path else f"'{key[1]}"))
+    return domains
+
+
+def go_domains(head: str, units: set[str]) -> set[str]:
+    domains: set[str] = set()
+    for unit in units:
+        for path in git("ls-tree", "-r", "--name-only", head, "--", f"{GO_API}{unit}/").splitlines():
+            if is_go_handler(path):
+                source = show(head, path)
+                domains.update(DOMAIN.findall(source), GO_RELATIVE.findall(source))
+    return domains
 
 
 def overlapping_domains(base: str, head: str) -> set[str]:
@@ -50,27 +93,12 @@ def overlapping_domains(base: str, head: str) -> set[str]:
         line.split("\t", 2)
         for line in git("diff", "--numstat", "--no-renames", merge_base, head, "--", ROUTERS, GO_API).splitlines()
     ]
-    # Files with no added lines are pure removals.
-    python = [path for added, _, path in changed if added != "0" and path.startswith(ROUTERS) and path.endswith(".py")]
+    python = [path for _, _, path in changed if path.startswith(ROUTERS) and path.endswith(".py")]
+    # Go files with no added lines are pure removals.
     units = {path[len(GO_API) :].split("/")[0] for added, _, path in changed if added != "0" and is_go_handler(path)}
     if not (python and units):
         return set()
-    python_domains = {domain for path in python for domain in DOMAIN.findall(show(head, path))}
-    go_domains = {
-        domain
-        for unit in units
-        for path in git("ls-tree", "-r", "--name-only", head, "--", f"{GO_API}{unit}/").splitlines()
-        if is_go_handler(path)
-        for domain in DOMAIN.findall(show(head, path))
-    }
-    before: set[tuple[str, str]] = set()
-    after: set[tuple[str, str]] = set()
-    for _, _, path in changed:
-        if path.startswith(ROUTERS):
-            before |= routes(show(merge_base, path))
-            after |= routes(show(head, path))
-    graduated = {domain for _, path in before - after for domain in DOMAIN.findall(f"'{path}")}
-    return (python_domains & go_domains) - graduated
+    return python_domains(merge_base, head, python) & go_domains(head, units)
 
 
 def main(argv: list[str] | None = None) -> int:
