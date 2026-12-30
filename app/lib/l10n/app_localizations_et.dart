@@ -18611,4 +18611,19 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get connectDotSetUp => 'Seadista Dot-is';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'Võrguühenduseta · Uuendatud $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'Värskendamine nurjus · Uuendatud $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'Viimati uuendatud $time';
+  }
 }

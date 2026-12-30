@@ -18618,4 +18618,19 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get connectDotSetUp => 'Thiết lập trên Dot';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'Ngoại tuyến · Đã cập nhật $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'Không thể làm mới · Đã cập nhật $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'Cập nhật lần cuối $time';
+  }
 }

@@ -18696,4 +18696,19 @@ class AppLocalizationsMk extends AppLocalizations {
 
   @override
   String get connectDotSetUp => 'Постави во Dot';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'Офлајн · Ажурирано $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'Освежувањето не успеа · Ажурирано $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'Последно ажурирано $time';
+  }
 }

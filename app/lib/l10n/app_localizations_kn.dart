@@ -18673,4 +18673,19 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get connectDotSetUp => 'Dot ನಲ್ಲಿ ಸೆಟಪ್ ಮಾಡಿ';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'ಆಫ್‌ಲೈನ್ · $time ನಲ್ಲಿ ನವೀಕರಣ ಮಾಡಲಾಗಿದೆ';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'ರಿಫ್ರೆಶ್ ಮಾಡಲಾಗಲಿಲ್ಲ · $time ನಲ್ಲಿ ನವೀಕರಣ ಮಾಡಲಾಗಿದೆ';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'ಕೊನೆಯ ನವೀಕರಣ $time';
+  }
 }
