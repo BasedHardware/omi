@@ -331,6 +331,16 @@ def test_backoff_is_fenced_doubles_to_an_hour_and_a_commit_clears_it(strict):
     assert strict.rows[L]['v3_backoff_until'] is None and strict.rows[L]['v3_blocked_count'] == 0
 
 
+def test_queued_go_chase_respects_seal_switch(strict, monkeypatch):
+    strict.rows[R] = {'go_record_chase': True}
+    monkeypatch.setenv('GO_RECORD_SEAL', 'false')
+    assert not leases.go_chase_allowed('synthetic', 'r')
+    monkeypatch.setenv('GO_RECORD_SEAL', 'true')
+    assert leases.go_chase_allowed('synthetic', 'r')
+    strict.rows[R]['deleted'] = True
+    assert not leases.go_chase_allowed('synthetic', 'r')
+
+
 def test_go_chase_can_retire_expired_park_but_not_explicit_holds(strict):
     token = leases.acquire('synthetic', 'builder', firestore_client=strict)
     assert store.record_blocked('synthetic', token, 'target_exists', firestore_client=strict)

@@ -7,6 +7,7 @@ import logging
 import threading
 from time import monotonic
 from google.cloud import firestore
+from config.refactor_modes import default_on
 from database.account_deletion_marker import account_deletion_document
 from database.account_deletion_policy import account_deletion_marker_blocks_access
 from database.transcript_pointer import run_preloaded_transaction_with_contention_retry
@@ -129,6 +130,8 @@ def require_current_row(row, token, now):
 
 
 def go_chase_allowed(uid, cid):
+    if not default_on('GO_RECORD_SEAL'):
+        return False
     client = get_firestore_client()
     lease = lease_ref(client, uid, 'builder').get().to_dict() or {}
     if go_recovery_blocked(lease):
