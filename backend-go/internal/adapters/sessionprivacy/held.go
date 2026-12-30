@@ -46,26 +46,26 @@ const heldDue = `c.staging_purge_at IS NULL AND (
 func (s Store) PurgeHeld(ctx context.Context, after *HeldCursor, e Eraser, remove func(context.Context, string, string, func() bool) (bool, error)) error {
 	var next HeldCursor
 	var due bool
-	err := s.pool.QueryRow(ctx, `WITH page AS MATERIALIZED (
+	scanErr := s.pool.QueryRow(ctx, `WITH page AS MATERIALIZED (
  SELECT uid,chunk_key,COALESCE((`+heldDue+`),false) AS due
  FROM session_chunks c WHERE (uid,chunk_key)>($1,$2) ORDER BY uid,chunk_key LIMIT 4096
- ), candidate AS (SELECT * FROM page WHERE due ORDER BY uid,chunk_key LIMIT 1)
- SELECT * FROM (SELECT * FROM candidate UNION ALL
- (SELECT * FROM page ORDER BY uid DESC,chunk_key DESC LIMIT 1)) choices
+ ), candidate AS (SELECT uid,chunk_key,due FROM page WHERE due ORDER BY uid,chunk_key LIMIT 1)
+ SELECT uid,chunk_key,due FROM (SELECT uid,chunk_key,due FROM candidate UNION ALL
+ (SELECT uid,chunk_key,due FROM page ORDER BY uid DESC,chunk_key DESC LIMIT 1)) choices
  ORDER BY due DESC,uid,chunk_key LIMIT 1`, after.owner, after.key).Scan(&next.owner, &next.key, &due)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(scanErr, pgx.ErrNoRows) {
 		*after = HeldCursor{}
 		return nil
 	}
-	if err != nil {
-		return err
+	if scanErr != nil {
+		return scanErr
 	}
 	*after = next
 	if !due {
 		return nil
 	}
 	ctx, work := e.slice(ctx)
-	err = pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+	txErr := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		locked, err := tryOwner(ctx, tx, next.owner)
 		if err != nil || !locked {
 			return err
@@ -94,9 +94,9 @@ func (s Store) PurgeHeld(ctx context.Context, after *HeldCursor, e Eraser, remov
  WHERE uid=$1 AND chunk_key=$2`, next.owner, next.key, pinned)
 		return err
 	})
-	work.end(ctx, err)
-	if errors.Is(err, errHeld) || errors.Is(err, ErrMore) {
+	work.end(ctx, txErr)
+	if errors.Is(txErr, errHeld) || errors.Is(txErr, ErrMore) {
 		return nil
 	}
-	return err
+	return txErr
 }
