@@ -134,8 +134,8 @@ void main() {
           ),
         );
 
-        // Within the 2-second grace window: never appears.
-        await tester.pump(const Duration(milliseconds: 500));
+        // Within the 5-second grace window: never appears.
+        await tester.pump(const Duration(seconds: 2));
         expect(find.byKey(const Key('home_freshness_line')), findsNothing);
 
         // Fast fetch completes and refreshes timestamp before grace expires.
@@ -150,7 +150,7 @@ void main() {
             ),
           ),
         );
-        await tester.pump(const Duration(seconds: 3));
+        await tester.pump(const Duration(seconds: 6));
         expect(find.byKey(const Key('home_freshness_line')), findsNothing);
       });
     });
@@ -169,7 +169,7 @@ void main() {
           ),
         );
 
-        await tester.pump(const Duration(milliseconds: 1900));
+        await tester.pump(const Duration(milliseconds: 4900));
         expect(find.byKey(const Key('home_freshness_line')), findsNothing);
 
         await tester.pump(const Duration(milliseconds: 200));

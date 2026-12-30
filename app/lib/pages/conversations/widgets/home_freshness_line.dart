@@ -21,7 +21,7 @@ import 'package:omi/utils/l10n_extensions.dart';
 ///   and smoothly collapses to 0 px once fresh data lands.
 class HomeFreshnessLine extends StatefulWidget {
   static const Duration staleThreshold = Duration(hours: 2);
-  static const Duration initialLoadGrace = Duration(seconds: 2);
+  static const Duration initialLoadGrace = Duration(seconds: 5);
 
   const HomeFreshnessLine({
     super.key,
