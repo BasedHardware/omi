@@ -51,8 +51,6 @@ if [ -n "$filter" ]; then
 fi
 if [ "$depth" != 0 ]; then
   fetch_args+=("--depth=$depth")
-elif [ -f "$git_dir/shallow" ]; then
-  fetch_args+=(--unshallow)
 fi
 fetch_args+=(origin)
 if [ "$depth" = 0 ]; then
@@ -98,7 +96,13 @@ while :; do
   # A killed checkout leaves locks that block every retry.
   rm -f "$git_dir/index.lock" "$git_dir/shallow.lock" "$git_dir/config.lock" \
     "$git_dir/HEAD.lock" "$git_dir/info/sparse-checkout.lock"
-  if git -c protocol.version=2 fetch "${fetch_args[@]}" && materialize; then
+  # Checked on every attempt: a fetch that completed the history before its
+  # checkout failed would make a repeated --unshallow fatal.
+  unshallow=""
+  if [ "$depth" = 0 ] && [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+    unshallow=--unshallow
+  fi
+  if git -c protocol.version=2 fetch ${unshallow:+"$unshallow"} "${fetch_args[@]}" && materialize; then
     exit 0
   fi
   remaining=$(( deadline - SECONDS ))

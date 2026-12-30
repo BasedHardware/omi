@@ -105,6 +105,21 @@ class RetryingCheckoutTests(unittest.TestCase):
         self.assertEqual(self.git("rev-list", "--count", "HEAD", cwd=self.clone), "4")
         self.assertEqual(self.git("rev-parse", "origin/main", cwd=self.clone), self.branch_head)
 
+    def test_checkout_failure_after_unshallowing_is_retried(self) -> None:
+        self.git("fetch", "-q", "--depth=1", "origin", self.sha, cwd=self.clone)
+        self.assertEqual(self.git("rev-parse", "--is-shallow-repository", cwd=self.clone), "true")
+        # A directory where git writes the new HEAD fails the checkout, not the fetch.
+        blocker = self.clone / ".git" / "HEAD.lock"
+        (blocker / "held").mkdir(parents=True)
+        shallow_after_failure = self.root / "shallow-after-failure"
+        backoff = f"git rev-parse --is-shallow-repository > '{shallow_after_failure}'\nrm -r '{blocker}'"
+        result = self.recover(sleep=backoff, FETCH_DEPTH="0")
+        self.assert_recovered(result, self.sha)
+        self.assertEqual(shallow_after_failure.read_text().strip(), "false")
+        self.assertEqual((self.root / "sleeps").read_text().split(), ["10"])
+        self.assertNotIn("--unshallow on a complete repository", result.stderr)
+        self.assertEqual(self.git("rev-list", "--count", "HEAD", cwd=self.clone), "4")
+
     def test_branch_names_check_out_the_local_branch(self) -> None:
         for ref in ("main", "refs/heads/main"):
             for depth in ("0", "1"):
