@@ -18,6 +18,10 @@ from utils.other.list_budget import ListReadBudgetExhausted
 _FIELDS = ('deleted_spans', SEND_BLOCKED)
 _MASK = (*_FIELDS, 'started_at', 'finished_at', 'owner_uid', 'recording', 'claims', 'data_protection_level')
 _LIMIT = 129
+_PAGES = 8
+_BATCH = 100
+_READ_ERRORS = (GoogleAPICallError, ListReadBudgetExhausted, RetryError, TimeoutError)
+DEFER_AT_MOST = timedelta(minutes=10)
 _MARK = [
     'delete_scope',
     'erases_voice_samples',
@@ -35,6 +39,7 @@ class Sources(dict):
         self.budget = budget
         self.records = {}
         self.incomplete = False
+        self.retryable = False
 
     def record(self, cid):
         if not isinstance(cid, str) or not cid or '/' in cid:
@@ -46,8 +51,9 @@ class Sources(dict):
                 timeout = min(2.0, self.budget.rpc_timeout()) if self.budget else 2.0
                 doc = self.markers.document(cid).get(field_paths=_MARK, timeout=timeout, retry=None)
                 self.records[cid] = dict(doc.to_dict() or {}, accepted=doc.create_time)
-            except (GoogleAPICallError, RetryError, TimeoutError, ListReadBudgetExhausted):
+            except _READ_ERRORS:
                 self.records[cid] = None
+                self.incomplete = self.retryable = True
         return self.records[cid]
 
 
@@ -101,7 +107,10 @@ def _timed(row):
 
 
 def evidence(uid, rows, *, client=None, budget=None, cards=False):
-    """None means incomplete. Two separate queries include documents that lack the other field."""
+    """None or ``incomplete`` means unknown. Incomplete sources still prove what they hold.
+
+    Two separate queries include documents that lack the other field.
+    """
     targets = [
         r for r in rows if has_sync(r) or (cards and 'transcript_segments' not in r and r.get('v3_recording_ids'))
     ]
@@ -110,6 +119,7 @@ def evidence(uid, rows, *, client=None, budget=None, cards=False):
 
     from database.transcript_pointer import (
         TranscriptPointerError,
+        TranscriptPointerFetchError,
         TranscriptSegmentsDecodeError,
         decode_stored_transcript,
     )
@@ -121,17 +131,23 @@ def evidence(uid, rows, *, client=None, budget=None, cards=False):
             budget.charge(max(1, len(docs)))
         return docs
 
+    loaded = None
     try:
         client = client if client is not None else get_firestore_client()
         coll = client.collection('users').document(uid).collection('conversations')
+        loaded = Sources(coll.parent, budget)
         found = {}
         overflow = False
         for field in _FIELDS:
-            docs = read(coll.where(filter=FieldFilter(field, '!=', [])), 65)
+            try:
+                docs = read(coll.where(filter=FieldFilter(field, '!=', [])), 65)
+            except _READ_ERRORS:
+                loaded.incomplete = loaded.retryable = True
+                continue
             overflow |= len(docs) == 65
             found.update((doc.id, doc) for doc in docs)
         if not found:
-            return {}
+            return loaded
         left = min(instant(r['started_at']) for r in targets) - sync_repeats.WINDOW
         ends = []
         for row in targets:
@@ -142,54 +158,95 @@ def evidence(uid, rows, *, client=None, budget=None, cards=False):
         right = max(ends) + sync_repeats.WINDOW
         if overflow:
             query = coll.where(filter=FieldFilter('started_at', '>=', left - timedelta(days=1)))
-            docs = read(query.where(filter=FieldFilter('started_at', '<=', right)), _LIMIT)
-            if len(docs) == _LIMIT:
-                return None
-            found.update((doc.id, doc) for doc in docs)
+            query = query.where(filter=FieldFilter('started_at', '<=', right)).order_by('started_at')
+            for _ in range(_PAGES):
+                try:
+                    docs = read(query, _LIMIT)
+                except _READ_ERRORS:
+                    loaded.incomplete = loaded.retryable = True
+                    break
+                found.update((doc.id, doc) for doc in docs)
+                if len(docs) < _LIMIT:
+                    break
+                query = query.start_after(docs[-1])
+            else:
+                loaded.incomplete = True
         near = {}
         for rid, doc in found.items():
             raw = doc.to_dict()
-            if any(a < right and b > left for a, b in cut_windows(raw)):
-                if raw.get('owner_uid', uid) != uid or raw.get('data_protection_level') == 'private':
-                    return None
-                near[rid] = doc
-        if not near:
-            return {}
-        if budget:
+            try:
+                if not any(a < right and b > left for a, b in cut_windows(raw)):
+                    continue
+            except (ValueError, OverflowError):
+                loaded.incomplete = True
+                continue
+            if raw.get('owner_uid', uid) != uid or raw.get('data_protection_level') == 'private':
+                loaded.incomplete = True
+                continue
+            near[rid] = doc
+        if budget and near:
             budget.charge(len(near))
-        loaded = Sources(coll.parent, budget)
-        for doc in client.get_all(
-            [d.reference for d in near.values()],
-            field_paths=['transcript_segments', 'transcript_segments_compressed'],
-            timeout=min(2.0, budget.rpc_timeout()) if budget else 2.0,
-            retry=None,
-        ):
-            if not doc.exists or doc.update_time != near[doc.id].update_time:
-                return None
-            raw = doc.to_dict()
-            lines = decode_stored_transcript(
-                uid,
-                raw['transcript_segments'],
-                bool(raw.get('transcript_segments_compressed')),
-                require_decryption=True,
-            )
-            if not lines:
-                return None
-            loaded[doc.id] = dict(near[doc.id].to_dict(), transcript_segments=lines, updated_at=doc.update_time)
-        return loaded if loaded.keys() == near.keys() else None
-    except (
-        GoogleAPICallError,
-        ListReadBudgetExhausted,
-        RetryError,
-        TimeoutError,
-        TranscriptPointerError,
-        TranscriptSegmentsDecodeError,
-        KeyError,
-        TypeError,
-        ValueError,
-        OverflowError,
-    ):
-        return None
+        refs = [d.reference for d in near.values()]
+        for at in range(0, len(refs), _BATCH):
+            for doc in client.get_all(
+                refs[at : at + _BATCH],
+                field_paths=['transcript_segments', 'transcript_segments_compressed'],
+                timeout=min(2.0, budget.rpc_timeout()) if budget else 2.0,
+                retry=None,
+            ):
+                if not doc.exists or doc.update_time != near[doc.id].update_time:
+                    continue
+                raw = doc.to_dict()
+                try:
+                    lines = decode_stored_transcript(
+                        uid,
+                        raw['transcript_segments'],
+                        bool(raw.get('transcript_segments_compressed')),
+                        require_decryption=True,
+                    )
+                    source = dict(near[doc.id].to_dict(), transcript_segments=lines, updated_at=doc.update_time)
+                    list(_timed(source))
+                except TranscriptPointerFetchError:
+                    continue
+                except (
+                    TranscriptPointerError,
+                    TranscriptSegmentsDecodeError,
+                    KeyError,
+                    TypeError,
+                    ValueError,
+                    OverflowError,
+                ):
+                    loaded.incomplete = True
+                else:
+                    # A record without lines has nothing to match.
+                    if lines:
+                        loaded[doc.id] = source
+                del near[doc.id]
+        if near:
+            # Missing, changed or unreadable just now. Another read can settle these.
+            loaded.incomplete = loaded.retryable = True
+        return loaded
+    except _READ_ERRORS:
+        if loaded is None:
+            return None
+        loaded.incomplete = loaded.retryable = True
+        return loaded
+    except (KeyError, TypeError, ValueError, OverflowError):
+        if loaded is None:
+            return None
+        loaded.incomplete = True
+        return loaded
+
+
+def can_retry(sources):
+    """Another read may tell what this one could not."""
+    return sources is None or getattr(sources, 'retryable', False)
+
+
+def defers_build(sources, eligible, now):
+    """Wait for the evidence, but never longer than DEFER_AT_MOST after the oldest recording became due."""
+    due = [r['v3_pending_since'] for r in eligible if r.get('v3_pending') and r.get('v3_pending_since')]
+    return can_retry(sources) and bool(due) and now - min(map(instant, due)) < DEFER_AT_MOST
 
 
 def copy_decision(mark, created):
@@ -235,7 +292,7 @@ def matching_lines(row, sources):
         sync.append(dict(start=a, end=b, text=s['text'], segment=s, conversation_id=row['id']))
     sync.sort(key=lambda line: line['start'])
     covers = {}
-    for rid, other in (sources or {}).items():
+    for rid, other in sources.items():
         if rid == row['id'] or rid in (row.get('v3_recording_ids') or ()):
             continue
         cuts = cut_windows(other)
@@ -246,23 +303,17 @@ def matching_lines(row, sources):
             for (start, end), span in zip(cuts, spans, strict=True):
                 if a < end and b > start:
                     covers.setdefault(span.get('conversation_id'), []).append(sync_repeats.Cover(a, b, segment['text']))
-    if sources is None:
-        covers[None] = []
     for cid, candidates in covers.items():
         matches = sync_repeats.hide(sync, candidates, recordings={row['id']: row})
         for line, match in zip(sync, matches, strict=True):
             a, b = line['start'], line['end']
             tokens = sync_repeats.Cover(a, b, line['text']).tokens
-            if (
-                sources is None
-                or line is not match
-                or any(
-                    tokens
-                    and c.tokens == tokens
-                    and a <= c.end + timedelta(seconds=2)
-                    and b >= c.start - timedelta(seconds=2)
-                    for c in candidates
-                )
+            if line is not match or any(
+                tokens
+                and c.tokens == tokens
+                and a <= c.end + timedelta(seconds=2)
+                and b >= c.start - timedelta(seconds=2)
+                for c in candidates
             ):
                 result.setdefault(cid, {})[line_key(line['segment'])] = (a, max(b, a + timedelta(microseconds=1)))
     return result
@@ -271,13 +322,18 @@ def matching_lines(row, sources):
 def selection(row, sources, *, card=None, existing=None):
     target = row if card is None else card
     ranges = own_windows(row, target.get('id')) if card is not None else cut_windows(row)
-    if not has_sync(row) or sources == {}:
+    if not has_sync(row):
+        return ranges, {}
+    if sources is None or getattr(sources, 'incomplete', False):
+        DECISIONS.labels('unavailable').inc()
+    if not sources:
+        # Unknown is not a match. Every line stays as stored.
         return ranges, {}
     created = target.get('_v3_created') if existing is not None else getattr(target, 'created', None)
     now = datetime.now(timezone.utc)
     omitted = {}
     for cid, lines in matching_lines(row, sources).items():
-        mark = None if sources is None else sources.record(cid)
+        mark = sources.record(cid)
         for key, (a, b) in lines.items():
             at = created
             if existing is not None and card is None:
@@ -293,10 +349,11 @@ def selection(row, sources, *, card=None, existing=None):
                     else existing.get(next(iter(owners)), {}).get('_v3_created') if len(owners) == 1 else None
                 )
             decision = copy_decision(mark, at)
-            if decision == 'unavailable' and sources is not None:
+            if decision == 'unavailable':
                 # Shared by every projection in the export page, including project_card.
                 sources.incomplete = True
             DECISIONS.labels(decision).inc()
-            if decision in ('later', 'unavailable'):
+            # An unread marker proves nothing. One by the person with no known order still withholds.
+            if decision == 'later' or (decision == 'unavailable' and mark is not None):
                 omitted[key] = a, b
     return ranges, omitted

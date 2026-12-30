@@ -122,7 +122,7 @@ OUTLINE_PUBLICATION_RESERVE_SECONDS = 15
 OUTLINE_PUBLICATION_DEADLINE = timedelta(hours=2)
 
 # end_priority.YIELD_REASON: a background pass that stepped aside for a waiting End takes the same way out.
-RACES = frozenset({'source_changed', 'lease_lost', end_priority.YIELD_REASON})
+RACES = frozenset({'source_changed', 'lease_lost', 'interval_evidence_unavailable', end_priority.YIELD_REASON})
 RACE_RETRY = timedelta(minutes=1)
 
 # Conflicts that fail identically until the data or code changes. Other races (summary/processing
@@ -1983,6 +1983,8 @@ async def _select_outline_groups(uid, groups, recordings, eligible, existing, co
             existing,
             existing.get(conversation_id),
         )
+        if recording_intervals.defers_build(copies, eligible, datetime.now(timezone.utc)):
+            raise Conflict('interval_evidence_unavailable')
     return selected
 
 
