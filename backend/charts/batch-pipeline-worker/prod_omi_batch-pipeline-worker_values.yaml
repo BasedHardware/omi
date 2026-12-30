@@ -260,6 +260,7 @@ worker:
 # git on purpose: batch is 100% and the final-pass allowlist only scopes one account's repair-time policy.
 # Rollback: recordSealRepair.suspend: true.
 recordSealRepair:
+  playbackIndexReadDerive: "shadow"
   # The separate projection rollout owns the queue consumer.
   projectionStandalone: true
   suspend: false

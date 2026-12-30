@@ -1223,9 +1223,17 @@
     "policy": "both",
     "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
   },
+  "backend/utils/sync/playback.py:get_conversation_raw_snapshot": {
+    "policy": "both",
+    "reason": "Playback-index read-time derivation during precache: reads only owner-scoped audio_files, recording_pieces, and deleted fields; returns no transcript or content."
+  },
   "backend/utils/sync/playback_build.py:get_conversation_raw_snapshot": {
     "policy": "both",
     "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
+  },
+  "backend/utils/sync/playback_index_demand.py:get_conversation_raw_snapshot": {
+    "policy": "both",
+    "reason": "Playback-index bounded read-time derivation in serve mode: reads only owner-scoped audio_files and deleted fields after bounded discovery completes; returns no transcript or content."
   },
   "backend/utils/sync/playback_metadata.py:get_conversation_raw_snapshot": {
     "policy": "both",
