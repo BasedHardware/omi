@@ -12,7 +12,7 @@ import pytest
 from database import _client, audio_purge
 from database.batch_pipeline_store import FirestoreStore
 from utils.batch_pipeline import recording_parts as parts, go_session
-from utils.other import storage
+from utils.other import recording_part_storage, storage
 from utils.other.local_storage import LocalBucket
 from utils.stt import local_vad
 from utils.sync.content_id import compute_sync_content_id
@@ -120,7 +120,7 @@ def test_refusal(upload, case, monkeypatch):
         def crash(*args):
             raise OSError('lost readback')
 
-        monkeypatch.setattr(storage, 'read_recording_part', crash)
+        monkeypatch.setattr(recording_part_storage, 'read_recording_part', crash)
     else:
         marker = dict(
             deleted_at=datetime.now(timezone.utc), started_at=datetime.fromtimestamp(1700000000, timezone.utc)

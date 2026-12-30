@@ -2158,6 +2158,14 @@ _add(
     DriverEntry(
         'database.missing_target_placement_reads.rows_touching',
         base={'uid': UID, 'start': T0, 'end': T1},
+        domains={'transaction': [None, ref_transaction()]},
+    )
+)
+_add(DriverEntry('database.recording_part_reads.due_reviews', base={'now': T1}))
+_add(
+    DriverEntry(
+        'database.recording_part_reads.deletion_markers',
+        base={'uid': UID, 'since': T0, 'transaction': ref_transaction()},
     )
 )
 _add(

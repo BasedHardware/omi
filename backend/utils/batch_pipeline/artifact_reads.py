@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+import os
 import threading
 import time
 
@@ -54,6 +55,19 @@ class ArtifactReadBudget:
     def release_reserved(self, size: int) -> None:
         with self._lock:
             self.downloaded_bytes -= size
+
+
+def make_status_read_budget(start: float | None) -> ArtifactReadBudget | None:
+    # ops_kill: 0 restores the SDK defaults. Keep configuration below the 30s GET cutoff.
+    try:
+        seconds = float(os.getenv('SYNC_STATUS_READ_DEADLINE_SECONDS', '8'))
+    except ValueError:
+        seconds = 8
+    if seconds == 0:
+        return None
+    if not 0 < seconds < 30:
+        seconds = 8
+    return ArtifactReadBudget((start if start is not None else time.monotonic()) + seconds, 0, 0)
 
 
 # One HTTP poll can cross several transactions (duplicate witness, coalesced

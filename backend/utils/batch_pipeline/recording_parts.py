@@ -6,9 +6,9 @@ import math
 import time
 
 from config.refactor_modes import default_on
+from database.recording_part_reads import COLLECTION, deletion_markers, due_reviews
 
 PREFIX = 'part_'
-COLLECTION = 'recording_part_jobs'
 
 
 def _job(client, uid, handle):
@@ -83,7 +83,6 @@ def _touching(client, tx, uid, start, end):
 
 
 def _authority(client, tx, uid, context):
-    from google.cloud.firestore_v1 import FieldFilter
     from database.batch_pipeline_privacy import read_batch_owner_snapshot
     from database.late_rollover_reads import DELETION_PAGE
     from utils.batch_pipeline.late_rollover import RESTRICTED, _closed_live
@@ -128,15 +127,8 @@ def _authority(client, tx, uid, context):
         windows.append(_window(cid, row))
     if windows != context.get('windows', windows):
         raise _RecordingChanged('recording bounds changed')
-    query = (
-        client.collection('users')
-        .document(uid)
-        .collection('deleted_conversations')
-        .where(filter=FieldFilter('deleted_at', '>=', datetime.fromtimestamp(context['start'], timezone.utc)))
-        .select(['started_at', 'finished_at', 'has_merged_sources'])
-        .limit(DELETION_PAGE)
-    )
-    deleted = [_window(doc.id, doc.to_dict()) for doc in query.stream(transaction=tx)]
+    markers = deletion_markers(client, uid, datetime.fromtimestamp(context['start'], timezone.utc), tx)
+    deleted = [_window(doc.id, doc.to_dict()) for doc in markers]
     if len(deleted) >= DELETION_PAGE or any(
         d['id'] in ids or d['start'] < context['end'] and d['end'] > context['start'] for d in deleted
     ):
@@ -173,7 +165,7 @@ def take(store, uid, cid, sid, source, device, clock, content_id, paths):
     from database.legal_holds import external_write_fence
     from utils.batch_pipeline import go_session, record_wal_handoff
     from utils.batch_pipeline.recording_coverage import phone_clock_ahead
-    from utils.other.storage import store_recording_part
+    from utils.other.recording_part_storage import store_recording_part
     from utils.stt.local_vad import offline_pcm_speech_segments
 
     ahead = phone_clock_ahead(clock)
@@ -280,7 +272,7 @@ def take(store, uid, cid, sid, source, device, clock, content_id, paths):
 
 def status(uid, handle):
     from database._client import get_firestore_client, run_in_transaction
-    from utils.other.storage import read_recording_part
+    from utils.other.recording_part_storage import read_recording_part
 
     client = get_firestore_client()
     ref = _job(client, uid, handle)
@@ -432,7 +424,6 @@ def review(parts, proof, now, covered, erase):
 
 
 def sweep(client, now):
-    from google.cloud.firestore_v1 import FieldFilter
     from config.conversations_v3 import released_audio_purge_paused
     from database import legal_holds
     from database.batch_pipeline_store import FirestoreStore
@@ -441,13 +432,7 @@ def sweep(client, now):
     if not default_on('SYNC_PART_CUSTODY') or released_audio_purge_paused():
         return
     store = FirestoreStore(f'batch_pipeline_{current_stage()}', firestore_client=client)
-    for snapshot in (
-        client.collection_group(COLLECTION)
-        .where(filter=FieldFilter('state', '==', 'stored'))
-        .where(filter=FieldFilter('review_at', '<=', now))
-        .limit(16)
-        .stream()
-    ):
+    for snapshot in due_reviews(client, now):
         uid = snapshot.reference.parent.parent.id
         with legal_holds.destructive_operation_gate(uid, kind=legal_holds.AUDIO_GATE_KIND, firestore_client=client):
             row = snapshot.reference.get().to_dict()
