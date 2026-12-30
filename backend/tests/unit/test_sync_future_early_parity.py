@@ -284,9 +284,10 @@ def test_early_placement_and_coverage_implementations_are_main_bytes():
     ('baseline_path', 'moved_paths', 'excluded'),
     [
         # Plan C C11 deleted pipeline.py; its early-placement helpers moved verbatim.
-        # process_segment lost the backfill day cap (#25677); the reprocess callbacks run
-        # after placement (test_enrichment_callback_parity); _retrieve_file_paths_v2 is
-        # exercised against main's body directly below.
+        # process_segment lost the backfill day cap (#25677); the reprocess callbacks and
+        # _finalize_sync_audio_files (fenced audio_files save in test_playback_list_save.py)
+        # run after placement; _retrieve_file_paths_v2 is exercised against main's body
+        # directly below.
         (
             'backend/utils/sync/pipeline.py',
             (
@@ -299,6 +300,7 @@ def test_early_placement_and_coverage_implementations_are_main_bytes():
                 'process_segment',
                 '_reprocess_conversation_after_update',
                 '_reprocess_merged_conversations',
+                '_finalize_sync_audio_files',
             },
         ),
         (

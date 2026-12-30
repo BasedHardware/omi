@@ -1265,9 +1265,7 @@ class AnalyticsManager {
     );
   }
 
-  /// Maps native disconnect reason strings onto the closed registry enum.
-  /// `gatt_error_<code>` collapses to [DeviceDisconnectedDetailedReason.gattError];
-  /// the code itself travels in `reason_code`.
+  /// Maps native reasons to the registry, grouping `gatt_error_<code>` as `gatt_error` with a separate `reason_code`.
   @visibleForTesting
   static DeviceDisconnectedDetailedReason disconnectReasonFromNative(String? reason) {
     switch (reason) {
@@ -1275,6 +1273,8 @@ class AnalyticsManager {
         return DeviceDisconnectedDetailedReason.cleanDisconnect;
       case 'connection_timeout':
         return DeviceDisconnectedDetailedReason.connectionTimeout;
+      case 'discovery_timeout':
+        return DeviceDisconnectedDetailedReason.discoveryTimeout;
       case 'remote_device_terminated':
         return DeviceDisconnectedDetailedReason.remoteDeviceTerminated;
       case 'connection_failed_instant_passed':

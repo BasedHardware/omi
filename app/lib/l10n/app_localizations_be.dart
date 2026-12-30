@@ -586,6 +586,35 @@ class AppLocalizationsBe extends AppLocalizations {
       'Гэта адключыць прыладу ад пары, каб яе можна было падключыць да іншага тэлефона. Вы павінны будзеце перайсці ў Параметры > Bluetooth і забыць прыладу, каб завяршыць працэс.';
 
   @override
+  String get deviceLastKnownLocation => 'Апошняе вядомае месцазнаходжанне';
+
+  @override
+  String get deviceApproximateLocation => 'Прыблізкае апошняе месцазнаходжанне';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'Апошняя сувязь: $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'Апошняя сувязь: толькі што';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'Месцазнаходжанне захавана $when, да адключэння прылады';
+  }
+
+  @override
+  String get openInMaps => 'Адкрыць у мапах';
+
+  @override
+  String get deviceSaveLastLocation => 'Захаваць апошняе месцазнаходжанне';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'Дайце доступ да месцазнаходжання, каб убачыць, дзе ваша прылада адключыцца ў наступны раз.';
+
+  @override
   String get deviceNotConnected => 'Прылада не падключана';
 
   @override
@@ -18622,4 +18651,19 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String get connectDotSetUp => 'Наладзіць у Dot';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'Па-за сеткай · Абноўлена $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'Не ўдалося абнавіць · Абноўлена $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'Апошняе абнаўленне $time';
+  }
 }

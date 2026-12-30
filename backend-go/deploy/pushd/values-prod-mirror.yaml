@@ -1,3 +1,4 @@
+GO_RECORDING_SHADOW: "false"
 # Explicit Release overlay only, after confirming the reader KSA binding.
 enabled: true
 mode: mirror

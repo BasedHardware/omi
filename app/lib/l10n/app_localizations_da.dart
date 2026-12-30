@@ -587,6 +587,35 @@ class AppLocalizationsDa extends AppLocalizations {
       'Dette vil afparre enheden, så den kan tilsluttes en anden telefon. Du skal gå til Indstillinger > Bluetooth og glemme enheden for at fuldføre processen.';
 
   @override
+  String get deviceLastKnownLocation => 'Sidst kendte placering';
+
+  @override
+  String get deviceApproximateLocation => 'Omtrentlig sidste placering';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'Sidst set $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'Sidst set lige nu';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'Placering gemt $when, før forbindelsen blev afbrudt';
+  }
+
+  @override
+  String get openInMaps => 'Åbn i Kort';
+
+  @override
+  String get deviceSaveLastLocation => 'Gem sidste placering';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'Giv adgang til placering for at se, hvor din enhed mister forbindelsen næste gang.';
+
+  @override
   String get deviceNotConnected => 'Enhed ikke tilsluttet';
 
   @override
@@ -18579,4 +18608,19 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get connectDotSetUp => 'Konfigurer i Dot';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'Offline · Opdateret $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'Kunne ikke opdatere · Opdateret $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'Senest opdateret $time';
+  }
 }

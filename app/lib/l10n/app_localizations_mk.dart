@@ -588,6 +588,35 @@ class AppLocalizationsMk extends AppLocalizations {
       'Ово ќе го раскачи уредот така што може да се поврзи со друг телефон. Ќе мора да одите на Поставки > Bluetooth и да го заборавите уредот за завршување на процесот.';
 
   @override
+  String get deviceLastKnownLocation => 'Последна позната локација';
+
+  @override
+  String get deviceApproximateLocation => 'Приближна последна локација';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'Последно виден $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'Последно виден токму сега';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'Локацијата е зачувана $when, пред да се исклучи';
+  }
+
+  @override
+  String get openInMaps => 'Отвори во Мапи';
+
+  @override
+  String get deviceSaveLastLocation => 'Зачувај ја последната локација';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'Дозволете пристап до локација за да видите каде ќе се исклучи вашиот уред следниот пат.';
+
+  @override
   String get deviceNotConnected => 'Уредот не е поврзан';
 
   @override
@@ -18667,4 +18696,19 @@ class AppLocalizationsMk extends AppLocalizations {
 
   @override
   String get connectDotSetUp => 'Постави во Dot';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'Офлајн · Ажурирано $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'Освежувањето не успеа · Ажурирано $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'Последно ажурирано $time';
+  }
 }

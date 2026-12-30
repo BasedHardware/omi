@@ -6,11 +6,14 @@ import 'dart:isolate';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:crypto/crypto.dart';
 import 'package:device_info_plus/device_info_plus.dart';
+import 'package:flutter/foundation.dart' show compute;
+import 'package:flutter/services.dart' show MethodChannel, rootBundle;
 import 'package:http/http.dart' as http;
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/on_device/android_onnx_compatibility.dart';
 import 'package:omi/services/on_device/asr_model_catalog.dart';
 import 'package:omi/services/on_device/on_device_model.dart';
 import 'package:omi/services/on_device/on_device_settings.dart';
@@ -39,6 +42,12 @@ const Duration asrDownloadPowerPoll = Duration(seconds: 15);
 Future<AsrDevice> readAsrDevice() async {
   const ramKey = 'onDeviceTranscription.deviceRamMiB';
   final arm64 = Abi.current() == Abi.androidArm64;
+  var onnxCompatible = false;
+  try {
+    onnxCompatible = runsBundledOnnx();
+  } catch (e) {
+    Logger.debug('[SherpaModel] ONNX compatibility unknown: $e');
+  }
   final prefs = SharedPreferencesUtil();
   int? sdk;
   try {
@@ -46,11 +55,11 @@ Future<AsrDevice> readAsrDevice() async {
     sdk = info.version.sdkInt;
     final ram = info.physicalRamSize;
     if (ram > 0) await prefs.saveInt(ramKey, ram);
-    return AsrDevice(androidSdk: sdk, arm64: arm64, ramMiB: ram > 0 ? ram : null);
+    return AsrDevice(androidSdk: sdk, arm64: arm64, onnxCompatible: onnxCompatible, ramMiB: ram > 0 ? ram : null);
   } catch (e) {
     Logger.debug('[SherpaModel] device info unavailable: $e');
     final ram = prefs.getInt(ramKey);
-    return AsrDevice(androidSdk: sdk, arm64: arm64, ramMiB: ram > 0 ? ram : null);
+    return AsrDevice(androidSdk: sdk, arm64: arm64, onnxCompatible: onnxCompatible, ramMiB: ram > 0 ? ram : null);
   }
 }
 
@@ -152,6 +161,29 @@ class SherpaOnDeviceModel extends OnDeviceModel {
   /// The model this phone uses now, after [refresh].
   AsrChoice? get choice => _choice;
 
+  /// Held recordings can predate a language change. Keep one resumable
+  /// replay pack separate from the selected model and its settings.
+  SherpaOnDeviceModel? forHeldReplay(String language) {
+    final device = _device;
+    if (device == null || _choose(language: language, picked: _readSettings().asrModel, device: device).spec == null) {
+      return null;
+    }
+    return SherpaOnDeviceModel(
+      readDevice: _readDevice,
+      readSettings: _readSettings,
+      readLanguage: () => language,
+      root: () async => Directory('${(await _root()).path}/held'),
+      checkConnectivity: _checkConnectivity,
+      connectivityChanges: _connectivityChanges,
+      power: _power,
+      newClient: _newClient,
+      hashFile: _hashFile,
+      openRecognizer: _openRecognizer,
+      choose: _choose,
+      backoff: backoff,
+    );
+  }
+
   /// Phone facts, after [refresh].
   AsrDevice? get device => _device;
 
@@ -167,12 +199,13 @@ class SherpaOnDeviceModel extends OnDeviceModel {
     notifyListeners();
   }
 
-  static String _keyOf(AsrModelSpec? spec) => spec == null ? 'none' : '${spec.id.name}@${spec.revision}';
+  static String _keyOf(AsrModelSpec? spec) => spec == null ? 'none' : '${spec.directoryName}@${spec.revision}';
 
   /// The current choice. The language (or the pick) can move the choice to another model while the
   /// app runs; the status then follows that model's files on disk, so a model the new language
   /// needs and that is not installed shows as not downloaded, not as the old model's "installed".
   Future<AsrChoice> _resolve() async {
+    if (_device == null) await _removeRetiredModels();
     final device = _device?.androidSdk != null ? _device! : await _readDevice();
     _device = device;
     final language = normalizeAsrLanguage(_readLanguage(), deviceLocale: Platform.localeName);
@@ -207,13 +240,14 @@ class SherpaOnDeviceModel extends OnDeviceModel {
     }
   }
 
-  Future<Directory> _dirFor(AsrModelSpec spec) async => Directory('${(await _root()).path}/${spec.id.name}');
+  Future<Directory> _dirFor(AsrModelSpec spec) async => Directory('${(await _root()).path}/${spec.directoryName}');
 
   Future<bool> _isInstalled(AsrModelSpec spec) async {
     final dir = await _dirFor(spec);
     final marker = File('${dir.path}/$installedMarker');
     if (!await marker.exists() || (await marker.readAsString()).trim() != spec.revision) return false;
-    for (final file in spec.files) {
+    for (final download in spec.files) {
+      final file = download.unpacked ?? download;
       final f = File('${dir.path}/${file.name}');
       if (!await f.exists() || await f.length() != file.sizeBytes) return false;
     }
@@ -238,7 +272,7 @@ class SherpaOnDeviceModel extends OnDeviceModel {
     }
     final dir = await _dirFor(spec);
     SherpaDecodeGuard? guard;
-    if (Platform.isAndroid) {
+    if (Platform.isAndroid && spec.id != AsrModelId.tinyAsr) {
       final package = await PackageInfo.fromPlatform();
       final support = await getApplicationSupportDirectory();
       guard = SherpaDecodeGuard(
@@ -247,7 +281,8 @@ class SherpaOnDeviceModel extends OnDeviceModel {
       );
       await SherpaBatchEngine.checkModel(spec, guard);
     }
-    for (final file in spec.files) {
+    for (final download in spec.files) {
+      final file = download.unpacked ?? download;
       if (!await _verifyFile(File('${dir.path}/${file.name}'), file, reuseVerification: true)) {
         // Keep the download eligible to repair this installation. Its reuse path verifies files too.
         try {
@@ -260,7 +295,21 @@ class SherpaOnDeviceModel extends OnDeviceModel {
         return null;
       }
     }
-    return _openRecognizer(spec, dir.path, language: normalizeAsrLanguage(language), guard: guard);
+    if (spec.id == AsrModelId.tinyAsr) {
+      final vad = File('${dir.path}/silero_vad.onnx');
+      final data = await rootBundle.load('assets/models/silero_vad.onnx');
+      final bytes = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+      // Never truncate the file another foreground or headless engine may be opening.
+      final temp = await dir.createTemp('vad-');
+      try {
+        final staged = await File('${temp.path}/vad').writeAsBytes(bytes);
+        await staged.rename(vad.path);
+      } finally {
+        await temp.delete(recursive: true);
+      }
+    }
+    return _openRecognizer(spec, dir.path,
+        language: normalizeAsrLanguage(language, deviceLocale: Platform.localeName), guard: guard);
   }
 
   Future<bool> _verifyFile(File target, AsrModelFile file, {bool reuseVerification = false}) async {
@@ -292,18 +341,66 @@ class SherpaOnDeviceModel extends OnDeviceModel {
     _stopWaiting();
     final spec = (await _resolve()).spec;
     if (spec == null) return refresh();
-    await _deleteAllExcept(spec.id);
+    await _lockInstallation();
+    try {
+      await _deleteAllExcept(spec.directoryName);
+    } finally {
+      await _unlockInstallation();
+    }
     _status = OnDeviceModelStatus(phase: OnDeviceModelPhase.notDownloaded, sizeBytes: spec.sizeBytes);
     await refresh();
     notifyListeners();
   }
 
-  Future<void> _deleteAllExcept(AsrModelId? keep) async {
+  Future<void> _removeRetiredModels() async {
+    final root = await _root();
+    for (final id in retiredAsrModels) {
+      final dir = Directory('${root.path}/$id');
+      try {
+        if (await dir.exists()) await dir.delete(recursive: true);
+      } on FileSystemException catch (e) {
+        Logger.debug('[SherpaModel] retired cache cleanup: $e');
+      }
+    }
+  }
+
+  // The process-wide Android lease is released on engine teardown, including
+  // WorkManager timeouts. Keep contention bounded even during a slow download.
+  static const _lease = MethodChannel('com.omi/on_device/install');
+  static bool _installing = false;
+
+  static Future<void> _lockInstallation() async {
+    final wait = Stopwatch()..start();
+    while (wait.elapsed < const Duration(seconds: 5)) {
+      if (!_installing) {
+        _installing = true;
+        try {
+          if (!Platform.isAndroid || await _lease.invokeMethod<bool>('acquire') == true) return;
+        } catch (_) {
+          _installing = false;
+          rethrow;
+        }
+        _installing = false;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    throw TimeoutException('Another speech model installation is running');
+  }
+
+  static Future<void> _unlockInstallation() async {
+    try {
+      if (Platform.isAndroid) await _lease.invokeMethod<void>('release');
+    } finally {
+      _installing = false;
+    }
+  }
+
+  Future<void> _deleteAllExcept(String? keep) async {
     _verifiedFiles.clear();
     final root = await _root();
     if (!await root.exists()) return;
     await for (final entry in root.list()) {
-      if (entry is Directory && entry.uri.pathSegments.where((s) => s.isNotEmpty).last != keep?.name) {
+      if (entry is Directory && entry.uri.pathSegments.where((s) => s.isNotEmpty).last != keep) {
         await entry.delete(recursive: true);
       }
     }
@@ -334,7 +431,7 @@ class SherpaOnDeviceModel extends OnDeviceModel {
     final waitForCharger = !waitForWifi && _readSettings().chargingOnlyDownload && !(await _power.read()).isCharging;
     // Another tap or the runner can have started the download during the checks above, and two of them
     // would write the same partial files. Nothing is awaited between here and the downloading phase.
-    if (_isDownloading) return;
+    if (_disposed || _isDownloading || _keyOf(_choice?.spec) != _keyOf(spec)) return;
     if (waitForWifi) {
       _waitAndRetry(wifiOnly: wifiOnly);
       _set(OnDeviceModelStatus(phase: OnDeviceModelPhase.waitingForWifi, sizeBytes: spec.sizeBytes));
@@ -392,8 +489,16 @@ class SherpaOnDeviceModel extends OnDeviceModel {
     }
 
     _set(OnDeviceModelStatus(phase: OnDeviceModelPhase.downloading, sizeBytes: total));
+    var locked = false;
     try {
-      await _deleteAllExcept(spec.id);
+      await _lockInstallation();
+      locked = true;
+      if (!identical(_client, client)) throw StateError('Download cancelled');
+      if (await _isInstalled(spec)) {
+        _set(OnDeviceModelStatus(phase: OnDeviceModelPhase.installed, sizeBytes: total));
+        return;
+      }
+      await _deleteAllExcept(spec.directoryName);
       final dir = await _dirFor(spec);
       await dir.create(recursive: true);
       final marker = File('${dir.path}/$installedMarker');
@@ -403,19 +508,28 @@ class SherpaOnDeviceModel extends OnDeviceModel {
         if (!await _verifyFile(target, file)) {
           await _fetchWithRetry(client, spec, file, target, (bytes, added) => progress(bytes, newBytes: added));
         }
+        final raw = file.unpacked;
+        if (raw != null) {
+          final output = File('${dir.path}/${raw.name}');
+          await compute(_unpack, (target.path, output.path, raw));
+          await target.delete();
+        }
+        if (!identical(_client, client)) throw StateError('Download cancelled');
         done += file.sizeBytes;
         progress(0, newBytes: 0);
       }
-      await marker.writeAsString(spec.revision, flush: true);
+      final staged = await File('${marker.path}.part').writeAsString(spec.revision, flush: true);
+      await staged.rename(marker.path);
       _set(OnDeviceModelStatus(phase: OnDeviceModelPhase.installed, sizeBytes: total));
     } catch (e) {
       Logger.debug('[SherpaModel] download stopped: $e');
+      final contended = !locked && e is TimeoutException;
       final cancelled = !identical(_client, client);
-      if (wifiLost || unplugged) _waitAndRetry(wifiOnly: wifiOnly);
+      if (!_disposed && (wifiLost || unplugged || (contended && !cancelled))) _waitAndRetry(wifiOnly: wifiOnly);
       _set(OnDeviceModelStatus(
         phase: wifiLost
             ? OnDeviceModelPhase.waitingForWifi
-            : cancelled
+            : cancelled || contended
                 ? OnDeviceModelPhase.notDownloaded
                 : OnDeviceModelPhase.failed,
         sizeBytes: total,
@@ -423,9 +537,32 @@ class SherpaOnDeviceModel extends OnDeviceModel {
       ));
     } finally {
       powerWatch.cancel();
+      if (locked) await _unlockInstallation();
       await wifiWatch?.cancel();
       client.close();
       if (identical(_client, client)) _client = null;
+    }
+  }
+
+  // Bound memory and disk use, and verify the exact bytes native code will load.
+  static Future<void> _unpack((String, String, AsrModelFile) input) async {
+    final (archive, output, raw) = input;
+    final staged = File('$output.part');
+    var length = 0;
+    final sink = _DigestSink();
+    final digest = sha256.startChunkedConversion(sink);
+    try {
+      await File(archive).openRead().transform(gzip.decoder).map((chunk) {
+        length += chunk.length;
+        if (length > raw.sizeBytes) throw AsrChecksumMismatch(raw.name);
+        digest.add(chunk);
+        return chunk;
+      }).pipe(staged.openWrite());
+      digest.close();
+      if (length != raw.sizeBytes || sink.value.toString() != raw.sha256) throw AsrChecksumMismatch(raw.name);
+      await staged.rename(output);
+    } finally {
+      if (await staged.exists()) await staged.delete();
     }
   }
 
@@ -513,8 +650,12 @@ class SherpaOnDeviceModel extends OnDeviceModel {
   Future<void> remove() async {
     cancel();
     _verifiedFiles.clear();
-    final root = await _root();
-    if (await root.exists()) await root.delete(recursive: true);
+    await _lockInstallation();
+    try {
+      await _deleteAllExcept(null);
+    } finally {
+      await _unlockInstallation();
+    }
     _status = OnDeviceModelStatus(phase: OnDeviceModelPhase.notDownloaded, sizeBytes: _choice?.spec?.sizeBytes ?? 0);
     await refresh();
     notifyListeners();

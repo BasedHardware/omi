@@ -152,6 +152,9 @@ def cascade(monkeypatch, plane):
     ):
         monkeypatch.setattr(conversations, name, MagicMock())
     monkeypatch.setattr(conversations.conversations_db, 'get_conversation_raw_snapshot', lambda *a, **k: {})
+    # The gate store does not implement Firestore collection queries. The wire
+    # contract exercises real sibling paging with an intervening legal hold.
+    monkeypatch.setattr(conversations.conversations_db, 'delete_pipeline_ledger_row', MagicMock())
     monkeypatch.setattr(conversations, 'retraction_can_be_skipped', lambda *args, **kwargs: True)
     monkeypatch.setattr(conversations.action_items_db, 'get_action_items_by_conversation', lambda *a, **k: [])
     monkeypatch.setattr(conversations.action_items_db, 'get_action_items', lambda *a, **k: [])

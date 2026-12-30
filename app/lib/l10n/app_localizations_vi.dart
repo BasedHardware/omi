@@ -589,6 +589,35 @@ class AppLocalizationsVi extends AppLocalizations {
       'Thao tác này sẽ hủy ghép nối thiết bị để có thể kết nối với điện thoại khác. Bạn cần vào Cài đặt > Bluetooth và xóa thiết bị để hoàn tất quá trình.';
 
   @override
+  String get deviceLastKnownLocation => 'Vị trí đã biết cuối cùng';
+
+  @override
+  String get deviceApproximateLocation => 'Vị trí cuối cùng gần đúng';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'Xuất hiện lần cuối $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'Xuất hiện lần cuối vừa xong';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'Đã lưu vị trí $when, trước khi thiết bị ngắt kết nối';
+  }
+
+  @override
+  String get openInMaps => 'Mở trong Maps';
+
+  @override
+  String get deviceSaveLastLocation => 'Lưu vị trí cuối cùng';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'Cho phép truy cập vị trí để xem thiết bị của bạn sẽ ngắt kết nối ở đâu vào lần sau.';
+
+  @override
   String get deviceNotConnected => 'Thiết bị chưa kết nối';
 
   @override
@@ -18589,4 +18618,19 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get connectDotSetUp => 'Thiết lập trên Dot';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'Ngoại tuyến · Đã cập nhật $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'Không thể làm mới · Đã cập nhật $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'Cập nhật lần cuối $time';
+  }
 }

@@ -145,7 +145,7 @@ func TestTheButtonLosesNothingWhenItsComparisonFails(t *testing.T) {
 	f := newChosenFixture(t)
 	f.conversation("live", recording(1000, span{1000, 1040}))
 	f.hold(1000, 2000)
-	f.exec(`UPDATE session_chunks SET metadata=metadata||'{"free_settled":true}' WHERE capture_start_s=2000`)
+	f.exec(`UPDATE session_chunks SET metadata=metadata||'{"free_settled":true,"coldline_refusal":{},"allowance_held_at":"2026-12-26T00:00:00Z"}' WHERE capture_start_s=2000`)
 	f.refuse()
 	if state := f.press("press", 200); state != "waiting_choice" || *f.missed != 1 {
 		t.Fatalf("answer = %s, missed %d", state, *f.missed)
@@ -171,8 +171,8 @@ func TestTheButtonLosesNothingWhenItsComparisonFails(t *testing.T) {
 		t.Fatalf("retry = %s", state)
 	}
 	f.is("retry", map[float64]string{1000: "aside", 2000: "released", 3000: "released"})
-	if f.one(settled) != 0 {
-		t.Fatal("new reservation kept the previous settlement")
+	if f.one(`SELECT count(*) FROM session_chunks WHERE capture_start_s=2000 AND metadata ?| ARRAY['free_settled','coldline_refusal','allowance_held_at']`) != 0 {
+		t.Fatal("new reservation kept the previous settlement or hold")
 	}
 }
 

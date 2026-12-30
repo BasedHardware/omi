@@ -305,6 +305,7 @@ jobs:
             OMI_FIRESTORE_DATA_PLANE_PROJECT=based-hardware
             FIRESTORE_READ_LEDGER=1
             FIRESTORE_READ_LEDGER_SERVICE=desktop-backend
+            GO_RECORDING_SHADOW=false
             ${{ steps.desktop-expected-env.outputs.ladder_price_env_vars }}
             ${{ steps.desktop-expected-env.outputs.firestore_read_env_vars }}
             ${{ steps.desktop-expected-env.outputs.conversations_v3_env_vars }}

@@ -588,6 +588,35 @@ class AppLocalizationsUk extends AppLocalizations {
       'Це роз\'єднає пристрій, щоб його можна було підключити до іншого телефону. Вам потрібно буде перейти до Налаштування > Bluetooth і забути пристрій, щоб завершити процес.';
 
   @override
+  String get deviceLastKnownLocation => 'Остання відома локація';
+
+  @override
+  String get deviceApproximateLocation => 'Приблизна остання локація';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'Востаннє на зв\'язку $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'Востаннє на зв\'язку щойно';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'Локацію збережено $when, до від\'єднання пристрою';
+  }
+
+  @override
+  String get openInMaps => 'Відкрити у Картах';
+
+  @override
+  String get deviceSaveLastLocation => 'Зберегти останню локацію';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'Надайте доступ до локації, щоб бачити, де ваш пристрій від\'єднається наступного разу.';
+
+  @override
   String get deviceNotConnected => 'Пристрій не підключено';
 
   @override
@@ -18628,4 +18657,19 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get connectDotSetUp => 'Налаштувати в Dot';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'Офлайн · Оновлено $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'Не вдалося оновити · Оновлено $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'Останнє оновлення $time';
+  }
 }

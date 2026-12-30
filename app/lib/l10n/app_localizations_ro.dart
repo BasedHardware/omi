@@ -589,6 +589,35 @@ class AppLocalizationsRo extends AppLocalizations {
       'Acest lucru va deperechia dispozitivul astfel încât să poată fi conectat la alt telefon. Va trebui să mergi la Setări > Bluetooth și să uiți dispozitivul pentru a finaliza procesul.';
 
   @override
+  String get deviceLastKnownLocation => 'Ultima locație cunoscută';
+
+  @override
+  String get deviceApproximateLocation => 'Ultima locație aproximativă';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'Văzut ultima dată $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'Văzut ultima dată chiar acum';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'Locație salvată $when, înainte de deconectare';
+  }
+
+  @override
+  String get openInMaps => 'Deschide în Hărți';
+
+  @override
+  String get deviceSaveLastLocation => 'Salvează ultima locație';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'Permite accesul la locație pentru a vedea unde se deconectează dispozitivul data viitoare.';
+
+  @override
   String get deviceNotConnected => 'Dispozitiv neconectat';
 
   @override
@@ -18665,4 +18694,19 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get connectDotSetUp => 'Configurează în Dot';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'Offline · Actualizat $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'Nu s-a putut actualiza · Actualizat $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'Ultima actualizare $time';
+  }
 }

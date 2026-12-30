@@ -3807,6 +3807,7 @@ export interface McpApiKey {
 export interface McpApiKeyCreate {
   name: string;
   scopes?: Array<string> | null;
+  unclaimed_ttl_seconds?: number | null;
 }
 
 export interface McpApiKeyCreated {

@@ -178,6 +178,14 @@
     "deviceUnpairedMessage": "Dispositivo desvinculado. Vá para Configurações > Bluetooth e esqueça o dispositivo para concluir a desvinculação.",
     "unpairDialogTitle": "Desparear dispositivo",
     "unpairDialogMessage": "Isso despareará o dispositivo para que possa ser usado em outro telefone. Você deve ir em Configurações > Bluetooth e esquecer o dispositivo para concluir.",
+    "deviceLastKnownLocation": "Última localização conhecida",
+    "deviceApproximateLocation": "Última localização aproximada",
+    "deviceLastSeenWhen": "Visto pela última vez {when}",
+    "deviceLastSeenJustNow": "Visto pela última vez agora mesmo",
+    "deviceLocationSavedWhen": "Localização salva {when}, antes de desconectar",
+    "openInMaps": "Abrir no Maps",
+    "deviceSaveLastLocation": "Salvar última localização",
+    "deviceSaveLastLocationDesc": "Permita o acesso à localização para ver onde seu dispositivo vai desconectar na próxima vez.",
     "deviceNotConnected": "Dispositivo não conectado",
     "connectDeviceMessage": "Conecte seu dispositivo Omi para acessar configurações e personalização.",
     "deviceInfoSection": "Info do dispositivo",
@@ -5567,5 +5575,8 @@
     "syncInvalidFile": "O Omi não conseguiu enviar um arquivo neste formato. Entre em contato com o suporte para obter ajuda.",
     "transcriptReadUnavailable": "Não conseguimos carregar esta transcrição neste momento.",
     "connectDotStepPaste": "Cole a mensagem copiada no seu Dot",
-    "connectDotSetUp": "Configurar no Dot"
+    "connectDotSetUp": "Configurar no Dot",
+    "homeOfflineUpdated": "Offline · Atualizado em {time}",
+    "homeCouldNotRefreshUpdated": "Não foi possível atualizar · Atualizado em {time}",
+    "homeLastUpdated": "Última atualização {time}"
 }

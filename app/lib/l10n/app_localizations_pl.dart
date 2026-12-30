@@ -586,6 +586,35 @@ class AppLocalizationsPl extends AppLocalizations {
       'Spowoduje to rozparowanie urządzenia, aby można je było podłączyć do innego telefonu. Musisz przejść do Ustawienia > Bluetooth i zapomnieć urządzenie, aby zakończyć proces.';
 
   @override
+  String get deviceLastKnownLocation => 'Ostatnia znana lokalizacja';
+
+  @override
+  String get deviceApproximateLocation => 'Przybliżona ostatnia lokalizacja';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'Ostatnio widziano $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'Ostatnio widziano przed chwilą';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'Lokalizacja zapisana $when, przed rozłączeniem';
+  }
+
+  @override
+  String get openInMaps => 'Otwórz w Mapach';
+
+  @override
+  String get deviceSaveLastLocation => 'Zapisz ostatnią lokalizację';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'Zezwól na dostęp do lokalizacji, aby zobaczyć, gdzie urządzenie rozłączy się następnym razem.';
+
+  @override
   String get deviceNotConnected => 'Urządzenie nie jest podłączone';
 
   @override
@@ -18638,4 +18667,19 @@ class AppLocalizationsPl extends AppLocalizations {
 
   @override
   String get connectDotSetUp => 'Skonfiguruj w aplikacji Dot';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'Offline · Zaktualizowano $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'Nie można odświeżyć · Zaktualizowano $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'Ostatnia aktualizacja $time';
+  }
 }

@@ -1,3 +1,4 @@
+GO_RECORDING_SHADOW: "false"
 # Renders nothing unless enabled. Enabled, it renders a Deployment at `replicas` (0 by
 # default), its KSA and PodMonitoring, and a Service only on explicit opt-in.
 enabled: false

@@ -176,6 +176,14 @@
     "deviceUnpairedMessage": "Enhet frakoblet. Gå til Innstillinger > Bluetooth og glem enheten for å fullføre frakoblingen.",
     "unpairDialogTitle": "Fjern paring av enhet",
     "unpairDialogMessage": "Dette vil fjerne paringen av enheten slik at den kan kobles til en annen telefon. Du må gå til Innstillinger > Bluetooth og glemme enheten for å fullføre prosessen.",
+    "deviceLastKnownLocation": "Siste kjente posisjon",
+    "deviceApproximateLocation": "Omtrentlig siste posisjon",
+    "deviceLastSeenWhen": "Sist sett {when}",
+    "deviceLastSeenJustNow": "Sist sett akkurat nå",
+    "deviceLocationSavedWhen": "Posisjon lagret {when}, før den koblet fra",
+    "openInMaps": "Åpne i Kart",
+    "deviceSaveLastLocation": "Lagre siste posisjon",
+    "deviceSaveLastLocationDesc": "Gi tilgang til posisjon for å se hvor enheten din kobler fra neste gang.",
     "deviceNotConnected": "Enhet ikke tilkoblet",
     "connectDeviceMessage": "Koble til Omi-enheten din for å få tilgang til\nenhetsinnstillinger og tilpasning",
     "deviceInfoSection": "Enhetsinformasjon",
@@ -5532,5 +5540,8 @@
     "syncInvalidFile": "Omi kunne ikke laste opp en fil i dette formatet. Kontakt support for hjelp.",
     "transcriptReadUnavailable": "Vi kan ikke laste inn denne transkripsjonen akkurat nå.",
     "connectDotStepPaste": "Lim inn den kopierte meldingen i din Dot",
-    "connectDotSetUp": "Konfigurer i Dot"
+    "connectDotSetUp": "Konfigurer i Dot",
+    "homeOfflineUpdated": "Offline · Oppdatert {time}",
+    "homeCouldNotRefreshUpdated": "Kunne ikke oppdatere · Oppdatert {time}",
+    "homeLastUpdated": "Sist oppdatert {time}"
 }

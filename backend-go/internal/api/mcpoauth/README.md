@@ -23,7 +23,7 @@ of which routed mode sends two searches to Python.
   `get_daily_summaries` preserves calendar gaps and removes learned memories, counts
   and coverage without both the memory scope and persisted grant.
 
-The full `Unit` stays unmounted. The independent `mcp-read-post` wave starts
+The independent `mcp-read-post` wave starts
 at zero. In routed mode Go advertises all scope-visible, ungated tools.
 The router sends all 11 non-native tools, unknown methods and tools,
 vector-enabled searches, `search_conversations` and `search_memories` to
@@ -55,10 +55,6 @@ for the route inventory, required verifier contracts and storage bindings.
 |---|---|
 | JSON-RPC, SSE, scope and grant checks, cursor binding and owner projections | `cmd/apid.TestMCPRPC*` |
 | Hosted admission, voice stream lease, post-wake scope, deletion and revocation | `cmd/apid.TestMCPHostedHTTP`, `cmd/apid.TestMCPAuthBudget` |
-| Explicit effects and mountable paths | `TestRoutes`, `TestDiscovery`, `TestTransport` |
-| Owner isolation, redaction and scope checks | `TestKeys`, `TestProductRoutes` |
-| Provider state expires and has one winner | `TestStateRace`, `TestIntegration` |
-| CSRF, PKCE, token rotation and revocation | `TestApp`, `TestToken` |
 | Tools, instructions and scopes are generated from Python; read-only scopes reach every read tool; lifecycle keys are declared in every output schema | `TestRegistry`, `TestOutputSchemaGuidance`, `TestLifecycle`, `rules.TestScopeTable`, `backend/tests/unit/test_mcp_go_registry_gen.py` |
 
 `registry_gen.json` and `rules/scopes_gen.go` are generated from

@@ -2,6 +2,7 @@ package pushdrecord
 
 import (
 	"context"
+	"crypto/rand"
 	"math"
 	"time"
 
@@ -74,6 +75,8 @@ func (s Store) Seal(ctx context.Context, uid, cid string) (SealOutcome, Projecti
 			outcome = Deleted
 		case !mayRegister(fields) || fields["record_lane_owner"] == nil:
 			outcome = NotBatchOwner
+		case fields["record_seal_engine"] == "python":
+			outcome = NotBatchOwner
 		case s.Config.Held.contains(uid, cid):
 			outcome = RepairHold
 		case truthy(fields["record_upload_failed"]):
@@ -117,6 +120,9 @@ func (s Store) commitSeal(tx *docstore.Tx, ref docstore.Ref, uid, cid string, fi
 		patch := row{closedField: true}
 		if !truthy(fields[closedField]) {
 			patch["record_sealed_at"] = now
+			if err := s.observeSeal(tx, uid, cid); err != nil {
+				return err
+			}
 		}
 		if fields["record_seal_refused_at"] != nil {
 			patch["record_seal_refused_at"] = nil
@@ -133,6 +139,17 @@ func (s Store) commitSeal(tx *docstore.Tx, ref docstore.Ref, uid, cid string, fi
 		return tx.Update(wake, row{"available_at": 0, "record_intake_retry_at": nil})
 	}
 	return nil
+}
+
+func (s Store) observeSeal(tx *docstore.Tx, uid, cid string) error {
+	if !s.Config.RecordingShadow {
+		return nil
+	}
+	fact, err := docstore.Doc("users", uid, "recording_facts", rand.Text())
+	if err != nil {
+		return err
+	}
+	return tx.Create(fact, row{"conversation_id": cid, "state": "sealed", "engine": "go", "expires_at": s.Clock.Now().Add(7 * 24 * time.Hour)})
 }
 
 func (s Store) prepareWake(tx *docstore.Tx, uid, cid string, fields row, now float64) (docstore.Ref, bool, error) {

@@ -1484,3 +1484,22 @@ def test_a_conversation_from_the_sync_callback_wakes_agents_too(monkeypatch):
     admission.run_created_webhook(UID, old)
     announce.assert_called_once_with(UID, recovered)
     webhook.assert_awaited_once_with(UID, recovered)
+
+
+def test_move_pending_prompts_sync_wakes_redis_and_delivers_webhook(client, db, webhook_server, monkeypatch):
+    _configure_webhook(client)
+    _set_lead(db, KEY)
+    _add_prompt(db, 'm-sync', key_id=OTHER_KEY, age_seconds=20)
+    wakes = []
+    monkeypatch.setattr(
+        voice_chat_wake,
+        'publish_voice_inbox_message_sync',
+        lambda uid, key_id, message_id: wakes.append((uid, key_id, message_id)),
+    )
+
+    voice_inbox.move_pending_prompts_sync(UID, OTHER_KEY, KEY)
+
+    assert wakes == [(UID, KEY, 'm-sync')]
+    assert db.docs[f'users/{UID}/messages/m-sync']['routed_to_agent_key_id'] == KEY
+    assert db.docs[f'users/{UID}/messages/m-sync']['delivery_status'] == 'delivered'
+    assert len(webhook_server.requests) == 1

@@ -51,6 +51,14 @@ async def publish_voice_inbox_message(uid: str, key_id: str, message_id: str) ->
     return await _publish(_inbox_stream(uid, key_id), message_id)
 
 
+def publish_voice_inbox_message_sync(uid: str, key_id: str, message_id: str) -> None:
+    """Wake the agent holding ``key_id`` from a worker thread. Best effort."""
+    try:
+        r.xadd(_inbox_stream(uid, key_id), {'id': message_id}, maxlen=64, approximate=False, nomkstream=True)
+    except RedisError as exc:
+        logger.warning('voice inbox wake unavailable exception=%s', type(exc).__name__)
+
+
 def publish_conversation_ready(uid: str, key_id: str, conversation_id: str) -> None:
     """Tell the agent holding ``key_id`` that a conversation can be read. Best effort.
 

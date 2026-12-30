@@ -27,11 +27,13 @@ from database import conversations as conversations_db
 from database import processing_attention as attention_db
 from database import redis_db
 from database import users as users_db
+from database.conversations_v3_fence import ProcessingPersistenceFenced
 from database.firestore_read_metrics import FirestoreReadSite
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.conversations import history_gate, transcribing_hold
 from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_finalization
 from utils.conversations.factory import deserialize_conversation
+from utils.conversations.media_disclosure import PIECE_DELETED, CardUnreadable, admit_text, refuse_deleted_text
 from utils.conversations.process_conversation import process_conversation, save_structured_vector
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.summary_delivery import present
@@ -218,6 +220,7 @@ def _claim(uid: str, conversation_id: str, row: dict[str, Any], slots: list) -> 
 
 
 def _generate(uid: str, row: dict[str, Any]) -> tuple[Any, bool]:
+    card = admit_text(uid, row['id'], row)
     conversation = deserialize_conversation(row)
     persisted: list[bool] = []
     with track_usage(uid, Features.HISTORICAL_SUMMARY):
@@ -228,6 +231,7 @@ def _generate(uid: str, row: dict[str, Any]) -> tuple[Any, bool]:
             trigger=ProcessingTrigger.HISTORICAL_OPEN,
             first_party_only=True,
             persistence_observer=persisted.append,
+            before_persist=refuse_deleted_text(uid, row['id'], row, admitted=card),
         )
     # A fenced write (a newer append won the revision) landed nothing: it is not a summary.
     return processed, all(persisted)
@@ -308,8 +312,17 @@ def open_summary(uid: str, conversation_id: str) -> tuple[Any, str]:
             release(slots)
             raise HTTPException(status_code=403, detail='account_deletion_in_progress') from error
         raise _retry(error) from error
+    except CardUnreadable as error:
+        attention_db.finish(uid, operation, 'failed')
+        release(slots)
+        raise _retry(error) from error
     except Exception as error:
         attention_db.finish(uid, operation, 'failed')
+        if isinstance(error, ProcessingPersistenceFenced) and str(error) == PIECE_DELETED:
+            release(slots)
+            raise _refuse(
+                Outcome.EMPTY, 502, 'summary_unavailable', 'No summary could be written for this conversation'
+            ) from error
         raise _retry(error) from error
     if not persisted:
         attention_db.finish(uid, operation, 'failed')

@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 # Never expose arbitrary remote headers or exception text to Cloud Logging.
 _REJECTION_TAGS = frozenset(
     'owner_proof byok_disabled wire envelope manifest expired deleted privacy privacy_pending receipt_conflict '
-    'invalid_input epoch_sealed store wav epoch generation funding route capture vendor_spans metadata'.split()
+    'record_busy record_timeout invalid_input epoch_sealed store wav epoch generation funding route capture vendor_spans metadata'.split()
 )
 
 
@@ -91,6 +91,10 @@ class RetainedRecord:
         reply = _call('POST', ADMISSION_PATH, uid, _json_bytes(prepare), byok=byok)
         if not isinstance(reply, dict):
             raise GoAdmissionRefused('invalid retained record manifest')
+        digest = reply.get('source_digest')
+        if not isinstance(digest, str) or not re.fullmatch('[0-9a-f]{64}', digest):
+            raise GoAdmissionRefused('invalid retained source digest')
+        self.wire['record_source'] = {**source, 'source_digest': digest}
         keys = reply.get('chunk_keys') or []
         ranges = reply.get('record_ranges') or []
         if (
@@ -437,6 +441,9 @@ def _call(
             if isinstance(error, (TimeoutError, httpx.TimeoutException)):
                 reason = 'timeout'
             _warn(status, reason)
+            if status == 503 and reason in {'record_busy', 'record_timeout'}:
+                # Workerd only sends these before publication. A lost reply remains ambiguous.
+                raise GoAdmissionRefused('retained record refused before admission', reason=failure) from None
             if status == 503 and reason == 'epoch_sealed':
                 # Only a single-request native claim can hand back on this proof.
                 raise AdmissionEpochSealed('session epoch sealed', reason=failure) from None

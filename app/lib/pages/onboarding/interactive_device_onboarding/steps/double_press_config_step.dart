@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/providers/device_onboarding_provider.dart';
+import 'package:omi/services/capture/pendant_button_mapping.dart';
 import 'package:omi/pages/onboarding/interactive_device_onboarding/widgets/double_tap_demo_animation.dart';
 import 'package:omi/pages/onboarding/interactive_device_onboarding/widgets/onboarding_step_scaffold.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -31,7 +32,12 @@ class _DoublePressConfigStepState extends State<DoublePressConfigStep> {
       // Mute is the recommended answer, chosen until the reader picks another. A replay shows theirs.
       final tour = context.read<DeviceOnboardingProvider>();
       if (tour.selectedDoubleTapAction == -1) {
-        tour.selectDoubleTapAction(widget.firstRun ? 1 : SharedPreferencesUtil().doubleTapAction);
+        tour.selectDoubleTapAction(
+          PendantButtonMapping.onboardingDoubleTapSelection(
+            firstRun: widget.firstRun,
+            currentCode: SharedPreferencesUtil().doubleTapAction,
+          ),
+        );
       }
     });
   }

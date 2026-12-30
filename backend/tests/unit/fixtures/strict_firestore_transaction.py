@@ -512,6 +512,7 @@ class StrictFirestoreDocument:
                 ],
                 # speech_profile_deletion: whether a merge has taken its source over.
                 ['deleted', 'transcript_corrections_moved_to'],
+                ['audio_files', 'deleted', 'v3_audio_erased'],
                 *_EARLY_RECORDING_FIELDS,
             ):
                 raise UnsupportedFirestoreOperationError(

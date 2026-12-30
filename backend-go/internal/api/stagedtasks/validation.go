@@ -38,15 +38,25 @@ func query(in apix.Input, name string) (string, bool) {
 	return values[len(values)-1], true
 }
 
-func parseInt(raw string) (int, string) {
+// IntegerText normalizes Pydantic integer strings without rounding through float64.
+// Callers enforce their own range (query bounds or stored int64).
+func IntegerText(raw string) (string, string) {
 	raw = strings.TrimSpace(raw)
 	if matches, err := regexp.MatchString(`^[+-]?[0-9](_?[0-9])*(\.0+)?$`, raw); err != nil || !matches {
-		return 0, "int_parsing"
+		return "", "int_parsing"
 	}
 	whole, _, _ := strings.Cut(raw, ".")
 	whole = strings.ReplaceAll(whole, "_", "")
 	if len(strings.TrimLeft(whole, "+-0")) > 4300 {
-		return 0, "int_parsing_size"
+		return "", "int_parsing_size"
+	}
+	return whole, ""
+}
+
+func parseInt(raw string) (int, string) {
+	whole, issue := IntegerText(raw)
+	if issue != "" {
+		return 0, issue
 	}
 	n, err := strconv.ParseInt(whole, 10, strconv.IntSize)
 	if err != nil && !errors.Is(err, strconv.ErrRange) {

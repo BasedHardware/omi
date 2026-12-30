@@ -34,6 +34,7 @@ class McpApiKeyDB(McpApiKey):
 class McpApiKeyCreate(BaseModel):
     name: str
     scopes: Optional[list[str]] = None
+    unclaimed_ttl_seconds: Optional[int] = None
 
 
 class McpApiKeyCreated(McpApiKey):
