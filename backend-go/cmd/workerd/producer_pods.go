@@ -48,25 +48,33 @@ func producerPods(ctx context.Context) (pushdrecord.PodProof, error) {
 	if e != nil {
 		return pushdrecord.PodProof{}, errPodProof
 	}
-	defer resp.Body.Close()
-	return decodePods(resp, namespace, start)
+	proof, err := decodePods(resp, namespace, start)
+	if closeErr := resp.Body.Close(); closeErr != nil {
+		return pushdrecord.PodProof{}, errPodProof
+	}
+	return proof, err
 }
 
 func decodePods(resp *http.Response, namespace string, start time.Time) (pushdrecord.PodProof, error) {
 	var list struct {
-		Kind, APIVersion string
-		Metadata         struct {
-			ResourceVersion, Continue string
-			RemainingItemCount        int
-		}
+		Kind       string `json:"kind"`
+		APIVersion string `json:"apiVersion"`
+		Metadata   struct {
+			ResourceVersion    string `json:"resourceVersion"`
+			Continue           string `json:"continue"`
+			RemainingItemCount int    `json:"remainingItemCount"`
+		} `json:"metadata"`
 		Items []struct {
-			Metadata struct{ Name, Namespace string }
-		}
+			Metadata struct {
+				Name      string `json:"name"`
+				Namespace string `json:"namespace"`
+			} `json:"metadata"`
+		} `json:"items"`
 	}
 	var zero pushdrecord.PodProof
 	const limit = 32 << 20
 	b, e := io.ReadAll(io.LimitReader(resp.Body, limit+1))
-	if resp.StatusCode != 200 || e != nil || len(b) > limit || json.Unmarshal(b, &list) != nil || list.Kind != "PodList" || list.APIVersion != "v1" || list.Metadata.ResourceVersion == "" || list.Metadata.ResourceVersion == "0" || list.Metadata.Continue != "" || list.Metadata.RemainingItemCount != 0 || len(list.Items) == 0 {
+	if resp.StatusCode != http.StatusOK || e != nil || len(b) > limit || json.Unmarshal(b, &list) != nil || list.Kind != "PodList" || list.APIVersion != "v1" || list.Metadata.ResourceVersion == "" || list.Metadata.ResourceVersion == "0" || list.Metadata.Continue != "" || list.Metadata.RemainingItemCount != 0 || len(list.Items) == 0 {
 		return zero, errPodProof
 	}
 	p := pushdrecord.PodProof{At: start, Present: map[string]bool{}}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"io"
+	"log/slog"
 	"math"
 	"strconv"
 	"strings"
@@ -64,11 +65,71 @@ func recordingImportScan(start time.Time) docstore.GroupScan {
 	}
 }
 
+// Missing or mistyped optional fields have their zero value.
+func recordingValue[T any](field any) T {
+	if v, ok := field.(T); ok {
+		return v
+	}
+	var zero T
+	return zero
+}
+
 func inImportWindow(f map[string]any, since time.Time) bool {
-	start, _ := f["started_at"].(time.Time)
-	end, _ := f["finished_at"].(time.Time)
+	start := recordingValue[time.Time](f["started_at"])
+	end := recordingValue[time.Time](f["finished_at"])
 	created, ok := f["created_at"].(time.Time)
 	return !start.Before(since) && !end.Before(since) && (f["created_at"] == nil || ok && !created.Before(since))
+}
+
+func repairTarget(lookup lookupEnv, apply bool) (*pgx.ConnConfig, string, error) {
+	raw, _ := lookup("DATABASE_URL")
+	cfg, err := pgxpool.ParseConfig(raw)
+	if err != nil || !validDatabaseURL(raw) {
+		return nil, "", errors.New("invalid settlement database")
+	}
+	emulator, _ := lookup("FIRESTORE_EMULATOR_HOST")
+	// docstore.Open validates the emulator's literal loopback address.
+	if apply && (emulator == "" || !configUsesOnlyLoopback(cfg)) {
+		return nil, "", errors.New("repair-10783 apply requires local Postgres and a Firestore emulator")
+	}
+	return cfg.ConnConfig, emulator, nil
+}
+
+func maintenanceTarget(lookup lookupEnv, repair bool, opt recordingOptions) (docstore.Config, *pgx.ConnConfig, error) {
+	var settlement *pgx.ConnConfig
+	var emulator string
+	stage, _ := lookup("OMI_ENV_STAGE")
+	project, _ := lookup("FIRESTORE_PROJECT")
+	// Production is preview-only. A production apply needs a separate reviewed Job.
+	nonProd := stage == "dev" || stage == "local" || stage == "test"
+	if repair && opt.apply && (!nonProd || project == prodFirestoreProject) {
+		return docstore.Config{}, nil, errors.New("repair-10783 apply requires an explicit non-production target")
+	}
+	db, e := readFirestoreDatabase(lookup, project)
+	if e != nil {
+		return docstore.Config{}, nil, e
+	}
+	if (stage == "prod") != (project == prodFirestoreProject) {
+		return docstore.Config{}, nil, errors.New("recording stage and project disagree")
+	}
+	if !projectID.MatchString(project) || (stage != "prod" && stage != "dev" && (!repair || !nonProd)) {
+		return docstore.Config{}, nil, errors.New("invalid maintenance target")
+	}
+
+	if repair {
+		settlement, emulator, e = repairTarget(lookup, opt.apply)
+		if e != nil {
+			return docstore.Config{}, nil, e
+		}
+	}
+	if opt.apply {
+		enabled, _ := lookup("GO_RECORD_SEAL")
+		shadow, _ := lookup("GO_RECORDING_SHADOW")
+		if enabled != "true" || shadow != "true" {
+			return docstore.Config{}, nil, errors.New("apply requires explicit recording owner and shadow activation")
+		}
+	}
+	return docstore.Config{Project: project, Database: db, Emulator: emulator}, settlement, nil
 }
 
 func recordingMaintenance(ctx context.Context, args []string, lookup lookupEnv, out io.Writer) error {
@@ -77,52 +138,21 @@ func recordingMaintenance(ctx context.Context, args []string, lookup lookupEnv, 
 	if e != nil {
 		return e
 	}
-	stage, _ := lookup("OMI_ENV_STAGE")
-	project, _ := lookup("FIRESTORE_PROJECT")
-	// Production is preview-only. A production apply needs a separate reviewed Job.
-	nonProd := stage == "dev" || stage == "local" || stage == "test"
-	if repair && opt.apply && (!nonProd || project == prodFirestoreProject) {
-		return errors.New("repair-10783 apply requires an explicit non-production target")
-	}
-	db, e := readFirestoreDatabase(lookup, project)
+	cfg, settlement, e := maintenanceTarget(lookup, repair, opt)
 	if e != nil {
 		return e
 	}
-	if (stage == "prod") != (project == prodFirestoreProject) {
-		return errors.New("recording stage and project disagree")
-	}
-	if !projectID.MatchString(project) || (stage != "prod" && stage != "dev" && !(repair && nonProd)) {
-		return errors.New("invalid maintenance target")
-	}
-	var settlement *pgx.ConnConfig
-	var emulator string
-	if repair {
-		raw, _ := lookup("DATABASE_URL")
-		cfg, err := pgxpool.ParseConfig(raw)
-		if err != nil || !validDatabaseURL(raw) {
-			return errors.New("invalid settlement database")
-		}
-		settlement = cfg.ConnConfig
-		emulator, _ = lookup("FIRESTORE_EMULATOR_HOST")
-		// docstore.Open validates the emulator's literal loopback address.
-		if opt.apply && (emulator == "" || !configUsesOnlyLoopback(cfg)) {
-			return errors.New("repair-10783 apply requires local Postgres and a Firestore emulator")
-		}
-	}
-	if opt.apply {
-		enabled, _ := lookup("GO_RECORD_SEAL")
-		shadow, _ := lookup("GO_RECORDING_SHADOW")
-		if enabled != "true" || shadow != "true" {
-			return errors.New("apply requires explicit recording owner and shadow activation")
-		}
-	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	docs, e := docstore.Open(ctx, docstore.Config{Project: project, Database: db, Emulator: emulator})
+	docs, e := docstore.Open(ctx, cfg)
 	if e != nil {
 		return errors.New("cannot open recording store")
 	}
-	defer docs.Close()
+	defer func() {
+		if err := docs.Close(); err != nil {
+			slog.Warn("recording store did not close cleanly")
+		}
+	}()
 	var conn *pgx.Conn
 	if repair {
 		conn, e = pgx.ConnectConfig(ctx, settlement)
@@ -131,9 +161,16 @@ func recordingMaintenance(ctx context.Context, args []string, lookup lookupEnv, 
 		}
 		defer closeConn(ctx, conn)
 	}
+	return scanRecordings(ctx, docs, conn, opt, out)
+}
+
+func scanRecordings(ctx context.Context, docs *docstore.Store, conn *pgx.Conn, opt recordingOptions, out io.Writer) error {
+	repair := conn != nil
+	scanPage := docs.ScanGroup
 	start := time.Now().UTC().Add(-time.Duration(opt.days) * 24 * time.Hour)
 	scan := recordingImportScan(start)
 	if repair {
+		scanPage = docs.ScanCollection
 		scan = docstore.GroupScan{Collection: "conversation_finalization_jobs", Fields: []string{"uid", "conversation_id", "status"}, Filters: []docstore.Filter{{Field: "status", Operator: "==", Value: "dead_letter"}, {Field: "last_failure_code", Operator: "==", Value: "processing_failed"}}, Limit: 100}
 	}
 	totals := map[string]int{}
@@ -141,31 +178,16 @@ func recordingMaintenance(ctx context.Context, args []string, lookup lookupEnv, 
 	if !opt.apply {
 		opt.preview = &preview
 	}
-	for page := 0; page < 20; page++ {
-		var rows []docstore.ScanRow
-		if repair {
-			rows, e = docs.ScanCollection(ctx, scan)
-		} else {
-			rows, e = docs.ScanGroup(ctx, scan)
-		}
+	for range 20 {
+		rows, e := scanPage(ctx, scan)
 		if e != nil {
 			return errors.New("maintenance scan failed")
 		}
 		for _, candidate := range rows {
 			totals["scanned"]++
 			scan.AfterPath = candidate.Path
-			var changed bool
-			if repair {
-				changed, e = repair10783(ctx, docs, conn, candidate, opt.apply)
-			} else {
-				scan.After = []any{candidate.Fields["finished_at"]}
-				parts := strings.Split(candidate.Path, "/")
-				if !inImportWindow(candidate.Fields, start) || len(parts) != 4 || parts[0] != "users" || parts[2] != "conversations" || candidate.Fields["record_seal_engine"] != nil {
-					continue
-				}
-				changed, e = importOrphan(ctx, docs, parts[1], parts[3], start, opt)
-			}
-			if e != nil {
+			changed, err := processCandidate(ctx, docs, conn, candidate, start, opt, &scan)
+			if err != nil {
 				return errors.New("recording maintenance stopped before completing page")
 			}
 			if changed {
@@ -180,6 +202,18 @@ func recordingMaintenance(ctx context.Context, args []string, lookup lookupEnv, 
 		}
 	}
 	return json.NewEncoder(out).Encode(totals)
+}
+
+func processCandidate(ctx context.Context, docs *docstore.Store, conn *pgx.Conn, candidate docstore.ScanRow, start time.Time, opt recordingOptions, scan *docstore.GroupScan) (bool, error) {
+	if conn != nil {
+		return repair10783(ctx, docs, conn, candidate, opt.apply)
+	}
+	scan.After = []any{candidate.Fields["finished_at"]}
+	parts := strings.Split(candidate.Path, "/")
+	if !inImportWindow(candidate.Fields, start) || len(parts) != 4 || parts[0] != "users" || parts[2] != "conversations" || candidate.Fields["record_seal_engine"] != nil {
+		return false, nil
+	}
+	return importOrphan(ctx, docs, parts[1], parts[3], start, opt)
 }
 
 func maintenanceRead(tx *docstore.Tx, parts ...string) (docstore.Ref, map[string]any, error) {
@@ -206,19 +240,11 @@ func importOrphan(ctx context.Context, docs *docstore.Store, uid, cid string, si
 	e := docs.Fenced(ctx, maintenanceOwner(uid), uid, func(tx *docstore.Tx) error {
 		changed = false
 		ref, f, e := maintenanceRead(tx, "users", uid, "conversations", cid)
-		if e != nil || f == nil || f["record_seal_engine"] != nil || f["private_cloud_sync_enabled"] != true || f["recording"] != true || f["v3_derived"] == true {
+		if e != nil {
 			return e
 		}
-		if f["record_lane_owner"] == "batch_sync_v1" || f["record_upload_failed"] == true || f["has_content"] == true && f["status"] == "completed" {
-			return nil
-		}
-		if f["status"] != "in_progress" && !(f["status"] == "completed" && f["record_lane_owner"] == "batch_live_v1" && f["record_audio_closed"] == true) {
-			return nil
-		}
-		start, _ := f["started_at"].(time.Time)
-		end, _ := f["finished_at"].(time.Time)
-		cost := importReserve(start, end)
-		if cost == 0 || !inImportWindow(f, since) || end.After(time.Now().Add(-time.Hour)) {
+		cost := orphanCost(f, since)
+		if cost == 0 {
 			return nil
 		}
 		_, gone, e := maintenanceRead(tx, "users", uid, "deleted_conversations", cid)
@@ -233,11 +259,8 @@ func importOrphan(ctx context.Context, docs *docstore.Store, uid, cid string, si
 		if e != nil {
 			return e
 		}
-		spent, valid := ledger["reserved_cents"].(int64)
-		if ledger != nil && !valid || spent < 0 || spent > opt.capCents-cost {
-			return nil
-		}
-		if opt.preview != nil && spent+*opt.preview > opt.capCents-cost {
+		spent, allowed := opt.importBudget(ledger, cost)
+		if !allowed {
 			return nil
 		}
 		reserved = cost
@@ -245,20 +268,52 @@ func importOrphan(ctx context.Context, docs *docstore.Store, uid, cid string, si
 		if !opt.apply {
 			return nil
 		}
-		if e = tx.Set(budget, map[string]any{"reserved_cents": spent + cost}); e != nil {
-			return e
-		}
-		if e = tx.Update(ref, map[string]any{"record_seal_engine": "go"}); e != nil {
-			return e
-		}
-		fact, e := docstore.Doc("users", uid, "recording_facts", "import-"+digestRecording(cid))
-		if e != nil {
-			return e
-		}
-		return tx.Create(fact, map[string]any{"conversation_id": cid, "state": "open", "engine": "go", "expires_at": time.Now().Add(7 * 24 * time.Hour)})
+		return commitImport(tx, uid, cid, budget, ref, spent+cost)
 	})
 	if e == nil && changed && opt.preview != nil {
 		*opt.preview += reserved
 	}
 	return changed, e
+}
+
+func orphanCost(f recordingDoc, since time.Time) int64 {
+	if f == nil || f["record_seal_engine"] != nil || f["private_cloud_sync_enabled"] != true || f["recording"] != true || f["v3_derived"] == true {
+		return 0
+	}
+	if f["record_lane_owner"] == "batch_sync_v1" || f["record_upload_failed"] == true || f["has_content"] == true && f["status"] == "completed" {
+		return 0
+	}
+	closed := f["status"] == "completed" && f["record_lane_owner"] == "batch_live_v1" && f["record_audio_closed"] == true
+	if f["status"] != "in_progress" && !closed {
+		return 0
+	}
+	start := recordingValue[time.Time](f["started_at"])
+	end := recordingValue[time.Time](f["finished_at"])
+	cost := importReserve(start, end)
+	if cost == 0 || !inImportWindow(f, since) || end.After(time.Now().Add(-time.Hour)) {
+		return 0
+	}
+	return cost
+}
+
+func commitImport(tx *docstore.Tx, uid, cid string, budget, ref docstore.Ref, total int64) error {
+	if e := tx.Set(budget, map[string]any{"reserved_cents": total}); e != nil {
+		return e
+	}
+	if e := tx.Update(ref, map[string]any{"record_seal_engine": "go"}); e != nil {
+		return e
+	}
+	fact, e := docstore.Doc("users", uid, "recording_facts", "import-"+digestRecording(cid))
+	if e != nil {
+		return e
+	}
+	return tx.Create(fact, map[string]any{"conversation_id": cid, "state": "open", "engine": "go", "expires_at": time.Now().Add(7 * 24 * time.Hour)})
+}
+
+func (opt recordingOptions) importBudget(ledger recordingDoc, cost int64) (int64, bool) {
+	spent, valid := ledger["reserved_cents"].(int64)
+	if ledger != nil && !valid || spent < 0 || spent > opt.capCents-cost {
+		return 0, false
+	}
+	return spent, opt.preview == nil || spent+*opt.preview <= opt.capCents-cost
 }

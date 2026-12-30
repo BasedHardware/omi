@@ -226,15 +226,19 @@ func (s Store) Begin(ctx context.Context, uid, cid, token string) (registered, l
 		}
 		sessions[token] = producer
 		updateSessions(fields, patch, sessions)
-		if fields["record_seal_engine"] == "go" && patch[closedField] == false {
-			if err := s.observeState(tx, uid, cid, "open"); err != nil {
-				return err
-			}
-		}
 		registered = true
-		return updateRecording(tx, ref, uid, cid, patch)
+		return s.persistBegin(tx, ref, uid, cid, fields, patch)
 	})
 	return registered && err == nil, late && err == nil, err
+}
+
+func (s Store) persistBegin(tx *docstore.Tx, ref docstore.Ref, uid, cid string, fields, patch row) error {
+	if fields["record_seal_engine"] == "go" && patch[closedField] == false {
+		if err := s.observeState(tx, uid, cid, "open"); err != nil {
+			return err
+		}
+	}
+	return updateRecording(tx, ref, uid, cid, patch)
 }
 
 func (s Store) replayBegin(value any) (registered, late bool, err error) {

@@ -58,7 +58,9 @@ func (s sessionHTTP) summaryDelivery(w http.ResponseWriter, r *http.Request, uid
 			recorded, err = s.store.RecordSummaryDelivery(ctx, sc.Admitting(), body.Session, body.Conversation, body.Committed)
 			if err == nil && recorded && s.recordingSeal {
 				// A lost hint is harmless. The ordinary deadline remains durable.
-				_ = s.store.WakeRecording(ctx, sc.Admitting(), body.Session, body.Conversation, body.Committed)
+				if wakeErr := s.store.WakeRecording(ctx, sc.Admitting(), body.Session, body.Conversation, body.Committed); wakeErr != nil {
+					slog.Warn("recording wake failed, retaining scheduled retry")
+				}
 			}
 			return err
 		})

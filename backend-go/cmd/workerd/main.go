@@ -61,6 +61,10 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 	if len(args) != 0 && !migrate {
 		return errors.New("usage: workerd [migrate|migration-plan|migrate-additive|preflight|recording-replay|owe-audio [options]|summary-cohort <S>]")
 	}
+	return startWorkerd(ctx, logger, migrate)
+}
+
+func startWorkerd(ctx context.Context, logger *slog.Logger, migrate bool) error {
 	cfg, err := readConfig(os.LookupEnv, migrate)
 	if err != nil {
 		return err

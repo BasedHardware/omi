@@ -84,7 +84,7 @@ func TestRepair10783Twice(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	defer conn.Close(ctx)
+	defer closeConn(ctx, conn)
 	if _, e = conn.Exec(ctx, `CREATE TABLE sessions(uid text,conversation_id text,session_id text,revision bigint,flushed bigint,dirty_since timestamptz,deleted_at timestamptz);
  CREATE TABLE session_chunks(uid text,session_id text,state text);
  INSERT INTO sessions VALUES('u','r','s',1,1,NULL,NULL);

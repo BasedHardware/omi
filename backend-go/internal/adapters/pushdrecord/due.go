@@ -76,16 +76,19 @@ func clearSpan(f row, markers []docstore.ScanRow) bool {
 }
 
 func tailEnd(f row, uid, cid string) float64 {
-	files, _ := f["audio_files"].([]any)
+	files := ledgerField[[]any](f, "audio_files")
 	var end float64
 	for _, v := range files {
-		file, _ := v.(row)
-		if file["uid"] != uid || file["conversation_id"] != cid || !truthy(file["id"]) {
+		file, ok := v.(row)
+		if !ok || file["uid"] != uid || file["conversation_id"] != cid || !truthy(file["id"]) {
 			continue
 		}
-		spans, _ := file["chunk_spans"].([]any)
+		spans := ledgerField[[]any](file, "chunk_spans")
 		for _, raw := range spans {
-			span, _ := raw.(row)
+			span, valid := raw.(row)
+			if !valid {
+				continue
+			}
 			if start, stop := timestamp(span["start"]), timestamp(span["end"]); start > 0 && stop > start && start < timestamp(f["finished_at"]) && stop > timestamp(f["started_at"]) {
 				end = max(end, stop)
 			}
@@ -121,6 +124,10 @@ func decideDue(f row, uid, cid string, p PodProof, now time.Time, bytes int64) s
 		}
 		return "sealed"
 	}
+	return streamOutcome(f, bytes)
+}
+
+func streamOutcome(f row, bytes int64) string {
 	if f["status"] == "completed" && f["go_record_chase"] == true && f[closedField] == true {
 		if f["record_transcription_empty"] == true && bytes == 0 {
 			return "no_audio"
@@ -150,104 +157,9 @@ func decideDue(f row, uid, cid string, p PodProof, now time.Time, bytes int64) s
 func (s Store) RecoverDue(ctx context.Context, uid, cid string, bytes int64, p PodProof, chase bool) (string, error) {
 	var result string
 	e := s.Docs.Fenced(ctx, owner(uid), uid, func(tx *docstore.Tx) error {
-		result = "held"
-		if s.Config.Held.contains(uid, cid) {
-			return nil
-		}
-		_, deleted, e := readRow(tx, "users", uid, "deleted_conversations", cid)
-		if e != nil {
-			return e
-		}
-		if deleted != nil {
-			switch deleted["delete_scope"] {
-			case "conversation", "with_memories", "everything":
-				result = "erased"
-			}
-			return nil
-		}
-		ref, f, e := readRow(tx, "users", uid, "conversations", cid)
-		if e != nil {
-			return e
-		}
-		if f == nil {
-			result = "missing"
-			return nil
-		}
-		var retryAt time.Time
-		if chase && f["go_record_chase"] == true {
-			retryAt = s.Clock.Now()
-		}
-		ok, e := guard(tx, uid, f, retryAt)
-		if !ok || e != nil {
-			return e
-		}
-		gen, e := recoveryGeneration(tx, uid, f)
-		if e != nil {
-			return e
-		}
-		now := s.Clock.Now()
-		if chase {
-			return chaseCard(tx, ref, uid, f, now, &result)
-		}
-		ext, _ := f["external_data"].(row)
-		if sid, ok := ext["recording_session_id"].(string); ok && sid != "" {
-			_, session, e := readRow(tx, "users", uid, "recording_sessions", sid)
-			if e != nil || session["conversation_id"] != cid || timestamp(session["lease_expires_at"]) <= 0 || timestamp(session["lease_expires_at"]) >= epoch(p.At) {
-				return e
-			}
-		}
-		result = decideDue(f, uid, cid, p, now, bytes)
-		if (result == "no_audio" || result == "words_saved") && f["status"] == "completed" {
-			return nil
-		}
-		patch := row{}
-		switch result {
-		case "partial":
-			finish, ok := f["finished_at"].(time.Time)
-			if !ok {
-				return ErrSchema
-			}
-			mark, e := partialMark(nil, finish, int64(number(f[revisionField])), epoch(now))
-			if e != nil {
-				return e
-			}
-			patch[partialField] = mark
-		case "words_saved", "no_audio", "sealed":
-			patch["status"] = "completed"
-			patch["go_record_chase"] = true
-			patch[closedField] = true
-			updateSessions(f, patch, row{})
-			if !truthy(f[closedField]) {
-				patch["record_sealed_at"] = epoch(now)
-			}
-			if result == "sealed" {
-				if !s.validStage() {
-					return ErrSchema
-				}
-				if e = s.registerDue(tx, uid, cid, f, gen, epoch(now)); e != nil {
-					return e
-				}
-				if truthy(f[closedField]) && !truthy(f[sessionsField]) && f["go_record_chase"] == true && (!quiet(f, now) || f["v3_quiet_repair"] == true) {
-					return nil
-				}
-			} else if result == "words_saved" {
-				patch["v3_pending"] = true
-				patch["recording"] = true
-				patch["has_content"] = true
-			} else {
-				patch["has_content"] = false
-				patch["record_transcription_empty"] = true
-			}
-		default:
-			return nil
-		}
-		if quiet(f, now) {
-			patch["v3_quiet_repair"] = true
-		}
-		if !p.Fresh(s.Clock.Now()) {
-			return ErrRecord
-		}
-		return updateRecording(tx, ref, uid, cid, patch)
+		var err error
+		result, err = s.recoverRecording(tx, uid, cid, bytes, p, chase)
+		return err
 	})
 	return result, e
 }
@@ -258,32 +170,20 @@ func chaseCard(tx *docstore.Tx, ref docstore.Ref, uid string, f row, now time.Ti
 	if f["recording"] != true || f["status"] != "completed" || f[closedField] == false || truthy(f[sessionsField]) || f["record_seal_engine"] == "python" {
 		return nil
 	}
-	claims, _ := f["claims"].([]any)
+	claims := ledgerField[[]any](f, "claims")
 	if len(claims) > 100 {
 		return nil
 	}
 	var quietCards []docstore.Ref
 	complete := len(claims) > 0 && !truthy(f["v3_pending"])
 	for _, v := range claims {
-		claim, _ := v.(row)
-		id, _ := claim["conversation_id"].(string)
-		if id == "" {
-			return nil
-		}
-		_, gone, e := readRow(tx, "users", uid, "deleted_conversations", id)
-		if e != nil || gone != nil {
-			return e
-		}
-		cardRef, card, e := readRow(tx, "users", uid, "conversations", id)
-		if e != nil || protected(card) {
-			return e
-		}
-		if card["v3_derived"] != true || timestamp(card["finished_at"]) <= 0 {
-			return nil
+		cardRef, card, err := chaseSource(tx, uid, v)
+		if err != nil || card == nil {
+			return err
 		}
 		covered := card["v3_notes_written"] == true && timestamp(card["summary_covers_through"]) >= timestamp(card["finished_at"])
 		if !covered && quiet(f, now) && card["v3_quiet_repair"] != true {
-			sources, _ := card["v3_recording_ids"].([]any)
+			sources := ledgerField[[]any](card, "v3_recording_ids")
 			if len(sources) != 1 || !quiet(card, now) {
 				return nil
 			}
@@ -295,6 +195,10 @@ func chaseCard(tx *docstore.Tx, ref docstore.Ref, uid string, f row, now time.Ti
 		*result = "visible"
 		return nil
 	}
+	return scheduleChase(tx, ref, f, now, result, quietCards, len(claims) == 0)
+}
+
+func scheduleChase(tx *docstore.Tx, ref docstore.Ref, f row, now time.Time, result *string, quietCards []docstore.Ref, unclaimed bool) error {
 	for _, card := range quietCards {
 		if e := tx.Update(card, row{"v3_quiet_repair": true}); e != nil {
 			return e
@@ -305,11 +209,149 @@ func chaseCard(tx *docstore.Tx, ref docstore.Ref, uid string, f row, now time.Ti
 	if quiet(f, now) {
 		patch["v3_quiet_repair"] = true
 	}
-	if len(claims) == 0 {
+	if unclaimed {
 		patch["v3_pending"] = true
 	}
-	if f["go_record_chase"] == true && (!quiet(f, now) || f["v3_quiet_repair"] == true) && (len(claims) > 0 || f["v3_pending"] == true) {
+	if f["go_record_chase"] == true && (!quiet(f, now) || f["v3_quiet_repair"] == true) && (!unclaimed || f["v3_pending"] == true) {
 		return nil
 	}
 	return tx.Update(ref, patch)
+}
+
+func (s Store) recoverRecording(tx *docstore.Tx, uid, cid string, bytes int64, p PodProof, chase bool) (string, error) {
+	result := "held"
+	if s.Config.Held.contains(uid, cid) {
+		return result, nil
+	}
+	_, deleted, e := readRow(tx, "users", uid, "deleted_conversations", cid)
+	if e != nil {
+		return result, e
+	}
+	if deleted != nil {
+		switch deleted["delete_scope"] {
+		case "conversation", "with_memories", "everything":
+			result = "erased"
+		}
+		return result, nil
+	}
+	ref, f, e := readRow(tx, "users", uid, "conversations", cid)
+	if e != nil {
+		return result, e
+	}
+	if f == nil {
+		result = "missing"
+		return result, nil
+	}
+	var retryAt time.Time
+	if chase && f["go_record_chase"] == true {
+		retryAt = s.Clock.Now()
+	}
+	ok, e := guard(tx, uid, f, retryAt)
+	if !ok || e != nil {
+		return result, e
+	}
+	gen, e := recoveryGeneration(tx, uid, f)
+	if e != nil {
+		return result, e
+	}
+	now := s.Clock.Now()
+	if chase {
+		err := chaseCard(tx, ref, uid, f, now, &result)
+		return result, err
+	}
+	return s.sealDue(tx, ref, uid, cid, f, p, now, bytes, gen)
+}
+
+func (s Store) sealDue(tx *docstore.Tx, ref docstore.Ref, uid, cid string, f row, p PodProof, now time.Time, bytes, gen int64) (string, error) {
+	ext := ledgerField[row](f, "external_data")
+	if sid, ok := ext["recording_session_id"].(string); ok && sid != "" {
+		_, session, e := readRow(tx, "users", uid, "recording_sessions", sid)
+		if e != nil || session["conversation_id"] != cid || timestamp(session["lease_expires_at"]) <= 0 || timestamp(session["lease_expires_at"]) >= epoch(p.At) {
+			return "held", e
+		}
+	}
+	result := decideDue(f, uid, cid, p, now, bytes)
+	if (result == "no_audio" || result == "words_saved") && f["status"] == "completed" {
+		return result, nil
+	}
+	patch, err := s.duePatch(tx, uid, cid, f, result, gen, now)
+	if err != nil || len(patch) == 0 {
+		return result, err
+	}
+	if quiet(f, now) {
+		patch["v3_quiet_repair"] = true
+	}
+	if !p.Fresh(s.Clock.Now()) {
+		return result, ErrRecord
+	}
+	return result, updateRecording(tx, ref, uid, cid, patch)
+}
+
+func (s Store) duePatch(tx *docstore.Tx, uid, cid string, f row, result string, gen int64, now time.Time) (row, error) {
+	patch := row{}
+	switch result {
+	case "partial":
+		finish, ok := f["finished_at"].(time.Time)
+		if !ok {
+			return nil, ErrSchema
+		}
+		mark, e := partialMark(nil, finish, int64(number(f[revisionField])), epoch(now))
+		if e != nil {
+			return nil, e
+		}
+		patch[partialField] = mark
+	case "words_saved", "no_audio", "sealed":
+		patch["status"] = "completed"
+		patch["go_record_chase"] = true
+		patch[closedField] = true
+		updateSessions(f, patch, row{})
+		if !truthy(f[closedField]) {
+			patch["record_sealed_at"] = epoch(now)
+		}
+		switch result {
+		case "sealed":
+			if !s.validStage() {
+				return nil, ErrSchema
+			}
+			if e := s.registerDue(tx, uid, cid, f, gen, epoch(now)); e != nil {
+				return nil, e
+			}
+			if truthy(f[closedField]) && !truthy(f[sessionsField]) && f["go_record_chase"] == true && (!quiet(f, now) || f["v3_quiet_repair"] == true) {
+				return row{}, nil
+			}
+		case "words_saved":
+			patch["v3_pending"] = true
+			patch["recording"] = true
+			patch["has_content"] = true
+		case "no_audio":
+			patch["has_content"] = false
+			patch["record_transcription_empty"] = true
+		}
+	default:
+		return row{}, nil
+	}
+	return patch, nil
+}
+
+func chaseSource(tx *docstore.Tx, uid string, v any) (docstore.Ref, row, error) {
+	claim, valid := v.(row)
+	if !valid {
+		return docstore.Ref{}, nil, nil
+	}
+	id := ledgerField[string](claim, "conversation_id")
+	if id == "" {
+		return docstore.Ref{}, nil, nil
+	}
+	_, gone, e := readRow(tx, "users", uid, "deleted_conversations", id)
+	if e != nil || gone != nil {
+		return docstore.Ref{}, nil, e
+	}
+	cardRef, card, e := readRow(tx, "users", uid, "conversations", id)
+	if e != nil || protected(card) {
+		return docstore.Ref{}, nil, e
+	}
+	if card["v3_derived"] != true || timestamp(card["finished_at"]) <= 0 {
+		return docstore.Ref{}, nil, nil
+	}
+	return cardRef, card, nil
 }

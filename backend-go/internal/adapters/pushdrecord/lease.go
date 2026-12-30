@@ -113,6 +113,7 @@ type PodProof struct {
 	Present map[string]bool
 }
 
+// Fresh reports whether a nonempty snapshot is still valid for recovery.
 func (p PodProof) Fresh(now time.Time) bool {
 	return len(p.Present) > 0 && !p.At.After(now) && now.Sub(p.At) < 15*time.Second
 }
@@ -121,19 +122,12 @@ func (p PodProof) stopped(f row, now time.Time) bool {
 	if !p.Fresh(now) {
 		return false
 	}
-	nested, _ := f["listen_batch_producer"].(row)
+	nested := ledgerField[row](f, "listen_batch_producer")
 	if f["listen_batch_producer"] != nil && nested == nil {
 		return false
 	}
-	for _, m := range []row{f, nested} {
-		if name, ok := m["pod"].(string); ok && p.Present[name] {
-			return false
-		}
-		for _, k := range []string{"lease_expires_at", "deadline_at", "last_heartbeat_at", "heartbeat_at", "last_signal_at"} {
-			if raw := m[k]; raw != nil && (timestamp(raw) <= 0 || timestamp(raw) >= epoch(p.At)-300) {
-				return false
-			}
-		}
+	if !p.inactive(f) || !p.inactive(nested) {
+		return false
 	}
 	tokens, err := uploadSessions(f)
 	if err != nil {
@@ -150,24 +144,39 @@ func (p PodProof) stopped(f row, now time.Time) bool {
 		}
 	}
 	for _, v := range tokens {
-		t, ok := v.(map[string]any)
-		if t["producer_engine"] != nil && t["producer_engine"] != "pushd" && t["producer_engine"] != "pusher" {
+		t, ok := v.(row)
+		if !ok || !p.absentProducer(t) || !p.signalsExpired(f) || !p.signalsExpired(t) {
 			return false
 		}
-		pod, _ := t["pod"].(string)
-		started := timestamp(t["process_started_at"])
-		if !ok || pod == "" || p.Present[pod] || started <= 0 || started >= epoch(p.At) {
+	}
+	return true
+}
+
+func (p PodProof) inactive(m row) bool {
+	if name, ok := m["pod"].(string); ok && p.Present[name] {
+		return false
+	}
+	return signalsBefore(m, epoch(p.At)-300, "lease_expires_at", "deadline_at", "last_heartbeat_at", "heartbeat_at", "last_signal_at")
+}
+
+func (p PodProof) absentProducer(t row) bool {
+	if t["producer_engine"] != nil && t["producer_engine"] != "pushd" && t["producer_engine"] != "pusher" {
+		return false
+	}
+	pod := ledgerField[string](t, "pod")
+	started := timestamp(t["process_started_at"])
+	return pod != "" && !p.Present[pod] && started > 0 && started < epoch(p.At)
+}
+
+func (p PodProof) signalsExpired(m row) bool {
+	return signalsBefore(m, epoch(p.At)-300, "last_signal_at", "heartbeat_at", "last_heartbeat_at", "server_batch_audio_end") &&
+		signalsBefore(m, epoch(p.At), "lease_expires_at")
+}
+
+func signalsBefore(m row, before float64, keys ...string) bool {
+	for _, key := range keys {
+		if raw := m[key]; raw != nil && (timestamp(raw) <= 0 || timestamp(raw) >= before) {
 			return false
-		}
-		for _, m := range []row{f, t} {
-			for _, key := range []string{"last_signal_at", "heartbeat_at", "last_heartbeat_at", "server_batch_audio_end"} {
-				if raw := m[key]; raw != nil && (timestamp(raw) <= 0 || timestamp(raw) >= epoch(p.At)-300) {
-					return false
-				}
-			}
-			if raw := m["lease_expires_at"]; raw != nil && (timestamp(raw) <= 0 || timestamp(raw) >= epoch(p.At)) {
-				return false
-			}
 		}
 	}
 	return true
