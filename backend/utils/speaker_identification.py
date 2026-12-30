@@ -180,6 +180,37 @@ _KO_NAME_ENDING = (
     r")"
 )
 
+# Surnames that rarely begin a given name, so 김유 is a surname plus one syllable. 이, 정 and 서 are left
+# out: 이수, 정우 and 서연 are common given names.
+_KO_SURNAME_AND_SYLLABLE = re.compile(rf"(?:[김박최임오전황손배허심곽]|남궁|제갈|선우|사공|독고){_HANGUL}")
+
+
+def _has_final_consonant(syllable: str) -> bool:
+    return (ord(syllable) - 0xAC00) % 28 != 0
+
+
+def _resolve_korean_final_i(name: str, rest: str) -> Tuple[str, bool]:
+    """Decide whether a 이 at the end of the name belongs to it, given the text that follows.
+
+    The patterns take the shortest name, so 김유이예요 arrives as 김유 + 이예요. An ending only takes 이 after
+    a final consonant (서연이에요, but 민수예요). Returns the name, and whether it is certain enough to create
+    a person.
+    """
+    if not rest.strip() and name[-1] == '이':
+        # "제 이름은 발음이" is cut short before "어려워요": after a final consonant 이 is also a particle.
+        return name, not _has_final_consonant(name[-2])
+    if not rest.startswith('이'):
+        return name, True
+    has_final_consonant = _has_final_consonant(name[-1])
+    if _KO_SURNAME_AND_SYLLABLE.fullmatch(name):
+        if not has_final_consonant:
+            return name + '이', True  # 김유이예요: 김유이
+        return name, rest.startswith('이에요')  # 김준이라고: 김준 or 김준이. After 김준이 it would be 예요.
+    # 정우이예요: 정우 with a misspelled ending, or 정 + 우이. With three syllables (김민수이예요) the
+    # misspelling is the only likely reading.
+    return name, has_final_consonant or len(name) > 2
+
+
 # Language-specific patterns for speaker identification from text
 # Each pattern should have a capture group for the name.
 # The name is expected to be the last capture group.
@@ -242,8 +273,10 @@ SPEAKER_IDENTIFICATION_PATTERNS = {
     ],
     'ko': [  # Korean
         # Creates a person, so a space alone does not end the name ("제 이름은 아직 ..." = "my name is not
-        # yet ..."). The lookbehind keeps out 실제 이름은 ("the real name is"), often about someone else.
-        rf"(?<!{_HANGUL})(제\s*이름은)[\s,]*({_HANGUL}{{2,5}}?)(?:{_KO_NAME_ENDING}|(?<![요고죠데])[.,!])",
+        # yet ..."). The end of the text does, unless a particle there shows the sentence was cut short
+        # ("제 이름은 할머니가" = "my name, grandmother ..."). The first lookbehind keeps out 실제 이름은
+        # ("the real name is"), often about someone else.
+        rf"(?<!{_HANGUL})(제\s*이름은)[\s,]*({_HANGUL}{{2,5}}?)(?:{_KO_NAME_ENDING}|(?<![요고죠데])[.,!]|(?<![요고죠데가는를에로])\s*$)",
         # Only looks up a person the user already has, so a space is enough.
         rf"(저는)\s*({_HANGUL}{{2,5}}?)(?:{_KO_NAME_ENDING}|[.,!?\s]|$)",
     ],
@@ -744,6 +777,7 @@ class SpeakerNameDetection:
     A bare copula ("I'm Ada") sets it false: the same phrasing produces "I'm Chinese"
     and "I'm Googling it", so the name may be reused to resolve a person the user
     already has, but must not create one (#15247 fallout — auto-created people).
+    A Korean name whose last syllable may belong to the ending also sets it false.
     """
 
     name: str
@@ -811,6 +845,10 @@ def detect_speaker_introduction(text: str, language: Optional[str] = None) -> Op
             if len(name) < 2:
                 continue
 
+            certain = True
+            if matched_lang == 'ko':
+                name, certain = _resolve_korean_final_i(name, text[match.end(len(match.groups())) :])
+
             if name.lower() in SPEAKER_NAME_STOPWORDS:
                 continue
 
@@ -824,7 +862,7 @@ def detect_speaker_introduction(text: str, language: Optional[str] = None) -> Op
                 if re.search(r'[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FAF\uAC00-\uD7A3]', name)
                 else name[:1].capitalize() + name[1:]
             )
-            return SpeakerNameDetection(name=normalized, explicit=_is_explicit_introduction(pattern, match))
+            return SpeakerNameDetection(name=normalized, explicit=certain and _is_explicit_introduction(pattern, match))
     return None
 
 

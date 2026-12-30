@@ -431,6 +431,9 @@ class TestDetectSpeakerFromText:
         ('ko', "제 이름은 민수구요, 개발자예요.", "민수"),
         ('ko', "제 이름은 서연이지요.", "서연"),
         ('ko', "저는 민수라고 해요.", "민수"),
+        ('ko', "제 이름은 김민수", "김민수"),
+        ('ko', "제 이름은 김진구", "김진구"),
+        ('ko', "제 이름은 유이", "유이"),
         ('ru', "Меня зовут Иван", "Иван"),
         ('pt', "Eu sou Pedro", "Pedro"),
         ('it', "Mi chiamo Marco", "Marco"),
@@ -497,11 +500,15 @@ class TestDetectSpeakerFromText:
         "저는 나가요",
         "저는 좋아해요",
         "저는 학생인데요",
-        "제 이름은 김진구",
         "제 이름은 김민지요.",
         "제 이름은 뭐예요?",
         "제 이름은 뭐라고 해요?",
         "제 이름은 아직 안 정했어요",
+        "제 이름은 아직",
+        "제 이름은 할머니가",
+        "제 이름은 한자로",
+        "제 이름은 김민수요",
+        "제 이름은 특이해요",
         "제 이름은 한자로 써요",
         "제 이름은 발음이 어려워요",
         "제 이름은 특이해요.",
@@ -630,6 +637,43 @@ class TestDetectSpeakerFromText:
         ("de", "Mein Name ist Anna", "Anna"),
         ("ko", "제 이름은 지훈입니다", "지훈"),
     ]
+
+    # An ending takes 이 only after a final consonant, so the 이 in 김유이예요 is part of the name. Where the
+    # spelling fits two names, the detection must not be allowed to create a person.
+    KOREAN_FINAL_I_CASES = [
+        ("김유이예요.", "김유이", True),
+        ("김유이에요.", "김유이", True),
+        ("김유이라고 해요.", "김유이", True),
+        ("김유이고요, 개발자예요.", "김유이", True),
+        ("김유이야.", "김유이", True),
+        ("김유이입니다.", "김유이", True),
+        ("남궁유이예요.", "남궁유이", True),
+        ("유이예요.", "유이", True),
+        ("민이예요.", "민이", True),
+        ("지이라고 해요.", "지이", True),
+        # Clear endings.
+        ("민수예요.", "민수", True),
+        ("김민수예요.", "김민수", True),
+        ("서연이에요.", "서연", True),
+        ("서연이예요.", "서연", True),
+        ("김서연이라고 해요.", "김서연", True),
+        ("김준이에요.", "김준", True),
+        ("김민수이예요.", "김민수", True),
+        # 정우 or 정 + 우이; 김준 or 김준이.
+        ("정우이예요.", "정우", False),
+        ("민수이에요.", "민수", False),
+        ("김준이예요.", "김준", False),
+        ("김준이라고 해요.", "김준", False),
+        # Without punctuation the sentence may go on: 발음이 어려워요.
+        ("김유이", "김유이", True),
+        ("발음이", "발음이", False),
+    ]
+
+    @pytest.mark.parametrize("introduced,expected_name,explicit", KOREAN_FINAL_I_CASES)
+    def test_korean_name_keeps_its_final_i(self, introduced, expected_name, explicit):
+        detection = detect_speaker_introduction(f"제 이름은 {introduced}", language='ko')
+        assert detection is not None
+        assert (detection.name, detection.explicit) == (expected_name, explicit)
 
     @pytest.mark.parametrize("lang,text,expected_name", COPULAR_CASES)
     def test_copula_detects_but_does_not_authorize_creation(self, lang, text, expected_name):
