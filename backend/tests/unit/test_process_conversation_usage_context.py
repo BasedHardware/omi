@@ -417,6 +417,7 @@ def test_fenced_completion_submits_nothing(monkeypatch, discarded, structured, d
     submit = MagicMock()
     trigger_apps = MagicMock()
     create_audio_files = MagicMock()
+    rebuild_playback_list = MagicMock()
     update_conversation = MagicMock()
     observed_persistence: list[bool] = []
     monkeypatch.setattr(process_conversation, "_get_structured", lambda *args, **kwargs: (MagicMock(), discarded))
@@ -425,6 +426,7 @@ def test_fenced_completion_submits_nothing(monkeypatch, discarded, structured, d
     monkeypatch.setattr(process_conversation, "submit_with_context", submit)
     monkeypatch.setattr(process_conversation, "trigger_conversation_apps", trigger_apps)
     monkeypatch.setattr(process_conversation.conversations_db, "create_audio_files_from_chunks", create_audio_files)
+    monkeypatch.setattr(process_conversation.conversations_db, "rebuild_playback_list", rebuild_playback_list)
     monkeypatch.setattr(process_conversation.conversations_db, "update_conversation", update_conversation)
 
     result = process_conversation.process_conversation(
@@ -439,6 +441,7 @@ def test_fenced_completion_submits_nothing(monkeypatch, discarded, structured, d
     submit.assert_not_called()
     trigger_apps.assert_not_called()
     create_audio_files.assert_not_called()
+    rebuild_playback_list.assert_not_called()
     update_conversation.assert_not_called()
     assert observed_persistence == [False]
 
@@ -468,6 +471,7 @@ def test_deferred_derived_effects_emit_nothing_until_runner_invoked(monkeypatch)
     submit = MagicMock()
     trigger_apps = MagicMock()
     create_audio_files = MagicMock()
+    rebuild_playback_list = MagicMock()
     update_conversation = MagicMock()
     extract_memories = MagicMock()
     captured: list = []
@@ -477,6 +481,7 @@ def test_deferred_derived_effects_emit_nothing_until_runner_invoked(monkeypatch)
     monkeypatch.setattr(process_conversation, "submit_with_context", submit)
     monkeypatch.setattr(process_conversation, "trigger_conversation_apps", trigger_apps)
     monkeypatch.setattr(process_conversation.conversations_db, "create_audio_files_from_chunks", create_audio_files)
+    monkeypatch.setattr(process_conversation.conversations_db, "rebuild_playback_list", rebuild_playback_list)
     monkeypatch.setattr(process_conversation.conversations_db, "update_conversation", update_conversation)
     monkeypatch.setattr(process_conversation, "_extract_memories", extract_memories)
 
@@ -494,6 +499,7 @@ def test_deferred_derived_effects_emit_nothing_until_runner_invoked(monkeypatch)
     submit.assert_not_called()
     trigger_apps.assert_not_called()
     create_audio_files.assert_not_called()
+    rebuild_playback_list.assert_not_called()
     update_conversation.assert_not_called()
     extract_memories.assert_not_called()
     assert len(captured) == 1, "exactly one derived-effects runner must be captured"

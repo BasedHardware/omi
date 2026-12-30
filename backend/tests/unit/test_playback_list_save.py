@@ -189,3 +189,57 @@ def test_unchanged_keeps_aliases_for_build(listing, row):
     listing.return_value = pieces(1)
     assert db.rebuild_playback_list('u', 'c', caller='smart_merge') == row['audio_files']
     db.get_firestore_client().write_option.assert_not_called()
+
+
+def test_deleted_on_final_conflict_skips_marker(monkeypatch, row, listing):
+    marker = MagicMock()
+    monkeypatch.setattr(jobs, 'mark_due', marker)
+    attempts = []
+
+    def race(*args, **kwargs):
+        attempts.append({'id': str(len(attempts))})
+        row['audio_files'] = attempts[:]
+        return pieces(1)
+
+    listing.side_effect = race
+    real_update = db.update_conversation
+
+    def update_then_delete(*args, **kwargs):
+        try:
+            return real_update(*args, **kwargs)
+        except db.AudioFilesChanged:
+            if len(attempts) == 3:
+                row['deleted'] = True
+            raise
+
+    monkeypatch.setattr(db, 'update_conversation', update_then_delete)
+    gave_up = jobs.PLAYBACK_LIST_SAVES.labels('smart_merge', 'gave_up')
+    before = gave_up._value.get()
+    assert db.rebuild_playback_list('u', 'c', caller='smart_merge') == []
+    assert gave_up._value.get() == before
+    marker.assert_not_called()
+
+
+def test_update_precondition_failure_retries_and_succeeds(monkeypatch, row, listing):
+    from google.api_core import exceptions as gexc
+
+    one = files(1)
+    listing.side_effect = [pieces(1), pieces(2)]
+    ref = db.db.collection.return_value.document.return_value.collection.return_value.document.return_value
+    real_update = ref.update.side_effect
+    calls = []
+
+    def update_race(data, option=None):
+        calls.append(1)
+        if len(calls) == 1:
+            row['audio_files'] = [dict(one[0].model_dump(), id='raced')]
+            raise gexc.FailedPrecondition('update_time changed between read and write')
+        return real_update(data, option=option)
+
+    ref.update.side_effect = update_race
+    saved = db.rebuild_playback_list('u', 'c', caller='smart_merge')
+    assert len(calls) == 2
+    assert len(saved) == 1
+    assert saved[0]['chunk_timestamps'] == [START, START + 10]
+    assert saved[0]['legacy_ids'] == ['raced']
+    assert row['audio_files'] == saved

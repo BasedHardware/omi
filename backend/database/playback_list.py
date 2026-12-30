@@ -40,6 +40,9 @@ def rebuild_playback_list(
             continue
         jobs.PLAYBACK_LIST_SAVES.labels(caller, 'saved').inc()
         return saved
+    final = db.get_conversation_raw_snapshot(uid, conversation_id, field_paths=['deleted', 'v3_audio_erased'])
+    if final is None or final.get('deleted') or final.get('v3_audio_erased'):
+        return []
     jobs.PLAYBACK_LIST_SAVES.labels(caller, 'gave_up').inc()
     jobs.mark_due(uid, conversation_id)
     return []
