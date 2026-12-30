@@ -187,6 +187,13 @@ marks update-policy. A route graduates in the PR that deletes its handler, after
   change is made there and in Go.
 - The dev project's own Python backend and local Python return 404 or 405 for these routes.
   The public api.omiapi.com host forwards to the production load balancer.
+- Wave 2B `GET /v1/candidates/control` and `GET /v1/static-map` graduated on `2026-12-30`
+  (`SCA-10339` comment `01a2c867-16db-7574-a254-da002e67e9b9`): `6/6` ready `apid` pods serving
+  `1d988d65ba64` (`sha256:3368fcd9030b1df7a64cd9c35921ddef382a77c3e044364125e06df0257a47ed`,
+  including `#31632`) ran cleanly at 100% for over 4 hours (`2026-12-30T15:00Z`–`19:22Z`,
+  exceeding the 2 h Tier-1 window) with zero `5xx` responses (`p99 = 100 ms` on
+  `/v1/candidates/control`, `p99 = 900 ms` on `/v1/static-map`, well within Wave 2B's
+  `20000 ms` SLO) and zero matching `GET` requests on Cloud Run `backend`.
 
 ## Domain-unit waves
 
