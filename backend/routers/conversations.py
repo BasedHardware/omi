@@ -1984,7 +1984,7 @@ def get_conversations(
 
     trace = list_telemetry.HomeReads(budget) if default_home and not cursor and not offset else None
 
-    def record_unavailable():
+    def record_unavailable(reason):
         if trace is not None:
             list_telemetry.record_slow_home_owner(
                 uid,
@@ -1995,10 +1995,12 @@ def get_conversations(
                 hidden=page.get('hidden_rows'),
                 trace=trace,
                 status=503,
+                limit=limit,
+                reason=reason,
             )
 
-    def unavailable():
-        record_unavailable()
+    def unavailable(reason):
+        record_unavailable(reason)
         return _list_unavailable()
 
     run_read = trace.worker(read_page, 'read') if trace is not None else read_page
@@ -2027,7 +2029,7 @@ def get_conversations(
         if isinstance(error, ConversationMarkersUnavailable):
             if not scanned or not error.budget_or_timeout:
                 logger.info('conversation_list_marker_unavailable limit=%d error=%s', limit, type(error).__name__)
-                raise unavailable() from error
+                raise unavailable('markers') from error
             budget.mark_partial()
             compact_marker_prefix = (
                 limit == 50
@@ -2037,7 +2039,7 @@ def get_conversations(
                 and list_transcript.owner_certified(uid)
             )
         elif budget.visibility_pending and not scanned:
-            raise unavailable() from error
+            raise unavailable('visibility_pending') from error
         else:
             budget.mark_exhausted(error.reason)
         record_fallback(
@@ -2141,7 +2143,7 @@ def get_conversations(
             run_finish()
         conversations = [row for row, _ in finished]
     except _PaidLockRecoveryUnavailable:
-        record_unavailable()
+        record_unavailable('lock_recovery')
         raise
     except ListReadBudgetExhausted as error:
         if trace is not None:
@@ -2170,7 +2172,7 @@ def get_conversations(
     if limit > 50 and budget.exhaustion_reason is not None:
         raise large_page_retry()
     if budget is not None and budget.truncated and budget.used_deadline_queries and not compact_marker_prefix:
-        raise unavailable()
+        raise unavailable('deadline_queries')
     # Clients unaware of truncation take an interrupted empty page for an empty account.
     if (
         budget is not None
@@ -2178,7 +2180,7 @@ def get_conversations(
         and not conversations
         and not (resume_large or _reads_truncation(request))
     ):
-        raise unavailable()
+        raise unavailable('empty_truncated')
 
     if default_home and not offset and cursor is None and not budget.truncated and _pending_audio_served(uid, request):
         # Experiment pending_audio_card: audio on the server that is not a conversation yet. The row is
@@ -2243,6 +2245,7 @@ def get_conversations(
         budget=budget,
         hidden=page_result.get('hidden_rows'),
         trace=trace,
+        limit=limit,
     )
     if preserve_unknown:
         # The generated SDK's default list response remains Conversation.
