@@ -108,9 +108,9 @@ class _HomeFreshnessLineState extends State<HomeFreshnessLine> {
       if (!isConnected) {
         return formatted == null ? context.l10n.offline : context.l10n.homeOfflineUpdated(formatted);
       }
-      return formatted == null
-          ? context.l10n.couldNotRefreshConversations
-          : context.l10n.homeCouldNotRefreshUpdated(formatted);
+      // Without a persisted sync timestamp (e.g. legacy cache before first refresh), keep an
+      // online transient failure quiet instead of showing a bare error notice over saved rows.
+      return formatted == null ? '' : context.l10n.homeCouldNotRefreshUpdated(formatted);
     }
     return formatted == null ? '' : context.l10n.homeLastUpdated(formatted);
   }

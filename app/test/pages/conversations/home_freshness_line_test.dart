@@ -223,9 +223,10 @@ void main() {
 
     testWidgets('falls back cleanly when load failed without a stored timestamp', (tester) async {
       await withClock(Clock.fixed(now), () async {
+        final connectivity = _FakeConnectivityProvider(connected: false);
         await tester.pumpWidget(
           _wrap(
-            connectivity: _FakeConnectivityProvider(connected: false),
+            connectivity: connectivity,
             child: HomeFreshnessLine(
               lastSyncedAt: null,
               loadFailed: true,
@@ -237,6 +238,11 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('Offline'), findsOneWidget);
+
+        // Online without a stored timestamp stays quiet rather than showing a bare error notice.
+        connectivity.setConnected(true);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('home_freshness_line')), findsNothing);
       });
     });
 
