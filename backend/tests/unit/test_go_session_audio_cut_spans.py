@@ -214,3 +214,72 @@ def test_read_back_treats_concurrent_cut_as_gone_without_stopping_pod(world, mon
     assert result == {'blocked': 1}
     assert not world.stored
     assert world.states == {} and world.finished == 0
+
+
+def test_line_sliced_piece_keeps_surviving_slice_and_skips_cut_slice(world):
+    # Piece 0 has two segments: a0 [START+1, START+2) and a1 [START+3, START+4).
+    # Force line-slicing (segments=3 > 2 retained) and cut only [START+3, START+5).
+    world.chunks[0]['segments'] = 3
+    world.row['deleted_spans'] = [_span(3.0, 5.0)]
+    result = save(guard=go_session_audio.SaverGuard(0, 0))
+    assert result == {'stored': 2, 'saved': 1}
+    assert any(f'{START + 1.0:.3f}' in name for name in world.stored)
+    assert not any(f'{START + 3.0:.3f}' in name for name in world.stored)
+    assert world.finished == 1
+
+
+def test_cut_racing_publish_erases_upload_keeps_owed_and_does_not_wake_old_recording(world, monkeypatch):
+    # Old recording (recording=True; fixture started_at is already in the past): cut lands during quiet listing.
+    world.row['recording'] = True
+    world.chunks = world.chunks[:1]
+
+    def cut_during_publish(*args, **kwargs):
+        world.row['deleted_spans'] = [_span(0.0, 10.0)]
+        return 'cut'
+
+    monkeypatch.setattr(go_session_audio.go_session_audio_listing, 'publish', cut_during_publish)
+    result = save(guard=go_session_audio.SaverGuard(0, 0))
+    assert result == {'stored': 0, 'blocked': 1}
+    assert not world.stored
+    assert world.states == {} and world.finished == 0
+    assert world.relisted == []
+    assert [path for path in world.client.rows if path[0] == 'session_audio_purge_jobs']
+
+
+def test_failed_cut_erasure_retains_generation_and_obligation(world, monkeypatch):
+    monkeypatch.setattr(go_session_audio.time, 'monotonic', lambda: 100.0)
+    world.chunks = world.chunks[:1]
+    world.bucket.after = lambda cid, start: world.row.__setitem__('deleted_spans', [_span(0.0, 10.0)])
+    attempts = []
+
+    def fail_once(blob):
+        attempts.append(blob.generation)
+        if len(attempts) == 1:
+            raise RuntimeError('transient gcs delete error')
+
+    monkeypatch.setattr(go_session_audio.audio_purge, 'delete_generation', fail_once)
+    with pytest.raises(RuntimeError, match='transient gcs delete error'):
+        save(guard=go_session_audio.SaverGuard(0, 0))
+    # First attempt raised inside _run; Save.run's except BaseException retried the tracked generation.
+    assert len(attempts) == 2 and attempts[0] == attempts[1]
+    assert world.finished == 0
+    assert [path for path in world.client.rows if path[0] == 'session_audio_purge_jobs']
+
+
+def test_non_guard_allow_cut_fails_closed_when_row_missing_after_encoding(world, monkeypatch):
+    encode = storage.encode_pcm_to_opus
+    removed = []
+
+    def encode_then_remove(*args, **kwargs):
+        opus = encode(*args, **kwargs)
+        if not removed:
+            removed.append(True)
+            world.client.rows.pop(('users', UID, 'conversations', CID))
+        return opus
+
+    monkeypatch.setattr(storage, 'encode_pcm_to_opus', encode_then_remove)
+    result = save(guard=None)
+    assert removed == [True]
+    assert result == {'blocked': 1}
+    assert not world.stored
+    assert world.states == {} and world.finished == 0
