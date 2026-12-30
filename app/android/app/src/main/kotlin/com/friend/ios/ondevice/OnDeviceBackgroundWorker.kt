@@ -3,6 +3,7 @@ package com.friend.ios.ondevice
 import android.content.Context
 import android.os.Build
 import com.friend.ios.batch.CapturePolicyChannel
+import androidx.annotation.VisibleForTesting
 import androidx.work.*
 import io.flutter.FlutterInjector
 import io.flutter.embedding.engine.FlutterEngine
@@ -17,9 +18,9 @@ import java.util.concurrent.TimeUnit
  * only model this worker can run, so where Dart refuses it a headless engine has nothing to transcribe.
  * Its custody steps (overflow intake, allowance reclaim) also run in the foreground runner. */
 internal object OnDeviceSherpaSupport {
-    // Android 17: the native decoder aborts the process (#28872), and a headless engine started
-    // here hit Dart heap exhaustion at launch (Crashlytics 85c581ed). Update both sides together.
-    val blockedSdks = setOf(37)
+    // Update both sides together. Empty since #28878 fixed the decoder abort and #28995 the engine leak.
+    @VisibleForTesting
+    var blockedSdks: Set<Int> = emptySet()
 
     fun supported(sdk: Int = Build.VERSION.SDK_INT): Boolean = sdk !in blockedSdks
 }

@@ -58,31 +58,28 @@ void main() {
     }
     expect(find.text('Picks the model for your transcription language. Yours uses Parakeet v3.'), findsOneWidget);
     expect(find.text('640 MB download'), findsNWidgets(2)); // Auto and Parakeet
-    expect(find.text('Chinese, Cantonese, Japanese, Korean and English.'), findsOneWidget);
+    expect(find.text('Transcription Language · English'), findsOneWidget);
     expect(find.textContaining('less than 6 GB'), findsNothing);
   });
 
   testWidgets('picking a model saves it and switches the choice', (tester) async {
     final (controller, model) =
         await pumpChooser(tester, device: const AsrDevice(androidSdk: 36, arm64: true, ramMiB: 7600));
-    await tester.tap(find.byKey(const Key('on_device_model_choice_whisperSmall')));
+    await tester.tap(find.byKey(const Key('on_device_model_choice_tinyAsr')));
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
     await tester.pumpAndSettle();
-    expect(controller.settings.asrModel, 'whisperSmall');
-    expect(OnDeviceSettingsStore().load().asrModel, 'whisperSmall');
-    expect(model.choice!.spec!.id, AsrModelId.whisperSmall);
-    expect(
-        asrModelChoiceLabel(lookupAppLocalizations(const Locale('en')), picked: 'whisperSmall', choice: model.choice),
-        'Whisper small');
+    expect(controller.settings.asrModel, 'tinyAsr');
+    expect(OnDeviceSettingsStore().load().asrModel, 'tinyAsr');
+    expect(model.choice!.spec!.id, AsrModelId.tinyAsr);
+    expect(asrModelChoiceLabel(lookupAppLocalizations(const Locale('en')), picked: 'tinyAsr', choice: model.choice),
+        'TinyASR');
   });
 
-  testWidgets('a small-memory phone sees only the small models and says why', (tester) async {
+  testWidgets('a small-memory phone sees only its language pack', (tester) async {
     await pumpChooser(tester, device: const AsrDevice(androidSdk: 36, arm64: true, ramMiB: 3700), language: 'de');
     expect(find.byKey(const Key('on_device_model_choice_parakeetV3')), findsNothing);
-    expect(find.byKey(const Key('on_device_model_choice_whisperSmall')), findsNothing);
-    expect(find.byKey(const Key('on_device_model_choice_senseVoice')), findsOneWidget);
-    expect(find.byKey(const Key('on_device_model_choice_whisperBase')), findsOneWidget);
-    expect(find.textContaining('less than 6 GB'), findsOneWidget);
-    expect(find.text('Picks the model for your transcription language. Yours uses Whisper base.'), findsOneWidget);
+    expect(find.byKey(const Key('on_device_model_choice_tinyAsr')), findsOneWidget);
+    expect(find.text('TinyASR'), findsOneWidget);
+    expect(find.text('Picks the model for your transcription language. Yours uses TinyASR.'), findsOneWidget);
   });
 }

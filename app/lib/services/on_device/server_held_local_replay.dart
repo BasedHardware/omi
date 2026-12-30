@@ -422,7 +422,7 @@ class ServerHeldLocalReplay {
       out.add(
         TranscriptSegment(
           id: '${out.length}',
-          text: chunk.map((w) => w.text.trim()).join(' '),
+          text: joinOnDeviceWords(chunk),
           speaker: 'SPEAKER_00',
           isUser: false,
           personId: null,

@@ -306,8 +306,18 @@ class OnDeviceRunner with WidgetsBindingObserver {
       final model = controller.model;
       if (model is SherpaOnDeviceModel) await model.refresh();
       final hasModel = controller.model.status.isInstalled;
-      if (!hasModel && (work.any((w) => w.keptForAllowance) || serverHeldEligible)) _setUpModelForKeptAudio();
-      if (!hasModel) return;
+      if (!hasModel) {
+        if (work.any((w) => w.keptForAllowance) || serverHeldEligible) {
+          final setup = _setUpModelForKeptAudio();
+          // A headless engine is destroyed as soon as this run returns.
+          if (controller.manageNativeCustody) {
+            unawaited(setup);
+          } else {
+            await setup;
+          }
+        }
+        return;
+      }
       final decision = await controller.evaluate(
         pendingAudio: Duration(seconds: pendingSeconds > 0 ? pendingSeconds : 1),
         transcribeNow: transcribeNow,
@@ -428,10 +438,10 @@ class OnDeviceRunner with WidgetsBindingObserver {
 
   /// Phone-first: kept audio needs a speech engine nobody opted into. Start the same setup the
   /// settings page offers (Wi-Fi only unless the reader changed it); it is a no-op while one runs.
-  void _setUpModelForKeptAudio() {
+  Future<void> _setUpModelForKeptAudio() async {
     final phase = controller.model.status.phase;
     if (phase != OnDeviceModelPhase.notDownloaded && phase != OnDeviceModelPhase.waitingForWifi) return;
-    unawaited(controller.model.download(wifiOnly: controller.settings.wifiOnlyDownload).catchError((_) {}));
+    await controller.model.download(wifiOnly: controller.settings.wifiOnlyDownload).catchError((_) {});
   }
 
   Future<ServerHeldReplayOutcome> _drainServerHeldAudio(
@@ -518,7 +528,7 @@ class OnDeviceRunner with WidgetsBindingObserver {
         for (final member in group)
           if (_DecodedRecording.restore(member, language) case final transcript?) member: transcript,
     };
-    // Android: one sherpa-onnx recognizer (the model chosen for this language) for the whole group.
+    // Android: one recognizer (the model chosen for this language) for the whole group.
     SherpaBatchEngine? sherpa;
     if (!Platform.isIOS && transcribeChunk == null && saved.length < group.length) {
       final model = controller.model;
@@ -571,7 +581,7 @@ class OnDeviceRunner with WidgetsBindingObserver {
                 segments.add(
                   TranscriptSegment(
                     id: '${segments.length}',
-                    text: group.map((w) => w.text.trim()).join(' '),
+                    text: joinOnDeviceWords(group),
                     speaker: 'SPEAKER_00',
                     isUser: false,
                     personId: null,
@@ -849,6 +859,7 @@ class OnDeviceRunner with WidgetsBindingObserver {
 
   Future<void> cancel() async {
     _cancelled = true;
+    if (!controller.manageNativeCustody) controller.model.cancel();
     if (Platform.isIOS) await AppleBatchEngine().cancel();
   }
 

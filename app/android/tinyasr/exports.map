@@ -1,0 +1,12 @@
+{
+  global:
+    tinyasr_load_file;
+    tinyasr_free;
+    tinyasr_file_new;
+    tinyasr_file_push;
+    tinyasr_file_finish;
+    tinyasr_file_free;
+    omi_tinyasr_threads;
+    omi_tinyasr_next;
+  local: *;
+};
