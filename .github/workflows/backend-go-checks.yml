@@ -374,7 +374,9 @@ jobs:
           TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:5432/postgres?sslmode=disable
           REDIS_TEST_ADDR: 127.0.0.1:6379
           REDIS_TEST_PASSWORD: backend-go-test
-        run: |
+          TEST_FIRESTORE_REQUIRED: "1"
+        run: >-
+          bash backend-go/scripts/with-firestore.sh
           python3 .github/scripts/check_fix_pr_test_proof.py --base HEAD^1 --runner go
       - name: Save Go build and lint caches from the nightly main run
         if: inputs.nightly_main_sha != '' && github.ref == 'refs/heads/main'

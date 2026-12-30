@@ -33,6 +33,7 @@ PYTHON_ASSERTION_RE = re.compile(r"^(AssertionError|assert |Failed: )")
 WIDGET_EXPECTATION_RE = re.compile(r"The following TestFailure (object )?was thrown")
 UNITTEST_FAIL_RE = re.compile(r"^FAIL: (.+)$", re.MULTILINE)
 UNITTEST_ERROR_RE = re.compile(r"^ERROR: (.+)$", re.MULTILINE)
+RUNS_ITSELF_RE = re.compile(r"^(if __name__ == |unittest\.main\()", re.MULTILINE)
 UNITTEST_RAN_RE = re.compile(r"^Ran [1-9]\d* tests? in ", re.MULTILINE)
 # Large trees that no supported test reads.
 NOT_COPIED = ("omi", "omiGlass", "plugins", "sdks", ".agent-artifacts")
@@ -82,7 +83,7 @@ def runner_for(root: Path, revision: str, path: str) -> str | None:
         return "pytest"
     if path.startswith((".github/scripts/", "scripts/")) and pure.name.startswith("test_") and pure.suffix == ".py":
         # Python alone defines the tests of a pytest-style file and exits without running one.
-        return "unittest" if "unittest.main" in git(root, "show", f"{revision}:{path}") else "pytest"
+        return "unittest" if RUNS_ITSELF_RE.search(git(root, "show", f"{revision}:{path}")) else "pytest"
     if path.startswith("backend-go/") and path.endswith("_test.go"):
         return "go"
     if path.startswith("app/test/") and path.endswith("_test.dart"):

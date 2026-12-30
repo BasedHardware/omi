@@ -125,6 +125,16 @@ class ProofTests(unittest.TestCase):
         python.chmod(0o755)
         self.assertRegex(self.verdict(), r"^PROVED: 1 changed test.*\n.*t::test_it")
 
+    def test_a_file_with_its_own_text_runner_runs_itself(self) -> None:
+        test = TEST.format(module="lib", call="lib.double(2)", want=4).replace(
+            "unittest.main()",
+            'if __name__ == "__main__":\n'
+            "    suite = unittest.defaultTestLoader.loadTestsFromTestCase(T)\n"
+            "    raise SystemExit(not unittest.TextTestRunner().run(suite).wasSuccessful())",
+        )
+        self.commit("fix: double doubles", {"scripts/lib.py": FIXED, "scripts/test_lib.py": test})
+        self.assertRegex(self.verdict(only="unittest"), r"^PROVED: 1 changed test")
+
     def test_a_job_runs_only_the_tests_of_its_toolchain(self) -> None:
         test = TEST.format(module="lib", call="lib.double(2)", want=4)
         files = {"scripts/test_lib.py": test, "backend/tests/unit/test_a.py": "def test_a(): pass\n"}
