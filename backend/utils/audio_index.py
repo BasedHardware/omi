@@ -9,6 +9,7 @@ from prometheus_client import Counter, Histogram
 from database import conversations as conversations_db
 from database import record_projection_rebuild as jobs
 from config import audio_archive
+from config.playback_index import read_mode
 from database.conversations import AudioFilesChanged
 from utils.observability.fallback import record_fallback
 from utils.other import storage
@@ -238,6 +239,12 @@ def warm(uid, cid, caller):
     if outcome in PUBLISHED:
         return files
     return files or []
+
+
+def warm_or_rebuild_sync(uid, cid):
+    if read_mode() == 'serve':
+        return warm(uid, cid, 'sync')
+    return conversations_db.rebuild_playback_list(uid, cid, caller='sync_finalize')
 
 
 def check_open(uid, cid, mode, caller, missing_pieces=True):
