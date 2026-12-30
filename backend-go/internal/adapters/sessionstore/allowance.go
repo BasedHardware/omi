@@ -269,7 +269,9 @@ const parkSQL = `WITH inputs AS (
  ), stamped AS (
  UPDATE session_chunks c SET ready_at=CASE WHEN d.held THEN 'infinity' ELSE c.ready_at END,
  allowance_deadline=CASE WHEN d.held THEN ` + parkDeadline + ` ELSE c.allowance_deadline END,
- metadata=CASE WHEN $4>0 THEN COALESCE(c.metadata,'{}'::jsonb)||jsonb_build_object('paid_until',$4)
+ metadata=CASE WHEN d.held THEN COALESCE(c.metadata,'{}'::jsonb)||jsonb_build_object('allowance_held_at',statement_timestamp())||
+ CASE WHEN $4>0 THEN jsonb_build_object('paid_until',$4) ELSE '{}'::jsonb END
+ WHEN $4>0 THEN COALESCE(c.metadata,'{}'::jsonb)||jsonb_build_object('paid_until',$4)
  WHEN $6::text<>'' AND NOT d.held THEN COALESCE(c.metadata,'{}'::jsonb)||
  jsonb_build_object('free_period',$6::text,'free_reserved',c.capture_end_s-c.capture_start_s)
  ELSE c.metadata END
@@ -365,7 +367,7 @@ const releaseHeldSQL = `WITH held AS (
  ), chosen AS (
  UPDATE session_chunks c SET ready_at=statement_timestamp()+CASE WHEN $5::float8>0 THEN h.earlier/$5::float8 ELSE 0 END*interval '1 second',
  allowance_deadline=NULL,
- metadata=(COALESCE(c.metadata,'{}'::jsonb)-'fresh')||
+ metadata=(COALESCE(c.metadata,'{}'::jsonb)-'fresh'-'coldline_refusal'-'allowance_held_at')||
  CASE WHEN $2::boolean THEN jsonb_build_object('paid_until',$4::bigint)
  ELSE jsonb_build_object('free_period',$6::text,'free_reserved',c.capture_end_s-c.capture_start_s) END
  FROM held h WHERE c.uid=$1 AND c.chunk_key=h.chunk_key AND h.funded AND NOT h.unread
@@ -456,4 +458,10 @@ func (s *Store) processHeld(ctx context.Context, a queue.Admitting, key string, 
 func ownerLeftIntro(ctx context.Context, tx database, uid string, plan AudioPlan) (float64, bool, error) {
 	left, err := available(ctx, tx, uid, plan, false)
 	return left, true, err
+}
+
+// HeldCopier receives one authenticated chunk and its exact staged generation.
+// The upload original is never an input.
+type HeldCopier interface {
+	CopyHeld(context.Context, queue.Admitting, session.IdempotencyKey, session.ObjectRef) (session.ObjectRef, error)
 }
