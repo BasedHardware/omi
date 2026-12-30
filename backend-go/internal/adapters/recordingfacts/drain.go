@@ -3,8 +3,8 @@ package recordingfacts
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
-	"math/rand/v2"
 	"strings"
 	"sync"
 	"time"
@@ -68,7 +68,7 @@ func runTenantGroups(
 	if len(groups) == 1 {
 		return applyGroup(ctx, groups[0], apply)
 	}
-	rand.Shuffle(len(groups), func(i, j int) { groups[i], groups[j] = groups[j], groups[i] })
+	shuffleGroups(groups)
 	n := min(len(groups), max(1, workers))
 	jobs := make(chan []docstore.ScanRow, len(groups))
 	for _, g := range groups {
@@ -109,6 +109,17 @@ func applyGroup(ctx context.Context, group []docstore.ScanRow, apply func(contex
 		}
 	}
 	return failure
+}
+
+func shuffleGroups(groups [][]docstore.ScanRow) {
+	var b [1]byte
+	for i := len(groups) - 1; i > 0; i-- {
+		if _, err := rand.Read(b[:]); err != nil {
+			return
+		}
+		j := int(b[0]) % (i + 1)
+		groups[i], groups[j] = groups[j], groups[i]
+	}
 }
 
 func groupByOwner(page []docstore.ScanRow) [][]docstore.ScanRow {
