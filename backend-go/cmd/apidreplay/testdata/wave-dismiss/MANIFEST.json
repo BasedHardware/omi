@@ -1,0 +1,18 @@
+{
+  "cases": [
+    {
+      "id": "wave-dismiss-post-dismiss",
+      "sha256": "751e8389c348addc1e63187045c435f819f2497769cd23b030f9dc38d5c62cb6"
+    }
+  ],
+  "python": {
+    "commit": "f283ba5727b925d123619deb07111d80207d0a7f",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/announcements.py": "6d71283825ebbebb041b10e36e9fbb0263d9d6b078a94f569402d6b68b4d67b3",
+    "backend/routers/announcements.py": "46b1d7446b90060a067e3412af74a1bb71b7a4622b46d8c20e47f73ea81ab894"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave-dismiss"
+}

@@ -1,0 +1,383 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-w1/goals/a": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          },
+          "current_value": {
+            "doubleValue": 2.0
+          },
+          "goal_id": {
+            "stringValue": "a"
+          },
+          "goal_type": {
+            "stringValue": "numeric"
+          },
+          "id": {
+            "stringValue": "a"
+          },
+          "internal_note": {
+            "stringValue": "stored only"
+          },
+          "is_active": {
+            "booleanValue": true
+          },
+          "status": {
+            "stringValue": "background"
+          },
+          "target_value": {
+            "doubleValue": 10.0
+          },
+          "title": {
+            "stringValue": "title a"
+          },
+          "unit": {
+            "stringValue": "miles"
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-w1/goals/b": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          },
+          "current_value": {
+            "doubleValue": 2.0
+          },
+          "goal_id": {
+            "stringValue": "b"
+          },
+          "goal_type": {
+            "stringValue": "numeric"
+          },
+          "id": {
+            "stringValue": "b"
+          },
+          "internal_note": {
+            "stringValue": "stored only"
+          },
+          "is_active": {
+            "booleanValue": true
+          },
+          "status": {
+            "stringValue": "background"
+          },
+          "target_value": {
+            "doubleValue": 10.0
+          },
+          "title": {
+            "stringValue": "title b"
+          },
+          "unit": {
+            "stringValue": "miles"
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-w1/goals/c": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          },
+          "current_value": {
+            "doubleValue": 2.0
+          },
+          "goal_id": {
+            "stringValue": "c"
+          },
+          "goal_type": {
+            "stringValue": "numeric"
+          },
+          "id": {
+            "stringValue": "c"
+          },
+          "internal_note": {
+            "stringValue": "stored only"
+          },
+          "is_active": {
+            "booleanValue": true
+          },
+          "status": {
+            "stringValue": "background"
+          },
+          "target_value": {
+            "doubleValue": 10.0
+          },
+          "title": {
+            "stringValue": "title c"
+          },
+          "unit": {
+            "stringValue": "miles"
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {
+      "ail:ver:uid-test-w1": "17",
+      "external-action-items:v1:{b398d575d5afc684507484fd2a2f1ca32ad8e9f13e7aee71dd0e163e77ecaa98}": "prior"
+    }
+  },
+  "id": "mutation-goal-cache-post-lifecycle",
+  "normalize": [],
+  "python": {
+    "commit": "46befc51e642448825b9c97014a865368779cf0c",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "mutation-goal-cache.post"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "advice": null,
+      "created_at": "2025-12-30T01:00:00Z",
+      "current_value": 2.0,
+      "desired_outcome": "title b",
+      "ended_at": null,
+      "focus_rank": null,
+      "goal_id": "b",
+      "goal_type": "GoalType.numeric",
+      "horizon_at": null,
+      "id": "b",
+      "is_active": true,
+      "latest_progress_sequence": 0,
+      "max_value": 10.0,
+      "metric": {
+        "current": 2.0,
+        "max": null,
+        "min": null,
+        "target": 10.0,
+        "type": "numeric",
+        "unit": "miles"
+      },
+      "min_value": 0.0,
+      "source": "imported",
+      "status": "paused",
+      "success_criteria": [],
+      "target_value": 10.0,
+      "title": "title b",
+      "unit": "miles",
+      "updated_at": "2026-01-02T03:04:05Z",
+      "why_it_matters": null
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 8,
+      "firestore_writes": 2,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-w1/goals/b": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          },
+          "current_value": {
+            "doubleValue": 2.0
+          },
+          "ended_at": {
+            "nullValue": null
+          },
+          "focus_rank": {
+            "nullValue": null
+          },
+          "goal_id": {
+            "stringValue": "b"
+          },
+          "goal_type": {
+            "stringValue": "numeric"
+          },
+          "id": {
+            "stringValue": "b"
+          },
+          "internal_note": {
+            "stringValue": "stored only"
+          },
+          "is_active": {
+            "booleanValue": true
+          },
+          "relationship_disposition": {
+            "stringValue": "detach"
+          },
+          "status": {
+            "stringValue": "paused"
+          },
+          "target_value": {
+            "doubleValue": 10.0
+          },
+          "title": {
+            "stringValue": "title b"
+          },
+          "unit": {
+            "stringValue": "miles"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          }
+        }
+      },
+      "users/uid-test-w1/workflow_mutation_receipts/mutation_0c1b28bb89b66c730c685b7006313231": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "request_hash": {
+            "stringValue": "722810d3612453a8292bd3d0e29a4a9ff0ba5e47103c509a7e284ca0745090c2"
+          },
+          "result": {
+            "mapValue": {
+              "fields": {
+                "created_at": {
+                  "timestampValue": "2025-12-30T01:00:00Z"
+                },
+                "current_value": {
+                  "doubleValue": 2.0
+                },
+                "desired_outcome": {
+                  "stringValue": "title b"
+                },
+                "ended_at": {
+                  "nullValue": null
+                },
+                "focus_rank": {
+                  "nullValue": null
+                },
+                "goal_id": {
+                  "stringValue": "b"
+                },
+                "goal_type": {
+                  "stringValue": "numeric"
+                },
+                "id": {
+                  "stringValue": "b"
+                },
+                "internal_note": {
+                  "stringValue": "stored only"
+                },
+                "is_active": {
+                  "booleanValue": true
+                },
+                "latest_progress_sequence": {
+                  "integerValue": "0"
+                },
+                "max_value": {
+                  "doubleValue": 10.0
+                },
+                "metric": {
+                  "mapValue": {
+                    "fields": {
+                      "current": {
+                        "doubleValue": 2.0
+                      },
+                      "max": {
+                        "nullValue": null
+                      },
+                      "min": {
+                        "nullValue": null
+                      },
+                      "target": {
+                        "doubleValue": 10.0
+                      },
+                      "type": {
+                        "stringValue": "numeric"
+                      },
+                      "unit": {
+                        "stringValue": "miles"
+                      }
+                    }
+                  }
+                },
+                "min_value": {
+                  "doubleValue": 0.0
+                },
+                "relationship_disposition": {
+                  "stringValue": "detach"
+                },
+                "source": {
+                  "stringValue": "imported"
+                },
+                "status": {
+                  "stringValue": "paused"
+                },
+                "success_criteria": {
+                  "arrayValue": {}
+                },
+                "target_value": {
+                  "doubleValue": 10.0
+                },
+                "title": {
+                  "stringValue": "title b"
+                },
+                "unit": {
+                  "stringValue": "miles"
+                },
+                "updated_at": {
+                  "timestampValue": "2026-01-02T03:04:05Z"
+                },
+                "why_it_matters": {
+                  "nullValue": null
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "redis_changed": {
+      "ail:ver:uid-test-w1": {
+        "ttl": 604800,
+        "type": "string",
+        "value": "18"
+      },
+      "external-action-items:v1:{b398d575d5afc684507484fd2a2f1ca32ad8e9f13e7aee71dd0e163e77ecaa98}": {
+        "ttl": 604800,
+        "type": "string",
+        "value": "88b90c41be2e488b9131b2c8abe0d499"
+      }
+    },
+    "status": 200
+  },
+  "unit": "mutation-goal-cache",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ],
+      [
+        "Idempotency-Key",
+        "test-write"
+      ],
+      [
+        "X-Account-Generation",
+        "0"
+      ]
+    ],
+    "json": {
+      "relationship_disposition": "detach",
+      "status": "paused"
+    },
+    "method": "POST",
+    "path": "/v1/goals/b/lifecycle",
+    "query": []
+  }
+}
