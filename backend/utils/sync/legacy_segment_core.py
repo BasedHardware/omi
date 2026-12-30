@@ -1730,7 +1730,7 @@ def _finalize_sync_audio_files(uid: str, response: dict):
     conversation_ids = set(response.get('new_memories', set())) | set(response.get('updated_memories', set()))
     for conversation_id in conversation_ids:
         try:
-            files_payload = warm_or_rebuild_sync(uid, conversation_id)
+            files_payload = warm_or_rebuild_sync(uid, conversation_id, db=conversations_db)
             if not files_payload:
                 continue
             precache_conversation_audio(uid, conversation_id, files_payload)

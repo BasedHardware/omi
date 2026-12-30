@@ -241,10 +241,10 @@ def warm(uid, cid, caller):
     return files or []
 
 
-def warm_or_rebuild_sync(uid, cid):
+def warm_or_rebuild_sync(uid, cid, *, db=None):
     if read_mode() == 'serve':
         return warm(uid, cid, 'sync')
-    return conversations_db.rebuild_playback_list(uid, cid, caller='sync_finalize')
+    return (db or conversations_db).rebuild_playback_list(uid, cid, caller='sync_finalize')
 
 
 def check_open(uid, cid, mode, caller, missing_pieces=True):
