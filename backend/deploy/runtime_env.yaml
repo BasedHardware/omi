@@ -3244,7 +3244,7 @@ environments:
             value: 'false'
             category: ops_kill
           GO_RECORDING_SHADOW:
-            value: 'true'
+            value: 'false'
             category: ops_kill
           SYNC_PART_CUSTODY:
             value: 'false'
@@ -3896,7 +3896,7 @@ environments:
             value: 'false'
             category: ops_kill
           GO_RECORDING_SHADOW:
-            value: 'true'
+            value: 'false'
             category: ops_kill
           SYNC_PART_CUSTODY:
             value: 'false'
@@ -4313,7 +4313,7 @@ environments:
           value: 'false'
           category: ops_kill
         GO_RECORDING_SHADOW:
-          value: 'true'
+          value: 'false'
           category: ops_kill
         SYNC_PART_CUSTODY:
           value: 'false'
@@ -4593,7 +4593,7 @@ environments:
               value: 'false'
               category: ops_kill
             GO_RECORDING_SHADOW:
-              value: 'true'
+              value: 'false'
               category: ops_kill
             SYNC_PART_CUSTODY:
               value: 'false'
@@ -5397,7 +5397,7 @@ environments:
               value: 'false'
               category: ops_kill
             GO_RECORDING_SHADOW:
-              value: 'true'
+              value: 'false'
               category: ops_kill
             SYNC_PART_CUSTODY:
               value: 'false'
@@ -6193,7 +6193,7 @@ environments:
               value: 'false'
               category: ops_kill
             GO_RECORDING_SHADOW:
-              value: 'true'
+              value: 'false'
               category: ops_kill
             SYNC_PART_CUSTODY:
               value: 'false'
@@ -6928,7 +6928,7 @@ environments:
               value: 'false'
               category: ops_kill
             GO_RECORDING_SHADOW:
-              value: 'true'
+              value: 'false'
               category: ops_kill
             SYNC_PART_CUSTODY:
               value: 'false'
@@ -7662,7 +7662,7 @@ environments:
               value: 'false'
               category: ops_kill
             GO_RECORDING_SHADOW:
-              value: 'true'
+              value: 'false'
               category: ops_kill
             SYNC_PART_CUSTODY:
               value: 'false'
@@ -7792,7 +7792,7 @@ environments:
               value: 'false'
               category: ops_kill
             GO_RECORDING_SHADOW:
-              value: 'true'
+              value: 'false'
               category: ops_kill
             SYNC_PART_CUSTODY:
               value: 'false'
@@ -7881,7 +7881,7 @@ environments:
               value: 'false'
               category: ops_kill
             GO_RECORDING_SHADOW:
-              value: 'true'
+              value: 'false'
               category: ops_kill
             SYNC_PART_CUSTODY:
               value: 'false'
@@ -7971,7 +7971,7 @@ environments:
               value: 'false'
               category: ops_kill
             GO_RECORDING_SHADOW:
-              value: 'true'
+              value: 'false'
               category: ops_kill
             SYNC_PART_CUSTODY:
               value: 'false'
