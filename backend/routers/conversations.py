@@ -2107,6 +2107,38 @@ def get_conversations(
         check_finish_deadline()
         admissions = transcribing_hold.read_admissions(uid, rows, budget=budget)
         history = history_gate.HistoryGate(uid)
+        # Take deletion evidence at disclosure time, never from an earlier account snapshot.
+        prefetched = {}
+        needs_sources, needs_evidence = (
+            media_disclosure.disclosure_probes_needed(rows)
+            if rows
+            and budget is not None
+            and not budget.truncated
+            and budget.remaining_seconds > 2.0
+            and budget.remaining_documents >= 131
+            and not include_discarded
+            and status_filter != ['in_progress']
+            else (False, False)
+        )
+        if needs_sources or needs_evidence:
+            assert budget is not None
+            timeout = min(2.0, budget.rpc_timeout())
+            pending = {}
+            try:
+                for field in media_disclosure.copies.PROBE_FIELDS:
+                    pending[field] = db_executor.submit(media_disclosure.copies.probe, uid, field, timeout)
+                if needs_sources:
+                    with suppress(ConversationMarkersUnavailable):
+                        prefetched['markers'] = media_disclosure.has_markers(uid, timeout_limit=timeout)
+                for key, future in pending.items():
+                    # Never wait on queued pool work; the ordinary reader handles missing probes.
+                    if not future.cancel():
+                        wait((future,), timeout=min(timeout, budget.remaining_seconds))
+                        if future.done() and future.exception() is None:
+                            prefetched[key] = future.result()
+            finally:
+                for future in pending.values():
+                    future.cancel()
         views = media_disclosure.page_views(
             uid,
             rows,
@@ -2115,6 +2147,7 @@ def get_conversations(
                 uid, ids, include_discarded, read_budget=budget
             ),
             capture=status_filter == ['in_progress'],
+            prefetched=prefetched,
         )
         for stored in rows:
             check_finish_deadline()
