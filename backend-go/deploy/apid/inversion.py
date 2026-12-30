@@ -135,6 +135,26 @@ def overlaps(path, match):
     return len(left) == len(right)
 
 
+def may_route_to_go(rules, method, path):
+    """Rules are in priority order. Only a proven full exclusion ends the scan."""
+    for rule in rules:
+        for match in rule['matchRules']:
+            methods = urlmap._methods(match)
+            if methods is not None and method not in methods:
+                continue
+            if not overlaps(path, match):
+                continue
+            if canary._to_apid(rule):
+                return True
+            if urlmap._value_predicates(match):
+                continue
+            key, value = urlmap.path_predicate(match)
+            if ('*' not in path or (key == 'prefixMatch' and path.split('*', 1)[0].startswith(value))
+                    or (key == 'pathTemplateMatch' and re.sub(r'\{[^}]+\}', '*', value) == path)):
+                return False
+    return False
+
+
 def verified_source(snapshot, apid, python):
     """Prove the entire fallback, including templates, without sampling path parameters."""
     source = deepcopy(snapshot)

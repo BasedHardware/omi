@@ -84,6 +84,7 @@ def test_enabled_publishes_only_the_neg_and_declares_the_stage(weight):
     ]  # boost 1 is apid's default: no flag, so an image older than --rate-limit-boost still starts
     assert pod["serviceAccountName"] == "apid" and pod["automountServiceAccountToken"] is False
     assert env_of(objects) == {
+        "GO_RECORDING_STATE_READS": "false", "GO_OWNER_RETRY": "false",
         "GOMEMLIMIT": "640MiB", "OMI_ENV_STAGE": "dev", "REDIS_DB_HOST": REDIS_HOST, "REDIS_DB_PORT": "13151",
         "REDIS_DB_PASSWORD": REDIS_PASSWORD,
         "FIRESTORE_PROJECT": "based-hardware", "FIRESTORE_DATABASE_ID": "omi-uc1",
@@ -183,6 +184,7 @@ def test_prod_values_render_the_weight_zero_release():
     # Python's limits are base x RATE_LIMIT_BOOST (100 on the prod backend); apid applies the same.
     assert "--rate-limit-boost=100" in container["args"]
     assert env_of(objects) == {
+        "GO_RECORDING_STATE_READS": "false", "GO_OWNER_RETRY": "false",
         "GOMEMLIMIT": "640MiB", "OMI_ENV_STAGE": "prod", "REDIS_DB_HOST": REDIS_HOST, "REDIS_DB_PORT": "13151", "REDIS_DB_PASSWORD": REDIS_PASSWORD,
         "FIRESTORE_PROJECT": "based-hardware", "FIRESTORE_DATABASE_ID": "omi-uc1",
         "OMI_FLAGS_FIRESTORE_PROJECT": "based-hardware", "OMI_FLAGS_FIRESTORE_DATABASE": "omi-flags",

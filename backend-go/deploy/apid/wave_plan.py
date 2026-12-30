@@ -603,10 +603,9 @@ def routed_units(snapshot: dict, apid=(), python=()) -> set[str]:
     if inverted:
         # A specific Go handler can sit under a broader reviewed template or prefix.
         # Count even conditional splits, without assuming a sample query or header.
-        matches = [m for rule in claimed for m in rule['matchRules']]
+        ordered = sorted(rules, key=lambda rule: rule['priority'])
         for (method, path), unit in owners.items():
-            if unit not in units and any(method in urlmap._methods(m) and
-                                         inversion.overlaps(inversion.pattern(path), m) for m in matches):
+            if unit not in units and inversion.may_route_to_go(ordered, method, inversion.pattern(path)):
                 units.add(unit)
     return units
 

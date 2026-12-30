@@ -150,3 +150,21 @@ def test_inverted_guard_checks_another_unit_under_a_wave_prefix():
     after = wave_plan.go_default(before, go, PYTHON)
     with pytest.raises(ValueError, match='drop routed units.*extra'):
         wave_plan.guard(after, wave['allowlist'], apid=go, python=PYTHON)
+
+
+@pytest.mark.parametrize('name', ['mcp-hosted', 'D1'])
+def test_inverted_guard_respects_incumbent_and_earlier_exclusions(name):
+    before = wave_plan.convert(live())
+    matcher = canary._matcher(before)
+    wave = wave_plan.wave(name)
+    if name == 'D1':
+        matcher['routeRules'].append(wave_plan.before_poll_rule(wave, canary.INCUMBENT))
+    matcher.update(urlmap.managed_plan(
+        matcher, wave_plan.routes(wave), wave_plan.priority(name), wave_plan.description(name),
+        100, wave_plan.incumbent(wave), canary.TARGET, wave_plan.guards(wave), wave_plan.guard_priority(name),
+        method_only='incumbentBackendService' in wave))
+    go = [{'method': r['method'], 'path': r['pattern'], 'unit': r['unit']} for r in wave['routes']]
+    go.append({'method': 'GET', 'path': '/v1/conversations/live', 'unit': 'convwrite'})
+    after = wave_plan.go_default(before, go, PYTHON)
+    result = wave_plan.guard(after, wave['allowlist'], apid=go, python=PYTHON)
+    assert result['routed'] == sorted({r['unit'] for r in wave['routes']})
