@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -15,42 +16,48 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"google.golang.org/api/idtoken"
 
+	"github.com/BasedHardware/omi/backend-go/cmd/internal/captureconfig"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/llmgateway"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
 const gateAbandoned queue.Cause = "gate_abandoned"
 
 type config struct {
-	syncJobs                             http.Handler
-	sessionHandler                       http.Handler
-	policy                               queue.Config
-	erase                                eraseConfig
-	intake                               intakeConfig
-	gateway                              llmgateway.Config
-	databaseURL                          string
-	firestoreProject                     string
-	firestoreDatabase                    string
-	encryptionSecret                     string
-	healthPort                           int
-	metricsPort                          int
-	stopTimeout                          time.Duration
-	quietRecovery                        bool
-	summaryRepair                        bool
-	notesDedupe                          bool
-	identityStage                        string
-	summaryLedgerTTL                     time.Duration
-	summaryMaxAge                        time.Duration
-	privateArchive, derivedArchive       string
-	objectBucket, objectKMSKey           string
-	retractionOrigin, retractionAudience string
-	referenceOrigin, referenceAudience   string
-	statusAudience, statusCaller         string
-	syncControlAudience                  string
-	syncAdmissionCaller, syncOperator    string
-	session                              sessionConfig
-	postFenceStall                       time.Duration
+	recordingSeal                               bool
+	recordingShadow, recordingReads, ownerRetry bool
+	allowanceColdline                           bool
+	retrySeconds                                float64
+	syncJobs                                    http.Handler
+	sessionHandler                              http.Handler
+	policy                                      queue.Config
+	erase                                       eraseConfig
+	intake                                      intakeConfig
+	gateway                                     llmgateway.Config
+	databaseURL                                 string
+	firestoreProject                            string
+	firestoreDatabase                           string
+	encryptionSecret                            string
+	healthPort                                  int
+	metricsPort                                 int
+	stopTimeout                                 time.Duration
+	quietRecovery                               bool
+	summaryRepair                               bool
+	notesDedupe                                 bool
+	identityStage                               string
+	summaryLedgerTTL                            time.Duration
+	summaryMaxAge                               time.Duration
+	privateArchive, derivedArchive              string
+	objectBucket, objectKMSKey                  string
+	retractionOrigin, retractionAudience        string
+	referenceOrigin, referenceAudience          string
+	statusAudience, statusCaller                string
+	syncControlAudience                         string
+	syncAdmissionCaller, syncOperator           string
+	session                                     sessionConfig
+	postFenceStall                              time.Duration
 }
 
 type lookupEnv func(string) (string, bool)
@@ -117,6 +124,22 @@ func readConfig(lookup lookupEnv, migrate bool) (config, error) {
 }
 
 func (c *config) readWorkerConfig(lookup lookupEnv) error {
+	seal, _ := lookup("GO_RECORD_SEAL")
+	c.recordingSeal = captureconfig.DefaultOn(seal)
+	shadow, _ := lookup("GO_RECORDING_SHADOW")
+	coldline, _ := lookup("GO_ALLOWANCE_COLDLINE_COPY_ENABLED")
+	c.recordingShadow, c.allowanceColdline = captureconfig.DefaultOn(shadow), captureconfig.DefaultOn(coldline)
+	reads, _ := lookup("GO_RECORDING_STATE_READS")
+	retry, _ := lookup("GO_OWNER_RETRY")
+	c.recordingReads, c.ownerRetry = captureconfig.DefaultOn(reads), captureconfig.DefaultOn(retry)
+	c.retrySeconds = 3600
+	if raw, _ := lookup("GO_OWNER_RETRY_DAILY_HOURS"); raw != "" {
+		hours, parseErr := strconv.ParseFloat(raw, 64)
+		if parseErr != nil || !(hours >= 0 && hours <= 1000) {
+			return errors.New("invalid GO_OWNER_RETRY_DAILY_HOURS")
+		}
+		c.retrySeconds = hours * 3600
+	}
 	c.firestoreProject, _ = lookup("FIRESTORE_PROJECT")
 	stage, _ := lookup("OMI_ENV_STAGE")
 	c.identityStage = strings.ToLower(strings.TrimSpace(stage))
@@ -341,6 +364,7 @@ func isLoopbackHost(host string) bool {
 func (c *config) readPolicy(lookup lookupEnv) error {
 	p := &c.policy
 	p.GateAbandoned = gateAbandoned
+	p.BeforeConnect = pg.DetectDisconnects
 	settings := []struct {
 		name             string
 		defaultValue     int
@@ -371,4 +395,13 @@ func (c *config) readPolicy(lookup lookupEnv) error {
 		setting.set(value)
 	}
 	return nil
+}
+
+func openPostgresPool(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
+	cfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		return nil, err
+	}
+	cfg.BeforeConnect = pg.DetectDisconnects
+	return pgxpool.NewWithConfig(ctx, cfg)
 }

@@ -4,20 +4,23 @@ import re
 import time
 from datetime import datetime, timezone
 from itertools import islice
-from typing import Any, Callable, Dict, Iterable, List, Optional, cast
+from typing import Any, Callable, Dict, Iterable, List, Literal, Optional, cast
 from urllib.parse import urlsplit
 from uuid import UUID
 
 import typesense
 
 from config.lexical_recall import lexical_recall_enabled
+from config.long_plain_search_guard import long_plain_search_guard_enabled
 from database.conversation_scan import SPEAKER_BROWSE_BATCH, SPEAKER_BROWSE_SCAN_CAP
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
+from utils.metrics import OMI_CONVERSATION_PLAIN_SEARCH_TOTAL
 from utils.observability.fallback import record_fallback
 from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted
 from utils.retrieval.lexical_recall import (
     PLAIN_SEARCH_CUTOFF_MS,
     Document,
+    LexicalRecallTimeout,
     QueryPlan,
     plan_query,
     rank_documents,
@@ -28,8 +31,66 @@ from utils.share_links import accepted_share_hosts, share_base_url
 logger = logging.getLogger(__name__)
 
 
+_SearchErrorClass = Literal['search_cutoff', 'http_408', 'timeout', 'connection', 'other']
+
+
 class ConversationSearchUnavailableError(Exception):
     """Raised when Typesense is unreachable or times out (transient upstream failure)."""
+
+    def __init__(self, *args: object, error_class: _SearchErrorClass = 'other'):
+        super().__init__(*args)
+        self.error_class = error_class
+
+
+def _search_error_class(error: BaseException) -> _SearchErrorClass:
+    """Classify SDK and transport failures without inspecting their messages."""
+    seen: set[int] = set()
+    exc: Optional[BaseException] = error
+    result: _SearchErrorClass = 'other'
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        if isinstance(exc, LexicalRecallTimeout):
+            return 'search_cutoff'
+        if isinstance(exc, ConversationSearchUnavailableError) and exc.error_class in (
+            'search_cutoff',
+            'http_408',
+            'timeout',
+            'connection',
+        ):
+            return exc.error_class
+        # Typesense 0.21 passes (http_code, message) to TypesenseClientError.
+        if type(exc).__module__ == 'typesense.exceptions' and exc.args and exc.args[0] in (408, '408'):
+            return 'http_408'
+        if any(
+            getattr(obj, key, None) in (408, '408')
+            for obj, key in ((exc, 'status_code'), (exc, 'status'), (getattr(exc, 'response', None), 'status_code'))
+        ):
+            return 'http_408'
+        name = type(exc).__name__
+        if isinstance(exc, ListReadBudgetExhausted) and exc.reason == 'deadline':
+            return 'timeout'
+        if isinstance(exc, TimeoutError) or name in {
+            'Timeout',
+            'ReadTimeout',
+            'ConnectTimeout',
+            'ReadTimeoutError',
+            'ConnectTimeoutError',
+            'TimeoutError',
+        }:
+            return 'timeout'
+        if isinstance(exc, ConnectionError) or name in {
+            'ConnectionError',
+            'SSLError',
+            'NewConnectionError',
+            'ProtocolError',
+            'RemoteDisconnected',
+            'NameResolutionError',
+        }:
+            result = 'connection'
+        # urllib3 can store the underlying timeout or connection failure only in reason.
+        reason = getattr(exc, 'reason', None)
+        exc = reason if isinstance(reason, BaseException) else exc.__cause__ or exc.__context__
+    return result
 
 
 _EXACT_CONVERSATION_PATH_PREFIX = '/conversations/'
@@ -360,6 +421,14 @@ def browse_conversations_by_speaker(
     }
 
 
+def _long_plain_search_params(stripped_query: str) -> tuple[str, Dict[str, Any]]:
+    if len(stripped_query.split()) < 6:
+        return 'not_applicable', {}
+    if not long_plain_search_guard_enabled():
+        return 'disabled', {}
+    return 'applied', {'num_typos': 1, 'min_len_1typo': 7, 'prefix': False}
+
+
 def search_conversations(
     uid: str,
     query: str,
@@ -408,6 +477,7 @@ def search_conversations(
         # Firestore documents, which do carry transcript_segments; here speaker_id only widens the
         # browse (see has_filter_only_browse above).
 
+        guard, guard_params = _long_plain_search_params(stripped_query)
         search_parameters = {
             'q': stripped_query or '*',
             'query_by': 'structured.overview, structured.title',
@@ -416,15 +486,25 @@ def search_conversations(
             'per_page': per_page,
             'page': page,
             'search_cutoff_ms': PLAIN_SEARCH_CUTOFF_MS,
+            **guard_params,
         }
 
         search_client = _get_typesense_search_client(read_budget) if read_budget is not None else client
-        results: Dict[str, Any] = cast(
-            Dict[str, Any],
-            search_client.collections['conversations'].documents.search(search_parameters),
-        )  # type: ignore[reportUnknownMemberType]  # typesense client untyped
+        started = time.monotonic()
+        try:
+            results: Dict[str, Any] = cast(
+                Dict[str, Any],
+                search_client.collections['conversations'].documents.search(search_parameters),
+            )  # type: ignore[reportUnknownMemberType]  # typesense client untyped
+        finally:
+            elapsed = time.monotonic() - started
+            OMI_CONVERSATION_PLAIN_SEARCH_TOTAL.labels(
+                long_query_guard=guard, over_4s='true' if elapsed >= 4.0 else 'false'
+            ).inc()
         if results.get('search_cutoff') is True:
-            raise ConversationSearchUnavailableError('Typesense search timed out in the index')
+            raise ConversationSearchUnavailableError(
+                'Typesense search timed out in the index', error_class='search_cutoff'
+            )
         memories: List[Dict[str, Any]] = []
         hits = results.get('hits', [])
         for item in hits:
@@ -461,18 +541,17 @@ def search_conversations(
             'per_page': per_page,
         }
     except ListReadBudgetExhausted as e:
-        raise ConversationSearchUnavailableError('Typesense search temporarily unavailable') from e
+        raise ConversationSearchUnavailableError(
+            'Typesense search temporarily unavailable', error_class=_search_error_class(e)
+        ) from e
     except Exception as e:
         if _is_typesense_transient_error(e):
             # The HTTP route emits its single structured 503 attribution line.
             logger.debug('search_conversations upstream timeout/unavailable')
-            raise ConversationSearchUnavailableError('Typesense search temporarily unavailable') from e
-        logger.error(
-            "search_conversations unexpected error uid=%s query_len=%s: %s",
-            uid,
-            len(query or ''),
-            e,
-        )
+            raise ConversationSearchUnavailableError(
+                'Typesense search temporarily unavailable', error_class=_search_error_class(e)
+            ) from e
+        logger.error("search_conversations unexpected error error_class=%s", _search_error_class(e))
         raise Exception("Failed to search conversations") from e
 
 
@@ -568,11 +647,14 @@ def keyword_search_conversation_ids(
                 uid, plan, limit=limit, page=page, start_date=start_date, end_date=end_date, read_budget=read_budget
             )
         except Exception as e:
-            logger.warning("ranked conversation keyword search failed uid=%s error_type=%s", uid, type(e).__name__)
+            error_class = _search_error_class(e)
+            logger.warning("ranked conversation keyword search failed error_class=%s", error_class)
             if isinstance(e, ListReadBudgetExhausted) or _is_typesense_transient_error(e):
                 # The index is down, so a second search would only double the wait.
                 if raise_on_error:
-                    raise ConversationSearchUnavailableError("Keyword index unavailable") from e
+                    raise ConversationSearchUnavailableError(
+                        "Keyword index unavailable", error_class=error_class
+                    ) from e
                 return []
             record_fallback(
                 component='other', from_mode='none', to_mode='none', reason='other', outcome='degraded', log=logger
@@ -592,9 +674,12 @@ def keyword_search_conversation_ids(
         items: List[Dict[str, Any]] = results.get('items', [])
         return [str(item['id']) for item in items if item.get('id')]
     except Exception as e:
-        logger.warning("keyword_search_conversation_ids failed for uid=%s, falling back to vector-only: %s", uid, e)
+        error_class = _search_error_class(e)
+        logger.warning(
+            "keyword_search_conversation_ids failed, falling back to vector-only: error_class=%s", error_class
+        )
         if raise_on_error:
-            raise ConversationSearchUnavailableError("Keyword index unavailable") from e
+            raise ConversationSearchUnavailableError("Keyword index unavailable", error_class=error_class) from e
         return []
 
 

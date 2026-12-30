@@ -15,14 +15,87 @@ import (
 const HeldPath = local + "/held-audio"
 
 // HeldJob is a metadata projection, with an empty entry for a filtered
-// index hit. A page cursor depends on the raw count and the last visible job.
+// index hit. Deferred jobs still advance the cursor.
 type HeldJob struct {
-	ID   string
-	Data map[string]any
+	ID       string
+	Data     map[string]any
+	Deferred bool
 }
 
 // HeldPage returns a single bounded page for the authenticated owner.
 type HeldPage func(context.Context, apix.Call, int, float64, string) ([]HeldJob, error)
+
+// Released phones stop at the first empty page, even when it has a cursor.
+// Read ahead only across full deferred pages, with a per-request bound.
+const heldScanPages = 8
+
+// The writer records Unix seconds. Allow one minute of clock skew.
+func heldDeferred(value any, now float64) bool {
+	var at float64
+	switch v := value.(type) {
+	case float64:
+		at = v
+	case int64:
+		at = float64(v)
+	default:
+		return false
+	}
+	return at > now-86400 && at <= now+60
+}
+
+type heldScan struct {
+	capture float64
+	segment string
+	skipped int
+	oldest  float64
+}
+
+func (s *heldScan) allDeferred(rows []HeldJob, now float64) bool {
+	offered, deferred := false, false
+	for i, row := range rows {
+		if row.ID == "" {
+			continue
+		}
+		s.capture, s.segment = heldNumber(row.Data["capture_at"]), row.ID
+		if heldDeferred(row.Data["local_replay_refused_at"], now) {
+			rows[i].Deferred, deferred = true, true
+			s.skipped++
+			if s.capture > 0 {
+				s.oldest = max(s.oldest, now-s.capture)
+			}
+		} else {
+			offered = true
+		}
+	}
+
+	return deferred && !offered
+}
+
+// AvailableHeldPage skips deferred jobs and follows the last owned cursor past empty pages.
+func AvailableHeldPage(read HeldPage, clock func() time.Time, observe func(int, float64, bool)) HeldPage {
+	return func(ctx context.Context, c apix.Call, limit int, capture float64, segment string) ([]HeldJob, error) {
+		now := float64(clock().UnixMicro()) / 1e6
+		scan := heldScan{capture: capture, segment: segment}
+		var last []HeldJob
+		for range heldScanPages {
+			rows, err := read(ctx, c, limit, scan.capture, scan.segment)
+			if err != nil {
+				return nil, err
+			}
+			if len(rows) == 0 {
+				observe(scan.skipped, scan.oldest, false)
+				return last, nil
+			}
+			if !scan.allDeferred(rows, now) || len(rows) < limit {
+				observe(scan.skipped, scan.oldest, false)
+				return rows, nil
+			}
+			last = rows
+		}
+		observe(scan.skipped, scan.oldest, true)
+		return last, nil
+	}
+}
 
 // HeldManifest supplies neither the WAV reader nor the transcript commit port.
 func HeldManifest(stage string, page HeldPage, failures func(int, int)) apix.Unit {
@@ -179,6 +252,13 @@ func heldResponse(rows []HeldJob, limit int) output {
 			continue
 		}
 		job := row.Data
+		capture := heldNumber(job["capture_at"])
+		if len(rows) == limit {
+			next = heldTimestamp(capture) + ":" + row.ID
+		}
+		if row.Deferred {
+			continue
+		}
 		binding := heldMap(job["projection_binding"])
 		policy := heldMap(job["policy"])
 		record := heldOrigin(binding["record_origin"])
@@ -200,11 +280,7 @@ func heldResponse(rows []HeldJob, limit int) output {
 		if record {
 			target = heldOptional(job["conversation_id"])
 		}
-		capture := heldNumber(job["capture_at"])
 		units = append(units, fields{"segment_id": row.ID, "capture_at": apix.Float(capture), "duration_seconds": apix.Float(heldNumber(job["duration_seconds"])), "source_role": role, "record_origin": record, "target_conversation_id": target, "job_id": heldOptional(binding["job_id"]), "language": language})
-		if len(rows) == limit {
-			next = heldTimestamp(capture) + ":" + row.ID
-		}
 	}
 	return reply(200, fields{"units": units, "next_cursor": next})
 }

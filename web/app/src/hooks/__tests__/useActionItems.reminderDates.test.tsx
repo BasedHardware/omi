@@ -31,7 +31,7 @@ function reminder(due: ActionItem['due']): ActionItem {
 }
 
 async function loaded(...items: ActionItem[]) {
-  vi.mocked(getActionItems).mockResolvedValue({ items, hasMore: false });
+  vi.mocked(getActionItems).mockResolvedValue({ items, status: 'complete' });
   const view = renderHook(() => useActionItems());
   await waitFor(() => expect(view.result.current.loading).toBe(false));
   return view;
@@ -114,6 +114,55 @@ describe('reminder date gestures', () => {
       picked.toISOString(),
       null,
     );
+  });
+
+  it('uses tomorrow in each selected task’s time zone', async () => {
+    vi.setSystemTime(new Date('2027-01-14T18:00:00Z'));
+    const { result } = await loaded(
+      reminder({ kind: 'date', date: '2027-01-20', timezone: 'Asia/Tokyo' }),
+      {
+        ...reminder({
+          kind: 'date',
+          date: '2027-01-20',
+          timezone: 'America/Los_Angeles',
+        }),
+        id: 'west',
+      },
+    );
+    await act(async () => {
+      await result.current.bulkSnooze(['synthetic-reminder', 'west'], 1);
+    });
+    expect(result.current.items.map((item) => item.due?.date)).toEqual([
+      '2027-01-16',
+      '2027-01-15',
+    ]);
+  });
+
+  it('uses Tomorrow for both future tasks in a mixed selection', async () => {
+    const { result } = await loaded(
+      reminder({
+        kind: 'date',
+        date: '2027-01-20',
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      }),
+      {
+        id: 'timed',
+        description: 'Walk',
+        completed: false,
+        due_at: '2027-01-22T12:00:00Z',
+      },
+    );
+    await act(async () => {
+      await result.current.bulkSnooze(['synthetic-reminder', 'timed'], 1);
+    });
+    expect(updateActionItemDueDate).toHaveBeenCalledWith(
+      'synthetic-reminder',
+      null,
+      expect.objectContaining({ date: '2027-01-15' }),
+    );
+    const tomorrow = new Date(NOW);
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    expect(result.current.items[1].due_at).toBe(tomorrow.toISOString());
   });
 
   it('snoozes an unresolved reminder to an all-day date in a mixed selection', async () => {

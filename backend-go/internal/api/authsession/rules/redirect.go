@@ -16,13 +16,15 @@ const (
 )
 
 // Schemes is the allow-list of custom URL schemes that may receive a code.
-type Schemes struct{ names []string }
-
-// DefaultSchemes is the list the shipped clients register: the mobile app, the desktop
-// production and development builds, and the reverse-DNS form.
-func DefaultSchemes() Schemes {
-	return Schemes{names: []string{"omi", "omi-computer", "omi-computer-dev", "com.omi.app"}}
+type Schemes struct {
+	names []string
+	// named also allows each name followed by "-" and a build name.
+	named bool
 }
+
+// DefaultSchemes is what the Omi apps register: omi, or omi-<name> for the desktop, beta,
+// development and named test builds.
+func DefaultSchemes() Schemes { return Schemes{names: []string{"omi"}, named: true} }
 
 // NewSchemes builds an allow-list. A name must be a well-formed scheme, and may not be http
 // (which has its own loopback rule) or a scheme a browser fetches or executes.
@@ -43,7 +45,11 @@ func NewSchemes(names []string) (Schemes, error) {
 	return Schemes{names: out}, nil
 }
 
-func (s Schemes) has(scheme string) bool { return slices.Contains(s.names, scheme) }
+func (s Schemes) has(scheme string) bool {
+	return slices.ContainsFunc(s.names, func(name string) bool {
+		return scheme == name || s.named && strings.HasPrefix(scheme, name+"-")
+	})
+}
 
 // Names returns the allowed schemes.
 func (s Schemes) Names() []string { return slices.Clone(s.names) }

@@ -33,7 +33,7 @@ from typing import Any
 from fastapi.responses import JSONResponse
 from prometheus_client import Counter
 
-from config import mobile_late_upload, record_seal_rules, record_wal_rollover_shadow
+from config import mobile_late_upload, record_seal_rules
 from config.account_cloud_sync import account_cloud_sync_setting
 from config.batch_pipeline_record_wal_handoff import late_session_may_act
 from config.go_batch import byok_sync_route_contains, go_decision, session_log_configured, step0_session_cohort_contains
@@ -167,8 +167,6 @@ def _request_skip(
         return 'token_lease'
     if mobile_late_upload.guard_active():
         return 'mobile_late_guard'
-    if record_wal_rollover_shadow.sampling():
-        return 'rollover_sampling'
     if step0_session_cohort_contains(uid):
         return 'step0_cohort'
     if not session_log_configured():

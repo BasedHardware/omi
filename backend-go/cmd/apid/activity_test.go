@@ -193,7 +193,7 @@ func TestReadOnlyActivityWriteFailureKeepsTheRequest(t *testing.T) {
 
 func TestThePythonRecorderUsesTheShellsTestAdminKey(t *testing.T) {
 	t.Parallel()
-	source, err := os.ReadFile("../../parity/port_goldens/app.py")
+	source, err := os.ReadFile("../../parity/port_goldens/recording_setup.py")
 	if err != nil {
 		t.Fatal(err)
 	}

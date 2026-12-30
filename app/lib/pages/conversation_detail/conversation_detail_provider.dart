@@ -139,7 +139,7 @@ class ConversationDetailProvider extends ChangeNotifier
                 ? ((id) => getConversationDetailReadResult(id, userInitiated: true))
                 : ((id) async {
                     final value = await fetchConversation(id);
-                    return (item: value, ok: value != null, inaccessible: false);
+                    return (item: value, ok: value != null, inaccessible: false, transcriptUnavailable: false);
                   })),
         // A read after the reader left carries no open mark (conversation_detail_intent.dart).
         _backgroundReadResult = backgroundFetchConversationResult ??
@@ -148,7 +148,7 @@ class ConversationDetailProvider extends ChangeNotifier
                 ? getConversationDetailReadResult
                 : ((id) async {
                     final value = await fetchConversation(id);
-                    return (item: value, ok: value != null, inaccessible: false);
+                    return (item: value, ok: value != null, inaccessible: false, transcriptUnavailable: false);
                   })),
         enabledSummaryAppsFetch = fetchEnabledSummaryApps ?? fetchInstalledSummaryApps,
         suggestedSummaryAppsFetch = fetchSuggestedSummaryApps ?? fetchConversationSuggestedSummaryApps,
@@ -793,6 +793,9 @@ class ConversationDetailProvider extends ChangeNotifier
 
   /// The last [refreshConversation] that the page asked to track ([trackLoad]).
   ConversationDetailLoad detailLoad = ConversationDetailLoad.idle;
+  // A failed background refresh must not replace cached text. Keep the guard during a retry.
+  bool _transcriptUnavailable = false;
+  bool get transcriptUnavailable => _transcriptUnavailable && conversationOrNull?.transcriptSegments.isEmpty == true;
   bool _detailAccessUnavailable = false;
   bool get detailAccessUnavailable => _detailAccessUnavailable;
   ({String owner, ServerConversation row})? _hydratedDetail;
@@ -1346,7 +1349,11 @@ class ConversationDetailProvider extends ChangeNotifier
   }
 
   /// False when [reprocessConversation] would leave without asking the server.
-  bool get canReprocess => !conversation.id.startsWith('ondevice-') && !loadingReprocessConversation && !_savingSpeaker;
+  bool get canReprocess =>
+      !transcriptUnavailable &&
+      !conversation.id.startsWith('ondevice-') &&
+      !loadingReprocessConversation &&
+      !_savingSpeaker;
 
   /// Regenerates the open conversation's summary, with [appId]'s template or Omi's own. Resolves
   /// false without doing anything while another reprocess or a speaker save is in flight.
@@ -1610,6 +1617,7 @@ class ConversationDetailProvider extends ChangeNotifier
     if (_cachedConversationId != conversation.id) {
       detailLoad = ConversationDetailLoad.idle;
       _detailAccessUnavailable = false;
+      _transcriptUnavailable = false;
       _refreshGeneration++;
       resetSuggestedSummaryApps();
     }
@@ -1644,10 +1652,12 @@ class ConversationDetailProvider extends ChangeNotifier
     }
     ServerConversation? updatedConversation;
     var inaccessible = false;
+    var unreadable = false;
     try {
       final result = await (read ?? _fetchConversationResult)(openedId);
       updatedConversation = result.item;
       inaccessible = result.inaccessible;
+      unreadable = result.transcriptUnavailable;
       if (updatedConversation != null) {
         updatedConversation = OnDeviceTranscriptionController.instance.displayConversation(updatedConversation);
       }
@@ -1663,6 +1673,7 @@ class ConversationDetailProvider extends ChangeNotifier
         conversationOrNull?.id != openedId) {
       return false;
     }
+    if (updatedConversation != null || inaccessible || unreadable) _transcriptUnavailable = unreadable;
     if (updatedConversation != null || inaccessible) _detailAccessUnavailable = inaccessible;
     if (updatedConversation != null) {
       if (updatedConversation.id != openedId) {

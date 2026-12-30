@@ -1,0 +1,194 @@
+[
+ {
+  "query": "&sample_rate=7999",
+  "code": 1008,
+  "reason": "Invalid sample rate",
+  "timeline": false
+ },
+ {
+  "query": "&sample_rate=8000",
+  "code": 1000,
+  "reason": "",
+  "timeline": false
+ },
+ {
+  "query": "&sample_rate=16000",
+  "code": 1000,
+  "reason": "",
+  "timeline": false
+ },
+ {
+  "query": "&sample_rate=48000",
+  "code": 1000,
+  "reason": "",
+  "timeline": false
+ },
+ {
+  "query": "&sample_rate=48001",
+  "code": 1008,
+  "reason": "Invalid sample rate",
+  "timeline": false
+ },
+ {
+  "query": "&sample_rate=0",
+  "code": 1008,
+  "reason": "Invalid sample rate",
+  "timeline": false
+ },
+ {
+  "query": "&sample_rate=-1",
+  "code": 1008,
+  "reason": "Invalid sample rate",
+  "timeline": false
+ },
+ {
+  "query": "&sample_rate=",
+  "code": 403,
+  "reason": "",
+  "timeline": false
+ },
+ {
+  "query": "&sample_rate=bad",
+  "code": 403,
+  "reason": "",
+  "timeline": false
+ },
+ {
+  "query": "&sample_rate=8000.0",
+  "code": 1000,
+  "reason": "",
+  "timeline": false
+ },
+ {
+  "query": "&sample_rate=8_000",
+  "code": 1000,
+  "reason": "",
+  "timeline": false
+ },
+ {
+  "query": "&sample_rate=8__000",
+  "code": 403,
+  "reason": "",
+  "timeline": false
+ },
+ {
+  "query": "&sample_rate=8000.1",
+  "code": 403,
+  "reason": "",
+  "timeline": false
+ },
+ {
+  "query": "&sample_rate=8000e0",
+  "code": 403,
+  "reason": "",
+  "timeline": false
+ },
+ {
+  "query": "&sample_rate=99999999999999999999",
+  "code": 1008,
+  "reason": "Invalid sample rate",
+  "timeline": false
+ },
+ {
+  "query": "&sample_rate=bad&sample_rate=8000",
+  "code": 1000,
+  "reason": "",
+  "timeline": false
+ },
+ {
+  "query": "&audio_timeline=1",
+  "code": 1008,
+  "reason": "Unsupported audio timeline version",
+  "timeline": false
+ },
+ {
+  "query": "&audio_timeline=2",
+  "code": 1000,
+  "reason": "",
+  "timeline": true
+ },
+ {
+  "query": "&audio_timeline=2.00",
+  "code": 1000,
+  "reason": "",
+  "timeline": true
+ },
+ {
+  "query": "&audio_timeline=3",
+  "code": 1008,
+  "reason": "Unsupported audio timeline version",
+  "timeline": false
+ },
+ {
+  "query": "&audio_timeline=-1",
+  "code": 1008,
+  "reason": "Unsupported audio timeline version",
+  "timeline": false
+ },
+ {
+  "query": "&audio_timeline=true",
+  "code": 403,
+  "reason": "",
+  "timeline": false
+ },
+ {
+  "query": "&audio_timeline=2&audio_custody=0",
+  "code": 1008,
+  "reason": "Unsupported audio custody version",
+  "timeline": false
+ },
+ {
+  "query": "&audio_custody=0",
+  "code": 1008,
+  "reason": "Unsupported audio custody version",
+  "timeline": false
+ },
+ {
+  "query": "&audio_custody=1",
+  "code": 1000,
+  "reason": "",
+  "timeline": false
+ },
+ {
+  "query": "&audio_custody=1.0",
+  "code": 1000,
+  "reason": "",
+  "timeline": false
+ },
+ {
+  "query": "&audio_custody=2",
+  "code": 1008,
+  "reason": "Unsupported audio custody version",
+  "timeline": false
+ },
+ {
+  "query": "&audio_custody=99999999999999999999",
+  "code": 1008,
+  "reason": "Unsupported audio custody version",
+  "timeline": false
+ },
+ {
+  "query": "&record_close_protocol=3",
+  "code": 1000,
+  "reason": "",
+  "timeline": false
+ },
+ {
+  "query": "&record_close_protocol=3.0",
+  "code": 1000,
+  "reason": "",
+  "timeline": false
+ },
+ {
+  "query": "&record_close_protocol=0",
+  "code": 1000,
+  "reason": "",
+  "timeline": false
+ },
+ {
+  "query": "&record_close_protocol=bad",
+  "code": 403,
+  "reason": "",
+  "timeline": false
+ }
+]

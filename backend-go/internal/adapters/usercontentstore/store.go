@@ -20,15 +20,24 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/writeacct"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 // Store connects the content routes to Firestore and Redis.
 type Store struct {
-	docs         *docstore.Store
-	cache        *redisx.Client
-	clock        clock.Clock
-	newID        func() string
-	profileCache ProfileCache
+	docs                *docstore.Store
+	cache               *redisx.Client
+	clock               clock.Clock
+	newID               func() string
+	profileCache        ProfileCache
+	PrepareSpeech       func(context.Context, docstore.TenantReadTx, string, string, record, *int, bool) error
+	DisableLearningRefs bool
+	RecapMaxDocuments   int
+	RecapReadBudget     time.Duration
+	LegacyLearning      func(docstore.TenantReadTx, string, string, record) (record, bool)
+	PersonView          func(record, string) (record, error)
+	SampleURLs          func(context.Context, apix.Call, string, []string) ([]string, error)
+	ProjectLearning     func(*docstore.Tx, string, record) (record, error)
 }
 
 type record = usercontent.Record
@@ -38,7 +47,8 @@ func New(docs *docstore.Store, cache *redisx.Client, now clock.Clock, newID func
 	if newID == nil {
 		newID = uuid.NewString
 	}
-	return &Store{docs: docs, cache: cache, clock: now, newID: newID, profileCache: ProfileCache{Enabled: cache != nil, GlobalVersion: "1"}}
+	return &Store{docs: docs, cache: cache, clock: now, newID: newID,
+		RecapMaxDocuments: 25_000, RecapReadBudget: 24 * time.Second, profileCache: ProfileCache{Enabled: cache != nil, GlobalVersion: "1"}}
 }
 
 // WithProfileCache returns a copy configured for the Python projection cache.
@@ -68,17 +78,6 @@ func get(tx *docstore.Tx, ref docstore.Ref) (record, error) {
 	}
 	return row, err
 }
-func (s *Store) readChild(ctx context.Context, c docstore.Live, collection, id string) (record, error) {
-	var row record
-	err := s.docs.ReadTenant(ctx, c, func(tx docstore.TenantReadTx) error {
-		found, e := tx.Get([]string{collection, id}, &row)
-		if errors.Is(e, docstore.ErrPath) || e == nil && !found {
-			return usercontent.ErrMissing
-		}
-		return e
-	})
-	return row, err
-}
 
 // SummaryRating checks owner access before reading the legacy rating.
 func (s *Store) SummaryRating(ctx context.Context, c apix.Call, id string) (*int64, error) {
@@ -99,10 +98,11 @@ func (s *Store) SummaryRating(ctx context.Context, c apix.Call, id string) (*int
 	var rating *int64
 	err = s.docs.FencedRead(ctx, c, owner, func(tx *docstore.Tx) error {
 		rating = nil
-		if _, readErr := get(tx, source); readErr != nil {
-			if errors.Is(readErr, usercontent.ErrMissing) {
-				return nil
-			}
+		rated, readErr := get(tx, source)
+		if errors.Is(readErr, usercontent.ErrMissing) || readErr == nil && playback.Quarantined(rated) {
+			return nil
+		}
+		if readErr != nil {
 			return readErr
 		}
 		row, readErr := get(tx, ref)

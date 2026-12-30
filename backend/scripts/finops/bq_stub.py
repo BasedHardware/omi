@@ -13,6 +13,9 @@ import json
 import os
 import re
 import sys
+import time
+import uuid
+from contextlib import contextmanager
 
 
 def die(msg: str, code: int = 2) -> None:
@@ -51,6 +54,64 @@ def client():
     return bigquery.Client(project=os.environ.get("GOOGLE_CLOUD_PROJECT") or None)
 
 
+def _lock_bucket():
+    import cloudrun
+    from google.cloud import storage
+
+    return storage.Client(project=cloudrun.PROJECT).bucket(os.environ["FINOPS_LOCK_BUCKET"])
+
+
+def _marker_name(lease: str) -> str:
+    return "locks/unit-cost/%s.pending" % lease
+
+
+@contextmanager
+def loader_job():
+    """The loader submits serially. Reserve its single durable slot before jobs.insert."""
+    lease = os.getenv("FINOPS_LOADER_LEASE")
+    if not lease:
+        yield {"job_id_prefix": "finops_stub_"}
+        return
+    job_id = "finops_stub_" + uuid.uuid4().hex
+    marker = _lock_bucket().blob(_marker_name(lease))
+    if owner := os.getenv("FINOPS_BOOK_OWNER"):
+        marker.metadata = {"owner": owner}
+    marker.upload_from_string(job_id, if_generation_match=0)
+    yield {"job_id": job_id, "location": "US"}
+    # Only a successful result() clears the slot. An interrupted RPC may have committed.
+    marker.delete(if_generation_match=marker.generation)
+
+
+def drain_loader(lease: str, *, cancel: bool = True, owner: str = "") -> bool:
+    """Cancel only after local writers stop. A preflight check must leave live jobs alone."""
+    marker = _lock_bucket().get_blob(_marker_name(lease))
+    if marker is None:
+        return True
+    # Concurrent snapshots can race to create the same marker. The loser must
+    # never cancel the winner's job.
+    if owner and (marker.metadata or {}).get("owner") != owner:
+        return False
+    job_id = marker.download_as_text(if_generation_match=marker.generation)
+    if not re.fullmatch(r"finops_stub_[0-9a-f]{32}", job_id):
+        raise ValueError("invalid FinOps job marker")
+    import cloudrun
+    from google.cloud import bigquery
+
+    c = bigquery.Client(project=cloudrun.PROJECT)
+    # Cancellation is asynchronous. A missing job may still be in flight at submission.
+    for attempt in range(16):
+        job = c.get_job(job_id, location="US", retry=None, timeout=10)
+        if job.state == "DONE":
+            marker.delete(if_generation_match=marker.generation)
+            return True
+        if not cancel:
+            return False
+        if attempt == 0:
+            c.cancel_job(job_id, location="US", retry=None, timeout=10)
+        time.sleep(1)
+    return False
+
+
 def cmd_query(flags: dict) -> None:
     # validate input before touching optional deps so misuse fails with a clear message
     sql = sys.stdin.read()
@@ -66,11 +127,13 @@ def cmd_query(flags: dict) -> None:
         job_config.maximum_bytes_billed = int(flags["maximum_bytes_billed"])
     if flags.get("job_timeout_ms"):
         job_config.job_timeout_ms = int(flags["job_timeout_ms"])
-    job = c.query(sql, job_config=job_config, job_id_prefix="finops_stub_")
     if flags.get("dry_run"):
+        job = c.query(sql, job_config=job_config, job_id_prefix="finops_stub_")
         print(json.dumps({"dryRun": True, "totalBytesProcessed": job.total_bytes_processed}))
         return
-    job.result()
+    with loader_job() as options:
+        job = c.query(sql, job_config=job_config, **options)
+        job.result()
     fmt = flags.get("format", "json")
     if fmt in ("none",):
         return
@@ -117,9 +180,9 @@ def cmd_load(flags: dict) -> None:
     cfg.source_format = bigquery.SourceFormat.NEWLINE_DELIMITED_JSON
     cfg.create_disposition = bigquery.CreateDisposition.CREATE_NEVER
     cfg.write_disposition = bigquery.WriteDisposition.WRITE_APPEND
-    with open(path, "rb") as fh:
-        job = c.load_table_from_file(fh, ref, job_config=cfg, job_id_prefix="finops_stub_")
-    job.result()
+    with open(path, "rb") as fh, loader_job() as options:
+        job = c.load_table_from_file(fh, ref, job_config=cfg, **options)
+        job.result()
     sys.stderr.write("loaded %s\n" % ref)
 
 

@@ -761,6 +761,48 @@
     "@unpairDialogMessage": {
         "description": "Unpair dialog message"
     },
+    "deviceLastKnownLocation": "Last known location",
+    "@deviceLastKnownLocation": {
+        "description": "Heading under a small map on the page of a disconnected Omi device: the place the phone was when it last had a link to the device. Helps find a misplaced device."
+    },
+    "deviceApproximateLocation": "Approximate last location",
+    "@deviceApproximateLocation": {
+        "description": "Replaces 'Last known location' when the phone only knew its position roughly (hundreds of metres or more)."
+    },
+    "deviceLastSeenWhen": "Last seen {when}",
+    "@deviceLastSeenWhen": {
+        "description": "When the phone last had a link to the disconnected Omi device. {when} is an elapsed time such as '18m ago' or a date and time such as 'Dec 21, 2026 10:43 AM'.",
+        "placeholders": {
+            "when": {
+                "type": "String"
+            }
+        }
+    },
+    "deviceLastSeenJustNow": "Last seen just now",
+    "@deviceLastSeenJustNow": {
+        "description": "The phone lost its link to the Omi device less than a minute ago."
+    },
+    "deviceLocationSavedWhen": "Location saved {when}, before it disconnected",
+    "@deviceLocationSavedWhen": {
+        "description": "Shown under the map only when the saved location is noticeably older than the moment the device disconnected, so the device may have moved since. {when} is an elapsed time such as '2h ago' or a date and time.",
+        "placeholders": {
+            "when": {
+                "type": "String"
+            }
+        }
+    },
+    "openInMaps": "Open in Maps",
+    "@openInMaps": {
+        "description": "Button under the last known location of a disconnected Omi device. Opens the phone's map app at that place."
+    },
+    "deviceSaveLastLocation": "Save Last Location",
+    "@deviceSaveLastLocation": {
+        "description": "Row on the page of a disconnected Omi device, shown when Omi has no location access. Tapping it asks for location access."
+    },
+    "deviceSaveLastLocationDesc": "Allow location access to see where your device disconnects next time.",
+    "@deviceSaveLastLocationDesc": {
+        "description": "Explanation under the 'Save Last Location' row."
+    },
     "deviceNotConnected": "Device Not Connected",
     "@deviceNotConnected": {
         "description": "Device not connected header"
@@ -1534,7 +1576,7 @@
     "enterLiveSttWebsocket": "Enter your live STT WebSocket endpoint",
     "apiKey": "API key",
     "enterApiKey": "Enter your API key",
-    "storedLocallyNeverShared": "Saved on this phone. Only sent to your transcription provider.",
+    "storedLocallyNeverShared": "Your API key is stored on this phone and sent to your transcription provider.",
     "host": "Host",
     "port": "Port",
     "advanced": "Advanced",
@@ -10959,6 +11001,10 @@
     "@applyCodeToCurrentPlan": {
         "description": "Apply a code only to the existing subscription, regardless of highlighted checkout plan; never changes plans."
     },
+    "monthlyProCodeOnly": "This code is for the monthly Omi Pro plan.",
+    "@monthlyProCodeOnly": {
+        "description": "A code for monthly Omi Pro was entered on another plan. The code is still unused."
+    },
     "subscriptionCodeResult": "{result, select, applied{Code applied to your current plan.} refused{This code cannot be applied. Check the code and its required plan.} conflict{Code already used, or your plan already has a discount.} rateLimited{Too many tries. Please wait and try again later.} other{Could not apply this code. Please try again.}}",
     "@subscriptionCodeResult": {
         "description": "Existing-subscription code application result; never promises payment or entitlement. result: applied, refused, conflict, rateLimited, other.",
@@ -11648,7 +11694,7 @@
     "@sendRawAudioToOmi": {
         "description": "Toggle label controlling whether Custom STT raw audio is also sent to Omi"
     },
-    "sendRawAudioToOmiDescription": "Turn off to prevent raw audio from being sent to Omi. Transcripts and data needed by cloud features may still be sent to Omi.",
+    "sendRawAudioToOmiDescription": "Turning this off stops the live audio copy sent alongside your provider's transcript. Voice questions and other features can still send audio to Omi.",
     "@sendRawAudioToOmiDescription": {
         "description": "Explains that disabling raw audio forwarding preserves transcript-based cloud features"
     },
@@ -16579,17 +16625,13 @@
     "@connectChatGptTitle": {
         "description": "Title of the sheet that connects ChatGPT to Omi"
     },
-    "connectChatGptStepOpen": "We open Omi in ChatGPT",
-    "@connectChatGptStepOpen": {
-        "description": "Step 1 title in the Connect ChatGPT sheet"
-    },
     "connectChatGptStepApprove": "Tap Connect, then sign in to Omi",
     "@connectChatGptStepApprove": {
         "description": "Step 2 title in the Connect ChatGPT sheet"
     },
-    "connectChatGptStepReturn": "Come back to Omi",
-    "@connectChatGptStepReturn": {
-        "description": "Step 3 title in the Connect ChatGPT sheet"
+    "connectChatGptStepSend": "Send the message we typed for you",
+    "@connectChatGptStepSend": {
+        "description": "Second step of connecting ChatGPT: a chat opens with a message already typed."
     },
     "openChatGpt": "Open ChatGPT",
     "@openChatGpt": {
@@ -16657,15 +16699,6 @@
     "@copyPrompt": {
         "description": "Button that copies the setup prompt for an AI agent"
     },
-    "connectAgentActiveTitle": "{name} Is Connected",
-    "@connectAgentActiveTitle": {
-        "description": "Sheet title for an agent that holds an Omi key; name is the agent's product name",
-        "placeholders": {
-            "name": {
-                "type": "String"
-            }
-        }
-    },
     "revokeAgentKeyQuestion": "Revoke {name}'s Key?",
     "@revokeAgentKeyQuestion": {
         "description": "Confirm dialog title before deleting an agent's Omi key",
@@ -16691,15 +16724,6 @@
     "chatGptNeedsReconnect": "Needs more access. Reconnect to fix.",
     "@chatGptNeedsReconnect": {
         "description": "Status under ChatGPT when it is connected but was approved without access to some Omi data"
-    },
-    "connectAgentWaitingTitle": "{name} Hasn't Connected Yet",
-    "@connectAgentWaitingTitle": {
-        "description": "Sheet title for an agent whose Omi key has never been used; name is the agent's product name such as Muse",
-        "placeholders": {
-            "name": {
-                "type": "String"
-            }
-        }
     },
     "summaryNotSummarizedYet": "Not summarized yet",
     "@summaryNotSummarizedYet": {
@@ -17121,9 +17145,9 @@
     "@onDeviceWhySummaryOnPhone": {
         "description": "Explanation: summary made on the iPhone"
     },
-    "onDeviceWhyNoSummary": "You keep everything on this phone, so there's no summary.",
+    "onDeviceWhyNoSummary": "Summaries are off for on-device transcripts, so there’s no summary.",
     "@onDeviceWhyNoSummary": {
-        "description": "Explanation: no summary because the user keeps everything local"
+        "description": "Why an on-device transcript has no summary."
     },
     "onDeviceWhyCloudTitle": "Why Omi Cloud wrote this summary",
     "@onDeviceWhyCloudTitle": {
@@ -17145,13 +17169,13 @@
     "@onDeviceRedoHint": {
         "description": "Hint under the Redo with Omi Cloud button"
     },
-    "onDeviceKeepEverything": "Keep everything on this phone",
+    "onDeviceKeepEverything": "Skip summaries for on-device transcripts",
     "@onDeviceKeepEverything": {
-        "description": "Setting: never send anything to the cloud"
+        "description": "Switch to skip summaries for transcripts made on this device."
     },
-    "onDeviceKeepEverythingSubtitle": "Transcripts only, no summaries",
+    "onDeviceKeepEverythingSubtitle": "On-device transcripts get no automatic summary. Omi can still get audio from live transcription and cloud sync, and text when you chat, edit or turn this off.",
     "@onDeviceKeepEverythingSubtitle": {
-        "description": "Subtitle of the keep-everything setting"
+        "description": "What the setting does and when audio or text can still reach Omi. Turning the setting off can send text."
     },
     "onDeviceAfterLiveHours": "When you reach your limit",
     "@onDeviceAfterLiveHours": {
@@ -18733,6 +18757,15 @@
     "@trialChargeDeclinedMessage": {
         "description": "Home row line under 'Your card was declined' when the first charge after the free trial failed, so the paid plan never began. No price."
     },
+    "paymentDeclinedKeepPlanMessage": "Update it to keep {plan}",
+    "@paymentDeclinedKeepPlanMessage": {
+        "description": "Home row under 'Your card was declined' while the user still has access. It refers to the card. The plan is a product name such as Omi Pro.",
+        "placeholders": {
+            "plan": {
+                "type": "String"
+            }
+        }
+    },
     "paymentDeclinedMessage": "Update it to get {plan} back",
     "@paymentDeclinedMessage": {
         "description": "Home row line under 'Your card was declined'. it = the card; plan = a product name such as Omi Pro"
@@ -19881,6 +19914,15 @@
     "@activityOnThisPhone": {
         "description": "Section header in Activity listing recordings kept only on this phone: waiting to be transcribed, or ones that could not be sent. Shown in capitals like the other Activity headers."
     },
+    "activityUnlinkedRecordings": "{count, plural, one{We couldn't tell which account made {count} recording on this phone. It stays on this phone.} few{We couldn't tell which account made {count} recordings on this phone. They stay on this phone.} many{We couldn't tell which account made {count} recordings on this phone. They stay on this phone.} other{We couldn't tell which account made {count} recordings on this phone. They stay on this phone.}}",
+    "@activityUnlinkedRecordings": {
+        "description": "Count only. Older recordings without a verified account stay on the phone.",
+        "placeholders": {
+            "count": {
+                "type": "int"
+            }
+        }
+    },
     "activityOnThisPhoneSummary": "{count, plural, =1{1 recording, kept only on this phone} other{{count} recordings, kept only on this phone}}",
     "@activityOnThisPhoneSummary": {
         "description": "Line under the 'On this phone' header in Activity: how many recordings exist only on this phone (the audio has not reached Omi's servers yet). {count} is how many.",
@@ -20029,10 +20071,6 @@
     "@pairingHelpOtherDevices": {
         "description": "Link at the bottom of the Omi pairing help sheet that opens the list of every supported wearable (other brands)."
     },
-    "connectAgentChatApps": "Chat Apps",
-    "@connectAgentChatApps": {
-        "description": "Settings › Connect an Agent: section header over the ChatGPT and Claude rows."
-    },
     "connectClaudeTitle": "Connect Claude",
     "@connectClaudeTitle": {
         "description": "Title of the sheet that walks the user through adding Omi to Claude (the AI assistant)."
@@ -20049,6 +20087,26 @@
     "@connectClaudeStepApprove": {
         "description": "Claude setup sheet, step 3 title. 'Add' and 'Connect' are Claude's button labels."
     },
+    "connectClaudeStepRoutine": "Name it Omi and paste what we copied",
+    "@connectClaudeStepRoutine": {
+        "description": "First step of the Claude routine: the form's Name and Instructions fields."
+    },
+    "connectClaudeStepApi": "Tap API, then Create",
+    "@connectClaudeStepApi": {
+        "description": "Second step of the Claude routine: the trigger and the form's button."
+    },
+    "connectClaudeStepToken": "Copy the token, come back and paste it",
+    "@connectClaudeStepToken": {
+        "description": "Third step of the Claude routine."
+    },
+    "connectClaudePasteEmpty": "Nothing to paste yet. Copy it in Claude first.",
+    "connectClaudeTokenMissing": "That isn't the token. Copy it in Claude, then paste it here.",
+    "connectClaudeRejected": "Claude didn't accept that token. Make a new one in Claude and paste it.",
+    "connectClaudeStepLink": "Tap Done, copy the API link, come back and paste it",
+    "@connectClaudeStepLink": {
+        "description": "Last step of the Claude routine. \"Done\" closes Claude's token window. Its page then has a copy button next to \"API\"."
+    },
+    "connectClaudeLinkMissing": "That isn't the API link. Copy it in Claude, then paste it here.",
     "connectClaudeOpen": "Copy Link and Open Claude",
     "@connectClaudeOpen": {
         "description": "Primary button in the Claude setup sheet: copies the server link and opens Claude."
@@ -20772,10 +20830,6 @@
     "@connectAgentKeyWhat": {
         "description": "What was copied, shown in the copied confirmation (like 'Key copied'). One word."
     },
-    "connectAgentYourAgents": "Other Agents",
-    "@connectAgentYourAgents": {
-        "description": "Header of the Connect an Agent group for agents the person added by name."
-    },
     "disconnectAgentQuestion": "Disconnect {name}?",
     "@disconnectAgentQuestion": {
         "description": "Title of a confirmation before disconnecting an agent. {name} is the agent's name.",
@@ -20816,6 +20870,14 @@
     "onboardingAiToolsOther": "Other",
     "@onboardingAiToolsOther": {
         "description": "Onboarding 'Which AI do you use?': grid tile for any other AI tool or agent; opens the full list of ways to connect. Keep very short (one word)"
+    },
+    "moreAgents": "More Agents",
+    "@moreAgents": {
+        "description": "Integrations row that opens the rest of the agents."
+    },
+    "moreApps": "More Apps",
+    "@moreApps": {
+        "description": "Integrations row that opens the rest of the apps."
     },
     "connectAgentAgents": "Agents",
     "@connectAgentAgents": {
@@ -21598,6 +21660,201 @@
     "@cancelOfferConfirmKeep": {
         "description": "Confirm dialog button: apply the discounted yearly price and keep the plan"
     },
+    "cancelTrialTitle30": "Take 30 days, free",
+    "@cancelTrialTitle30": {
+        "description": "Cancel flow, longer free trial offer: title, a 7-day trial becomes 30 days"
+    },
+    "cancelTrialTitle45": "Take 15 more days, free",
+    "@cancelTrialTitle45": {
+        "description": "Cancel flow, longer free trial offer: title, a 30-day trial becomes 45 days"
+    },
+    "cancelTrialSub30": "A week goes by fast. Have the whole month on us.",
+    "@cancelTrialSub30": {
+        "description": "Cancel flow, longer free trial offer: line under the title for the 30-day trial"
+    },
+    "cancelTrialSub45": "Not sure yet? Take your time, it's on us.",
+    "@cancelTrialSub45": {
+        "description": "Cancel flow, longer free trial offer: line under the title for the 45-day trial"
+    },
+    "cancelTrialBadge": "One-time offer",
+    "@cancelTrialBadge": {
+        "description": "Cancel flow, longer free trial offer: badge on the offer card"
+    },
+    "cancelTrialWas7": "7 days",
+    "@cancelTrialWas7": {
+        "description": "Cancel flow, longer free trial offer: the old trial length, struck through"
+    },
+    "cancelTrialWas30": "30 days",
+    "@cancelTrialWas30": {
+        "description": "Cancel flow, longer free trial offer: the old trial length, struck through"
+    },
+    "cancelTrialFree30": "30 days\nfree",
+    "@cancelTrialFree30": {
+        "description": "Cancel flow, longer free trial offer: the new trial length in very large type; keep the line break"
+    },
+    "cancelTrialFree45": "45 days\nfree",
+    "@cancelTrialFree45": {
+        "description": "Cancel flow, longer free trial offer: the new trial length in very large type; keep the line break"
+    },
+    "cancelTrialUnit": "of Omi Pro",
+    "@cancelTrialUnit": {
+        "description": "Cancel flow, longer free trial offer: under the large days: what the days are of"
+    },
+    "cancelTrialToday": "$0 today",
+    "@cancelTrialToday": {
+        "description": "Cancel flow, longer free trial offer: row title: nothing is charged today"
+    },
+    "cancelTrialTodayBody": "Everything in Pro stays unlocked.",
+    "@cancelTrialTodayBody": {
+        "description": "Cancel flow, longer free trial offer: row text under $0 today"
+    },
+    "cancelTrialReminder": "No surprises",
+    "@cancelTrialReminder": {
+        "description": "Cancel flow, longer free trial offer: row title about the reminder"
+    },
+    "cancelTrialReminderBody": "We'll remind you 3 days before it ends.",
+    "@cancelTrialReminderBody": {
+        "description": "Cancel flow, longer free trial offer: row text: a reminder is sent 3 days before the trial ends"
+    },
+    "cancelTrialTermsYear": "Free until {date}, then {price}/year. Cancel anytime before.",
+    "@cancelTrialTermsYear": {
+        "description": "Cancel flow, longer free trial offer: full price and date above the button, yearly plan",
+        "placeholders": {
+            "date": {
+                "type": "String"
+            },
+            "price": {
+                "type": "String"
+            }
+        }
+    },
+    "cancelTrialTermsMonth": "Free until {date}, then {price}/month. Cancel anytime before.",
+    "@cancelTrialTermsMonth": {
+        "description": "Cancel flow, longer free trial offer: full price and date above the button, monthly plan",
+        "placeholders": {
+            "date": {
+                "type": "String"
+            },
+            "price": {
+                "type": "String"
+            }
+        }
+    },
+    "cancelTrialAccept30": "Claim 30 Free Days",
+    "@cancelTrialAccept30": {
+        "description": "Cancel flow, longer free trial offer: button: take the 30-day trial"
+    },
+    "cancelTrialAccept45": "Claim 15 More Free Days",
+    "@cancelTrialAccept45": {
+        "description": "Cancel flow, longer free trial offer: button: take 15 more free days"
+    },
+    "cancelPaidTitleMonth": "Your next month for {price}",
+    "@cancelPaidTitleMonth": {
+        "description": "Cancellation for paid subscribers. Headline offering the next monthly period at the one-time price.",
+        "placeholders": {
+            "price": {
+                "type": "String"
+            }
+        }
+    },
+    "cancelPaidTitleYear": "Half of next year is on us",
+    "@cancelPaidTitleYear": {
+        "description": "Cancellation for paid subscribers. Headline for half off one annual renewal."
+    },
+    "cancelPaidSubtitle": "Stay with Omi Pro and keep everything you have.",
+    "@cancelPaidSubtitle": {
+        "description": "Cancellation for paid subscribers. Introduction to keeping all Pro features."
+    },
+    "cancelPaidAcceptMonth": "Claim My {price} Month",
+    "@cancelPaidAcceptMonth": {
+        "description": "Cancellation for paid subscribers. Button accepting a single discounted month.",
+        "placeholders": {
+            "price": {
+                "type": "String"
+            }
+        }
+    },
+    "cancelPaidAcceptYear": "Claim 6 Months Free",
+    "@cancelPaidAcceptYear": {
+        "description": "Cancellation for paid subscribers. Button accepting half off a year, equivalent to six months free."
+    },
+    "cancelPaidFreeYear": "6 months\nfree",
+    "@cancelPaidFreeYear": {
+        "description": "Cancellation for paid subscribers. Two-line headline of the annual discount card."
+    },
+    "cancelPaidUnitYear": "on your next year",
+    "@cancelPaidUnitYear": {
+        "description": "Cancellation for paid subscribers. Annual offer caption after the six months free headline."
+    },
+    "cancelPaidUnitMonth": "for a full month of Omi Pro",
+    "@cancelPaidUnitMonth": {
+        "description": "Cancellation for paid subscribers. Monthly offer caption under the one-time price."
+    },
+    "cancelPaidTodayYear": "You're covered until {date}.",
+    "@cancelPaidTodayYear": {
+        "description": "Cancellation for paid subscribers. Access is already paid through the date shown.",
+        "placeholders": {
+            "date": {
+                "type": "String"
+            }
+        }
+    },
+    "cancelPaidTodayMonth": "Your {price} month starts {date}.",
+    "@cancelPaidTodayMonth": {
+        "description": "Cancellation for paid subscribers. Start date of the one-time discounted month.",
+        "placeholders": {
+            "price": {
+                "type": "String"
+            },
+            "date": {
+                "type": "String"
+            }
+        }
+    },
+    "cancelPaidFact": "Everything stays unlocked",
+    "@cancelPaidFact": {
+        "description": "Cancellation for paid subscribers. Heading confirming continued access."
+    },
+    "cancelPaidFactBody": "Keep all of Omi Pro.",
+    "@cancelPaidFactBody": {
+        "description": "Cancellation for paid subscribers. The subscriber retains all Omi Pro features."
+    },
+    "cancelPaidTermsMonth": "{price} on {date}, then {renewal}/month from {renewalDate}. Cancel anytime.",
+    "@cancelPaidTermsMonth": {
+        "description": "Cancellation for paid subscribers. Monthly billing terms above acceptance. The price is for the first month, then renewal is the regular amount. Both dates and amounts are formatted.",
+        "placeholders": {
+            "price": {
+                "type": "String"
+            },
+            "date": {
+                "type": "String"
+            },
+            "renewal": {
+                "type": "String"
+            },
+            "renewalDate": {
+                "type": "String"
+            }
+        }
+    },
+    "cancelPaidTermsYear": "{price} for the year on {date}, then {renewal}/year from {renewalDate}. Cancel anytime.",
+    "@cancelPaidTermsYear": {
+        "description": "Cancellation for paid subscribers. Annual billing terms above acceptance. The price is for the first year, then renewal is the regular amount. Both dates and amounts are formatted.",
+        "placeholders": {
+            "price": {
+                "type": "String"
+            },
+            "date": {
+                "type": "String"
+            },
+            "renewal": {
+                "type": "String"
+            },
+            "renewalDate": {
+                "type": "String"
+            }
+        }
+    },
     "deviceCalendarTitle": "Device Calendar",
     "@deviceCalendarTitle": {
         "description": "Name of the integration that reads calendars stored on this Android phone. Title on its settings page."
@@ -22352,22 +22609,6 @@
     "@leadAgentCopySetupPrompt": {
         "description": "Button that copies a prompt the person pastes to their AI agent so it can receive pendant voice messages. Title Case."
     },
-    "leadAgentStatusListening": "Lead · Listening",
-    "@leadAgentStatusListening": {
-        "description": "Status under an agent's name: it is the Lead Agent and is listening for pendant voice messages now. Keep the middle dot."
-    },
-    "leadAgentStatusWebhook": "Lead · Webhook",
-    "@leadAgentStatusWebhook": {
-        "description": "Status under an agent's name: it is the Lead Agent and receives pendant voice messages through a webhook. Keep the middle dot and the word Webhook."
-    },
-    "leadAgentStatusQueuing": "Lead · Queuing offline",
-    "@leadAgentStatusQueuing": {
-        "description": "Status under an agent's name: it is the Lead Agent but is offline, so voice messages wait for it. Keep the middle dot."
-    },
-    "leadAgentStatusVoiceReady": "Voice ready",
-    "@leadAgentStatusVoiceReady": {
-        "description": "Status under a connected agent's name: it can receive pendant voice messages but is not the Lead Agent."
-    },
     "leadAgentSentTo": "Sent to {name}",
     "@leadAgentSentTo": {
         "description": "Small label under a voice message in chat: which AI agent received it. {name} is the agent's product name, such as OpenClaw.",
@@ -22872,41 +23113,86 @@
     "@waitingForSound": {
         "description": "Title of the live row on Home when the pendant is connected again but has not sent any sound yet, as in a quiet room. The line under it says Connected. It must not say that Omi is listening. No full stop."
     },
+    "agentHandoffNotDelivered": "Not delivered",
+    "@agentHandoffNotDelivered": {
+        "description": "Status on a chat card: the AI agent did not get the request. Try Again is beside it."
+    },
+    "agentHandoffUnconfirmedTitle": "Not confirmed",
+    "@agentHandoffUnconfirmedTitle": {
+        "description": "Title of the card of a request that the agent may have received, although no answer came back"
+    },
+    "agentHandoffUnconfirmed": "{name} may already have this. Check {name} before you ask again.",
+    "@agentHandoffUnconfirmed": {
+        "description": "Text on a chat card, under the title 'Not confirmed'. Omi sent the request to {name} (an AI agent such as Claude) but got no answer, so the agent may be working on it. Asking again could do it twice.",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    },
+    "agentHandoffAtLimit": "{name} is at its limit",
+    "@agentHandoffAtLimit": {
+        "description": "Status on a chat card: the AI agent {name} refused the request because its own usage limit is used up.",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    },
+    "agentHandoffNotConnected": "{name} is not connected",
+    "@agentHandoffNotConnected": {
+        "description": "Status on a chat card: the AI agent {name} did not get the request because its connection to Omi ended.",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    },
+    "agentHandoffDeclined": "Not sent. Omi can't do this itself.",
+    "@agentHandoffDeclined": {
+        "description": "On a chat card, after the person said no to passing the request on to an AI agent. Omi is the app; it has no way to do this request itself."
+    },
+    "agentHandoffEarlierMessages": "Recent chat messages are sent too.",
+    "@agentHandoffEarlierMessages": {
+        "description": "On a chat card with the buttons Not Now and Send, above the buttons. The request goes to another company's AI agent such as ChatGPT, and recent messages from this chat are sent with it."
+    },
+    "agentHandoffIncluded": "Included in a later request.",
+    "@agentHandoffIncluded": {
+        "description": "On a chat card without buttons. The person did not answer whether to send this request to an AI agent, and then its words went to the agent as part of a later request."
+    },
+    "agentHandoffAsksOnce": "Next time Omi sends right away, with recent messages if needed.",
+    "@agentHandoffAsksOnce": {
+        "description": "On the same chat card, above the buttons. After a tap on Send, Omi passes later requests on to this agent without asking again, together with recent chat messages when the request refers to them."
+    },
+    "agentHandoffTakesButton": "{name} will also answer your pendant button instead of Omi. You can change that in Integrations.",
+    "@agentHandoffTakesButton": {
+        "description": "On the same chat card, above the buttons, for a person who chose Omi to answer the button on their Omi pendant. After a tap on Send, {name} (an AI agent such as ChatGPT) answers that button from then on, not Omi. Integrations is the screen with that choice.",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    },
     "pendantButtonTitle": "Pendant Button",
     "@pendantButtonTitle": {
         "description": "Title of a settings card and of the sheet it opens, where the person chooses which AI agent answers when they press the button on their Omi pendant. Title Case."
-    },
-    "pendantButtonOmi": "Omi (Default)",
-    "@pendantButtonOmi": {
-        "description": "The default choice for who answers the pendant button. Omi is the product name; never translate it."
     },
     "pendantButtonOmiDetail": "Answers your pendant button",
     "@pendantButtonOmiDetail": {
         "description": "Line under 'Omi (Default)': Omi answers when the person presses the button on their pendant."
     },
-    "pendantButtonLiveWebhook": "Live · Webhook",
-    "@pendantButtonLiveWebhook": {
-        "description": "Short status under an agent's name: it receives pendant questions at once, through a webhook. Keep the word Webhook and the middle dot."
-    },
-    "pendantButtonLiveListening": "Live · Listening",
-    "@pendantButtonLiveListening": {
-        "description": "Short status under an agent's name: the agent is connected and listening for pendant questions right now. Keep the middle dot."
-    },
-    "pendantButtonQueuing": "Ready · Queuing offline",
-    "@pendantButtonQueuing": {
-        "description": "Short status under an agent's name: voice is set up but the agent is not listening now, so questions wait for it. Keep the middle dot."
+    "pendantButtonPressOnce": "Press once to talk to {name}",
+    "@pendantButtonPressOnce": {
+        "description": "What one press of the pendant button does. {name} is an agent.",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
     },
     "pendantButtonNeedsSetup": "Needs voice setup",
     "@pendantButtonNeedsSetup": {
         "description": "Short warning status under an agent's name: it was chosen for the pendant button but cannot receive voice yet."
-    },
-    "pendantButtonSetUpAgent": "Set up an agent for voice…",
-    "@pendantButtonSetUpAgent": {
-        "description": "Last row of the sheet that chooses who answers the pendant button. Explains how to make another agent available. Ends with a single … character."
-    },
-    "pendantButtonSetUpHint": "Tap an agent in this list to connect it or copy its voice setup prompt.",
-    "@pendantButtonSetUpHint": {
-        "description": "Short message shown over the list of agents after tapping 'Set up an agent for voice…'."
     },
     "pendantButtonSendTest": "Send Test",
     "@pendantButtonSendTest": {
@@ -22961,5 +23247,72 @@
     "pendantButtonTestFailed": "Couldn't send the test. Try again.",
     "@pendantButtonTestFailed": {
         "description": "Result of Send Test: it failed for another reason."
+    },
+    "updatePaymentMethod": "Update payment method",
+    "@updatePaymentMethod": {
+        "description": "Main button on the Plan & Usage card after the charge for the user's plan failed. It opens the Stripe billing page, where the card is changed and the open invoice is paid."
+    },
+    "storageDeleteAllUnconfirmedNote": "Audio without a confirmed backup ({duration}) may be lost permanently.",
+    "@storageDeleteAllUnconfirmedNote": {
+        "description": "Warning before deleting all phone recordings. Duration is a compact time such as 2h.",
+        "placeholders": {
+            "duration": {
+                "type": "String"
+            }
+        }
+    },
+    "exportIncomplete": "Omi couldn’t include all your data. No file was shared.",
+    "@exportIncomplete": {
+        "description": "A data export was incomplete and cannot be shared."
+    },
+    "exportSaveFailed": "Couldn’t save the export on this device. Check available storage and try again.",
+    "@exportSaveFailed": {
+        "description": "Saving an exported file failed on the device."
+    },
+    "syncInvalidFile": "Omi couldn’t upload a file in this format. Contact support for help.",
+    "@syncInvalidFile": {
+        "description": "Offline recording sync encountered an invalid local file. Trying again cannot change the format."
+    },
+    "@storedLocallyNeverShared": {
+        "description": "Where the transcription API key is stored and sent."
+    },
+    "transcriptReadUnavailable": "We can't load this transcript right now.",
+    "@transcriptReadUnavailable": {
+        "description": "Shown with Try Again when the saved transcript cannot be read."
+    },
+    "connectDotStepPaste": "Paste the copied message into your Dot",
+    "@connectDotStepPaste": {
+        "description": "Second step of connecting OpenAI Dot: Omi copies the subscribe message and opens Dots so the user pastes it into their Dot."
+    },
+    "connectDotSetUp": "Set Up in Dot",
+    "@connectDotSetUp": {
+        "description": "Secondary button on the Dot page to open the Dot setup sheet again (for example, to move the pendant button from a ChatGPT chat to a Dot). Title Case."
+    },
+    "homeOfflineUpdated": "Offline · Updated {time}",
+    "@homeOfflineUpdated": {
+        "description": "Tiny neutral status line under the Home title when cached conversations are shown while the phone has no internet connection. {time} is a localized timestamp such as 'Yesterday at 10:28 PM' or '10:28 AM'.",
+        "placeholders": {
+            "time": {
+                "type": "String"
+            }
+        }
+    },
+    "homeCouldNotRefreshUpdated": "Couldn't refresh · Updated {time}",
+    "@homeCouldNotRefreshUpdated": {
+        "description": "Tiny neutral status line under the Home title when refreshing conversations failed while the phone appears online and cached conversations remain visible. {time} is a localized timestamp such as 'Yesterday at 10:28 PM' or '10:28 AM'.",
+        "placeholders": {
+            "time": {
+                "type": "String"
+            }
+        }
+    },
+    "homeLastUpdated": "Last updated {time}",
+    "@homeLastUpdated": {
+        "description": "Tiny neutral status line under the Home title when cached conversations are older than two hours and have not yet refreshed. {time} is a localized timestamp such as 'Yesterday at 10:28 PM' or '10:28 AM'.",
+        "placeholders": {
+            "time": {
+                "type": "String"
+            }
+        }
     }
 }

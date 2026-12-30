@@ -142,6 +142,15 @@ EXCEPTIONS: dict[str, SelectorException] = {
         'Replace with held seconds kept on the allowance owner row',
         '1f148f0ee3533f3a94ef7be85399521e2e5bc6b3ca04622f8f70de4eecc6170f',
     ),
+    'database.archive_links.open_paths': SelectorException(
+        'Goal: Pipeline',
+        'One owner\'s pending archive links, read once for a delete that matches an original: not a due selector',
+        2000,
+        'once per owner delete with a matching original, and per later check of a kept original',
+        date(2027, 3, 1),
+        'Replace with a keyed read once each original records every pending owner',
+        'cee8e1bbaf9674d7f644ff465669ac6db4fed7eaa14696ea1ed7d4eda8b42275',
+    ),
     'database.late_upload_receipts.has_deciding_receipt': SelectorException(
         'sync intake / SCA-3376',
         'One late upload asks whether any receipt could change its refusal; a full page takes the full route',
@@ -254,13 +263,6 @@ EXCEPTIONS: dict[str, SelectorException] = {
         'recovery pass or targeted owner recovery',
         'Use a due recovery inbox and retire state scan',
         '5478f61d1c0e469d9fd933d112eec9600ce004b0b61e04b9753edc9535a8bf2d',
-    ),
-    'database.batch_pipeline_shadow.pool_busy': _legacy(
-        'Compatibility readiness hint can sample ready stock without the due clock',
-        501,
-        'shadow idle offer',
-        'Consume native owner-ready signal',
-        '3271526b1874264be83007b0e309aa2d7371c7d2a47fc73e06ca3fd8fc9db582',
     ),
     'database.batch_pipeline_store.FirestoreStore.allowance_page': _legacy(
         'Legacy allowance inventory walks the owner on an elected tick',

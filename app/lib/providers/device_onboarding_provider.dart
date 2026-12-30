@@ -4,6 +4,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/capture/pendant_button_mapping.dart';
 
 enum PowerCycleSubState { waitingForOff, deviceOff, waitingForReconnect, reconnected }
 
@@ -281,8 +282,12 @@ class DeviceOnboardingProvider extends ChangeNotifier {
     if (selectedDoubleTapAction == -1) return; // no option selected yet
     showSingleTapHint = false;
     doublePressCount++;
-    // Save the selected action
-    SharedPreferencesUtil().doubleTapAction = selectedDoubleTapAction;
+    // Save the selected onboarding double-tap action with single-tap Ask Omi.
+    final action = PendantButtonAction.fromCode(
+      selectedDoubleTapAction,
+      fallback: PendantButtonAction.muteUnmute,
+    );
+    unawaited(SharedPreferencesUtil().savePendantButtonMapping(PendantButtonMapping.standard(doubleTap: action)));
     notifyListeners();
   }
 

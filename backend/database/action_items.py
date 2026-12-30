@@ -10,6 +10,10 @@ this store owns documents only -- list-shaping policy lives at the callers
 from __future__ import annotations
 
 from copy import deepcopy
+from time import time_ns
+from config.action_item_identity import action_item_refresh_preserve_enabled
+from database import action_item_refresh_policy as policy
+from config.action_item_similarity import sketch
 from database.action_item_fence import ActionItemCommitFence, fenced_action_item_commit
 import base64
 import json
@@ -28,12 +32,13 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import logging
 import os
-from typing import Any, Dict, Iterable, List, Optional, Protocol, cast, overload
+from typing import Any, Dict, Iterable, List, Optional, Protocol, Tuple, cast, overload
 from database import chat_edits
 from database.dream_dirty import after_write
 from google.api_core.exceptions import (
     DeadlineExceeded as FirestoreDeadlineExceeded,
     GoogleAPICallError,
+    InvalidArgument,
     NotFound,
 )
 from google.api_core.datetime_helpers import DatetimeWithNanoseconds
@@ -42,7 +47,7 @@ from google.cloud.firestore_v1 import FieldFilter
 
 from database.action_items_cache import bump_action_items_list_version
 from database.conversations_v3_undo_removals import removal_ref
-from models.pre_pairing_quarantine import is_pre_pairing_quarantined
+from models.pre_pairing_quarantine import PAIRING_READ_FIELDS, is_pre_pairing_quarantined
 from database.action_item_codec import (
     prepare_action_item_for_read,
     prepare_action_item_for_write as _prepare_action_item_for_write,
@@ -54,7 +59,8 @@ from database.firestore_index_registry import (
     ACTION_ITEMS_CANONICAL_COMPLETION_COUNT_QUERY,
     ACTION_ITEMS_COMPLETION_ID_SCAN_QUERY,
 )
-from ._client import db, get_firestore_client
+from ._client import db, get_firestore_client, is_document_size_limit_error, run_in_transaction
+from utils.action_item_visibility import TASK_SOURCE_FIELDS
 from utils.observability.fallback import record_fallback
 from utils.observability.external_lists import observe_action_items_rows
 from utils.observability.firestore_request_reads import ReadComponent, read_component
@@ -187,15 +193,20 @@ def _iter_query_pages(
 
 
 def get_action_item_ids(
-    uid: str, *, firestore_client: Any = None, budget: Optional[ListReadBudget] = None
+    uid: str, *, firestore_client: Any = None, budget: Optional[ListReadBudget] = None, product: bool = False
 ) -> List[str]:
-    """Return all action item document IDs for a user (IDs-only projection, no field reads).
+    """Return all action item document IDs for a user, soft-deleted rows included.
 
-    Used for bulk operations like account deletion (e.g. to purge derived Pinecone vectors)."""
+    Used for bulk operations like account deletion (e.g. to purge derived Pinecone vectors). ``product`` is
+    the census a client reconciles with: it leaves out the rows with the pre-pairing mark."""
     client = firestore_client or get_firestore_client()
     coll = client.collection('users').document(uid).collection(action_items_collection)
-    query = coll.select([]).order_by('__name__')
-    return [doc.id for doc in _iter_query_pages(query, budget=budget)]
+    query = coll.select(list(PAIRING_READ_FIELDS) if product else []).order_by('__name__')
+    return [
+        doc.id
+        for doc in _iter_query_pages(query, budget=budget)
+        if not (product and is_pre_pairing_quarantined(typed_doc(doc)))
+    ]
 
 
 def _is_hidden_action_item(data: Dict[str, Any]) -> bool:
@@ -205,6 +216,39 @@ def _is_hidden_action_item(data: Dict[str, Any]) -> bool:
         or data.get('hidden') is True
         or data.get('suppressed') is True
     )
+
+
+def _of_marked_recording(uid: str, conversation_id: Optional[str], budget: Optional[ListReadBudget]) -> bool:
+    """Whether a list asks for the tasks of a recording that every route answers as missing."""
+    if not isinstance(conversation_id, str) or not conversation_id or '/' in conversation_id:
+        return False
+    reference = db.collection('users').document(uid).collection('conversations').document(conversation_id)
+    try:
+        snapshot = budgeted_document_get(reference, budget, field_paths=list(PAIRING_READ_FIELDS))
+    except ListReadBudgetExhausted:
+        return True  # The budget reports the page as partial, and an unchecked page must not name tasks.
+    return snapshot.exists and is_pre_pairing_quarantined(typed_doc(snapshot))
+
+
+def hidden_action_item_ids(
+    uid: str, action_item_ids: Iterable[str], *, firestore_client: Any = None
+) -> Tuple[set[str], bool]:
+    """Which of these tasks are hidden, and whether another one is locked. A write by id answers a hidden
+    task like an unknown id, so its lock does not count."""
+    client = db if firestore_client is None else firestore_client
+    tasks = client.collection('users').document(uid).collection(action_items_collection)
+    refs = [tasks.document(item_id) for item_id in dict.fromkeys(action_item_ids)]
+    fields = ['deleted', 'hidden', 'suppressed', 'is_locked', *PAIRING_READ_FIELDS]
+    hidden: set[str] = set()
+    locked = False
+    for start in range(0, len(refs), 500):
+        for row in client.get_all(refs[start : start + 500], field_paths=fields):
+            data = typed_doc(row) if row.exists else {}
+            if _is_hidden_action_item({**data, 'deleted': False}):
+                hidden.add(row.id)
+            elif data.get('is_locked') and not data.get('deleted'):
+                locked = True
+    return hidden, locked
 
 
 def iter_all_action_items(uid: str, *, firestore_client: Any = None) -> Iterable[Dict[str, Any]]:
@@ -229,6 +273,7 @@ def get_visible_action_item_refs(
     completed: bool,
     firestore_client: Any = None,
     budget: Optional[ListReadBudget] = None,
+    extra_fields: tuple[str, ...] = (),
 ) -> List[Dict[str, Any]]:
     """Return task and source conversation IDs for one bucket. Callers must drop deleted sources.
 
@@ -251,7 +296,9 @@ def get_visible_action_item_refs(
     client = firestore_client or get_firestore_client()
     coll = client.collection('users').document(uid).collection(action_items_collection)
     query = ACTION_ITEMS_COMPLETION_ID_SCAN_QUERY.build(
-        coll.select(['completed', 'deleted', 'conversation_id']),
+        coll.select(
+            ['completed', 'deleted', 'conversation_id', 'hidden', 'suppressed', *PAIRING_READ_FIELDS, *extra_fields]
+        ),
         {'completed': completed},
         field_filter_factory=FieldFilter,
     ).order_by('__name__')
@@ -260,9 +307,10 @@ def get_visible_action_item_refs(
     for doc in _iter_query_pages(query, budget=budget):
         doc_count += 1
         data = typed_doc(doc)
-        if data.get('deleted'):
+        if _is_hidden_action_item(data):
             continue
-        refs.append({'id': doc.id, 'conversation_id': data.get('conversation_id')})
+        sources = {field: data.get(field) for field in ('conversation_id', *extra_fields)}
+        refs.append({'id': doc.id, **sources})
     record_firestore_read(
         FirestoreReadFamily.ACTION_ITEMS_VISIBLE_IDS,
         FirestoreReadMode.BOUNDED,
@@ -615,7 +663,15 @@ def _probe_legacy_completion_rows(
 
 
 def _harvest_legacy_docs(
-    base_query_fn, budget, need, seen, active, can_probe_legacy, probe_query_fn=None, preserve_missing_owner=False
+    base_query_fn,
+    budget,
+    need,
+    seen,
+    active,
+    can_probe_legacy,
+    probe_query_fn=None,
+    preserve_missing_owner=False,
+    extra_fields=(),
 ):
     should_scan_legacy = True
     total_docs = 0
@@ -660,7 +716,11 @@ def _harvest_legacy_docs(
         legacy_scan = min(_ACTION_ITEMS_LIST_HARD_MAX, max(need * 8, 128))
         with read_component(ReadComponent.LEGACY):
             raw_legacy, docs = _stream_action_items_bounded(
-                base_query_fn(), max_docs=legacy_scan, budget=budget, preserve_missing_owner=preserve_missing_owner
+                base_query_fn(),
+                max_docs=legacy_scan,
+                budget=budget,
+                extra_fields=extra_fields,
+                preserve_missing_owner=preserve_missing_owner,
             )
         total_docs += docs
         for item in raw_legacy:
@@ -691,6 +751,7 @@ def get_action_items(
     probe_filtered_legacy: bool = False,
     preserve_missing_owner: bool = False,
     fill_with_completed: bool = True,
+    check_recording: bool = True,
 ) -> List[Dict[str, Any]]:
     """
     Page live rows in product order, active before completed. The bounded
@@ -700,7 +761,14 @@ def get_action_items(
     MCP preserves missing owners as null instead of the app default.
     ``fill_with_completed=False`` is a search read: only open rows, and never more documents than a
     page of the newest needs, where a list ranks the whole open set first.
+    ``check_recording=False`` also reads the tasks of a marked recording: for work that follows the recording
+    itself, such as deleting it, and for callers that already checked it.
     """
+    if check_recording and _of_marked_recording(uid, conversation_id, budget):
+        return []
+    if getattr(budget, 'route', '') == 'action-items':
+        # The app list checks every source, then leaves them out of its response.
+        extra_fields = (*extra_fields, *TASK_SOURCE_FIELDS)
     offset = max(0, int(offset or 0))
     if limit is None or limit <= 0:
         effective_limit = _ACTION_ITEMS_LIST_HARD_MAX
@@ -793,6 +861,7 @@ def get_action_items(
                 # >32 deleted rows saturate the first prefix. Keep that path.
                 unfiltered or (probe_filtered_legacy and active_bucket_exhausted),
                 preserve_missing_owner=preserve_missing_owner,
+                extra_fields=extra_fields,
                 probe_query_fn=_owner_query if probe_filtered_legacy and not unfiltered else None,
             )
             total_docs += docs_billed
@@ -866,7 +935,7 @@ def get_active_action_item_by_description(uid: str, description: str) -> Optiona
 
     for doc in _iter_query_pages(query):
         data: Dict[str, Any] = typed_doc(doc)
-        if data.get('deleted'):
+        if _is_hidden_action_item(data):
             continue
         if _normalize_description(data.get('description')) == target:
             data['id'] = doc.id
@@ -881,7 +950,7 @@ def get_action_items_by_conversation(
     """A conversation's live action items; ``extra_fields`` widens the projection of its bucket reads.
 
     Legacy rows harvested for a missing ``completed`` keep the plain list projection."""
-    return get_action_items(uid, conversation_id=conversation_id, extra_fields=extra_fields)
+    return get_action_items(uid, conversation_id=conversation_id, extra_fields=extra_fields, check_recording=False)
 
 
 def has_completed_action_item(uid: str) -> bool:
@@ -893,38 +962,15 @@ def has_completed_action_item(uid: str) -> bool:
 def get_action_items_count_by_conversation(uid: str, conversation_id: str) -> Dict[str, int]:
     """Return total / completed / incomplete action-item counts for one conversation.
 
-    Uses Firestore count() aggregation with the same conversation_id predicate as
-    get_action_items_by_conversation, so a client can render a task-progress badge
-    (e.g. 2 of 3 done) without paging the items. Soft-retired items (``deleted: true``)
-    are hidden from the list/read paths, so they are excluded here too; otherwise the
-    badge would drift from what the client can list. incomplete = total - completed,
-    clamped at 0 so the three values stay internally consistent.
+    Counts what get_action_items_by_conversation can list, so a client can render a
+    task-progress badge (e.g. 2 of 3 done) without paging the items: soft-retired
+    (``deleted: true``) and hidden items are left out.
     """
-    base = (
-        db.collection('users')
-        .document(uid)
-        .collection(action_items_collection)
-        .where(filter=FieldFilter('conversation_id', '==', conversation_id))
-    )
-    total = int(base.count().get()[0][0].value)
-    completed = int(base.where(filter=FieldFilter('completed', '==', True)).count().get()[0][0].value)
-
-    # Exclude soft-retired items so the badge matches the visible list (get_action_items skips
-    # data.get('deleted')). Deleted items are rare, so stream just that subset and subtract, rather
-    # than requiring a filtered-aggregation composite index.
-    deleted_total = 0
-    deleted_completed = 0
-    for doc in base.where(filter=FieldFilter('deleted', '==', True)).stream():
-        deleted_total += 1
-        if (doc.to_dict() or {}).get('completed'):
-            deleted_completed += 1
-
-    total = max(0, total - deleted_total)
-    completed = max(0, completed - deleted_completed)
-    # total and completed come from separate (non-atomic) count() aggregations, so a concurrent write
-    # between them can leave completed > total. Cap it so the three values stay internally consistent.
-    completed = min(completed, total)
-    return {'total': total, 'completed': completed, 'incomplete': max(0, total - completed)}
+    tasks = db.collection('users').document(uid).collection(action_items_collection)
+    query = tasks.where(filter=FieldFilter('conversation_id', '==', conversation_id))
+    rows = query.select(['completed', 'deleted', 'hidden', 'suppressed', *PAIRING_READ_FIELDS]).stream()
+    done = [bool(row.get('completed')) for row in map(typed_doc, rows) if not _is_hidden_action_item(row)]
+    return {'total': len(done), 'completed': sum(done), 'incomplete': len(done) - sum(done)}
 
 
 def get_action_items_by_ids(uid: str, action_item_ids: List[str]) -> List[Dict[str, Any]]:
@@ -1098,18 +1144,88 @@ def delete_action_item(uid: str, action_item_id: str) -> bool:
     Returns:
         True if deleted successfully, False otherwise
     """
-    return FirestoreActionItems(uid, firestore_client=db).delete_document(action_item_id)
+    if not action_item_refresh_preserve_enabled():
+        return FirestoreActionItems(uid, firestore_client=db).delete_document(action_item_id)
+    return bool(_remove(uid, [action_item_id]))
 
 
 def delete_action_items_batch(uid: str, action_item_ids: List[str]) -> List[str]:
-    """
-    Delete multiple action items by id, chunking into 500-op Firestore batches.
+    """Missing ids are successful no-ops, including for downstream vector and reminder cleanup."""
+    if not action_item_refresh_preserve_enabled():
+        return FirestoreActionItems(uid, firestore_client=db).delete_documents(action_item_ids)
+    # Leave room for both task deletes and conversation receipts in a 500-write commit.
+    for start in range(0, len(action_item_ids), 250):
+        _remove(uid, action_item_ids[start : start + 250])
+    return action_item_ids
 
-    Skips per-id existence reads: batch.delete() is a no-op for missing
-    docs, and downstream vector + FCM cleanup are both idempotent for
-    unknown ids.
-    """
-    return FirestoreActionItems(uid, firestore_client=db).delete_documents(action_item_ids)
+
+def _remove(uid: str, ids: list[str]) -> int:
+    """Record a person's intent atomically with deletion when the conversation has room."""
+    user = db.collection('users').document(uid)
+    refs = [user.collection('action_items').document(i) for i in ids]
+
+    count = 0
+
+    def write(tx):
+        nonlocal count
+        rows = {snap.id: typed_doc(snap) for snap in db.get_all(refs, transaction=tx) if snap.exists}
+        # A commit whose reply was lost can leave a retry with no rows.
+        count = max(count, len(rows))
+        grouped: dict[str, dict] = {}
+        for task_id, row in rows.items():
+            if cid := row.get('conversation_id'):
+                grouped.setdefault(cid, {})[task_id] = row
+        conversations = [user.collection('conversations').document(cid) for cid in grouped]
+        snapshots = (
+            list(db.get_all(conversations, field_paths=[policy.RECEIPT, 'deleted'], transaction=tx))
+            if conversations
+            else []
+        )
+        control = user.collection(TASK_INTELLIGENCE_CONTROL_COLLECTION).document(TASK_INTELLIGENCE_CONTROL_DOCUMENT)
+        generation = typed_doc(control.get(transaction=tx)).get('account_generation', 0) if snapshots else 0
+        for snap in snapshots:
+            if not snap.exists or typed_doc(snap).get('deleted'):
+                continue
+            prior = typed_doc(snap).get(policy.RECEIPT) or {}
+            tasks = grouped[snap.id]
+            if prior.get('generation', generation) != generation:
+                prior = {}
+            tasks = {i: row for i, row in tasks.items() if row.get('account_generation', 0) == generation}
+            if not tasks or prior.get('full'):
+                continue
+            ledger = deepcopy(prior.get('keys') or {})
+            policy.enroll(ledger, tasks)
+            receipt = policy.remember(prior, generation, ledger)
+            removed = dict(prior.get('removed') or {})
+            for i, row in tasks.items():
+                removed[i] = dict(
+                    lines=sorted(policy.lines(row)), sketch=sketch(row.get('description'), i), at=time_ns()
+                )
+            receipt['removed'] = policy.newest(removed)
+            tx.update(snap.reference, {policy.RECEIPT: receipt})
+        for ref in refs:
+            tx.delete(ref)
+
+    try:
+        with fenced_action_item_commit(uid):
+            run_in_transaction(db, write)
+    except InvalidArgument as error:
+        if not is_document_size_limit_error(error):
+            raise
+        record_fallback(
+            component='conversation_notes',
+            from_mode='task_delete_with_receipt',
+            to_mode='task_delete_only',
+            reason='other',
+            outcome='degraded',
+        )
+        FirestoreActionItems(uid, firestore_client=db).delete_documents(ids)
+        return count
+    for i in ids:
+        _purge_proactivity_source(uid, i)
+    if count:
+        bump_action_items_list_version(uid)
+    return count
 
 
 def delete_action_items_for_conversation(uid: str, conversation_id: str) -> int:
@@ -1144,9 +1260,9 @@ def retire_action_items_for_conversation(
 # *****************************
 
 
-def batch_set_sync_requested(uid: str, item_ids: List[str]) -> None:
-    """Mark multiple action items as sync_requested in a single batch write."""
-    return FirestoreActionItems(uid, firestore_client=db).request_sync_documents(item_ids)
+def batch_set_sync_requested(uid: str, item_ids: List[str], *, requested: bool = True) -> None:
+    """Set sync_requested on multiple action items in a single batch write."""
+    return FirestoreActionItems(uid, firestore_client=db).request_sync_documents(item_ids, requested=requested)
 
 
 def get_pending_apple_reminders_sync(uid: str) -> Dict[str, Any]:
@@ -1164,7 +1280,7 @@ def get_pending_apple_reminders_sync(uid: str) -> Dict[str, Any]:
     pending_export: List[Dict[str, Any]] = []
     for doc in pending_query.stream():
         data: Dict[str, Any] = typed_doc(doc)
-        if data.get('deleted') or data.get('exported') is True:
+        if _is_hidden_action_item(data) or data.get('exported') is True:
             continue
         data['id'] = doc.id
         pending_export.append(prepare_action_item_for_read(data))
@@ -1179,7 +1295,7 @@ def get_pending_apple_reminders_sync(uid: str) -> Dict[str, Any]:
     synced_items: List[Dict[str, Any]] = []
     for doc in synced_query.stream():
         data = typed_doc(doc)
-        if not data.get('deleted'):
+        if not _is_hidden_action_item(data):
             data['id'] = doc.id
             synced_items.append(prepare_action_item_for_read(data))
     # Sort by updated_at desc in Python instead of Firestore (avoids composite index)
@@ -1349,7 +1465,7 @@ class FirestoreActionItems:
                         continue
                     if not reuse_finished and (data.get('completed') or (data.get('status') or 'active') != 'active'):
                         continue
-                    if not data.get('deleted'):
+                    if not _is_hidden_action_item(data):
                         return existing.id
             if document_id is not None:
                 existing_document = doc_ref.get(transaction=write_transaction)
@@ -1580,6 +1696,9 @@ class FirestoreActionItems:
         user_ref = self.client.collection('users').document(uid)
         action_items_ref = user_ref.collection(action_items_collection)
         now = datetime.now(timezone.utc)
+        items = list(items)
+        moved = [item.id for item in items if item.sort_order is not None or item.indent_level is not None]
+        hidden, _ = hidden_action_item_ids(uid, moved, firestore_client=self.client)
         for item in items:
             doc_ref = action_items_ref.document(item.id)
             update_data: Dict[str, Any] = {'updated_at': now}
@@ -1589,6 +1708,9 @@ class FirestoreActionItems:
                 update_data['indent_level'] = item.indent_level
             if len(update_data) == 1:
                 result.noop_ids.append(item.id)
+                continue
+            if item.id in hidden:
+                result.missing_ids.append(item.id)
                 continue
             try:
                 self._document_write(doc_ref, 'update', update_data)
@@ -1719,9 +1841,9 @@ class FirestoreActionItems:
             self._post_commit(lambda: bump_action_items_list_version(uid))
         return total
 
-    def request_sync_documents(self, item_ids: List[str]) -> None:
+    def request_sync_documents(self, item_ids: List[str], *, requested: bool = True) -> None:
         uid = self.space_id
-        'Mark multiple action items as sync_requested in a single batch write.'
+        'Set sync_requested on multiple action items in a single batch write.'
         if not item_ids:
             return
         user_ref = self.client.collection('users').document(uid)
@@ -1731,7 +1853,7 @@ class FirestoreActionItems:
         count = 0
         for item_id in item_ids:
             doc_ref = action_items_ref.document(item_id)
-            self._transaction_write(batch, 'update', doc_ref, {'sync_requested': True, 'updated_at': now})
+            self._transaction_write(batch, 'update', doc_ref, {'sync_requested': requested, 'updated_at': now})
             count += 1
             if count >= 499:
                 self._commit_batch(batch)

@@ -1,66 +1,19 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:math' as math;
 
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
-import 'package:omi/backend/schema/bt_device/bt_device.dart';
-import 'package:omi/services/devices/connectors/omi_connection.dart';
 import 'package:omi/services/wals/device_file_log.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/storage_download_checkpoint.dart';
 import 'package:omi/services/wals/storage_packet_spool.dart';
-import 'package:omi/services/wals/storage_sync.dart';
 
+import '../support/wals/multi_file_index.dart';
 import '../support/wals/multi_file_pendant.dart';
 
-/// A walk replays a whole sync for every point of it.
-const _long = Timeout(Duration(minutes: 4));
-
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
-  const paths = MethodChannel('plugins.flutter.io/path_provider');
-  final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-
-  late Directory folder;
-  late MultiFilePendant pendant;
-  late PhoneStore phone;
-  late StorageSyncImpl sync;
-  // Oldest first, as the pendant lists them; the last is the longest.
-  final day = DateTime.now().millisecondsSinceEpoch ~/ 1000 - 86400;
-  final recorded = [Recording(day, 200, 1), Recording(day + 1000, 220, 2), Recording(day + 2000, 400, 3)];
-  final everything = {
-    for (final r in recorded) r.start: {r.sample: r.packets * 10}
-  };
-
-  /// The app as it starts and connects.
-  StorageSyncImpl open() {
-    final device = BtDevice(id: 'pendant-1', name: 'Omi', type: DeviceType.omi, rssi: -40, firmwareRevision: '3.0.19');
-    return StorageSyncImpl(phone)
-      ..testDevice = device
-      ..testConnection = OmiDeviceConnection(device, pendant.connect())
-      ..setLocalSync(phone);
-  }
-
-  setUp(() async {
-    SharedPreferences.setMockInitialValues({'uid': 'owner'});
-    await SharedPreferencesUtil.init();
-    folder = await Directory.systemTemp.createTemp('multi_file_index_');
-    messenger.setMockMethodCallHandler(paths, (_) async => folder.path);
-    pendant = MultiFilePendant([...recorded]);
-    phone = PhoneStore();
-    sync = open();
-    await sync.refreshWalsFromDevice();
-  });
-
-  tearDown(() async {
-    DeviceFileLog.now = DateTime.now;
-    messenger.setMockMethodCallHandler(paths, null);
-    if (folder.existsSync()) folder.deleteSync(recursive: true);
-  });
+  setUpStorageIndex();
 
   test('the end byte that follows the last packet is not the reply to DELETE', () async {
     pendant.ownDeleteTime = const Duration(milliseconds: 300);
@@ -87,66 +40,6 @@ void main() {
     }
     expect(await phone.audio(recorded), everything);
   });
-
-  /// Runs [body] with every wait 50 times shorter, on both sides.
-  Future<void> quickly(Future<void> Function() body) => runZoned(body,
-      zoneSpecification: ZoneSpecification(
-          createTimer: (self, parent, zone, delay, callback) => parent.createTimer(zone, delay ~/ 50, callback),
-          print: (self, parent, zone, line) {}));
-
-  final errors = <Object>[];
-
-  /// What the app does later on its own: it starts, connects and syncs again.
-  Future<void> syncUntilDone({int rounds = 8}) async {
-    for (var round = 0; round < rounds; round++) {
-      while (pendant.link?.up != true) {
-        await Future<void>.delayed(const Duration(milliseconds: 100));
-      }
-      await sync.start();
-      await sync.refreshWalsFromDevice();
-      try {
-        await sync.syncAll();
-      } catch (e) {
-        errors.add(e);
-        continue;
-      }
-      if (pendant.files.isEmpty) return;
-    }
-  }
-
-  /// The killed app may still run a little in this process, so the next one
-  /// works on a copy of what was on disk at this moment.
-  void killApp() {
-    pendant.link?.die();
-    phone = phone.restarted();
-    final next = Directory.systemTemp.createTempSync('multi_file_index_');
-    final old = folder;
-    addTearDown(() {
-      if (old.existsSync()) old.deleteSync(recursive: true);
-    });
-    for (final entry in old.listSync(recursive: true)) {
-      final path = '${next.path}${entry.path.substring(old.path.length)}';
-      if (entry is Directory) Directory(path).createSync(recursive: true);
-      if (entry is File) {
-        File(path).parent.createSync(recursive: true);
-        entry.copySync(path);
-      }
-    }
-    folder = next;
-    sync = open();
-  }
-
-  /// A read that breaks inside a recording's last block keeps the part that arrived, and
-  /// the next read brings that block whole: [repeats] times at most, never a frame too few.
-  Future<void> expectNothingLost({int repeats = 0}) async {
-    if (repeats == 0) expect(await phone.audio(recorded), everything);
-    for (final file in recorded) {
-      expect(await phone.numbers(file), {for (var i = 0; i < file.packets * 10; i++) i});
-      expect(phone.framesOf(file), lessThanOrEqualTo((file.packets + repeats) * 10));
-    }
-    final left = [await for (final entry in folder.list(recursive: true)) entry.path];
-    expect(left.where((path) => path.contains('.spool')), isEmpty);
-  }
 
   // MTU 23, 185 and 247, and one byte short of a whole block.
   for (final chunk in [20, 178, 240, 439]) {
@@ -383,7 +276,7 @@ void main() {
           stampFileDigest: true);
       await quickly(syncUntilDone);
       expect(phone.framesOf(file), 2000, reason: 'nothing is saved twice');
-      expect(await phone.numbers(file), {for (var i = 0; i < 2000; i++) i});
+      expectFrameNumbers(await phone.numbers(file), 2000);
       expect(pendant.files, isEmpty);
     });
 
@@ -400,7 +293,7 @@ void main() {
           expect(pendant.files, [file]);
           await syncUntilDone();
         });
-        expect(await phone.numbers(), {for (var i = 0; i < 2000; i++) i});
+        expectFrameNumbers(await phone.numbers(), 2000);
         expect(pendant.files, isEmpty);
       });
     }
@@ -551,7 +444,7 @@ void main() {
         }
         pendant.onAir = null;
         expect(await syncOnce(), isTrue);
-        expect(await phone.numbers(), {for (var i = 0; i < 10000; i++) i});
+        expectFrameNumbers(await phone.numbers(), 10000);
         expect(phone.saved.fold(0, (total, wal) => total + wal.totalFrames), 10000, reason: 'saved once');
       });
     });
@@ -626,87 +519,8 @@ void main() {
         });
         expect(savedAtDelete.single, greaterThan(file.packets), reason: 'read again before it was deleted');
         final numbers = await phone.numbers();
-        expect(numbers, {for (var i = 0; i < 2000; i++) i});
+        expectFrameNumbers(numbers, 2000);
       });
     }
   });
-
-  // Every point of a sync, with everything that can go wrong at it. The pendant
-  // records to its last file, so that one needs a DELETE from the phone.
-  final faults = <String, void Function()>{
-    'the link drops': () => pendant.link?.drop(),
-    'the pendant restarts': () => pendant.restart(),
-    'the app is killed': killApp,
-    'the disk is full': () => phone.diskFull = true,
-    'the reply to DELETE is lost': () => pendant.loseNextDeleteReply = true,
-    'the pendant is slow': () => pendant
-      ..ownDeleteTime = const Duration(seconds: 8)
-      ..deleteTime = const Duration(seconds: 8),
-    'the user cancels': () => sync.cancelSync(),
-  };
-
-  Future<int> walk(Map<int, void Function()> events, {int chunk = 440}) async {
-    if (folder.existsSync()) folder.deleteSync(recursive: true);
-    folder = Directory.systemTemp.createTempSync('multi_file_index_');
-    errors.clear();
-    phone = PhoneStore();
-    pendant = MultiFilePendant([...recorded], recording: recorded.last, chunk: chunk);
-    final early = <Recording>[];
-    pendant.onPhoneDelete = (file) {
-      if (phone.framesOf(file) < file.packets * 10) early.add(file);
-    };
-    sync = open();
-    await sync.refreshWalsFromDevice();
-    var points = 0;
-    void at(String _) => events[points++]?.call();
-    pendant.at = at;
-    phone.at = at;
-    final first = sync.syncAll().then((_) => true, onError: (_) => false);
-    final app = sync;
-    while (identical(app, sync) && app.isSyncing) {
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-    }
-    if (identical(app, sync)) await first;
-    pendant.at = null;
-    phone
-      ..at = null
-      ..diskFull = false;
-    await syncUntilDone();
-    expect(early, isEmpty, reason: 'deleted before the phone had them');
-    expect(pendant.files, isEmpty);
-    await expectNothingLost(repeats: chunk == 440 ? 0 : events.length);
-    return points;
-  }
-
-  for (final MapEntry(key: name, value: fault) in faults.entries) {
-    test('no recording is lost when $name, at any point of a sync', () async {
-      await quickly(() async {
-        final points = await walk({});
-        expect(points, greaterThan(30));
-        for (var point = 0; point < points; point++) {
-          try {
-            await walk({point: fault});
-          } catch (e) {
-            fail('at point $point: $e\n$errors ${pendant.files.map((file) => file.sample)} '
-                '${phone.saved.map((wal) => (wal.timerStart - day, wal.totalFrames))}');
-          }
-        }
-      });
-    }, timeout: _long);
-  }
-
-  test('no recording is lost when several things go wrong in one sync', () async {
-    await quickly(() async {
-      for (var seed = 0; seed < 40; seed++) {
-        final random = math.Random(seed);
-        final all = faults.values.toList();
-        try {
-          await walk({for (var i = 0; i < 3; i++) random.nextInt(35): all[random.nextInt(all.length)]},
-              chunk: [440, 240, 178][seed % 3]);
-        } catch (e) {
-          fail('with seed $seed: $e\n$errors');
-        }
-      }
-    });
-  }, timeout: _long);
 }

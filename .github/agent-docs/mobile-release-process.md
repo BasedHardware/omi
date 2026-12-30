@@ -239,7 +239,7 @@ build to equal the tag build.
 
 With the platform's Shorebird switch on, a store tag must be platform-specific
 (`-mobile-cm` is refused), an iOS tag must carry an even build and an Android
-tag an odd one (`FC-mobile-shared-ota-release-identity`). The automatic lanes
+tag an odd one. The automatic lanes
 also read `shorebird releases list` and allocate above every registered
 Shorebird release, because `shorebird release` registers `version+build`
 before the store upload and a failed upload would otherwise reuse it.
@@ -395,8 +395,10 @@ Play internal (self-healing review mode)", runs
 `app/scripts/play_internal_publish.py`. That script runs
 `google-play bundles publish` without `--changes-not-sent-for-review`, retries
 once with it only when Play's output says to "set the query parameter
-changesNotSentForReview to true", and fails on anything else. It records the
-mode Play accepted as the artifact `play-internal-publish-<normal|held>.json`
+changesNotSentForReview to true". An explicit rejection for unfinished bundle
+uploads repeats the same command after 60 seconds, preserving the review mode.
+Both paths share a four-attempt limit. Every other failure stops the job.
+It records the accepted mode as `play-internal-publish-<normal|held>.json`
 (and the log line `PLAY_INTERNAL_PUBLISH_MODE=`). `mobile_distribution.py`
 counts the build as distributed only when that step succeeded and exactly one
 mode artifact exists, and attaches the mode as `play_review_mode`. When

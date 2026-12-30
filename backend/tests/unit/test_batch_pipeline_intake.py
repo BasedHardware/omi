@@ -618,13 +618,14 @@ def test_deleted_conversation_completes_cached_alias_without_ids(cohort, monkeyp
     assert status['status'] == 'completed' and status['reason_code'] == 'conversation_deleted'
     assert status['total_segments'] == status['successful_segments'] == 3
     assert status['result'] == {
+        'reason_code': 'conversation_deleted',
         'new_memories': [],
         'updated_memories': [],
         'failed_segments': 0,
         'total_segments': 3,
         'errors': [],
     }
-    assert 'deleted' not in repr(status['result']) and 'survivor' not in repr(status)
+    assert "'deleted'" not in repr(status['result']) and 'survivor' not in repr(status)
 
 
 @pytest.mark.parametrize('reason', ['account_deleted', 'privacy_generation_changed', 'conversation_redirect_missing'])
@@ -718,6 +719,7 @@ async def test_reupload_of_deleted_legacy_receipt_acks_synchronously(cohort, mon
     response = await intake.accept_upload(**upload_arguments())
     assert response is not None and response.status_code == 200
     assert json.loads(response.body) == {
+        'reason_code': 'conversation_deleted',
         'new_memories': [],
         'updated_memories': [],
         'failed_segments': 0,
@@ -927,9 +929,21 @@ def test_upload_that_can_still_move_keeps_the_ordinary_interval_without_a_gate_r
     assert store.gate_reads == 0
 
 
-@pytest.mark.parametrize('case', [{'age': 600}, {'state': 'open', 'age': 600}, {'state': 'unknown'}], ids=str)
-def test_a_gate_without_a_live_state_keeps_the_ordinary_interval(release_gate, case):
-    status = durable_status(release_gate(**case), 'synthetic-owner', 'bp_first', poll=True)
+@pytest.mark.parametrize('state', ['closed', 'open'])
+def test_a_stale_gate_releases_nothing_so_phones_keep_the_closed_interval(release_gate, state):
+    status = durable_status(release_gate(state=state, age=600), 'synthetic-owner', 'bp_first', poll=True)
+    assert 4 * 3600 * 1000 <= status['poll_after_ms'] < 6 * 3600 * 1000
+    assert status['status'] == 'processing' and 'reason_code' not in status
+
+
+@pytest.mark.parametrize('gate', [None, {'state': 'unknown'}], ids=['missing', 'malformed'])
+def test_a_missing_or_malformed_gate_keeps_the_ordinary_interval(release_gate, gate):
+    store = release_gate()
+    if gate is None:
+        del store.rows['backlog_release', 'gate']
+    else:
+        store.rows['backlog_release', 'gate'].update(gate)
+    status = durable_status(store, 'synthetic-owner', 'bp_first', poll=True)
     assert status['status'] == 'processing' and status['poll_after_ms'] == 3000
 
 

@@ -89,7 +89,7 @@ class OmiEmptyState extends StatelessWidget {
 /// [onRetry] returns a [Future] the button spins until it completes. Without [onRetry] no button
 /// is drawn — only do that when retrying is impossible.
 class OmiErrorState extends StatelessWidget {
-  const OmiErrorState({super.key, required this.message, this.onRetry, this.title, this.retryLabel});
+  const OmiErrorState({super.key, required this.message, this.onRetry, this.title, this.retryLabel, this.messageColor});
 
   final String message;
   final String? title;
@@ -97,6 +97,7 @@ class OmiErrorState extends StatelessWidget {
 
   /// Defaults to the localized "Try Again".
   final String? retryLabel;
+  final Color? messageColor;
 
   @override
   Widget build(BuildContext context) {
@@ -104,6 +105,7 @@ class OmiErrorState extends StatelessWidget {
       glyph: const Icon(Icons.error_outline),
       title: title,
       message: message,
+      messageColor: messageColor,
       action: onRetry == null
           ? null
           : OmiButton.secondary(
@@ -122,8 +124,10 @@ class _StateLayout extends StatelessWidget {
       this.titleLayoutReference,
       this.message,
       this.messageLayoutReference,
+      this.messageColor,
       this.action});
 
+  final Color? messageColor;
   final Widget glyph;
   final String? title;
   final String? titleLayoutReference;
@@ -133,7 +137,7 @@ class _StateLayout extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final messageStyle = OmiType.subhead.copyWith(color: OmiColors.textSecondary);
+    final messageStyle = OmiType.subhead.copyWith(color: messageColor ?? OmiColors.textSecondary);
     return Center(
       // Taller than its space at large text sizes or on a short phone: scrolls, so the action is reachable.
       child: SingleChildScrollView(

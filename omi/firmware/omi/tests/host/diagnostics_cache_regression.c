@@ -88,6 +88,21 @@ static void recovery_reset_read_cache(struct bt_conn *conn)
 {
     (void) conn;
 }
+struct bt_conn_le_tx_power {
+    uint8_t phy;
+    int8_t current_level;
+};
+static int power_error;
+static bool reset_in_flight;
+static void diagnostics_reset_read_cache(struct bt_conn *conn);
+static int bt_conn_le_get_tx_power_level(struct bt_conn *conn, struct bt_conn_le_tx_power *power)
+{
+    assert(power->phy == 0);
+    if (reset_in_flight)
+        diagnostics_reset_read_cache(conn);
+    power->current_level = -4;
+    return power_error;
+}
 #include "diagnostics_gatt_block.inc"
 static uint32_t rd(const uint8_t *p)
 {
@@ -116,15 +131,33 @@ int main(void)
 {
     struct bt_conn a = {0}, b = {1}, invalid = {2};
     uint8_t av[OMI_DIAGNOSTICS_SIZE], bv[OMI_DIAGNOSTICS_SIZE], v[OMI_DIAGNOSTICS_SIZE];
+    assert(diagnostics_read_handler(&a, 0, av, 22, 0) == 22);
+    sample_tx_power(&a);
+    assert(diagnostics_read_handler(&a, 0, av, 1, 44) == 1 && av[0] == 0x80);
+    assert(diagnostics_read_handler(&a, 0, av, 45, 0) == 45 && av[44] == 0xfc);
+    reset_in_flight = true;
+    sample_tx_power(&a);
+    assert(diagnostics_read_handler(&a, 0, av, 45, 0) == 45 && av[44] == 0x80);
+    reset_in_flight = false;
+    sample_tx_power(&a);
+    power_error = -1;
+    sample_tx_power(&a);
+    assert(diagnostics_read_handler(&a, 0, av, 45, 0) == 45 && av[44] == 0x80);
     for (unsigned i = 0; i < 255; i++)
         omi_diagnostics_inc_storage_error();
+    omi_diagnostics_set_temperatures(-10, -4);
     assert(diagnostics_read_handler(&a, 0, av, 22, 0) == 22);
+    omi_diagnostics_set_temperatures(650, 45);
     omi_diagnostics_inc_storage_error();
     assert(diagnostics_read_handler(&b, 0, bv, 22, 0) == 22);
     omi_diagnostics_inc_storage_error();
     assert(diagnostics_read_handler(&a, 0, av + 22, 3, 22) == 3);
     assert(diagnostics_read_handler(&b, 0, bv + 22, 3, 22) == 3);
     assert(rd(av + 21) == 255 && rd(bv + 21) == 256);
+    assert(diagnostics_read_handler(&a, 0, av + 22, 22, 22) == 22);
+    assert(rd(av + 38) == 0xfff6fff6U && av[42] == 0xfc && av[43] == 0xfc);
+    assert(diagnostics_read_handler(&b, 0, bv + 22, 22, 22) == 22);
+    assert(rd(bv + 38) == 0x028a028aU && bv[42] == 45 && bv[43] == 45);
     /* Invalid offsets cannot invalidate the pinned snapshot. */
     assert(diagnostics_read_handler(&a, 0, v, OMI_DIAGNOSTICS_SIZE, OMI_DIAGNOSTICS_SIZE + 1) == -7);
     assert(diagnostics_read_handler(&a, 0, av + 21, 4, 21) == 4 && rd(av + 21) == 255);
@@ -143,7 +176,7 @@ int main(void)
     assert(v[30] == 48 && v[36] == 0xff && v[37] == 0xff);
     info_error = -1;
     assert(diagnostics_read_handler(&a, 0, v, sizeof(v), 0) == sizeof(v));
-    for (unsigned i = 30; i < sizeof(v); i++)
+    for (unsigned i = 30; i < 38; i++)
         assert(v[i] == 0xff);
     info_error = 0;
     /* Simulate disconnect then same-index reconnect; no pointer is retained. */

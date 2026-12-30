@@ -332,10 +332,14 @@ WITH spend AS (
          MAX(trial_credit_organic_delta_usd_day) AS trial_credit_organic_delta_usd_day,
          MAX(trial_conversion_rate_organic) AS trial_conversion_rate_organic
   FROM (SELECT * FROM `{p}.{ds}.plan_revenue_daily`
-        QUALIFY run_id = FIRST_VALUE(run_id) OVER (PARTITION BY date ORDER BY computed_at DESC, run_id DESC))
+        QUALIFY run_id = FIRST_VALUE(run_id) OVER (PARTITION BY date ORDER BY computed_at DESC, run_id DESC)) AS plans
   GROUP BY date
+  -- Qualify inputs because HAVING resolves bare names to the MAX aliases above.
+  HAVING date < DATE '2026-12-01' OR COUNTIF(plans.trial_credit_usd_day IS NULL
+    OR plans.trial_credit_organic_delta_usd_day IS NULL OR plans.prepaid_revenue_usd_day IS NULL) = 0
 ), daily AS (
-  SELECT cost.*, revenue.mrr_usd, revenue.mrr_usd / {dpm} AS revenue_day_usd,
+  SELECT cost.* REPLACE (cost.complete AND (cost.date < DATE '2026-12-01' OR revenue.mrr_usd IS NOT NULL) AS complete),
+         revenue.mrr_usd, revenue.mrr_usd / {dpm} AS revenue_day_usd,
          revenue.trial_credit_usd_day,
          revenue.prepaid_revenue_usd_day, revenue.trial_credit_organic_delta_usd_day,
          revenue.trial_conversion_rate_organic,
@@ -473,6 +477,20 @@ def check_recognition_boundary(rows: list[dict], query=None) -> None:
         )
 
 
+def apply_receipts(rows, receipts):
+    """Use only observations available on or before the usage date."""
+    for row in rows:
+        day = max((d for d in receipts if d <= row["date"]), default=None)
+        if day is None:
+            raise ValueError("no prior PostHog receipt")
+        note = (
+            "PostHog net receipt delta by UTC read date"
+            if day == row["date"]
+            else f"PostHog receipt carried from {day}"
+        )
+        row.update(usd=receipts[day], status="estimate", note=note)
+
+
 def load_spend_daily(
     raw: pathlib.Path,
     derived: pathlib.Path,
@@ -496,6 +514,17 @@ def load_spend_daily(
         if window:
             artifact = assemble(raw, derived, min(window), max(window), artifact["frontier"], mercury_rates=rates)
     frontier = dt.date.fromisoformat(artifact["frontier"]).isoformat()
+    posthog = [r for r in artifact["rows"] if r["line"] == "saas_posthog" and r["date"] >= "2026-12-01"]
+    if posthog:
+        sql = (
+            "SELECT date, usd FROM `%s.%s.posthog_receipt_daily` WHERE date <= DATE('%s') ORDER BY date DESC LIMIT 1000"
+            % (PROJECT, DATASET, max(r["date"] for r in posthog))
+        )
+        fetch = query or (
+            lambda q: json.loads(bq(["query", "--use_legacy_sql=false", "--format=json", "--max_rows=1000"], stdin=q))
+        )
+        receipts = {r["date"]: float(r["usd"]) for r in fetch(sql)}
+        apply_receipts(posthog, receipts)
     scopes = artifact["scopes"]
     if not set(scopes) <= SPEND_SOURCES:
         raise ValueError("producer may only replace its own spend sources")
@@ -1042,35 +1071,38 @@ def plan_revenue_rows(raw: pathlib.Path, dates: list[str], run_id: str, computed
     plan_rows = []
     sp = raw / "stripe_plan_mrr.json"
     if sp.exists():
-        book = json.load(open(sp))["by_plan"]
-        for d in dates:
-            tr = trial_by_date.get(d) or {}
-            for x in book:
-                if x["plan"].startswith("unmapped:"):
-                    continue
-                plan_rows.append(
-                    {
-                        "date": d,
-                        "plan": x["plan"],
-                        "paying_subs": x["paying_subs"],
-                        "trialing_subs": x["trialing_subs"],
-                        "mrr_usd": x["mrr_usd"],
-                        "arpu_usd": x["arpu_usd"],
-                        # NULL on artifacts written before the columns existed.
-                        "paying_customers": x.get("paying_customers"),
-                        "non_usd_paying_subs": x.get("non_usd_paying_subs"),
-                        "standard_trialing_subs": tr.get("standard_trialing_subs"),
-                        "long_trialing_subs": tr.get("long_trialing_subs"),
-                        "trial_conversion_rate": tr.get("trial_conversion_rate"),
-                        "trial_credit_usd_day": tr.get("trial_credit_usd_day"),
-                        "prepaid_revenue_usd_day": tr.get("prepaid_revenue_usd_day"),
-                        "trial_credit_organic_delta_usd_day": tr.get("trial_credit_organic_delta_usd_day"),
-                        "trial_conversion_rate_organic": tr.get("trial_conversion_rate_organic"),
-                        "snapshot_date": snapshot_date,
-                        "run_id": run_id,
-                        "computed_at": computed_at,
-                    }
-                )
+        artifact = json.loads(sp.read_text())
+        book = artifact["by_plan"]
+        # Store cash once on the date it was observed. D+2 trial/prepaid
+        # columns belong to the earlier usage day and are filled separately.
+        captured = dt.date.fromisoformat(artifact["snapshot_date"]).isoformat()
+        tr = trial_by_date.get(captured) or {}
+        for x in book:
+            if x["plan"].startswith("unmapped:"):
+                continue
+            plan_rows.append(
+                {
+                    "date": captured,
+                    "plan": x["plan"],
+                    "paying_subs": x["paying_subs"],
+                    "trialing_subs": x["trialing_subs"],
+                    "mrr_usd": x["mrr_usd"],
+                    "arpu_usd": x["arpu_usd"],
+                    # NULL on artifacts written before the columns existed.
+                    "paying_customers": x.get("paying_customers"),
+                    "non_usd_paying_subs": x.get("non_usd_paying_subs"),
+                    "standard_trialing_subs": tr.get("standard_trialing_subs"),
+                    "long_trialing_subs": tr.get("long_trialing_subs"),
+                    "trial_conversion_rate": tr.get("trial_conversion_rate"),
+                    "trial_credit_usd_day": tr.get("trial_credit_usd_day"),
+                    "prepaid_revenue_usd_day": tr.get("prepaid_revenue_usd_day"),
+                    "trial_credit_organic_delta_usd_day": tr.get("trial_credit_organic_delta_usd_day"),
+                    "trial_conversion_rate_organic": tr.get("trial_conversion_rate_organic"),
+                    "snapshot_date": captured,
+                    "run_id": run_id,
+                    "computed_at": computed_at,
+                }
+            )
     return plan_rows
 
 
@@ -1135,43 +1167,59 @@ def preserve_existing_plan_trials(plan_rows: list[dict], dates: list[str], bq_fn
     return out
 
 
-def dates_with_earlier_snapshot(dates: list[str], snapshot_date: str, bq_fn) -> set[str]:
-    """Dates whose plan_revenue_daily rows come from a snapshot taken before `snapshot_date`."""
-    if not dates:
-        return set()
-    in_list = ", ".join("DATE('%s')" % dt.date.fromisoformat(d).isoformat() for d in dates)
-    sql = (
-        "SELECT DISTINCT FORMAT_DATE('%F', date) AS date FROM `{p}.{ds}.plan_revenue_daily` "
-        "WHERE date IN ({in_list}) AND snapshot_date < DATE('{snap}')"
-    ).format(p=PROJECT, ds=DATASET, in_list=in_list, snap=dt.date.fromisoformat(snapshot_date).isoformat())
-    raw_json = bq_fn(["query", "--use_legacy_sql=false", "--format=json"], stdin=sql)
-    return {row["date"] for row in json.loads(raw_json or "[]") if row.get("date")}
+def fill_capture_gap(rows, bq_fn):
+    """Interpolate only missing dates bracketed by two observed books."""
+    end = dt.date.fromisoformat(rows[0]["date"])
+    sql = f"""SELECT date, plan, mrr_usd FROM `{PROJECT}.{DATASET}.plan_revenue_daily`
+              WHERE date < DATE '{end}' AND date = snapshot_date
+              QUALIFY date = MAX(date) OVER ()"""
+    prior = json.loads(bq_fn(["query", "--use_legacy_sql=false", "--format=json"], stdin=sql))
+    if not prior:
+        return rows
+    start = dt.date.fromisoformat(prior[0]["date"])
+    span = (end - start).days
+    if span == 1:
+        return rows
+    amounts = {r["plan"]: float(r["mrr_usd"]) for r in prior}
+    current = {r["plan"]: float(r["mrr_usd"]) for r in rows}
+    if len(amounts) != len(prior) or len(current) != len(rows):
+        raise ValueError("duplicate plan in capture")
+    # summarize_book emits a plan only when it has counted subscriptions.
+    # An absent plan at a complete endpoint contributes zero to that total.
+    result = list(rows)
+    for offset in range(1, span):
+        day = (start + dt.timedelta(days=offset)).isoformat()
+        for plan in dict.fromkeys([*current, *amounts]):
+            left, right = amounts.get(plan, 0.0), current.get(plan, 0.0)
+            result.append(
+                dict(
+                    date=day,
+                    plan=plan,
+                    snapshot_date=None,
+                    run_id="estimate_" + rows[0]["run_id"],
+                    computed_at=rows[0]["computed_at"],
+                    mrr_usd=left + (right - left) * offset / span,
+                )
+            )
+    return result
 
 
 def load_plan_revenue(
     rows: list[dict], dates: list[str], snapshot_date: str, bq_fn, load_replace_fn, fill_trials=None
 ) -> int:
-    """First snapshot wins: a date's book is the first run that reached it (its snapshot day).
-
-    Stripe is not replayable, so a later run (a gap-fill after a failed day, an explicit rerun)
-    holds a later book, not that date's. Replacing the earlier rows moved them to the later
-    snapshot_date and left the failed day with no book on Omi TV (2026-12-16/17). Same-day
-    reruns still replace. Fails closed: an unreadable table fails the load. A kept date still
-    takes this run's trial/prepaid columns where its own are NULL (`fill_trials`, the NULL-only
-    update), so a skipped trial pull on the first run does not leave them NULL for good.
-    """
+    """Store the capture and any bracketed estimates together."""
     if not rows:
-        return load_replace_fn("plan_revenue_daily", rows, dates)  # no book pulled: nothing changes
-    kept = dates_with_earlier_snapshot(dates, snapshot_date, bq_fn)
-    fresh = [d for d in dates if d not in kept]
-    if kept:
-        sys.stderr.write("  plan_revenue_daily: kept the earlier snapshot for %s\n" % ", ".join(sorted(kept)))
-        if fill_trials is not None:
-            fill_trials()
-    if not fresh:
         return 0
-    rows = preserve_existing_plan_trials([r for r in rows if r["date"] in fresh], fresh, bq_fn)
-    return load_replace_fn("plan_revenue_daily", rows, fresh)
+    day = rows[0]["snapshot_date"]
+    if any(r["date"] != day or r["snapshot_date"] != day for r in rows):
+        raise ValueError("mixed snapshot dates")
+    rows = fill_capture_gap(rows, bq_fn)
+    window = sorted({r["date"] for r in rows})
+    rows = preserve_existing_plan_trials(rows, window, bq_fn)
+    count = load_replace_fn("plan_revenue_daily", rows, window)
+    if fill_trials is not None:
+        fill_trials()
+    return count
 
 
 def update_plan_revenue_trials(raw: pathlib.Path, ensure_table_fn, bq_fn) -> dict[str, int]:
@@ -1301,6 +1349,9 @@ def refresh_settled_plan_allocations(dates: list[str], bq_fn, load_replace_fn) -
 
 
 def main() -> None:
+    # Only the serial loader needs the lease slot. Independent pulls are read-only.
+    if AUTH_MODE == "cloudrun" and os.getenv("FINOPS_PRODUCER_LEASE"):
+        os.environ["FINOPS_LOADER_LEASE"] = os.environ["FINOPS_PRODUCER_LEASE"]
     ap = argparse.ArgumentParser()
     ap.add_argument("--derived", default=None, help="required except with --book-only")
     ap.add_argument("--raw", required=True)

@@ -158,7 +158,7 @@ class DeveloperErrorSanitizationTests(unittest.TestCase):
             'structured': {'title': 'Budget', 'overview': 'Review', 'category': 'work'},
         }
         with patch.object(developer, 'conversation_cards_page_core', return_value=([conversation], 'next')) as read:
-            with patch.object(developer, 'populate_folder_names', lambda uid, rows: None):
+            with patch.object(developer, 'populate_folder_names', lambda uid, rows, budget=None: None):
                 response = self.client.get('/v1/dev/user/conversations?limit=500')
         self.assertEqual(response.status_code, 200, response.text)
         self.assertIsInstance(response.json(), list)
@@ -222,7 +222,7 @@ class DeveloperErrorSanitizationTests(unittest.TestCase):
             'structured': {'title': 'Budget', 'overview': 'Review', 'category': 'work'},
         }
         with patch.object(developer, 'conversation_cards_page_core', return_value=([conversation], 'next-cursor')):
-            with patch.object(developer, 'populate_folder_names', lambda uid, rows: None):
+            with patch.object(developer, 'populate_folder_names', lambda uid, rows, budget=None: None):
                 response = self.client.get('/v1/dev/user/conversations?cursor=prior-cursor')
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.headers['X-Omi-Next-Cursor'], 'next-cursor')

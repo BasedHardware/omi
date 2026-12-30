@@ -90,6 +90,7 @@ from utils.batch_pipeline.intake_support import (
     next_unit,
     select_intake_route,
     source_decode_context,
+    status_receipt,
     sync_unavailable_response,
     start_response as start_response,
     upload_capture_trust,
@@ -115,7 +116,7 @@ from utils.batch_pipeline import (
     live_receipt_overlap,
 )
 from utils.batch_pipeline.provider_stt_admission import SttRoute, provider_enqueue
-from utils.batch_pipeline.route_selection import select_route
+from utils.batch_pipeline.route_selection import VendorTier, log_vendor_start, select_route, vendor_tier
 from utils.sync import designed_refusal, lanes, legacy_dark
 from utils.sync.legacy_dark import LegacySyncMode
 from utils.batch_pipeline.language_decision_reuse import ConversationLanguageMemo
@@ -504,10 +505,8 @@ def durable_status(store, uid: str, job_id: str, *, poll: bool = False) -> dict 
             )
         )
         if status == 'completed' and experiment('batch_frame_outcomes', uid):
-            # Experiment batch_frame_outcomes: the completed result also names which source
-            # frames became text and which were evaluated and are empty. Computed from the
-            # intake and unit rows this read already holds; a held, failed or unattributable
-            # unit gets no verdict, and a copy keeps the ledger's own result untouched.
+            # Use the already-read units to mark text or empty frames on a copy.
+            # Held, failed or unattributable units get no verdict.
             result = frame_outcomes.attach(result, intake, jobs)
         answer = {
             'job_id': job_id,
@@ -527,7 +526,7 @@ def durable_status(store, uid: str, job_id: str, *, poll: bool = False) -> dict 
             # A new month restores allowance, but held work still needs an explicit release.
             answer.update(reason_code=ALLOWANCE_HELD_REASON_CODE, poll_after_ms=300000)
         waits_for_release = status == 'processing' and not recovering and _waiting_on_backlog_release(jobs)
-        return answer
+        return status_receipt(answer, jobs)
 
     status = store.run(read)
     if status is not None and '_coalescing_intake' in status:
@@ -1253,6 +1252,7 @@ async def accept_upload(
         if upload_languages is None:
             return None
         language, input_language, inherited = upload_languages
+        tier = vendor_tier(user.get('subscription'))
         route, provider, overflow_language = select_intake_route(
             language,
             uid=uid,
@@ -1263,6 +1263,7 @@ async def accept_upload(
             store=store,
             priority=int(seed.priority),
             sync_predecessor=sync_predecessor and lane == lanes.SyncLane.FRESH.value,
+            tier=tier,
             batch_owned=target.get('record_lane_owner') == 'batch_sync_v1',
         )
         route_guarded_units = not provider and guarded_unit_provider_enabled()
@@ -1492,6 +1493,7 @@ async def accept_upload(
                     policy,
                     vendor_table and mode is not LegacySyncMode.ON,
                     route_guarded_units,
+                    tier,
                 )
                 repair_languages[item.segment_id] = proof
                 packing.note(item.segment_id, unit, proof)
@@ -2311,23 +2313,29 @@ async def _route_guarded_unit(
     policy: BatchUnitPolicy,
     vendor_eligible: bool,
     enabled: bool,
+    tier: VendorTier = VendorTier.UNKNOWN,
 ) -> None:
     if enabled and language_class(language) != 'supported':
         unit_routes[segment_id] = await run_blocking(
-            db_executor, _guarded_unit_route, language, uid, policy, vendor_eligible
+            db_executor, _guarded_unit_route, language, uid, policy, vendor_eligible, tier
         )
 
 
-def _guarded_unit_route(language: str, uid: str, policy: BatchUnitPolicy, vendor_eligible: bool) -> SttRoute:
+def _guarded_unit_route(
+    language: str, uid: str, policy: BatchUnitPolicy, vendor_eligible: bool, tier: VendorTier = VendorTier.UNKNOWN
+) -> SttRoute:
     # The batch model advertises "multi", but its worker rejects it. Use the
     # unavailable language code to select a multilingual vendor with auto LID.
-    return select_route(
+    route = select_route(
         'und' if language_class(language) == 'unknown' else language,
         byok=policy.provider_reason == 'byok',
         uid=uid,
         batch_percent=policy.batch_percent,
         vendor_eligible=vendor_eligible,
+        tier=tier,
     ).route
+    log_vendor_start('guarded_upload', tier, route)
+    return route
 
 
 def _guarded_unit_enqueue(route, outbox, wakes):

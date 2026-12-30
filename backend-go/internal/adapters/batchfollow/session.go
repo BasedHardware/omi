@@ -26,11 +26,12 @@ type SessionOutbox struct {
 	// Admission controls new SQL jobs only. A nil gate keeps Python dispatch.
 	Admit func(string) bool
 	// Observe runs once after a successful transaction, never on a retried read.
-	Observe func(session.Session, map[string]any, map[string]any, time.Time, bool)
-	Docs    *docstore.Store
-	Policy  EnrichmentPolicy
-	Tasks   *NamedTasks
-	Count   func(path, operation string, n int)
+	Observe        func(session.Session, map[string]any, map[string]any, time.Time, bool)
+	Docs           *docstore.Store
+	Policy         EnrichmentPolicy
+	Tasks          *NamedTasks
+	Count          func(path, operation string, n int)
+	MeasureSummary bool
 }
 
 func (s SessionOutbox) count(operation string) {
@@ -359,6 +360,10 @@ func (s SessionOutbox) sessionSummaryPatch(tx *docstore.Tx, ref docstore.Ref, cu
 	if row.Kind != session.NativeRecord {
 		delete(patch, "go_retention_generation")
 	}
+	delete(patch, "go_summary_cohort")
+	if s.MeasureSummary {
+		patch["go_summary_cohort"] = true
+	}
 	delete(patch, "go_late")
 	if row.SummaryReopened {
 		patch["go_late"] = lateRequest(current, old, row, patch["version"])
@@ -439,4 +444,14 @@ func (s SessionOutbox) SendAudio(ctx context.Context, g docstore.Live, uid, id s
 		name += "-" + strconv.FormatInt(retry.Unix(), 10)
 	}
 	return s.Tasks.send(ctx, g, s.Policy.Default, name, time.Time{}, audioPayload{Kind: "go_session_audio", UID: uid, Session: id})
+}
+
+// ChaseCard retries once per claimed deadline. Reusing the event's task name
+// would silently deduplicate a dropped event even after the task had expired.
+func (s SessionOutbox) ChaseCard(ctx context.Context, a queue.Admitting, cid string, deadline time.Time) error {
+	if s.Tasks == nil || !s.Policy.Default.valid() {
+		return ErrConfiguration
+	}
+	name := "chase-" + digest(a.Tenant() + "\x00" + cid)[:32] + "-" + strconv.FormatInt(deadline.Unix(), 10)
+	return s.Tasks.send(ctx, a, s.Policy.Default, name, time.Time{}, taskPayload{Kind: "v3_chase", UID: a.Tenant(), Conversation: cid})
 }

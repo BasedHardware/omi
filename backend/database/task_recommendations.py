@@ -14,6 +14,7 @@ from pydantic import ValidationError
 from database._client import get_firestore_client
 from database.firestore_index_registry import ACTIVE_ATTENTION_OVERRIDE_QUERY
 from database.read_boundary import parse_snapshot_or_none, parse_snapshot_strict
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from models.task_recommendation import (
     DecisionRecord,
     FeedbackCreate,
@@ -28,6 +29,7 @@ from models.task_recommendation import (
     WhatMattersNowProjection,
 )
 from models.task_intelligence import TaskWorkflowControl
+from utils.action_item_visibility import visible_action_items
 from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
@@ -980,8 +982,12 @@ def load_canonical_product_state(
                 records.append(payload)
         return records
 
-    tasks = load_collection('action_items', 500)
+    tasks = [task for task in load_collection('action_items', 500) if not is_pre_pairing_quarantined(task)]
     candidates = load_collection('candidates', 200)
+    shown = visible_action_items(uid, tasks + candidates, include_evidence=True, client=firestore_client)
+    shown_rows = {id(row) for row in shown}
+    tasks = [row for row in tasks if id(row) in shown_rows]
+    candidates = [row for row in candidates if id(row) in shown_rows]
     goals = load_collection('goals', 100)
     workstreams = load_collection('workstreams', 200)
     artifacts: list[dict[str, Any]] = []

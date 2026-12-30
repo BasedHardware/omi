@@ -343,7 +343,7 @@ class OwnerIndex:
             if not route.pending_count:
                 state.cancel_migration(key, route.migration_token, firestore_client=self.firestore_client)
         # Erase known copies even if earlier provider work is unresolved. Final
-        # verification still refuses completion until those operations settle.
+        # verification checks the journal before proving both copies empty.
         dimension = _field(self.index.describe_index_stats(), 'dimension')
         ticket = state.begin_mutation(
             key,
@@ -381,18 +381,14 @@ class OwnerIndex:
         self._check_filter(filter)
         key = self._key(namespace)
         route = state.get_route(key, firestore_client=self.firestore_client)
-        # A late uncertain delete cannot resurrect data, and a write admitted
+        # A late delete cannot resurrect data, and a write admitted
         # before the deletion request cannot still be in flight a day later, so
         # only other unresolved provider work blocks completion. The emptiness
         # proof below still runs. Migration stays blocked.
-        if (
-            route.pending_count
-            or route.mode == 'copying'
-            or (
-                route.uncertain_count
-                and not state.uncertain_mutations_allow_account_purge(
-                    key, route.revision, firestore_client=self.firestore_client
-                )
+        if route.mode == 'copying' or (
+            (route.pending_count or route.uncertain_count)
+            and not state.outstanding_mutations_allow_account_purge(
+                key, route.revision, firestore_client=self.firestore_client
             )
         ):
             raise state.PartitionBusy('Account purge must wait for outstanding vector work')
@@ -437,7 +433,11 @@ class OwnerIndex:
                     raise state.PartitionBusy('Pinecone account purge is not yet visible')
                 time.sleep(1)
         after = state.get_route(key, firestore_client=self.firestore_client)
-        if after.revision != route.revision or after.pending_count or after.uncertain_count != route.uncertain_count:
+        if (
+            after.revision != route.revision
+            or after.pending_count != route.pending_count
+            or after.uncertain_count != route.uncertain_count
+        ):
             raise state.PartitionBusy('Vector activity changed during purge verification')
 
 

@@ -278,7 +278,7 @@ func (sc *Scope) Activate(ctx context.Context, key string) error {
 state=CASE WHEN gated THEN 'blocked' ELSE 'ready' END,
 ready_at=CASE WHEN gated THEN clock_timestamp()+$3*interval '1 microsecond' ELSE run_at END,
 blocked_since=CASE WHEN gated THEN clock_timestamp() END,updated_at=clock_timestamp()
-WHERE uid=$1 AND job_key=$2 AND initializing AND state IN ('ready','waiting','blocked')`,
+WHERE uid=$1 AND job_key=$2 AND initializing AND intent IS NULL AND state IN ('ready','waiting','blocked')`,
 		sc.tenant, key, sc.store.cfg.GateTimeout.Microseconds())
 	if err != nil {
 		return fmt.Errorf("activate: %w", err)

@@ -202,7 +202,7 @@ class _FinishedCapturePageState extends State<FinishedCapturePage> with WidgetsB
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     return Scaffold(
-      appBar: AppBar(automaticallyImplyLeading: false, leading: const Center(child: OmiBackButton.circled())),
+      appBar: const OmiPageBar(automaticallyImplyLeading: false, leading: Center(child: OmiBackButton.circled())),
       body: _discarded
           ? OmiEmptyState(
               key: const Key('finished_capture_discarded'),

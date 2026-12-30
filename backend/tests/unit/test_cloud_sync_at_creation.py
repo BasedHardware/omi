@@ -1,9 +1,11 @@
 """A conversation made from words a phone or Mac transcribed stores its account's cloud sync setting."""
 
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 import pytest
 
+from config.batch_pipeline import record_capture_eligible
 import database.users as users_db
 import routers.developer as developer
 from models.conversation import Conversation
@@ -68,6 +70,11 @@ def test_an_upload_of_words(monkeypatch, stored, session):
     developer._create_conversation_from_segments('uid1', request)
     assert made[0].private_cloud_sync_enabled is stored
     assert [row['private_cloud_sync_enabled'] for row in saved] == ([stored] if session else [])
+    # Batch transcription waits for a recording. Words arrive without one, whatever the setting says.
+    policy = SimpleNamespace(live_record_enabled=True)
+    row = {'external_data': made[0].external_data, 'language': 'en', 'private_cloud_sync_enabled': True}
+    assert not record_capture_eligible('uid1', row, policy=policy)
+    assert record_capture_eligible('uid1', {**row, 'external_data': None}, policy=policy)
 
 
 def test_a_replay_of_held_words(monkeypatch, stored):

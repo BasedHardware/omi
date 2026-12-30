@@ -114,46 +114,51 @@ extension APIClient {
     expectedOwnerId: String? = nil,
     authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot? = nil
   ) async throws -> DatedActionItemsScanResult {
+    try await Self.scanDatedPages(pageLimit: pageLimit) { offset, dueStart in
+      try await getDatedActionItems(
+        limit: pageLimit,
+        offset: offset,
+        completed: completed,
+        dueStartDate: dueStart,
+        expectedOwnerId: expectedOwnerId,
+        authorizationSnapshot: authorizationSnapshot
+      )
+    }
+  }
+
+  static func scanDatedPages(
+    pageLimit: Int,
+    isolation: isolated (any Actor)? = #isolation,
+    fetch: (Int, Date) async throws -> ActionItemsListResponse
+  ) async throws -> DatedActionItemsScanResult {
     var items: [TaskActionItem] = []
     var seenIDs = Set<String>()
     var dueStart = Self.earliestActionItemDueDate
     var boundaryOffset = 0
 
-    while true {
-      var pageOffset = 0
-      var chunkHasMore = false
-      var lastChunkDueAt: Date?
-
-      while true {
-        let page = try await getDatedActionItems(
-          limit: pageLimit,
-          offset: pageOffset,
-          completed: completed,
-          dueStartDate: dueStart,
-          expectedOwnerId: expectedOwnerId,
-          authorizationSnapshot: authorizationSnapshot
-        )
-        chunkHasMore = page.hasMore
-        boundaryOffset += page.items.count
-        lastChunkDueAt = page.items.compactMap(\.dueAt).max() ?? lastChunkDueAt
-
-        for item in page.items where !seenIDs.contains(item.id) {
-          seenIDs.insert(item.id)
-          items.append(item)
-        }
-
-        if page.items.isEmpty || !page.hasMore { break }
-        pageOffset += page.items.count
-        if pageOffset + pageLimit > Self.actionItemsListHardMax { break }
+    // Bound the entire scan, including keyset restarts and unexpectedly short pages.
+    // At the normal page size this allows five full 2,000-row windows.
+    var pageOffset = 0
+    for _ in 0..<20 {
+      let page = try await fetch(pageOffset, dueStart)
+      guard !page.truncated, !page.items.isEmpty || !page.hasMore else { throw APIError.invalidResponse }
+      boundaryOffset += page.items.count
+      for item in page.items where seenIDs.insert(item.id).inserted {
+        items.append(item)
       }
-
-      if !chunkHasMore { break }
-      guard let nextDueStart = lastChunkDueAt?.addingTimeInterval(0.001) else { break }
-      if nextDueStart <= dueStart { break }
-      dueStart = nextDueStart
+      if !page.hasMore {
+        return DatedActionItemsScanResult(items: items, boundaryOffset: boundaryOffset)
+      }
+      pageOffset += page.items.count
+      if pageOffset + pageLimit > Self.actionItemsListHardMax {
+        guard let next = page.items.compactMap(\.dueAt).max()?.addingTimeInterval(0.001),
+          next > dueStart
+        else { throw APIError.invalidResponse }
+        dueStart = next
+        pageOffset = 0
+      }
     }
-
-    return DatedActionItemsScanResult(items: items, boundaryOffset: boundaryOffset)
+    throw APIError.invalidResponse
   }
 
   /// Fetch one No Deadline page from the general action-item ordering.

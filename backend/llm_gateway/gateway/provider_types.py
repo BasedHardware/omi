@@ -32,6 +32,7 @@ class ProviderFailure(Exception):
     # HTTP status only; never carry a response body into terminal telemetry.
     upstream_http_status: int | None = None
     accounting: ProviderResponseMetadata | None = None
+    flex_429_diagnostics: str | None = None
 
     def __str__(self) -> str:
         return self.safe_message

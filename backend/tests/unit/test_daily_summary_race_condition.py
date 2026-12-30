@@ -22,6 +22,9 @@ from database import redis_db
 from testing.import_isolation import load_module_fresh, stub_modules
 from tests.support.lost_reply import lose_reply
 
+# Loaded once here: a fresh recap_window would otherwise load the Firestore SDK a second time.
+import utils.action_item_visibility  # noqa: F401
+
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 
 
@@ -198,6 +201,9 @@ def notification_harness() -> Iterator[SimpleNamespace]:
             'utils.memory.learned_today',
             memories_learned_payload=MagicMock(return_value=[]),
             memory_review_card_block=MagicMock(return_value=None),
+        ),
+        'utils.conversations.recap_cards': _module(
+            'utils.conversations.recap_cards', app_cards=lambda _uid, rows: rows, whole_ids=None
         ),
         'utils.conversations.factory': conversation_factory,
         'utils.llm.external_integrations': external_integrations,

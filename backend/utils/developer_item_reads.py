@@ -7,6 +7,7 @@ outcomes stay shared by origin and cache paths.
 
 import logging
 from database.conversation_markers import ConversationMarkersUnavailable
+from utils.conversations.list_rows import decoded_transcript
 from utils.conversations.layer import read_product as read_product_conversation
 from fastapi import HTTPException
 from typing import Any, Callable
@@ -71,7 +72,11 @@ def read_conversation_item(
         conversation = read_product_conversation(conversations_db.get_conversation, uid, conversation_id)
         if conversation is None and negative_key:
             polling_cache.remember_missing(cache_client(), negative_key)
-        cards = media_disclosure.visible_cards(uid, [conversation], owner=True) if conversation else []
+        cards = (
+            media_disclosure.visible_cards(uid, [conversation], owner=True, allow_claimed_sources=True)
+            if conversation
+            else []
+        )
         if not cards:
             status = 404
             returned_count = 0
@@ -97,6 +102,8 @@ def read_conversation_item(
         if not include_transcript:
             conversation.pop('transcript_segments', None)
         else:
+            if not decoded_transcript(conversation):
+                raise HTTPException(503, detail='Transcript temporarily unavailable')
             populate_speaker_names(uid, [conversation], preserve_api_values=True)
 
         populate_folder_names(uid, [conversation])

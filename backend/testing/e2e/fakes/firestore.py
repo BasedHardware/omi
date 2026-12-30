@@ -94,6 +94,15 @@ def _patch_document_id_query_ordering():
 
     FakeQuery._apply_cursor = _apply_cursor
 
+    # Firestore leaves a row with an empty field out of a range query; the fake compares None and raises.
+    original_compare = FakeQuery._compare_func
+
+    def _compare_func(self, op):
+        compare = original_compare(self, op)
+        return (lambda x, y: x is not None and compare(x, y)) if op in ('<', '<=', '>', '>=') else compare
+
+    FakeQuery._compare_func = _compare_func
+
     original_query_stream = FakeQuery.stream
     original_get_all = MockFirestore.get_all
 
@@ -208,12 +217,23 @@ def _patch_document_updates():
             parent[path[-1]] = value
 
     original_update = FakeDocumentReference.update
+    original_time = FakeDocumentSnapshot.update_time
+
+    def _update_time(snapshot):
+        stamp = original_time.__get__(snapshot)
+        snapshot.reference.last_read = LastUpdateOption(stamp), deepcopy(snapshot.to_dict())
+        return stamp
+
+    FakeDocumentSnapshot.update_time = property(_update_time)
 
     def _update(self, data, timeout=None, *, option=None):
         if isinstance(option, LastUpdateOption):
-            # The fake generates a new snapshot timestamp on each access, so
-            # it cannot certify a revision. Exercise the transaction fallback.
-            raise FailedPrecondition('hermetic Firestore does not track document revisions')
+            # The fake generates a fresh timestamp on every read. Only accept
+            # the same reference's last full snapshot while its contents match.
+            if getattr(self, 'last_read', None) != (option, self.get().to_dict()):
+                raise FailedPrecondition('hermetic Firestore snapshot changed')
+            self.last_read = None
+            option = None
         if option is not None:
             raise NotImplementedError('unsupported hermetic Firestore update precondition')
         return original_update(self, data, timeout=timeout)

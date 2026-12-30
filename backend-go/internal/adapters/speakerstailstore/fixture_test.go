@@ -1,6 +1,8 @@
 package speakerstailstore
 
 import (
+	"bytes"
+	"compress/zlib"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,24 +13,43 @@ import (
 	"time"
 
 	api "github.com/BasedHardware/omi/backend-go/internal/api/speakerstail"
+	"github.com/BasedHardware/omi/backend-go/internal/finalization"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apixtest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
 )
 
 type services struct {
+	docs                   *docstore.Store
 	clips, deleted, played int
+	selected               int
 	fail                   bool
 }
 
-func (f *services) Matches(context.Context, apix.Call, string) ([]api.Match, error) {
+func (f *services) Matches(ctx context.Context, c apix.Call, id string) ([]api.Match, error) {
+	uid := c.Tenant()
+	err := f.docs.FencedRead(ctx, c, uid, func(tx *docstore.Tx) error {
+		_, person, e := get(tx, uid, "people", id)
+		if e != nil {
+			return e
+		}
+		if len(person) == 0 {
+			return api.ErrMissing
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
 	return []api.Match{{ConversationID: "c", MatchLevel: "strong"}}, nil
 }
 
 func (f *services) Select(_ context.Context, _ apix.Call, excerpt bool, rows []api.Conversation, _ State) ([]api.Prompt, error) {
+	f.selected++
 	if !excerpt || len(rows) != 1 {
 		return nil, api.ErrStale
 	}
@@ -74,8 +95,13 @@ func open(t *testing.T) bench {
 	t.Helper()
 	r := redistest.Open(t, os.Getenv)
 	db := docstoretest.Open(t)
-	f := &services{}
-	s := &Store{Docs: db.Store, Redis: r, Clock: clock.Fixed{T: time.Unix(1800000000, 0).UTC()}, Evidence: f, Audio: f, Effects: f}
+	f := &services{docs: db.Store}
+	s := &Store{StageConversation: func(tx *docstore.Tx, _ finalization.Ref, ref docstore.Ref, m map[string]any, _ time.Time) error {
+		return tx.Update(ref, m)
+	}, Reveal: decodeFixture, Docs: db.Store, Redis: r, Clock: clock.Fixed{T: time.Unix(1800000000, 0).UTC()}, History: f.Matches, Evidence: f, Audio: f, Effects: f}
+	s.PickerRows = func(docstore.TenantReadTx, string, api.PickerQuery, string) PickerRows {
+		return PickerRows{Prepare: func(_ string, m row) (row, error) { return m, nil }, Hidden: func(row) bool { return false }}
+	}
 	return bench{db, s, f, redistest.Unique(t, "voice")}
 }
 
@@ -133,4 +159,22 @@ func (b bench) request(t *testing.T, index int, body, query string, want int, co
 		t.Fatalf("%s %s: %d %.300s, want %d %q", r.Method, r.Pattern, out.Status, raw, want, contains)
 	}
 	return out
+}
+
+func decodeFixture(_ crypt.Codec, _ string, value any, compressed bool) (any, error) {
+	if !compressed {
+		return value, nil
+	}
+	raw, ok := value.([]byte)
+	if !ok {
+		return nil, errors.New("expected compressed receipt")
+	}
+	zr, err := zlib.NewReader(bytes.NewReader(raw))
+	if err != nil {
+		return nil, err
+	}
+
+	var receipt row
+	err = json.NewDecoder(zr).Decode(&receipt)
+	return receipt, errors.Join(err, zr.Close())
 }

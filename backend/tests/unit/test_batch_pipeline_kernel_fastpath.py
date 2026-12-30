@@ -43,7 +43,6 @@ def test_local_worker_wires_the_fast_path_only_from_the_flag(monkeypatch, fastpa
     calls, trunks, order = [], [], []
     monkeypatch.setenv('BATCH_PIPELINE_KERNEL_FASTPATH_ENABLED', fastpath)
     monkeypatch.setenv('BATCH_PIPELINE_ASR_CUDA_GRAPHS_ENABLED', cuda_graphs)
-    monkeypatch.setenv('BATCH_PIPELINE_FLIGHT_BATCHING_ENABLED', 'false')
     monkeypatch.setenv('BATCH_PIPELINE_POOL_KIND', 'dedicated_batch')
     monkeypatch.setenv('BATCH_PIPELINE_MODEL_BATCH_SIZE', '6')
     monkeypatch.setattr(models, 'arm_parakeet_decoding', lambda model, config: order.append('arm'))

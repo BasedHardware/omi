@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/recordaudio"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
@@ -32,6 +33,10 @@ const (
 )
 
 type sessionHTTP struct {
+	retryEnabled   bool
+	retrySeconds   float64
+	retryWriter    sessionstore.RetryWriter
+	recordingSeal  bool
 	intake         session.Intake
 	store          *sessionstore.Store
 	queue          *queue.Store
@@ -53,6 +58,8 @@ type sessionHTTP struct {
 	byok bool
 	// nativeRecord admits the native_record and wal kinds (GO_BATCH_SESSION_NATIVE_RECORD).
 	nativeRecord bool
+	walkRecord   recordaudio.Walk
+	recordSlots  chan struct{}
 }
 
 // sessionOwnerProof is the signed edge claim. Funding is only present on an
@@ -110,15 +117,18 @@ func (s sessionHTTP) owner(r *http.Request) sessionOwnerProof {
 // mount registers every route that takes the session owner proof.
 func (s sessionHTTP) mount(mux interface{ Handle(string, http.Handler) }) {
 	mux.Handle("POST "+sessionAudioClaimPath, http.HandlerFunc(s.claimAudio))
+	mux.Handle("POST /internal/batch/recording-offer", s.auth(s.recordingOffer))
 	mux.Handle("POST "+sessionAdmissionPath, s.authFunded(s.admit))
 	mux.Handle("POST /internal/batch/session-receipt", s.auth(s.receipt))
 	mux.Handle("POST /internal/batch/session-seal", s.auth(s.seal))
 	mux.Handle("GET /internal/batch/session-backfill/{content}", s.auth(s.backfill))
 	mux.Handle("GET "+sessionStatusPath+"{handle}", s.auth(s.status))
+	mux.Handle("POST "+summaryDeliveryPath, s.auth(s.summaryDelivery))
 	mux.Handle("POST "+sessionPaidRelease, s.authFunded(s.paidRelease))
 	mux.Handle("POST "+sessionAudioPath, s.auth(s.audio))
 	mux.Handle("POST "+sessionAudioSavedPath, s.auth(s.audioSaved))
 	mux.Handle("POST "+sessionAudioOwnedPath, s.auth(s.audioOwned))
+	s.mountRetry(mux)
 	mux.Handle("POST "+sessionPiecesPath, s.auth(s.pieces))
 	mux.Handle("POST "+sessionEvidencePath, s.auth(s.evidence))
 	mux.Handle("GET "+sessionUsagePath, s.auth(s.usage))
@@ -130,6 +140,7 @@ func (s sessionHTTP) mount(mux interface{ Handle(string, http.Handler) }) {
 			"version":               1,
 			"native_record":         s.nativeRecord,
 			"declared_server_batch": s.nativeRecord,
+			"retained_record":       s.nativeRecord && s.walkRecord != nil,
 		})
 	}))
 	mux.Handle("GET /internal/batch/session-ready", s.auth(func(w http.ResponseWriter, _ *http.Request, _ string) {
@@ -189,6 +200,10 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof session
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(&wire) != nil || !errors.Is(decoder.Decode(new(any)), io.EOF) {
 		s.rejectSession(w, r, http.StatusUnprocessableEntity, "wire", "")
+		return
+	}
+	if wire.Source != nil {
+		s.admitSource(w, r, proof, wire)
 		return
 	}
 	if wire.Version != 1 || !wire.validRepeat() || len(wire.Chunks) > 128 || len(wire.Keys) > 128 || wire.Files < 1 ||
@@ -260,17 +275,6 @@ func admissionFailure(err error) (int, string) {
 	default:
 		return http.StatusServiceUnavailable, "store"
 	}
-}
-
-// admissionLimit bounds acceptance by the proof, not only the request's start:
-// a body that arrives after the proof expires is refused, and admission stops by then.
-func (s sessionHTTP) admissionLimit(proof sessionOwnerProof) (time.Duration, bool) {
-	limit := 25 * time.Second
-	if proof.expires.IsZero() {
-		return limit, true
-	}
-	remaining := proof.expires.Sub(s.clock.Now())
-	return min(limit, remaining), remaining > 0
 }
 
 func (s sessionHTTP) recordCustody(kind session.Kind, err error) {

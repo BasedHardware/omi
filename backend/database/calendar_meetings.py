@@ -189,9 +189,14 @@ def _to_utc(dt: datetime) -> datetime:
 
 
 def list_meetings(
-    uid: str, start_date: Optional[datetime] = None, end_date: Optional[datetime] = None, limit: int = 50
+    uid: str,
+    start_date: Optional[datetime] = None,
+    end_date: Optional[datetime] = None,
+    limit: int = 50,
+    *,
+    newest_first: bool = True,
 ) -> List[Dict[str, Any]]:
-    """List calendar meetings, optionally filtered by date range, sorted by start_time descending."""
+    """List calendar meetings, optionally filtered by date range, sorted by start_time (newest first by default)."""
     safe_uid = clean_id(uid, "uid")
 
     query: Any = _get_meetings_collection(safe_uid)
@@ -199,7 +204,8 @@ def list_meetings(
         query = query.where(filter=FieldFilter('start_time', '>=', _to_utc(start_date)))
     if end_date:
         query = query.where(filter=FieldFilter('start_time', '<=', _to_utc(end_date)))
-    query = query.order_by('start_time', direction=firestore.Query.DESCENDING).limit(limit)
+    direction = firestore.Query.DESCENDING if newest_first else firestore.Query.ASCENDING
+    query = query.order_by('start_time', direction=direction).limit(limit)
 
     meetings: List[Dict[str, Any]] = []
     for doc in query.stream():

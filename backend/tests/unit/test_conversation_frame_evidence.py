@@ -21,6 +21,7 @@ def test_conversation_frame_evidence_keeps_merge_off_import_graph():
     assert out.stdout.strip().splitlines()[-1] == "False"
 
 
+@pytest.mark.usefixtures('no_deletion_markers')
 def test_conversation_frame_read_requires_owner_conversation_and_photo(monkeypatch):
     monkeypatch.setattr(conversation_frame_evidence.conversations_db, "get_conversation", lambda uid, cid: {"id": cid})
     monkeypatch.setattr(
@@ -199,8 +200,10 @@ def test_lake_purge_precedes_doc_delete_and_includes_deduped_donors(monkeypatch)
     monkeypatch.setattr(
         conversation_frame_evidence.conversations_db,
         'get_conversation_raw_snapshot',
-        lambda *args: {'sync_merged_from': ['c', 'd', 'd', '', 'e']},
+        lambda *args: {'sync_merged_from': ['c', 'd', 'd', 'e']},
     )
+    # The claim leaves out the conversation itself and repeats.
+    monkeypatch.setattr(conversation_frame_evidence.merged_sources, 'claim', lambda *args: ['d', 'e'])
     monkeypatch.setattr(object_lake, 'delete_space_entity', lambda uid, cid: events.append(('lake', uid, cid)) or 1)
     monkeypatch.setattr(
         object_lake,

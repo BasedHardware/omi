@@ -22,6 +22,7 @@ import 'package:omi/services/phone_first/phone_first.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_job_poller.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart' show WalRefusalRecoveryDaily;
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/mutex.dart';
 import 'package:uuid/uuid.dart';
@@ -199,6 +200,8 @@ class SyncUploadGate {
       _recordingWaits.settleFailedHold(RecordingWaitDeferrals.key(filePath: filePath));
 
   bool get hasActiveRecordingWaits => _recordingWaits.hasActiveWaits;
+
+  WalRefusalRecoveryDaily? takeRefusalRecovery() => _recordingWaits.takeRefusalRecovery();
 
   bool blocksFileRecovery(String? filePath) =>
       _recordingWaits.blocksRecovery(RecordingWaitDeferrals.key(filePath: filePath));
@@ -526,8 +529,11 @@ class SyncUploadGate {
             throw const SyncRecordingWaitException();
           }
         }
+        if (result.completed != null) requireCompleteSyncUpload(result.completed!);
         SyncJobPoller.instance.validateOwner(result);
-        if (sameSession() && !(resuming && result.keptOnDevice)) await _recordingWaits.clear(attemptWaitKeys);
+        if (sameSession() && !(resuming && result.keptOnDevice)) {
+          await _recordingWaits.clear(attemptWaitKeys, accepted: !result.keptOnDevice);
+        }
         if (sameSession() && result.completed != null) {
           for (final key in fileKeys) {
             await _recordingWaits.settleFailedHold(key);
@@ -559,9 +565,10 @@ class SyncUploadGate {
           jobId: result.jobId,
         );
         // Bind the receipt to the actual dispatched stream. A reopened path may now hold different bytes.
-        if (result.jobId?.startsWith('bp_wh_') == true) {
+        if (result.jobId != null || result.completed?.audioProved == true) {
           final sent = await _sentDigests(outgoing);
           if (sent != null) {
+            if (result.completed != null) return UploadFilesResult.done(result.completed!, sentDigests: sent);
             return UploadFilesResult.queued(result.jobId!, pollAfterMs: result.pollAfterMs, sentDigests: sent);
           }
         }
@@ -658,6 +665,7 @@ class SyncUploadGate {
               error.retryAfterSeconds,
               recordingWaitSeconds: error.recordingWaitSeconds,
               allowDailyRetry: error.allowDailyRetry,
+              recordingOnly: true,
             );
           }
           // The WAL stays pending until its record is complete.
@@ -806,7 +814,6 @@ class RecordingUploadTelemetry {
 
   static String parkReason(String? serverCode) => switch (serverCode) {
         'record_capture_privacy_blocked' || 'sync_batch_privacy_blocked' => 'privacy',
-        'record_capture_byok_conflict' => 'own_key',
         _ => 'other',
       };
 

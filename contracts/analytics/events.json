@@ -1585,7 +1585,8 @@
             "app_closed",
             "manual",
             "gatt_error",
-            "unknown"
+            "unknown",
+            "discovery_timeout"
           ]
         },
         "reasonCode": {
@@ -5742,6 +5743,66 @@
       "correlation": null
     },
     {
+      "id": "walRefusalRecoveryDaily",
+      "wire_name": "WAL Refusal Recovery Daily",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "recoveredCount": {
+          "type": "int",
+          "wire_name": "recovered_count"
+        },
+        "recordingWaitCount": {
+          "type": "int",
+          "wire_name": "recording_wait_count"
+        },
+        "waitUnder10mCount": {
+          "type": "int",
+          "wire_name": "wait_under_10m_count"
+        },
+        "wait10To60mCount": {
+          "type": "int",
+          "wire_name": "wait_10_60m_count"
+        },
+        "wait1To6hCount": {
+          "type": "int",
+          "wire_name": "wait_1_6h_count"
+        },
+        "wait6To24hCount": {
+          "type": "int",
+          "wire_name": "wait_6_24h_count"
+        },
+        "wait1To3dCount": {
+          "type": "int",
+          "wire_name": "wait_1_3d_count"
+        },
+        "waitOver3dCount": {
+          "type": "int",
+          "wire_name": "wait_over_3d_count"
+        },
+        "longestWaitMinutes": {
+          "type": "int",
+          "wire_name": "longest_wait_minutes",
+          "optional": true
+        },
+        "stillWaitingCount": {
+          "type": "int",
+          "wire_name": "still_waiting_count"
+        },
+        "oldestWaitingHours": {
+          "type": "int",
+          "wire_name": "oldest_waiting_hours",
+          "optional": true
+        }
+      },
+      "consumers": [
+        "wal-refusal-recovery"
+      ],
+      "correlation": null
+    },
+    {
       "id": "walReconcilePollSummary",
       "wire_name": "WAL Reconcile Poll Summary",
       "status": "active",
@@ -6368,6 +6429,40 @@
         "pendant-ring-read-disconnects",
         "device-link-build-health",
         "device-link-readiness"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "mobileCv1ChargingHealthDaily",
+      "wire_name": "Mobile CV1 Charging Health Daily",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "chargingSocDropCount": {
+          "type": "int",
+          "wire_name": "charging_soc_drop_count"
+        },
+        "rapidSocDropCount": {
+          "type": "int",
+          "wire_name": "rapid_soc_drop_count"
+        },
+        "stuckLowWhileChargingCount": {
+          "type": "int",
+          "wire_name": "stuck_low_while_charging_count"
+        },
+        "disconnectSoonAfterUndockCount": {
+          "type": "int",
+          "wire_name": "disconnect_soon_after_undock_count"
+        },
+        "legacyWifiCharPresent": {
+          "type": "bool",
+          "wire_name": "legacy_wifi_char_present"
+        }
+      },
+      "consumers": [
+        "cv1-charging-health"
       ],
       "correlation": null
     },
@@ -7561,7 +7656,11 @@
             "none",
             "trial_extension",
             "first_year_199",
-            "yearly_first_year_199"
+            "yearly_first_year_199",
+            "trial_to_30",
+            "trial_to_45",
+            "paid_month_1",
+            "paid_year_half"
           ]
         },
         "reason": {
@@ -7599,7 +7698,11 @@
           "values": [
             "trial_extension",
             "first_year_199",
-            "yearly_first_year_199"
+            "yearly_first_year_199",
+            "trial_to_30",
+            "trial_to_45",
+            "paid_month_1",
+            "paid_year_half"
           ]
         },
         "outcome": {

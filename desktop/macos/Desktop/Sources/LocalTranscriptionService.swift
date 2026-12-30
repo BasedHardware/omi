@@ -148,6 +148,10 @@ final class LocalTranscriptionService: @unchecked Sendable {
     func installTranscriberForTesting(_ transcriber: @escaping WindowTranscriber) {
       lock.withLock { transcribeWindow = transcriber }
     }
+
+    func loadModelForTesting(_ load: @escaping @Sendable () async -> WindowTranscriber) {
+      modelLoadTask = Task { installTranscriberForTesting(await load()) }
+    }
   #endif
 
   /// Begin loading the model (async) and start the periodic flush loop.
@@ -260,7 +264,7 @@ final class LocalTranscriptionService: @unchecked Sendable {
     let draining = beginFinalDrain()
     return Task {
       await draining.value
-      // Sleep alone waits for a model that was still loading at stop.
+      // Sleep and sign-out wait for a model that was still loading at stop.
       if waitForModel {
         await modelLoadTask?.value
         await drainAll()

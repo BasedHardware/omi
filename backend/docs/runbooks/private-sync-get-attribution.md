@@ -75,3 +75,16 @@ Top callers:
 ```promql
 topk(15, sum by (caller, kind) (rate(omi_private_sync_call_total[1h])))
 ```
+
+## Regional audio metadata
+
+The shared Python storage transport counts individual metadata GET attempts on the configured
+canonical regional bucket, including retries and failed requests. It excludes LIST pages and
+payload downloads. Group attempts by the nearest recognized workload on the worker stack.
+
+    sum by (purpose) (increase(omi_regional_audio_metadata_total[1h]))
+
+The fixed purposes are `playback`, `admission`, `retry`, `repair`, `close`, `late_upload`, `ack`,
+`merge` and `other`. Unrecognized callers, including the device shadow, count as `other`.
+Compare the same serving revisions before and after changing reader settings. These counts
+exclude Go traffic and do not identify recordings or distinguish repeated reads of one object.

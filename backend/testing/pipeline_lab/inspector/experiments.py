@@ -110,6 +110,7 @@ def experiments_list(reader: Reader) -> list[dict[str, Any]]:
             {
                 'name': name,
                 'status': data.get('status'),
+                'measurement_validity': data.get('measurement_validity'),
                 'arms': manifest_arms(data),
                 'days': manifest_days(data),
                 'runs': len(runs),
@@ -131,15 +132,23 @@ def _resolve(reader: Reader, data: Mapping[str, Any], day: str, arm: str) -> tup
     entry = ((data.get('runs') or {}).get(f'{day}/{arm}')) or {}
     if isinstance(entry, Mapping) and entry.get('status') not in (None, 'ok'):
         return None, f'run {entry.get("status")}'
-    run_dir = experiment._run_dir(reader.root, data, day, arm)
+    try:
+        run_dir = experiment._run_dir(reader.root, data, day, arm)
+    except experiment.ExperimentError as error:
+        return None, str(error)
     run_id = run_dir.name
     if run_dir.parent != reader.root / 'runs' or not ID_PATTERN.fullmatch(run_id) or '..' in run_id:
         return None, 'invalid run id'
     try:
         if not (inside(reader.root, 'runs', run_id, 'conversations')).is_dir():
             return None, 'no run in this store'
+        inside(reader.root, 'runs', run_id, 'run.json')
+        if not experiment._complete(run_dir, day):
+            return None, 'incomplete run'
     except NotFound:
         return None, 'run outside the store'
+    except (OSError, ValueError):
+        return None, 'unreadable run'
     return run_id, None
 
 
@@ -178,8 +187,8 @@ def experiment_view(
 
     base = _label(baseline, 'baseline') if baseline else (own_arms[0] if own_arms else None)
     noise = _label(noise_arm, 'noise arm') if noise_arm else None
-    chosen = _ordered([_label(arm, 'arm') for arm in arms] if arms is not None else own_arms)
-    chosen = [arm for arm in chosen if arm not in (base, noise)]
+    requested = [_label(arm, 'arm') for arm in arms] if arms is not None else own_arms
+    chosen = [arm for arm in requested if arm not in (base, noise)]
     known = _ordered([*known, *filter(None, [base, noise]), *chosen])
 
     coverage: dict[str, dict[str, Optional[str]]] = {}
@@ -202,10 +211,17 @@ def experiment_view(
         'coverage': coverage,
         'selection': selection,
         'gaps': gaps,
+        'measurement_validity': 'invalid-test',
         'card': None,
         'error': None,
     }
-    if base is None:
+    if len(requested) != len(set(requested)):
+        out['error'] = 'duplicate arm after normalization'
+        return out
+    if noise and noise == base:
+        out['error'] = 'noise arm must differ from baseline'
+        return out
+    if base is None or not own_days:
         out['error'] = 'the manifest has no runs'
         return out
 
@@ -260,5 +276,8 @@ def experiment_view(
     if 'error' in hit[1]:
         out['error'] = hit[1]['error']
     else:
-        out['card'] = hit[1]
+        # Optional metrics are gaps by design. Dropping a requested day or noise arm invalidates this selection.
+        if days == own_days and (noise_arm is None or noise is not None):
+            out['measurement_validity'] = 'valid'
+        out['card'] = {**hit[1], 'measurement_validity': out['measurement_validity']}
     return out

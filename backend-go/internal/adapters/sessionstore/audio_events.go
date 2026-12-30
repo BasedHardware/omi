@@ -5,6 +5,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/audiospans"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
@@ -62,12 +63,17 @@ func (s *Store) RegisterAudioEvents(reg *prometheus.Registry) error {
 	}
 	releaseFailed, err := registerOnce(reg, prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "omi_go_batch_release_settled_failures_total",
-		Help: "Settled chunks whose unused held audio could not be released after the settlement committed. A repeated failure leaves the owner's audio held.",
+		Help: "Failures releasing unused seconds or comparing held audio on request. Uncompared recordings stay held.",
 	}))
 	if err != nil {
 		return err
 	}
 	s.observeReleaseFailed = releaseFailed.Inc
+	damaged, err := registerOnce(reg, audiospans.NewDamageCounter())
+	if err != nil {
+		return err
+	}
+	s.ObserveDamage = damaged.Inc
 	for _, event := range []string{"admitted", "failed"} {
 		correctness.WithLabelValues(event)
 	}
@@ -135,6 +141,7 @@ func vendorAttempt(route session.Route, paid, failed, hasPayload bool) (vendor, 
 type settledAudio struct {
 	route   session.Route
 	seconds float64
+	extra   bool
 }
 
 // observeResent counts a paid send that failed while its chunk moves on to the other vendor.
@@ -145,6 +152,16 @@ func (s *Store) observeResent(a settledAudio, paid bool) {
 }
 
 func (s *Store) observeSettled(a settledAudio, r session.Result) {
+	if a.extra {
+		outcome := "words"
+		if r.Failed {
+			outcome = "failed_again"
+		}
+		if r.FailureReason == string(VendorNoWords) {
+			outcome = "no_words"
+		}
+		s.finalOutcome(outcome, 1)
+	}
 	if s.observeAudioEvent == nil {
 		return
 	}

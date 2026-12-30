@@ -45,7 +45,7 @@ class _PeopleCleanUpPageState extends State<PeopleCleanUpPage> {
     final allTicked = _candidates.isNotEmpty && tickedCount == _candidates.length;
     return Scaffold(
       backgroundColor: OmiColors.surface0,
-      appBar: AppBar(
+      appBar: OmiPageBar(
         leading: const OmiBackButton(),
         title: Text(l10n.cleanUpTitle),
         actions: [

@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'backend' / 'script
 import export_openapi  # noqa: E402
 
 
-def routes(app, _surface):
+def routes(app, _surface, *, include_go_fragment=False):
     rows = []
     for route in app.routes:
         for method in sorted(getattr(route, 'methods', None) or ()):

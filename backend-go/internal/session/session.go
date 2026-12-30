@@ -91,6 +91,29 @@ type ObjectRef struct {
 	Generation int64
 }
 
+// StagedCopy says what the bucket has of the staged audio a chunk names.
+type StagedCopy int
+
+// A stored copy goes by its age. A hold keeps one whatever its age.
+const (
+	NoCopy StagedCopy = iota
+	CopyStored
+	CopyHeld   // temporary hold for allowance recovery
+	CopyBarred // a different hold prevents processing
+)
+
+// LockedUploads is when the copies were written that an operator locks in the bucket
+// for up to 60 days, because audio that waits for minutes had no other copy.
+type LockedUploads struct{ From, Until time.Time }
+
+// LockedInDecember are the hours of the locks of December 2026.
+func LockedInDecember() LockedUploads {
+	return LockedUploads{
+		From:  time.Date(2026, 12, 23, 20, 45, 0, 0, time.UTC),
+		Until: time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC),
+	}
+}
+
 // Chunk capture clocks are seconds since Unix epoch. SpeechSeconds and Result
 // are populated at settlement. Result uses the existing batch worker JSON.
 type Chunk struct {
@@ -116,6 +139,8 @@ type Chunk struct {
 
 // Session tracks the publication state of a group of captured chunks.
 type Session struct {
+	AllowanceHeld       bool
+	IncompleteRecord    bool // Retained multi-part admission still lacks at least one result.
 	UID                 string
 	ID                  string
 	ConversationID      string
@@ -170,6 +195,8 @@ type Conversation struct {
 
 // Result carries settled recognition output and usage evidence.
 type Result struct {
+	// SilenceProved requires a validated zero-speech recognition result.
+	SilenceProved        bool
 	SpeechDetectedNoText bool
 	Payload              json.RawMessage
 	SpeechSeconds        float64
@@ -177,6 +204,8 @@ type Result struct {
 	Failed               bool
 	// FailureReason is a closed cause kept on a failed chunk.
 	FailureReason string
+	// VendorError identifies a transport error, rate limit or server failure independently of billing.
+	VendorError bool
 }
 
 // InitializationDeletionError identifies a witnessed deletion before SQL saved the binding.
@@ -228,6 +257,7 @@ const CaptureGap = 2 * time.Minute
 // Metadata carries edge facts needed by compute and conversation publication.
 // The owner comes exclusively from the tenant scope.
 type Metadata struct {
+	RetainedRecord    bool         `json:"retained_record,omitempty"`
 	JournalGeneration *int64       `json:"journal_generation,omitempty"`
 	HoldContent       string       `json:"hold_content,omitempty"`
 	HoldPeriod        string       `json:"hold_period,omitempty"`
@@ -267,9 +297,12 @@ type Metadata struct {
 // ResendRecovered marks a chunk an old worker failed and the one-time rescue sent again.
 const ResendRecovered = "recovered"
 
+// ResendFinal marks the one delayed send after two vendor errors.
+const ResendFinal = "second_error"
+
 // StoreOnly reports a value that only the store may set, so no request carries it.
 func (m Metadata) StoreOnly() bool {
-	return m.PhoneRetry || m.GPUHandover != nil || m.VendorJob != "" || m.VendorResend != ""
+	return m.RetainedRecord || m.PhoneRetry || m.GPUHandover != nil || m.VendorJob != "" || m.VendorResend != ""
 }
 
 // Geolocation mirrors backend/models/geolocation.py after Python validated and resolved it.

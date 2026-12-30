@@ -80,6 +80,23 @@ _TRANSIT_CUES = tuple(
         r'\b(?:airline|airport) terminals\b',
     )
 )
+# Every cue above requires one of these lowercase substrings in the normalized sentence. Most sentences in a
+# long transcript hold none, so check the cheap substring before running the ten regular expressions.
+_TRANSIT_CUE_HINTS = (
+    'stand clear of the closing door',
+    'train',
+    'next stop',
+    'next station',
+    'platform',
+    'transfer',
+    'passenger',
+    'customer',
+    'rider',
+    'belongings',
+    'if you see something',
+    'stop',
+    'terminal',
+)
 
 
 def script_split(text: str) -> tuple[int, str]:
@@ -251,9 +268,10 @@ def transit_announcements(segments: Sequence[Any]) -> bool:
             words = text_word_count(sentence)
             total += words
             key = normalize(sentence)
-            if found := {index for index, cue in enumerate(_TRANSIT_CUES) if cue.search(key)}:
-                cues |= found
-                announced += words
+            if any(hint in key for hint in _TRANSIT_CUE_HINTS):
+                if found := {index for index, cue in enumerate(_TRANSIT_CUES) if cue.search(key)}:
+                    cues |= found
+                    announced += words
     return len(cues) >= TRANSIT_MIN_CUES and announced >= TRANSIT_SHARE * total
 
 

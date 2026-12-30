@@ -391,6 +391,17 @@ def _epoch_seconds(value: Any) -> float | None:
     return None
 
 
+def _alignment_spans(files: list[dict]) -> list[Any]:
+    """This probe reads the public detail API. A storage string here is a wire regression."""
+    spans = []
+    for file in files:
+        bounds = file.get("chunk_spans")
+        if isinstance(bounds, str):
+            raise ProbeError("packed_spans_on_wire")
+        spans.extend(bounds or [])
+    return spans
+
+
 def _alignment_covered(spans: list[Any], start: float, end: float) -> bool:
     """Union-cover [start, end) with the conversation's validated chunk spans."""
     merged: list[list[float]] = []
@@ -665,9 +676,7 @@ async def run_alignment_scenario(args: argparse.Namespace) -> tuple[dict[str, An
             # coverage question: name it so the receipt points at the real defect.
             if any(end <= start for start, end in windows):
                 raise ProbeError("zero_length_segment")
-            spans: list[Any] = []
-            for audio_file in conversation.get("audio_files") or []:
-                spans.extend(audio_file.get("chunk_spans") or [])
+            spans = _alignment_spans(conversation.get("audio_files") or [])
             # Segment times are seconds from started_at; chunk spans are wall-epoch
             # seconds. Compare them on one axis.
             origin = _epoch_seconds(conversation.get("started_at"))

@@ -1046,7 +1046,8 @@ enum DeviceDisconnectedDetailedReason {
   appClosed("app_closed"),
   manual("manual"),
   gattError("gatt_error"),
-  unknown("unknown");
+  unknown("unknown"),
+  discoveryTimeout("discovery_timeout");
   const DeviceDisconnectedDetailedReason(this.wireName);
   final String wireName;
 }
@@ -3939,6 +3940,25 @@ final class WalLocalFailuresDaily extends RegisteredEvent {
   Map<String, Object> get properties => {"unsupported_audio_count": unsupportedAudioCount, "retry_exhausted_count": retryExhaustedCount, "audio_minutes": audioMinutes, if (oldestAgeDays != null) "oldest_age_days": oldestAgeDays!, "age_0_7_count": age0To7Count, "age_8_30_count": age8To30Count, "age_31_45_count": age31To45Count, "age_46_60_count": age46To60Count, "age_over_60_count": ageOver60Count};
 }
 
+final class WalRefusalRecoveryDaily extends RegisteredEvent {
+  const WalRefusalRecoveryDaily({required this.recoveredCount, required this.recordingWaitCount, required this.waitUnder10mCount, required this.wait10To60mCount, required this.wait1To6hCount, required this.wait6To24hCount, required this.wait1To3dCount, required this.waitOver3dCount, this.longestWaitMinutes, required this.stillWaitingCount, this.oldestWaitingHours});
+  final int recoveredCount;
+  final int recordingWaitCount;
+  final int waitUnder10mCount;
+  final int wait10To60mCount;
+  final int wait1To6hCount;
+  final int wait6To24hCount;
+  final int wait1To3dCount;
+  final int waitOver3dCount;
+  final int? longestWaitMinutes;
+  final int stillWaitingCount;
+  final int? oldestWaitingHours;
+  @override
+  String get wireName => "WAL Refusal Recovery Daily";
+  @override
+  Map<String, Object> get properties => {"recovered_count": recoveredCount, "recording_wait_count": recordingWaitCount, "wait_under_10m_count": waitUnder10mCount, "wait_10_60m_count": wait10To60mCount, "wait_1_6h_count": wait1To6hCount, "wait_6_24h_count": wait6To24hCount, "wait_1_3d_count": wait1To3dCount, "wait_over_3d_count": waitOver3dCount, if (longestWaitMinutes != null) "longest_wait_minutes": longestWaitMinutes!, "still_waiting_count": stillWaitingCount, if (oldestWaitingHours != null) "oldest_waiting_hours": oldestWaitingHours!};
+}
+
 final class WalReconcilePollSummary extends RegisteredEvent {
   const WalReconcilePollSummary({required this.backlogJobs, required this.polledJobs, required this.transientJobs, required this.throttledJobs, required this.missingConfirmationJobs, required this.locallyDeferredJobs});
   final int backlogJobs;
@@ -4317,6 +4337,19 @@ final class MobileDeviceHealthDailyRingRead extends RegisteredEvent {
   String get wireName => "Mobile Device Health Daily";
   @override
   Map<String, Object> get properties => {"disconnects_during_ring_read": disconnectsDuringRingRead, "disconnects_with_ring_read_state": disconnectsWithRingReadState, "ring_read_disconnect_rssi_below_minus90": rssiBelowMinus90, "ring_read_disconnect_rssi_minus90_to_minus80": rssiMinus90ToMinus80, "ring_read_disconnect_rssi_minus80_to_minus60": rssiMinus80ToMinus60, "ring_read_disconnect_rssi_at_least_minus60": rssiAtLeastMinus60, "ring_read_disconnect_rssi_unknown": rssiUnknown};
+}
+
+final class MobileCv1ChargingHealthDaily extends RegisteredEvent {
+  const MobileCv1ChargingHealthDaily({required this.chargingSocDropCount, required this.rapidSocDropCount, required this.stuckLowWhileChargingCount, required this.disconnectSoonAfterUndockCount, required this.legacyWifiCharPresent});
+  final int chargingSocDropCount;
+  final int rapidSocDropCount;
+  final int stuckLowWhileChargingCount;
+  final int disconnectSoonAfterUndockCount;
+  final bool legacyWifiCharPresent;
+  @override
+  String get wireName => "Mobile CV1 Charging Health Daily";
+  @override
+  Map<String, Object> get properties => {"charging_soc_drop_count": chargingSocDropCount, "rapid_soc_drop_count": rapidSocDropCount, "stuck_low_while_charging_count": stuckLowWhileChargingCount, "disconnect_soon_after_undock_count": disconnectSoonAfterUndockCount, "legacy_wifi_char_present": legacyWifiCharPresent};
 }
 
 enum WalStopDrainResult {
@@ -4771,7 +4804,11 @@ enum SubscriptionCancelOfferShownOffer {
   none("none"),
   trialExtension("trial_extension"),
   firstYear199("first_year_199"),
-  yearlyFirstYear199("yearly_first_year_199");
+  yearlyFirstYear199("yearly_first_year_199"),
+  trialTo30("trial_to_30"),
+  trialTo45("trial_to_45"),
+  paidMonth1("paid_month_1"),
+  paidYearHalf("paid_year_half");
   const SubscriptionCancelOfferShownOffer(this.wireName);
   final String wireName;
 }
@@ -4804,7 +4841,11 @@ final class SubscriptionCancelOfferShown extends RegisteredEvent {
 enum SubscriptionCancelOfferAcceptedOffer {
   trialExtension("trial_extension"),
   firstYear199("first_year_199"),
-  yearlyFirstYear199("yearly_first_year_199");
+  yearlyFirstYear199("yearly_first_year_199"),
+  trialTo30("trial_to_30"),
+  trialTo45("trial_to_45"),
+  paidMonth1("paid_month_1"),
+  paidYearHalf("paid_year_half");
   const SubscriptionCancelOfferAcceptedOffer(this.wireName);
   final String wireName;
 }

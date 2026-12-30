@@ -13,6 +13,8 @@ from database.batch_pipeline_store import FirestoreStore
 from database.legal_holds import destructive_operation_gate
 from models.sync_job_status import SyncJobCancelResponse
 from utils.batch_pipeline import owner_cancel
+from utils.batch_pipeline.go_engine import GO_STATUS_PREFIX
+from utils.metrics import OMI_SYNC_OWNER_CANCEL_TOTAL
 from utils.sync.admission_responses import privacy_blocked_response
 from utils.other import endpoints as auth
 from utils.sync.poll_limit import SYNC_POLL_WINDOW_SECONDS, admit_sync_job_poll
@@ -54,6 +56,10 @@ def _disabled() -> JSONResponse:
     return _refusal(503, 'sync_job_cancel_disabled', 'Deleting server copies is paused; retry later', 3600)
 
 
+def _processing() -> JSONResponse:
+    return _refusal(409, 'sync_job_processing', 'The recording is being processed; retry later', 300)
+
+
 @router.delete('/v2/sync-local-files/{job_id}', response_model=SyncJobCancelResponse, response_model_exclude_none=True)
 def cancel_sync_upload(job_id: str, uid: str = Depends(auth.get_current_user_uid)):
     """Owner deletes an uploaded recording that has not been transcribed; its server copy is erased.
@@ -72,11 +78,20 @@ def cancel_sync_upload(job_id: str, uid: str = Depends(auth.get_current_user_uid
         )
     if not sync_owner_cancel.enabled():
         return _disabled()
+    if job_id.startswith(GO_STATUS_PREFIX):
+        # Workerd's queue holds these uploads. There is no lookup here, so the answer tells nothing about the
+        # handle. The phone keeps the request and repeats it.
+        OMI_SYNC_OWNER_CANCEL_TOTAL.labels(queue='go', outcome='in_progress').inc()
+        return _processing()
     namespace = f'batch_pipeline_{current_stage()}'
     try:
         with destructive_operation_gate(
             uid, kind='audio_conversation_deletion', wait_seconds=OWNER_CANCEL_GATE_WAIT_SECONDS
         ):
+            if job_id.startswith('part_'):
+                from utils.batch_pipeline.recording_parts import cancel
+
+                return cancel(uid, job_id)
             result = owner_cancel.cancel_owner_upload(
                 uid,
                 job_id,
@@ -95,7 +110,7 @@ def cancel_sync_upload(job_id: str, uid: str = Depends(auth.get_current_user_uid
 
         raise account_gate_busy_http_exception() from error
     if result.outcome is owner_cancel.Outcome.IN_PROGRESS:
-        return _refusal(409, 'sync_job_processing', 'The recording is being processed; retry later', 300)
+        return _processing()
     if result.outcome is owner_cancel.Outcome.NOT_CANCELLABLE:
         message = 'This upload will be processed; delete its conversation afterwards'
         return _refusal(409, 'sync_job_not_cancellable', message)

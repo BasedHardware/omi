@@ -86,6 +86,7 @@ from utils.chat import (
     transcribe_voice_message_segment,
     transcribe_pcm_bytes,
 )
+from config.agent_handoff import CAN_ASK_HEADER
 from utils.voice_inbox import resolve_lead_agent
 from utils.voice_answer_delivery import VoiceAnswerDelivery, VoiceAnswerStreamingResponse
 from utils.other.owned_paths import cleanup_temp_voice_wavs as _cleanup_temp_voice_wavs, is_sync_path_segment
@@ -238,6 +239,16 @@ def _parse_context_keywords(raw: Optional[str]) -> List[str]:
     return keywords
 
 
+def _conversation_chat_session_id(conversation_id: str | None, chat_session_id: str | None) -> str | None:
+    """Route all v2 operations through the same owner-checked explicit session path."""
+    if conversation_id is None:
+        return chat_session_id
+    session_id = chat_db.CONVERSATION_SESSION_PREFIX + conversation_id
+    if chat_session_id is not None and chat_session_id != session_id:
+        raise HTTPException(status_code=400, detail='Conflicting chat session and conversation')
+    return session_id
+
+
 @router.post('/v2/messages', tags=['chat'], response_model=ResponseMessage)
 def send_message(
     data: SendMessageRequest,
@@ -247,7 +258,9 @@ def send_message(
     chat_session_id: Optional[str] = None,
     uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "chat:send_message")),
     x_app_platform: Optional[str] = Header(None, alias='X-App-Platform'),
+    conversation_id: str | None = None,
 ):
+    chat_session_id = _conversation_chat_session_id(conversation_id, chat_session_id)
     data.text = drop_screen_text(data.text)
     return run_chat_turn(
         uid,
@@ -317,7 +330,9 @@ def clear_chat_messages(
     plugin_id: Optional[str] = None,
     chat_session_id: Optional[str] = None,
     uid: str = Depends(auth.get_current_user_uid),
+    conversation_id: str | None = None,
 ):
+    chat_session_id = _conversation_chat_session_id(conversation_id, chat_session_id)
     explicit = bool(chat_session_id)
     compat_app_id = app_id or plugin_id
     if compat_app_id in ['null', '']:
@@ -363,7 +378,9 @@ def get_messages(
     limit: int = Query(100, ge=1, le=1000),
     offset: int = Query(0, ge=0),
     uid: str = Depends(auth.get_current_user_uid),
+    conversation_id: str | None = None,
 ):
+    chat_session_id = _conversation_chat_session_id(conversation_id, chat_session_id)
     compat_app_id = app_id or plugin_id
     if compat_app_id in ['null', '']:
         compat_app_id = None
@@ -421,6 +438,7 @@ def create_voice_message_stream(
     source: Optional[str] = Form(None),
     uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "voice:message")),
     x_app_platform: Optional[str] = Header(None, alias='X-App-Platform'),
+    x_omi_agent_question: Optional[str] = Header(None, alias=CAN_ASK_HEADER),
 ):
     if server_text.refused(uid):
         raise HTTPException(status_code=503, detail=server_text.OFF_MESSAGE)
@@ -512,6 +530,7 @@ def create_voice_message_stream(
                     platform=x_app_platform,
                     register_answer=delivery.register,
                     lead_agent=lead_agent,
+                    can_ask_agent=x_omi_agent_question == '1',
                 )
             ) as stream:
                 async for chunk in stream:

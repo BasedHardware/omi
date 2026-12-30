@@ -490,7 +490,7 @@ def full_cases():
         if r['unit'] in ('desktop', 'edge', 'appscatalog', 'updates')
         or (r['auth_activity'] == 'with_activity_hooks' and r['method'] == 'GET' and r['effect'] != 'mutation')
     ]
-    if len(routes) != 83 or sum(r['method'] in ('GET', 'HEAD') for r in routes) != 77:
+    if len(routes) != 86 or sum(r['method'] in ('GET', 'HEAD') for r in routes) != 80:
         raise SystemExit('review changed route inventory before running parity')
     (out / 'manifest').write_text(json.dumps(routes))
     (out / 'units').write_text(','.join(sorted({r['unit'] for r in routes})))

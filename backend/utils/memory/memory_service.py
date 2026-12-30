@@ -27,7 +27,7 @@ from typing import (
 )
 from uuid import UUID
 
-from models.pre_pairing_quarantine import QUARANTINE_FIELD, QUARANTINE_REASON, is_pre_pairing_quarantined
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined, is_withheld
 
 from fastapi import HTTPException
 from google.cloud.firestore_v1 import FieldFilter, transactional
@@ -153,8 +153,8 @@ from utils.memory.knowledge_ledger import (
 )
 from utils.memory.legacy_backfill import legacy_backfill_memory_id
 from utils.memory.ledger_history_policy import is_ledger_history_item
+from utils.memory import compatibility_reads
 from utils.memory.category_reads import read_category_window
-from utils.memory.compatibility_reads import CompatibilityReadState, memory_sort_key, next_historical_scan_limit
 from utils.memory.read_resilience import (
     MemoryBackingStoreStream,
     MemoryBackingStoreUnavailable,
@@ -301,24 +301,6 @@ class UniversalMemoryListPage:
     memories: List[MemoryDB]
     next_cursor: Optional[str]
     truncated: bool = False
-
-
-def _checkable_memory_prefix(page: List[MemoryDB], budget: Optional[ListReadBudget]) -> List[MemoryDB]:
-    """Bound source checks after merging and hydrating both memory stores."""
-    if budget is None:
-        return page
-    available = budget.remaining_documents if budget.exhaustion_reason is None else 0
-    if budget.available_scan_rows is not None:
-        available = min(available, budget.available_scan_rows)
-    ids: Set[str] = set()
-    for index, memory in enumerate(page):
-        ids.update(key for key in memory_conversation_ids(memory) if isinstance(key, str) and key)
-        # deleted_ids can also probe before point reads when documents remain.
-        probe = len(ids) >= 10 and budget.remaining_documents > len(ids)
-        if len(ids) + int(probe) > available:
-            budget.mark_partial()
-            return page[:index]
-    return page
 
 
 def _truncate_locked_preview_text(content: str) -> str:
@@ -2509,6 +2491,14 @@ class MemoryService:
             if firestore_read_levers.lever_enabled('canonical_statuses_dedupe', uid) and callable(
                 getattr(client, 'collection', None)
             ):
+                if budget is not None and compatibility_reads.developer_deep_paging(budget, len(normalized_ids)):
+                    items, overrides = compatibility_reads.developer_status_snapshots(
+                        client, uid, normalized_ids, budget
+                    )
+                    return {
+                        **{key: self._present_item_status(row) for key, row in items.items()},
+                        **{key: self._present_override_status(row) for key, row in overrides.items()},
+                    }
                 return self._canonical_statuses_by_query(uid, normalized_ids, budget=budget)
             collections = MemoryCollections(uid=uid)
             statuses: Dict[str, MemoryItemStatus] = {}
@@ -2785,7 +2775,7 @@ class MemoryService:
         except Exception as exc:
             raise HTTPException(status_code=503, detail="Canonical memory unavailable") from exc
 
-    _memory_sort_key = staticmethod(memory_sort_key)
+    _memory_sort_key = staticmethod(compatibility_reads.memory_sort_key)
 
     @classmethod
     def _sort_memories(cls, memories: List[MemoryDB]) -> None:
@@ -2793,7 +2783,7 @@ class MemoryService:
 
     @staticmethod
     def _next_historical_scan_limit(current: int, *, step: int) -> int:
-        return next_historical_scan_limit(
+        return compatibility_reads.next_historical_scan_limit(
             current,
             step=step,
             max_window=HistoricalMemoryAdapter.MAX_COMPATIBILITY_WINDOW,
@@ -2836,7 +2826,7 @@ class MemoryService:
         if reuse_compatibility_reads:
             # Allocated inside the resilience attempt: a whole-operation retry
             # gets fresh evidence and every call drops it on return.
-            kwargs["read_state"] = CompatibilityReadState(uid)
+            kwargs["read_state"] = compatibility_reads.CompatibilityReadState(uid)
         if category_filter is None:
             return self._read_compatibility_window(uid, limit=limit, offset=offset, **kwargs)
         # One admission owns all internal windows and their shared budget.
@@ -2861,6 +2851,7 @@ class MemoryService:
             raise HTTPException(status_code=413, detail="Memory pagination window exceeded")
 
         developer_budget = budget if budget is not None and budget.route == 'developer-memories' else None
+        deep_page = developer_budget is not None and compatibility_reads.developer_deep_paging(developer_budget, target)
         visible: List[MemoryDB] = []
         scanned = 0
         end = target
@@ -2876,32 +2867,36 @@ class MemoryService:
                     budget=budget,
                     **options,
                 )
-                # The merge can finish after its last budget check. With no RPC
-                # headroom the checkable prefix ends at the first linked row.
+                # If the merge used the last RPC headroom, stop before the first linked row.
                 if developer_budget is not None and developer_budget.remaining_seconds <= LIST_READ_MIN_RPC_SECONDS:
                     developer_budget.mark_exhausted('deadline')
-                prefix = _checkable_memory_prefix(rows, budget)
+                prefix = compatibility_reads.checkable_memory_prefix(rows, budget)
                 visible.extend(visible_records(uid, prefix, client=self.db_client, budget=budget))
-            except ConversationMarkersUnavailable:
+            except ConversationMarkersUnavailable as exc:
                 if developer_budget is None:
                     raise
-                # The verifier already owns retries. Never replay the scan or
-                # advance past the first row with unknown visibility.
+                # The verifier owns retries. Stop at the first unknown row without replaying the scan.
                 developer_budget.mark_partial()
                 for memory in prefix:
                     if any(memory_conversation_ids(memory)):
                         break
                     visible.append(memory)
                 if len(visible) <= offset:
-                    raise
+                    if not deep_page or not isinstance(exc.__cause__, ListReadBudgetExhausted):
+                        raise
+                    developer_budget.mark_exhausted(exc.__cause__.reason)
                 break
             if developer_budget is not None and len(prefix) < len(rows) and len(visible) <= offset:
+                if deep_page:
+                    break  # Budget stopped before the first linked result. Never emit an unchecked row.
                 raise ConversationMarkersUnavailable()
             if len(visible) >= target or len(rows) < take or (budget is not None and budget.truncated):
                 break
             if end == maximum:
                 if budget is not None:
                     budget.mark_partial()
+                else:
+                    mark_search_incomplete()
                 break
             scanned = end
             end = self._next_historical_scan_limit(end, step=target - len(visible))
@@ -2922,7 +2917,7 @@ class MemoryService:
         view: str = 'released',
         as_of: Optional[datetime] = None,
         authoritative: bool = False,
-        read_state: Optional[CompatibilityReadState] = None,
+        read_state: Optional[compatibility_reads.CompatibilityReadState] = None,
         include_own_sensitive: bool = False,
     ) -> List[MemoryDB]:
         bounded_limit = max(1, min(int(limit or 100), HistoricalMemoryAdapter.MAX_COMPATIBILITY_WINDOW))
@@ -3549,7 +3544,7 @@ class MemoryService:
                     raise
                 truncated = True
                 next_cursor = None
-        prefix = _checkable_memory_prefix(page, request_budget)
+        prefix = compatibility_reads.checkable_memory_prefix(page, request_budget)
         if len(prefix) < len(page):
             # The merged cursor includes rows we could not check.
             next_cursor = None
@@ -4061,16 +4056,6 @@ class MemoryService:
         return item.status == MemoryItemStatus.hidden or row.invalid_at is not None or row.superseded_by is not None
 
     @staticmethod
-    def _is_quarantined_or_suppressed_item(item: MemoryItem) -> bool:
-        promotion = getattr(item, 'promotion', None) or {}
-        return (
-            promotion.get(QUARANTINE_FIELD) is True
-            or promotion.get('home_hidden_reason') == QUARANTINE_REASON
-            or promotion.get('suppressed') is True
-            or promotion.get('hidden') is True
-        )
-
-    @staticmethod
     def _is_quarantined_or_suppressed_memory(row: Any) -> bool:
         if is_pre_pairing_quarantined(row):
             return True
@@ -4112,7 +4097,7 @@ class MemoryService:
                 canonical_ids.add(item.memory_id)
                 if item.source_state in {SourceState.tombstoned, SourceState.purged}:
                     continue
-                if self._is_quarantined_or_suppressed_item(item):
+                if is_withheld(item):
                     continue
                 if item.tier == MemoryTier.archive and not archive_explicit:
                     continue

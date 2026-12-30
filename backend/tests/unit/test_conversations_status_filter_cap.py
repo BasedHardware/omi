@@ -422,7 +422,11 @@ def test_negotiated_wire_preserves_missing_older_transcript(
     app.dependency_overrides[conv.auth.get_current_user_uid] = lambda: 'u1'
     headers = {'X-Omi-Home-List-Transcript': capability}
     with TestClient(app) as client:
-        assert client.get('/v1/conversations', headers=headers).status_code == 503
+        # Transcript negotiation alone does not opt into resumable large pages.
+        retry = client.get('/v1/conversations', headers=headers)
+        assert retry.status_code == 429
+        assert retry.headers['Retry-After'] == '2'
+        assert 'X-Omi-Next-Cursor' not in retry.headers
         response = client.get('/v1/conversations?limit=50', headers=headers)
     assert response.status_code == 200
     assert response.headers['X-Omi-Conversation-Page-Size'] == '3'

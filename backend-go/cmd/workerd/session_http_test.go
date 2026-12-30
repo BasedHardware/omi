@@ -283,7 +283,7 @@ func TestSessionSettlesPositiveVADWithoutRecoverableWords(t *testing.T) {
 	raw := []byte(`{"audio_seconds":2,"speech_seconds":1.5,"words":[]}`)
 	receipt := batch.ResultReceipt{Outcome: rules.NoRecoverableSpeech, SpeechSeconds: new(1.5)}
 	result, err := speechResult(raw, 2, &receipt)
-	if err != nil || result.Failed || result.SpeechDetectedNoText || result.SpeechSeconds != 0 || len(result.Payload) != 0 {
+	if err != nil || result.SilenceProved || result.Failed || result.SpeechDetectedNoText || result.SpeechSeconds != 0 || len(result.Payload) != 0 {
 		t.Fatalf("empty recognition settlement: %+v, %v", result, err)
 	}
 	*receipt.SpeechSeconds = 2
@@ -319,8 +319,8 @@ func TestSessionRejectsIncompleteEvidence(t *testing.T) {
 			t.Errorf("accepted invalid %s evidence: %s", tc.outcome, tc.raw)
 		}
 	}
-	if _, err := speechResult([]byte(`{"audio_seconds":2,"speech_seconds":0,"words":[]}`), 2, &batch.ResultReceipt{Outcome: rules.Silence}); err != nil {
-		t.Fatal(err)
+	if result, err := speechResult([]byte(`{"audio_seconds":2,"speech_seconds":0,"words":[]}`), 2, &batch.ResultReceipt{Outcome: rules.Silence}); err != nil || !result.SilenceProved {
+		t.Fatalf("silence: %+v, %v", result, err)
 	}
 }
 

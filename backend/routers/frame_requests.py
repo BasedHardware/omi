@@ -7,6 +7,7 @@ multipart route; conversation deletion owns permanent attached evidence.
 
 from __future__ import annotations
 
+from database.conversation_markers import ConversationMarkersUnavailable
 import logging
 import time
 from io import BytesIO
@@ -85,6 +86,8 @@ def get_conversation_photo_image(
     """Serve owner-authorized frame evidence from conversation-lifetime storage."""
     try:
         payload, content_type = read_conversation_frame(uid, conversation_id, photo_id)
+    except ConversationMarkersUnavailable as exc:
+        raise HTTPException(status_code=503, detail='Photo temporarily unavailable') from exc
     except Exception as exc:
         raise HTTPException(status_code=404, detail="Photo not found") from exc
     return Response(content=payload, media_type=content_type)

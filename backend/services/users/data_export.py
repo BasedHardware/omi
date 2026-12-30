@@ -8,14 +8,20 @@ from itertools import chain
 from typing import IO, Any, Collection, Generator, Iterable, Iterator, Mapping, Optional, Sequence, cast
 
 from database import chat as chat_db
-from database.conversation_disclosure import Disclosure, disclose
-from utils.conversations.media_disclosure import pairing_allows, project_card
+from database.conversation_markers import ConversationMarkersUnavailable
+from database.conversation_disclosure import Disclosure, disclose, project_intervals
+from utils.conversations import recording_intervals as copies
+from models.playback_spans import display_audio
+from utils.conversations.list_rows import readable_list_transcript
+from utils.conversations.media_disclosure import outside_ranges, pairing_allows, project_card, retain_content
 from database import conversations as conversations_db
+from database.action_item_refresh_policy import RECEIPT
 from database.action_items import iter_all_action_items
 from database.plugin_user_state import export_plugin_user_state
 from database.recording_cuts import SEND_BLOCKED
 from utils.retrieval.frame_request_storage import download_frame_request_pixels
 from database.users import get_people, get_user_profile
+from models.pre_pairing_quarantine import is_withheld
 from services.users.data_export_sources import ExportSources
 from services.users.export_audio import ExportAudio
 from services.users import data_export_iterators as _export_iterators
@@ -25,8 +31,6 @@ from services.users.data_export_iterators import (
     SpooledExportIterator,
 )
 from utils.conversations.pre_pairing_quarantine import (
-    QUARANTINE_REASON,
-    is_pre_pairing_quarantined,
     resolve_pairing_anchor,
     should_quarantine_derived,
     should_quarantine_untrusted_conversation,
@@ -38,6 +42,7 @@ from utils.other.portability_read import (
     iter_portability_guarded,
     portability_read_scope,
 )
+from utils.speakers.person_pool import HELD_KEY
 
 JsonRecord = dict[str, Any]
 
@@ -231,25 +236,9 @@ def _export_photo_manifest(
     return result
 
 
-def _is_hidden_export_record(row: Mapping[str, Any] | None) -> bool:
-    if not isinstance(row, Mapping):
-        return False
-    if is_pre_pairing_quarantined(row) or row.get("hidden") is True or row.get("suppressed") is True:
-        return True
-    promotion = row.get("promotion")
-    if isinstance(promotion, Mapping) and (
-        is_pre_pairing_quarantined(promotion)
-        or promotion.get("home_hidden_reason") == QUARANTINE_REASON
-        or promotion.get("hidden") is True
-        or promotion.get("suppressed") is True
-    ):
-        return True
-    return False
-
-
 def _filter_export_records(rows: Iterable[Mapping[str, Any]]) -> Generator[Mapping[str, Any], None, None]:
     for row in rows:
-        if not _is_hidden_export_record(row):
+        if not is_withheld(row):
             yield row
 
 
@@ -295,7 +284,7 @@ def _yield_nested_records(uid: str, found: set[str], conversation_ids: Sequence[
                 continue
             path = f'{parent}/{child}'
             record = registry.decode_row(uid, cast(registry.Export, registry.USER_COLLECTIONS[path]), row)
-            if _is_hidden_export_record(record):
+            if is_withheld(record):
                 continue
             if not first:
                 yield ",\n"
@@ -318,12 +307,22 @@ def _export_manifest(found: set[str]) -> JsonRecord:
 def _iter_user_data_export_from_spool(
     uid: str, memories_spool: IO[str] | None, audio: ExportAudio | None = None, *, recheck: bool = False
 ) -> Iterator[str]:
+    def marker_failure(*, array_open: bool) -> str:
+        # A marker check runs before an item's comma or bytes are emitted.
+        # Close only the verified prefix and stop before any dependent section.
+        if audio is not None:
+            audio.complete = False
+        prefix = '\n  ]' if array_open else ''
+        error = {'code': 'conversation_markers_unavailable', 'retryable': True}
+        return prefix + ',\n  "export_complete": false,\n  "error": ' + _dumps(error) + '\n}\n'
+
     yield "{\n"
 
     profile = cast(JsonRecord | None, get_user_profile(uid))
     if audio is not None:
         audio.account(profile or {})
-    yield ('  "profile": ' + _dumps_record(profile if profile else {}, indent=2) + ",\n")
+    profile = {key: value for key, value in (profile or {}).items() if key != 'held_owner_voice_confirmations'}
+    yield ('  "profile": ' + _dumps_record(profile, indent=2) + ",\n")
 
     yield '  "conversations": [\n'
     first = True
@@ -336,10 +335,7 @@ def _iter_user_data_export_from_spool(
         sources.observe(row)
         cid = row.get('id')
         if isinstance(cid, str) and (
-            row.get('deleted')
-            or row.get('v3_audio_erased')
-            or row.get('v3_audio_purge_pending')
-            or _is_hidden_export_record(row)
+            row.get('deleted') or row.get('v3_audio_erased') or row.get('v3_audio_purge_pending') or is_withheld(row)
         ):
             quarantined_conv_ids.add(cid)
         if audio is not None:
@@ -356,6 +352,10 @@ def _iter_user_data_export_from_spool(
     claim_status_cache: dict[str, str] = {}
     anchor_by_device: dict[str, datetime | None] = {}
     whole_conv_ids: list[str] = []
+    photo_ranges = {}
+
+    def allowed_photo(cid, photo):
+        return cid not in quarantined_conv_ids or (cid in photo_ranges and outside_ranges(photo, photo_ranges[cid]))
 
     def _anchor_for_row(row: Mapping[str, Any]) -> datetime | None:
         raw_device = row.get("client_device_id") or row.get("device_key")
@@ -370,12 +370,34 @@ def _iter_user_data_export_from_spool(
     def _untrusted_conv_predates_anchor(conv_row: Mapping[str, Any]) -> bool:
         return should_quarantine_untrusted_conversation(conv_row, _anchor_for_row(conv_row))
 
+    def pages():
+        while True:
+            batch = []
+            error = None
+            try:
+                for _ in range(32):
+                    batch.append(next(raw_conversations))
+            except StopIteration:
+                pass
+            except Exception as exc:
+                error = exc
+            if batch:
+                sources = copies.evidence(uid, [r for r in batch if r], client=conversations_db.db)
+                for item in batch:
+                    yield item, sources
+            if error is not None:
+                raise error
+            if len(batch) < 32:
+                break
+
     try:
-        for conv in raw_conversations:
+        for conv, copy_sources in pages():
+            if copy_sources is None:
+                incomplete = True
             if conv is None:
                 continue
             conv_id = conv.get('id')
-            if _is_hidden_export_record(conv):
+            if is_withheld(conv):
                 if isinstance(conv_id, str) and conv_id:
                     quarantined_conv_ids.add(conv_id)
                 continue
@@ -421,7 +443,26 @@ def _iter_user_data_export_from_spool(
                 continue
             elif isinstance(conv_id, str) and conv_id:
                 claim_status_cache[conv_id] = 'active'
-            visible = disclose(uid, conv)
+            # The archive preserves legacy binary values losslessly. Other unreadable speech
+            # uses the existing incomplete-export path, including its linked-record exclusions.
+            if isinstance(conv.get('transcript_segments'), bytes) or readable_list_transcript(conv, 'export'):
+                visible = disclose(uid, conv)
+            else:
+                visible = Disclosure(None, True)
+            ranges = list(visible.ranges)
+            # Only an intact card reaches project_card with its original scope and snapshot identity.
+            intact_card = visible.row is conv and conv.get('v3_recording_ids') and not conv.get('recording')
+            if visible.row and not intact_card and copies.has_sync(conv):
+                _, matched = copies.selection(conv, copy_sources)
+                if matched:
+                    ranges.extend(matched.values())
+                    kept = [s for s in conv['transcript_segments'] if copies.line_key(s) not in matched]
+                    visible = project_intervals(
+                        dict(conv, transcript_segments=kept),
+                        [dict(start=a, end=b) for a, b in visible.ranges],
+                        claims=conv.get('claims') if conv.get('v3_pending') else None,
+                    )
+
             if visible.row is not conv:
                 restricted = True
             if visible.row is not None and conv.get('v3_recording_ids') not in (None, []) and not conv.get('recording'):
@@ -432,11 +473,18 @@ def _iter_user_data_export_from_spool(
                     candidate = dict(candidate, v3_recording_ids=conv['v3_recording_ids'])
                 projected = (
                     project_card(
-                        uid, conv_id, candidate, firestore_client=conversations_db.db, resolved_merges=redirects
+                        uid,
+                        conv_id,
+                        candidate,
+                        firestore_client=conversations_db.db,
+                        resolved_merges=redirects,
+                        exporting=True,
+                        copy_sources=copy_sources,
                     )
                     if isinstance(conv_id, str) and conv_id
                     else None
                 )
+                ranges.extend(getattr(projected, 'photo_ranges', ()))
                 visible = Disclosure(projected, visible.incomplete or projected is None)
                 if audio is not None and projected is conv:
                     audio.resolve_merges(conv_id, redirects)
@@ -447,8 +495,19 @@ def _iter_user_data_export_from_spool(
                 elif isinstance(conv_id, str) and conv.get('owner_uid') not in (None, '', uid):
                     audio.block(conv_id, 'unrecognized')
                 audio.observe(conv, whole=visible.row is conv and not visible.incomplete)
-            incomplete |= visible.incomplete
+            incomplete |= visible.incomplete or getattr(copy_sources, 'incomplete', False)
             if visible.row is not conv:
+                if visible.row and ranges and not conv.get('is_locked') and conv_id not in quarantined_conv_ids:
+                    photo_ranges[conv_id] = ranges
+                    retain_content(
+                        visible.row,
+                        conv,
+                        ranges,
+                        owner=True,
+                        whole=not conv.get('deleted_spans')
+                        and not conv.get('v3_recording_ids')
+                        and not conv.get('v3_pending'),
+                    )
                 if isinstance(conv_id, str) and conv_id:
                     quarantined_conv_ids.add(conv_id)
                     sources.shortened(conv)
@@ -460,9 +519,15 @@ def _iter_user_data_export_from_spool(
             # Below or beside a cut conversation, no raw transcript, quote or correction has a trustworthy boundary.
             if visible.row is conv and isinstance(conv_id, str) and conv_id:
                 whole_conv_ids.append(conv_id)
-            # Names a conversation the user deleted, and only a vendor send check reads it.
-            shown = {key: value for key, value in visible.row.items() if key != SEND_BLOCKED}
-            yield "    " + _dumps_record(shown, indent=4)
+            # The first names a conversation the user deleted, and only a vendor send check reads it. The second is the
+            # server's own record of the tasks they deleted.
+            shown = {key: value for key, value in visible.row.items() if key not in (SEND_BLOCKED, RECEIPT)}
+            yield "    " + _dumps_record(display_audio(shown), indent=4)
+    except ConversationMarkersUnavailable:
+        if memories_spool is not None or recheck:
+            raise
+        yield marker_failure(array_open=True)
+        return
     finally:
         raw_conversations.close()
     yield "\n  ],\n"
@@ -520,7 +585,10 @@ def _iter_user_data_export_from_spool(
 
     # Soft-dismissed people stay in the user's portable archive even though
     # normal product and MCP reads hide them.
-    people = cast(Sequence[Mapping[str, Any]], get_people(uid, include_dismissed=True))
+    people = [
+        {key: value for key, value in person.items() if key != HELD_KEY}
+        for person in cast(Sequence[Mapping[str, Any]], get_people(uid, include_dismissed=True))
+    ]
     yield '  "people": ' + _dumps_record(list(sources.people(people)), indent=2) + ",\n"
 
     # Plugins-service connections (Notion CRM, Zapier, Multion) live outside users/{uid}.
@@ -558,16 +626,18 @@ def _iter_user_data_export_from_spool(
         photo_rows = (
             _export_photo_manifest(uid, str(conversation_id), photo, require_bytes=False)
             for conversation_id, photo in photo_source
-            if isinstance(photo, Mapping)
-            and str(conversation_id) not in quarantined_conv_ids
-            and not _is_hidden_export_record(photo)
+            if isinstance(photo, Mapping) and allowed_photo(str(conversation_id), photo) and not is_withheld(photo)
         )
+        first_photo = None
         try:
             first_photo = next(photo_rows, None)
             if first_photo is not None:
                 yield ",\n"
                 yield '  "conversation_photo_manifest": '
                 yield from _yield_json_array(chain((first_photo,), photo_rows))
+        except ConversationMarkersUnavailable:
+            yield marker_failure(array_open=first_photo is not None)
+            return
         finally:
             photo_rows.close()
             photo_source.close()
@@ -582,8 +652,8 @@ def _iter_user_data_export_from_spool(
             for conversation_id, photo in photo_source:
                 if (
                     not isinstance(photo, Mapping)
-                    or str(conversation_id) in quarantined_conv_ids
-                    or _is_hidden_export_record(photo)
+                    or not allowed_photo(str(conversation_id), photo)
+                    or is_withheld(photo)
                 ):
                     continue
                 if photo_count:
@@ -615,7 +685,7 @@ def _iter_user_data_export_from_spool(
             for row in rows:
                 if (
                     not isinstance(row.get("state"), str)
-                    or _is_hidden_export_record(row)
+                    or is_withheld(row)
                     or str(row.get("conversation_id") or "") in quarantined_conv_ids
                 ):
                     continue
@@ -652,12 +722,18 @@ def _iter_user_data_export_from_spool(
                 close()
 
     frame_rows = frame_request_rows()
+    first_frame = None
     try:
         first_frame = next(frame_rows, None)
         if first_frame is not None:
             yield ",\n"
             yield '  "frame_requests": '
             yield from _yield_json_array(chain((first_frame,), frame_rows))
+    except ConversationMarkersUnavailable:
+        if memories_spool is not None:
+            raise
+        yield marker_failure(array_open=first_frame is not None)
+        return
     finally:
         frame_rows.close()
 

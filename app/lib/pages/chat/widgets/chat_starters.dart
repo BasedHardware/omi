@@ -131,7 +131,8 @@ class ChatSuggestions extends StatelessWidget {
       builder: (context, constraints) => ChatRise(
         interval: ChatIntro.suggestions,
         fadeOnly: true,
-        child: SingleChildScrollView(
+        child: OmiStripEdgeFade(
+            child: SingleChildScrollView(
           scrollDirection: Axis.horizontal,
           padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md, vertical: OmiSpacing.xs),
           child: Row(
@@ -154,7 +155,7 @@ class ChatSuggestions extends StatelessWidget {
                 ),
             ],
           ),
-        ),
+        )),
       ),
     );
   }

@@ -126,7 +126,9 @@ def test_retry_keeps_one_canonical_recording_session_binding(recording_store):
 
     assert first == retry
     assert first['mapping_conflict'] is False
-    assert len(recording_store.documents) == 1
+    assert sorted(key[2] for key in recording_store.documents) == ['recording_facts', 'recording_sessions']
+    fact = next(row for key, row in recording_store.documents.items() if key[2] == 'recording_facts')
+    assert (fact['origin_id'], fact['conversation_id'], fact['state']) == ('session', 'conversation', 'open')
 
 
 @pytest.mark.parametrize('marked', [False, True])
@@ -354,7 +356,7 @@ def test_completed_retry_returns_its_canonical_terminal_envelope(recording_store
     assert replay['lifecycle_phase'] == 'completed'
     assert replay['lifecycle_sequence'] == completed['lifecycle_sequence']
     assert rollover['conversation_id'] == 'conversation-two'
-    assert len(recording_store.documents) == 2
+    assert sorted(key[2] for key in recording_store.documents) == ['recording_facts'] * 2 + ['recording_sessions'] * 2
 
 
 def test_empty_recording_tombstone_forces_a_fresh_live_generation(recording_store, monkeypatch):
@@ -400,6 +402,8 @@ def test_missing_active_binding_is_tombstoned_before_rollover(recording_store, m
     assert reconnect['requires_rollover'] is True
     assert original is not None
     assert original['lifecycle_phase'] == 'discarded'
+    session = recording_store.documents[('users', 'uid', 'recording_sessions', 'recording-old')]
+    assert 'empty_row_removed_at' not in session
 
 
 @pytest.mark.parametrize('level', ['standard', 'enhanced'])
@@ -419,6 +423,14 @@ def test_empty_cleanup_atomically_tombstones_its_session(recording_store, level)
     assert conversation_path not in recording_store.documents
     assert binding is not None
     assert binding['lifecycle_phase'] == 'discarded'
+    session = recording_store.documents[('users', 'uid', 'recording_sessions', 'recording')]
+    removed_at = session['empty_row_removed_at']
+    assert removed_at == session['updated_at']
+
+    # The phone reconnects to the missing row. That neither sets nor moves the time.
+    lifecycle_service.open_live_recording_session('uid', 'recording', 'conversation', firestore_client=recording_store)
+    session = recording_store.documents[('users', 'uid', 'recording_sessions', 'recording')]
+    assert session['empty_row_removed_at'] == removed_at
 
 
 @pytest.mark.parametrize('restamp', [False, True])
@@ -502,7 +514,7 @@ def test_same_recording_id_is_scoped_to_each_user(recording_store):
     )
 
     assert (one['conversation_id'], two['conversation_id']) == ('first-conversation', 'second-conversation')
-    assert len(recording_store.documents) == 2
+    assert sorted(key[2] for key in recording_store.documents) == ['recording_facts'] * 2 + ['recording_sessions'] * 2
 
 
 def test_events_are_monotonic_and_stale_callbacks_are_discarded(recording_store):

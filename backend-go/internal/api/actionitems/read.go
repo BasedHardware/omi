@@ -23,7 +23,7 @@ func admit(found bool, fields rules.Fields) error {
 }
 
 func (u unit) get(ctx context.Context, call apix.Call, id string) (apix.Output, error) {
-	fields, found, err := u.p.Reader.Get(ctx, call, id)
+	fields, found, err := u.p.Reader.Get(ctx, call, id, true)
 	if err != nil {
 		return apix.Output{}, known(err)
 	}
@@ -183,7 +183,7 @@ func (u unit) search(ctx context.Context, call apix.Call, req searchRequest) (it
 	}
 	rows := make([]rules.Row, 0, len(ids))
 	for i, fields := range found {
-		if fields != nil && !fields.Locked() {
+		if admit(fields != nil, fields) == nil {
 			rows = append(rows, rules.Row{ID: ids[i], Fields: fields})
 		}
 	}

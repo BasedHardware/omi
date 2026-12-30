@@ -705,8 +705,9 @@ def test_backfill_notes_marker_settles_parks_or_fails(strict, failed, attempts, 
         'v3_backfill_attempts': attempts,
         'transcript_segments': [{'text': 'x'}],
     }
+    token = leases.acquire('synthetic', 'summary-w', firestore_client=strict)
     outcome = writers.settle_backfill_processing(
-        'synthetic', 'w', failed=failed, max_attempts=3, firestore_client=strict
+        'synthetic', 'w', token=token, revision=None, failed=failed, max_attempts=3, firestore_client=strict
     )
     assert outcome == expected
     row = strict.rows[path]
@@ -748,7 +749,7 @@ async def test_drain_runs_live_notes_and_settles_each_row(direct, monkeypatch):
     monkeypatch.setattr(service, '_process_leased', process)
     settled = []
 
-    def settle(uid, cid, *, failed, max_attempts):
+    def settle(uid, cid, *, token, revision, failed, max_attempts):
         settled.append((cid, failed))
         return 'retry' if failed else 'settled'
 
@@ -1708,7 +1709,7 @@ async def test_slow_notes_admission_spends_one_backfill_retry(direct, strict, mo
 
         await asyncio.to_thread(dispatch)
 
-    def settle(uid, cid, *, failed, max_attempts):
+    def settle(uid, cid, *, token, revision, failed, max_attempts):
         settled.append((cid, failed))
         return 'retry' if failed else 'settled'
 
@@ -2058,3 +2059,193 @@ def test_backfill_notes_admission_orders_on_firestore_emulator(monkeypatch, mark
     finally:
         marker.delete()
         client.close()
+
+
+@pytest.fixture
+def backfill_card(monkeypatch):
+    if os.environ.get('FIRESTORE_EMULATOR_HOST', '').rpartition(':')[0] not in ('127.0.0.1', 'localhost', '[::1]'):
+        pytest.skip('requires a loopback Firestore emulator')
+
+    from google.cloud.firestore import Client
+
+    client = Client(project='demo-backfill-notes')
+    uid = uuid4().hex
+    ref = store.user_conversations(client, uid).document('c')
+    monkeypatch.setattr(store, 'get_firestore_client', lambda: client)
+    monkeypatch.setattr(leases, 'get_firestore_client', lambda: client)
+    monkeypatch.setattr(media_disclosure, 'read_card', lambda uid, cid, row, **kw: media_disclosure.CardRead(row))
+    try:
+        yield uid, ref
+    finally:
+        ref.delete()
+        leases.lease_ref(client, uid, 'summary-c').delete()
+        client.close()
+
+
+@pytest.mark.asyncio
+async def test_first_words_after_end_settlement_schedule_notes(direct, backfill_card, monkeypatch, request):
+    uid, ref = backfill_card
+    ref.set(
+        legacy(
+            'c',
+            AT,
+            0,
+            v3_derived=True,
+            backfilled=True,
+            v3_backfill_process_pending=True,
+            v3_end_record=True,
+            manual_end=True,
+            transcript_segments=[],
+            tile_state='done',
+            **{service.planner.CUT_FIELD: AT + timedelta(seconds=60)},
+        )
+    )
+    counts = await service.drain_backfill(uid, deadline=float('inf'))
+    prior = ref.get().to_dict()
+    assert counts['remaining'] == 0 and not prior.get('v3_backfill_process_pending')
+    assert not prior.get('v3_process_pending')
+
+    committed, _ = request.getfixturevalue('builder')
+    recording = as_live(legacy('r', AT, 80))
+    monkeypatch.setattr(store, 'load', lambda *a, **kw: ({'r': recording}, {'c': prior}, []))
+    assert await service.reconcile(uid) == 'committed'
+    (row,) = committed[-1][4]
+    assert row['id'] == 'c' and row['transcript_segments'] and not row.get('v3_end_record')
+    assert row['v3_process_pending'] and service.policy.processing_due(row, datetime.now(timezone.utc))
+
+
+@pytest.mark.asyncio
+async def test_backfill_refused_for_source_repair_stays_due(direct, backfill_card, monkeypatch):
+    uid, ref = backfill_card
+    ref.set(legacy('c', AT, 40, v3_derived=True, backfilled=True, v3_backfill_process_pending=True))
+    monkeypatch.setattr(writers, 'permits_native_source', lambda *args, **kwargs: False)
+    counts = await service.drain_backfill(uid, deadline=float('inf'))
+    row = ref.get().to_dict()
+    assert row['v3_backfill_process_pending'] and not row.get('v3_backfill_attempts')
+    assert counts['remaining'] == counts[service.NOT_BEGUN] == 1
+
+
+def test_old_attempts_cannot_fail_new_words(backfill_card, monkeypatch):
+    uid, ref = backfill_card
+    row = legacy('c', AT, 40, v3_derived=True, v3_process_pending=True, sync_content_revision=1)
+    row.update(v3_process_attempts=2, v3_process_fingerprint=writers.processing_hash(row))
+    ref.set(row)
+    token = leases.acquire(uid, 'summary-c')
+    assert token
+    scanned = service._load_processing_row(uid, 'c')
+    ref.update({'sync_content_revision': 2, 'transcript_segments': legacy('c', AT, 60)['transcript_segments']})
+    monkeypatch.setattr(writers.summary_auto_retry_arm, 'arm_after_commit', Mock())
+
+    outcome = writers.begin_processing(uid, scanned, token)
+    assert ref.get().to_dict()['v3_process_pending']
+    assert outcome is False
+    assert writers.begin_processing(uid, service._load_processing_row(uid, 'c'), token) is True
+    assert ref.get().to_dict()['v3_process_attempts'] == 1
+
+
+def test_forced_retry_starts_after_revision_change_with_same_words(backfill_card):
+    uid, ref = backfill_card
+    ref.set(legacy('c', AT, 40, v3_derived=True, sync_content_revision=1))
+    token = leases.acquire(uid, 'summary-c')
+    assert token
+    scanned = service._load_processing_row(uid, 'c')
+    ref.update({'sync_content_revision': 2})
+    assert writers.begin_processing(uid, scanned, token, force=True) is True
+
+
+def test_backfill_claim_skips_work_settled_since_scan(backfill_card):
+    uid, ref = backfill_card
+    ref.set(legacy('c', AT, 40, v3_derived=True, backfilled=True, v3_backfill_process_pending=True))
+    (scanned,), _ = store.pending_backfill_processing(uid)
+    ref.update({'v3_backfill_process_pending': False, 'v3_notes_written': True})
+    before = ref.get().to_dict()
+    token = leases.acquire(uid, 'summary-c')
+    assert token
+    assert writers.begin_processing(uid, scanned, token) is False
+    assert ref.get().to_dict() == before
+
+
+@pytest.mark.asyncio
+async def test_expired_backfill_worker_cannot_fail_successor(direct, backfill_card, monkeypatch):
+    uid, ref = backfill_card
+    ref.set(
+        legacy(
+            'c',
+            AT,
+            40,
+            v3_derived=True,
+            backfilled=True,
+            v3_backfill_process_pending=True,
+            v3_backfill_attempts=service.BACKFILL_NOTES_ATTEMPTS - 1,
+        )
+    )
+
+    async def lose_lease(uid, row, token):
+        key = 'summary-c'
+        later = datetime.now(timezone.utc) + timedelta(seconds=leases.LEASE_SECONDS + 1)
+        successor = leases.acquire(uid, key, now=later)
+        assert successor and successor != token
+        assert writers.begin_processing(uid, row, successor) is True
+        raise service.Conflict('lease_lost')
+
+    monkeypatch.setattr(service, '_process_leased', lose_lease)
+    counts = await service.drain_backfill(uid, deadline=float('inf'))
+
+    current = ref.get().to_dict()
+    assert current['v3_backfill_process_pending'] and current['v3_process_pending']
+    assert current['tile_state'] == 'writing'
+    assert counts['remaining'] == 1 and counts['failed'] == 0
+
+
+@pytest.mark.asyncio
+async def test_backfill_settlement_leaves_new_revision_due(direct, backfill_card, monkeypatch):
+    uid, ref = backfill_card
+    ref.set(
+        legacy(
+            'c',
+            AT,
+            40,
+            v3_derived=True,
+            backfilled=True,
+            v3_backfill_process_pending=True,
+            sync_content_revision=1,
+        )
+    )
+
+    async def finish_then_append(uid, row, token):
+        assert writers.begin_processing(uid, row, token) is True
+        writers.settle_processing(uid, 'c', token, 1, AT)
+        ref.update(
+            {
+                'sync_content_revision': 2,
+                'transcript_segments': legacy('c', AT, 60)['transcript_segments'],
+                'v3_backfill_process_pending': True,
+            }
+        )
+
+    monkeypatch.setattr(service, '_process_leased', finish_then_append)
+    counts = await service.drain_backfill(uid, deadline=float('inf'))
+
+    assert ref.get().to_dict()['v3_backfill_process_pending']
+    assert counts['remaining'] == 1 and counts['processed'] == counts['retry'] == 0
+
+
+def test_changed_backfill_revision_stays_out_of_live_sweep(backfill_card):
+    uid, ref = backfill_card
+    ref.set(
+        legacy(
+            'c',
+            AT,
+            40,
+            v3_derived=True,
+            backfilled=True,
+            v3_backfill_process_pending=True,
+            v3_process_pending=True,
+            sync_content_revision=2,
+        )
+    )
+    token = leases.acquire(uid, 'summary-c')
+    assert token
+    assert writers.settle_backfill_processing(uid, 'c', token=token, revision=1, failed=True, max_attempts=3) == 'busy'
+    row = ref.get().to_dict()
+    assert row['v3_backfill_process_pending'] and not row['v3_process_pending']

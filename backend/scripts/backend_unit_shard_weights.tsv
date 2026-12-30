@@ -1135,7 +1135,6 @@ tests/unit/test_live_speaker_validation.py	2.4
 tests/unit/test_batch_parked_language_recovery.py	2.4
 tests/unit/test_transcript_segment.py	2.4
 tests/unit/test_record_wal_duplicate_shadow_gate.py	2.4
-tests/unit/test_batch_pipeline_shadow_busy.py	2.4
 tests/unit/test_structured_salience.py	2.4
 tests/unit/test_pipeline_lab_core_worktrees.py	2.4
 tests/unit/test_bpp_generation_memo.py	2.4
@@ -1440,7 +1439,6 @@ tests/unit/test_resolve_agent_vm_sha_release.py	2.0
 tests/unit/test_search_conversations_malformed_person.py	2.0
 tests/unit/test_shared_ns2_legacy_isolation_readiness.py	2.0
 tests/unit/test_space_keys.py	2.0
-tests/unit/test_static_map_error_sanitization.py	2.0
 tests/unit/test_sync_file_paths_filename_none.py	2.0
 tests/unit/test_sync_opus_decode.py	2.0
 tests/unit/test_sync_pcm_decode.py	2.0

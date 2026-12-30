@@ -58,6 +58,8 @@ type Store struct {
 
 // Config contains the existing seal flags and shared batch stage policy.
 type Config struct {
+	RecordingShadow      bool
+	WorkerSeal           bool
 	Stage                string // Shared sync stage, either prod or dev.
 	Held                 RepairMembership
 	RefusedStamp         bool
@@ -225,9 +227,18 @@ func (s Store) Begin(ctx context.Context, uid, cid, token string) (registered, l
 		sessions[token] = producer
 		updateSessions(fields, patch, sessions)
 		registered = true
-		return tx.Update(ref, patch)
+		return s.persistBegin(tx, ref, uid, cid, fields, patch)
 	})
 	return registered && err == nil, late && err == nil, err
+}
+
+func (s Store) persistBegin(tx *docstore.Tx, ref docstore.Ref, uid, cid string, fields, patch row) error {
+	if fields["record_seal_engine"] == "go" && patch[closedField] == false {
+		if err := s.observeState(tx, uid, cid, "open"); err != nil {
+			return err
+		}
+	}
+	return updateRecording(tx, ref, uid, cid, patch)
 }
 
 func (s Store) replayBegin(value any) (registered, late bool, err error) {
@@ -320,7 +331,7 @@ func (s Store) renewToken(tx *docstore.Tx, ref docstore.Ref, uid, cid, token str
 		}
 	}
 	updateSessions(fields, patch, sessions)
-	return closed || partial || elapsed || !exists, tx.Update(ref, patch)
+	return closed || partial || elapsed || !exists, updateRecording(tx, ref, uid, cid, patch)
 }
 
 // Clear releases this producer after a successful drain. A missing exact
@@ -372,7 +383,7 @@ func (s Store) finishToken(ctx context.Context, uid, cid, token string, abandon 
 		patch := row{}
 		updateSessions(fields, patch, sessions)
 		changed = true
-		return tx.Update(ref, patch)
+		return updateRecording(tx, ref, uid, cid, patch)
 	})
 	return changed && err == nil, err
 }
@@ -385,6 +396,6 @@ func (s Store) MarkFailed(ctx context.Context, uid, cid string) error {
 		}
 		patch := row{"record_upload_failed": true, "record_upload_failed_at": epoch(s.Clock.Now()), revisionField: nextRevision(fields)}
 		s.Config.Held.reopenUnlessHeld(uid, cid, patch)
-		return tx.Update(ref, patch)
+		return updateRecording(tx, ref, uid, cid, patch)
 	})
 }

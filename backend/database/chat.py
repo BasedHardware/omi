@@ -1,4 +1,6 @@
-from database.conversation_sources import SourceRemoved as SourceRemoved, filter_chat_sources
+from database.conversation_sources import SourceRemoved as SourceRemoved, filter_chat_sources, names_a_document
+from database.conversation_markers import deleted_in
+from database.conversation_effect_fence import require_active_account
 from database.chat_history_window import (
     cache_aligned_history_limit as cache_aligned_history_limit,
 )
@@ -8,7 +10,7 @@ import hashlib
 import json
 import logging
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from typing import Any, Dict, Iterator, List, Optional, cast
 
 from google.api_core.exceptions import AlreadyExists, Conflict, FailedPrecondition, NotFound
@@ -26,6 +28,7 @@ from database.firestore_index_registry import (
 CURRENT_CHAT_SESSION_SCAN_LIMIT = 200
 
 from models.chat import Message
+from models.pre_pairing_quarantine import PAIRING_READ_FIELDS, is_pre_pairing_quarantined
 from utils import encryption
 from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted, budgeted_stream_list
 from utils.other.portability_read import (
@@ -33,7 +36,7 @@ from utils.other.portability_read import (
     iter_portability_guarded,
     verified_encrypted_read,
 )
-from ._client import db, get_data_plane_firestore_client, get_firestore_client
+from ._client import db, get_data_plane_firestore_client, get_firestore_client, run_in_transaction
 from .helpers import prepare_for_read, prepare_for_write, set_data_protection_level
 from database.read_boundary import parse_snapshot_or_none
 from database.chat_context_mutations import invalidate_sessions, invalidation_fields
@@ -192,6 +195,7 @@ def add_message(
     uid: str, message_data: Dict[str, Any], *, document_id: Optional[str] = None, voice_upload: bool = False
 ) -> Dict[str, Any]:
     del message_data['memories']
+    _isolate_conversation_message(message_data)
     # Only the server's transcription path supplies this keyword.
     message_data.pop('server_input_source', None)
     if voice_upload and message_data.get('sender') == 'human' and not message_data.get('from_external_integration'):
@@ -436,8 +440,7 @@ def get_app_messages(
     doc_refs = [conversations_ref.document(str(conversation_id)) for conversation_id in conversations_id]
     docs = db.get_all(doc_refs)
     for doc in docs:
-        if doc.exists:
-            conversation: Dict[str, Any] = typed_message_document(doc)
+        if doc.exists and not is_pre_pairing_quarantined(conversation := typed_message_document(doc)):
             conversations[doc.id] = conversation
 
     # Attach conversations to messages
@@ -548,8 +551,7 @@ def get_messages(
     doc_refs = [conversations_ref.document(str(conversation_id)) for conversation_id in conversations_id]
     docs = db.get_all(doc_refs)
     for doc in docs:
-        if doc.exists:
-            conversation: Dict[str, Any] = typed_message_document(doc)
+        if doc.exists and not is_pre_pairing_quarantined(conversation := typed_message_document(doc)):
             conversations[doc.id] = conversation
 
     # Attach conversations to messages
@@ -763,7 +765,8 @@ def batch_delete_messages(
 ) -> None:
     batch_size = min(batch_size, 200)  # Messages + distinct session clears + generation fit one batch.
     messages_ref = parent_doc_ref.collection('messages')
-    messages_ref = messages_ref.where(filter=FieldFilter('plugin_id', '==', app_id))
+    if not _is_conversation_session(chat_session_id):
+        messages_ref = messages_ref.where(filter=FieldFilter('plugin_id', '==', app_id))
     if chat_session_id:
         messages_ref = messages_ref.where(filter=FieldFilter('chat_session_id', '==', chat_session_id))
     logger.info(f'batch_delete_messages {app_id}')
@@ -946,13 +949,9 @@ def get_chat_session(
     session to read and append to, so an arbitrary pick silently splits a
     conversation across sessions.
 
-    The ordering is applied after the read, not by `order_by`, because Firestore
-    drops documents that lack the ordered field entirely. `add_chat_session`
-    writes whatever dict it is handed, so a session with no `created_at` is
-    representable — and ordering in the query would make those sessions
-    invisible here, stranding a user's existing history behind a brand new
-    session. A session with no timestamp sorts oldest, and its id breaks ties so
-    the answer is stable across calls.
+    Ordering by created_at excludes documents missing that field. If there
+    are no dated sessions, use the first legacy document by ID. Fill missing
+    timestamps only after selection so a default cannot win over a real date.
     """
     client = firestore_client if firestore_client is not None else db
     collection = client.collection('users').document(uid).collection('chat_sessions')
@@ -967,9 +966,9 @@ def get_chat_session(
         .limit(1)
         .stream()
     )
-    ordered_docs = [typed_message_document(session) for session in ordered_sessions]
+    ordered_docs = [{**typed_message_document(doc), 'id': doc.id} for doc in ordered_sessions]
     if ordered_docs:
-        return max(
+        newest = max(
             ordered_docs,
             key=lambda data: (
                 data.get('created_at') is not None,
@@ -977,37 +976,105 @@ def get_chat_session(
                 str(data.get('id') or ''),
             ),
         )
-
-    legacy_session = (
-        CURRENT_CHAT_SESSION_QUERY.build(
-            collection,
-            {'app_id': app_id},
-            field_filter_factory=FieldFilter,
+    else:
+        legacy_session = (
+            CURRENT_CHAT_SESSION_QUERY.build(
+                collection,
+                {'app_id': app_id},
+                field_filter_factory=FieldFilter,
+            )
+            .order_by('__name__', direction=firestore.Query.ASCENDING)
+            .limit(1)
+            .stream()
         )
-        .order_by('__name__', direction=firestore.Query.ASCENDING)
-        .limit(1)
-        .stream()
-    )
+        doc = next(iter(legacy_session), None)
+        if doc is None:
+            return None
+        newest = {**typed_message_document(doc), 'id': doc.id}
 
-    legacy_docs = [typed_message_document(session) for session in legacy_session]
-    if len(legacy_docs) > 1:
-        legacy_docs = legacy_docs[:1]
-
-    newest: Optional[Dict[str, Any]] = None
-    newest_key: Optional[tuple] = None
-    for data in legacy_docs:
-        # `typed_message_document` returns {} for a document with no fields, which sorts as
-        # untimestamped and loses to anything real rather than being skipped.
-        created = data.get('created_at')
-        key = (created is not None, created or datetime.min.replace(tzinfo=timezone.utc), str(data.get('id') or ''))
-        if newest_key is None or key > newest_key:
-            newest, newest_key = data, key
-
+    # Sending requires a ChatSession, but doesn't need the list view's decrypted preview.
+    if newest.get('created_at') is None:
+        newest['created_at'] = newest.get('updated_at') or datetime.now(timezone.utc)
     return newest
+
+
+CONVERSATION_SESSION_PREFIX = 'conv_'
+
+
+def _is_conversation_session(session_id: str | None) -> bool:
+    return bool(session_id and session_id.startswith(CONVERSATION_SESSION_PREFIX))
+
+
+def _isolate_conversation_message(row: dict[str, Any]) -> None:
+    # Firestore distinguishes absent from null. Even without a current session, Home
+    # reads and clears only plugin_id == null. A thread has no app index entry at all.
+    if _is_conversation_session(row.get('chat_session_id')):
+        row.pop('plugin_id', None)
+        row.pop('app_id', None)
+
+
+def get_or_create_conversation_chat_session(
+    uid: str, conversation_id: str, *, firestore_client: Any = None
+) -> dict[str, Any] | None:
+    """Resolve a reserved session id only while its owner can read the source."""
+    session_id = CONVERSATION_SESSION_PREFIX + conversation_id
+    if not conversation_id.strip() or len(session_id) > 200 or not names_a_document(conversation_id):
+        return None
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    user = client.collection('users').document(uid)
+    source = user.collection('conversations').document(conversation_id)
+    ref = user.collection('chat_sessions').document(session_id)
+
+    def acquire(transaction):
+        # Check source and tombstones in the same snapshot as the single session
+        # lookup. Concurrent first opens cannot overwrite existing message links.
+        snapshot = source.get(
+            transaction=transaction,
+            field_paths=[
+                'id',
+                'folder_id',
+                'discarded',
+                'deleted',
+                'dream_duplicate_of',
+                'status',
+                *PAIRING_READ_FIELDS,
+            ],
+        )
+        row = typed_message_document(snapshot)
+        if not snapshot.exists or row.get('deleted') or is_pre_pairing_quarantined(row):
+            return None
+        if deleted_in(transaction, user, conversation_id, row.get('id')):
+            return None
+        session = ref.get(transaction=transaction)
+        if session.exists:
+            existing = typed_message_document(session)
+            if existing.get('conversation_id') != conversation_id or 'plugin_id' in existing or 'app_id' in existing:
+                return None
+            return {**existing, 'id': session_id}
+
+        require_active_account(transaction, client, uid)
+        # Omit both app keys, just like the messages. A null plugin_id would
+        # silently displace Home's newest session and enter its history list.
+        data = {
+            'id': session_id,
+            'conversation_id': conversation_id,
+            'created_at': datetime.now(UTC),
+            'message_ids': [],
+            'file_ids': [],
+        }
+        transaction.create(ref, data)
+        return data
+
+    return run_in_transaction(client, acquire)
 
 
 def get_chat_session_by_id(uid: str, chat_session_id: str) -> Optional[Dict[str, Any]]:
     """Get a specific chat session by its ID"""
+    if _is_conversation_session(chat_session_id):
+        session = get_or_create_conversation_chat_session(
+            uid, chat_session_id.removeprefix(CONVERSATION_SESSION_PREFIX)
+        )
+        return _normalize_chat_session(session, uid)
     user_ref = db.collection('users').document(uid)
     session_ref = user_ref.collection('chat_sessions').document(chat_session_id)
     session_doc = session_ref.get()
@@ -1360,6 +1427,7 @@ def save_message(
         'metadata': metadata,
         'message_source': message_source,
     }
+    _isolate_conversation_message(doc)
     if content_blocks is not None:
         doc['content_blocks'] = content_blocks
     if client_message_id:
