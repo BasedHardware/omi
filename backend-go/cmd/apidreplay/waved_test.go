@@ -1,7 +1,11 @@
 package apidreplay
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"testing"
+
+	"github.com/google/uuid"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/edgestore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/edge"
@@ -29,6 +33,31 @@ func TestWavedPython(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			replay(t, "testdata/"+tc.name, tc.mount, func(deps *apitest.Deps) { deps.RecordsActivity = records })
+		})
+	}
+}
+
+// The recorder consumes four deterministic UUIDs during application startup.
+func mutationID(e env) string {
+	sum := sha256.Sum256([]byte(fmt.Sprintf("parity-id:%d:4", e.IDSeed)))
+	id := uuid.UUID(sum[:16])
+	id[6] = id[6]&15 | 64
+	id[8] = id[8]&63 | 128
+	return id.String()
+}
+
+func TestMutationPython(t *testing.T) {
+	records := pythonRecords(t)
+	for _, tc := range []struct {
+		name  string
+		mount build
+	}{
+		{"mutation-folder", folderUnit},
+		{"mutation-item", itemUnit},
+		{"mutation-goal", goalReadsUnit},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			replay(t, "testdata/"+tc.name, tc.mount, func(d *apitest.Deps) { d.RecordsActivity = records })
 		})
 	}
 }
