@@ -66,6 +66,7 @@ def complete(arm, rid):
         'unplaced_other',
         'unplaced_outside',
         'mixed_timeout',
+        'marker_overdue',
         'mixed_overflow',
         'mixed_sync',
         'old_overflow',
@@ -133,6 +134,9 @@ async def test_new_recording(pair, monkeypatch, case):
             and case not in ('unrelated', 'unplaced_other', 'pending_write', 'outside_edit', *cut_changes)
             else f'This orchard has {i} green apple trees growing next to our house by the river bank'
         )
+    retry = case in ('timeout', 'mixed_timeout', 'mixed_sync')
+    if retry or case.startswith('defer_'):
+        b['v3_pending_since'] = datetime.now(timezone.utc)
     ref = arm.coll.document('b')
     if case == 'pending':
         ref.set(b)
@@ -168,8 +172,10 @@ async def test_new_recording(pair, monkeypatch, case):
             arm.coll.document(f'old{i}').set({'started_at': old, 'deleted_spans': [cut]})
     if case.startswith('defer_'):
         monkeypatch.setenv('CONVERSATIONS_V3_BOUNDED_PENDING', 'off' if case == 'defer_unbounded' else 'on')
-        original.update({'deleted_spans': [dict(spans[0], end=None)]})
+        # A transient marker failure holds the page while newer work remains eligible.
         count = 1 if case == 'defer_one' else 40
+        if case == 'defer_one':
+            arm.coll.document('first').set(recording('first', DAY + timedelta(hours=3), 12))
         for i in range(1, count):
             arm.coll.document(f'b{i}').set(dict(b, id=f'b{i}'))
     if case == 'unknown_actor':
@@ -178,11 +184,12 @@ async def test_new_recording(pair, monkeypatch, case):
         marker.update({case: 'survivor'})
     elif case == 'not_by_person':
         marker.update({'delete_scope': 'not_by_person'})
-    elif case in ('timeout', 'mixed_timeout'):
+    elif retry or case.startswith('defer_') or case == 'marker_overdue':
+        recovered = False
         get = type(marker).get
 
         def read(doc, *args, **kw):
-            if doc == marker:
+            if doc == marker and not recovered:
                 raise TimeoutError
             return get(doc, *args, **kw)
 
@@ -193,7 +200,9 @@ async def test_new_recording(pair, monkeypatch, case):
         original.update({'transcript_segments': [{'start': 0, 'end': 6}]})
     elif case == 'missing_id':
         original.update({'deleted_spans': [dict(spans[0], conversation_id=None)]})
-    elif case in ('malformed', 'mixed', 'mixed_sync'):
+    elif case == 'mixed':
+        arm.coll.document('unknown').set({'started_at': DAY, 'deleted_spans': [dict(spans[0], end=None)]})
+    elif case == 'malformed':
         original.update({'deleted_spans': [dict(spans[0], end=DAY - timedelta(seconds=1))]})
     elif case in ('overflow', 'mixed_overflow'):
         for i in range(129):
@@ -240,14 +249,6 @@ async def test_new_recording(pair, monkeypatch, case):
     monkeypatch.setattr(service, 'enqueue', enqueue)
     races = Mock()
     monkeypatch.setattr(service.metrics, 'RACES', races)
-    retry = case.startswith('mixed') or case in (
-        'timeout',
-        'unreadable',
-        'missing_text',
-        'missing_id',
-        'malformed',
-        'overflow',
-    )
     attempts = []
     if case in tx_errors:
         read_intervals = recording_intervals.evidence
@@ -262,6 +263,16 @@ async def test_new_recording(pair, monkeypatch, case):
         monkeypatch.setattr(recording_intervals, 'evidence', flaky)
     race = case in ('race', 'overflow_race', *cut_changes) or (case in tx_errors and case != 'tx_aborted')
     outcome = await service.reconcile(uid, background=True)
+    if case == 'timeout':
+        assert outcome == 'raced' and ref.get().get('v3_pending') and not ref.get().get('claims')
+        races.labels.assert_called_once_with('interval_evidence_unavailable')
+        assert enqueue.call_args.kwargs['source'] == 'self_race'
+        recovered = True
+        assert await service.reconcile(uid, background=True) == 'committed'
+        assert not ref.get().get('v3_pending') and not ref.get().get('claims')
+        model.assert_not_called()
+        summaries.assert_not_called()
+        return
     assert outcome == ('raced' if race else 'committed')
     if case == 'tx_aborted':
         assert len(attempts) == 2 and attempts[0] is not attempts[1]
@@ -281,14 +292,18 @@ async def test_new_recording(pair, monkeypatch, case):
         enqueue.assert_any_call(uid, source='self_backoff', at=due['b'], continuation='backoff')
         if case.startswith('defer_'):
             assert len(due) == (1 if case == 'defer_one' else 40)
-            model.assert_not_called()
+            if case == 'defer_one':
+                assert complete(arm, 'first')['v3_recording_ids'] == ['first']
+                assert 'of a about the plan' not in str(model.call_args_list)
+            else:
+                model.assert_not_called()
             arm.coll.document('live').set(recording('live', DAY + timedelta(hours=5), 12))
             with monkeypatch.context() as check:
                 check.setattr(recording_intervals, 'evidence', Mock(side_effect=AssertionError('early read')))
                 assert await service.reconcile(uid, background=True) == 'committed'
             assert complete(arm, 'live')['v3_recording_ids'] == ['live']
             assert ref.get().get('v3_pending') and not ref.get().get('claims')
-            original.update({'deleted_spans': spans})
+            recovered = True
             builder.update(
                 {recording_intervals.RETRIES: dict(due, b=datetime.now(timezone.utc) - timedelta(seconds=1))}
             )
@@ -302,7 +317,7 @@ async def test_new_recording(pair, monkeypatch, case):
         assert model.called and 'of a about the plan' not in str(model.call_args_list)
         if case == 'mixed_sync':
             assert 'of live about the plan' in str(model.call_args_list)
-    if retry or race or mixed or case in ('later', 'earlier', 'pending', 'unplaced'):
+    if retry or race or mixed or case in ('later', 'earlier', 'pending', 'unplaced', 'overflow'):
         assert not any(
             s.to_dict().get('v3_derived') and 'b' in s.to_dict()['v3_recording_ids'] for s in arm.coll.stream()
         )

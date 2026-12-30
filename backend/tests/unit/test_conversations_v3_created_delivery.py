@@ -62,7 +62,9 @@ def delivery(strict, monkeypatch):
     monkeypatch.setattr(created, 'stored_row', lambda uid, cid: dict(strict.rows[C]))
     monkeypatch.setattr(created, 'visible_cards', lambda _uid, rows, budget: rows)
     monkeypatch.setattr(created, 'deserialize_conversation', lambda data: SimpleNamespace(id=data['id']))
-    sent, wakes, failures = [], [], []
+    sent, wakes, failures, ready = [], [], [], []
+    monkeypatch.setattr(created, 'announce_conversation_ready', lambda uid, conversation: ready.append(conversation.id))
+    monkeypatch.setattr(created, 'submit_with_context', lambda _pool, fn, *args: fn(*args))
 
     async def trigger(uid, conversation, **kwargs):
         if failures:
@@ -72,7 +74,7 @@ def delivery(strict, monkeypatch):
 
     monkeypatch.setattr(created, 'trigger_external_integrations', trigger)
     monkeypatch.setattr(created, 'enqueue', lambda uid, at=None, **_: wakes.append(at))
-    return SimpleNamespace(sent=sent, wakes=wakes, failures=failures)
+    return SimpleNamespace(sent=sent, wakes=wakes, failures=failures, ready=ready)
 
 
 @pytest.mark.parametrize('on_open', [False, True])
@@ -435,6 +437,7 @@ async def test_delivery_is_exactly_once_across_redrains_and_re_notes(strict, del
     assert kwargs.pop('still_owed') and kwargs.pop('on_refused')
     assert kwargs == {'idempotency_key': 'v3-created:c', 'require_delivery': True, 'last_delivery_attempt': False}
     assert strict.rows[C]['v3_created_pending'] is False and strict.rows[C]['v3_created_delivered_at']
+    assert delivery.ready == ['c']
 
 
 @pytest.mark.asyncio
@@ -446,7 +449,9 @@ async def test_failed_delivery_stays_owed_and_wakes_the_owner_later(strict, deli
     assert await created.deliver('synthetic') == 0
     assert strict.rows[C]['v3_created_pending'] is True and strict.rows[C]['v3_created_claim_until'] is None
     assert len(delivery.wakes) == 1 and delivery.wakes[0] - before >= created.RETRY - timedelta(seconds=1)
+    assert delivery.ready == []
     assert await created.deliver('synthetic') == 1
+    assert delivery.ready == ['c']  # Once, although the apps took two tries.
     # The replay carries the same key, so a receiver that saw the first attempt deduplicates it.
     assert [kwargs['idempotency_key'] for _, _, kwargs in delivery.sent] == ['v3-created:c']
 
@@ -465,6 +470,7 @@ async def test_a_row_that_stops_qualifying_drops_its_obligation(strict, delivery
     settle(strict)
     strict.rows[C]['deleted'] = True
     assert await created.deliver('synthetic') == 0
+    assert delivery.ready == []
     assert delivery.sent == [] and strict.rows[C]['v3_created_pending'] is False
 
 

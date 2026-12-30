@@ -361,36 +361,73 @@ void main() {
     });
   });
 
-  group('diarize provider is left working until the shutdown', () {
-    test('request is unchanged', () {
-      final config = load({'provider': 'openaiDiarize', 'language': 'en'});
-      expect(config.requestConfig['params'], {
-        'model': 'gpt-4o-transcribe-diarize',
-        'language': 'en',
-        'response_format': 'diarized_json',
-        'chunking_strategy': 'auto',
-      });
-      expect(config.model, isNull);
+  group('OpenAI diarization retirement', () {
+    const retired = 'gpt-4o-transcribe-diarize';
+
+    test('only standard OpenAI is offered in the picker and templates', () {
+      final providers = SttProviderConfig.allProviders.map((p) => p.provider);
+      expect(providers, contains(SttProvider.openai));
+      expect(providers, isNot(contains(SttProvider.openaiDiarize)));
+      expect(SttResponseSchema.templates, isNot(contains('OpenAI Diarize')));
     });
 
-    test('factory request is unchanged', () {
-      expect(SchemaBasedSttProvider.openAIDiarize(apiKey: 'k').defaultFields, {
-        'model': 'gpt-4o-transcribe-diarize',
-        'language': 'en',
-        'response_format': 'diarized_json',
-        'chunking_strategy': 'auto',
-      });
-    });
-
-    test('a saved diarize config is not migrated', () {
-      final saved = {
+    test('provider alone migrates without changing credentials or audio sharing', () {
+      final config = load({
         'provider': 'openaiDiarize',
-        'model': 'gpt-4o-transcribe-diarize',
-        'params': {'model': 'gpt-4o-transcribe-diarize', 'language': 'en', 'response_format': 'diarized_json'},
-      };
-      final config = load(saved);
-      expect(config.model, 'gpt-4o-transcribe-diarize');
-      expect(config.params, saved['params']);
+        'api_key': 'key',
+        'language': 'fr-CA',
+        'send_raw_audio_to_omi': false,
+      });
+      expect(config.provider, SttProvider.openai);
+      expect(config.requestConfig['headers'], {'Authorization': 'Bearer key'});
+      expect(config.sendRawAudioToOmi, isFalse);
+      expect(paramsOf(config), {'model': 'gpt-transcribe', 'languages[]': 'fr', 'response_format': 'json'});
+      expect(load(config.toJson()).toJson(), config.toJson());
+    });
+
+    for (final provider in ['openaiDiarize', 'openai', 'custom']) {
+      for (final nested in [true, false]) {
+        test('$provider migrates a retired model in ${nested ? 'params' : 'the top level'}', () {
+          final config = load({
+            'provider': provider,
+            'url': openAiUrl,
+            if (!nested) 'model': retired,
+            'schema': SttResponseSchema.openAIDiarize.toJson(),
+            'params': {
+              if (nested) 'model': retired,
+              'response_format': 'diarized_json',
+              'language': 'auto',
+              'chunking_strategy': 'auto',
+              'known_speaker_names[]': 'A',
+              'known_speaker_references[]': 'ref',
+            },
+          });
+          expect(config.model, 'gpt-transcribe');
+          expect(config.schema, SttResponseSchema.openAI);
+          expect(paramsOf(load(config.toJson())), {'model': 'gpt-transcribe', 'response_format': 'json'});
+        });
+      }
+    }
+
+    test('a legacy provider pointed at another host keeps its request and speaker schema', () {
+      final config = load({'provider': 'openaiDiarize', 'url': 'https://example.org/v1/audio/transcriptions'});
+      expect(config.provider, SttProvider.openaiDiarize);
+      expect(config.schema, SttResponseSchema.openAIDiarize);
+      final selected =
+          SttProviderConfig.forSelection(config.provider).singleWhere((p) => p.provider == config.provider);
+      final template = CustomSttConfig.getFullTemplateJson(selected.provider);
+      final saved = load({...config.toJson(), 'schema': template['response_schema']});
+      expect(saved.schema.segmentsSpeakerField, 'speaker');
+      expect(saved.schema.textPath, 'text');
+      expect(saved.requestConfig, config.requestConfig);
+      expect(
+          SttProviderConfig.forSelection(SttProvider.openai).map((p) => p.provider), isNot(contains(config.provider)));
+      expect(paramsOf(config), {
+        'model': retired,
+        'language': 'en',
+        'response_format': 'diarized_json',
+        'chunking_strategy': 'auto',
+      });
     });
   });
 }

@@ -10,6 +10,10 @@ See `backend/tests/integration/test_recording_intervals_emulator.py` for the syn
 
 For a phone copy on another source, require a matching timed phrase, an explicit person record and a
 later card creation time. The first outline uses the current time. A page checks each range field
-separately. Above 64 matches on either field it also checks the page window with a day of lead time.
-An earlier, longer recording outside both samples may be missed. A failed or capped lookup withholds
-uncertain copies. Offsets are compared as stored.
+separately. Above 64 matches on either field it also reads the page window with a day of lead time, up
+to eight pages of 129 records. An earlier, longer recording outside both samples may be missed. Offsets
+are compared as stored.
+
+When copy evidence is unavailable, every reader keeps the stored lines and an export is marked incomplete.
+Sources that were read still apply. A source without lines is skipped. The builder waits for a failed
+lookup for up to ten minutes after the oldest recording became due, then uses the stored lines.

@@ -1,7 +1,7 @@
 """The builder selects unclaimed sync lines and preserves existing ownership."""
 
 from copy import deepcopy
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from unittest.mock import Mock
 
 import pytest
@@ -46,7 +46,7 @@ def test_out_of_scope(monkeypatch, case):
     ],
 )
 def test_point_cut(monkeypatch, field, mark, label):
-    row = copy((0, 5, LIVE_LINE))
+    row = copy((0, 5, LIVE_LINE), v3_pending=True, v3_pending_since=datetime.now(timezone.utc))
     source = live((0, 5, LIVE_LINE), **{field: [{'start': T0, 'end': T0, 'conversation_id': 'card'}]})
     sources = intervals.Sources(Mock(), None)
     sources['live'] = source
@@ -129,9 +129,10 @@ def test_fallback_keeps_published_and_outside_lines_in_prompt(monkeypatch):
     coll = client.collection.return_value.document.return_value.collection.return_value
     source = Mock(id='live', update_time=T0)
     source.to_dict.return_value = live((0, 5, LIVE_LINE), deleted_spans=[dict(claim, conversation_id='old')])
-    # The invalid cut is inside the page window but outside both individual recordings.
+    # A missing source inside the page window falls outside both individual recordings.
     bad = Mock(id='bad')
-    bad.to_dict.return_value = live(started=T0 + timedelta(hours=2), deleted_spans=[dict(claim, end=None)])
+    middle = T0 + timedelta(hours=2)
+    bad.to_dict.return_value = live(started=middle, deleted_spans=[dict(claim, start=middle, end=middle)])
     coll.where.return_value.select.return_value.limit.return_value.stream.return_value = [source, bad]
     client.get_all.return_value = [source]
     marker = coll.parent.collection.return_value.document.return_value.get.return_value
@@ -153,7 +154,7 @@ def test_transaction_errors_reach_retry_wrapper(error):
     coll = client.collection.return_value.document.return_value.collection.return_value
     coll.where.return_value.select.return_value.limit.return_value.stream.side_effect = error
     row = copy((0, 5, LIVE_LINE))
-    assert intervals.evidence('owner', [row], client=client) is None
+    assert intervals.can_retry(intervals.evidence('owner', [row], client=client))
     row['_v3_evidence'] = {'bounded': False, 'near': {}, 'window': (T0, T0 + timedelta(minutes=1))}
     with pytest.raises(type(error)):
         intervals.check_builder_evidence('owner', {'copy': row}, client, Mock())
@@ -163,3 +164,51 @@ def test_incomplete_transaction_recheck_is_a_race(monkeypatch):
     monkeypatch.setattr(intervals, 'evidence', Mock(return_value=None))
     with pytest.raises(Conflict, match='^source_changed$'):
         intervals.check_builder_evidence('owner', {'copy': {'_v3_evidence': {'near': {}}}}, Mock(), Mock())
+
+
+@pytest.mark.parametrize('age', [timedelta(minutes=1), intervals.DEFER_AT_MOST])
+def test_unknown_claim_membership_preserves_claimed_lines(monkeypatch, age):
+    claim = {'start': T0, 'end': T0 + timedelta(seconds=5), 'conversation_id': 'card'}
+    row = copy(
+        (0, 5, LIVE_LINE),
+        (10, 15, LIVE_LINE),
+        claims=[claim],
+        v3_pending=True,
+        v3_pending_since=datetime.now(timezone.utc) - age,
+    )
+    sources = intervals.Sources(Mock(), None)
+    cut = dict(claim, end=T0 + timedelta(seconds=15), conversation_id='old')
+    sources['live'] = live((0, 5, LIVE_LINE), (10, 15, LIVE_LINE), deleted_spans=[cut])
+    sources.records['old'] = {'erases_voice_samples': True}
+    monkeypatch.setattr(intervals, 'evidence', Mock(return_value=sources))
+    _, held = intervals.builder_evidence(
+        'owner', [row], {'card': {}}, {'copy': row}, derive=False, hydrate_claims=Mock(side_effect=TimeoutError)
+    )
+    if age < intervals.DEFER_AT_MOST:
+        assert held == {'copy'} and len(row['transcript_segments']) == 2
+    else:
+        assert not held and [s['start'] for s in row['transcript_segments']] == [0]
+
+
+@pytest.mark.parametrize('failure', ['unreadable', 'missing', 'pages'])
+def test_partial_probe_keeps_verified_cut_and_commits(monkeypatch, failure):
+    from tests.unit.test_recording_intervals_unknown import AT, Client, Doc, PERSON, PROOF, card, record
+
+    row: dict = dict(card(), v3_pending=True, v3_pending_since=AT)
+    extra = Doc('extra', record())
+    if failure == 'pages':
+        far = AT - timedelta(days=3)
+        probe = [Doc(str(i), dict(started_at=far, deleted_spans=[dict(start=far, end=far)])) for i in range(65)]
+        window = [Doc(str(i), dict(started_at=AT)) for i in range(8 * 129 - 1)]
+        client = Client(probe, [*window, PROOF], marker=PERSON)
+    else:
+        client = Client([extra, PROOF], marker=PERSON, changed=('extra',) if failure == 'missing' else ())
+    stream = client.stream
+    monkeypatch.setattr(client, 'stream', lambda transaction=None, **kw: stream(**kw))
+    monkeypatch.setattr(intervals, 'get_firestore_client', lambda: client)
+    rows = {row['id']: row}
+    copies, held = intervals.builder_evidence('owner', [row], {}, rows, derive=False)
+    local = copies[row['id']]
+    assert local and getattr(local, 'incomplete') and intervals.can_retry(local) == (failure == 'missing')
+    assert not held and not row['transcript_segments']
+    intervals.check_builder_evidence('owner', rows, client, Mock())

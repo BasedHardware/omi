@@ -1,5 +1,6 @@
 """Read-only selection on the recording clock. Evidence lasts for one page or builder pass."""
 
+from copy import copy
 import hashlib
 import json
 from datetime import datetime, timedelta, timezone
@@ -21,6 +22,10 @@ _MASK = (*_FIELDS, 'started_at', 'finished_at', 'owner_uid', 'recording', 'claim
 _TRANSCRIPT = ('transcript_segments', 'transcript_segments_compressed')
 READ_ERRORS = (GoogleAPICallError, RetryError, TimeoutError)
 _LIMIT = 129
+_PAGES = 8
+_BATCH = 100
+_READ_ERRORS = (*READ_ERRORS, ListReadBudgetExhausted)
+DEFER_AT_MOST = timedelta(minutes=10)
 _MARK = [
     'delete_scope',
     'erases_voice_samples',
@@ -42,6 +47,7 @@ class Sources(dict):
         self.budget = budget
         self.records = {}
         self.incomplete = False
+        self.retryable = False
 
     def record(self, cid):
         if not _marker_id(cid):
@@ -53,8 +59,10 @@ class Sources(dict):
                 timeout = min(2.0, self.budget.rpc_timeout()) if self.budget else 2.0
                 doc = self.markers.document(cid).get(field_paths=_MARK, timeout=timeout, retry=None)
                 self.records[cid] = dict(doc.to_dict() or {}, accepted=doc.create_time)
-            except (GoogleAPICallError, RetryError, TimeoutError, ListReadBudgetExhausted):
+            except _READ_ERRORS:
                 self.records[cid] = None
+        if self.records[cid] is None:
+            self.incomplete = self.retryable = True
         return self.records[cid]
 
 
@@ -137,7 +145,7 @@ def _interval_state(raw, cuts):
 
 
 def evidence(uid, rows, *, client=None, budget=None, cards=False, versions=None, transaction=None):
-    """None means incomplete. Two separate queries include documents that lack the other field."""
+    """Incomplete sources still prove what they hold. Two separate queries include documents that lack the other field."""
     targets = [
         r for r in rows if has_sync(r) or (cards and 'transcript_segments' not in r and r.get('v3_recording_ids'))
     ]
@@ -146,6 +154,7 @@ def evidence(uid, rows, *, client=None, budget=None, cards=False, versions=None,
 
     from database.transcript_pointer import (
         TranscriptPointerError,
+        TranscriptPointerFetchError,
         TranscriptSegmentsDecodeError,
         decode_stored_transcript,
     )
@@ -160,121 +169,171 @@ def evidence(uid, rows, *, client=None, budget=None, cards=False, versions=None,
     def read(query, limit, field=None):
         mask = (*_MASK, *_TRANSCRIPT) if fields and (field is None or field in fields) else _MASK
         timeout = min(2.0, budget.rpc_timeout()) if budget else 2.0
-        docs = list(query.select(mask).limit(limit).stream(transaction=transaction, timeout=timeout, retry=None))
+        options = {} if transaction is None else {'transaction': transaction}
+        docs = list(query.select(mask).limit(limit).stream(timeout=timeout, retry=None, **options))
         if budget:
             budget.charge(max(1, len(docs)))
         return docs
 
+    loaded = None
     try:
         client = client if client is not None else get_firestore_client()
         coll = client.collection('users').document(uid).collection('conversations')
+        loaded = Sources(coll.parent, budget)
         found = {}
-        # Repeat the chosen query and clock bounds even when selection emptied the input.
-        bounded = recheck is not None and recheck['bounded']
-        if not bounded:
-            for field in _FIELDS:
+        overflow = recheck is not None and recheck['bounded']
+        # Only successful probes can be repeated after a bounded wait for unavailable evidence.
+        probes = []
+        for field in recheck.get('probes', _FIELDS) if recheck else _FIELDS:
+            try:
                 docs = read(coll.where(filter=FieldFilter(field, '!=', [])), 65, field)
-                bounded |= len(docs) == 65
-                found.update((doc.id, doc) for doc in docs)
-        if not found and versions is None:
-            return {}
-        left, right = recheck['window'] if recheck is not None else _window(targets)
-        if bounded:
-            query = coll.where(filter=FieldFilter('started_at', '>=', left - timedelta(days=1)))
-            docs = read(query.where(filter=FieldFilter('started_at', '<=', right)), _LIMIT)
-            if len(docs) == _LIMIT:
-                return None
+            except _READ_ERRORS:
+                if transaction is not None:
+                    raise
+                loaded.incomplete = loaded.retryable = True
+                continue
+            probes.append(field)
+            overflow |= len(docs) == 65
             found.update((doc.id, doc) for doc in docs)
+        if not found and versions is None:
+            return loaded
+        left, right = recheck['window'] if recheck else _window(targets)
+        pages = recheck.get('pages', _PAGES) if recheck else _PAGES
+        window_ids = set()
+        if overflow:
+            query = coll.where(filter=FieldFilter('started_at', '>=', left - timedelta(days=1)))
+            query = query.where(filter=FieldFilter('started_at', '<=', right)).order_by('started_at')
+            for page in range(pages):
+                try:
+                    docs = read(query, _LIMIT)
+                except _READ_ERRORS:
+                    if transaction is not None:
+                        raise
+                    loaded.incomplete = loaded.retryable = True
+                    pages = page
+                    break
+                window_ids.update(doc.id for doc in docs)
+                found.update((doc.id, doc) for doc in docs)
+                if len(docs) < _LIMIT:
+                    break
+                query = query.start_after(docs[-1])
+            else:
+                loaded.incomplete = True
         near, states = {}, {}
         for rid, doc in found.items():
             raw = doc.to_dict()
             try:
                 cuts = cut_windows(raw)
-            except (ValueError, OverflowError):
-                if versions is None:
-                    raise
-                start = instant(raw['started_at'])
-                end = instant(raw['finished_at']) if raw.get('finished_at') else start + timedelta(days=1)
-                if end < left or start > right:
+                if not any(a < right and b > left for a, b in cuts):
                     continue
-                raise
-            if any(a < right and b > left for a, b in cuts):
-                if versions is not None:
-                    origin = instant(raw['started_at'])
-                    if bounded and not left - timedelta(days=1) <= origin <= right:
-                        # A known overlap outside the bounded reread cannot be fenced.
-                        return None
-                if raw.get('owner_uid', uid) != uid or raw.get('data_protection_level') == 'private':
-                    return None
-                if versions is not None and any(
-                    not _marker_id(span.get('conversation_id')) for field in _FIELDS for span in raw.get(field, [])
-                ):
-                    return None
-                near[rid] = doc
-                if versions is not None:
-                    states[rid] = _interval_state(raw, cuts)
-        if recheck is not None and states.keys() != recheck['near'].keys():
+            except (ValueError, OverflowError):
+                loaded.incomplete = True
+                continue
+            if raw.get('owner_uid', uid) != uid or raw.get('data_protection_level') == 'private':
+                loaded.incomplete = True
+                continue
+            if versions is not None:
+                if any(not _marker_id(span.get('conversation_id')) for field in _FIELDS for span in raw.get(field, [])):
+                    loaded.incomplete = True
+                    continue
+                states[rid] = _interval_state(raw, cuts)
+            near[rid] = doc
+        if recheck and states.keys() != recheck['near'].keys():
             return None
         if versions is not None:
-            versions.update(window=(left, right), bounded=bounded, near=states)
-        if not near:
-            return {}
-        if transaction is None:
-            if budget:
-                budget.charge(len(near))
-            docs = client.get_all(
-                [d.reference for d in near.values()],
-                field_paths=list(_TRANSCRIPT),
-                timeout=min(2.0, budget.rpc_timeout()) if budget else 2.0,
-                retry=None,
+            # The bounded window alone usually covers every hit, including after paging.
+            if overflow and near.keys() <= window_ids and pages == _PAGES:
+                probes = []
+            versions.update(window=(left, right), bounded=overflow, probes=probes, pages=pages, near=states)
+            if transaction is None:
+                versions['unread'] = set(near)
+        if budget and near:
+            budget.charge(len(near))
+        ids = list(near)
+        for at in range(0, len(ids), _BATCH):
+            batch = [near[rid] for rid in ids[at : at + _BATCH]]
+            docs = (
+                batch
+                if transaction is not None
+                else client.get_all(
+                    [d.reference for d in batch],
+                    field_paths=list(_TRANSCRIPT),
+                    timeout=min(2.0, budget.rpc_timeout()) if budget else 2.0,
+                    retry=None,
+                )
             )
-        else:
-            docs = near.values()
-        loaded = Sources(coll.parent, budget)
-        for doc in docs:
-            if not doc.exists or doc.update_time != near[doc.id].update_time:
-                return None
-            raw = doc.to_dict()
-            # Immutable object references fence their content without resolving a blob inside the transaction.
-            pointer = isinstance(raw['transcript_segments'], dict)
-            if versions is not None and pointer:
-                states[doc.id]['pointer'] = raw['transcript_segments']
-                if transaction is not None:
+            for doc in docs:
+                if not doc.exists or doc.update_time != near[doc.id].update_time:
                     continue
-            lines = decode_stored_transcript(
-                uid,
-                raw['transcript_segments'],
-                bool(raw.get('transcript_segments_compressed')),
-                require_decryption=True,
-            )
-            if not lines or (
-                versions is not None
-                and any(not isinstance(s, dict) or not isinstance(s.get('text'), str) for s in lines)
-            ):
-                return None
-            source = dict(near[doc.id].to_dict(), transcript_segments=lines, updated_at=doc.update_time)
-            if versions is not None and not pointer:
-                # Match the exact input to Cover without retaining transcript text in the commit probe.
-                inputs = sorted((cid, a.isoformat(), b.isoformat(), text) for cid, a, b, text in _cut_lines(source))
-                states[doc.id]['lines'] = hashlib.sha256(json.dumps(inputs).encode()).digest()
-            loaded[doc.id] = source
-        if transaction is not None:
-            return {}
-        return loaded if loaded.keys() == near.keys() else None
-    except READ_ERRORS:
+                raw = doc.to_dict()
+                if recheck and doc.id in recheck.get('unread', ()):
+                    continue
+                pointer = isinstance(raw.get('transcript_segments'), dict)
+                if versions is not None and transaction is None:
+                    versions['unread'].discard(doc.id)
+                if versions is not None and pointer:
+                    # Immutable references fence their content without fetching blobs in a transaction.
+                    states[doc.id]['pointer'] = raw['transcript_segments']
+                    if transaction is not None:
+                        continue
+                try:
+                    lines = decode_stored_transcript(
+                        uid,
+                        raw['transcript_segments'],
+                        bool(raw.get('transcript_segments_compressed')),
+                        require_decryption=True,
+                    )
+                    source = dict(near[doc.id].to_dict(), transcript_segments=lines, updated_at=doc.update_time)
+                    if versions is not None and not pointer:
+                        if any(not isinstance(s, dict) or not isinstance(s.get('text'), str) for s in lines):
+                            raise ValueError('Invalid recording lines')
+                        inputs = sorted(
+                            (cid, a.isoformat(), b.isoformat(), text) for cid, a, b, text in _cut_lines(source)
+                        )
+                        states[doc.id]['lines'] = hashlib.sha256(json.dumps(inputs).encode()).digest()
+                    else:
+                        list(_timed(source))
+                except TranscriptPointerFetchError:
+                    continue
+                except (
+                    TranscriptPointerError,
+                    TranscriptSegmentsDecodeError,
+                    KeyError,
+                    TypeError,
+                    ValueError,
+                    OverflowError,
+                ):
+                    loaded.incomplete = True
+                else:
+                    if lines:
+                        loaded[doc.id] = source
+                del near[doc.id]
+        if transaction is None and near:
+            loaded.incomplete = loaded.retryable = True
+        return loaded
+    except _READ_ERRORS:
         if transaction is not None:
             raise
-        return None
-    except (
-        ListReadBudgetExhausted,
-        TranscriptPointerError,
-        TranscriptSegmentsDecodeError,
-        KeyError,
-        TypeError,
-        ValueError,
-        OverflowError,
-    ):
-        return None
+        if loaded is None:
+            return None
+        loaded.incomplete = loaded.retryable = True
+        return loaded
+    except (KeyError, TypeError, ValueError, OverflowError):
+        if loaded is None or transaction is not None:
+            return None
+        loaded.incomplete = True
+        return loaded
+
+
+def can_retry(sources):
+    """Another read may tell what this one could not."""
+    return sources is None or getattr(sources, 'retryable', False)
+
+
+def defers_build(sources, eligible, now):
+    """Wait for the evidence, but never longer than DEFER_AT_MOST after the oldest recording became due."""
+    due = [r['v3_pending_since'] for r in eligible if r.get('v3_pending') and r.get('v3_pending_since')]
+    return can_retry(sources) and bool(due) and now - min(map(instant, due)) < DEFER_AT_MOST
 
 
 def copy_decision(mark, created, *, new_card=False):
@@ -323,13 +382,11 @@ def matching_lines(row, sources, *, builder=False):
         sync.append(dict(start=a, end=b, text=s['text'], segment=s, conversation_id=row['id']))
     sync.sort(key=lambda line: line['start'])
     covers = {}
-    for rid, other in (sources or {}).items():
+    for rid, other in sources.items():
         if rid == row['id'] or rid in (row.get('v3_recording_ids') or ()):
             continue
         for cid, a, b, text in _cut_lines(other):
             covers.setdefault(cid, []).append(sync_repeats.Cover(a, b, text))
-    if sources is None:
-        covers[None] = []
     for cid, candidates in covers.items():
         # An unplaced line has no trustworthy offset. Require identical words on a nearby cut.
         for segment, (a, b) in unplaced:
@@ -346,16 +403,12 @@ def matching_lines(row, sources, *, builder=False):
         for line, match in zip(sync, matches, strict=True):
             a, b = line['start'], line['end']
             tokens = sync_repeats.Cover(a, b, line['text']).tokens
-            if (
-                sources is None
-                or line is not match
-                or any(
-                    tokens
-                    and c.tokens == tokens
-                    and a <= c.end + timedelta(seconds=2)
-                    and b >= c.start - timedelta(seconds=2)
-                    for c in candidates
-                )
+            if line is not match or any(
+                tokens
+                and c.tokens == tokens
+                and a <= c.end + timedelta(seconds=2)
+                and b >= c.start - timedelta(seconds=2)
+                for c in candidates
             ):
                 result.setdefault(cid, {})[line_key(line['segment'])] = (a, max(b, a + timedelta(microseconds=1)))
     return result
@@ -382,8 +435,8 @@ def _published(row, existing):
 CLAIM_HYDRATION_SECONDS = 5.0
 
 
-def _preserve_published(uid, row, existing, omitted):
-    from database import conversations_v3, transcript_multipart
+def _preserve_published(uid, row, existing, omitted, hydrate_claims):
+    from database import transcript_multipart
     from database.transcript_pointer import TranscriptPointerError
 
     # Only the stored transcript proves membership. The incoming lines cannot fill gaps in a claim.
@@ -397,7 +450,8 @@ def _preserve_published(uid, row, existing, omitted):
         return True
     try:
         with transcript_multipart.use_read_deadline(transcript_multipart.ReadDeadline.start(CLAIM_HYDRATION_SECONDS)):
-            conversations_v3.hydrate_multipart_candidates(uid, existing, (), claimed=claimed)
+            if hydrate_claims is not None:
+                hydrate_claims(uid, existing, (), claimed=claimed)
     except (
         Conflict,
         TranscriptPointerError,
@@ -420,7 +474,11 @@ def selection(row, sources, *, card=None, existing=None, new_card=False):
     target = row if card is None else card
     ranges = own_windows(row, target.get('id')) if card is not None else cut_windows(row)
     # The prompt sees the same decoded rows we already selected before grouping.
-    if not has_sync(row) or sources == {} or (existing is not None and '_v3_evidence' in row and not row.get('claims')):
+    if not has_sync(row) or (existing is not None and '_v3_evidence' in row and not row.get('claims')):
+        return ranges, {}
+    if sources is None or getattr(sources, 'incomplete', False):
+        DECISIONS.labels('unavailable').inc()
+    if not sources:
         return ranges, {}
     created = target.get('_v3_created') if existing is not None else getattr(target, 'created', None)
     now = datetime.now(timezone.utc)
@@ -428,8 +486,8 @@ def selection(row, sources, *, card=None, existing=None, new_card=False):
     for cid, lines in matching_lines(row, sources, builder=new_card or existing is not None).items():
         if new_card and cid not in sources.records and len(sources.records) >= 64:
             sources.incomplete = True
-            break
-        mark = None if sources is None else sources.record(cid)
+            continue
+        mark = sources.record(cid)
         for key, (a, b) in lines.items():
             at = created
             if not new_card and existing is not None and card is None:
@@ -441,11 +499,11 @@ def selection(row, sources, *, card=None, existing=None, new_card=False):
                     else existing.get(next(iter(owners)), {}).get('_v3_created') if len(owners) == 1 else None
                 )
             decision = copy_decision(mark, at, new_card=new_card)
-            if decision == 'unavailable' and sources is not None:
+            if decision == 'unavailable':
                 # Shared by every projection in the export page, including project_card.
                 sources.incomplete = True
             DECISIONS.labels(decision).inc()
-            if decision in ('later', 'unavailable'):
+            if decision == 'later' or (decision == 'unavailable' and mark is not None):
                 omitted[key] = a, b
     return ranges, omitted
 
@@ -485,7 +543,7 @@ def deferred_sources(state, page):
     return frozenset(page.interval_retries)
 
 
-def builder_evidence(uid, eligible, existing, recordings, *, derive, page=None):
+def builder_evidence(uid, eligible, existing, recordings, *, derive, page=None, hydrate_claims=None):
     """Select unclaimed lines on decoded inputs before grouping. Never change stored speech."""
     fresh = [
         row
@@ -501,32 +559,42 @@ def builder_evidence(uid, eligible, existing, recordings, *, derive, page=None):
     # A successful per-recording lookup must also supply its exact marker decisions to the outline.
     by_recording = dict.fromkeys(recordings, sources)
     held = set()
+    now = datetime.now(timezone.utc)
     for row in fresh:
         probe, local = versions, sources
-        if local is None and len(fresh) > 1:
-            # A page can exceed its evidence budget or contain a bad cut near just one source.
+        if len(fresh) > 1 and (local is None or (probe and probe.get('unread'))):
             probe = {}
             local = evidence(uid, [row], versions=probe)
-        if local is None:
-            held.add(row['id'])
-            continue
-        if local:
-            local.incomplete = False
+        elif local and len(fresh) > 1:
+            # Share marker reads, but a failed marker affects only rows matching that marker.
+            local = copy(local)
         _, omitted = selection(row, local, existing=existing, new_card=True)
-        if (local and local.incomplete) or (
-            omitted and row.get('claims') and not _preserve_published(uid, row, existing, omitted)
-        ):
+        if defers_build(local, [row], now):
             held.add(row['id'])
             continue
+        if omitted and row.get('claims') and not _preserve_published(uid, row, existing, omitted, hydrate_claims):
+            if defers_build(None, [row], now):
+                held.add(row['id'])
+                continue
+            # Past the deadline, unverified membership cannot justify stripping claimed speech.
+            for key, (a, b) in list(omitted.items()):
+                if any(_claimed(c, a, b) for c in row['claims']):
+                    del omitted[key]
         by_recording[row['id']] = local
-        row['_v3_evidence'] = probe
+        if probe and 'near' in probe:
+            row['_v3_evidence'] = probe
         if omitted:
             row['_v3_exact_capture_input'] = True
             row['transcript_segments'] = [s for s in row['transcript_segments'] if line_key(s) not in omitted]
     if held:
+        # Linked recordings must wake together and never past the earliest affected deadline.
+        due = min(
+            now + timedelta(minutes=5), *(instant(recordings[r]['v3_pending_since']) + DEFER_AT_MOST for r in held)
+        )
         cards = _exclude_held(held, recordings, existing, eligible)
         if page is not None:
             page.interval_cards = cards
+            page.interval_retries.update(dict.fromkeys(held, due))
     return by_recording, held
 
 

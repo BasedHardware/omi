@@ -38,11 +38,14 @@ Initial pods have five minutes to report. Pods created during the wait
 get five minutes from creation, checked at the next probe. A scale-up
 cannot extend an older pod's deadline. Missing counters block the rollout
 even if the pod scaled down during the wait. The guard retries temporary
-readiness failures within the current deadline.
+readiness failures: each stretch gets five minutes from the last fully
+ready read, within the startup wait above.
 
 The start can move forward by at most ten minutes across all scale-ups.
 The first complete check starts a full 15-minute window. With two minutes
-for ingestion, the maximum scheduled wait is 27 minutes. Every Ready
+for ingestion, the startup wait plus the window is at most 27 minutes.
+The read after the window can wait five more minutes (below), for 32
+minutes in total. Every Ready
 replica must match the candidate pod-template hash and exact image digest.
 The guard requires healthy scrapes and request counters for the live serving
 pods created by the start of the window. Pods added during the window are
@@ -51,6 +54,21 @@ Passing requires a nonzero denominator with at most 1% 5xx. If evidence is
 missing, stale, or has zero requests, the guard exits nonzero. It reports
 readiness, GKE restarts, and Pusher container ERROR logs for the measured
 candidate pods and window as diagnostics.
+
+The cluster autoscaler deletes serving pods throughout the wait, and the
+deleted pod's replacement takes about a minute to pass startup, so the
+Deployment is briefly one replica short. The read after the window waits
+out that gap, for at most five more minutes; a Deployment that stays short
+still fails the guard.
+
+A window-start pod that is deleted before that read is still scored. Its
+counters from inside the window are added to the 5xx rate without the
+freshness and full-coverage rules, which only a pod still serving can
+meet. A deleted pod with no sample inside the window adds nothing.
+
+The read-only check without a rollout receipt has no recorded
+window-start cohort. It keeps a single readiness read and reports a short
+Deployment as `UNAVAILABLE`; run it again a minute later.
 
 After merging, use the authorized full-chart rollout to introduce both the
 PodMonitoring allowlist and a qualified image with the exporter. The image-only

@@ -120,7 +120,7 @@ OUTLINE_PUBLICATION_RESERVE_SECONDS = 15
 OUTLINE_PUBLICATION_DEADLINE = timedelta(hours=2)
 
 # end_priority.YIELD_REASON: a background pass that stepped aside for a waiting End takes the same way out.
-RACES = frozenset({'source_changed', 'lease_lost', end_priority.YIELD_REASON})
+RACES = frozenset({'source_changed', 'lease_lost', 'interval_evidence_unavailable', end_priority.YIELD_REASON})
 RACE_RETRY = timedelta(minutes=1)
 
 # Conflicts that fail identically until the data or code changes. Other races (summary/processing
@@ -1961,16 +1961,18 @@ def _resolve_quarantine_anchor(uid, recordings):
     return pre_pairing_quarantine.resolve_pairing_anchor(uid, recordings=recordings, firestore_client=client)
 
 
-async def _builder_evidence(uid, eligible, existing, recordings, page, derive, on_open):
+async def _builder_evidence(uid, eligible, existing, recordings, page, derive, on_open, limit):
     if not any(recording_intervals.has_sync(r) for r in eligible):
         return {}
-    select = partial(recording_intervals.builder_evidence, derive=derive, page=page)
+    hydrate = store.hydrate_multipart_candidates
+    select = partial(recording_intervals.builder_evidence, derive=derive, page=page, hydrate_claims=hydrate)
     copies, held = await run_blocking(db_executor, select, uid, eligible, existing, recordings)
+    # A full held page can hide newer pending work. Persist its retry times so the next load reads past it.
+    if held and not eligible and len(page.interval_retries) < (limit or 32):
+        raise Conflict('interval_evidence_unavailable')
     if held and not on_open:
-        due = datetime.now(timezone.utc) + timedelta(minutes=5)
-        # The ordinary backoff continuation runs even when older-stretch settlement is disabled.
+        due = min(page.interval_retries[rid] for rid in held)
         await run_blocking(db_executor, enqueue, uid, source='self_backoff', at=due, continuation='backoff')
-        page.interval_retries.update(dict.fromkeys(held, due))
     return copies
 
 
@@ -2204,7 +2206,9 @@ async def reconcile(
             return 'stored'
         now = datetime.now(timezone.utc)
         eligible = [r for r in recordings.values() if policy.builder_eligible(r)]
-        copies = await _builder_evidence(uid, eligible, existing, recordings, interval_page, derive, on_open)
+        copies = await _builder_evidence(
+            uid, eligible, existing, recordings, interval_page, derive, on_open, bounded_pending_limit
+        )
         unlocked_page = interval_page.for_commit(unlocked_page)
         if not derive and not on_open:
             # Age of the pending rows this live pass already loaded, excluding derive and on-open passes.
