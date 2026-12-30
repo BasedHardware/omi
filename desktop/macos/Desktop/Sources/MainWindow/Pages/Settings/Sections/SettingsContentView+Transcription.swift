@@ -560,8 +560,8 @@ enum TranscriptionVocabularyWriter {
 }
 
 /// Multi-select for the languages the user speaks to the VOICE ASSISTANT (push-to-talk).
-/// Order matters: the first selection is the primary. Self-contained — reads and writes
-/// `AssistantSettings.voiceLanguages` directly and re-warms the realtime hub so the new
+/// Order matters: the first selection is the primary. Self-contained — reads and edits
+/// `AssistantSettings.explicitVoiceLanguages` directly and re-warms the realtime hub so the new
 /// set reaches the session's system instruction without an app restart. Deliberately
 /// separate from the ambient Language Mode card above: this never touches the always-on
 /// transcriber's language settings.
@@ -626,29 +626,21 @@ private struct VoiceAssistantLanguagesCard: View {
             },
             selectedId: nil
           ) { option in
-            selection.append(option.id)
-            persist()
+            toggle(option.id)
           }
           .fixedSize()
         }
       }
     }
     .onAppear {
-      selection = AssistantSettings.shared.voiceLanguages
+      selection = AssistantSettings.shared.explicitVoiceLanguages
     }
   }
 
   private func languageChip(_ option: (code: String, name: String)) -> some View {
     let isSelected = selection.contains(option.code)
     let isPrimary = selection.first == option.code
-    return Button(action: {
-      if let idx = selection.firstIndex(of: option.code) {
-        selection.remove(at: idx)
-      } else {
-        selection.append(option.code)
-      }
-      persist()
-    }) {
+    return Button(action: { toggle(option.code) }) {
       Text(isPrimary ? "\(option.name) ✓" : option.name)
         .scaledFont(size: OmiType.caption, weight: isSelected ? .semibold : .regular)
         .foregroundColor(isSelected ? Ink.surface : Ink.secondary)
@@ -662,14 +654,9 @@ private struct VoiceAssistantLanguagesCard: View {
     .buttonStyle(.plain)
   }
 
-  private func persist() {
-    guard !selection.isEmpty else {
-      // Never store an empty set — fall back to the current stored value.
-      selection = AssistantSettings.shared.voiceLanguages
-      return
-    }
-    AssistantSettings.shared.voiceLanguages = selection
-    selection = AssistantSettings.shared.voiceLanguages
+  private func toggle(_ code: String) {
+    AssistantSettings.shared.toggleVoiceLanguage(code)
+    selection = AssistantSettings.shared.explicitVoiceLanguages
     // The voiceLanguages setter posts .voiceLanguagesDidChange; the hub controller
     // observes it to prewarm the LID model and re-warm the session's instructions.
   }

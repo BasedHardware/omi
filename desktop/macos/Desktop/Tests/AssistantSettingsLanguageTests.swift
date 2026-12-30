@@ -6,16 +6,21 @@ import XCTest
 final class AssistantSettingsLanguageTests: XCTestCase {
   private let languageKey = "transcriptionLanguage"
   private let autoDetectKey = "transcriptionAutoDetect"
+  private let voiceLanguagesKey = "voiceAssistantLanguages"
 
   override func setUp() {
     super.setUp()
     UserDefaults.standard.removeObject(forKey: languageKey)
     UserDefaults.standard.removeObject(forKey: autoDetectKey)
+    // omi-test-quality: shared-defaults -- integration: AssistantSettings is a singleton over standard defaults
+    UserDefaults.standard.removeObject(forKey: voiceLanguagesKey)
   }
 
   override func tearDown() {
     UserDefaults.standard.removeObject(forKey: languageKey)
     UserDefaults.standard.removeObject(forKey: autoDetectKey)
+    // omi-test-quality: shared-defaults -- integration: AssistantSettings is a singleton over standard defaults
+    UserDefaults.standard.removeObject(forKey: voiceLanguagesKey)
     super.tearDown()
   }
 
@@ -47,6 +52,41 @@ final class AssistantSettingsLanguageTests: XCTestCase {
     XCTAssertEqual(AssistantSettings.normalizeTranscriptionLanguageCode("br"), "pt-BR")
     XCTAssertEqual(AssistantSettings.shared.transcriptionLanguage, "en")
     XCTAssertTrue(AssistantSettings.supportsAutoDetect("br"))
+  }
+
+  func testFirstSelectionSetsReplyLanguage() {
+    let settings = AssistantSettings.shared
+    XCTAssertFalse(settings.hasExplicitVoiceLanguages)
+
+    settings.toggleVoiceLanguage("pt")
+
+    XCTAssertEqual(settings.voiceLanguages, ["pt"])
+    XCTAssertEqual(settings.voiceBaseLanguages, ["pt"])
+    XCTAssertEqual(
+      ChatProvider.responseLanguageInstruction(languageCodes: settings.voiceLanguages),
+      "Reply in Portuguese (pt) unless the user asks for another language.")
+  }
+
+  func testTranscriptionFallbackIsNotExplicitSelection() {
+    let settings = AssistantSettings.shared
+    settings.transcriptionLanguage = "pt-BR"
+
+    settings.toggleVoiceLanguage("es")
+
+    XCTAssertEqual(settings.voiceLanguages, ["es"])
+  }
+
+  func testSelectionOrderAndMinimumLanguageCount() {
+    let settings = AssistantSettings.shared
+    settings.voiceLanguages = ["pt", "en"]
+
+    settings.toggleVoiceLanguage("fr")
+    XCTAssertEqual(settings.voiceLanguages, ["pt", "en", "fr"])
+    settings.toggleVoiceLanguage("pt")
+    XCTAssertEqual(settings.voiceLanguages, ["en", "fr"])
+    settings.toggleVoiceLanguage("en")
+    settings.toggleVoiceLanguage("fr")
+    XCTAssertEqual(settings.voiceLanguages, ["fr"])
   }
 
   func testDesktopLanguagePickerIncludesBackendSupportedLanguages() {
