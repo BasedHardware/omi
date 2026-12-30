@@ -2,7 +2,14 @@
 
 import logging
 
-from google.cloud.exceptions import NotFound
+try:
+    from google.cloud.exceptions import NotFound
+except ImportError:  # unit tests that stub google.cloud without exceptions
+
+    class NotFound(Exception):
+        pass
+
+
 from prometheus_client import Counter
 from utils.observability.reasons import RawPackExclusionReason, ReasonFamily, reason_label
 

@@ -16,9 +16,14 @@ from utils.other.playback_identity import PlaybackSourceChanged, resolve_sources
 from models.playback_spans import InvalidPackedSpans, unpack_audio_file
 from utils.conversations.v3 import triggers as v3_triggers
 from utils.other.relay_archive_recovery import validated_uncovered_packs
-from utils.sync.telemetry import bounded_exception_type
 
 logger = logging.getLogger(__name__)
+
+
+def _bounded_exception_type(error: BaseException) -> str:
+    name = error.__class__.__name__
+    return name if name.replace('_', '').isalnum() and len(name) <= 64 else 'Exception'
+
 
 ATTEMPTS = Counter(
     'omi_playback_index_derive_total',
@@ -206,7 +211,7 @@ def refresh(uid, cid, mode, caller, *, card_id=None, rearm=False, owner=None, de
     except jobs.IndexUnavailable as error:
         outcome = error.outcome
     except Exception as error:
-        logger.warning('event=playback_index operation=refresh exception_type=%s', bounded_exception_type(error))
+        logger.warning('event=playback_index operation=refresh exception_type=%s', _bounded_exception_type(error))
         outcome = 'error'
     if mode == 'serve' and outcome not in PUBLISHED and outcome not in {'no_objects', 'held', 'gone'}:
         try:
@@ -286,7 +291,7 @@ def _check_open(uid, cid, mode, caller, missing_pieces):
     except jobs.IndexUnavailable as error:
         outcome = error.outcome
     except Exception as error:
-        logger.warning('event=playback_index operation=check_open exception_type=%s', bounded_exception_type(error))
+        logger.warning('event=playback_index operation=check_open exception_type=%s', _bounded_exception_type(error))
         outcome = 'error'
     ATTEMPTS.labels(mode, caller, outcome).inc()
     return outcome
