@@ -13,9 +13,12 @@ from pydub import AudioSegment
 
 from config.repeat_work import playback_on_demand
 from models.playback_spans import InvalidPackedSpans, unpack_audio_file
+from config.playback_index import read_mode
 from config.pusher_record import close_fast_path_enabled
+from utils.sync.playback_index_demand import derive_on_open
 from utils.other.gcs_read_reuse import ReadMemo
 from utils.other.playback_identity import resolve_sources, validate_sources
+from database import conversations as conversations_db
 from utils.cloud_tasks import is_audio_merge_dispatch_enabled
 from utils.executors import postprocess_executor, storage_executor, submit_with_context
 from utils.other.storage import (
@@ -184,6 +187,12 @@ def precache_audio_files(
     if audio_files and not playable:
         return {'status': 'unavailable', 'message': 'sound unavailable'}
     audio_files = playable
+    if read_mode() != 'off':
+        snapshot = conversations_db.get_conversation_raw_snapshot(
+            uid, conversation_id, field_paths=['audio_files', 'recording_pieces', 'deleted']
+        ) or {'audio_files': audio_files}
+        derive_on_open(uid, conversation_id, snapshot, 'precache')
+        audio_files = snapshot.get('audio_files') or audio_files
     if any(af.get('recording_id') for af in audio_files):
         from utils.conversations.v3.audio import resolve
         from database import conversations as conversations_db
@@ -479,6 +488,9 @@ def get_audio_signed_urls(
     audio_files: list[dict[str, Any]],
     conversation: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    if conversation is not None:
+        derive_on_open(uid, conversation_id, conversation, 'urls')
+        audio_files = conversation.get('audio_files') or audio_files
     if _has_recording_pieces(conversation) or any(af.get('recording_id') for af in audio_files):
         from utils.conversations.v3.audio import playback_snapshot
         from database import conversations as conversations_db
@@ -531,7 +543,12 @@ def get_audio_signed_urls(
             'poll_after_ms': AUDIO_URLS_POLL_AFTER_MS if entry['status'] == 'pending' else None,
         }
     if not audio_files:
-        if (
+        if read_mode() != 'off' and conversation:
+            derive_on_open(uid, conversation_id, conversation, 'urls')
+            audio_files = conversation.get('audio_files') or []
+            if not audio_files:
+                return {'audio_files': [], 'poll_after_ms': 5000}
+        elif (
             close_fast_path_enabled()
             and conversation
             and conversation.get('record_lane_owner') in {'batch_live_v1', 'batch_sync_v1'}

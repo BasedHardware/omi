@@ -44,7 +44,9 @@ from database.firestore_transaction_retry import FirestoreContentionExhausted
 from pydub import AudioSegment
 from utils.sync import cap_recovery_provider
 from utils.sync import conversation_turn as conversation_turn_lease
+from config.playback_index import read_mode
 from database import conversations as conversations_db
+from utils.audio_index import warm
 from database import capture_end as capture_end_db
 from database.summary_processing import claim_from_snapshot
 from utils.conversations.summary_delivery import (
@@ -1729,7 +1731,11 @@ def _finalize_sync_audio_files(uid: str, response: dict):
     conversation_ids = set(response.get('new_memories', set())) | set(response.get('updated_memories', set()))
     for conversation_id in conversation_ids:
         try:
-            files_payload = conversations_db.rebuild_playback_list(uid, conversation_id, caller='sync_finalize')
+            files_payload = (
+                warm(uid, conversation_id, 'sync')
+                if read_mode() == 'serve'
+                else conversations_db.rebuild_playback_list(uid, conversation_id, caller='sync_finalize')
+            )
             if not files_payload:
                 continue
             precache_conversation_audio(uid, conversation_id, files_payload)
