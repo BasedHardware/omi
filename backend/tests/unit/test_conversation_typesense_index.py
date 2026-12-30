@@ -746,11 +746,119 @@ class TestConversationWriteWiring:
 
         sync.assert_called_once_with(UID, CONVERSATION_ID)
 
+    @pytest.mark.parametrize(
+        "exists,payload,expect_hooks",
+        [
+            pytest.param(False, {"status": "in_progress", "recording": True}, False, id="fresh-in-progress-recording"),
+            pytest.param(True, {"status": "in_progress", "recording": True}, True, id="existing-in-progress-recording"),
+            pytest.param(False, {"status": "in_progress", "recording": False}, True, id="fresh-non-recording"),
+            pytest.param(False, {"status": "completed", "recording": True}, True, id="fresh-completed-recording"),
+        ],
+    )
+    def test_upsert_with_lifecycle_fresh_recording_hook_guard(self, wired, monkeypatch, exists, payload, expect_hooks):
+        sync, _, ref = wired
+        ref._snapshot = _Snapshot({"data_protection_level": "standard"} if exists else None)
+        ref._snapshot.update_time = None
+        stop_quiet = MagicMock()
+        invalidate_stats = MagicMock()
+        emit = MagicMock()
+        monkeypatch.setattr(conversations_db, "stop_quiet_check_for_conversation", stop_quiet)
+        monkeypatch.setattr(conversations_db, "invalidate_people_stats_cache", invalidate_stats)
+        monkeypatch.setattr(conversations_db.summary_delivery, "emit_result", emit)
+
+        conversations_db.upsert_conversation_with_lifecycle(UID, {"id": CONVERSATION_ID, **payload})
+
+        emit.assert_called_once()
+        if expect_hooks:
+            stop_quiet.assert_called_once()
+            invalidate_stats.assert_called_once_with(UID)
+            sync.assert_called_once_with(UID, CONVERSATION_ID)
+        else:
+            stop_quiet.assert_not_called()
+            invalidate_stats.assert_not_called()
+            sync.assert_not_called()
+
+    def test_upsert_with_lifecycle_resets_fresh_recording_on_transaction_retry(self, wired, monkeypatch):
+        sync, _, ref = wired
+        stop_quiet = MagicMock()
+        invalidate_stats = MagicMock()
+        monkeypatch.setattr(conversations_db, "stop_quiet_check_for_conversation", stop_quiet)
+        monkeypatch.setattr(conversations_db, "invalidate_people_stats_cache", invalidate_stats)
+
+        attempts = {"count": 0}
+
+        def retry_once(fn):
+            def run(tx):
+                attempts["count"] += 1
+                ref._snapshot = _Snapshot(None)
+                ref._snapshot.update_time = None
+                fn(tx)
+                # Simulate a contention retry where the row now exists on attempt 2.
+                attempts["count"] += 1
+                ref._snapshot = _Snapshot({"data_protection_level": "standard"})
+                ref._snapshot.update_time = None
+                return fn(tx)
+
+            return run
+
+        monkeypatch.setattr(conversations_db.firestore, "transactional", retry_once)
+
+        conversations_db.upsert_conversation_with_lifecycle(
+            UID, {"id": CONVERSATION_ID, "status": "in_progress", "recording": True}
+        )
+
+        assert attempts["count"] == 2
+        stop_quiet.assert_called_once()
+        invalidate_stats.assert_called_once_with(UID)
+        sync.assert_called_once_with(UID, CONVERSATION_ID)
+
     def test_create_if_absent_syncs_on_create(self, wired):
         sync, _, ref = wired
         ref._snapshot = _Snapshot(None)
 
         assert conversations_db.create_conversation_if_absent_with_lifecycle(UID, {"id": CONVERSATION_ID}) is True
+
+        sync.assert_called_once_with(UID, CONVERSATION_ID)
+
+    @pytest.mark.parametrize(
+        "payload,expect_hooks",
+        [
+            pytest.param({"status": "in_progress", "recording": True}, False, id="fresh-in-progress-recording"),
+            pytest.param({"status": "in_progress", "recording": False}, True, id="fresh-non-recording"),
+            pytest.param({"status": "completed", "recording": True}, True, id="fresh-completed-recording"),
+        ],
+    )
+    def test_create_if_absent_fresh_recording_hook_guard(self, wired, monkeypatch, payload, expect_hooks):
+        sync, _, ref = wired
+        ref._snapshot = _Snapshot(None)
+        invalidate_stats = MagicMock()
+        emit = MagicMock()
+        monkeypatch.setattr(conversations_db, "invalidate_people_stats_cache", invalidate_stats)
+        monkeypatch.setattr(conversations_db.summary_delivery, "emit_result", emit)
+
+        assert (
+            conversations_db.create_conversation_if_absent_with_lifecycle(UID, {"id": CONVERSATION_ID, **payload})
+            is True
+        )
+
+        emit.assert_called_once()
+        if expect_hooks:
+            invalidate_stats.assert_called_once_with(UID)
+            sync.assert_called_once_with(UID, CONVERSATION_ID)
+        else:
+            invalidate_stats.assert_not_called()
+            sync.assert_not_called()
+
+    def test_create_if_absent_syncs_on_already_exists_even_for_recording(self, wired):
+        sync, _, ref = wired
+        ref.written = "EXISTS"
+
+        assert (
+            conversations_db.create_conversation_if_absent_with_lifecycle(
+                UID, {"id": CONVERSATION_ID, "status": "in_progress", "recording": True}
+            )
+            is False
+        )
 
         sync.assert_called_once_with(UID, CONVERSATION_ID)
 
