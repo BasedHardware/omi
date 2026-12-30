@@ -953,6 +953,7 @@ class RegistryFixture(unittest.TestCase):
             kind="posthog", lifecycle="experiment", created="2026-12-31", review_by="2027-01-13", terminal="undecided",
             intent="experiment", approval_ref="R-20261230-06", prereg="docs/test.md", metric="home_visible",
             min_effect=2.5, sample_per_arm=4000, guardrails=["audio_loss"], expires_at="2027-01-13",
+            posthog={"row": "absent", "role": "enable"},
         )
         return flag("home_bet", **{**fields, **overrides})
 
