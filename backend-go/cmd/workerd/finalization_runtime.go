@@ -68,7 +68,7 @@ type finalizationRuntime struct {
 	gateway   llmgateway.Replayable
 }
 
-func openFinalizationRuntime(ctx, startup context.Context, cfg config, q *queue.Store, logger *slog.Logger, registry *prometheus.Registry) (finalizationRuntime, error) {
+func openFinalizationRuntime(ctx, startup context.Context, cfg config, q *queue.Store, registry *prometheus.Registry) (finalizationRuntime, error) {
 	if !cfg.quietRecovery && !cfg.summaryRepair && cfg.privateArchive == "" && cfg.retractionOrigin == "" && cfg.objectBucket == "" &&
 		cfg.gateway.BaseURL == "" {
 		if cfg.statusAudience != "" {

@@ -450,11 +450,7 @@ func (s SessionWriter) sessionFields(row session.Session, spans []rules.SessionS
 		fields[field] = nil
 	}
 	if s.RecordingReads {
-		state := "words_saved"
-		if len(segments) == 0 {
-			state = "silent"
-		}
-		stampRecording(fields, state, row.ID)
+		stampTranscript(fields, row.ID, len(segments))
 	}
 	return fields, nil
 }

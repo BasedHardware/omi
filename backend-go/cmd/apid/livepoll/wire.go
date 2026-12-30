@@ -32,7 +32,9 @@ func New(docs *docstore.Store, redis *redisx.Client, clk clock.Clock, codec cryp
 	s.ConfigureUsage(levers, epoch)
 	zones := rowfacts.NewZoneCache(4096)
 	s.ReadEdit = editReader(clk, codec, zones)
-	s.StageEdit, s.Render, s.Allowed, s.Hidden = stageEdit, cardRenderer{onDamage}.renderCard, allowed, hidden
+	reads, _ := lookup("GO_RECORDING_STATE_READS")
+	renderer := cardRenderer{onDamage: onDamage, home: readmodel.HomeConfig{"GO_RECORDING_STATE_READS": reads}}
+	s.StageEdit, s.Render, s.Allowed, s.Hidden = stageEdit, renderer.renderCard, allowed, hidden
 	enabled := func(name string) bool {
 		mode, _ := lookup(name)
 		switch strings.ToLower(strings.TrimSpace(mode)) {

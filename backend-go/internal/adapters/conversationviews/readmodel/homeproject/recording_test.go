@@ -5,6 +5,8 @@ import (
 	"os"
 	"testing"
 	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
 )
 
 func TestRecordingProjection(t *testing.T) {
@@ -20,7 +22,10 @@ func TestRecordingProjection(t *testing.T) {
 		row := map[string]any{"go_recording_state": state}
 		p := newProjector(nil, time.Time{})
 		p.homeStep(row, false)
-		got, _ := row[keyHomeStep].(string)
+		got, ok := row[keyHomeStep].(string)
+		if !ok && row[keyHomeStep] != nil {
+			t.Fatal(state, row)
+		}
 		if got != step || (row["allowance_held"] == true) != (state == "held") || state == "failed" && (row[keyStatus] != "completed" || row["tile_state"] != "failed") {
 			t.Error(state, row)
 		}
@@ -29,9 +34,9 @@ func TestRecordingProjection(t *testing.T) {
 
 func TestCardHoldRecordingStateReads(t *testing.T) {
 	for _, enabled := range []string{"false", "true"} {
-		t.Setenv("GO_RECORDING_STATE_READS", enabled)
+		cfg := readmodel.HomeConfig{"GO_RECORDING_STATE_READS": enabled}
 		row := map[string]any{"go_recording_state": "failed", keyStatus: statusCompleted}
-		if err := CardHold(row, time.Time{}); err != nil {
+		if err := CardHold(row, time.Time{}, cfg); err != nil {
 			t.Fatal(err)
 		}
 		if (row[keyHomeStep] == stepFailed) != (enabled == "true") {

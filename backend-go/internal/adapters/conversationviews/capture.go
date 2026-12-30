@@ -487,3 +487,10 @@ func pastDeadline(ctx context.Context, err error, clk clock.Clock, b *readmodel.
 	return errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) ||
 		!b.ReadDeadline.IsZero() && !clk.Now().Before(b.ReadDeadline)
 }
+
+func (s *Store) cardConfig() readmodel.HomeConfig {
+	if s.list == nil {
+		return nil
+	}
+	return s.list.cfg.Home
+}

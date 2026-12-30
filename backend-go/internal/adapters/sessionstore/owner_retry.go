@@ -3,16 +3,20 @@ package sessionstore
 import (
 	"context"
 	"errors"
+
+	"github.com/jackc/pgx/v5"
+
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
-	"github.com/jackc/pgx/v5"
 )
 
 var (
+	// ErrRetryRefused indicates the recording is no longer eligible for retry.
 	ErrRetryRefused = errors.New("recording unavailable")
-	ErrRetryCap     = errors.New("recording retry limit reached")
+	// ErrRetryCap indicates the retry allowance is exhausted.
+	ErrRetryCap = errors.New("recording retry limit reached")
 )
 
 // RetryWriter updates the bound conversation before releasing the session lock.
@@ -22,7 +26,7 @@ type RetryWriter interface {
 
 // OwnerRetried serializes owner taps against publication, deletion and allowance changes.
 // An acknowledgement is not a second grant. A new failure is needed to spend the next one.
-func (s *Store) OwnerRetried(ctx context.Context, a queue.Admitting, cid string, limit float64, w RetryWriter) error {
+func (s *Store) OwnerRetried(ctx context.Context, a queue.Admitting, cid string, limit float64, w RetryWriter) (err error) {
 	if err := a.Err(); err != nil {
 		return err
 	}
@@ -30,7 +34,7 @@ func (s *Store) OwnerRetried(ctx context.Context, a queue.Admitting, cid string,
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback(ctx)
+	defer rollbackSession(ctx, tx, &err)
 	if err = s.retryLocked(ctx, tx, a, cid, limit, w); err != nil {
 		return err
 	}
@@ -156,8 +160,8 @@ func (s *Store) reopenOwner(ctx context.Context, tx pgx.Tx, a queue.Admitting, r
 	if len(copies) != len(chunks) {
 		return ErrRetryRefused
 	}
-	for _, copy := range copies {
-		if copy != session.CopyStored {
+	for _, status := range copies {
+		if status != session.CopyStored {
 			return ErrRetryRefused
 		}
 	}

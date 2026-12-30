@@ -2,7 +2,6 @@ package main
 
 import (
 	"errors"
-	"log/slog"
 	"testing"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -14,7 +13,7 @@ import (
 func TestStatusOnlyFinalizationUsesTheQueue(t *testing.T) {
 	h := queuetest.Open(t, queuetest.Policy(), workerdKinds()...)
 	cfg := config{statusAudience: "fixture", statusCaller: "fixture@example.invalid"}
-	runtime, err := openFinalizationRuntime(t.Context(), t.Context(), cfg, h.Store, slog.Default(), prometheus.NewRegistry())
+	runtime, err := openFinalizationRuntime(t.Context(), t.Context(), cfg, h.Store, prometheus.NewRegistry())
 	if err != nil {
 		t.Fatal(err)
 	}

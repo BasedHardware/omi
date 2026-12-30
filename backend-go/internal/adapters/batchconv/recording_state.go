@@ -2,10 +2,19 @@ package batchconv
 
 import (
 	"context"
+
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
+
+func stampTranscript(fields map[string]any, sid string, segments int) {
+	state := "words_saved"
+	if segments == 0 {
+		state = "silent"
+	}
+	stampRecording(fields, state, sid)
+}
 
 func stampRecording(fields map[string]any, state, sid string) {
 	fields["go_recording_state"], fields["go_recording_session"], fields["allowance_held"] = state, sid, state == "held"

@@ -3,12 +3,13 @@ package sessionstore
 import (
 	"context"
 	"errors"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
-	"github.com/BasedHardware/omi/backend-go/internal/queue"
-	"github.com/BasedHardware/omi/backend-go/internal/session"
 	"sync"
 	"sync/atomic"
 	"testing"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
 type retryCounter struct{ sends atomic.Int32 }

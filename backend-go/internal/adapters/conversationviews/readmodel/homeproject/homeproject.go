@@ -13,13 +13,12 @@
 package homeproject
 
 import (
-	recording "github.com/BasedHardware/omi/backend-go/internal/recording/rules"
 	"math"
-	"os"
 	"strings"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
+	recording "github.com/BasedHardware/omi/backend-go/internal/recording/rules"
 )
 
 // Home steps (utils/conversations/home_step.py).
@@ -125,9 +124,10 @@ func (p *projector) homeStep(row map[string]any, showHeld bool) {
 
 // CardHold applies transcribing_hold.project to a caller-owned card and its
 // structured map. Cards do not run detail history or load job admissions.
-func CardHold(row readmodel.Row, now time.Time) error {
-	const reads = "GO_RECORDING_STATE_READS"
-	p := newProjector(readmodel.HomeConfig{reads: os.Getenv(reads)}, now)
+func CardHold(row readmodel.Row, now time.Time, cfg readmodel.HomeConfig) error {
+	// Cards only share the recording switch with the list and detail projections.
+	p := newProjector(nil, now)
+	p.cfg.recordingReads = defaultOn(cfg, "GO_RECORDING_STATE_READS")
 	p.holdProject(row, false, nil)
 	if p.err != nil {
 		return p.err
@@ -389,7 +389,10 @@ func (p *projector) checkpoint(row map[string]any) recording.State {
 	if !p.cfg.recordingReads {
 		return ""
 	}
-	state, _ := row["go_recording_state"].(string)
+	state, ok := row["go_recording_state"].(string)
+	if !ok {
+		return ""
+	}
 	return recording.State(state)
 }
 

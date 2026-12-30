@@ -3,11 +3,12 @@ package main
 import (
 	"context"
 	"errors"
+	"net/http"
+	"time"
+
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
-	"net/http"
-	"time"
 )
 
 const sessionRetryPath = "/internal/batch/session-retry"

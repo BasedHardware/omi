@@ -29,16 +29,16 @@ func (s *Store) discardEmpty(ctx context.Context, a queue.Admitting, id string, 
 	if err != nil || !row.DrainedEmpty || !row.DeletedAt.IsZero() || row.Empty {
 		return err
 	}
-	if row.ConversationID != "" {
-		if s.RecordingReads {
-			handled, writeErr := publishFailure(ctx, tx, a, row, writer)
-			if writeErr != nil {
-				return writeErr
-			}
-			if handled {
-				return tx.Commit(ctx)
-			}
+	if row.ConversationID != "" && s.RecordingReads {
+		handled, writeErr := publishFailure(ctx, tx, a, row, writer)
+		if writeErr != nil {
+			return writeErr
 		}
+		if handled {
+			return tx.Commit(ctx)
+		}
+	}
+	if row.ConversationID != "" {
 		discard, ok := writer.(emptyDiscarder)
 		if !ok {
 			return session.ErrInvalid
