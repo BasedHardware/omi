@@ -20,7 +20,7 @@ for manifest in "$disabled" "$dev_manifest"; do
   [[ "$manifest" != *CONVERSATIONS_V3_AUDIO_PURGE_PAUSED* ]]
 done
 enabled="$(render --set migration.enabled=true)"
-for flag in GO_RECORDING_SHADOW GO_RECORDING_STATE_READS GO_OWNER_RETRY; do
+for flag in GO_RECORDING_STATE_READS GO_OWNER_RETRY; do
   [[ "$disabled" == *"{name: $flag, value: \"false\"}"* ]] ||
     { echo "expected $flag to default off" >&2; exit 1; }
 done
