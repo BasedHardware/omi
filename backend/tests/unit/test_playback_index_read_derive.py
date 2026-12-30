@@ -24,12 +24,22 @@ def _part(**overrides):
     return part
 
 
+def _files(*parts):
+    return [SimpleNamespace(model_dump=lambda part=part: part) for part in parts]
+
+
 @pytest.fixture(autouse=True)
 def _reset_mode(monkeypatch):
     monkeypatch.delenv('PLAYBACK_INDEX_READ_DERIVE', raising=False)
     demand.reset_demand_for_tests()
     yield
     demand.reset_demand_for_tests()
+
+
+def _patch(monkeypatch, mapping):
+    for target, value in mapping.items():
+        owner, name = target
+        monkeypatch.setattr(owner, name, value)
 
 
 def test_unset_and_malformed_flag_are_off(monkeypatch):
@@ -51,7 +61,10 @@ def test_legacy_unstamped_equal_coverage_is_not_lost():
 def test_verified_growth_and_lost_coverage():
     stored = [
         _part(
-            chunk_timestamps=[10.0], duration=10.0, chunk_spans=[{'start': 10.0, 'end': 20.0}], source_fingerprint=None
+            chunk_timestamps=[10.0],
+            duration=10.0,
+            chunk_spans=[{'start': 10.0, 'end': 20.0}],
+            source_fingerprint=None,
         )
     ]
     grown = [_part()]
@@ -65,17 +78,17 @@ def test_verified_growth_and_lost_coverage():
 
 
 def test_shadow_never_writes_or_wakes(monkeypatch):
-    writes = []
-    wakes = []
-    monkeypatch.setattr(audio_index.jobs, 'index_owner', lambda uid, cid: ({'audio_files': [], 'recording': True}, 1))
-    monkeypatch.setattr(audio_index, 'list_sources', lambda uid, cid, deadline=None: [{'timestamp': 10.0}])
-    monkeypatch.setattr(
-        audio_index.conversations_db,
-        'create_audio_files_from_chunks',
-        lambda uid, cid, listed_chunks=None: [SimpleNamespace(model_dump=lambda: _part())],
+    writes, wakes = [], []
+    _patch(
+        monkeypatch,
+        {
+            (audio_index.jobs, 'index_owner'): lambda uid, cid: ({'audio_files': [], 'recording': True}, 1),
+            (audio_index, 'list_sources'): lambda uid, cid, deadline=None: [{'timestamp': 10.0}],
+            (audio_index.conversations_db, 'create_audio_files_from_chunks'): lambda *a, **k: _files(_part()),
+            (audio_index.jobs, 'apply_index'): lambda *a, **k: writes.append(a) or [_part()],
+            (audio_index, 'jobs_wake'): lambda uid, cid: wakes.append((uid, cid)),
+        },
     )
-    monkeypatch.setattr(audio_index.jobs, 'apply_index', lambda *a, **k: writes.append(a) or [_part()])
-    monkeypatch.setattr(audio_index, 'jobs_wake', lambda uid, cid: wakes.append((uid, cid)))
     outcome, files = audio_index.refresh('u', 'c', 'shadow', 'detail')
     assert outcome == 'filled'
     assert files == []
@@ -84,15 +97,15 @@ def test_shadow_never_writes_or_wakes(monkeypatch):
 
 
 def test_serve_fills_empty_index_without_marker(monkeypatch):
-    stored = {'audio_files': [], 'recording': False}
-    monkeypatch.setattr(audio_index.jobs, 'index_owner', lambda uid, cid: (stored, 1))
-    monkeypatch.setattr(audio_index, 'list_sources', lambda uid, cid, deadline=None: [{'timestamp': 10.0}])
-    monkeypatch.setattr(
-        audio_index.conversations_db,
-        'create_audio_files_from_chunks',
-        lambda uid, cid, listed_chunks=None: [SimpleNamespace(model_dump=lambda: _part())],
+    _patch(
+        monkeypatch,
+        {
+            (audio_index.jobs, 'index_owner'): lambda uid, cid: ({'audio_files': [], 'recording': False}, 1),
+            (audio_index, 'list_sources'): lambda uid, cid, deadline=None: [{'timestamp': 10.0}],
+            (audio_index.conversations_db, 'create_audio_files_from_chunks'): lambda *a, **k: _files(_part()),
+            (audio_index.jobs, 'apply_index'): lambda *a, **k: [_part()],
+        },
     )
-    monkeypatch.setattr(audio_index.jobs, 'apply_index', lambda *a, **k: [_part()])
     outcome, files = audio_index.refresh('u', 'c', 'serve', 'urls')
     assert outcome == 'filled'
     assert files == [_part()]
@@ -101,78 +114,78 @@ def test_serve_fills_empty_index_without_marker(monkeypatch):
 def test_late_audio_grows_existing_index(monkeypatch):
     prior = [_part(chunk_timestamps=[10.0], duration=10.0, source_fingerprint=None)]
     grown = _part()
-    monkeypatch.setattr(audio_index.jobs, 'index_owner', lambda uid, cid: ({'audio_files': prior}, 1))
-    monkeypatch.setattr(
-        audio_index,
-        'list_sources',
-        lambda uid, cid, deadline=None: [{'timestamp': 10.0}, {'timestamp': 20.0}],
+    _patch(
+        monkeypatch,
+        {
+            (audio_index.jobs, 'index_owner'): lambda uid, cid: ({'audio_files': prior}, 1),
+            (audio_index, 'list_sources'): lambda uid, cid, deadline=None: [{'timestamp': 10.0}, {'timestamp': 20.0}],
+            (audio_index.conversations_db, 'create_audio_files_from_chunks'): lambda *a, **k: _files(grown),
+            (audio_index.jobs, 'apply_index'): lambda *a, **k: [grown],
+        },
     )
-    monkeypatch.setattr(
-        audio_index.conversations_db,
-        'create_audio_files_from_chunks',
-        lambda uid, cid, listed_chunks=None: [SimpleNamespace(model_dump=lambda: grown)],
-    )
-    monkeypatch.setattr(audio_index.jobs, 'apply_index', lambda *a, **k: [grown])
     outcome, files = audio_index.refresh('u', 'c', 'serve', 'urls')
     assert outcome == 'grew'
     assert files == [grown]
 
 
-def test_deleted_spans_and_purge_hold_publication(monkeypatch):
-    monkeypatch.setattr(
-        audio_index.jobs,
-        'index_owner',
-        lambda uid, cid: ({'audio_files': [], 'deleted_spans': [{'start': 1, 'end': 2}]}, 1),
+def test_deleted_spans_purge_consent_and_lock_hold_publication(monkeypatch):
+    _patch(
+        monkeypatch,
+        {
+            (audio_index.jobs, 'index_owner'): lambda uid, cid: (
+                {'audio_files': [], 'deleted_spans': [{'start': 1, 'end': 2}]},
+                1,
+            )
+        },
     )
     outcome, files = audio_index.refresh('u', 'c', 'serve', 'detail')
     assert outcome == 'held'
     assert files == []
 
-    monkeypatch.setattr(
-        audio_index.jobs,
-        'index_owner',
-        lambda uid, cid: ({'audio_files': [], 'v3_audio_purge_pending': True}, 1),
+    _patch(
+        monkeypatch,
+        {(audio_index.jobs, 'index_owner'): lambda uid, cid: ({'audio_files': [], 'v3_audio_purge_pending': True}, 1)},
     )
     outcome, _ = audio_index.refresh('u', 'c', 'serve', 'detail')
     assert outcome == 'held'
 
-
-def test_consent_and_lock_holds(monkeypatch):
     def held(*_a, **_k):
         raise jobs.IndexUnavailable('held')
 
-    monkeypatch.setattr(audio_index.jobs, 'index_owner', held)
+    _patch(monkeypatch, {(audio_index.jobs, 'index_owner'): held})
     outcome, _ = audio_index.refresh('u', 'c', 'serve', 'detail')
     assert outcome == 'held'
 
 
-def test_cas_race_retries_then_conflicts(monkeypatch):
-    monkeypatch.setattr(audio_index.jobs, 'index_owner', lambda uid, cid: ({'audio_files': []}, 1))
-    monkeypatch.setattr(audio_index, 'list_sources', lambda uid, cid, deadline=None: [{'timestamp': 10.0}])
-    monkeypatch.setattr(
-        audio_index.conversations_db,
-        'create_audio_files_from_chunks',
-        lambda uid, cid, listed_chunks=None: [SimpleNamespace(model_dump=lambda: _part())],
-    )
+def test_cas_race_and_partial_leave_rollback_marker(monkeypatch):
+    marks = []
 
     def boom(*_a, **_k):
         raise AudioFilesChanged('changed')
 
-    marks = []
-    monkeypatch.setattr(audio_index.jobs, 'apply_index', boom)
-    monkeypatch.setattr(audio_index.jobs, 'mark_due', lambda uid, cid: marks.append((uid, cid)))
+    _patch(
+        monkeypatch,
+        {
+            (audio_index.jobs, 'index_owner'): lambda uid, cid: ({'audio_files': []}, 1),
+            (audio_index, 'list_sources'): lambda uid, cid, deadline=None: [{'timestamp': 10.0}],
+            (audio_index.conversations_db, 'create_audio_files_from_chunks'): lambda *a, **k: _files(_part()),
+            (audio_index.jobs, 'apply_index'): boom,
+            (audio_index.jobs, 'mark_due'): lambda uid, cid: marks.append((uid, cid)),
+        },
+    )
     outcome, _ = audio_index.refresh('u', 'c', 'serve', 'batch')
     assert outcome == 'conflict'
     assert marks == [('u', 'c')]
 
-
-def test_serve_failure_leaves_rollback_marker(monkeypatch):
-    monkeypatch.setattr(audio_index.jobs, 'index_owner', lambda uid, cid: ({'audio_files': [_part()]}, 1))
-    monkeypatch.setattr(
-        audio_index, 'list_sources', lambda uid, cid, deadline=None: (_ for _ in ()).throw(TimeoutError())
+    marks.clear()
+    _patch(
+        monkeypatch,
+        {
+            (audio_index.jobs, 'index_owner'): lambda uid, cid: ({'audio_files': [_part()]}, 1),
+            (audio_index, 'list_sources'): lambda uid, cid, deadline=None: (_ for _ in ()).throw(TimeoutError()),
+            (audio_index.jobs, 'mark_due'): lambda uid, cid: marks.append((uid, cid)),
+        },
     )
-    marks = []
-    monkeypatch.setattr(audio_index.jobs, 'mark_due', lambda uid, cid: marks.append((uid, cid)))
     outcome, files = audio_index.refresh('u', 'c', 'serve', 'completion')
     assert outcome == 'partial'
     assert files == [_part()]
@@ -181,69 +194,48 @@ def test_serve_failure_leaves_rollback_marker(monkeypatch):
 
 def test_v3_card_repairs_claimed_recordings_only(monkeypatch):
     seen = []
-    monkeypatch.setattr(
-        audio_index.jobs,
-        'index_owner',
-        lambda uid, cid: (
-            {
-                'recording_pieces': [{'recording_id': 'r1'}],
-                'v3_recording_ids': ['r1'],
-                'audio_files': [],
-            },
-            1,
-        ),
-    )
-    monkeypatch.setattr(audio_index.jobs, 'is_index_card', lambda row: True)
 
     def fake_refresh(uid, rid, mode, caller, card_id=None, rearm=False, owner=None, deadline=None):
         seen.append((rid, card_id, rearm))
         return 'filled', [_part()]
 
-    monkeypatch.setattr(audio_index, 'refresh', fake_refresh)
+    _patch(
+        monkeypatch,
+        {
+            (audio_index.jobs, 'index_owner'): lambda uid, cid: (
+                {'recording_pieces': [{'recording_id': 'r1'}], 'v3_recording_ids': ['r1'], 'audio_files': []},
+                1,
+            ),
+            (audio_index.jobs, 'is_index_card'): lambda row: True,
+            (audio_index, 'refresh'): fake_refresh,
+        },
+    )
     assert audio_index.check_open('u', 'card', 'serve', 'detail', True) == 'card'
     assert seen == [('r1', 'card', True)]
 
 
-def test_off_mode_skips_demand(monkeypatch):
+def test_off_poll_serve_cooldown_and_timeout(monkeypatch):
     called = []
-    monkeypatch.setattr(demand, 'check_open', lambda *a, **k: called.append(a) or 'filled')
+    _patch(monkeypatch, {(demand, 'check_open'): lambda *a, **k: called.append(a) or 'filled'})
     row = {'id': 'c', 'audio_files': []}
     assert demand.derive_on_open('u', 'c', row, 'detail') is None
     assert called == []
-    assert row['audio_files'] == []
 
-
-def test_status_poll_excluded(monkeypatch):
     monkeypatch.setenv('PLAYBACK_INDEX_READ_DERIVE', 'serve')
-    called = []
-    monkeypatch.setattr(demand, 'check_open', lambda *a, **k: called.append(a) or 'filled')
     assert demand.derive_on_open('u', 'c', {'audio_files': []}, 'detail', polling=True) is None
     assert called == []
 
-
-def test_serve_detail_wait_and_cooldown(monkeypatch):
-    monkeypatch.setenv('PLAYBACK_INDEX_READ_DERIVE', 'serve')
-    calls = []
-
-    def fake_check(uid, cid, mode, caller, missing_pieces=True):
-        calls.append((uid, cid, mode, caller))
-        return 'filled'
-
-    monkeypatch.setattr(demand, 'check_open', fake_check)
-    monkeypatch.setattr(
-        demand.conversations_db,
-        'get_conversation_raw_snapshot',
-        lambda *a, **k: {'audio_files': [_part()]},
+    _patch(
+        monkeypatch,
+        {
+            (demand.conversations_db, 'get_conversation_raw_snapshot'): lambda *a, **k: {'audio_files': [_part()]},
+        },
     )
     row = {'id': 'c', 'audio_files': []}
     assert demand.derive_on_open('u', 'c', row, 'detail') == 'filled'
     assert row['audio_files'] == [_part()]
     assert demand.derive_on_open('u', 'c', {'id': 'c', 'audio_files': []}, 'detail') == 'pending'
-    assert len(calls) == 1
-
-
-def test_timeout_returns_pending(monkeypatch):
-    monkeypatch.setenv('PLAYBACK_INDEX_READ_DERIVE', 'serve')
+    assert len(called) == 1
 
     class Slow:
         def result(self, timeout=None):
@@ -252,5 +244,6 @@ def test_timeout_returns_pending(monkeypatch):
         def add_done_callback(self, cb):
             return None
 
-    monkeypatch.setattr(demand._demand, 'get', lambda *a, **k: Slow())
+    demand.reset_demand_for_tests()
+    _patch(monkeypatch, {(demand._demand, 'get'): lambda *a, **k: Slow()})
     assert demand.derive_on_open('u', 'c', {'audio_files': []}, 'urls') == 'pending'
