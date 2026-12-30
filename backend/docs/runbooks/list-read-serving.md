@@ -154,8 +154,18 @@ For each UTC day, count distinct `owner_alias` values in
 to see repeat requests. Filter `status=200` to match the Python
 `conversation_list_read` meter for default Home, no offset or cursor and integer
 `total_ms > 10000`. Both indexed and legacy pages count, including truncated
-pages. The event also covers known list 503 exits, including marker failures.
-It excludes serialization, delivery and failures before the reader starts.
+pages. Known list 503 exits, including marker failures, emit at WARNING
+so they survive stdout INFO sampling. Search both streams by event name.
+The timer excludes serialization, delivery and failures before the reader starts.
+
+For standard first pages filter on `limit=50`. Split by `v1_projection`, which
+records whether the reader entered the projected scan, even if it produced
+no rows. `v1_refill_rows` counts attempts to hydrate missing evidence and
+`v1_replay=True` means the reader started a full-page fallback. Neither
+the client header alone nor a zero compact-row count identifies the read path.
+`reason=deadline_queries` means a truncated page used late marker queries.
+It does not identify which operation consumed the budget. Check `exhaustion`,
+`sdk_deadline` and the worker timings below. A dash means no recorded cause.
 
 `scan_ms` is time pulling and filtering candidate batches, including both visible
 and hidden rows. If a scan is still waiting at the response deadline, the
@@ -172,11 +182,14 @@ can be an empty end or error. Consumer pauses between results do not count.
 `marker_retries` counts explicit retries that reached the read after reserving
 the document budget. SDK transport retries and connection acquisition are
 opaque and included in wait time. Never add these times to overlapping
-phase totals. Use aggregates only. A missing event can reflect log sampling.
+phase totals. Use aggregates only. Successful pages still log at INFO, so
+raw event counts across the two severities cannot give a failure rate.
 
 The alias is a 128-bit HMAC-SHA256 prefix under a purpose-specific UTC day key
-derived from the existing `ENCRYPTION_SECRET`. A missing or blank secret skips
-the event. Compare event counts with matching meter lines to check coverage.
+derived from the existing `ENCRYPTION_SECRET`. If the alias is unavailable,
+successful pages skip the event and 503s omit the alias and day. Exclude
+alias-free events from owner counts. A failed timing snapshot emits
+`timings=unavailable` without exception data.
 Report aggregates only. Do not sum distinct counts across days or key rotations
 to estimate unique owners across those boundaries.
 

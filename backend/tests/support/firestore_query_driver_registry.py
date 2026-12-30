@@ -2988,7 +2988,17 @@ _add(
     )
 )
 _add(DriverEntry('database.mcp_api_key.get_mcp_keys_for_user', base={'user_id': UID}))
-_add(DriverEntry('database.mcp_api_key.get_mcp_keys_for_user_with_repair_info', base={'user_id': UID}))
+_add(
+    DriverEntry(
+        'database.mcp_api_key.get_mcp_keys_for_user_with_repair_info',
+        base={'user_id': UID},
+        neutrals={
+            'include_expired_unclaimed': (False, 'in-memory expired unclaimed filter; not a query filter'),
+            'expired_key_ids': (None, 'output list for expired key IDs; not a query filter'),
+        },
+    )
+)
+_add(DriverEntry('database.mcp_api_key.retire_superseded_app_keys', base={'user_id': UID, 'active_key_id': 'key-1'}))
 _add(
     DriverEntry(
         'database.mcp_api_key.get_user_and_scopes_by_api_key',

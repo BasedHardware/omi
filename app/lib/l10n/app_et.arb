@@ -5540,5 +5540,8 @@
     "syncInvalidFile": "Omi ei saanud sellises vormingus faili üles laadida. Abi saamiseks võtke ühendust toega.",
     "transcriptReadUnavailable": "Seda transkriptsiooni ei saa praegu laadida.",
     "connectDotStepPaste": "Kleepige kopeeritud sõnum oma Dot-i",
-    "connectDotSetUp": "Seadista Dot-is"
+    "connectDotSetUp": "Seadista Dot-is",
+    "homeOfflineUpdated": "Võrguühenduseta · Uuendatud {time}",
+    "homeCouldNotRefreshUpdated": "Värskendamine nurjus · Uuendatud {time}",
+    "homeLastUpdated": "Viimati uuendatud {time}"
 }

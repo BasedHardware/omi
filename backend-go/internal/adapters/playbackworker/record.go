@@ -11,12 +11,18 @@ import (
 
 // WalkRecord uses the playback inventory and custody manifests, but applies
 // admission's stricter object checks before selecting any fragment.
-func (s Chunks) WalkRecord(ctx context.Context, uid, id string, emit func(float64, []byte) error) error {
+func (s Chunks) WalkRecord(ctx context.Context, uid, id string, emit func(string, string, int64, int64, float64, []byte) error) error {
 	items, err := s.inventory(ctx, uid, id)
 	if err != nil {
 		return err
 	}
+	if len(items) == 0 {
+		return pb.ErrInvalid
+	}
 	for _, c := range items {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if c.obj.Generation <= 0 || c.obj.Metageneration <= 0 {
 			return pb.ErrInvalid
 		}
@@ -28,11 +34,11 @@ func (s Chunks) WalkRecord(ctx context.Context, uid, id string, emit func(float6
 		if err != nil {
 			return err
 		}
-		if err = emit(c.stamp, pcm); err != nil {
+		if err = emit(c.bucket, c.obj.Name, c.obj.Generation, c.obj.Metageneration, c.stamp, pcm); err != nil {
 			return err
 		}
 	}
-	return nil
+	return ctx.Err()
 }
 
 func matchesCount(raw string, n int) bool {

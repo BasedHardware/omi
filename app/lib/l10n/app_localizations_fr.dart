@@ -18789,4 +18789,19 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get connectDotSetUp => 'Configurer dans Dot';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'Hors ligne · Mis à jour $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'Impossible d\'actualiser · Mis à jour $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'Dernière mise à jour : $time';
+  }
 }

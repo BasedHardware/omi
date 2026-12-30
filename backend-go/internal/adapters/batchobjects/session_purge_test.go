@@ -112,6 +112,21 @@ func TestStagingRemovesOnlyExactVersionInChunkPrefix(t *testing.T) {
 	if untouched != 6 {
 		t.Fatalf("deleted after the time was up: %d versions left, want 6", untouched)
 	}
+	// Releasing a held copy must not make the staged source look expired.
+	if gone, err := staging.RemoveHeld(ctx, "owner", key, func() bool { return false }); !gone || err != nil {
+		t.Fatalf("held copy removal: %t %v", gone, err)
+	}
+	if gone, err := staging.StagingExpired(ctx, "owner", key); gone || err != nil {
+		t.Fatalf("staged source after held copy removal: %t %v", gone, err)
+	}
+	mu.Lock()
+	heldRemoved := len(remaining) == 5 && remaining[4].Name == sibling
+	// A new held generation must also be removed by a full purge.
+	remaining = append(remaining, &gcs.Object{Name: cold, Generation: 47})
+	mu.Unlock()
+	if !heldRemoved {
+		t.Fatal("expected only the requested held copy to be removed")
+	}
 	if gone, err := staging.RemoveStaged(ctx, "owner", key, func() bool { return false }); !gone || err != nil {
 		t.Fatalf("staged audio was not removed: gone=%t %v", gone, err)
 	}

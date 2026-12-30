@@ -18596,4 +18596,19 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get connectDotSetUp => 'Dot-এ সেটআপ করুন';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'অফলাইন · $time আপডেট করা হয়েছে';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'রিফ্রেশ করা যায়নি · $time আপডেট করা হয়েছে';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'সর্বশেষ আপডেট $time';
+  }
 }

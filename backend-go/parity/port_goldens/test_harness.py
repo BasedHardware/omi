@@ -1,3 +1,4 @@
+import json
 import time
 from contextlib import closing
 from types import SimpleNamespace
@@ -19,6 +20,18 @@ from parity.port_goldens.app import (
     parse_instant,
 )
 from parity.port_goldens.providers import ProviderStub, redirect_twilio_api
+from parity.port_goldens.snapshot import load_case
+
+
+def test_recording_cannot_override_python(tmp_path):
+    case = {'schema': 'parity-case/v1', 'unit': 'delete', 'id': 'delete-one', 'given': {}, 'when': {}, 'rules': ['one']}
+    path = tmp_path / 'delete-one.json'
+    path.write_text(json.dumps(case))
+    assert load_case(path, 'delete') == case
+    case['expect_go'] = {'firestore_after': {}}
+    path.write_text(json.dumps(case))
+    with pytest.raises(SystemExit, match='expect_go'):
+        load_case(path, 'delete')
 
 
 def test_text_body_is_delivered_verbatim():
@@ -27,14 +40,14 @@ def test_text_body_is_delivered_verbatim():
         request = client.build_request(
             'POST',
             'http://test.local/',
-            **_request_args({'text': body, 'headers': [['content-type', 'application/x-www-form-urlencoded']]}),
+            **_request_args({'path': '/', 'text': body, 'headers': [['content-type', 'application/x-www-form-urlencoded']]}),
         )
     assert request.content == body.encode()
     assert request.headers['content-type'] == 'application/x-www-form-urlencoded'
     with pytest.raises(ValueError, match='mutually exclusive'):
-        _request_args({'text': '', 'json': {}})
+        _request_args({'path': '/', 'text': '', 'json': {}})
     with pytest.raises(ValueError, match='mutually exclusive'):
-        _request_args({'text': 'a', 'body': 'b'})
+        _request_args({'path': '/', 'text': 'a', 'body': 'b'})
 
 
 def test_stub_method_and_subset_query():

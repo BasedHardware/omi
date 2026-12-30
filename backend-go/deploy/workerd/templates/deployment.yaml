@@ -65,6 +65,7 @@ spec:
           securityContext:
             {{- include "workerd.securityContext" . | nindent 12 }}
           env:
+            - {name: GO_ALLOWANCE_COLDLINE_COPY_ENABLED, value: {{ .Values.GO_ALLOWANCE_COLDLINE_COPY_ENABLED | quote }}}
             - {name: GO_RECORDING_SHADOW, value: {{ .Values.GO_RECORDING_SHADOW | quote }}}
             - name: DATABASE_URL
               valueFrom:

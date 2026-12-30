@@ -13,6 +13,7 @@ RUN set -eu; \
     make -j4; make install
 
 COPY cmd/workerd ./cmd/workerd
+COPY cmd/internal ./cmd/internal
 COPY internal ./internal
 ARG TARGETOS TARGETARCH
 RUN CGO_ENABLED=1 PKG_CONFIG_PATH=/opus/lib/pkgconfig go build -mod=readonly -trimpath -tags libopus -o /workerd ./cmd/workerd
@@ -21,7 +22,6 @@ COPY cmd/batchshadowd ./cmd/batchshadowd
 RUN CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" \
     go build -mod=readonly -trimpath -o /batchshadowd ./cmd/batchshadowd
 COPY cmd/pushd ./cmd/pushd
-COPY cmd/internal ./cmd/internal
 RUN CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" \
     go build -mod=readonly -trimpath -o /pushd ./cmd/pushd
 COPY cmd/maintd ./cmd/maintd

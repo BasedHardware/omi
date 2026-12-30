@@ -5575,5 +5575,8 @@
     "syncInvalidFile": "Omi nie mogło przesłać pliku w tym formacie. Skontaktuj się z pomocą techniczną.",
     "transcriptReadUnavailable": "Nie możemy teraz wczytać tej transkrypcji.",
     "connectDotStepPaste": "Wklej skopiowaną wiadomość do swojego Dota",
-    "connectDotSetUp": "Skonfiguruj w aplikacji Dot"
+    "connectDotSetUp": "Skonfiguruj w aplikacji Dot",
+    "homeOfflineUpdated": "Offline · Zaktualizowano {time}",
+    "homeCouldNotRefreshUpdated": "Nie można odświeżyć · Zaktualizowano {time}",
+    "homeLastUpdated": "Ostatnia aktualizacja {time}"
 }
