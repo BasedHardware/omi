@@ -46,13 +46,16 @@ extension WalPhoneFirstCustody on LocalWalSyncImpl {
 
   /// The phone was to transcribe these and cannot ([phoneCannot]), or has not within
   /// [PhoneReturn.patience]: each goes to the cloud once, for this month's minutes. Not while those
-  /// are known to be gone, and not while the reader keeps audio off the cloud.
-  Future<int> giveBackUntranscribed({required bool phoneCannot}) async {
+  /// are known to be gone, and not while the reader keeps audio off the cloud. [only]: the ones the
+  /// phone just failed on.
+  Future<int> giveBackUntranscribed({required bool phoneCannot, List<Wal>? only}) async {
     final prefs = SharedPreferencesUtil.rawPreferences;
     if (prefs == null || _cloudUploadNeedsHold(prefs) || PhoneFirst.knownOutOfMinutes(_now())) return 0;
     final now = _now();
     return _giveBackToCloud(
-      keptForAllowanceWals.where((wal) => PhoneReturn.isDue(wal.filePath, now, phoneCannot: phoneCannot)),
+      keptForAllowanceWals
+          .where((wal) => only == null || only.contains(wal))
+          .where((wal) => PhoneReturn.isDue(wal.filePath, now, phoneCannot: phoneCannot)),
     );
   }
 

@@ -9,7 +9,7 @@ import 'package:omi/services/wals/wal_coverage_waits.dart';
 /// Each kept file remembers when it was kept. If the phone cannot transcribe, or has not done it
 /// after [patience], the recording goes to the cloud once, for this month's minutes. A file that
 /// already went back stays on the phone if the server keeps it again, so it never loops. Files kept
-/// by an older build have no stamp and stay where they are.
+/// by an older build have no time stamp, so only a phone that cannot transcribe gives them back.
 abstract final class PhoneReturn {
   static const _prefix = 'phoneReturn.';
   static const _returned = -1;
@@ -37,8 +37,8 @@ abstract final class PhoneReturn {
 
   static bool isDue(String? path, DateTime now, {required bool phoneCannot}) {
     final at = _read(path);
-    if (at == null || at == _returned) return false;
-    return phoneCannot || now.millisecondsSinceEpoch - at >= patience.inMilliseconds;
+    if (path == null || at == _returned) return false;
+    return phoneCannot || at != null && now.millisecondsSinceEpoch - at >= patience.inMilliseconds;
   }
 
   /// Marks the files before they leave the phone. The result undoes it if they did not.

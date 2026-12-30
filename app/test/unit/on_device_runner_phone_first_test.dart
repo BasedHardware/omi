@@ -143,6 +143,41 @@ void main() {
     controller.dispose();
   });
 
+  test('a recording the engine fails on goes back to the cloud once, and does not stop the others', () async {
+    recording('fails.bin', frames: 1000);
+    recording('works.bin', frames: 900);
+    final fails = phoneWal('fails.bin', start: 1700100000);
+    final works = phoneWal('works.bin', start: 1700000000);
+    final sync = LocalWalSyncImpl(_Listener(), persistWals: (_) async {})..testWals = [fails, works];
+    await sync.keepOnPhoneForAllowance([fails, works], sync.sessionGeneration);
+    final controller = OnDeviceTranscriptionController(model: FakeOnDeviceModel(), power: FakePhonePowerSource())
+      ..debugActivate(settings: const OnDeviceSettings(), storefront: false, phoneFirst: true);
+    final tried = <String>[];
+    final runner = OnDeviceRunner(
+      sync: sync,
+      controller: controller,
+      publish: (_) {},
+      transcribeChunk: (bytes, _) async {
+        tried.add(bytes.length > 300000 ? 'fails' : 'works');
+        throw PlatformException(code: tried.last == 'fails' ? 'ON_DEVICE_FAILED' : 'CANCELLED');
+      },
+    );
+
+    await runner.run(transcribeNow: true);
+    expect(tried, ['fails', 'works']);
+    expect(fails.onDeviceOnly, isFalse);
+    expect(works.keptForAllowance, isTrue);
+
+    // The server keeps it again: it stays on the phone, and later runs reach the other recording.
+    await sync.keepOnPhoneForAllowance([fails], sync.sessionGeneration);
+    await runner.run(transcribeNow: true);
+    await runner.run(transcribeNow: true);
+    expect(tried, ['fails', 'works', 'fails', 'works']);
+    expect(fails.keptForAllowance, isTrue);
+    runner.dispose();
+    controller.dispose();
+  });
+
   test('denied speech recognition: no header, and kept audio goes back to the cloud', () async {
     recording('kept.bin');
     final kept = phoneWal('kept.bin', start: 1700000100);

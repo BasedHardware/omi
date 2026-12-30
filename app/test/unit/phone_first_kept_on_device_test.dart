@@ -256,13 +256,14 @@ void main() {
         expect(await sync.giveBackUntranscribed(phoneCannot: true), 0);
       });
 
-      test('a recording an older build kept stays', () async {
+      test('a recording an older build kept goes back only when the phone cannot transcribe', () async {
         final old = uploaded('old.bin')
           ..status = WalStatus.miss
           ..onDeviceOnly = true
           ..keptForAllowance = true;
         sync.testWals = [old];
-        expect(await sync.giveBackUntranscribed(phoneCannot: true), 0);
+        expect(await sync.giveBackUntranscribed(phoneCannot: false), 0);
+        expect(await sync.giveBackUntranscribed(phoneCannot: true), 1);
       });
 
       test('the reader\'s own release counts as the one return', () async {

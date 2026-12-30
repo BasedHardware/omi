@@ -355,6 +355,17 @@ class OnDeviceRunner with WidgetsBindingObserver {
           // [_process] already gave the refused recording its own wait.
           groupError = error.runtimeType.toString();
         } on Exception catch (error) {
+          // The engine started and failed. iOS reports a language as supported on the device even
+          // when its speech pack is missing, and only this error tells.
+          if (error is PlatformException && error.code == 'ON_DEVICE_FAILED') {
+            sync.unclaimForOnDevice(group);
+            if (await _giveBackFailed(group)) {
+              groupError = error.runtimeType.toString();
+              continue;
+            }
+            // It cannot leave the phone. The next run starts with the others.
+            _waitForGroup(key);
+          }
           // A group whose own audio cannot be transcribed (no speech, unreadable or missing bytes)
           // never blocks the rest: it waits 30 min, doubling to a day, with its audio untouched.
           // Anything else (network, server, cancellation) ends the run as before.
@@ -404,6 +415,15 @@ class OnDeviceRunner with WidgetsBindingObserver {
       _busy = false;
       _runDone?.complete();
       _runDone = null;
+    }
+  }
+
+  Future<bool> _giveBackFailed(List<Wal> group) async {
+    if (controller.settings.keepEverythingOnDevice) return false;
+    try {
+      return await sync.giveBackUntranscribed(phoneCannot: true, only: group) > 0;
+    } catch (_) {
+      return false;
     }
   }
 
