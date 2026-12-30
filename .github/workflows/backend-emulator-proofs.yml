@@ -586,7 +586,7 @@ jobs:
   publish-lifecycle:
     name: Publish verified lifecycle packages
     needs: emulator-proofs
-    if: "!cancelled() && github.ref == 'refs/heads/main' && inputs.nightly_main_sha != '' && needs.emulator-proofs.outputs.lifecycle_tag != ''"
+    if: "github.event_name != 'pull_request' && !cancelled() && github.ref == 'refs/heads/main' && inputs.nightly_main_sha != '' && needs.emulator-proofs.outputs.lifecycle_tag != ''"
     runs-on: ubuntu-latest
     timeout-minutes: 6
     permissions:
