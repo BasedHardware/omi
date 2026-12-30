@@ -2,10 +2,12 @@ package sessionstore
 
 import (
 	"context"
+	"encoding/hex"
 	"slices"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/BasedHardware/omi/backend-go/internal/batch/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
@@ -271,6 +273,45 @@ func readFinished(rows pgx.Rows, statuses map[Upload]*UploadStatus) error {
 		statuses[u].addChunk(&UploadResult{}, state, deleted, dirty, hasResult, cid, false, aside)
 	}
 	return rows.Err()
+}
+
+// PartReadback comes from the authenticated edge after decryption. Silent
+// cuts have no object and therefore must have neither digest.
+type PartReadback struct {
+	ID       string `json:"id"`
+	Frames   int    `json:"frames"`
+	Silent   bool   `json:"silent"`
+	Original string `json:"original"`
+	Stored   string `json:"stored"`
+}
+
+// RecordingDispositions verifies the readback for each planned conversation cut.
+func RecordingDispositions(cuts []rules.RecordingCut, proof []PartReadback) ([]string, bool) {
+	if proof == nil {
+		return nil, true
+	} // planning only
+	if len(proof) != len(cuts) {
+		return nil, false
+	}
+	states := make([]string, len(cuts))
+	for i, c := range cuts {
+		p := proof[i]
+		if p.ID != c.ID || p.Frames != c.Limit-c.First {
+			return nil, false
+		}
+		if p.Silent {
+			if p.Original != "" || p.Stored != "" {
+				return nil, false
+			}
+			states[i] = "silent"
+			continue
+		}
+		if _, err := hex.DecodeString(p.Original); err != nil || len(p.Original) != 64 || p.Stored != p.Original {
+			return nil, false
+		}
+		states[i] = "original_stored"
+	}
+	return states, true
 }
 
 // Count positive evidence per chunk. A completed chunk without text may

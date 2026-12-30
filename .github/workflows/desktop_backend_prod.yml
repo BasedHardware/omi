@@ -437,6 +437,8 @@ jobs:
             GO_RECORDING_STATE_READS=false
             GO_OWNER_RETRY=false
             GO_RECORDING_SHADOW=false
+            SYNC_PART_CUSTODY=false
+            SYNC_PART_TRANSCRIBE=false
             GO_RECORD_SEAL=false
             ${{ steps.desktop-expected-env.outputs.ladder_price_env_vars }}
             ${{ steps.desktop-expected-env.outputs.firestore_read_env_vars }}

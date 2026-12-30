@@ -442,8 +442,15 @@ func purgeRecordings(ctx context.Context, tx pgx.Tx, uid, conversation string) e
 		return err
 	}
 	if rows {
-		if _, err := tx.Exec(ctx, `DELETE FROM recordings WHERE uid=$1 AND ($2='' OR conversation_id=$2 OR session_id=$2
- OR session_id IN (SELECT session_id FROM sessions WHERE `+matchesPurge+`))`, uid, conversation); err != nil {
+		// A shadow recording can be the only evidence of the deleted interval
+		// when there was no Go session. Never infer a range from partial facts.
+		if _, err := tx.Exec(ctx, `WITH erased AS (DELETE FROM recordings WHERE uid=$1 AND ($2='' OR conversation_id=$2 OR session_id=$2
+ OR session_id IN (SELECT session_id FROM sessions WHERE `+matchesPurge+`))
+ RETURNING capture_start_s,capture_end_s)
+ UPDATE session_privacy_purges p SET capture_start_s=r.lo,capture_end_s=r.hi
+ FROM (SELECT min(capture_start_s) lo,max(capture_end_s) hi FROM erased
+       HAVING bool_and(capture_start_s>0 AND capture_end_s>capture_start_s)) r
+ WHERE p.uid=$1 AND p.conversation_id=$2 AND $2<>'' AND p.capture_start_s IS NULL`, uid, conversation); err != nil {
 			return err
 		}
 	}

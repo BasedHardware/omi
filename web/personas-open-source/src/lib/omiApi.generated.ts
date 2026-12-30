@@ -6380,6 +6380,7 @@ export interface SyncJobStatusResponse {
   failed_segments?: number;
   job_id: string;
   lane?: string;
+  parts?: Array<"original_stored" | "silent"> | null;
   poll_after_ms?: number | null;
   processed_segments?: number;
   reason_code?: string | null;

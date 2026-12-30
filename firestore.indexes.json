@@ -2835,6 +2835,24 @@
       ]
     },
     {
+      "collectionGroup": "recording_part_jobs",
+      "queryScope": "COLLECTION_GROUP",
+      "fields": [
+        {
+          "fieldPath": "state",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "review_at",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
       "collectionGroup": "session_audio_purge_jobs",
       "queryScope": "COLLECTION",
       "fields": [

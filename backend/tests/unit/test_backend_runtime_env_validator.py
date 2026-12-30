@@ -674,6 +674,8 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
         r'\n        {"name": "GO_RECORDING_STATE_READS", "value": "false"},'
         r'\n        {"name": "GO_OWNER_RETRY", "value": "false"},'
         r'\n        {"name": "GO_RECORDING_SHADOW", "value": "false"},'
+        r'\n        {"name": "SYNC_PART_CUSTODY", "value": "false"},'
+        r'\n        {"name": "SYNC_PART_TRANSCRIBE", "value": "false"},'
         r'\n        {"name": "GO_RECORD_SEAL", "value": "false"},'
         r'\n        {"name": "BPP_FENCE_PRECONDITION_EXEMPT", "value": "true"},'
         r'\n        {"name": "LISTEN_LIFECYCLE_EPOCH", "value": "on"},'
