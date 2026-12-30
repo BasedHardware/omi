@@ -5,6 +5,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'package:omi/l10n/app_localizations.dart';
+import 'package:omi/models/stt_provider.dart';
 import 'package:omi/pages/on_device/on_device_components.dart';
 import 'package:omi/providers/locale_provider.dart';
 import 'package:omi/services/on_device/asr_model_catalog.dart';
@@ -13,6 +14,19 @@ import 'package:omi/services/on_device/sherpa_on_device_model.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/other/temp.dart';
+
+// Decoder script and dialect suffixes are not Flutter language codes.
+String _languageName(String code) {
+  final base = code.split(RegExp('[-_]')).first;
+  final display = LocaleProvider.getDisplayName(Locale(base));
+  if (display != base) return display;
+  return switch (base) {
+    'uz' => 'Uzbek',
+    'ku' => 'Kurdish',
+    'yue' => 'Cantonese',
+    _ => SttLanguages.common[base] ?? base,
+  };
+}
 
 /// "Auto (Parakeet v3)" or the picked model's name, for a settings value.
 String asrModelChoiceLabel(AppLocalizations l10n, {required String picked, required AsrChoice? choice}) {
@@ -125,7 +139,7 @@ class _OnDeviceModelChoicePageState extends State<OnDeviceModelChoicePage> {
                     title: spec.displayName,
                     body: spec.id == AsrModelId.parakeetV3
                         ? l10n.onDeviceModelParakeetBody
-                        : '${l10n.transcriptionLanguage} · ${LocaleProvider.getDisplayName(Locale(language))}',
+                        : '${l10n.transcriptionLanguage} · ${_languageName(language)}',
                     spec: spec,
                   ),
               ],

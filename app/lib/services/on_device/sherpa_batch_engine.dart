@@ -131,9 +131,25 @@ List<OnDeviceWord> wordsFromTokens(List<String> tokens, List<double> timestamps,
 }
 
 /// The sherpa-onnx recognizer config for [spec] installed in [dir].
-sherpa.OfflineRecognizerConfig sherpaConfigFor(AsrModelSpec spec, String dir, {int threads = sherpaDecodeThreads}) {
+sherpa.OfflineRecognizerConfig sherpaConfigFor(AsrModelSpec spec, String dir,
+    {String language = '', int threads = sherpaDecodeThreads}) {
   String path(String suffix) => '$dir/${spec.file(suffix).name}';
   final tokens = path('tokens.txt');
+  if (spec.id == AsrModelId.whisperTiny) {
+    if (!spec.languages.contains(language)) throw ArgumentError.value(language, 'language');
+    return sherpa.OfflineRecognizerConfig(
+      model: sherpa.OfflineModelConfig(
+        whisper: sherpa.OfflineWhisperModelConfig(
+          encoder: path('encoder.int8.onnx'),
+          decoder: path('decoder.int8.onnx'),
+          language: language,
+          task: 'transcribe',
+        ),
+        tokens: tokens,
+        numThreads: threads,
+      ),
+    );
+  }
   return sherpa.OfflineRecognizerConfig(
     model: sherpa.OfflineModelConfig(
       transducer: sherpa.OfflineTransducerModelConfig(
@@ -162,9 +178,14 @@ class _WorkerStart {
 /// One recognizer in a worker isolate, loaded once and reused for every window of a run, so the
 /// UI isolate never blocks on a decode. The runner calls [transcribe] one window at a time.
 class SherpaBatchEngine {
-  SherpaBatchEngine._(this.spec, this._isolate, this._requests, this._replies);
+  SherpaBatchEngine._(this.spec, this._language, this._isolate, this._requests, this._replies);
 
   final AsrModelSpec spec;
+  final String _language;
+  // Whisper binds its language at creation. TinyASR binds it per file.
+  bool supportsLanguage(String code) =>
+      spec.languages.contains(code) && (spec.id != AsrModelId.whisperTiny || code == _language);
+
   final Isolate _isolate;
   final SendPort _requests;
   final StreamIterator<dynamic> _replies;
@@ -181,7 +202,7 @@ class SherpaBatchEngine {
   /// Loads [spec] from [dir]. Throws (audio stays queued) when the native library or model fails.
   static Future<SherpaBatchEngine> open(AsrModelSpec spec, String dir,
       {required String language, SherpaDecodeGuard? guard}) async {
-    if (spec.id == AsrModelId.parakeetV3) requireCompatibleOnnx();
+    if (spec.id != AsrModelId.tinyAsr) requireCompatibleOnnx();
     final port = ReceivePort();
     final replies = StreamIterator<dynamic>(port);
     Isolate? isolate;
@@ -191,7 +212,7 @@ class SherpaBatchEngine {
       if (!await replies.moveNext()) throw StateError('Speech engine did not start');
       final first = replies.current;
       if (first is! SendPort) _throwWorkerFailure(first, spec);
-      return SherpaBatchEngine._(spec, isolate, first, replies);
+      return SherpaBatchEngine._(spec, language, isolate, first, replies);
     } catch (_) {
       isolate?.kill(priority: Isolate.immediate);
       port.close();
@@ -244,7 +265,7 @@ class SherpaBatchEngine {
       } else {
         await start.guard?.checkModel();
         sherpa.initBindings();
-        recognizer = sherpa.OfflineRecognizer(sherpaConfigFor(spec, start.dir));
+        recognizer = sherpa.OfflineRecognizer(sherpaConfigFor(spec, start.dir, language: start.language));
       }
     } on SherpaDecodeQuarantined catch (error) {
       start.reply.send(error);

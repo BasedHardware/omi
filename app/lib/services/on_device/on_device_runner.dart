@@ -486,7 +486,7 @@ class OnDeviceRunner with WidgetsBindingObserver {
         prepareTranscription: needsSherpa
             ? (language) async {
                 final code = normalizeAsrLanguage(language, deviceLocale: Platform.localeName);
-                if (sherpa?.spec.languages.contains(code) == true) return true;
+                if (sherpa?.supportsLanguage(code) == true) return true;
                 final selected = model as SherpaOnDeviceModel;
                 var source = selected;
                 if (selected.choice?.spec?.languages.contains(code) != true) {
@@ -504,7 +504,7 @@ class OnDeviceRunner with WidgetsBindingObserver {
                 sherpa = null;
                 if (!stillActive()) return false;
                 sherpa = await source.openEngine(language: code);
-                return sherpa?.spec.languages.contains(code) == true;
+                return sherpa?.supportsLanguage(code) == true;
               }
             : null,
         transcribeWav: (wav, lang) => transcribeChunk != null

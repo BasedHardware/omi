@@ -53,13 +53,19 @@ void main() {
   testWidgets('lists Auto and every model with languages and download size', (tester) async {
     await pumpChooser(tester, device: const AsrDevice(androidSdk: 36, arm64: true, ramMiB: 7600));
     expect(find.byKey(const Key('on_device_model_choice_auto')), findsOneWidget);
-    for (final id in AsrModelId.values) {
+    for (final id in [AsrModelId.parakeetV3, AsrModelId.tinyAsr]) {
       expect(find.byKey(Key('on_device_model_choice_${id.name}')), findsOneWidget);
     }
     expect(find.text('Picks the model for your transcription language. Yours uses Parakeet v3.'), findsOneWidget);
     expect(find.text('640 MB download'), findsNWidgets(2)); // Auto and Parakeet
     expect(find.text('Transcription Language · English'), findsOneWidget);
     expect(find.textContaining('less than 6 GB'), findsNothing);
+  });
+
+  testWidgets('shows a language name instead of the decoder script code', (tester) async {
+    await pumpChooser(tester, device: const AsrDevice(androidSdk: 37, arm64: true, ramMiB: 3000), language: 'zh-TW');
+    expect(find.textContaining('中文 (Chinese)'), findsOneWidget);
+    expect(find.textContaining('zh-Hant'), findsNothing);
   });
 
   testWidgets('picking a model saves it and switches the choice', (tester) async {

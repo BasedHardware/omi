@@ -123,6 +123,16 @@ void main() {
   });
 
   group('sherpaConfigFor', () {
+    test('Whisper tiny binds only a supported gap language', () {
+      final spec = pickableAsrModels(const AsrDevice(androidSdk: 36, arm64: true, ramMiB: 3000), 'ca').single;
+      final config = sherpaConfigFor(spec, '/m', language: 'ca');
+      expect(config.model.whisper.language, 'ca');
+      expect(config.model.whisper.encoder, '/m/tiny-encoder.int8.onnx');
+      expect(config.model.whisper.decoder, '/m/tiny-decoder.int8.onnx');
+      expect(config.model.tokens, '/m/tiny-tokens.txt');
+      expect(() => sherpaConfigFor(spec, '/m', language: 'multi'), throwsArgumentError);
+    });
+
     test('Parakeet is a NeMo transducer', () {
       final config = sherpaConfigFor(
           pickableAsrModels(const AsrDevice(androidSdk: 36, arm64: true, ramMiB: 8000), 'de').first, '/m');

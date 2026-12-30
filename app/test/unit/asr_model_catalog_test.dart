@@ -17,7 +17,7 @@ void main() {
       expect((spec.sizeBytes / 1048576).round(), 640);
       expect(spec.urlFor(spec.files.first).path, contains('/csukuangfj/'));
     }
-    expect(pickableAsrModels(big, 'en').map((s) => s.id), AsrModelId.values);
+    expect(pickableAsrModels(big, 'en').map((s) => s.id), [AsrModelId.parakeetV3, AsrModelId.tinyAsr]);
     expect(choose('ja', picked: 'parakeetV3').spec!.id, AsrModelId.tinyAsr);
     expect(choose('en', picked: 'gone').spec!.id, AsrModelId.parakeetV3);
   });
@@ -33,10 +33,27 @@ void main() {
       }
       expect(pickableAsrModels(device, 'en').single.id, AsrModelId.tinyAsr);
     }
-    expect(choose('mt', device: small).spec, isNull); // No Maltese pack.
-    expect(choose('sw').reason, AsrChoiceReason.unsupportedLanguage);
+    expect(choose('xx').reason, AsrChoiceReason.unsupportedLanguage);
     expect(choose('').spec, isNull);
     expect(choose('en', device: small).reason, AsrChoiceReason.lowMemory);
+  });
+
+  test('previously supported languages without Telegram packs keep a local decoder', () {
+    const unsafe = AsrDevice(androidSdk: 37, arm64: true, ramMiB: 8192, onnxCompatible: false);
+    for (final code in ['ca', 'tl', 'fil-PH', 'sw', 'mt']) {
+      final spec = choose(code, device: small, picked: 'whisperSmall').spec!;
+      expect(spec.id, AsrModelId.whisperTiny);
+      expect(spec.files, hasLength(3));
+      expect(spec.urlFor(spec.files.first).path, contains('/sherpa-onnx-whisper-tiny/resolve/'));
+      expect(choose(code, device: unsafe).spec, isNull);
+      expect(pickableAsrModels(unsafe, code), isEmpty);
+      expect(pickableAsrModels(small, normalizeAsrLanguage(code)).single, same(spec));
+      for (final language in spec.languages) {
+        expect(tinyAsrPack(language), isNull);
+      }
+    }
+    expect(choose('mt').spec!.id, AsrModelId.parakeetV3);
+    expect(choose('ja', picked: 'whisperTiny').spec!.id, AsrModelId.tinyAsr);
   });
 
   test('no ABI or SDK bypass even with a pick', () {

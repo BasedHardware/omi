@@ -11,7 +11,7 @@ const String asrModelBaseUrl = 'https://huggingface.co/csukuangfj';
 /// Parakeet's encoder alone is 622 MiB.
 const int asrLargeModelMinRamMiB = 4608;
 
-enum AsrModelId { parakeetV3, tinyAsr }
+enum AsrModelId { parakeetV3, tinyAsr, whisperTiny }
 
 const retiredAsrModels = {'senseVoice', 'whisperSmall', 'whisperBase'};
 String migrateAsrModel(String raw) => retiredAsrModels.contains(raw) ? AsrModelId.tinyAsr.name : raw;
@@ -95,6 +95,30 @@ const _parakeetV3 = AsrModelSpec(
   needsLargeRam: true,
 );
 
+// The pinned Telegram catalog has no pack for these previously supported
+// languages, including Catalan and Tagalog in the bundled language picker.
+// Keep local audio transcribable on ONNX-capable phones. Never use this for
+// a failed TinyASR download or offer it in place of an available pack.
+const _whisperTiny = AsrModelSpec(
+  id: AsrModelId.whisperTiny,
+  engine: 'whisper_tiny',
+  displayName: 'Whisper tiny',
+  repo: 'sherpa-onnx-whisper-tiny',
+  revision: '65176e2deb88badc814a94058666cadccc29b61c',
+  files: [
+    AsrModelFile(
+        'tiny-encoder.int8.onnx', 12937772, 'd24fb083ae3b1041fc24e97971d60e280c9342201fbb67b0ab428a8b4a51a434'),
+    AsrModelFile(
+        'tiny-decoder.int8.onnx', 89855401, 'd2fece8dd42771f1df975c6c0445770d0c292bf7547c2cae04a6c0cc57540925'),
+    AsrModelFile('tiny-tokens.txt', 816730, 'b34b360dbb493e781e479794586d661700670d65564001f23024971d1f2fa126'),
+  ],
+  languages: {
+    'bo', 'br', 'ca', 'cy', 'eu', 'fo', 'gl', 'ha', 'haw', 'ht', 'jw', 'la', 'lb', 'ln', 'mg', //
+    'mi', 'mt', 'ne', 'oc', 'ps', 'sa', 'sd', 'sn', 'so', 'su', 'sw', 'tl', 'yi', 'yo',
+  },
+  needsLargeRam: false,
+);
+
 AsrModelSpec? tinyAsrPack(String language) => _packsByLanguage[language];
 
 final _packsByLanguage = {
@@ -141,7 +165,7 @@ enum AsrChoiceReason {
   /// The reader picked this model.
   picked,
 
-  /// The language's (or picked) model needs more memory; TinyASR runs instead.
+  /// The language's (or picked) model needs more memory; a compact model runs instead.
   lowMemory,
 
   /// The OS or process ABI cannot run the offline decoder.
@@ -186,6 +210,7 @@ String normalizeAsrLanguage(String raw, {String deviceLocale = ''}) {
   if (base == 'sr' && parts.contains('latn')) return 'sr_latn';
   if (base == 'no' && parts.contains('nynorsk')) return 'no-Nynorsk';
   const aliases = {
+    'fil': 'tl',
     'iw': 'he',
     'in': 'id',
     'nb': 'no-Bokmål',
@@ -203,7 +228,8 @@ AsrChoice chooseAsrModel({required String language, required String picked, requ
   final tiny = tinyAsrPack(language);
   final parakeet = parakeetV3Languages.contains(language) && device.supportsSherpa;
   final preferTiny = migrateAsrModel(picked) == AsrModelId.tinyAsr.name && tiny != null;
-  final spec = parakeet && device.runsLargeModels && !preferTiny ? _parakeetV3 : tiny;
+  final compact = tiny ?? (device.supportsSherpa && _whisperTiny.languages.contains(language) ? _whisperTiny : null);
+  final spec = parakeet && device.runsLargeModels && !preferTiny ? _parakeetV3 : compact;
   final reason = spec == null
       ? AsrChoiceReason.unsupportedLanguage
       : migrateAsrModel(picked) == spec.id.name
@@ -218,4 +244,5 @@ List<AsrModelSpec> pickableAsrModels(AsrDevice device, String language) => [
       if (device.supportsSherpa && device.runsLargeModels && parakeetV3Languages.contains(language)) _parakeetV3,
       if (device.supportsTinyAsr)
         if (tinyAsrPack(language) case final pack?) pack,
+      if (chooseAsrModel(language: language, picked: asrModelAuto, device: device).spec == _whisperTiny) _whisperTiny,
     ];

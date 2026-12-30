@@ -35,20 +35,23 @@ a separate iOS-17 framework is embedded and dynamically loaded after an
 availability check. Older/unsupported locales retain lower-quality SFSpeech.
 Android arm64 automatically uses Parakeet TDT v3 (sherpa-onnx, 640 MiB)
 for its 25 European languages when RAM is at least 4.5 GiB and the CPU
-supports the bundled ONNX Runtime. Other supported combinations use a
-TinyASR language pack (about 30–38 MiB compressed). TinyASR reads the
+supports the bundled ONNX Runtime. Where Telegram has a pack, other phones and
+languages use TinyASR (about 30–38 MiB compressed). TinyASR reads the
 bundled Silero weights in Rust, including on SME CPUs without SME2.
 Empty and multi-language settings use the device locale. Each recognition
 uses one decoder language, with no guessing for unsupported languages.
-For example, Maltese requires Parakeet. A missing compatible pack leaves
-audio pending. Legacy Whisper and SenseVoice picks resolve to TinyASR,
+For previously supported languages without a Telegram pack, including
+Catalan and Tagalog, ONNX-compatible phones use Whisper tiny (99 MiB)
+only when Parakeet cannot cover them. With no compatible model, audio
+stays pending. Legacy Whisper and SenseVoice picks resolve to TinyASR,
 and only their obsolete batch model directories are removed on refresh.
 
-The reader can pick a compatible model instead of Auto. Only the chosen
-model is downloaded (`sherpa_on_device_model.dart`): Wi-Fi and charging by
-default (leaving Wi-Fi or unplugging pauses it, keeping partial files), per-file
-HTTP range resume, SHA-256 check, retry; changing the choice deletes the other
-model. When the language moves to a model that is not installed, its audio stays
+The reader can pick a compatible model instead of Auto. Held recordings may need
+one temporary pack per run for their saved language. Replay removes it
+after use and keeps the primary installation. Downloads require Wi-Fi and
+charging by default. Losing either pauses a transfer. HTTP range requests
+resume partial files, and SHA-256 verifies each file. Changing the choice
+deletes the other model. When the language moves to a model that is not installed, its audio stays
 pending and the status offers that download. The live on-device STT setting (Settings ›
 Transcription) still uses whisper.cpp. iOS Parakeet v2 is approximately 443 MiB;
 there is no Omi package download for Apple speech.

@@ -106,12 +106,34 @@ class OnDeviceBackgroundWorkerTest {
         assertFalse(FlutterInjector.instance().flutterLoader().initialized())
     }
 
-    // The worker can only run Sherpa. Its SDK exclusions must match Dart's, or a device Dart refuses
+    @Test fun engineDestructionReleasesOnlyItsOwnInstallLease() {
+        val headless = SpeechInstallLease()
+        val live = SpeechInstallLease()
+        try {
+            assertTrue(headless.acquire())
+            assertFalse(headless.acquire())
+            live.release()
+            assertFalse(live.acquire())
+            headless.onEngineWillDestroy()
+            assertFalse(headless.acquire())
+            assertTrue(live.acquire())
+            headless.release()
+            assertFalse(live.acquire())
+            live.onPreEngineRestart()
+            assertTrue(live.acquire())
+        } finally {
+            headless.onEngineWillDestroy()
+            live.onEngineWillDestroy()
+        }
+    }
+
+    // The worker's SDK exclusions must match Dart's, or a device Dart refuses
     // would still start a headless engine every period.
-    @Test fun blockedSdksMatchDartSupportsSherpa() {
+    @Test fun blockedSdksMatchDartSupportsTinyAsr() {
         val catalog = source("app/lib/services/on_device/asr_model_catalog.dart")
-        val getter = Regex("""bool\s+get\s+supportsSherpa\s*=>\s*([^;]+);""").find(catalog)?.groupValues?.get(1)
-            ?.replace(Regex("""\s+"""), " ") ?: error("supportsSherpa getter not found")
+        val getter = Regex("""bool\s+get\s+supportsTinyAsr\s*=>\s*([^;]+);""").find(catalog)?.groupValues?.get(1)
+            ?.replace(Regex("""\s+"""), " ") ?: error("supportsTinyAsr getter not found")
+        assertTrue(getter, getter.contains("androidSdk != null"))
         val dartBlocked = Regex("""androidSdk\s*!=\s*(\d+)""").findAll(getter).map { it.groupValues[1].toInt() }.toSet()
         assertEquals(getter, OnDeviceSherpaSupport.blockedSdks, dartBlocked)
     }

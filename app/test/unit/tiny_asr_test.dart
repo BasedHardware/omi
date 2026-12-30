@@ -132,7 +132,7 @@ void main() {
         readSettings: () => const OnDeviceSettings(),
       );
       await model.refresh();
-      expect(model.forHeldReplay('mt'), isNull);
+      expect(model.forHeldReplay('xx'), isNull);
       final replay = model.forHeldReplay('ja')!;
       await replay.refresh();
       expect(replay.choice!.spec!.languages, contains('ja'));

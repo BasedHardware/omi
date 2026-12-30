@@ -7,7 +7,7 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:crypto/crypto.dart';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter/foundation.dart' show compute;
-import 'package:flutter/services.dart' show rootBundle;
+import 'package:flutter/services.dart' show MethodChannel, rootBundle;
 import 'package:http/http.dart' as http;
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
@@ -20,7 +20,6 @@ import 'package:omi/services/on_device/on_device_settings.dart';
 import 'package:omi/services/on_device/phone_power_source.dart';
 import 'package:omi/services/on_device/sherpa_batch_engine.dart';
 import 'package:omi/services/on_device/sherpa_decode_guard.dart';
-import 'package:omi/services/wals/native_batch_file_lock.dart';
 import 'package:omi/utils/logger.dart';
 
 /// Model files live in `<app support>/models/sherpa/<model id>/`; a model is installed when its
@@ -105,7 +104,6 @@ class SherpaOnDeviceModel extends OnDeviceModel {
     OnDeviceSettings Function()? readSettings,
     String Function()? readLanguage,
     Future<Directory> Function()? root,
-    Future<Directory> Function()? lockRoot,
     Future<List<ConnectivityResult>> Function()? checkConnectivity,
     Stream<List<ConnectivityResult>>? connectivityChanges,
     PhonePowerSource? power,
@@ -120,7 +118,6 @@ class SherpaOnDeviceModel extends OnDeviceModel {
         _readSettings = readSettings ?? (() => OnDeviceSettingsStore().load()),
         _readLanguage = readLanguage ?? (() => SharedPreferencesUtil().userPrimaryLanguage),
         _root = root ?? _defaultRoot,
-        _lockRoot = lockRoot ?? root ?? _defaultRoot,
         _checkConnectivity = checkConnectivity ?? (() => Connectivity().checkConnectivity()),
         _connectivityChanges = connectivityChanges,
         _power = power ?? const NativePhonePowerSource(),
@@ -136,7 +133,6 @@ class SherpaOnDeviceModel extends OnDeviceModel {
   final OnDeviceSettings Function() _readSettings;
   final String Function() _readLanguage;
   final Future<Directory> Function() _root;
-  final Future<Directory> Function() _lockRoot;
   final Future<List<ConnectivityResult>> Function() _checkConnectivity;
   final Stream<List<ConnectivityResult>>? _connectivityChanges;
   final PhonePowerSource _power;
@@ -177,7 +173,6 @@ class SherpaOnDeviceModel extends OnDeviceModel {
       readSettings: _readSettings,
       readLanguage: () => language,
       root: () async => Directory('${(await _root()).path}/held'),
-      lockRoot: _lockRoot,
       checkConnectivity: _checkConnectivity,
       connectivityChanges: _connectivityChanges,
       power: _power,
@@ -277,7 +272,7 @@ class SherpaOnDeviceModel extends OnDeviceModel {
     }
     final dir = await _dirFor(spec);
     SherpaDecodeGuard? guard;
-    if (Platform.isAndroid && spec.id == AsrModelId.parakeetV3) {
+    if (Platform.isAndroid && spec.id != AsrModelId.tinyAsr) {
       final package = await PackageInfo.fromPlatform();
       final support = await getApplicationSupportDirectory();
       guard = SherpaDecodeGuard(
@@ -346,11 +341,11 @@ class SherpaOnDeviceModel extends OnDeviceModel {
     _stopWaiting();
     final spec = (await _resolve()).spec;
     if (spec == null) return refresh();
-    final lock = await _lockInstallation();
+    await _lockInstallation();
     try {
       await _deleteAllExcept(spec.directoryName);
     } finally {
-      await lock.release();
+      await _unlockInstallation();
     }
     _status = OnDeviceModelStatus(phase: OnDeviceModelPhase.notDownloaded, sizeBytes: spec.sizeBytes);
     await refresh();
@@ -369,10 +364,36 @@ class SherpaOnDeviceModel extends OnDeviceModel {
     }
   }
 
-  // The foreground and WorkManager Flutter engines share files but not Dart state.
-  // Keep the lock outside the model directories so changing packs cannot unlink it.
-  Future<NativeBatchFileLock> _lockInstallation() async =>
-      acquireNativeBatchFileLock(File('${(await _lockRoot()).path}/.install'));
+  // The process-wide Android lease is released on engine teardown, including
+  // WorkManager timeouts. Keep contention bounded even during a slow download.
+  static const _lease = MethodChannel('com.omi/on_device/install');
+  static bool _installing = false;
+
+  static Future<void> _lockInstallation() async {
+    final wait = Stopwatch()..start();
+    while (wait.elapsed < const Duration(seconds: 5)) {
+      if (!_installing) {
+        _installing = true;
+        try {
+          if (!Platform.isAndroid || await _lease.invokeMethod<bool>('acquire') == true) return;
+        } catch (_) {
+          _installing = false;
+          rethrow;
+        }
+        _installing = false;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    throw TimeoutException('Another speech model installation is running');
+  }
+
+  static Future<void> _unlockInstallation() async {
+    try {
+      if (Platform.isAndroid) await _lease.invokeMethod<void>('release');
+    } finally {
+      _installing = false;
+    }
+  }
 
   Future<void> _deleteAllExcept(String? keep) async {
     _verifiedFiles.clear();
@@ -468,9 +489,10 @@ class SherpaOnDeviceModel extends OnDeviceModel {
     }
 
     _set(OnDeviceModelStatus(phase: OnDeviceModelPhase.downloading, sizeBytes: total));
-    NativeBatchFileLock? lock;
+    var locked = false;
     try {
-      lock = await _lockInstallation();
+      await _lockInstallation();
+      locked = true;
       if (!identical(_client, client)) throw StateError('Download cancelled');
       if (await _isInstalled(spec)) {
         _set(OnDeviceModelStatus(phase: OnDeviceModelPhase.installed, sizeBytes: total));
@@ -501,20 +523,21 @@ class SherpaOnDeviceModel extends OnDeviceModel {
       _set(OnDeviceModelStatus(phase: OnDeviceModelPhase.installed, sizeBytes: total));
     } catch (e) {
       Logger.debug('[SherpaModel] download stopped: $e');
+      final contended = !locked && e is TimeoutException;
       final cancelled = !identical(_client, client);
-      if (!_disposed && (wifiLost || unplugged)) _waitAndRetry(wifiOnly: wifiOnly);
+      if (!_disposed && (wifiLost || unplugged || (contended && !cancelled))) _waitAndRetry(wifiOnly: wifiOnly);
       _set(OnDeviceModelStatus(
         phase: wifiLost
             ? OnDeviceModelPhase.waitingForWifi
-            : cancelled
+            : cancelled || contended
                 ? OnDeviceModelPhase.notDownloaded
                 : OnDeviceModelPhase.failed,
         sizeBytes: total,
         waitingForCharger: unplugged && !wifiLost,
       ));
     } finally {
-      await lock?.release();
       powerWatch.cancel();
+      if (locked) await _unlockInstallation();
       await wifiWatch?.cancel();
       client.close();
       if (identical(_client, client)) _client = null;
@@ -627,11 +650,11 @@ class SherpaOnDeviceModel extends OnDeviceModel {
   Future<void> remove() async {
     cancel();
     _verifiedFiles.clear();
-    final lock = await _lockInstallation();
+    await _lockInstallation();
     try {
       await _deleteAllExcept(null);
     } finally {
-      await lock.release();
+      await _unlockInstallation();
     }
     _status = OnDeviceModelStatus(phase: OnDeviceModelPhase.notDownloaded, sizeBytes: _choice?.spec?.sizeBytes ?? 0);
     await refresh();
