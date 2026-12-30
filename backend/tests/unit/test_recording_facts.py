@@ -59,11 +59,11 @@ def test_sibling_delete_enforces_legal_hold_for_user_delete_but_permits_merge():
     db = StrictFirestore(dict(held))
     with pytest.raises(legal_holds.LegalHoldActive):
         recording_facts.delete_for_conversation('a', 'target', firestore_client=db)
-    assert ('users', 'a', 'pipeline_ledger', 'target') in db.rows
-    assert ('users', 'a', 'recording_facts', 'f1') in db.rows
+    assert db.rows == held
 
     recording_facts.delete_for_conversation('a', 'target', firestore_client=db, enforce_legal_hold=False)
-    assert ('users', 'a', 'pipeline_ledger', 'target') not in db.rows
+    # Merge cleanup owns recording facts only. Leave retired ledger data untouched.
+    assert ('users', 'a', 'pipeline_ledger', 'target') in db.rows
     assert ('users', 'a', 'recording_facts', 'f1') not in db.rows
 
 
