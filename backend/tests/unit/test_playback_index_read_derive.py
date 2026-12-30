@@ -7,6 +7,7 @@ import pytest
 from config.playback_index import read_mode
 from database.conversations import AudioFilesChanged
 from database import record_projection_rebuild as jobs
+from models.playback_spans import pack_audio_file
 from utils import audio_index
 from utils.sync import playback_index_demand as demand
 
@@ -56,6 +57,13 @@ def test_legacy_unstamped_equal_coverage_is_not_lost():
     stored = [_part(source_fingerprint=None, chunk_spans=None, playback_start=None, id='legacy')]
     derived = [_part()]
     assert audio_index.compare(stored, derived, []) == 'unstamped'
+
+
+def test_packed_spans_compare_as_match():
+    derived = [_part(chunk_timestamps=[10.0], chunk_spans=[{'start': 10.0, 'end': 30.0}])]
+    stored = [pack_audio_file(derived[0])]
+    assert stored[0]['chunk_spans'].startswith('z1:')
+    assert audio_index.compare(stored, derived, []) == 'match'
 
 
 def test_verified_growth_and_lost_coverage():
@@ -247,3 +255,21 @@ def test_off_poll_serve_cooldown_and_timeout(monkeypatch):
     demand.reset_demand_for_tests()
     _patch(monkeypatch, {(demand._demand, 'get'): lambda *a, **k: Slow()})
     assert demand.derive_on_open('u', 'c', {'audio_files': []}, 'urls') == 'pending'
+
+
+def test_cooldown_expiry_is_independent_of_insertion_order(monkeypatch):
+    now = {'t': 100.0}
+    demand.reset_demand_for_tests()
+    _patch(monkeypatch, {(demand.time, 'monotonic'): lambda: now['t']})
+    demand._demand.cooldown[('u', 'ok')] = 100.0 + demand.SUCCESS_COOLDOWN_SECONDS
+    demand._demand.cooldown[('u', 'late')] = 100.0 + demand.FAILURE_COOLDOWN_SECONDS
+    now['t'] = 131.0
+    _patch(
+        monkeypatch,
+        {
+            (demand, 'check_open'): lambda *a, **k: 'filled',
+            (demand.conversations_db, 'get_conversation_raw_snapshot'): lambda *a, **k: {'audio_files': [_part()]},
+        },
+    )
+    monkeypatch.setenv('PLAYBACK_INDEX_READ_DERIVE', 'serve')
+    assert demand.derive_on_open('u', 'late', {'audio_files': []}, 'urls') == 'filled'

@@ -35,8 +35,9 @@ class IndexDemand:
         with self.lock:
             while self.attempts and self.attempts[0][0] <= now - ATTEMPT_WINDOW_SECONDS:
                 self.attempts.popleft()
-            while self.cooldown and next(iter(self.cooldown.values())) <= now:
-                self.cooldown.popitem(last=False)
+            expired = [item for item, deadline in self.cooldown.items() if deadline <= now]
+            for item in expired:
+                self.cooldown.pop(item, None)
             if key in self.active:
                 return self.active[key]
             if key in self.cooldown:

@@ -195,7 +195,6 @@ def precache_audio_files(
         audio_files = snapshot.get('audio_files') or audio_files
     if any(af.get('recording_id') for af in audio_files):
         from utils.conversations.v3.audio import resolve
-        from database import conversations as conversations_db
 
         owner = conversations_db.get_conversation(uid, conversation_id)
         if not owner or owner.get('deleted') or owner.get('is_locked'):
@@ -488,8 +487,9 @@ def get_audio_signed_urls(
     audio_files: list[dict[str, Any]],
     conversation: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    derived = None
     if conversation is not None:
-        derive_on_open(uid, conversation_id, conversation, 'urls')
+        derived = derive_on_open(uid, conversation_id, conversation, 'urls')
         audio_files = conversation.get('audio_files') or audio_files
     if _has_recording_pieces(conversation) or any(af.get('recording_id') for af in audio_files):
         from utils.conversations.v3.audio import playback_snapshot
@@ -543,12 +543,9 @@ def get_audio_signed_urls(
             'poll_after_ms': AUDIO_URLS_POLL_AFTER_MS if entry['status'] == 'pending' else None,
         }
     if not audio_files:
-        if read_mode() != 'off' and conversation:
-            derive_on_open(uid, conversation_id, conversation, 'urls')
-            audio_files = conversation.get('audio_files') or []
-            if not audio_files:
-                return {'audio_files': [], 'poll_after_ms': 5000}
-        elif (
+        if read_mode() == 'serve' and derived == 'pending':
+            return {'audio_files': [], 'poll_after_ms': 5000}
+        if (
             close_fast_path_enabled()
             and conversation
             and conversation.get('record_lane_owner') in {'batch_live_v1', 'batch_sync_v1'}

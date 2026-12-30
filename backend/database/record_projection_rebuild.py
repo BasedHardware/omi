@@ -289,8 +289,6 @@ def apply_index(uid, cid, row, generation, files, *, firestore_client=None):
         raise
     if applied is False:
         raise IndexUnavailable('gone')
-    if applied is None:
-        raise IndexUnavailable('held')
     if applied == 'too_large':
         raise IndexUnavailable('held')
     current = get_firestore_client() if firestore_client is None else firestore_client
@@ -301,8 +299,13 @@ def apply_index(uid, cid, row, generation, files, *, firestore_client=None):
         .document(cid)
         .get(field_paths=['audio_files'])
     )
-    stored = (snapshot.to_dict() or {}).get('audio_files') or files
-    return stored
+    stored = (snapshot.to_dict() or {}).get('audio_files') or []
+    if applied is None:
+        # apply_projection returns None after a committed write while a live producer still holds the row.
+        if stored and stored != expected:
+            return stored
+        raise IndexUnavailable('held')
+    return stored or files
 
 
 def apply_projection(

@@ -13,6 +13,7 @@ from database.conversations import AudioFilesChanged
 from utils.observability.fallback import record_fallback
 from utils.other import storage
 from utils.other.playback_identity import PlaybackSourceChanged, resolve_sources
+from models.playback_spans import InvalidPackedSpans, unpack_audio_file
 from utils.conversations.v3 import triggers as v3_triggers
 from utils.other.relay_archive_recovery import validated_uncovered_packs
 from utils.sync.telemetry import bounded_exception_type
@@ -55,10 +56,20 @@ def list_sources(uid, cid, *, deadline=None):
     return sorted([*encoded, *raw], key=lambda chunk: chunk['timestamp'])
 
 
+def _unpacked(part):
+    try:
+        return unpack_audio_file(part) if isinstance(part, dict) else part
+    except InvalidPackedSpans:
+        return None
+
+
 def _coverage(files):
     timestamps = Counts()
     spans = []
-    for part in files or ():
+    for raw in files or ():
+        part = _unpacked(raw)
+        if part is None:
+            continue
         timestamps.update(part.get('chunk_timestamps') or ())
         for span in part.get('chunk_spans') or ():
             if isinstance(span, dict):
@@ -73,9 +84,14 @@ def compare(stored, files, sources):
     if not stored:
         return 'filled' if files else 'no_objects'
 
-    previous, previous_spans = _coverage(stored)
-    current, current_spans = _coverage(files)
-    stamped = all(part.get('source_fingerprint') for part in stored)
+    stored_parts = [_unpacked(part) for part in stored]
+    derived_parts = [_unpacked(part) for part in files]
+    if any(part is None for part in stored_parts):
+        return 'lost'
+    stored_parts = [part for part in stored_parts if part is not None]
+    previous, previous_spans = _coverage(stored_parts)
+    current, current_spans = _coverage(derived_parts)
+    stamped = all(part.get('source_fingerprint') for part in stored_parts)
 
     def identity(part):
         return (
@@ -89,7 +105,7 @@ def compare(stored, files, sources):
             part.get('playback_start'),
         )
 
-    if [identity(part) for part in stored] == [identity(part) for part in files]:
+    if [identity(part) for part in stored_parts] == [identity(part) for part in derived_parts]:
         return 'match'
     if previous == current and previous_spans == current_spans:
         return 'match' if stamped else 'unstamped'
@@ -97,7 +113,7 @@ def compare(stored, files, sources):
         if not stamped:
             return 'grew'
         try:
-            for part in stored:
+            for part in stored_parts:
                 resolve_sources(part, sources)
         except (PlaybackSourceChanged, KeyError, TypeError, ValueError):
             return 'lost'
@@ -169,6 +185,16 @@ def refresh(uid, cid, mode, caller, *, card_id=None, rearm=False, owner=None, de
                         reason='enqueue_failed',
                         outcome='degraded',
                     )
+                    try:
+                        jobs.mark_due(uid, cid)
+                    except Exception:
+                        record_fallback(
+                            component='audio_merge',
+                            from_mode='v3_wake',
+                            to_mode='durable_repair',
+                            reason='other',
+                            outcome='degraded',
+                        )
             break
     except jobs.IndexUnavailable as error:
         outcome = error.outcome
@@ -212,23 +238,23 @@ def _check_open(uid, cid, mode, caller, missing_pieces):
     try:
         row, generation = jobs.index_owner(uid, cid)
         if jobs.is_index_card(row):
-            recording_ids = row.get('v3_recording_ids') or []
+            recording_ids = row.get('v3_recording_ids')
             ids = list(
                 dict.fromkeys(
-                    rid for rid in recording_ids if isinstance(rid, str) and rid and '/' not in rid and rid != cid
+                    rid
+                    for rid in (recording_ids if isinstance(recording_ids, list) else ())
+                    if isinstance(rid, str) and rid and '/' not in rid and rid != cid
                 )
             )
             if not ids:
-                ids = list(
-                    dict.fromkeys(
-                        piece.get('recording_id')
-                        for piece in (row.get('recording_pieces') or ())
-                        if isinstance(piece, dict)
-                        and isinstance(piece.get('recording_id'), str)
-                        and piece.get('recording_id')
-                        and '/' not in piece.get('recording_id')
-                    )
-                )
+                piece_ids = []
+                for piece in row.get('recording_pieces') or ():
+                    if not isinstance(piece, dict):
+                        continue
+                    rid = piece.get('recording_id')
+                    if isinstance(rid, str) and rid and '/' not in rid:
+                        piece_ids.append(rid)
+                ids = list(dict.fromkeys(piece_ids))
             if len(ids) > MAX_CARD_SOURCES:
                 start = int(time.time() // 900) * MAX_CARD_SOURCES % len(ids)
                 ids = ids[start:] + ids[:start]

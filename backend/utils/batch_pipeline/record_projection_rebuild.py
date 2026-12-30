@@ -208,7 +208,7 @@ def project_sync_playback(
         if guard is None:
             jobs.mark_due(uid, cid)
 
-    if read_mode() == 'serve':
+    if read_mode() == 'serve' and guard is None and not chunks_only:
         return serve_project_sync_playback(uid, cid, recording=recording)
 
     if not jobs.preflight_projection(uid, cid):
