@@ -139,7 +139,7 @@ from database.conversations_v3_source_fence import (
     sync_landing_changed,
 )
 from config.firestore_read_levers import lever_enabled
-from utils.conversations import terminal_settled
+from utils.conversations import recording_intervals, terminal_settled
 from utils.conversations.home_step import PROCESS_STARTED_FIELD
 from utils.conversations.v3.budget_group import extend_budget_group, stable_budget_member
 from utils.conversations.v3 import (
@@ -275,28 +275,26 @@ def _decode_builder_candidate(uid, snapshot, *, defer_multipart, raw=None):
     return decode_row(uid, snapshot)
 
 
-def hydrate_multipart_candidates(uid, existing, groups):
-    """Resolve deferred rows only when the planner can match or retain their speech."""
+def hydrate_multipart_candidates(uid, existing, groups, *, claimed=()):
+    """Resolve deferred rows for overlapping groups or claims that need exact line membership."""
     intervals = [
         (group['lines'][0]['start'], max(line['end'] for line in group['lines'])) for group in groups if group['lines']
     ]
-    if not intervals:
-        return
     for cid, row in existing.items():
         deferred = row.get(_DEFERRED_PARTS)
-        if deferred is None:
+        if deferred is None or (not intervals and cid not in claimed):
             continue
         start, end = row.get('started_at'), row.get('finished_at')
         cut = row.get('v3_manual_cut_at')
         if end and row.get('manual_end') and isinstance(cut, datetime):
             # A locked End can own held audio after the row's stored speech.
             end = max(end, cut)
-        if not start or not end or any(start <= right and left <= end for left, right in intervals):
+        if cid in claimed or not start or not end or any(start <= right and left <= end for left, right in intervals):
             snapshot, deadline = deferred
             if deadline is None:
                 raise Conflict('multipart_parent_read_deadline_missing')
             with transcript_multipart.use_read_deadline(deadline):
-                replay = _replay_multipart_candidate(uid, row, groups) if start and end else None
+                replay = _replay_multipart_candidate(uid, row, groups) if groups and start and end else None
                 full = decode_row(uid, snapshot, replay=replay)
                 deadline.remaining()
             if full is None:
@@ -1616,6 +1614,7 @@ def load(
     lease_token=None,
     lease_state: dict[str, Any] | None = None,
     pending_page: PendingPage | None = None,
+    interval_page: UnlockedPage | None = None,
     batch_gets=False,
     firestore_client=None,
     sibling_reads: SiblingReads | None = None,
@@ -1648,13 +1647,11 @@ def load(
     else:
         state = leases.lease_ref(client, uid, 'builder').get().to_dict() or {}
     state = _without_full_card(uid, state)
-    # Both holds skip bounded seeding. Only size-held sources are frozen to claimed lines; a head
-    # pulled back into the closure needs all its lines for the overlap and deleted-target checks.
+    # Only size-held sources freeze to claimed lines when the closure pulls them back in.
     held = _held_ids(state, datetime.now(timezone.utc)) if size_quarantine_filters() else frozenset()
     size_held = held.difference(state.get(SET_ASIDE_REASON_FIELD) or ())
     quarantined = held if unlocked_page is not None and not conversation_id else frozenset()
-    # The terminal scan already loaded these full snapshots under this pass's lease.
-    # Never extend the pending query just to speculate about a linked source.
+    quarantined |= recording_intervals.deferred_sources(state, unlocked_page or interval_page)
     scanned_sources = {}
     if pending_page and not conversation_id and _reuse_reconcile_snapshots(uid):
         scanned_sources = {doc.id: doc for doc in pending_page.snapshots if doc.id not in quarantined}
@@ -1670,8 +1667,7 @@ def load(
                 raise Conflict('v3_source_closure_budget')
         pending = [coll.document(rid).get() for rid in ids]
     else:
-        # A zero limit seeds only unlocked windows (the bounded retry's one-lane fallback).
-        # Over-fetch by the set-aside ids so a quarantined head never hides the backlog behind it.
+        # A zero limit seeds only unlocked windows. Otherwise read past the set-aside ids.
         seeded = pending_page.first(pending_limit + len(quarantined)) if pending_page and pending_limit else None
         if seeded is not None:
             pending = list(seeded)
@@ -2529,9 +2525,10 @@ def _unlocked_lease_update(lease, batch_rows, planned, page, key, clear_pending,
     unlocked = {row['id'] for row in batch_rows if row.get('v3_unlocked') and not row.get('deleted')}
     update = {}
     if key == 'builder' and clear_pending and final:
-        # A partial pass can retire visited obligations only. Intermediate batches may already
-        # have updated the index for newly written previews, which are also in the full plan.
-        remaining = indexed & page.remaining if page is not None else set()
+        # A partial pass retires only visited obligations, including across intermediate batches.
+        remaining = indexed & (page.remaining | page.interval_cards) if page is not None else set()
+        if page is not None and page.interval_retries != (lease.get(recording_intervals.RETRIES) or {}):
+            update[recording_intervals.RETRIES] = page.interval_retries
         if indexed or planned:
             update['unlocked_ids'] = sorted(planned | remaining)
         if page is not None and lease.get('v3_unlocked_cursor') != page.cursor:
@@ -2800,9 +2797,8 @@ def commit_projection(
         observed = {}
         batch_moved = set()
         staged.clear()
-        staged.update(
-            rows=[row for raw, row in zip(batch_rows, batch_prepared) if not raw.get('deleted')], recordings={}
-        )
+        staged['rows'] = [row for raw, row in zip(batch_rows, batch_prepared) if not raw.get('deleted')]
+        staged['recordings'] = {}
         now = datetime.now(timezone.utc)
         lease_snapshot = held.get(transaction=tx)
         lease = lease_snapshot.to_dict() or {}
@@ -2815,7 +2811,8 @@ def commit_projection(
             raise Conflict('account_deletion')
         if lease.get('token') != token or not lease.get('until') or lease['until'] <= now:
             raise Conflict('lease_lost')
-        # Firestore requires every read before every write, including tombstones.
+        watch.phase('intervals')
+        recording_intervals.check_builder_evidence(uid, recordings, client, tx)
         inputs = {**recordings, **existing}
         watch.phase('documents')
         for rid, snapshot in _projection_snapshots(client, coll, tx, list(inputs), batch_reads=batch_reads):
@@ -3339,6 +3336,9 @@ def commit_projection(
                 _set_aside_deleted(client, uid, conflict.deleted_sources)
             raise
         except Exception as error:
+            # Contention has already gone through the transaction wrapper. Reschedule other interval read failures.
+            if watch.at == 'intervals' and isinstance(error, recording_intervals.READ_ERRORS):
+                raise Conflict('source_changed') from error
             watch.failed(error, client, coll, held)
             if isinstance(error, InvalidArgument) and firestore_size_limit(error):
                 metrics.safe_metric(lambda: log_largest_write(staged, batch=index, batches=len(batches)))
@@ -3363,9 +3363,8 @@ def commit_projection(
                 metrics.safe_metric(lambda row=row: metrics.terminal_failure(row.get('v3_process_failure_reason')))
                 summary_auto_retry_arm.arm_after_commit(uid, row, firestore_client=client)
         if index != len(batches) - 1:
-            # Read back only after our commit; any external race is checked
-            # again by the next transaction's revision fence. Pending stays
-            # set until the final batch, so an interrupted prefix self-heals.
+            # Read back after our commit. The next transaction fences external changes.
+            # Pending stays set until the final batch, so an interrupted prefix self-heals.
             for rid in recordings:
                 snapshot = coll.document(rid).get()
                 current = snapshot.to_dict() or {}
@@ -3386,9 +3385,8 @@ def commit_projection(
                 if recordings[rid].get('_v3_derive'):
                     # Our own committed conversion, not an external change.
                     owned |= {'recording', home_visibility_index.FIELD, 'v3_backfill_run', 'v3_backfill_prior'}
-                changed = conversation_headroom.unexpected_changes(
-                    observed[rid], current, owned, staged['recordings'].get(rid, ({}, {}))[1]
-                )
+                patch = staged['recordings'].get(rid, ({}, {}))[1]
+                changed = conversation_headroom.unexpected_changes(observed[rid], current, owned, patch)
                 if changed:
                     # Claims are ours between batches; any other protected change still conflicts.
                     fence = recordings[rid].get('_v3_fence')
@@ -3412,6 +3410,8 @@ def commit_projection(
                         )
                         raise Conflict('source_changed')
                     moved.add(rid)
+                else:
+                    recording_intervals.advance_evidence(recordings, rid, patch)
                 recordings[rid] = {
                     **recordings[rid],
                     'claims': current.get('claims') or [],
