@@ -417,6 +417,11 @@ def stub_modules(mapping: dict[str, ModuleType | None]) -> Iterator[None]:
             for name in _ZONEINFO_FAMILY
             if name in extra_name_set and _is_real_stdlib_module(sys.modules.get(name))
         )
+        preserve_for_import_safety.update(
+            name
+            for name in _PRODUCTION_SYNTHETIC_MODULES
+            if name in extra_name_set and type(sys.modules.get(name)).__name__ not in _STUB_TYPE_NAMES
+        )
         prom_after = sys.modules.get("prometheus_client")
         registry_after = getattr(prom_after, "REGISTRY", None) if prom_after is not None else None
         for extra in extra_names:

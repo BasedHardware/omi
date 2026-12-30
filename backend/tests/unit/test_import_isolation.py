@@ -518,15 +518,20 @@ def test_restore_sys_modules_snapshot_preserves_cryptography_openssl_synthetic_m
     monkeypatch: pytest.MonkeyPatch,
 ):
     binding = importlib.import_module("cryptography.hazmat.bindings.openssl.binding")
-    openssl = sys.modules["_openssl"]
-    openssl_lib = sys.modules["_openssl.lib"]
-    assert getattr(openssl, "lib", None) is openssl_lib
+    if "_openssl" in sys.modules and "_openssl.lib" in sys.modules:
+        openssl = sys.modules["_openssl"]
+        openssl_lib = sys.modules["_openssl.lib"]
+        assert getattr(openssl, "lib", None) is openssl_lib
+    else:
+        # x86_64 macOS pins cryptography 48.0.1; mirror cryptography 50+'s synthetic
+        # _openssl module and non-ModuleType _openssl.lib entry so this test covers
+        # the teardown invariant on every supported environment.
+        openssl = ModuleType("_openssl")
+        openssl_lib = object()
+        openssl.lib = openssl_lib  # type: ignore[attr-defined]
 
-    # Simulate a test that is the first to load cryptography inside a snapshot
-    # block: restore_sys_modules_snapshot must keep _openssl and _openssl.lib
-    # intact instead of running delattr(_openssl, "lib") on teardown.
-    monkeypatch.delitem(sys.modules, "_openssl.lib")
-    monkeypatch.delitem(sys.modules, "_openssl")
+    monkeypatch.delitem(sys.modules, "_openssl.lib", raising=False)
+    monkeypatch.delitem(sys.modules, "_openssl", raising=False)
     with restore_sys_modules_snapshot():
         sys.modules["_openssl"] = openssl
         sys.modules["_openssl.lib"] = openssl_lib
@@ -535,6 +540,24 @@ def test_restore_sys_modules_snapshot_preserves_cryptography_openssl_synthetic_m
     assert sys.modules.get("_openssl.lib") is openssl_lib
     assert getattr(openssl, "lib", None) is openssl_lib
     assert binding.Binding() is not None
+
+
+def test_stub_modules_preserves_cryptography_openssl_synthetic_modules(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    openssl = ModuleType("_openssl")
+    openssl_lib = object()
+    openssl.lib = openssl_lib  # type: ignore[attr-defined]
+
+    monkeypatch.delitem(sys.modules, "_openssl.lib", raising=False)
+    monkeypatch.delitem(sys.modules, "_openssl", raising=False)
+    with stub_modules({}):
+        sys.modules["_openssl"] = openssl
+        sys.modules["_openssl.lib"] = openssl_lib
+
+    assert sys.modules.get("_openssl") is openssl
+    assert sys.modules.get("_openssl.lib") is openssl_lib
+    assert getattr(openssl, "lib", None) is openssl_lib
 
 
 def test_restore_sys_modules_snapshot_still_evicts_stub_under_openssl_name(
