@@ -7,6 +7,7 @@ import { Merge, Trash2 } from 'lucide-react'
 export function SelectionActionBar({
   selectedCount,
   mergeableCount,
+  merging,
   allSelected,
   onToggleSelectAll,
   onMerge,
@@ -15,13 +16,14 @@ export function SelectionActionBar({
 }: {
   selectedCount: number
   mergeableCount: number
+  merging?: boolean
   allSelected: boolean
   onToggleSelectAll: () => void
   onMerge: () => void
   onDelete: () => void
   deleting: boolean
 }): React.JSX.Element {
-  const canMerge = mergeableCount >= 2
+  const canMerge = !merging && mergeableCount >= 2
   const canDelete = !deleting && selectedCount > 0
   // An ENABLED action must not read as disabled: enabled = full-strength label on
   // a lifted surface; disabled = 40% opacity + not-allowed. (Merge previously sat
@@ -45,7 +47,11 @@ export function SelectionActionBar({
           onClick={onMerge}
           disabled={!canMerge}
           title={
-            canMerge ? 'Merge into one conversation' : 'Select 2+ synced conversations to merge'
+            merging
+              ? 'A merge is already in progress'
+              : canMerge
+                ? 'Merge into one conversation'
+                : 'Select 2+ synced conversations to merge'
           }
           className={`${actionClass(canMerge)} ${canMerge ? 'text-white hover:text-white' : ''}`}
         >
