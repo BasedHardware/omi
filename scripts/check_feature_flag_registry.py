@@ -641,9 +641,9 @@ def check(root: Path, *, check_render: bool = True, as_of: date | None = None) -
         if not mirror.is_file() or mirror.read_text(encoding="utf-8") != render_settlements(registry):
             errors.append(f"{SETTLEMENT_PATH}: settlement drift; run python3 scripts/render_shadow_expiry.py")
     expiry_path = root / SHADOW_EXPIRY_PATH
-    if expiry_path.is_file() or shadow_expiry(registry) or experiment_expiry(registry):
+    if expiry_path.is_file() or shadow_expiry(registry) or experiment_expiry(registry, root):
         current = expiry_path.read_text(encoding="utf-8") if expiry_path.is_file() else ""
-        if current != render_shadow_expiry(registry):
+        if current != render_shadow_expiry(registry, root):
             errors.append(f"{SHADOW_EXPIRY_PATH}: shadow expiry table drift; regenerate with python3 scripts/render_shadow_expiry.py")
     flags = {entry["key"]: entry for entry in registry["flags"]}
     for key, expected in parser_defaults(root).items():

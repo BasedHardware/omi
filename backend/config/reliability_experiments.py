@@ -466,10 +466,10 @@ def _check(name: str) -> None:
         raise KeyError(f'unregistered reliability experiment: {name}')
 
 
-def _expired(name: str, today: date | None = None) -> bool:
+def _expired(name: str) -> bool:
     """True from the UTC date the registry row of a backend experiment ends (config/shadow_expiry.py)."""
     expires = EXPERIMENT_EXPIRES.get(name)
-    return expires is not None and (today or datetime.now(timezone.utc).date()) >= date.fromisoformat(expires)
+    return expires is not None and datetime.now(timezone.utc).date() >= date.fromisoformat(expires)
 
 
 def enabled(name: str, uid: str | None = None) -> bool:
