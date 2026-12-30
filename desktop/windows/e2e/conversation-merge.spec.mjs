@@ -1,0 +1,178 @@
+/* eslint-disable @typescript-eslint/explicit-function-return-type -- plain JS Playwright harness */
+// Run after pnpm build with node --test e2e/conversation-merge.spec.mjs.
+import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { test } from 'node:test'
+import { _electron as electron } from 'playwright'
+
+const root = path.resolve(import.meta.dirname, '..')
+const shots = path.join(root, 'merge-evidence')
+const title = (n) => 'Meeting ' + n
+const makeRow = (n) => ({
+  id: 'c' + n,
+  created_at: new Date(Date.UTC(2026, 5, 30, 12, -n)).toISOString(),
+  status: 'completed',
+  starred: true,
+  structured: { title: title(n), overview: 'Merge test fixture' }
+})
+
+for (const scenario of ['remote-delete', 'older-rollback', 'late-response']) {
+  test(scenario, { timeout: 90000 }, async (t) => {
+    const profile = mkdtempSync(path.join(tmpdir(), 'omi-merge-'))
+    mkdirSync(shots, { recursive: true })
+    const app = await electron.launch({
+      args: [
+        path.join(root, 'out/main/index.js'),
+        '--user-data-dir=' + profile,
+        '--host-resolver-rules=MAP * ~NOTFOUND'
+      ],
+      env: {
+        ...process.env,
+        OMI_E2E: '1',
+        OMI_E2E_FAKE_AUTH: '1',
+        OMI_AUTOMATION: '0',
+        OMI_SKIP_TUNNEL: '1'
+      }
+    })
+    t.after(async () => {
+      await app.close()
+      rmSync(profile, { recursive: true, force: true, maxRetries: 3 })
+    })
+
+    const older = scenario === 'older-rollback'
+    const race = scenario === 'late-response'
+    const n = older ? 130 : 1
+    const originals = Array.from({ length: older ? 150 : 3 }, (_, i) => makeRow(i + 1))
+    const target = { ...makeRow(n + 1), id: 'target', structured: { title: 'Combined meeting' } }
+    const ids = ['c' + n, 'c' + (n + 1)]
+    let rows = originals
+    let admitted = false
+    let terminal = false
+    let delayedRoute
+    let olderReads = 0
+    const stale = Promise.withResolvers()
+    const allowTerminal = Promise.withResolvers()
+    // Block all other HTTP traffic, including unmatched API endpoints. DNS is
+    // disabled at launch so even startup requests cannot reach the live API.
+    await app.context().route(/^https?:/, async (route) => {
+      const request = route.request()
+      const { pathname, searchParams } = new URL(request.url())
+      const json = (value) => route.fulfill({ json: value })
+      if (pathname === '/v1/folders') return json([])
+      if (pathname === '/v1/conversations/merge' && request.method() === 'POST') {
+        assert.deepEqual(request.postDataJSON().conversation_ids.sort(), [...ids].sort())
+        admitted = true
+        return json({
+          job_id: 'job-1',
+          status: 'merging',
+          merged_conversation_id: 'target',
+          conversation_ids: ids
+        })
+      }
+      if (pathname === '/v1/conversations/merge/job-1') {
+        await allowTerminal.promise
+        terminal = true
+        const failed = scenario === 'remote-delete'
+        rows = failed
+          ? originals.slice(1)
+          : originals.flatMap((r) => (r.id === ids[1] ? [target] : r.id === ids[0] ? [] : [r]))
+        return json({
+          job_id: 'job-1',
+          state: failed ? 'dead_letter' : 'completed',
+          terminal: true,
+          outcome: failed ? 'failed' : 'success',
+          source_conversation_ids: ids,
+          merged_conversation_id: 'target'
+        })
+      }
+      if (pathname === '/v1/conversations') {
+        const offset = Number(searchParams.get('offset'))
+        const limit = Number(searchParams.get('limit') || 100)
+        const answer = rows.slice(offset, offset + limit)
+        if (offset) olderReads++
+        if (race && admitted && !terminal && searchParams.has('starred') && !delayedRoute) {
+          delayedRoute = route
+          stale.resolve()
+          return
+        }
+        return json(answer)
+      }
+      return route.abort()
+    })
+    const main = (w) => !/#\/(bar|insight|notch)/.test(w.url())
+    const page = app.windows().find(main) ?? (await app.waitForEvent('window', main))
+    page.setDefaultTimeout(15000)
+    await page.locator('#root > *').first().waitFor({ state: 'attached' })
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await page.evaluate(() => {
+      localStorage.setItem('omi.lastSignedInUid', 'e2e-user')
+      location.hash = '#/conversations'
+    })
+    const text = (value) => page.getByText(value, { exact: true })
+    const button = (name) => page.getByRole('button', { name, exact: true })
+    const shot = async (phase, row) => {
+      await row.scrollIntoViewIfNeeded()
+      await page.screenshot({ path: path.join(shots, scenario + '-' + phase + '.png') })
+    }
+    await text(title(1)).waitFor()
+    if (older) {
+      await text(title(100)).evaluate((el) => el.scrollIntoView({ block: 'center' }))
+      await text(title(n)).waitFor()
+    }
+    await shot('before', text(title(n)))
+    await page.getByTitle('Select conversations').click()
+    await text(title(n)).click()
+    await text(title(n + 1)).click()
+    await button('Merge').click()
+    await text('Merge 2 conversations?').waitFor()
+    const admission = page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === '/v1/conversations/merge' &&
+        response.request().method() === 'POST'
+    )
+    await page.getByRole('dialog').getByRole('button', { name: 'Merge', exact: true }).click()
+    await admission
+    await text(title(n)).waitFor({ state: 'detached' })
+    if (race) {
+      await button('Starred').click()
+      await stale.promise
+    }
+    allowTerminal.resolve()
+    if (scenario === 'remote-delete') {
+      await text(title(2)).waitFor()
+      assert.equal(await text(title(1)).count(), 0)
+      await shot('after', text(title(2)))
+    } else {
+      await text('Combined meeting').waitFor()
+      if (older) {
+        await shot('completed', text('Combined meeting'))
+        const before = olderReads
+        rows = originals
+        await button('All').click()
+        await text(title(n)).waitFor()
+        await text(title(n + 1)).waitFor()
+        assert.ok(olderReads > before)
+        assert.equal(await text('Combined meeting').count(), 0)
+        await shot('after', text(title(n)))
+      } else {
+        const finished = page.waitForEvent(
+          'requestfinished',
+          (req) => req === delayedRoute.request()
+        )
+        await delayedRoute.fulfill({ json: originals })
+        await finished
+        await page.evaluate(
+          () =>
+            new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+        )
+        assert.equal(await text(title(1)).count(), 0)
+        assert.equal(await text(title(2)).count(), 0)
+        await shot('after', text('Combined meeting'))
+      }
+    }
+    assert.ok(admitted && terminal)
+    console.log(scenario, process.platform, { olderReads, terminal })
+  })
+}
