@@ -794,6 +794,16 @@ checks:
     ci_p90_s: 0.15
     requires_pr_body: true
     reason: "changed paths determine required invariant citations"
+  - id: fix-pr-test-proof
+    command: ["python3", ".github/scripts/check_fix_pr_test_proof.py", "--base", "{base}", "--head", "{head}"]
+    triggers: ["backend/**", "backend-go/**", "app/**", "scripts/**", ".github/scripts/**"]
+    lanes: ["local", "ci"]
+    reason: "report only, never fails: for a fix, says whether a changed test fails on an assertion once the production change is taken out"
+  - id: fix-pr-test-proof-tests
+    command: ["python3", ".github/scripts/test_check_fix_pr_test_proof.py"]
+    triggers: [".github/scripts/check_fix_pr_test_proof.py", ".github/scripts/test_check_fix_pr_test_proof.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "the proof must not count compile, import or start-up errors, or write to the caller's checkout"
   - id: pr-head-repo
     command: ["python3", ".github/scripts/check_pr_head_repo.py"]
     triggers: ["all"]
