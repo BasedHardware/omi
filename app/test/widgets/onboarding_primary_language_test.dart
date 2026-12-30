@@ -54,6 +54,44 @@ void main() {
     PlatformManager.initializeForLocalHarness();
   });
 
+  testWidgets('a US phone defaults to base English before any regional preference', (tester) async {
+    tester.platformDispatcher.localeTestValue = const Locale('en', 'US');
+    addTearDown(tester.platformDispatcher.clearLocaleTestValue);
+    SharedPreferences.setMockInitialValues({});
+    await SharedPreferencesUtil.init();
+    final home = HomeProvider();
+    addTearDown(home.dispose);
+    await pumpOnboardingShell(
+      tester,
+      PrimaryLanguageWidget(goNext: () {}),
+      providers: [ChangeNotifierProvider<HomeProvider>.value(value: home)],
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('English'), findsOneWidget);
+    expect(find.text('English (US)'), findsNothing);
+  });
+
+  testWidgets('a Japanese iPhone selects Japanese and the native name finds it in the full list', (tester) async {
+    tester.platformDispatcher.localeTestValue = const Locale('ja', 'JP');
+    addTearDown(tester.platformDispatcher.clearLocaleTestValue);
+    SharedPreferences.setMockInitialValues({});
+    await SharedPreferencesUtil.init();
+    final home = HomeProvider();
+    addTearDown(home.dispose);
+    await pumpOnboardingShell(
+      tester,
+      PrimaryLanguageWidget(goNext: () {}),
+      providers: [ChangeNotifierProvider<HomeProvider>.value(value: home)],
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Japanese'), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.keyboard_arrow_down));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(EditableText), '日本語');
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(ListTile, 'Japanese'), findsOneWidget);
+  });
+
   for (final timesOut in [false, true]) {
     testWidgets('onboarding continues before the language PATCH ${timesOut ? 'times out' : 'returns 503'}',
         (tester) async {

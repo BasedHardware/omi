@@ -25,7 +25,7 @@ func (s *Store) HeldManifest(ctx context.Context, live Live, stage string, limit
 	q := s.client.Collection("batch_pipeline_"+stage+"_jobs").
 		Where("state", "==", "allowance_held").Where("owner_key", "==", fmt.Sprintf("%x", sha256.Sum256([]byte(owner)))).
 		OrderBy("capture_at", firestore.Asc).OrderBy("segment_id", firestore.Asc).
-		Select("owner_id", "state", "capture_at", "duration_seconds", "policy.source_role", "projection_binding.record_origin", "projection_binding.language", "projection_binding.job_id", "overflow_language", "conversation_id").Limit(limit)
+		Select("owner_id", "state", "capture_at", "duration_seconds", "policy.source_role", "projection_binding.record_origin", "projection_binding.language", "projection_binding.job_id", "overflow_language", "conversation_id", "local_replay_refused_at").Limit(limit)
 	if segment != "" {
 		q = q.StartAfter(capture, segment)
 	}

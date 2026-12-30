@@ -289,15 +289,17 @@ async def test_the_daily_limit_stops_new_tasks_and_retries(strict, card, monkeyp
     task, calls = card
     sent = []
     monkeypatch.setenv('CONVERSATIONS_V3_TASKS_URL', 'https://tasks.invalid')
-    monkeypatch.setattr(triggers, 'enqueue_named_task', lambda *args, **options: sent.append(args))
+    # The queue takes a name once. Asking again costs nothing.
+    monkeypatch.setattr(triggers, 'enqueue_named_task', lambda *args, **options: sent.append(args) or len(sent) == 1)
     wake = [task.revision, task.due]
     triggers.enqueue_early_name(UID, CID, wake)
-    assert len(sent) == 1 and spent(redis) == pytest.approx(early_name_budget.TASK_USD)
+    triggers.enqueue_early_name(UID, CID, wake)
+    assert len(sent) == 2 and spent(redis) == pytest.approx(early_name_budget.TASK_USD)
     monkeypatch.setattr(early_name_budget, 'DAILY_USD', 0.0)
     before = deepcopy(strict.rows)
     triggers.enqueue_early_name(UID, CID, wake)
     await tasks.early_name(task, 1)
-    assert len(sent) == 1 and not calls and strict.rows == before
+    assert len(sent) == 2 and not calls and strict.rows == before
 
 
 @pytest.mark.asyncio
@@ -339,12 +341,12 @@ async def add_words(strict, count):
 
 
 @pytest.mark.asyncio
-async def test_a_long_talk_is_named_again_only_after_it_grew_by_half(strict, card):
+async def test_a_long_talk_is_named_again_only_after_it_doubled(strict, card):
     calls = card[1]
     strict.rows[path(CID)] = make_card(words=200)
     await tasks.early_name(request(strict.rows[path(CID)]), 0)
-    # Counted from the last saved name: 200 words need 100 more, then 300 need 150 more.
-    for added, named, total in ((60, 200, 1), (39, 200, 1), (1, 300, 2), (149, 300, 2), (1, 450, 3)):
+    # Counted from the last saved name: 200 words need 200 more, then 400 need 400 more.
+    for added, named, total in ((150, 200, 1), (49, 200, 1), (1, 400, 2), (399, 400, 2), (1, 800, 3)):
         state = await add_words(strict, added)
         assert (state['words'], len(calls)) == (named, total)
         assert live.early_overview(UID, strict.rows[path(CID)]) == NAME[1]
@@ -364,14 +366,48 @@ async def test_an_unsaved_name_neither_counts_nor_retries_by_itself(strict, card
             raise RuntimeError('synthetic')
 
     answer(broken)
-    state = await add_words(strict, 100)
+    state = await add_words(strict, 200)
     row = strict.rows[path(CID)]
     policy.plan_name(row)
     assert len(tried) == 1 and state['words'] == 200
     assert 'wake' not in row[policy.EARLY_NAME] and row['structured']['title'] == NAME[0]
     answer(working)
     state = await add_words(strict, 1)
-    assert (state['words'], len(calls)) == (301, 2)
+    assert (state['words'], len(calls)) == (401, 2)
+
+
+@pytest.mark.asyncio
+async def test_first_names_come_before_rewrites(strict, card, redis, monkeypatch):
+    calls = card[1]
+    await tasks.early_name(card[0], 0)
+    line = early_name_budget.DAILY_USD * early_name_budget.REWRITE_SHARE
+    assert early_name_budget.reserve(line - spent(redis)) and early_name_budget.rewrites_allowed()
+    assert early_name_budget.reserve(0.01) and not early_name_budget.rewrites_allowed()
+
+    # Past the line a due rewrite is held: no call, and the saved name and gist stay on the card.
+    state = await add_words(strict, 20)
+    row = strict.rows[path(CID)]
+    assert (state['words'], len(calls)) == (20, 1) and 'attempt' in state and 'wake' not in state
+    assert row['structured']['title'] == NAME[0] and live.early_overview(UID, row) == NAME[1]
+
+    # A first name still goes through.
+    held = deepcopy(row)
+    strict.rows[path(CID)] = make_card()
+    await tasks.early_name(request(strict.rows[path(CID)]), 0)
+    assert len(calls) == 2 and strict.rows[path(CID)]['structured']['title'] == NAME[0]
+
+    # Once there is budget again, the next new word brings the held rewrite.
+    strict.rows[path(CID)] = held
+    redis.flushall()
+    state = await add_words(strict, 1)
+    assert (state['words'], len(calls)) == (41, 3)
+
+    # At the full limit neither gets a task or a model call.
+    monkeypatch.setenv('CONVERSATIONS_V3_TASKS_URL', 'https://tasks.invalid')
+    monkeypatch.setattr(triggers, 'enqueue_named_task', lambda *args, **options: pytest.fail('created'))
+    assert early_name_budget.reserve(early_name_budget.DAILY_USD - spent(redis))
+    triggers.enqueue_early_name(UID, CID, [9, 9])
+    assert not early_name_budget.reserve(models.early_cost({})) and not early_name_budget.rewrites_allowed()
 
 
 def test_the_series_survive_the_backend_sync_scrape_allow_list():

@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 import io
 import os
 import struct
+from unittest.mock import Mock
 from uuid import uuid4
 import zlib
 
@@ -16,7 +17,11 @@ import pytest
 from database import conversation_tombstones, conversations, record_projection_rebuild as jobs
 from models.audio_file import AudioFile
 from tests.unit.test_playback_list_size import START, piece
+from utils import record_projection_rebuild as consumer
+from utils.batch_pipeline.record_seal_budget import SweepBudget
+from utils.batch_pipeline import record_projection_rebuild as rebuild
 from utils.conversations.v3 import audio, planner
+from utils.firestore_document_size import estimate_firestore_value_bytes
 from utils.other import storage
 from utils.sync import playback
 
@@ -129,3 +134,143 @@ def test_read_packed_windows(recording, monkeypatch, count, fragment, window):
     for source in (True, False):
         fingerprint = storage.compute_audio_files_fingerprint
         assert fingerprint(stored, source_identity=source) == fingerprint(files, source_identity=source)
+
+
+@pytest.mark.parametrize('count,fragment', [(1500, 5000), (2900, 5000), (5000, 5000), (5000, 50)])
+def test_write_only_on_refusal(recording, monkeypatch, count, fragment):
+    client, ref = recording
+    files = files_for(count, fragment)
+
+    def publish():
+        return jobs.apply_projection(
+            'u',
+            'r',
+            {'audio_files': files},
+            expected_audio_files=ref.get().to_dict().get('audio_files', []),
+            firestore_client=client,
+            skip_unchanged=True,
+        )
+
+    plain = estimate_firestore_value_bytes(files)
+    monkeypatch.delenv('PLAYBACK_SPAN_READER_VERSION', raising=False)
+    monkeypatch.delenv('PLAYBACK_PACK_SPANS_ENABLED', raising=False)
+    if plain > jobs.MAX_AUDIO_LIST_BYTES:
+        assert publish() == 'too_large'
+        assert 'audio_files' not in ref.get().to_dict()
+    monkeypatch.setenv('PLAYBACK_SPAN_READER_VERSION', 'z1')
+    assert publish() is True
+    stored = ref.get().to_dict()['audio_files']
+    size = estimate_firestore_value_bytes(stored)
+    print(f'{count=} parts={len(files)} {plain=} {size=}')
+    assert size <= jobs.MAX_AUDIO_LIST_BYTES
+    assert (stored == files) == (plain <= jobs.MAX_AUDIO_LIST_BYTES)
+    assert [AudioFile(**f).model_dump() for f in stored] == files
+    assert publish() in (True, 'wake_pending')  # A replay can add legacy_ids.
+    assert publish() == 'wake_pending'
+
+
+@pytest.mark.parametrize('prefix_length', [250, 750])
+def test_repair_saved_pieces_and_protect_text(recording, monkeypatch, prefix_length):
+    client, ref = recording
+    chunks = [piece(START + 5.01 * i, 5) for i in range(2900)]
+    prefix = [
+        f.model_dump()
+        for f in conversations.create_audio_files_from_chunks('u', 'r', listed_chunks=chunks[:prefix_length])
+    ]
+    ref.update({'audio_files': prefix})
+    monkeypatch.setattr(jobs, 'get_firestore_client', lambda: client)
+    monkeypatch.setattr(rebuild, 'get_firestore_client', lambda: client)
+    monkeypatch.setattr(conversations, 'get_conversation_raw_snapshot', lambda *a, **kw: ref.get().to_dict())
+    monkeypatch.setattr(storage, 'list_audio_chunks', lambda *a, **kw: chunks)
+    monkeypatch.setattr(rebuild.audio_archive, 'admitted', lambda *a: False)
+    monkeypatch.setenv('PLAYBACK_SPAN_READER_VERSION', 'z1')
+    monkeypatch.setenv('PLAYBACK_PACK_SPANS_ENABLED', 'false')
+    assert rebuild.rebuild('u', 'r') == 'too_large'
+    monkeypatch.setenv('PLAYBACK_PACK_SPANS_ENABLED', 'true')
+    ref.update({'transcript_segments': b't' * (jobs.MAX_ROW_BYTES - 5000)})
+    # The compact replacement grows the small prefix but shrinks the larger one.
+    if prefix_length == 250:
+        assert rebuild.rebuild('u', 'r') == 'too_large'
+        assert ref.get().to_dict()['audio_files'] == prefix
+        ref.update({'transcript_segments': []})
+    assert rebuild.rebuild('u', 'r') is True
+    files = ref.get().to_dict()['audio_files']
+    assert prefix[0]['id'] in files[0]['legacy_ids']
+    assert [ts for f in files for ts in f['chunk_timestamps']] == [c['timestamp'] for c in chunks]
+    if prefix_length == 750:
+        assert estimate_firestore_value_bytes(files) < estimate_firestore_value_bytes(prefix)
+        assert len(ref.get().to_dict()['transcript_segments']) == jobs.MAX_ROW_BYTES - 5000
+        ref.update({'transcript_segments': []})
+    assert rebuild.rebuild('u', 'r') in (True, 'wake_pending')
+    assert rebuild.rebuild('u', 'r') == 'wake_pending'
+
+
+def test_plain_list_fits_but_row_needs_packing(recording, monkeypatch):
+    client, ref = recording
+    files = files_for(1500, 5000)
+    ref.update({'transcript_segments': b't' * (jobs.MAX_ROW_BYTES - 64000)})
+    monkeypatch.setenv('PLAYBACK_SPAN_READER_VERSION', 'z1')
+    monkeypatch.setenv('PLAYBACK_PACK_SPANS_ENABLED', 'true')
+    assert (
+        jobs.apply_projection('u', 'r', {'audio_files': files}, expected_audio_files=[], firestore_client=client)
+        is True
+    )
+    stored = ref.get().to_dict()['audio_files']
+    assert estimate_firestore_value_bytes(stored) < 64000 < estimate_firestore_value_bytes(files)
+    assert [AudioFile(**f).model_dump() for f in stored] == files
+
+
+def test_too_many_file_maps_still_refused(recording, monkeypatch):
+    client, ref = recording
+    files = files_for(5000, 10)
+    monkeypatch.setenv('PLAYBACK_SPAN_READER_VERSION', 'z1')
+    monkeypatch.setenv('PLAYBACK_PACK_SPANS_ENABLED', 'true')
+    assert (
+        jobs.apply_projection('u', 'r', {'audio_files': files}, expected_audio_files=[], firestore_client=client)
+        == 'too_large'
+    )
+    assert 'audio_files' not in ref.get().to_dict()
+
+
+def test_repair_damaged_list_from_pieces(recording, monkeypatch):
+    client, ref = recording
+    chunks = [piece(START + 5.01 * i, 5) for i in range(2900)]
+    expected = files_for(len(chunks), 5000)
+    ref.update({'audio_files': [dict(f, chunk_spans='z1:bad') for f in expected], 'transcript_segments': ['kept']})
+    monkeypatch.setattr(jobs, 'get_firestore_client', lambda: client)
+    monkeypatch.setattr(rebuild, 'get_firestore_client', lambda: client)
+    monkeypatch.setattr(conversations, 'get_conversation_raw_snapshot', lambda *a, **kw: ref.get().to_dict())
+    monkeypatch.setattr(storage, 'list_audio_chunks', lambda *a, **kw: chunks)
+    monkeypatch.setattr(rebuild.audio_archive, 'admitted', lambda *a: False)
+    monkeypatch.setenv('PLAYBACK_SPAN_READER_VERSION', 'z1')
+    monkeypatch.setenv('PLAYBACK_PACK_SPANS_ENABLED', 'false')
+    assert rebuild.rebuild('u', 'r') is True
+    row = ref.get().to_dict()
+    assert row['transcript_segments'] == ['kept']
+    assert [AudioFile(**f).model_dump() for f in row['audio_files']] == expected
+    assert rebuild.rebuild('u', 'r') == 'wake_pending'
+
+
+@pytest.mark.parametrize('switch', ['false', 'true'])
+def test_refusal_is_terminal_after_one_pass(recording, monkeypatch, switch):
+    client, ref = recording
+    ref.update({'transcript_segments': b't' * (jobs.MAX_ROW_BYTES - 5000)})
+    listing = Mock(return_value=[piece(START + 5.01 * i, 5) for i in range(2900)])
+    validation = Mock(return_value=[])
+    monkeypatch.setenv('PLAYBACK_SPAN_READER_VERSION', 'z1')
+    monkeypatch.setenv('PLAYBACK_PACK_SPANS_ENABLED', switch)
+    monkeypatch.setattr(consumer, 'durable_debt_enabled', lambda: True)
+    monkeypatch.setattr(jobs, 'get_firestore_client', lambda: client)
+    monkeypatch.setattr(rebuild, 'get_firestore_client', lambda: client)
+    monkeypatch.setattr(conversations, 'get_conversation_raw_snapshot', lambda *a, **kw: ref.get().to_dict())
+    monkeypatch.setattr(storage, 'list_audio_chunks', listing)
+    monkeypatch.setattr(storage, 'get_private_cloud_sync_bucket', lambda: None)
+    monkeypatch.setattr(rebuild.audio_archive, 'admitted', lambda *a: True)
+    monkeypatch.setattr(rebuild, 'validated_uncovered_packs', validation)
+    jobs.mark_due('u', 'r')
+    assert consumer.run(budget=SweepBudget(60), firestore_client=client)['dispositions'] == {'too_large': 1}
+    second = consumer.run(budget=SweepBudget(60), firestore_client=client)
+    listing.assert_called_once()
+    validation.assert_called_once()
+    assert second['attempted'] == 0
+    assert 'audio_files' not in ref.get().to_dict()

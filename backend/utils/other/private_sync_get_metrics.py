@@ -12,6 +12,8 @@ from urllib.parse import parse_qs, urlsplit
 
 from prometheus_client import Counter
 
+from config.record_wal_storage import canonical_regional_bucket
+
 
 class Reader(StrEnum):
     RECEIPT_READBACK = 'receipt_readback'
@@ -34,6 +36,52 @@ GCS_READ_HTTP = Counter(
     'GCS read HTTP requests, successful LIST pages and SDK retries',
     ('bucket_role', 'method', 'event'),
 )
+
+REGIONAL_METADATA = Counter(
+    'omi_regional_audio_metadata_total',
+    'Individual metadata GET attempts on the regional audio bucket by workload',
+    ('purpose',),
+)
+
+# Classify on the worker stack, including synchronous helpers below an executor boundary.
+# Only these fixed values can reach the metric.
+_REGIONAL_PURPOSES = {
+    'utils.sync.playback': 'playback',
+    'utils.conversations.v3.audio': 'playback',
+    'utils.batch_pipeline.live': 'admission',
+    'utils.batch_pipeline.record_partial': 'admission',
+    'utils.batch_pipeline.record_retry_audio': 'retry',
+    'utils.batch_pipeline.record_seal_repair': 'repair',
+    'utils.batch_pipeline.record_orphan_repair': 'repair',
+    'utils.batch_pipeline.record_projection_rebuild': 'repair',
+    'utils.batch_pipeline.record_gap_fill': 'repair',
+    'utils.batch_pipeline.record_lease_append': 'repair',
+    'utils.batch_pipeline.no_speech': 'close',
+    'utils.conversations.quiet_finalization': 'close',
+    'utils.batch_pipeline.late_rollover': 'late_upload',
+    'utils.batch_pipeline.recording_coverage': 'late_upload',
+    'utils.batch_pipeline.record_retained_ack': 'ack',
+    'utils.conversations.merge_conversations': 'merge',
+}
+
+
+def _is_retained_walker(frame) -> bool:
+    # The retained walker is a shared generator. Its consumer identifies
+    # admission, partial continuation, lease append, gap fill or repair.
+    return (
+        frame.f_globals.get('__name__') == 'utils.batch_pipeline.live'
+        and frame.f_code.co_name == 'retained_record_units'
+    )
+
+
+def _regional_purpose(frame) -> str:
+    while frame is not None:
+        purpose = _REGIONAL_PURPOSES.get(frame.f_globals.get('__name__'))
+        if purpose and not _is_retained_walker(frame):
+            return purpose
+        frame = frame.f_back
+    return 'other'
+
 
 # SCA-6215: the reader label is shared by about 15 call paths, so a cost model
 # cannot tell which one makes the reads. This counter adds the first
@@ -78,9 +126,7 @@ def _first_party_caller(frame) -> str:
     while frame is not None:
         module = frame.f_globals.get('__name__', '')
         filename = frame.f_code.co_filename
-        # The retained walker is a shared generator. Its consumer identifies
-        # admission, partial continuation, lease append, gap fill or repair.
-        if module == 'utils.batch_pipeline.live' and frame.f_code.co_name == 'retained_record_units':
+        if _is_retained_walker(frame):
             frame = frame.f_back
             continue
         if filename.startswith(_BACKEND_ROOT) and 'site-packages' not in filename and module not in _PLUMBING_MODULES:
@@ -151,6 +197,7 @@ def object_get_reader(reader: Reader) -> Iterator[None]:
 def instrument_storage_session(session, bucket_name: str) -> None:
     """Observe prepared requests after auth without changing the SDK transport."""
     send = session.send
+    regional = canonical_regional_bucket()
     bucket_roles = {
         name: role
         for name, role in (
@@ -171,6 +218,15 @@ def instrument_storage_session(session, bucket_name: str) -> None:
         bucket, _, resource = path.removeprefix('/storage/v1/b/').partition('/')
         role = bucket_roles.get(bucket)
         if role is None:
+            if (
+                regional
+                and bucket == regional
+                and resource.startswith('o/')
+                and resource[2:]
+                and '/' not in resource[2:]
+            ):
+                if parse_qs(target.query).get('alt') != ['media']:
+                    REGIONAL_METADATA.labels(_regional_purpose(inspect.currentframe())).inc()
             return None
         if resource == 'o':
             return role, 'list'

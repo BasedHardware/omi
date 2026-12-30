@@ -44,6 +44,7 @@ from utils.sync.repeat_work_metrics import (
 
 import database._client as db_client_module
 from database import redis_db
+from database import recording_writes
 from database.conversation_markers import deleted_ids
 from database.conversation_effect_fence import (
     ConversationEffectFenced,
@@ -53,7 +54,7 @@ from database.conversation_effect_fence import (
     require_active_account,
 )
 from database.conversation_markers import ConversationMarkersUnavailable, deleted_ids
-from database.conversations_v3_fence import PersistenceDecline, record_persistence_outcome
+from database.conversations_v3_fence import PersistenceDecline, persisted_quietly, record_persistence_outcome
 from database.firestore_read_metrics import FirestoreReadSite
 from database.auth import get_user_name
 from utils.conversations.transcript_for_llm import (
@@ -91,6 +92,7 @@ from models.product_memory import MemoryTier
 from models.calendar_context import CalendarMeetingContext
 from models.client_processing import ClientProcessing
 from models.finalization_owner import FinalizationOwnedElsewhere
+from models.audio_file import AudioFile
 from models.conversation import AppResult, Conversation, CreateConversation, ExternalIntegrationCreateConversation
 from models.conversation_enums import ConversationSource, ConversationStatus, ExternalIntegrationConversationSource
 from config.llm_spend import pinecone_enabled
@@ -278,7 +280,7 @@ from utils.other.request_deadline import (
     future_result_within_request_deadline,
     require_request_budget,
 )
-from utils.webhooks import conversation_created_webhook
+from utils.webhooks import announce_conversation_ready, conversation_created_webhook
 from utils.notifications import send_action_item_data_message, sync_action_item_reminder
 from utils.task_sync import auto_sync_action_items_batch
 from utils.conversations.export_marker import deleted_after_wait, known_deleted, may_send_tasks
@@ -3061,7 +3063,7 @@ def _process_conversation_steps(
 ) -> Steps[Conversation]:
     """Process using trigger policy and stored user-kept authority.
 
-    ``automatic_retry`` marks a USER_REPROCESS nobody asked for: only the task age rule reads it.
+    ``automatic_retry`` marks a USER_REPROCESS nobody asked for.
     ``first_party_only`` requests Omi notes; the derived-effects digest identifies
     the transcript last used for memories, tasks and goal progress.
     """
@@ -3353,6 +3355,13 @@ def _process_conversation_steps(
     try:
         if not is_initial_creation and _deleted(uid, conversation):
             raise ConversationEffectSourceChanged('conversation deleted')
+        if recording_writes.admission.get() is not None:
+            fields = ['recording', 'deleted']
+            current = conversations_db.get_conversation_raw_snapshot(uid, conversation.id, field_paths=fields)
+            if current is None or current.get('deleted'):
+                raise recording_writes.SourceChanged
+            if recording_writes.recording_refused(current, 'before_model'):
+                raise recording_writes.SourceChanged
         structured, discarded = _get_structured(uid, language_code, conversation, **structure_inputs)
     except ConversationEffectSourceChanged:
         # Same outcome as a delete that lands before the save: nothing is stored and no effect runs. No row
@@ -3527,6 +3536,8 @@ def _process_conversation_steps(
         persisted = lifecycle_service.create_completed_conversation(uid, payload, idempotent=True)
     else:
         persisted = persist_with_fences(payload)
+        if persisted and persisted_quietly():
+            conversation.v3_quiet_repair = quiet = True
     if persisted and settle_manual_deferral:
         conversation.deferred = False
     if quiet or recovery_minimum_fallback or historical or content_excluded or empty_structure_minimum_applied:
@@ -3788,14 +3799,12 @@ def _process_conversation_steps(
         capture_audio = not is_recovery_trigger(trigger) and not v3_policy.flag(conversation, 'v3_derived')
         if not is_reprocess and conversation.private_cloud_sync_enabled and capture_audio:
             try:
-                audio_files = conversations_db.create_audio_files_from_chunks(uid, conversation.id)
-                if audio_files:
-                    conversation.audio_files = audio_files
-                    files_payload = [af.dict() for af in audio_files]
-                    conversations_db.update_conversation(uid, conversation.id, {'audio_files': files_payload})
-                    # Pre-cache audio files in background
+                files_payload = conversations_db.rebuild_playback_list(
+                    uid, conversation.id, caller='process_conversation'
+                )
+                if files_payload:
+                    conversation.audio_files = [AudioFile.model_validate(file) for file in files_payload]
                     precache_conversation_audio(uid, conversation.id, files_payload)
-                    # Build the conversation-level playback artifact (dense MP3 + spans)
                     if is_audio_merge_dispatch_enabled():
                         enqueue_conversation_artifact_build(
                             uid,
@@ -3817,6 +3826,13 @@ def _process_conversation_steps(
                 asyncio.run(conversation_created_webhook(uid, conversation))
 
             submit_when_permanent(_run_webhook)
+
+            @no_provider_call
+            def _wake_agents():
+                announce_conversation_ready(uid, conversation)
+
+            if not v3_policy.flag(conversation, 'v3_derived'):  # v3/created.py does it, once its notes are settled.
+                submit_when_permanent(_wake_agents)
 
     if defer_derived_effects:
         if derived_effects_observer is not None:

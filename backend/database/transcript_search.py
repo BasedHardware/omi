@@ -123,8 +123,9 @@ def read_transcript_search_page(
                         with budget.reserve_time(1 if batch and not owner_view else 0), budget.reserve_documents(
                             markers
                         ):
+                            raw['id'] = doc.id
                             conversation = prepare_conversation_for_read(
-                                {**raw, 'id': doc.id}, uid, firestore_client=client, read_budget=budget
+                                raw, uid, firestore_client=client, read_budget=budget
                             )
                             unreadable = conversation is None
                             budget.check()
@@ -141,7 +142,9 @@ def read_transcript_search_page(
             if owner_view:
                 # Only publish a cursor after the card, its sources and neighboring claims were checked.
                 candidates = [entry.conversation for entry in batch if entry.conversation]
-                visible = media_disclosure.visible_cards(uid, candidates, owner=True, budget=budget)
+                visible = media_disclosure.visible_cards(
+                    uid, candidates, owner=True, budget=budget, allow_claimed_sources=True
+                )
                 budget.check()
                 cards = {row['id']: row for row in visible}
                 rows.extend(

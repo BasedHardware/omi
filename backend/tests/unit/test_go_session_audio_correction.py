@@ -239,7 +239,12 @@ def test_a_change_during_the_correction_wins(created, monkeypatch, change):
 
 def _with_card(world, others, card_flag=OFF, **card_fields):
     row = world.row
-    row.update(recording=True, source='omi', finished_at=row['started_at'] + timedelta(seconds=20))
+    row.update(
+        recording=True,
+        source='omi',
+        v3_speech_landed_at=datetime.now(timezone.utc),
+        finished_at=row['started_at'] + timedelta(seconds=20),
+    )
     card = {**_card(row), **card_flag, 'v3_recording_ids': [*others, SESSION], **card_fields}
     row['claims'] = [{'conversation_id': card['id'], **span} for span in card.pop('_v3_claims')[SESSION]]
     for rid, fields in others.items():

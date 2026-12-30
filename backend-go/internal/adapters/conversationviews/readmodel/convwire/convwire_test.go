@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"maps"
 	"math"
 	"os"
 	"slices"
@@ -60,11 +61,11 @@ func decodeRows(t *testing.T, c oracleCase) []readmodel.Served {
 func run(c oracleCase, rows []readmodel.Served) (json.RawMessage, error) {
 	switch c.Kind {
 	case "list":
-		return EncodeList(rows)
+		return EncodeList(rows, nil)
 	case "compact-list":
-		return EncodeCompactList(rows)
+		return EncodeCompactList(rows, nil)
 	}
-	return Encode(rows[0])
+	return Encode(rows[0], nil)
 }
 
 // TestOracle scores every recorded case: the same JSON as Python after canonicalization (key
@@ -258,7 +259,7 @@ func TestRefusesGoTypesDocstoreDoesNotProduce(t *testing.T) {
 		"id": "c", "created_at": time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC), "started_at": nil,
 		"finished_at": nil, "structured": map[string]any{}, "suggested_summarization_apps": []string{"a"},
 	}
-	if _, err := Encode(row); !errors.Is(err, ErrUnproven) {
+	if _, err := Encode(row, nil); !errors.Is(err, ErrUnproven) {
 		t.Fatalf("want ErrUnproven for []string, got %v", err)
 	}
 }
@@ -404,7 +405,7 @@ func BenchmarkEncodeLongTranscript(b *testing.B) {
 		"finished_at": nil, "structured": map[string]any{"title": "t"}, "transcript_segments": segs}
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, err := Encode(row); err != nil {
+		if _, err := Encode(row, nil); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -428,9 +429,28 @@ func TestPackedAudioDetail(t *testing.T) {
 		if err != nil || !bytes.Equal(want, got) {
 			t.Fatalf("packed detail changed: %v", err)
 		}
+		bad := make(readmodel.Served)
+		maps.Copy(bad, rows[0])
+		bad["id"] = "bad"
+		bad["audio_files"] = []any{map[string]any{"chunk_timestamps": []any{1.0}, "chunk_spans": "z1:bad"}, f}
+		for _, encode := range []func([]readmodel.Served, func()) (json.RawMessage, error){EncodeList, EncodeCompactList} {
+			damaged := 0
+			data, encodeErr := encode([]readmodel.Served{bad, readmodel.Served(rows[0])}, func() { damaged++ })
+			if damaged != 1 {
+				t.Fatalf("counted %d damaged files, want one", damaged)
+			}
+			var page []map[string]any
+			if encodeErr != nil || json.Unmarshal(data, &page) != nil || len(page) != 2 {
+				t.Fatalf("damaged audio broke page: %v", encodeErr)
+			}
+			if page[0]["audio_status"] != "sound unavailable" || page[0]["conversation_audio"] != nil || len(asList(page[0]["audio_files"])) != 1 || bytes.Contains(data, []byte("z1:")) || !bytes.Contains(data, []byte("10.125")) {
+				t.Fatal("incorrect page with damaged recording")
+			}
+		}
 		f["chunk_timestamps"] = []any{10.1249}
-		if _, err := run(c, rows); !errors.Is(err, ErrInvalid) {
-			t.Fatalf("wrong count: %v", err)
+		got, err = run(c, rows)
+		if err != nil || !bytes.Contains(got, []byte("sound unavailable")) || bytes.Contains(got, []byte("z1:")) {
+			t.Fatalf("wrong count should affect only playback: %v", err)
 		}
 		return
 	}

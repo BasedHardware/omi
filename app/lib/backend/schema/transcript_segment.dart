@@ -272,7 +272,6 @@ class TranscriptSegment {
   /// the display does not. Assigning a person keeps everyone's number; tagging a speaker as the
   /// owner removes them from the count.
   static int getDisplaySpeakerId(int speakerId, List<TranscriptSegment> segments) {
-    final ordinals = SpeakerNames.denseOrdinals(segments);
-    return ordinals[speakerId] ?? ordinals.length + 1;
+    return SpeakerNames.displayOrdinal(speakerId, segments);
   }
 }

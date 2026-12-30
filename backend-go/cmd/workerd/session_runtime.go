@@ -107,6 +107,8 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 			return sessionprivacy.OwnerPending(ctx, docs, uid)
 		},
 		nativeRecord: s.nativeRecord,
+		recordSlots:  make(chan struct{}, recordReadSlots),
+		walkRecord:   s.recordReader(storage.Objects, docs, &codec),
 		saverKey:     []byte(s.saverKey), pullAudio: s.pullAudio,
 		intake:         session.Intake{Queue: q, Store: store, Objects: objects},
 		observeInvalid: func(detail string) { invalid.WithLabelValues(detail).Inc() },
@@ -209,14 +211,14 @@ func registerSessionMetrics(registry *prometheus.Registry, store *sessionstore.S
 	operations = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_session_firestore_operations_total",
 		Help: "Firestore document operation attempts made by the Go session log."}, []string{"path", "operation"})
 	intakes = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_go_batch_intake_total",
-		Help: "Go Batch workerd admission RPCs with a success, a service error, or expired: refused because the owner proof expired before the admission could commit."}, []string{"outcome"})
+		Help: "Workerd admission outcomes including expired proofs and native record capacity or deadline refusals."}, []string{"outcome"})
 	invalid = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "omi_go_batch_admission_invalid_total",
 		Help: "Session admission HTTP 422 responses by validation site.",
 	}, []string{"detail"})
 	units := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_go_batch_completed_units_total",
 		Help: "Go Batch units newly settled successfully or admitted as silent."}, []string{"outcome"})
-	for _, outcome := range []string{"ok", "error", "expired"} {
+	for _, outcome := range []string{"ok", "error", "expired", "record_busy", "record_timeout"} {
 		intakes.WithLabelValues(outcome)
 	}
 	for _, outcome := range []string{"complete", "silent"} {
@@ -480,22 +482,4 @@ func (s *sessionRuntime) observeStep(phase string, err error) {
 		}
 		s.steps.WithLabelValues(phase, outcome).Inc()
 	}
-}
-
-func newDeletionMetrics(registry *prometheus.Registry) func(string, string) {
-	checks := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_session_vendor_deletion_checks_total", Help: "Deletion checks by boundary and outcome, including discarded provider replies."}, []string{"stage", "outcome"})
-	registry.MustRegister(checks)
-	return func(stage, outcome string) { checks.WithLabelValues(stage, outcome).Inc() }
-}
-
-func newServerTextMetrics(registry *prometheus.Registry) func(string, string) {
-	checks := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_session_server_text_checks_total",
-		Help: "Checks before sound reaches a recogniser whether its owner allows server text, by recogniser and outcome."}, []string{"recogniser", "outcome"})
-	for _, recogniser := range []string{"gpu", "vendor"} {
-		for _, outcome := range []string{"allow", "off", "unavailable"} {
-			checks.WithLabelValues(recogniser, outcome)
-		}
-	}
-	registry.MustRegister(checks)
-	return func(recogniser, outcome string) { checks.WithLabelValues(recogniser, outcome).Inc() }
 }

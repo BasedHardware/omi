@@ -90,6 +90,7 @@ from utils.batch_pipeline.intake_support import (
     next_unit,
     select_intake_route,
     source_decode_context,
+    status_receipt,
     sync_unavailable_response,
     start_response as start_response,
     upload_capture_trust,
@@ -504,10 +505,8 @@ def durable_status(store, uid: str, job_id: str, *, poll: bool = False) -> dict 
             )
         )
         if status == 'completed' and experiment('batch_frame_outcomes', uid):
-            # Experiment batch_frame_outcomes: the completed result also names which source
-            # frames became text and which were evaluated and are empty. Computed from the
-            # intake and unit rows this read already holds; a held, failed or unattributable
-            # unit gets no verdict, and a copy keeps the ledger's own result untouched.
+            # Use the already-read units to mark text or empty frames on a copy.
+            # Held, failed or unattributable units get no verdict.
             result = frame_outcomes.attach(result, intake, jobs)
         answer = {
             'job_id': job_id,
@@ -527,7 +526,7 @@ def durable_status(store, uid: str, job_id: str, *, poll: bool = False) -> dict 
             # A new month restores allowance, but held work still needs an explicit release.
             answer.update(reason_code=ALLOWANCE_HELD_REASON_CODE, poll_after_ms=300000)
         waits_for_release = status == 'processing' and not recovering and _waiting_on_backlog_release(jobs)
-        return answer
+        return status_receipt(answer, jobs)
 
     status = store.run(read)
     if status is not None and '_coalescing_intake' in status:

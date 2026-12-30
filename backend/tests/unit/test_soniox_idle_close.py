@@ -16,6 +16,7 @@ from utils.stt.soniox import SafeSonioxSocket
 from utils.stt.soniox_idle import IdleSonioxSocket, SonioxIdleBudget
 from utils.stt.vad_gate import GatedSTTSocket, VADStreamingGate
 from utils.stt.live_failure import send_live_stt_audio
+from utils.stt.language_policy import LiveLanguageObservations, LiveLanguageProfile, observe_live_segments
 
 
 class Peer:
@@ -70,6 +71,68 @@ async def settle():
     # No wall sleeps or ONNX work: deterministic event-loop scheduling only.
     for _ in range(12):
         await asyncio.sleep(0)
+
+
+@pytest.mark.asyncio
+async def test_idle_reopen_uses_final_word_majority_and_forgets_rotated_conversation(monkeypatch):
+    monkeypatch.setenv('SONIOX_API_KEY', 'fake')
+    monkeypatch.setattr(soniox, 'idle_close_seconds', lambda: 20)
+    monkeypatch.setenv('SONIOX_IDLE_NO_FRAMES_SECONDS', '20')
+    peers = []
+
+    async def dial(*args, **kwargs):
+        peers.append(Peer())
+        return peers[-1]
+
+    monkeypatch.setattr(soniox.websockets, 'connect', dial)
+    host = SimpleNamespace(current='first', spawn=None)
+    profile = LiveLanguageProfile.create('ja', multi=True, uid='u', current_conversation_id=lambda: host.current)
+    host.language_observations = LiveLanguageObservations(profile)
+    seen = []
+
+    def receive(segments):
+        for segment in segments:
+            segment['_conversation_id'] = 'first'
+        observe_live_segments(host, segments, 'soniox')
+        seen.extend(segments)
+
+    socket = await soniox.process_audio_soniox(receive, 16000, 'multi', profile=profile)
+    assert isinstance(socket, IdleSonioxSocket)
+    try:
+        assert json.loads(peers[0].sent[0])['language_hints'] == ['ja', 'en']
+        codes = ['ja', 'ja', 'ar', 'ja', 'ja', 'ja']
+        peers[0].frames.put_nowait(
+            {
+                'tokens': [
+                    dict(
+                        text='こんにちは ' if code == 'ja' else 'مرحبا ',
+                        language=code,
+                        is_final=True,
+                        start_ms=i * 100,
+                        end_ms=i * 100 + 90,
+                    )
+                    for i, code in enumerate(codes)
+                ]
+            }
+        )
+        await settle()
+        assert len(seen) == 6 and seen[2]['text'] == 'مرحبا'
+        assert all('_provider_language' not in segment for segment in seen)
+        assert host.language_observations.out_codes == {'ar': 1}
+        now = soniox_idle.time.monotonic()
+        for owner, expected in [('first', ['ja']), ('second', ['ja', 'en'])]:
+            host.current = owner
+            now += 120
+            assert socket.check_no_frames(now) is None
+            assert socket.send(b'\x01\x00')
+            assert await socket.complete_send()
+            config = json.loads(peers[-1].sent[0])
+            assert config['language_hints'] == expected
+            assert config['enable_language_identification'] and not config.get('language_hints_strict')
+        votes = profile.conversation
+        assert votes and (votes.majority_opens, votes.isolated_switches, votes.labelled_triples) == (1, 1, 4)
+    finally:
+        await socket.drain_and_close()
 
 
 @pytest.mark.parametrize('value', ['0', 'off'])
