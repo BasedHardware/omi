@@ -81,6 +81,7 @@ type listRead struct {
 // WithList wires the list read components and the counters they report to.
 func (s *Store) WithList(cfg ListConfig, clk clock.Clock, m *ReadMetrics) *Store {
 	s.list = &listRead{cfg: cfg, clk: clk, metrics: m}
+	s.CardHome = cfg.Home
 	return s
 }
 

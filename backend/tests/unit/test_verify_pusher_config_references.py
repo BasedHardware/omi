@@ -320,6 +320,8 @@ def test_rendered_dev_pusher_direct_bindings_match_source_contract(preflight: Si
         "FSR_SERVING_CONFIG_TTL_SECONDS": "60",
         "ACTION_ITEMS_PAGE_CACHE_TTL_SECONDS": "30",
         "CANDIDATES_COMPATIBILITY_CACHE_TTL_SECONDS": "30",
+        "GO_RECORDING_STATE_READS": "false",
+        "GO_OWNER_RETRY": "false",
         "GO_RECORDING_SHADOW": "false",
         "GO_RECORD_SEAL": "false",
         "GOOGLE_CLOUD_PROJECT": "based-hardware-dev",

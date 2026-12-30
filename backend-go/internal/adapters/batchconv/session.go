@@ -22,6 +22,7 @@ const (
 
 // SessionWriter publishes session conversations with document and privacy fences.
 type SessionWriter struct {
+	RecordingReads     bool
 	Docs               *docstore.Store
 	Codec              crypt.Codec
 	Clock              clock.Clock
@@ -195,6 +196,13 @@ func (s SessionWriter) createSessionPlaceholder(tx *docstore.Tx, path string, us
 		return err
 	}
 	s.count(path, "write", 1)
+	if s.RecordingReads {
+		state := "transcribing"
+		if row.AllowanceHeld {
+			state = "held"
+		}
+		stampRecording(fields, state, row.ID)
+	}
 	return tx.Create(ref, fields)
 }
 
@@ -440,6 +448,9 @@ func (s SessionWriter) sessionFields(row session.Session, spans []rules.SessionS
 	}
 	for _, field := range remove {
 		fields[field] = nil
+	}
+	if s.RecordingReads {
+		stampTranscript(fields, row.ID, len(segments))
 	}
 	return fields, nil
 }

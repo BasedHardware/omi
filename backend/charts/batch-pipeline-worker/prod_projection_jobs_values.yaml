@@ -1,3 +1,5 @@
+GO_RECORDING_STATE_READS: "false"
+GO_OWNER_RETRY: "false"
 GO_RECORD_SEAL: "false"
 GO_RECORDING_SHADOW: "false"
 # Scope this overlay to the projection jobs packet. The chart renderer is

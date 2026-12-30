@@ -152,3 +152,18 @@ func (s *Store) finalOutcome(outcome string, n int) {
 		s.observeFinal(outcome, n)
 	}
 }
+
+// Owner retries have an independent rolling 24-hour limit across all replicas.
+func reserveOwner(ctx context.Context, tx pgx.Tx, seconds, limit float64) error {
+	if _, err := tx.Exec(ctx, "LOCK TABLE recording_retry_budget IN EXCLUSIVE MODE"); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, "DELETE FROM recording_retry_budget WHERE opened_at<=statement_timestamp()-interval '24 hours'"); err != nil {
+		return err
+	}
+	tag, err := tx.Exec(ctx, `INSERT INTO recording_retry_budget(seconds) SELECT $1::float8 WHERE (SELECT COALESCE(sum(seconds),0) FROM recording_retry_budget)+$1 <= $2`, seconds, limit)
+	if err == nil && tag.RowsAffected() == 0 {
+		return ErrRetryCap
+	}
+	return err
+}
