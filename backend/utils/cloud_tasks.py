@@ -470,6 +470,7 @@ def enqueue_named_task(
     invoker_sa: Optional[str] = None,
     schedule_at: Optional[int] = None,
     timeout: Optional[float] = None,
+    dispatch_deadline_seconds: int = DISPATCH_DEADLINE_SECONDS,
 ) -> bool:
     """Enqueue one named HTTP task. Duplicate names are treated as success —
     Cloud Tasks deduplicates named tasks. Any other failure raises.
@@ -497,7 +498,7 @@ def enqueue_named_task(
                 audience=audience or _oidc_audience(),
             ),
         ),
-        dispatch_deadline=duration_pb2.Duration(seconds=DISPATCH_DEADLINE_SECONDS),
+        dispatch_deadline=duration_pb2.Duration(seconds=dispatch_deadline_seconds),
         schedule_time=timestamp_pb2.Timestamp(seconds=schedule_at) if schedule_at is not None else None,
     )
     try:
@@ -822,6 +823,73 @@ def verify_conversation_batch_purge_cloud_tasks_oidc(request: Request) -> int:
     """Audience is this handler's own URL, minted from the same env as the task URL."""
     return verify_configured_cloud_tasks_oidc(
         request, audience=_conversation_batch_purge_handler_url(), invoker_sa=_invoker_sa()
+    )
+
+
+FRAME_REQUEST_CLEANUP_QUEUE = 'frame-request-cleanup'
+FRAME_REQUEST_CLEANUP_PATH = '/v1/frame-request-cleanups/run'
+FRAME_REQUEST_CLEANUP_DISPATCH_DEADLINE_SECONDS = 15
+FRAME_REQUEST_CLEANUP_DELAY_SECONDS = 60 * 60
+
+
+def _frame_request_cleanup_handler_url() -> str:
+    return os.getenv('FRAME_REQUEST_CLEANUP_TASKS_HANDLER_URL', '').strip()
+
+
+def _frame_request_cleanup_audience() -> str:
+    return os.getenv('FRAME_REQUEST_CLEANUP_TASKS_OIDC_AUDIENCE', '').strip() or _frame_request_cleanup_handler_url()
+
+
+def is_frame_request_cleanup_dispatch_configured() -> bool:
+    """True only when the deferred cleanup queue has a complete binding."""
+    return bool(
+        os.getenv('SYNC_TASKS_PROJECT', '').strip()
+        and os.getenv('SYNC_TASKS_LOCATION', '').strip()
+        and os.getenv('FRAME_REQUEST_CLEANUP_TASKS_QUEUE', '').strip() == FRAME_REQUEST_CLEANUP_QUEUE
+        and _frame_request_cleanup_handler_url()
+        and _invoker_sa()
+    )
+
+
+def enqueue_frame_request_cleanup(uid: str, conversation_id: str, storage_id: str) -> bool:
+    """Schedule one delayed, point-addressed cleanup for a durable frame receipt."""
+    owner = uid.strip()
+    conversation = conversation_id.strip()
+    storage = storage_id.strip()
+    if not owner or not conversation or not storage or '/' in owner or '/' in conversation or '/' in storage:
+        raise ValueError('frame cleanup identities are invalid')
+    if os.getenv('FRAME_REQUEST_CLEANUP_TASKS_QUEUE', '').strip() != FRAME_REQUEST_CLEANUP_QUEUE:
+        raise TaskBindingError('frame request cleanup queue is not configured')
+    handler = _frame_request_cleanup_handler_url()
+    invoker = _invoker_sa()
+    if not handler or not _frame_request_cleanup_audience() or not invoker:
+        raise TaskBindingError('frame request cleanup task binding is incomplete')
+
+    digest = hashlib.sha256(f'{owner}\0{conversation}\0{storage}'.encode()).hexdigest()[:32]
+    task_id = f'frame-cleanup-{digest}'
+    return enqueue_named_task(
+        FRAME_REQUEST_CLEANUP_QUEUE,
+        handler,
+        task_id,
+        {'uid': owner, 'conversation_id': conversation, 'storage_id': storage},
+        audience=_frame_request_cleanup_audience(),
+        invoker_sa=invoker,
+        schedule_at=int(time.time()) + FRAME_REQUEST_CLEANUP_DELAY_SECONDS,
+        timeout=5,
+        dispatch_deadline_seconds=FRAME_REQUEST_CLEANUP_DISPATCH_DEADLINE_SECONDS,
+    )
+
+
+def verify_frame_request_cleanup_cloud_tasks_oidc(request: Request) -> int:
+    """Accept only the frame cleanup queue's authenticated backend-sync tasks."""
+    queue = os.getenv('FRAME_REQUEST_CLEANUP_TASKS_QUEUE', '').strip()
+    if queue != FRAME_REQUEST_CLEANUP_QUEUE or request.headers.get('x-cloudtasks-queuename') != queue:
+        raise HTTPException(status_code=403, detail='Unexpected frame cleanup queue')
+    return verify_configured_cloud_tasks_oidc(
+        request,
+        audience=_frame_request_cleanup_audience(),
+        invoker_sa=_invoker_sa(),
+        log_failure=False,
     )
 
 

@@ -93,6 +93,10 @@ def _deletion_receipt_id(conversation_id: str, storage_id: str) -> str:
     return hashlib.sha256(f"{conversation_id}\0{storage_id}".encode("utf-8")).hexdigest()
 
 
+def _storage_receipt_id(storage_id: str) -> str:
+    return hashlib.sha256(storage_id.encode("utf-8")).hexdigest()
+
+
 def persist_conversation_frame_deletion_outbox(
     uid: str,
     conversation_id: str,
@@ -120,6 +124,41 @@ def persist_conversation_frame_deletion_outbox(
             },
             merge=True,
         )
+        # The orphan receipt is also the worker's point-addressed custody record.
+        # Merge instead of replacing so an in-flight promotion keeps its request
+        # and source ids while conversation deletion marks it safe to collect.
+        _orphan_collection(uid, firestore_client=client).document(_storage_receipt_id(storage_id)).set(
+            {
+                "storage_id": storage_id,
+                "conversation_id": conversation_id,
+                "cleanup_ready": True,
+                "cleanup_next_attempt_at": current,
+                "cleanup_attempts": 0,
+                "kind": "conversation_delete",
+            },
+            merge=True,
+        )
+
+
+def get_frame_request_cleanup_receipts(
+    uid: str,
+    conversation_id: str,
+    storage_id: str,
+    *,
+    firestore_client: Any | None = None,
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """Read only the two point receipts addressed by one cleanup task."""
+
+    orphan = _orphan_collection(uid, firestore_client=firestore_client).document(_storage_receipt_id(storage_id)).get()
+    deletion = (
+        _deletion_outbox_collection(uid, firestore_client=firestore_client)
+        .document(_deletion_receipt_id(conversation_id, storage_id))
+        .get()
+    )
+    return (
+        (orphan.to_dict() or {}) if orphan.exists else None,
+        (deletion.to_dict() or {}) if deletion.exists else None,
+    )
 
 
 def _delete_frame_debt(reference) -> None:
@@ -357,7 +396,7 @@ def reserve_frame_promotion_copy(
         client.collection(USERS_COLLECTION).document(owner_uid).collection(CONVERSATION_DELETION_TOMBSTONES_COLLECTION)
     )
     receipt_ref = _orphan_collection(owner_uid, firestore_client=client).document(
-        hashlib.sha256(permanent_storage_id.encode("utf-8")).hexdigest()
+        _storage_receipt_id(permanent_storage_id)
     )
     transaction = client.transaction()
 
@@ -373,12 +412,29 @@ def reserve_frame_promotion_copy(
             raise ValueError("uploaded frame request has no conversation")
 
         if tombstones.document(request.conversation_id).get(transaction=transaction).exists:
+            transaction.set(
+                receipt_ref,
+                {
+                    "storage_id": permanent_storage_id,
+                    "temporary_storage_id": request.storage_id,
+                    "request_id": request_id,
+                    "conversation_id": request.conversation_id,
+                    "cleanup_state": FrameRequestCleanupState.pending.value,
+                    "cleanup_ready": True,
+                    "cleanup_attempts": 0,
+                    "cleanup_next_attempt_at": current,
+                    "created_at": current,
+                    "kind": "promotion_copy",
+                },
+                merge=True,
+            )
             return False
 
         transaction.set(
             receipt_ref,
             {
                 "storage_id": permanent_storage_id,
+                "temporary_storage_id": request.storage_id,
                 "request_id": request_id,
                 "conversation_id": request.conversation_id,
                 "cleanup_state": FrameRequestCleanupState.pending.value,
@@ -389,7 +445,7 @@ def reserve_frame_promotion_copy(
                 "created_at": current,
                 "kind": "promotion_copy",
             },
-            merge=False,
+            merge=True,
         )
         return True
 
@@ -415,6 +471,7 @@ def reserve_frame_storage_cleanup(
             "storage_id": storage_id,
             "request_id": request_id,
             "cleanup_state": FrameRequestCleanupState.pending.value,
+            "cleanup_ready": True,
             "cleanup_attempts": 0,
             "cleanup_next_attempt_at": current + timedelta(hours=1),
             "created_at": current,
@@ -430,9 +487,14 @@ def acknowledge_frame_storage_cleanup(
     *,
     firestore_client: Any | None = None,
 ) -> None:
-    _orphan_collection(uid, firestore_client=firestore_client).document(
-        hashlib.sha256(storage_id.encode("utf-8")).hexdigest()
-    ).delete()
+    _orphan_collection(uid, firestore_client=firestore_client).document(_storage_receipt_id(storage_id)).delete()
+
+
+def delete_frame_request_row(uid: str, request_id: str, *, firestore_client: Any | None = None) -> None:
+    """Delete one known request row without reading or scanning its collection."""
+
+    if request_id and "/" not in request_id and "\\" not in request_id:
+        _collection(uid, firestore_client=firestore_client).document(request_id).delete()
 
 
 def enqueue_frame_request(

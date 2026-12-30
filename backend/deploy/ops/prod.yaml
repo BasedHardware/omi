@@ -270,3 +270,13 @@ cloud_tasks:
     max_attempts: -1
     min_backoff: 10s
     max_backoff: 300s
+  frame-request-cleanup:
+    # SCA-7990: disabled until Release routes the workflow touch. Region is us-central1.
+    # Ceiling: one delivery/minute, 10s request, 0.5 vCPU / 0.5 GiB modeled allocation;
+    # 1,440 deliveries/day, 2,880 point reads/day, and $0.15/day gross at the full cap.
+    enabled: false
+    max_concurrent_dispatches: 1
+    max_dispatches_per_second: 0.016666
+    max_attempts: -1
+    min_backoff: 60s
+    max_backoff: 600s

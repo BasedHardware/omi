@@ -939,6 +939,13 @@ environment_shared:
             secret: SCREEN_FRAME_SIGNING_SECRET
             version: latest
         env:
+          FRAME_REQUEST_CLEANUP_TASKS_QUEUE:
+            value: frame-request-cleanup
+            category: reliability
+          FRAME_REQUEST_CLEANUP_TASKS_HANDLER_URL:
+            env_var: FRAME_REQUEST_CLEANUP_TASKS_HANDLER_URL
+            default: ''
+            category: reliability
           GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
           TRIAL_DECLINE_PUSH_MODE: {value: 'off', category: rollout}
           CONVERSATION_TERMINAL_FAMILY_MODE: {value: 'on', category: ops_kill}
@@ -1365,6 +1372,13 @@ environment_shared:
             secret: GOOGLE_MAPS_API_KEY
             version: latest
         env:
+          FRAME_REQUEST_CLEANUP_TASKS_QUEUE:
+            value: frame-request-cleanup
+            category: reliability
+          FRAME_REQUEST_CLEANUP_TASKS_HANDLER_URL:
+            env_var: FRAME_REQUEST_CLEANUP_TASKS_HANDLER_URL
+            default: ''
+            category: reliability
           GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
           TRIAL_DECLINE_PUSH_MODE: {value: 'off', category: rollout}
           CONVERSATION_TERMINAL_FAMILY_MODE: {value: 'on', category: ops_kill}

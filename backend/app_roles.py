@@ -135,6 +135,7 @@ from routers import (
     desktop_realtime,
     desktop_screen_crisp,
     frame_requests,
+    frame_request_cleanup_tasks,
     retired_app_client_contracts,
     desktop_tts_updates,
     stt,
@@ -318,6 +319,10 @@ ROUTER_MOUNTS: tuple[Mount, ...] = (
     Mount(desktop_realtime, roles=API_REALTIME),
     Mount(desktop_screen_crisp),
     Mount(frame_requests),
+    Mount(
+        frame_request_cleanup_tasks,
+        roles=frozenset({AppRole.WORKERS}),
+    ),  # Cloud Tasks /v1/frame-request-cleanups/run
     Mount(retired_app_client_contracts),
     Mount(desktop_tts_updates),
     Mount(screen_frames),

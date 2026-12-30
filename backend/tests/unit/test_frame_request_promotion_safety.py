@@ -9,7 +9,8 @@ from PIL import Image
 from database.frame_requests import attach_frame_request_to_conversation
 from database import frame_requests as frame_requests_db
 from models.frame_request import FrameRequest, FrameRequestCleanupState, FrameRequestPromotion, FrameRequestState
-from routers import frame_requests
+from routers import frame_request_cleanup_tasks, frame_requests
+from services import frame_request_cleanup
 from utils.retrieval import frame_request_authority
 
 
@@ -360,7 +361,9 @@ def test_promotion_reservation_is_fenced_by_conversation_tombstone(monkeypatch, 
 
     assert reserved is (not deletion_tombstone_exists)
     if deletion_tombstone_exists:
-        transaction.set.assert_not_called()
+        transaction.set.assert_called_once()
+        assert transaction.set.call_args.args[0] is receipt_ref
+        assert transaction.set.call_args.args[1]["cleanup_ready"] is True
     else:
         transaction.set.assert_called_once()
         assert transaction.set.call_args.args[0] is receipt_ref
@@ -409,7 +412,7 @@ async def test_promote_frame_request_maps_tombstone_rejection_to_404(monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_failed_rejection_cleanup_retries_on_promotion_request_without_account_delete(monkeypatch):
+async def test_failed_rejection_cleanup_redelivers_cloud_task_without_account_delete(monkeypatch):
     request = _request(FrameRequestState.uploaded)
     state = {
         "tombstoned": False,
@@ -446,6 +449,7 @@ async def test_failed_rejection_cleanup_retries_on_promotion_request_without_acc
         # because the promotion receipt already exists.
         events.append("delete-drained-destination-before-copy-finished")
         state["tombstoned"] = True
+        state["promotion_cleanup_ready"] = True
         delete_request_rows("user-1", "conversation-1")
         state["permanent_object"] = True
         events.append("copy-finished-after-delete-drain")
@@ -456,6 +460,10 @@ async def test_failed_rejection_cleanup_retries_on_promotion_request_without_acc
             if state["permanent_delete_attempts"] == 1:
                 events.append("permanent-cleanup-failed")
                 raise RuntimeError("transient storage failure")
+            if state["permanent_delete_attempts"] == 2:
+                state["permanent_object"] = False
+                events.append("task-stopped-after-storage-delete")
+                raise RuntimeError("worker stopped before receipt acknowledgement")
             state["permanent_object"] = False
         elif storage_id == "storage-1":
             state["temporary_object"] = False
@@ -498,16 +506,77 @@ async def test_failed_rejection_cleanup_retries_on_promotion_request_without_acc
     assert state["request_row"] is True
     assert "acknowledged:permanent-1" not in events
 
-    with pytest.raises(HTTPException) as retry:
-        await frame_requests.promote_frame_request("frame-1", promotion, uid="user-1")
+    def get_cleanup_receipts(_uid, conversation_id, storage_id):
+        if storage_id == "permanent-1" and state["promotion_receipt"]:
+            return (
+                {
+                    "storage_id": storage_id,
+                    "request_id": "frame-1",
+                    "conversation_id": conversation_id,
+                    "cleanup_ready": state["promotion_cleanup_ready"],
+                    "cleanup_next_attempt_at": datetime.now(timezone.utc),
+                },
+                None,
+            )
+        if storage_id == "storage-1" and state["temporary_receipt"]:
+            return (
+                {
+                    "storage_id": storage_id,
+                    "request_id": "frame-1",
+                    "conversation_id": conversation_id,
+                    "cleanup_ready": True,
+                    "cleanup_next_attempt_at": datetime.now(timezone.utc),
+                },
+                None,
+            )
+        return None, None
 
-    assert retry.value.status_code == 404
-    assert retry.value.detail == "frame_request_not_found"
+    class TaskRequest:
+        async def json(self):
+            return {"uid": "user-1", "conversation_id": "conversation-1", "storage_id": self.storage_id}
+
+        def __init__(self, storage_id):
+            self.storage_id = storage_id
+
+    async def task_run_blocking(_executor, function, *args, **kwargs):
+        return function(*args, **kwargs)
+
+    def remove_request_row(_uid, _request_id):
+        state["request_row"] = False
+
+    def delete_pixels_for_user(uid, storage_ids):
+        for storage_id in storage_ids:
+            delete_pixels(uid, storage_id)
+
+    monkeypatch.setattr(frame_requests_db, "get_frame_request_cleanup_receipts", get_cleanup_receipts)
+    monkeypatch.setattr(frame_requests_db, "delete_frame_request_row", remove_request_row)
+    monkeypatch.setattr(frame_requests_db, "acknowledge_frame_storage_cleanup", acknowledge)
+    monkeypatch.setattr(frame_request_cleanup_tasks, "run_blocking", task_run_blocking)
+    monkeypatch.setattr(frame_request_cleanup, "delete_frame_request_pixels_for_user", delete_pixels_for_user)
+
+    first_delivery = await frame_request_cleanup_tasks.run_frame_request_cleanup(
+        TaskRequest("permanent-1"), _retry_count=0
+    )
+    assert first_delivery.status_code == 409
+    assert state["permanent_object"] is False
+    assert state["promotion_receipt"] is True
+
+    redelivery = await frame_request_cleanup_tasks.run_frame_request_cleanup(TaskRequest("permanent-1"), _retry_count=1)
+    assert redelivery.status_code == 200
+
+    temporary_delivery = await frame_request_cleanup_tasks.run_frame_request_cleanup(
+        TaskRequest("storage-1"), _retry_count=0
+    )
+    assert temporary_delivery.status_code == 200
+
     assert state["permanent_object"] is False
     assert state["temporary_object"] is False
     assert state["promotion_receipt"] is False
     assert state["temporary_receipt"] is False
     assert state["request_row"] is False
-    assert state["permanent_delete_attempts"] == 2
-    assert events[-3:] == ["acknowledged:permanent-1", "acknowledged:storage-1", "request-row-removed"]
+    assert state["permanent_delete_attempts"] == 3
+    assert events[-2:] == [
+        "acknowledged:permanent-1",
+        "acknowledged:storage-1",
+    ]
     assert not any("account deletion" in event for event in events)

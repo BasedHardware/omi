@@ -12,6 +12,7 @@ from utils.retrieval.frame_request_storage import (
     delete_frame_request_pixels_for_user,
     download_frame_request_pixels,
 )
+from utils.cloud_tasks import enqueue_frame_request_cleanup, is_frame_request_cleanup_dispatch_configured
 
 
 def read_conversation_frame(
@@ -68,6 +69,9 @@ def delete_conversation_and_frame_evidence(
     )
     storage_ids = list(dict.fromkeys(photo_storage_ids + request_storage_ids))
     frame_requests_db.persist_conversation_frame_deletion_outbox(uid, conversation_id, storage_ids)
+    if is_frame_request_cleanup_dispatch_configured():
+        for storage_id in storage_ids:
+            enqueue_frame_request_cleanup(uid, conversation_id, storage_id)
     # Deletion inventory must survive a previous attempt that removed the
     # pointer's blob but failed before metadata cleanup.
     try:
@@ -84,6 +88,7 @@ def delete_conversation_and_frame_evidence(
         try:
             delete_frame_request_pixels_for_user(uid, [storage_id])
             frame_requests_db.acknowledge_conversation_frame_deletion(uid, conversation_id, storage_id)
+            frame_requests_db.acknowledge_frame_storage_cleanup(uid, storage_id)
         except Exception as error:
             raise object_lake.LakeFetchError("Frame evidence storage deletion is unavailable") from error
     if default_deleter is not None:

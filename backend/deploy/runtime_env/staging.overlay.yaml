@@ -33,6 +33,8 @@ cloud_run:
   # Inputs the prod deploy action supplies through env_var entries.
   env_inputs:
     ACCOUNT_DELETION_HANDLER_URL: '{run_url:backend-sync}/v1/users/account-deletion-wipes/run'
+    FRAME_REQUEST_CLEANUP_TASKS_QUEUE: frame-request-cleanup
+    FRAME_REQUEST_CLEANUP_TASKS_HANDLER_URL: ''
     LISTEN_FINALIZATION_TASKS_HANDLER_URL: '{run_url:backend-sync}/v1/conversation-finalization-jobs/run'
     LISTEN_FINALIZATION_TASKS_INVOKER_SA: staging-tasks-invoker@based-hardware-dev.iam.gserviceaccount.com
     SYNC_TASKS_HANDLER_URL: '{run_url:backend-sync}/v2/sync-jobs/run'
@@ -137,6 +139,7 @@ cloud_run:
     JOBSTORE_PG_USER: staging-runtime@based-hardware-dev.iam
   # Queue names: every *_QUEUE value is mapped prod name -> staging name; unmapped prod queues fail compose.
   queue_map:
+    frame-request-cleanup: staging-frame-request-cleanup
     sync-jobs: staging-sync-jobs
     sync-jobs-fresh: staging-sync-jobs-fresh
     sync-backfill: staging-sync-backfill
