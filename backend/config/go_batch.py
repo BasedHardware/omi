@@ -211,5 +211,8 @@ def record_wal_route_enabled() -> bool:
 
 
 def declared_server_batch_native_record_enabled() -> bool:
-    """Opt in to new declared Record claims. Existing claims settle independently."""
+    """Opt in to new declared Record claims. Existing claims settle independently.
+
+    While on, a free owner who was on Go gets no ready text (``free_ready_unpaid``): these claims are not counted there.
+    """
     return os.getenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED') == 'true'

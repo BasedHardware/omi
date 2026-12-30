@@ -332,6 +332,7 @@ MAX_EVIDENCE_BYTES = 64 << 20  # workerd stops adding results at 4 MiB, but alwa
 PAID_RELEASE_PATH = '/internal/batch/session-paid-release'
 COVER_DUE_PATH = '/internal/batch/session-cover-due'
 USAGE_PATH = '/internal/batch/session-usage'
+WAITING_PATH = '/internal/batch/session-waiting'
 PAID_RELEASE_STATES = frozenset({'processing', 'none', 'capped', 'unpaid'})
 
 
@@ -529,6 +530,14 @@ def usage(uid):
         'fresh': fresh if isinstance(fresh, dict) else {},
         'metered': metered if isinstance(metered, dict) else {},
     }
+
+
+def waiting(uid):
+    """``{period: seconds}``, the most ``usage`` can still grow by without a new upload, or None from an older workerd."""
+    reply = _call('GET', WAITING_PATH, uid, timeout=5, token_timeout=2)
+    if not (isinstance(reply, dict) and reply.get('version') == 1 and isinstance(reply.get('waiting'), dict)):
+        return None
+    return reply['waiting']
 
 
 def native_record_ready(uid: str, *, declared_server_batch=False) -> bool:

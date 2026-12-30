@@ -71,6 +71,7 @@ from database.batch_pipeline_transaction_labels import (
 )
 from utils.sync.stage import collection_name
 from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, status_read_budget
+from utils.batch_pipeline.held_terminal import HELD_FIELDS, HELD_STATES, MAX_HELD, may_come_back
 from utils.batch_pipeline.input_retention import (
     INPUT_AGE_DELETED_FIELD,
     age_deleted,
@@ -91,6 +92,7 @@ PROJECTION_ASSIGNMENT_STATES = ('pending',)
 
 T = TypeVar('T')
 logger = logging.getLogger(__name__)
+PREFETCH_ROWS = 300
 _SYNC_READ_LEVERS = {
     'http:/v2/sync-local-files': 'sync_upload_transaction_reads',
     'http:/v2/sync-local-files/{job_id}': 'sync_status_transaction_reads',
@@ -150,6 +152,7 @@ class Store(Protocol):
     def held_merge_owners(self, limit: int, *, after: str | None = None) -> list[tuple[str, str | None]]: ...
     def allowance_owners(self, now: float, limit: int) -> list[str]: ...
     def allowance_page(self, owner_key: str | None, after, limit: int, *, before=None) -> list[str]: ...
+    def unsettled_pieces(self, owner_key: str, limit: int) -> list[str]: ...
 
 
 def contention_tables(view: 'FirestoreTransaction') -> tuple[str, str]:
@@ -217,18 +220,16 @@ class FirestoreTransaction:
         return self.client.collection(f'{self.namespace}_{table}').document(key)
 
     def _prefetch(self, table: str, keys) -> None:
-        """Populate this snapshot's point-read cache. BatchGet returns rows in arbitrary order."""
-        if self.read_budget is None:
-            raise ValueError('prefetch requires a budgeted snapshot')
-        refs = [self._ref(table, key) for key in dict.fromkeys(keys)]
-        if not refs:
-            return
-        for snapshot in self.client.get_all(
-            refs, transaction=self.transaction, timeout=self.read_budget.timeout(10), retry=None
-        ):
-            address = (table, snapshot.id)
-            self.exists[address] = snapshot.exists
-            self.cache[address] = snapshot.to_dict() or {}
+        """Populate this transaction's point-read cache. BatchGet returns rows in arbitrary order."""
+        refs = [self._ref(table, key) for key in dict.fromkeys(keys) if (table, key) not in self.cache]
+        for start in range(0, len(refs), PREFETCH_ROWS):
+            page, options = refs[start : start + PREFETCH_ROWS], {}
+            if self.read_budget is not None:
+                options = dict(timeout=self.read_budget.timeout(10), retry=None)
+            for snapshot in self.client.get_all(page, transaction=self.transaction, **options):
+                address = (table, snapshot.id)
+                self.exists[address] = snapshot.exists
+                self.cache[address] = snapshot.to_dict() or {}
 
     def get(self, table: str, key: str) -> dict:
         address = (table, key)
@@ -507,6 +508,30 @@ class FirestoreStore:
         if after is not None:
             query = query.start_after({'capture_at': after[0], 'segment_id': after[1]})
         return [doc.id for doc in query.limit(max(1, min(limit, 100))).stream()]
+
+    def unsettled_pieces(self, owner_key: str, limit: int) -> list[str]:
+        """The owner's pieces outside the merge queue that a charge may still come for: published ones whose upload is
+        not settled, at most ``limit``, and held ones (``may_come_back``). A long read: not for a transaction."""
+        published = (
+            self.client.collection(f'{self.namespace}_results')
+            .where('owner_key', '==', owner_key)
+            .where('projection_state', 'in', list(PROJECTION_OBLIGATION_STATES))
+            .order_by('__name__')
+        )
+        held = (
+            self.client.collection(f'{self.namespace}_jobs')
+            .where('state', 'in', list(HELD_STATES))
+            .where('owner_key', '==', owner_key)
+            .order_by('capture_at')
+            .order_by('segment_id')
+        )
+        size = max(1, min(limit, 2000))
+        pieces, rows = [], []
+        for doc in published.select([]).limit(size).stream(timeout=20):
+            pieces.append(doc.id)
+        for doc in held.select(HELD_FIELDS).limit(MAX_HELD).stream(timeout=20):
+            rows.append((doc.id, doc.to_dict()))
+        return [*pieces, *may_come_back(rows)]
 
     def __init__(self, namespace: str, *, firestore_client: Any = None):
         # Require a stage-qualified name; never infer dev from the customer project.

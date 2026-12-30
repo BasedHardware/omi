@@ -17,6 +17,7 @@ class RolloutCohortUnavailable(RuntimeError):
 V3_HOLDOUT_COHORT = 'conversations-v3-holdout'
 # A failed read is not a "no" either: database.conversations_v3.full_card_rule answers for an unknown member.
 V3_FULL_CARDS_COHORT = 'v3-full-cards'
+FREE_READY_TEXT_COHORT = 'free-ready-text'
 # Owners whose sound the server never turns into text (utils.stt.server_text). Runtime membership only.
 NO_SERVER_TEXT_COHORT = 'no-server-text'
 # Owners whose uploads are not refused for their age, for sound that waited out such a stop. A failed read raises:
@@ -35,6 +36,8 @@ COHORT_ENVS = {
     # A closed card past Firestore's document limit is left as stored. Runtime membership only.
     # Temporary: owner kodjima33, remove by 2027-01-31.
     V3_FULL_CARDS_COHORT: lambda: '',
+    # Finished text of a free owner is released inside the month's minutes. Runtime membership only.
+    FREE_READY_TEXT_COHORT: lambda: '',
     # Manual-finish first transcript (SCA-3024): runtime membership only, no env fallback.
     'v3-fast-finish': lambda: '',
     NO_SERVER_TEXT_COHORT: lambda: '',
