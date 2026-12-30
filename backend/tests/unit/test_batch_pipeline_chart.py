@@ -59,19 +59,14 @@ def enabled_arguments():
     ]
 
 
-@pytest.mark.parametrize('cap', [200, 17])
-def test_shadow_recovery_cap_renders(cap):
-    result = render(
-        *enabled_arguments(),
-        '--set',
-        f'worker.shadowPaidRecoveryPerHour={cap}',
-    )
+def test_retired_shadow_recovery_cap_is_not_rendered():
+    result = render(*enabled_arguments())
     assert result.returncode == 0, result.stderr
     deployment = next(doc for doc in yaml.safe_load_all(result.stdout) if doc and doc.get('kind') == 'Deployment')
     env = {
         entry['name']: entry.get('value') for entry in deployment['spec']['template']['spec']['containers'][0]['env']
     }
-    assert env['BATCH_PIPELINE_SHADOW_PAID_RECOVERY_PER_HOUR'] == str(cap)
+    assert 'BATCH_PIPELINE_SHADOW_PAID_RECOVERY_PER_HOUR' not in env
 
 
 def test_privacy_redis_username_is_an_optional_key_of_the_same_secret():

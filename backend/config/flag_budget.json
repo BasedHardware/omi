@@ -24,7 +24,7 @@
     "config/batch_language_recovery.py": "planscost"
   },
   "seed_review_by": "2026-11-15",
-  "budget": 139,
+  "budget": 138,
   "names": {
     "GOOGLE_CLOUD_PROJECT": {
       "owner": "Mobile",
@@ -556,9 +556,6 @@
     "BATCH_PIPELINE_SHADOW_LANGUAGE_PROBES_PER_HOUR": {
       "owner": "two-lane lead",
       "review_by": "2026-12-14"
-    },
-    "BATCH_PIPELINE_SHADOW_PAID_RECOVERY_PER_HOUR": {
-      "seeded": "2026-10-25"
     },
     "BATCH_PIPELINE_SHADOW_RECOVERY_API_URL": {
       "seeded": "2026-10-25"
@@ -1580,6 +1577,10 @@
   },
   "retired_history": "docs/history/retired-pipeline-flags.json",
   "retired": {
+    "BATCH_PIPELINE_SHADOW_PAID_RECOVERY_PER_HOUR": {
+      "on": "2026-12-30",
+      "replaced_by": null
+    },
     "POD_NAME": {
       "on": "2026-12-30",
       "replaced_by": null

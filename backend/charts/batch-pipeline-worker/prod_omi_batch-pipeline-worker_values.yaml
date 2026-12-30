@@ -228,7 +228,6 @@ worker:
   stageProfilingEnabled: true
   # #24213 IO 5 did not run in qualification (NO-GO 2026-11-01); hold the prior 3.
   ioConcurrency: 3
-  shadowPaidRecoveryPerHour: 200
   shadowRecoveryApiUrl: "https://backend-integration-hhibjajaja-uc.a.run.app"
   # Same flag store as the serving roles (deploy/runtime_env/prod.overlay.yaml), so a
   # commit_wake rule admits an owner on the worker and on the serving backend alike.

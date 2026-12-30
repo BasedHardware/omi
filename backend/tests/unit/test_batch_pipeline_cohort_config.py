@@ -45,19 +45,19 @@ def hosts(config):
     }
 
 
-def test_recovery_cap_matches_the_worker_charts(manifest):
+def test_recovery_cap_retired_and_worker_charts_keep_recovery_url(manifest):
     chart = ROOT / 'charts/batch-pipeline-worker'
     defaults = yaml.load((chart / 'values.yaml').read_text(), Loader=yaml.CSafeLoader)
     prod_env = hosts(manifest['prod'])['backend-sync']
-    cap = prod_env['BATCH_PIPELINE_SHADOW_PAID_RECOVERY_PER_HOUR']['value']
+    assert 'BATCH_PIPELINE_SHADOW_PAID_RECOVERY_PER_HOUR' not in prod_env
     for values_name in (
         'prod_omi_batch-pipeline-worker_values.yaml',
         'staging_omi_batch-pipeline-worker_values.yaml',
     ):
         values = yaml.load((chart / values_name).read_text(), Loader=yaml.CSafeLoader)
         worker = {**defaults['worker'], **values['worker']}
-        assert str(worker['shadowPaidRecoveryPerHour']) == cap, values_name
-        assert worker['shadowRecoveryApiUrl'], f'{values_name}: shadow work needs a recovery URL'
+        assert 'shadowPaidRecoveryPerHour' not in worker, values_name
+        assert worker['shadowRecoveryApiUrl'], f'{values_name}: commit wakes need a recovery URL'
 
 
 def test_shadow_recovery_role_accepts_its_rendered_gpu_worker_identity(manifest):
