@@ -194,26 +194,22 @@ func (status *UploadStatus) addChunk(result *UploadResult, state session.State, 
 	}
 }
 
-// Check each waiting owner once, then scan up to 64 distinct handles per GIN
-// bitmap. Expand the matched chunks' handles before joining so even one busy
-// owner's waits can join by equality on the full pair. Include the group since
-// a shared chunk can be read in multiple bitmaps. Keep the wide chunk rows
-// out of a materialized CTE and collapse equal states before probing sessions.
-const finishedSQL = `WITH pairs AS (
-			SELECT o.uid,unnest(o.handles) AS handle
-			FROM (SELECT uid,array_agg(DISTINCT handle) AS handles
-				FROM unnest($1::text[],$2::text[]) AS u(uid,handle) GROUP BY uid) o
-			CROSS JOIN LATERAL (SELECT 1 FROM queue_tenants WHERE uid=o.uid LIMIT 1) t),
-		w AS MATERIALIZED (
-			SELECT uid,handle,(dense_rank() OVER (ORDER BY handle)-1)/64 AS grp FROM pairs),
+// Bind the handles directly so PostgreSQL costs one GIN bitmap per query.
+// Joining against arrays built by GROUP BY hides their selectivity and can
+// make a full scan look cheaper. Expand aliases only on matching chunks and
+// keep only this batch's exact owner/handle pairs before probing sessions.
+const finishedBatchSize = 64
+
+const finishedSQL = `WITH pairs AS MATERIALIZED (
+			SELECT u.uid,u.handle FROM unnest($1::text[],$2::text[]) AS u(uid,handle)
+			CROSS JOIN LATERAL (SELECT 1 FROM queue_tenants WHERE uid=u.uid LIMIT 1) t),
 		c AS (
-			SELECT g.grp,unnest(c.upload_ids) AS handle,c.uid,c.session_id,c.state,
+			SELECT unnest(c.upload_ids) AS handle,c.uid,c.session_id,c.state,
 				c.allowance_deadline,c.authorized_at,c.result IS NOT NULL AS has_result,c.metadata
-			FROM (SELECT grp,array_agg(DISTINCT handle) AS ids FROM w GROUP BY grp) g
-			JOIN session_chunks c ON c.upload_ids && g.ids),
+			FROM session_chunks c WHERE c.upload_ids && $2::text[]),
 		m AS MATERIALIZED (
 			SELECT DISTINCT w.uid,w.handle,c.session_id,c.state,` + setAside + ` AS aside,c.has_result
-			FROM w JOIN c ON c.grp=w.grp AND c.uid=w.uid AND c.handle=w.handle)
+			FROM pairs w JOIN c ON c.uid=w.uid AND c.handle=w.handle)
 		SELECT m.uid,m.handle,m.state,m.aside,s.deleted_at IS NOT NULL,
 			COALESCE(s.revision>s.flushed,false),m.has_result,COALESCE(s.conversation_id,'')
 		FROM m
@@ -224,42 +220,33 @@ const finishedSQL = `WITH pairs AS (
 type Upload struct{ UID, Handle string }
 
 // Finished returns the uploads whose Status is terminal (completed, partial_failure or
-// failed), in one query for every owner. It is a wake for a long poll, not an answer: the
+// failed), in one snapshot across all batches. It is a wake for a long poll, not an answer: the
 // caller rereads each finished upload with Status inside the owner's tenant scope, which
 // applies the erasure fence this cross-owner read does not.
 func (s *Store) Finished(ctx context.Context, uploads []Upload) ([]Upload, error) {
 	if len(uploads) == 0 {
 		return nil, nil
 	}
-	uids, handles := make([]string, len(uploads)), make([]string, len(uploads))
-	for i, u := range uploads {
-		uids[i], handles[i] = u.UID, u.Handle
+	// Deduplicate before splitting so all states for a pair come from one query.
+	statuses := make(map[Upload]*UploadStatus, len(uploads))
+	uids, handles := make([]string, 0, len(uploads)), make([]string, 0, len(uploads))
+	for _, u := range uploads {
+		if statuses[u] == nil {
+			statuses[u] = &UploadStatus{}
+			uids, handles = append(uids, u.UID), append(handles, u.Handle)
+		}
 	}
-	// The array selectivity estimate on a large table can trigger expensive JIT
-	// compilation on every poll. Give SET LOCAL an explicit transaction so
-	// PostgreSQL accepts it without a warning and restores jit on rollback.
 	var batch pgx.Batch
 	batch.Queue("SET LOCAL jit = off")
-	statuses := map[Upload]*UploadStatus{}
-	batch.Queue(finishedSQL, uids, handles).Query(func(rows pgx.Rows) error {
-		for rows.Next() {
-			var u Upload
-			var state session.State
-			var aside, deleted, dirty, hasResult bool
-			var cid string
-			if err := rows.Scan(&u.UID, &u.Handle, &state, &aside, &deleted, &dirty, &hasResult, &cid); err != nil {
-				return err
-			}
-			status := statuses[u]
-			if status == nil {
-				status = &UploadStatus{}
-				statuses[u] = status
-			}
-			status.addChunk(&UploadResult{}, state, deleted, dirty, hasResult, cid, false, aside)
-		}
-		return rows.Err()
-	})
-	if err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	batch.Queue("SET LOCAL max_parallel_workers_per_gather = 0")
+	for start := 0; start < len(handles); start += finishedBatchSize {
+		end := min(start+finishedBatchSize, len(handles))
+		batch.Queue(finishedSQL, uids[start:end], handles[start:end]).Query(func(rows pgx.Rows) error {
+			return readFinished(rows, statuses)
+		})
+	}
+	opts := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
+	if err := pgx.BeginTxFunc(ctx, s.pool, opts, func(tx pgx.Tx) error {
 		return tx.SendBatch(ctx, &batch).Close()
 	}); err != nil {
 		return nil, err
@@ -272,6 +259,20 @@ func (s *Store) Finished(ctx context.Context, uploads []Upload) ([]Upload, error
 		}
 	}
 	return finished, nil
+}
+
+func readFinished(rows pgx.Rows, statuses map[Upload]*UploadStatus) error {
+	for rows.Next() {
+		var u Upload
+		var state session.State
+		var aside, deleted, dirty, hasResult bool
+		var cid string
+		if err := rows.Scan(&u.UID, &u.Handle, &state, &aside, &deleted, &dirty, &hasResult, &cid); err != nil {
+			return err
+		}
+		statuses[u].addChunk(&UploadResult{}, state, deleted, dirty, hasResult, cid, false, aside)
+	}
+	return rows.Err()
 }
 
 // PartReadback comes from the authenticated edge after decryption. Silent

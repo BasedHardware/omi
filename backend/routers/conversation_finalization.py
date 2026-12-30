@@ -205,6 +205,8 @@ async def run_listen_finalization_job(
         return JSONResponse(status_code=200, content={'status': status})
     if job_id.startswith('quiet-'):
         status = await run_blocking(db_executor, quiet_finalization.run, job_id, dispatch_generation)
+        if status == 'storage_unavailable':
+            return retry_response(RetryReason.DEPENDENCY_WARMING)
         if status == 'account_pending_deletion':
             return retry_response(RetryReason.PERSISTENCE_FENCED)
         return JSONResponse(status_code=200, content={'status': status})
