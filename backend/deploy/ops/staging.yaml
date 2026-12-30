@@ -184,3 +184,11 @@ cloud_tasks:
     max_attempts: -1
     min_backoff: 10s
     max_backoff: 300s
+  staging-frame-request-cleanup:
+    # SCA-7990: preserve the prod queue contract while the workflow remains disabled.
+    enabled: false
+    max_concurrent_dispatches: 1
+    max_dispatches_per_second: 0.016666
+    max_attempts: -1
+    min_backoff: 60s
+    max_backoff: 600s
