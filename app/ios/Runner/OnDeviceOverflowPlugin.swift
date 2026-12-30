@@ -59,19 +59,25 @@ final class OnDeviceOverflowPlugin {
         if backgroundReady { channel.invokeMethod("backgroundRun", arguments: nil) }
     }
 
-    private var directory: URL {
+    /// Parakeet v2 knows English, v3 these 25 languages (the same set as `parakeetV3Languages` in Dart).
+    private static let parakeetV3Languages: Set<String> = [
+        "bg", "hr", "cs", "da", "nl", "en", "et", "fi", "fr", "de", "el", "hu", "it", "lv", "lt", "mt",
+        "pl", "pt", "ro", "sk", "sl", "es", "sv", "ru", "uk"
+    ]
+    private func directory(_ engine: String) -> URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("on-device-parakeet-v2", isDirectory: true)
+            .appendingPathComponent(engine == "parakeet_tdt_v3" ? "on-device-parakeet-v3" : "on-device-parakeet-v2", isDirectory: true)
     }
-    private var marker: URL { directory.appendingPathComponent("installed") }
+    private func marker(_ engine: String) -> URL { directory(engine).appendingPathComponent("installed") }
 
     private func engine(language: String) async -> String {
         if #available(iOS 26, *), SpeechTranscriber.isAvailable, await SpeechAnalyzerTranscription.locale(for: language) != nil {
             return "speech_analyzer"
         }
-        let english = language == "multi" || Locale(identifier: language).languageCode == "en"
-        if #available(iOS 17, *), english {
-            return "parakeet_v2"
+        let code = Locale(identifier: language).languageCode ?? ""
+        if #available(iOS 17, *) {
+            if language == "multi" || code == "en" { return "parakeet_v2" }
+            if Self.parakeetV3Languages.contains(code) { return "parakeet_tdt_v3" }
         }
         return "sfspeech"
     }
@@ -120,14 +126,14 @@ final class OnDeviceOverflowPlugin {
                 if selected == "speech_analyzer", #available(iOS 26, *),
                    let locale = await SpeechAnalyzerTranscription.locale(for: language) {
                     installed = await SpeechAnalyzerTranscription.isInstalled(locale)
-                } else if selected == "parakeet_v2" {
-                    installed = FileManager.default.fileExists(atPath: marker.path)
+                } else if selected.hasPrefix("parakeet") {
+                    installed = FileManager.default.fileExists(atPath: marker(selected).path)
                 } else { installed = legacyRecognizer(language: language) != nil; supported = installed }
-                if selected == "parakeet_v2", phase == "downloading", #available(iOS 17, *) {
-                    if let snapshot = try? await fluidCall(["method": "progress"]) { progress = snapshot["progress"] as? Double ?? 0 }
+                if selected.hasPrefix("parakeet"), phase == "downloading", #available(iOS 17, *) {
+                    if let snapshot = try? await fluidCall(["method": "progress"], engine: selected) { progress = snapshot["progress"] as? Double ?? 0 }
                 }
                 reply(["engine": selected, "phase": !supported ? "unsupported" : phase == "downloading" || phase == "failed" ? phase : (installed ? "installed" : "notDownloaded"),
-                       "progress": progress, "sizeBytes": selected == "parakeet_v2" ? 443 * 1024 * 1024 : 0])
+                       "progress": progress, "sizeBytes": selected == "parakeet_tdt_v3" ? 461 * 1024 * 1024 : selected == "parakeet_v2" ? 443 * 1024 * 1024 : 0])
             }
             return
         }
@@ -163,14 +169,14 @@ final class OnDeviceOverflowPlugin {
                             }
                             try await request.downloadAndInstall()
                         }
-                    } else if selected == "parakeet_v2", #available(iOS 17, *) {
-                        _ = try await fluidCall(["method": "download"])
+                    } else if selected.hasPrefix("parakeet"), #available(iOS 17, *) {
+                        _ = try await fluidCall(["method": "download"], engine: selected)
 
                     }
                     phase = "installed"; progress = 1; reply(nil)
                 case "remove":
-                    if selected == "parakeet_v2", FileManager.default.fileExists(atPath: directory.path) {
-                        try FileManager.default.removeItem(at: directory)
+                    if selected.hasPrefix("parakeet"), FileManager.default.fileExists(atPath: directory(selected).path) {
+                        try FileManager.default.removeItem(at: directory(selected))
                     }
                     if selected == "speech_analyzer", #available(iOS 26, *),
                        let locale = await SpeechAnalyzerTranscription.locale(for: language) {
@@ -182,8 +188,8 @@ final class OnDeviceOverflowPlugin {
                     let url = URL(fileURLWithPath: path)
                     if selected == "speech_analyzer", #available(iOS 26, *) {
                         reply(try await transcribeApple(url, language: language))
-                    } else if selected == "parakeet_v2", #available(iOS 17, *) {
-                        reply(try await fluidCall(["method": "transcribe", "filePath": path]))
+                    } else if selected.hasPrefix("parakeet"), #available(iOS 17, *) {
+                        reply(try await fluidCall(["method": "transcribe", "filePath": path], engine: selected))
                     } else {
                         reply(try await transcribeLegacy(url, language: language))
                     }
@@ -212,7 +218,7 @@ final class OnDeviceOverflowPlugin {
     }
 
     @available(iOS 17, *)
-    private func fluidCall(_ arguments: [String: Any]) async throws -> NSDictionary {
+    private func fluidCall(_ arguments: [String: Any], engine: String = "parakeet_v2") async throws -> NSDictionary {
         if parakeet == nil {
             guard let path = Bundle.main.privateFrameworksURL?.appendingPathComponent("OnDeviceParakeet.framework"),
                   let bundle = Bundle(url: path), bundle.load(),
@@ -220,7 +226,7 @@ final class OnDeviceOverflowPlugin {
             parakeet = type.init()
         }
         guard let bridge = parakeet else { throw OverflowError.modelMissing }
-        var args = arguments; args["directory"] = directory.path
+        var args = arguments; args["directory"] = directory(engine).path; args["engine"] = engine
         return try await withCheckedThrowingContinuation { continuation in
             let completion: @convention(block) (NSDictionary?, NSError?) -> Void = { result, error in
                 if let error { continuation.resume(throwing: error) }

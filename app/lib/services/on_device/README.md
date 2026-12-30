@@ -28,8 +28,8 @@ is fenced by the WAL session generation; retries use a stable from-segments
 word times from native engines and one unlabeled voice.
 
 Apple SpeechTranscriber is preferred on supported iOS 26 devices/locales. Its
-assets use AssetInventory reservations and OS installation progress. English
-Parakeet TDT v2 uses FluidAudio revision
+assets use AssetInventory reservations and OS installation progress. Parakeet
+TDT (v2 for English, v3 for its other 24 European languages) uses FluidAudio revision
 `19600a485baa4998812e4654b70d2bab8f2c9949` on iOS 17+. The app remains iOS 15:
 a separate iOS-17 framework is embedded and dynamically loaded after an
 availability check. Older/unsupported locales retain lower-quality SFSpeech.
@@ -44,7 +44,7 @@ default (leaving Wi-Fi or unplugging pauses it, keeping partial files), per-file
 HTTP range resume, SHA-256 check, retry; changing the choice deletes the other
 model. When the language moves to a model that is not installed, its audio stays
 pending and the status offers that download. The live on-device STT setting (Settings ›
-Transcription) still uses whisper.cpp. iOS Parakeet v2 is approximately 443 MiB;
+Transcription) still uses whisper.cpp. iOS Parakeet v2 is approximately 443 MiB and v3 461 MiB;
 there is no Omi package download for Apple speech.
 Wi-Fi-only setup checks connectivity and cancels native setup if Wi-Fi leaves.
 Apple ultimately manages its asset lifetime; there is no remove-model button
