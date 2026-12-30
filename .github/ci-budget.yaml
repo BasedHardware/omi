@@ -203,6 +203,26 @@
       },
       "runs_on": "${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}"
     },
+    "backend-emulator-proofs.yml/publish-lifecycle": {
+      "budget_p50_minutes": 1,
+      "display_name": "Publish verified lifecycle packages",
+      "expected_merge_group_runs_per_day": 0,
+      "expected_nightly_runs_per_day": 1,
+      "expected_runs_class": "nightly-only",
+      "expected_runs_per_day": 1,
+      "if": "!cancelled() && github.ref == 'refs/heads/main' && inputs.nightly_main_sha != '' && needs.emulator-proofs.outputs.lifecycle_tag != ''",
+      "matrix": {},
+      "matrix_size": 1,
+      "needs": "emulator-proofs",
+      "owner": "CI maintainers",
+      "rationale": "SCA-11712: budget one nightly minute for the main-only artifact transfer and prerelease upload. No PR or merge-group runner. A release hit skips this job.",
+      "reusable": null,
+      "runner": "linux",
+      "runner_counts": {
+        "linux": 1
+      },
+      "runs_on": "ubuntu-latest"
+    },
     "backend-emulator-proofs.yml/scope": {
       "budget_p50_minutes": 0.75,
       "display_name": "Backend emulator proofs scope",
