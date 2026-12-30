@@ -391,6 +391,7 @@ liveEmbedding:
 podMonitoring:
   enabled: true
 recordSealRepair:
+  playbackIndexReadDerive: "off"
   shards: 1
   # Independently pin the repair artifact; never change the GPU image for a repair-only patch.
   imageRepository: ""
