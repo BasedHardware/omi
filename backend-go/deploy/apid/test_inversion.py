@@ -92,3 +92,29 @@ def test_missing_inventory_and_unsafe_options_refused():
         wave_plan.go_default(live(canary.rule(100)), GO, PYTHON)
     with pytest.raises(ValueError, match='unsupported'):
         inversion.pattern('/v1/{id:int}')
+
+
+def test_generated_fallback_survives_wave_readback_and_inverse():
+    before = wave_plan.convert(live())
+    canary._matcher(before)['routeRules'].append(urlmap.managed_rule(
+        canary.ROUTES, canary.PRIORITY, canary.DESCRIPTION, 10, canary.INCUMBENT, canary.TARGET))
+    routes = [{'method': 'GET', 'path': canary.PATH}]
+    after = wave_plan.go_default(before, routes, routes + PYTHON)
+    assert canary.current_weight(after) == 10
+    matcher = canary._matcher(after)
+    rolled = urlmap.managed_plan(matcher, canary.ROUTES, canary.PRIORITY, canary.DESCRIPTION,
+                                 0, canary.INCUMBENT, canary.TARGET)
+    assert urlmap.resolve(rolled, 'GET', canary.PATH) == {'service': canary.INCUMBENT}
+    tests = urlmap.tests(canary.CONTRACT['host'], rolled)
+    assert tests and not urlmap.test_failures(canary.CONTRACT['host'], rolled, tests)
+
+
+def test_wider_wave_prefix_keeps_its_inverse_after_conversion():
+    routes = [('GET', '/v1/example/*')]
+    before = wave_plan.convert(live())
+    canary._matcher(before)['routeRules'].append(urlmap.managed_rule(
+        routes, 10, 'prefix wave', 100, canary.INCUMBENT, canary.TARGET))
+    dump = [{'method': 'GET', 'path': '/v1/example/{id}/image'}]
+    after = wave_plan.go_default(before, dump, PYTHON)
+    assert urlmap.managed_weight(canary._matcher(after), routes, 10, 'prefix wave',
+                                 (0, 10, 100), canary.INCUMBENT, canary.TARGET) == 100

@@ -35,7 +35,7 @@ def inventory(apid, python):
     return {(r['method'], pattern(r['path'])) for r in [*apid, *python]}
 
 
-def exceptions(paths):
+def exceptions(paths, wave_prefixes):
     """Only coalesce dynamic siblings below a literal resource boundary.
 
     These are *last* priority fallbacks. No exception can intercept a Go match,
@@ -43,7 +43,7 @@ def exceptions(paths):
     Keep static paths exact outside the collapsed subtrees.
     """
     stems = Counter(p.split('*', 1)[0] for p in paths if '*' in p)
-    prefixes = set()
+    prefixes = set(wave_prefixes)
     for stem in sorted(stems, key=len):
         if stems[stem] > 1 and stem.count('/') >= 3 and not stem.startswith(tuple(prefixes)):
             prefixes.add(stem)
@@ -79,6 +79,12 @@ def invert(snapshot, apid, python):
     # Keep fall-through for other methods on Go paths and for dark routes.
     # The higher priority Go rules never enter this fallback.
     paths = {p for _, p in routes if p not in covered and not p.startswith(prefixes)}
+    # A wave may own a reviewed prefix wider than its route template. The
+    # entire prefix must still have its Python inverse when the wave is removed.
+    wave_prefixes = {m['prefixMatch'] for r in rules if canary._to_apid(r) for m in r['matchRules']
+                     if 'prefixMatch' in m and not m['prefixMatch'].startswith(prefixes)}
+    if '' in wave_prefixes or '/' in wave_prefixes:
+        raise ValueError('a wave prefix would hide the default')
     out = deepcopy(snapshot)
     result = canary._matcher(out)
     result['defaultService'] = canary.TARGET
@@ -86,12 +92,12 @@ def invert(snapshot, apid, python):
     # Preflights for explicit Python service splits keep that service.
     target_rules = result.setdefault('routeRules', [])
     target_rules.append({
-        'priority': priority, 'description': 'Python CORS',
+        'priority': priority, 'description': urlmap.PYTHON_CORS,
         'matchRules': [{'prefixMatch': '/', 'headerMatches': [{'headerName': ':method', 'exactMatch': 'OPTIONS'}]}],
         'service': canary.INCUMBENT,
     })
-    for index, match in enumerate(exceptions(paths), start=1):
-        target_rules.append({'priority': priority + index, 'description': 'Python fallback',
+    for index, match in enumerate(exceptions(paths, wave_prefixes), start=1):
+        target_rules.append({'priority': priority + index, 'description': urlmap.PYTHON_FALLBACK,
                              'matchRules': [match], 'service': canary.INCUMBENT})
     urlmap.check_limits(result, urlmap.INVERTED_LIMITS)
     # The old default assertion is methodless. All other existing tests must
