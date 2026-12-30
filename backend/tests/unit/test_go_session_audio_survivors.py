@@ -1,6 +1,6 @@
 """Cloud sync on a merge survivor of Go Batch recordings, and what a save still owed to it does."""
 
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -154,7 +154,12 @@ def test_a_merge_that_lands_during_the_save_is_refused_by_the_next_one(listed):
 
 def test_a_merged_v3_card_plays_audio_saved_after_the_merge(listed, monkeypatch):
     row = listed.row
-    row.update(recording=True, source='omi', finished_at=row['started_at'] + timedelta(seconds=20))
+    row.update(
+        recording=True,
+        source='omi',
+        v3_speech_landed_at=datetime.now(timezone.utc),
+        finished_at=row['started_at'] + timedelta(seconds=20),
+    )
     row.pop('private_cloud_sync_enabled')
     card = _card(row)
     claims = [{'conversation_id': card['id'], **span} for span in card.pop('_v3_claims')[CID]]

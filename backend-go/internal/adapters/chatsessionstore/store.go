@@ -5,13 +5,17 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"time"
+
+	"google.golang.org/api/identitytoolkit/v1"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/chatsessions"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 )
 
 const (
@@ -22,12 +26,22 @@ const (
 
 // Store owns the Firestore projection and deletion fence for these routes.
 type Store struct {
-	docs  *docstore.Store
-	clock clock.Clock
-	id    func() string
-	codec *crypt.Codec
+	metrics     *chatMetrics
+	activityMu  sync.Mutex
+	activityDay string
+	seen        map[string]bool
+	order       []string
+	docs        *docstore.Store
+	clock       clock.Clock
+	id          func() string
+	codec       *crypt.Codec
 	// thumbs signs chat file thumbnails at read time; the zero value can sign nothing.
-	thumbs *Thumbnails
+	thumbs             *Thumbnails
+	results            *redisx.Client
+	directory          *identitytoolkit.Service
+	shareBase, project string
+	HistoryHidden      func(docstore.TenantReadTx, map[string]any, string, string, string, time.Time) bool
+	HistoryPayload     func(context.Context, apix.Call) string
 }
 
 // New takes a deployment-validated codec or nil when enhanced reads are gated.
@@ -39,6 +53,10 @@ func New(docs *docstore.Store, clock clock.Clock, id func() string, codec *crypt
 func (s *Store) WithThumbnails(t *Thumbnails) *Store {
 	s.thumbs = t
 	return s
+}
+
+func internalFailure() error {
+	return &apix.Error{Status: 500, Reason: chatsessions.StoreFailed, Raw: []byte("Internal Server Error"), Header: map[string]string{"Content-Type": "text/plain; charset=utf-8"}}
 }
 
 func storageError(err error) error {

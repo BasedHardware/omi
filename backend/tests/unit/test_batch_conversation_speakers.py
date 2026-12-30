@@ -52,6 +52,16 @@ def test_same_speaker_across_four_short_uploads_pools_evidence_then_names():
     assert result.stats['batch_authoritative']
 
 
+@pytest.mark.parametrize('seconds', [8, 40])
+def test_distinct_enrolled_voices_keep_their_names_across_uploads(seconds):
+    # Cosine distance 0.5. A pooled voice ties on both profiles and loses both names.
+    segments = rows(['final:batch:a', 'final:batch:b'], seconds=seconds)
+    owner, person = [1.0, 0.0], [0.5, np.sqrt(0.75)]
+    result = resolve(segments, [owner, person], prints={'user': owner, 'person': person})
+    assert result.voice_identities[result.speaker_ids['s0']] == Identity(True, None)
+    assert result.voice_identities[result.speaker_ids['s1']] == Identity(False, 'person')
+
+
 def test_local_label_stays_whole_even_with_noisy_segments_and_short_reply():
     segments = rows(['final:batch:a', 'final:batch:a', 'final:batch:a', 'final:batch:b'])
     for s in segments[:3]:

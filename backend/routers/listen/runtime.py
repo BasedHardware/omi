@@ -152,6 +152,7 @@ from .speakers import SpeakerMatcher
 from .transcripts import TranscriptProcessor
 from utils.listen_audio import build_channel_config
 from utils.observability.transcription import record_listen_no_audio_teardown, record_listen_session_accepted
+from utils.observability.recording_stt import RecordingSTT
 from utils.product_metrics import sanitize_app_build
 
 logger = logging.getLogger(__name__)
@@ -226,6 +227,7 @@ class ListenSessionRuntime:
         self.limits = ListenLimits()
         self.persistence = ListenPersistence()
         self.state = ListenSessionState()
+        self.recording_stt = RecordingSTT(self)
         self.session_id = str(uuid.uuid4())
         self.allowance_operation = Operation(request.uid, 'live_open', operation=f'live:{self.session_id}', live=True)
         self.allowance_operation.clock = self._allowance_billable_clock
@@ -660,12 +662,11 @@ class ListenSessionRuntime:
         current_recovery_enabled.set(policy.failover_recovery_enabled)
         self.user_has_credits = base.user_has_credits
         self.language = normalize_language(request.language)
-        single_language_mode = should_force_single_language(
+        # Retained so a mid-session failover reselects under the same language policy.
+        self.multi_lang_enabled = not should_force_single_language(
             request.onboarding_mode,
             base.transcription_prefs.get('single_language_mode', False),
         )
-        # Retained so a mid-session failover reselects under the same language policy.
-        self.multi_lang_enabled = not single_language_mode
         language_profile_in_scope = not (self.is_multi_channel or self.use_custom_stt or get_byok_keys())
         learned_sessions = None
         if (
@@ -685,6 +686,7 @@ class ListenSessionRuntime:
             uid=request.uid,
             in_scope=language_profile_in_scope,
             learned_sessions=learned_sessions,
+            current_conversation_id=lambda state=self.state: state.current_conversation_id,
         )
         self.language_observations = LiveLanguageObservations(self.language_profile)
         capture_demand_admission(self)
@@ -1327,6 +1329,7 @@ class ListenSessionRuntime:
         try:
             await self._run()
         finally:
+            telemetry_call(self, 'recording_stt', 'finish')
             if (early := getattr(self, 'early_packets', None)) is not None:
                 await early.close()
             # Also a session that ended before _teardown (prepare's 1013 refusal): the registry is process-wide.

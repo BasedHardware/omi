@@ -61,7 +61,9 @@ Lane B needs to provide a bounded drain and fenced handback API before enabling 
 
 Run `workerd migrate` with the migrator's Postgres URL before starting the worker against a
 new schema. Use the [dev Helm chart](../../deploy/workerd) to render the migration Job and
-the worker Deployment.
+the worker Deployment. The session privacy schema replays under a 500 ms lock limit, so
+live writers win. The command pauses 5 s after a lost lock race and tries again until 80 s
+have passed, then ends with `privacy_migration_lock_timeout`; run it again.
 
 ## Final try after two vendor errors
 
@@ -322,7 +324,7 @@ intake. Zero through ten minutes is fresh. Other sessions catch up. Each
 group gets 16 attempts, with unused slots available to the other group.
 Owners take turns within each group. At most four distinct sessions run at
 once. A failed attempt waits 30 seconds before this replica tries again, and
-the wait doubles with each failure in a row, to 15 minutes at most. Success or
+the wait doubles with each failure in a row, to 15 minutes at most (10 to 15, spread by session). Success or
 new text resets it. Retries run after first attempts, at most four a pass and
 the longest overdue first, so failing sessions add at most one attempt to a
 pass. A session another replica is publishing is skipped, not waited for.
@@ -389,8 +391,12 @@ out. A match saved by device keeps waiting.
 
 `omi_go_batch_unpublished_sessions_over_1h{step}` counts sessions whose finished
 text has waited over an hour: `create` has no conversation yet, `update` has one
-that is behind. Refused owners and pending deletions are excluded. Every replica
-reads the same database, so take the max.
+that is behind. Refused owners and pending deletions are excluded. Only the leader
+refreshes the gauge, and a former leader keeps its last value. The
+`omi-go-batch-publication-waiting` alert therefore reads only the pod whose
+`omi_go_batch_sampler_leader` is 1 and adds the two steps. It pages Go Batch on
+Telegram when the total stays above 500 for 30 minutes, or when no leader has
+reported for that long.
 
 Use `omi_go_batch_publication_selected_age_seconds` by cohort for selection
 age and count, and `omi_go_batch_publication_retry_deferred_total` for
@@ -407,6 +413,7 @@ not prove a transcript reached a conversation.
 | An idle class lends its slots and owners rotate | `TestPublishRotatesOwnersAndBorrowsVacancies` |
 | A quiet owner progresses behind a failing prefix during fresh ingest | `TestPublishWalkReachesQuietOwnerDuringFreshIngest` |
 | Failures in a row back off from 30 seconds to 15 minutes; a missing conversation by its age | `TestPublicationDelayDoublesPerFailure` |
+| Sessions that fail together don't all retry in the same minute | `TestLongestPublicationWaitsSpread` |
 | New text ends a failure's wait and count, but not a rollover's park | `TestPublicationHoldEndsWithNewText` |
 | Fifty failing sessions delay a fresh one by one attempt at most, and none is dropped | `TestFiftyFailingSessionsDoNotDelayAFreshOne` |
 | A shutdown during the first create does not cut it off | `TestShutdownLetsTheFirstCreateFinish` |
@@ -417,12 +424,17 @@ not prove a transcript reached a conversation.
 ## Paid-plan release
 
 `POST /internal/batch/session-paid-release` takes `{"key": ...}` under the session owner
-proof. Python calls it for an owner whose transcription is covered and signs the allowance decision in
+proof. Any explicit `older` field returns 422, including false or null. Python calls it for an owner whose transcription is covered and signs the allowance decision in
 `X-Omi-Allowance`. With it, `sessionstore.ReleasePaid` releases held and expired chunks up to that
 allowance; without it, workerd reads the plan and releases nothing for an unpaid owner.
 An expired chunk is reopened only while the bucket still has the exact copy its row names. A missing
 copy stays failed, uncharged and counted as `gone` in the log; any other storage error is a 503.
 The look-ups run before the release takes a lock, 512 a call, and `over_limit` counts the chunks left for the next one.
+Only the temporary allowance hold qualifies. Event-based, legal, keep and unrecognized holds stay closed and count as `barred`.
+A copy past the bucket's age rule counts only while that hold keeps it there, and only if it was written in the hours of
+`lockedInDecember` (`sessionstore/cover.go`), whose uploads are locked for up to 60 days. The row does not know of the lock, so every
+such chunk is looked up, for 59 days. Locked audio comes after the owner's other audio, which goes sooner,
+until the last week of those 59 days, and the review lists its owner by when the lock ends.
 A chunk is not released when a live recording already has the words of more than 2 s or a tenth of it: the app
 streamed that audio live and sent it again as a file, and transcribing it would write the words twice. One with more
 than 10 s that no recording has, or with more new than repeated audio, is released whole, so that this audio never waits for
@@ -437,7 +449,11 @@ different rooms. An Android ID is a hash of the firmware label and phones of one
 compared, nor is a chunk whose capture time is a guess or whose phone is unknown. One call makes 40 queries and reads 800 conversations, and always settles the oldest chunk; later ones are `over_limit`. The
 log has the count, the repeated seconds and `left_seconds`, the audio in those chunks that no recording has. To give
 one back on request, set its `already_recorded` to `0`: the next release takes it without comparing.
-The owner's own Process button and a free month's minutes (`releaseHeldSQL`) do not compare.
+The Process button and a payment without a signed decision compare pending holds before release, as automatic releases do.
+The button spends a finite allowance newest first. Paid work is paced oldest first. If the comparison fails or reaches its
+limit, comparable files it missed stay held. The button returns `none` when all were repeats, or `waiting_choice` without
+a receipt if an incomplete comparison alone prevented release. A payment that made no progress because of a failed
+comparison returns 503 for retry. After progress, `over_limit` indicates more work.
 `POST /internal/batch/session-cover-due` lists the owners to check, under the backend's identity. No index covers
 failed chunks, so a call looks at the next `limit` owners (at most 200) after `after` and answers where to go on in `next`.
 For each listed owner the query checks once whether all work through the sealed epoch has settled.
@@ -452,6 +468,7 @@ or one being deleted (final: Python stops retrying) and 503 for a store or stora
 | A sealed owner with many expired chunks advances the cursor within a bounded block budget. Retry resumes from the last completed page | `TestCoverDueSkew` in sessionstore |
 | Covered: expired audio reopens once; racing calls charge once; a finite allowance releases oldest first within its limit; every fence holds | `TestCoveredReleaseReopensExpiredAudioOnce`, `TestConcurrentCoveredReleasesChargeOnce`, `TestFiniteCoverReleasesOldestFirstWithinTheLimit`, `TestAudioStaysClosedBehindEveryFence` |
 | Expired audio needs its exact stored copy, read again under the lock; a storage error commits nothing and the same key succeeds later | `TestPaidReleaseReopensOnlyAudioTheBucketStillHas`; `TestExpiredAudioWithoutItsCopyStaysClosed`, `TestStorageFailureLeavesTheReleaseToRetry`, `TestExpiredAudioIsCheckedAgainUnderTheLock` and `TestExpiredCopyLookupsAreBoundedPerCall` in sessionstore |
+| A copy past the age rule is reopened only while the bucket says that a hold keeps it, and after the owner's other audio | `TestALockedCopyOutlivesTheAgeRule`, `TestLockedAudioWaitsForTheRest` in sessionstore, `TestStoredFindsOnlyTheExactGeneration` in batchobjects |
 | Audio whose words a live recording already has is set aside, not released or charged; a gap, more than 10 s of new audio, more new than repeated audio, another phone or source, an Android or unknown phone, a recording whose words are not all proven and a guessed time are not repeats | `TestReleaseSetsAsideOnlyAudioAConversationHolds`, `TestAudioOfAnUnknownTimeOrPhoneIsNotCompared`, `TestAFileWithMoreNewThanRepeatedAudioIsReleased` in sessionstore |
 | The comparison is bounded per call and never blocks the owner's later audio | `TestRecordedLookupIsBoundedPerCall`, `TestRecordedQueriesAreBoundedPerCall`, `TestACrowdedHalfDayDoesNotBlockTheRelease` in sessionstore |
 | Set-aside audio stays closed and held on the phone until an operator clears it, and does not keep the phone from resending a failed neighbour | `TestAudioSetAsideStaysClosedUntilAnOperatorClearsIt` in sessionstore, `TestAPhoneKeepsAudioThatWasAlreadyRecorded`, `TestARepeatedClipDoesNotKeepAPhoneFromResendingItsNeighbour` |
@@ -536,6 +553,16 @@ Firestore document or field size rejection. Each failed attempt also logs
 `go_batch_publication_failed` with its cause, the chunks and stored result bytes
 it read, and how many revisions the conversation lags, never an identifier or
 text (`TestPublicationFailureLogNamesCauseAndSizeOnly`, `TestFailedFlushReportsItsSize`).
+
+An oversized transcript keeps its place in the retry schedule when more words
+arrive, since they cannot make it smaller. Other failures start again with new words
+(`TestPublicationHoldEndsWithNewText`, `TestOversizedHoldOutlastsNewText`).
+
+`omi_go_batch_capture_to_text_seconds` measures the end of the sound to its first
+words in the conversation, with Python's `omi_batch_pipeline_capture_to_text_seconds`
+buckets. `arrival` is `on_time` (at most 10 minutes old when received), `late` (6 hours)
+or `backlog`. Silence, estimated clocks, words added after an explicit Finish and
+pieces still waiting are not observed.
 
 ## Compute route metrics
 

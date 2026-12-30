@@ -1900,6 +1900,17 @@ CONVERSATION_PHOTOS_NAME_RANGE_QUERY = FirestoreQuerySpec(
     index_fields=(_asc('__name__'),),
 )
 
+MARKETPLACE_REVIEWS_NAME_RANGE_QUERY = FirestoreQuerySpec(
+    identifier='marketplace_reviews_name_range',
+    collection_group='reviews',
+    query_scope='COLLECTION_GROUP',
+    filters=(
+        FirestoreQueryFilter('__name__', '>', 'lower'),
+        FirestoreQueryFilter('__name__', '<', 'upper'),
+    ),
+    index_fields=(_asc('__name__'),),
+)
+
 QUERY_SPECS = (
     HOME_FEED_CONVERSATIONS,
     MCP_DAILY_RECORDINGS_QUERY,
@@ -1907,6 +1918,7 @@ QUERY_SPECS = (
     *REVIEW_QUERY_SPECS,
     ACTION_ITEMS_CANONICAL_COMPLETION_COUNT_QUERY,
     CONVERSATION_PHOTOS_NAME_RANGE_QUERY,
+    MARKETPLACE_REVIEWS_NAME_RANGE_QUERY,
     ACTION_ITEMS_COMPLETION_ID_SCAN_QUERY,
     ACTION_ITEMS_COMPLETED_DUE_RANGE_QUERY,
     ACTION_ITEMS_CREATED_RANGE_QUERY,
@@ -2075,6 +2087,7 @@ INDEX_REQUIREMENTS = (
 # Keep deviceName and clientDeviceId for device_scope_filter.py if filtering moves to
 # Firestore. Restoring indexes requires a collection-group backfill outside the reconciler.
 FIELD_INDEXING_EXEMPTIONS: tuple[tuple[str, str], ...] = (
+    ('recording_facts', 'expires_at'),
     ('llm_gateway_attempts', 'keyed_notes_result'),
     ('llm_gateway_attempts', 'ledger_expires_at'),
     # Gateway attempt payloads. Filter, order, and aggregation fields stay indexed.
@@ -2306,16 +2319,15 @@ def firebase_index_manifest() -> dict[str, list[dict[str, Any]]]:
             raise ValueError(
                 f'Firestore field {collection_group}.{field_path} is both an additive requirement and an exemption'
             )
+        release_ttl = (collection_group, field_path) in {  # Release installs TTL separately.
+            ('llm_gateway_attempts', 'ledger_expires_at'),
+            ('recording_facts', 'expires_at'),
+        }
         field_overrides.append(
             {
                 'collectionGroup': collection_group,
                 'fieldPath': field_path,
-                # Release owns this TTL policy separately. Declare only the index change.
-                **(
-                    {}
-                    if (collection_group, field_path) == ('llm_gateway_attempts', 'ledger_expires_at')
-                    else {'ttl': False}
-                ),
+                **({} if release_ttl else {'ttl': False}),
                 'indexes': [],
             }
         )

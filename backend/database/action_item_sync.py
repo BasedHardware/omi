@@ -16,6 +16,9 @@ from typing import Any, Dict, List, Optional, Tuple
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
+from utils.action_item_visibility import TASK_SOURCE_FIELDS
+from utils.other.list_budget import ListReadBudget, budgeted_stream_list
+
 from ._client import get_firestore_client
 from .action_items import (
     _is_hidden_action_item,  # pyright: ignore[reportPrivateUsage]
@@ -33,6 +36,7 @@ def get_action_items_sync_page(
     after: Optional[Tuple[Any, Any]] = None,
     limit: int,
     firestore_client: Any = None,
+    budget: Optional[ListReadBudget] = None,
 ) -> Tuple[List[Dict[str, Any]], Optional[Tuple[Any, str]]]:
     """Return one ``(updated_at ASC, __name__ ASC)`` page of action items.
 
@@ -62,17 +66,17 @@ def get_action_items_sync_page(
         if not isinstance(after_id, str) or not after_id.strip() or '/' in after_id:
             raise ValueError('action item sync doc id is invalid')
         query = query.start_after({'updated_at': after_dt, '__name__': collection.document(after_id)})
-    query = query.select(list(ACTION_ITEMS_LIST_SELECT_FIELDS)).limit(limit + 1)
+    query = query.select([*ACTION_ITEMS_LIST_SELECT_FIELDS, *TASK_SOURCE_FIELDS]).limit(limit + 1)
 
     shown: List[Tuple[Any, Dict[str, Any]]] = []
-    docs = list(query.stream())
+    docs = budgeted_stream_list(query, budget)
     while docs:
         # The feed reports removed tasks as removed, and hidden ones not at all.
         rows = ((doc, typed_doc(doc)) for doc in docs)
         shown += [(doc, data) for doc, data in rows if not _is_hidden_action_item({**data, 'deleted': False})]
         if len(shown) > limit or len(docs) <= limit:
             break
-        docs = list(query.start_after(docs[-1]).stream())
+        docs = budgeted_stream_list(query.start_after(docs[-1]), budget)
 
     items: List[Dict[str, Any]] = []
     resume: Optional[Tuple[Any, str]] = None

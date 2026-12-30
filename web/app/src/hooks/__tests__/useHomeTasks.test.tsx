@@ -27,7 +27,7 @@ describe('useHomeTasks', () => {
         item('legacy-missing', undefined),
         item('done', true),
       ],
-      hasMore: false,
+      status: 'complete',
     } as never);
 
     const { result } = renderHook(() => useHomeTasks());
@@ -49,7 +49,7 @@ describe('useHomeTasks', () => {
   it('puts a task back and says why when completing it fails', async () => {
     vi.mocked(getActionItems).mockResolvedValue({
       items: [item('first', false), item('second', false)],
-      hasMore: false,
+      status: 'complete',
     } as never);
     vi.mocked(toggleActionItemCompleted).mockRejectedValueOnce(
       new Error('API error: 500 Internal Server Error'),

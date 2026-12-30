@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Internal refactor generalizing pendant button gesture-to-action mapping across Dart and iOS background BLE, and cleaning up the unreleased #30619 Ask Omi double-tap replay fallback in onboarding."
+}

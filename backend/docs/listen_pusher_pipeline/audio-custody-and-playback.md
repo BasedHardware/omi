@@ -69,7 +69,7 @@ flushes an older projection, keeping its archived bytes. Raw capacity/upload fai
 opt-in pusher opcode 203) are audio receipts. On opted-in mono Listen sockets, `capture_committed.audio_custody` can carry the matching
 subset of a committed manifest's frames, with the original and manifest pins; `audio_custody.recording_session_id`, when available, names
 the recording bound to the pack's conversation. A bare transcript range releases no audio.
-`AUDIO_DURABLE_OUTBOX_ENABLED=false` is the emergency legacy rollback.
+`AUDIO_DURABLE_OUTBOX_ENABLED=false` is not an approved rollback. See `../runbooks/audio-durable-outbox.md`.
 
 `AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED` defaults to `true`; only literal `true` enables lossless FLAC for new mono PCM16 custody writes, and
 other values retain PCM. Both keep the same decoded samples and frame positions; media hashes pin stored plaintext, while `pcm_sha256` pins
@@ -119,7 +119,7 @@ Playback, backup and precache check visibility. V3 omits uncertain sources and t
 
 At completion, `process_conversation` or offline `_finalize_sync_audio_files` queues an `audio-merge` Cloud Task (schema_version 2, `amc-{conversation_id}-{fingerprint}`). It builds one dense MP3 at `playback/{uid}/{conversation_id}/conversation.mp3`. Gaps within parts (&lt;90s) stay silent. Gaps between parts collapse. The handler stamps `conversation_audio` with spans (`{file_id, wall_offset, artifact_offset, len}`, wall offsets from `started_at` like `TranscriptSegment.start`), wall `duration`, audio-only `captured_duration` and `audio_files_fingerprint`.
 
-Late chunks (Pusher flush, offline sync, merge) change `audio_files`. A fingerprint mismatch triggers a rebuild under a fresh task name at call sites and on `/v1/sync/audio/{id}/urls` polls, avoiding the old task tombstone. Polls return top-level `conversation_audio` alongside `audio_files` for older clients.
+Late chunks change `audio_files`. A fingerprint mismatch queues a new task at write or on `/v1/sync/audio/{id}/urls` polls, avoiding the old tombstone. V3 serves one trimmed `conversation_audio` with spans. Once cached, only unavailable aliases remain in `audio_files`.
 
 A deletion gate only delays a sync chunk: its store retries for up to 24 h, rechecking deletion each time.
 
@@ -264,8 +264,8 @@ The aggregate report and Prometheus gauges expose marker count (saturated at 10,
 `capacity_exceeded` is alertable. `omi_projection_rebuild_pressure_blocked` and the aggregate `pressure_fenced_count`/`pressure_blocked`
 report when producer fences block retirement. Full rebuild refuses a tombstone or absent conversation before discovery, then transactionally
 rechecks privacy/deletion and the prior `audio_files` revision. Only `audio_files` may change; no PCM or audio object is mutated.
-Privacy/generation holds, active producer fences and younger strict raw-validation refusals (`raw_invalid`) retain debt. Successful final
-rebuild or permanent owner revocation clears only the observed marker version. Scope: [phase 5C change
+Holds, active producers, recent raw refusals and size refusals retain debt. [Packed repair](changes/2026-12-28-playback-span-writer.md)
+can replace compact rows with new packing off. Clear only the observed version after the owed wake or permanent revocation. [Phase 5C change
 note](./changes/2026-11-06-durable-projection-debt.md).
 
 A consented mono listen original pack also awaits a coalesced marker write after its immutable media and manifest commit, before releasing
@@ -300,3 +300,23 @@ Run `python scripts/join_custody_mirrors.py listen.txt pushd.jsonl` from backend
 messages and pushd JSON). Invalid, duplicate, incomplete or unequal evidence fails closed; equal empty pairs are reported separately.
 Require 500 matched nonempty sockets, 50 with opcode 103 and 13 successful reconnects. A match compares accepted windows only and says
 nothing about persistence or playback.
+
+### Playback saver claims
+
+`GO_BATCH_AUDIO_SAVER_PARALLEL` (chart `audioSaver.parallel`, 1–8, default 1) limits active saves per pod.
+The pod leases eight sessions for 15 minutes, starts none after ten minutes or SIGTERM, and drains active saves.
+Sessions of one owner run serially within a pod. Across pods the existing create-only writes, generation checks,
+privacy fences and transactional publication still apply. No name, policy or deletion decision is shared across writes.
+
+`GO_BATCH_AUDIO_SAVER_STOP_SAVES` caps new files; `GO_BATCH_AUDIO_SAVER_CHECK_SHARE` samples read-backs. Pods recheck
+marked uploads on retry. Failed checks leave pieces owed and unlisted. See the [runbook](../runbooks/batch-runtime-ramp.md#standalone-saver-deployment).
+
+The signed empty-owner POST to `/internal/batch/session-audio-claim` accepts either `{"limit":8}` for leases
+or `{"reserve":true}` for one fleet credit. A version 1 reply with positive `grant_seconds` grants one
+milli-dollar until that many seconds after request start on the monotonic clock. Zero, an invalid response
+or an unavailable route grants nothing. See the [daily stop](../runbooks/batch-runtime-ramp.md#pull-playback-saves-on-spare-batch-cpu).
+
+Workerd leases `sessions` (`uid`, `session`) in order of their oldest unsaved published copy. The
+[claim order](changes/2026-12-28-playback-claim-order.md) note has the exceptions and limits. Owners with
+storage off, deletion in progress or a pending staging purge keep their marks and get no leases. A reply
+with `"more": true` means the walk is not finished: the saver asks again after one second, not 60–70.

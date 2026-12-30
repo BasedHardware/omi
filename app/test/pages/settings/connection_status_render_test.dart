@@ -19,6 +19,7 @@ import 'package:omi/providers/messaging_channels_provider.dart';
 import 'package:omi/providers/task_integration_provider.dart';
 
 import '../../helpers/render_shells.dart';
+import 'connect_agent/connect_agent_fixture.dart' show FakeAgentBackend;
 
 class _InertAddApp extends AddAppProvider {
   @override
@@ -49,7 +50,10 @@ IntegrationProvider _services() => IntegrationProvider(
     );
 
 final _scenes = <String, (Widget, TaskIntegrationProvider Function())>{
-  'integrations_calendar_stopped': (const IntegrationsPage(), () => _tasks({}, 'google_tasks')),
+  'integrations_calendar_stopped': (
+    IntegrationsPage(service: FakeAgentBackend().service()),
+    () => _tasks({}, 'google_tasks')
+  ),
   'task_apps_need_attention': (
     const TaskIntegrationsPage(),
     () => _tasks({

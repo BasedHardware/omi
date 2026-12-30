@@ -47,6 +47,14 @@ extension WalProcessingPolicy on Wal {
   }
 
   void repairLoadedCustody() {
+    // Older closes stamped unconfirmed ring receipts as live audio and reopened them for repair.
+    // Restore the original local-only status without granting retention or audio proof.
+    if (isRingMarker && syncedAt == 0 && (status == WalStatus.miss || status == WalStatus.synced)) {
+      status = WalStatus.synced;
+      conversationId = null;
+      keptForTranscriptRecovery = false;
+      return;
+    }
     repairLegacyImportedCustody();
     repairAllowanceRecordWait();
   }
@@ -79,6 +87,7 @@ extension WalProcessingPolicy on Wal {
       processing == WalProcessing.phoneBackup;
 
   WalProcessing get processing {
+    if (isRingMarker) return WalProcessing.settled;
     if (onDeviceConversation != null) return WalProcessing.phoneResult;
     switch (status) {
       case WalStatus.inProgress:
@@ -152,6 +161,7 @@ extension WalProcessingPolicy on Wal {
   bool get canAttemptCloudUpload =>
       processing == WalProcessing.cloud ||
       (status == WalStatus.uploadRejected &&
+          !isRingMarker &&
           storage == WalStorage.disk &&
           !holdForUser &&
           !onDeviceOnly &&

@@ -318,8 +318,16 @@ def orphan_capture(**changes):
 def test_orphan_capture_completion_stamps_once(stamped):
     from utils.conversations import lifecycle
 
-    transaction = _DeferredTransaction()
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+
     current = orphan_capture(**({'terminal_family_at': EARLIER} if stamped else {}))
-    lifecycle.complete_orphan_batch_capture(transaction, REF, current, {}, now=NOW)
-    assert ('terminal_family_at' in transaction.updates[0]) is not stamped
-    assert 'terminal_family' not in transaction.updates[0]
+    store = StrictFirestore({('users', 'u', 'conversations', 'c'): current})
+    transaction = store.transaction()
+    lifecycle.complete_orphan_batch_capture(transaction, store.document(REF.path), current, {}, now=NOW)
+    [(target, update)] = transaction.updates
+    assert target == ('users', 'u', 'conversations', 'c')
+    assert ('terminal_family_at' in update) is not stamped
+    assert 'terminal_family' not in update
+    [(fact_path, fact)] = transaction.creates
+    assert fact_path[:3] == ('users', 'u', 'recording_facts')
+    assert (fact['conversation_id'], fact['state']) == ('c', 'transcribing')

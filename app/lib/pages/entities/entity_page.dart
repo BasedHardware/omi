@@ -87,7 +87,7 @@ class _EntityPageState extends State<EntityPage> {
       );
     }
     return Scaffold(
-      appBar: AppBar(
+      appBar: OmiPageBar(
         leading: const OmiBackButton(),
         actions: [
           if (page != null)
@@ -405,7 +405,7 @@ class _EntityPill extends StatelessWidget {
               children: [
                 EntityInitialAvatar(name: entity.name, type: entity.type),
                 const SizedBox(width: 8),
-                Text(entity.name, style: OmiType.subhead.copyWith(fontWeight: FontWeight.w500)),
+                Flexible(child: Text(entity.name, style: OmiType.subhead.copyWith(fontWeight: FontWeight.w500))),
               ],
             ),
           ),

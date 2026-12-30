@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/providers/device_onboarding_provider.dart';
+import 'package:omi/services/capture/pendant_button_mapping.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
@@ -17,8 +18,9 @@ class AllSetStep extends StatelessWidget {
     final provider = context.watch<DeviceOnboardingProvider>();
     final prefs = preferences ?? SharedPreferencesUtil();
     final voiceMode = provider.selectedVoiceResponseMode ?? prefs.voiceResponseMode;
-    final doubleTapAction =
-        provider.selectedDoubleTapAction == -1 ? prefs.doubleTapAction : provider.selectedDoubleTapAction;
+    final doubleTapAction = provider.selectedDoubleTapAction == -1
+        ? PendantButtonMapping.onboardingDoubleTapSelection(firstRun: false, currentCode: prefs.doubleTapAction)
+        : provider.selectedDoubleTapAction;
 
     if (OmiFreshScope.of(context)) {
       final l10n = context.l10n;
@@ -157,7 +159,6 @@ class AllSetStep extends StatelessWidget {
   String _doubleTapLabel(BuildContext context, int action) => switch (action) {
         1 => context.l10n.deviceOnboardingDoubleTapMute,
         2 => context.l10n.deviceOnboardingStarConversation,
-        3 => context.l10n.doubleTapAskOmi,
         _ => context.l10n.deviceOnboardingEndConversation,
       };
 }

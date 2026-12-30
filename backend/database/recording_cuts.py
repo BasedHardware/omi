@@ -5,7 +5,7 @@ The planners only read. A delete commits their writes together with the card's t
 
 from typing import Any
 
-# A deleted interval whose cut still waits for the erasure. Only the vendor send check reads it.
+# A deleted interval whose cut still waits for the erasure.
 SEND_BLOCKED = 'send_blocked_spans'
 
 # All a delete needs of a recording. The rest of the document can hold a long transcript.
@@ -97,12 +97,16 @@ def _block_patch(recording, conversation_id, row):
     return {SEND_BLOCKED: ArrayUnion(spans)} if spans else {}
 
 
+def recording_ids(row):
+    return set(row.get('v3_recording_ids') or []) | {p['recording_id'] for p in row.get('recording_pieces') or []}
+
+
 def _recordings_of(client, uid, row, sources):
     """The recordings a card was cut from, read without a lock: live speech rewrites them all the time."""
     if row.get('v3_claims_transferred_to'):
         return
     coll = client.collection('users').document(uid).collection('conversations')
-    ids = set(row.get('v3_recording_ids') or []) | {p['recording_id'] for p in row.get('recording_pieces') or []}
+    ids = recording_ids(row)
     if not ids:
         return
     for snapshot in client.get_all([coll.document(rid) for rid in sorted(ids)], field_paths=CUT_FIELDS):

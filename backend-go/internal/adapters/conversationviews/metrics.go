@@ -3,6 +3,7 @@ package conversationviews
 import (
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/disclosure"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/homemode"
 	"github.com/BasedHardware/omi/backend-go/internal/api/conversations"
 )
@@ -19,6 +20,7 @@ type ReadMetrics struct {
 	truncatedTotal *prometheus.CounterVec
 	homeFaultTotal *prometheus.CounterVec
 	forwardedTotal *prometheus.CounterVec
+	captureTotal   *prometheus.CounterVec
 }
 
 // forwardedReasons are the refusals of a detail read or status poll that Python answers instead.
@@ -32,6 +34,8 @@ func deferredReason(route, reason string) bool {
 	return route == routeList && (reason == reasonUnsupported || reason == reasonPendingAudioList || reason == conversations.ReasonCompactRows)
 }
 
+const routeActions = "convwrite"
+
 // classifiedReasons are the reasons classify gives a component error, on either route.
 func classifiedReasons() []string {
 	return []string{
@@ -44,6 +48,7 @@ func classifiedReasons() []string {
 // start, so a gate reading a counter tells zero from not exported.
 func routeReasons() map[string][]string {
 	return map[string][]string{
+		routeActions: {reasonPaidLockHeal},
 		routeList: append([]string{
 			conversations.ReasonQueryInvalid, conversations.ReasonDateOffset, conversations.ReasonCursorPartial,
 			conversations.ReasonCompactRows, reasonCutoffMissing, reasonPendingAudioList, reasonRedisUnset,
@@ -78,12 +83,16 @@ func NewReadMetrics(reg prometheus.Registerer) (*ReadMetrics, error) {
 			Name: "omi_apid_conversation_home_fault_total",
 			Help: "Home negotiation reads that degraded to Python's fallback (a failed marker or cohort read, an unknown holdout admitted), by fault.",
 		}, []string{"fault"}),
+		captureTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "omi_apid_conversation_capture_ranges_total",
+			Help: "Capture list rows prepared with stored line ranges, by outcome.",
+		}, []string{"outcome"}),
 		forwardedTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "omi_apid_conversation_detail_fallback_total",
 			Help: "Admitted detail reads and status polls handed to Python, by reason.",
 		}, []string{"reason"}),
 	}
-	for _, c := range []prometheus.Collector{m.refusedTotal, m.deferredTotal, m.truncatedTotal, m.homeFaultTotal, m.forwardedTotal} {
+	for _, c := range []prometheus.Collector{m.refusedTotal, m.deferredTotal, m.truncatedTotal, m.homeFaultTotal, m.forwardedTotal, m.captureTotal} {
 		if err := reg.Register(c); err != nil {
 			return nil, err
 		}
@@ -98,6 +107,9 @@ func NewReadMetrics(reg prometheus.Registerer) (*ReadMetrics, error) {
 	}
 	for _, reason := range forwardedReasons() {
 		m.forwardedTotal.WithLabelValues(reason)
+	}
+	for _, outcome := range []string{"ranged", "changed", "malformed", "claim_kept"} {
+		m.captureTotal.WithLabelValues(outcome)
 	}
 	return m, nil
 }
@@ -114,6 +126,11 @@ func (m *ReadMetrics) refused(route string, r refusal) {
 	if m != nil {
 		m.counter(route, r.reason).WithLabelValues(route, r.reason).Inc()
 	}
+}
+
+// RefuseActionRecovery counts a refused lock check separately from detail GETs.
+func (m *ReadMetrics) RefuseActionRecovery() {
+	m.refused(routeActions, refusal{reasonPaidLockHeal, conversations.ErrUnsupported})
 }
 
 func (m *ReadMetrics) forwarded(r refusal) {
@@ -134,5 +151,21 @@ func (m *ReadMetrics) homeFaults(faults []homemode.Fault) {
 func (m *ReadMetrics) truncated(route, cause string) {
 	if m != nil {
 		m.truncatedTotal.WithLabelValues(route, cause).Inc()
+	}
+}
+
+func (m *ReadMetrics) captureRanges(result disclosure.CaptureResult) {
+	if m == nil || !result.Ranged {
+		return
+	}
+	m.captureTotal.WithLabelValues("ranged").Inc()
+	if result.Changed {
+		m.captureTotal.WithLabelValues("changed").Inc()
+	}
+	if result.Malformed {
+		m.captureTotal.WithLabelValues("malformed").Inc()
+	}
+	if result.ClaimKept {
+		m.captureTotal.WithLabelValues("claim_kept").Inc()
 	}
 }

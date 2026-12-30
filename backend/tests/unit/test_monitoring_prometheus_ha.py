@@ -1,4 +1,4 @@
-"""Keep query warm-up routing separate from both replicas' self-scrapes."""
+"""Stage 2 routes queries to both ready replicas and scrapes each replica once."""
 
 import copy
 import os
@@ -17,20 +17,20 @@ RELEASE = 'prod-omi-kube-prometheus-stack'
 QUERY_SERVICE = 'prod-omi-kube-prometheus-s-prometheus'
 
 
-def test_source_separates_pinned_queries_from_unpinned_self_monitoring():
+def test_source_query_and_self_monitor_services_select_both_replicas():
     values = yaml.safe_load(VALUES.read_text())
     assert values['prometheus']['service']['enabled'] is False
     extras = values['extraManifests']
     query = extras['prometheusWarmupService']
     monitoring = extras['prometheusSelfMonitorService']
     assert 'self-monitor: "false"' in query
-    assert 'statefulset.kubernetes.io/pod-name: prometheus-prod-omi-kube-prometheus-s-prometheus-0' in query
     assert 'self-monitor: "true"' in monitoring
-    assert 'statefulset.kubernetes.io/pod-name' not in monitoring
-    assert 'operator.prometheus.io/name:' in monitoring
-    assert 'port: 9090' in monitoring and 'port: 8080' in monitoring
+    assert query.split('selector:', 1)[1].strip() == monitoring.split('selector:', 1)[1].strip()
+    for service in (query, monitoring):
+        assert 'statefulset.kubernetes.io/pod-name' not in service
+        assert 'operator.prometheus.io/name:' in service
+        assert 'port: 9090' in service and 'port: 8080' in service
     assert values['prometheus']['prometheusSpec']['replicas'] == 2
-    assert 'both temporary Services' in VALUES.read_text()
 
 
 @pytest.fixture(scope='module')
@@ -97,10 +97,18 @@ def test_rendered_service_monitor_discovers_both_replicas_and_both_ports_once(re
     assert service['spec']['publishNotReadyAddresses'] is False
 
 
-def test_rendered_query_service_remains_pinned_and_recording_rules_stay_enabled(rendered):
+def test_rendered_query_service_selects_both_replicas_and_recording_rules_stay_enabled(rendered):
     query = next(obj for obj in rendered if obj['kind'] == 'Service' and obj['metadata']['name'] == QUERY_SERVICE)
+    monitoring = next(
+        obj
+        for obj in rendered
+        if obj['kind'] == 'Service' and obj['metadata']['name'] == QUERY_SERVICE + '-selfmonitor'
+    )
     assert query['metadata']['labels']['self-monitor'] == 'false'
-    assert query['spec']['selector']['statefulset.kubernetes.io/pod-name'] == f'prometheus-{QUERY_SERVICE}-0'
+    assert query['spec']['selector'] == monitoring['spec']['selector']
+    assert 'statefulset.kubernetes.io/pod-name' not in query['spec']['selector']
+    assert {port['name']: port['port'] for port in query['spec']['ports']} == {'http-web': 9090, 'reloader-web': 8080}
+    assert query['spec']['publishNotReadyAddresses'] is False
     rules = [
         rule
         for obj in rendered

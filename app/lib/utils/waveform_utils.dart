@@ -25,23 +25,18 @@ class WavInfo {
 class WaveformUtils {
   static final Map<String, List<double>> _waveformCache = {};
 
-  static Future<List<double>?> generateWaveform(String cacheKey, String? wavFilePath) async {
-    Logger.debug('Generating waveform for key $cacheKey');
-
-    if (_waveformCache.containsKey(cacheKey)) {
-      return _waveformCache[cacheKey];
-    }
-
-    if (wavFilePath == null) {
-      return _generateFallbackWaveform();
-    }
+  // The decoded path is unique per WAV, even when two recordings share a start time.
+  static Future<List<double>?> generateWaveform(String? wavFilePath) async {
+    if (wavFilePath == null) return _generateFallbackWaveform();
+    final cached = _waveformCache[wavFilePath];
+    if (cached != null) return cached;
 
     try {
       final waveformData = await _generateWaveformFromWavFile(wavFilePath);
-      _waveformCache[cacheKey] = waveformData;
+      _waveformCache[wavFilePath] = waveformData;
       return waveformData;
     } catch (e) {
-      Logger.debug('Error generating waveform for key $cacheKey: $e');
+      Logger.debug('Error generating waveform: $e');
       return _generateFallbackWaveform();
     }
   }

@@ -328,7 +328,9 @@ def test_live_score_only_update_does_not_advance_content_revision(monkeypatch):
         sync_content_revision=7,
     )
     scored = dict(segment, speaker_match_scores=row())
-    planned = SimpleNamespace(segments=[scored], absorbed_into={}, with_segments=lambda accepted: accepted)
+    planned = SimpleNamespace(
+        segments=[scored], fresh_segments=[], absorbed_into={}, with_segments=lambda accepted: accepted
+    )
     monkeypatch.setattr(db, 'get_firestore_client', lambda: store)
     monkeypatch.setattr(db, 'merge_live_segments', lambda *args, **kwargs: planned)
     result = db.update_conversation_segments('u', 'c', [scored], live_segments=[scored])

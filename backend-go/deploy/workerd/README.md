@@ -14,7 +14,11 @@ hashed `batch_pipeline_privacy` document per owner. Keep the
 `go_owner_key` single-field index enabled. Run the workerd migration before
 turning on the session listener.
 
-Purge processing targets completion within one hour. In Managed Prometheus,
+Purge processing targets completion within one hour. The alert
+`omi-go-session-staging-erase-overdue` opens a ticket when a staged copy has been
+due for longer than that for 15 minutes, and
+`omi-go-session-staging-erase-unmeasured` when workerd cannot read that age or
+exports none. In Managed Prometheus,
 alert when the oldest pending purge reaches 24 hours:
 
 ```promql
@@ -170,12 +174,16 @@ gauges. Leave optional maintenance and serving settings unset. Python owns ordin
   `ENCRYPTION_SECRET`. The production overlay selects the prod registry and
   `FIRESTORE_PROJECT=based-hardware`.
 - To store oversized transcripts in parts (SCA-10726), set `intake.multipartWrites: "on"` with either
-  `multipartWriteCohort` or `multipartWriteCohortSecret: true`. The second reads
-  `CONVERSATIONS_V3_MULTIPART_WRITE_COHORT` from `prod-omi-workerd-runtime`; use it for a list of
-  users (`uid:a,uid:b`), because user IDs must not enter Git or the release values. Add that one key
-  and leave the others untouched. A missing, empty or malformed value admits nobody. Restart the pods
-  one at a time after changing the key; `go_batch_transcript_parts` in the log then gives the number of
-  users, never their IDs.
+  `multipartWriteCohort` or `multipartWriteCohortConfigMap`. The second names a ConfigMap whose
+  `CONVERSATIONS_V3_MULTIPART_WRITE_COHORT` key holds the list (`uid:a,uid:b`); use it for users, because
+  their IDs must not enter Git or the release values. In production that is `prod-omi-workerd-parts-list`.
+  Release creates and changes it by hand from a private file, never on a command line; no install writes it.
+  A missing ConfigMap and a missing, empty or malformed key all admit nobody. Pods read it when they start, so
+  restart them after a change; `go_batch_transcript_parts` in the log then gives the number of users, never
+  their IDs. **To stop, empty the key and restart** (`kubectl rollout restart`), then read `named_users=0` on
+  both pods. Don't unset the two variables: the next install would render them again. A change made on the
+  running Deployment before an install must equal the rendered entry, `optional: true` included, or the
+  install refuses it as a conflict.
 
 ### Release identity and carry-forward
 
@@ -216,6 +224,11 @@ For bootstrap, privacy SQL (no ledger), or unsupported statements, use the separ
 approved `migrate-only:<rendered_sha256>` dispatch. Add the exact filename to
 `manualOnly` in `cmd/workerd/install_schema.go` for a reviewed exception to the Go lint.
 That entry always blocks automatic application while pending.
+
+The session privacy SQL has no ledger row. Its hash is a comment on `session_publication_targets`, and an
+unchanged hash skips the replay. A build older than #31041 replays its own SQL without updating that comment.
+After running `migrate` from such a build, clear the comment before migrating forward again:
+`COMMENT ON FUNCTION session_publication_targets(timestamptz,integer) IS NULL;`
 
 For manual rendering, run from the repository root with `PROD_GKE_CONTEXT` set to the verified prod context.
 Render and run only the migration Job before installing or updating the Deployment.

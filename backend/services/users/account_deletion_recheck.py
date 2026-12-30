@@ -52,6 +52,7 @@ _OVERDUE_SCAN_INTERVAL_SECONDS = 3000.0
 _HOLDBACK_HEALTH_SCAN_INTERVAL_SECONDS = 3000.0
 _HOLDBACK_HEALTH_FLEET_COOLDOWN_PREFIX = 'omi:account_deletion:plugin_holdback_health:cooldown'
 _RECHECK_STALLED_AFTER = timedelta(days=2)
+_PENDING_RESIDUAL_ALERT_AFTER = timedelta(hours=24)
 _last_overdue_scan_at: float | None = None
 _last_holdback_health_scan_at: float | None = None
 
@@ -72,7 +73,10 @@ def _storage_targets(uid: str, *, include_expiring: bool) -> list[tuple[str, tup
     batch_bucket = (os.getenv('BUCKET_BATCH_PIPELINE') or '').strip() or None
     if batch_bucket and stage:
         owner = privacy_owner_key(uid)
-        batch_prefixes = [f'batch-pipeline/batch_pipeline_{stage}/owners/{owner}/']
+        batch_prefixes = [
+            f'batch-pipeline/batch_pipeline_{stage}/owners/{owner}/',
+            f'batch-pipeline/batch_pipeline_{stage}/session-held/owners/{owner}/',
+        ]
         if include_expiring:
             batch_prefixes.append(f'batch-pipeline/batch_pipeline_{stage}/session-staging/owners/{owner}/')
         targets.append((batch_bucket, tuple(batch_prefixes)))
@@ -269,6 +273,14 @@ def run_due_t7_checks(
     deadline = monotonic() + budget_seconds
     summary = {'clean': 0, 'residual_found': 0, 'probe_error': 0, 'pending': 0, 'skipped': 0, 'missing': 0}
     rows = recheck_db.list_due_t7_rechecks(limit=limit, firestore_client=firestore_client, now=ts)
+    # Like the other counters this covers the selected page, including outstanding rows
+    # we cannot reach within the pass budget. Never infer a residual from a probe error alone.
+    pending_residuals = {
+        row['uid']: since
+        for row in rows
+        if row.get('post_delete_t7_status') == recheck_db.RECHECK_STATUS_PENDING
+        and recheck_db.is_aware_datetime(since := row.get('post_delete_t7_pending_residual_since'))
+    }
     stalled = sum(
         1
         for row in rows
@@ -296,6 +308,7 @@ def run_due_t7_checks(
                 logger.error('event=account_deletion_recheck_failed stage=t7 error_type=%s', type(exc).__name__)
             summary['skipped'] += 1
             continue
+        residual_seen = False
         try:
             result = verify_account_deletion(uid, include_expiring=True, firestore_client=firestore_client, now=ts)
             if missing_buckets:
@@ -306,7 +319,8 @@ def run_due_t7_checks(
                 result['clean'] = False
             # Leftovers run the same idempotent wipe again, which ends in a new recheck. Never for an account
             # that can sign in again: the wipe would delete it.
-            if result['residual'] and not sign_in_exists(uid) and reopen_user_deletion_wipe(uid, result):
+            residual_seen = bool(result['residual'])
+            if residual_seen and not sign_in_exists(uid) and reopen_user_deletion_wipe(uid, result):
                 outcome = recheck_db.RECHECK_STATUS_RESIDUAL
             else:
                 outcome = recheck_db.record_t7_recheck(uid, result, firestore_client=firestore_client, now=ts)
@@ -314,14 +328,37 @@ def run_due_t7_checks(
             logger.error('event=account_deletion_recheck_failed stage=t7 error_type=%s', type(exc).__name__)
             try:
                 recheck_db.defer_t7_recheck(
-                    uid, retry_at=ts + recheck_db.RECHECK_SKIP_DELAY, firestore_client=firestore_client
+                    uid,
+                    retry_at=ts + recheck_db.RECHECK_SKIP_DELAY,
+                    residual_seen_at=ts if residual_seen else None,
+                    firestore_client=firestore_client,
                 )
             except Exception:
                 pass
+            if residual_seen:
+                pending_residuals.setdefault(uid, ts)
             continue
+        if outcome != recheck_db.RECHECK_STATUS_PENDING:
+            pending_residuals.pop(uid, None)
         summary[outcome] += 1
         if outcome in (recheck_db.RECHECK_STATUS_RESIDUAL, recheck_db.RECHECK_STATUS_ERROR):
             _log_failure('t7', uid, result)
+    if pending_residuals:
+        age = max(timedelta(0), ts - min(pending_residuals.values()))
+        summary['pending_with_residual'] = len(pending_residuals)
+        summary['oldest_pending_with_residual_seconds'] = int(age.total_seconds())
+        if age > _PENDING_RESIDUAL_ALERT_AFTER:
+            logger.error(
+                'event=account_deletion_recheck_failed stage=t7_pending_with_residual pending_with_residual=%d oldest_seconds=%d',
+                len(pending_residuals),
+                int(age.total_seconds()),
+            )
+        else:
+            logger.info(
+                'event=account_deletion_recheck_summary stage=t7 pending_with_residual=%d oldest_seconds=%d',
+                len(pending_residuals),
+                int(age.total_seconds()),
+            )
     return summary
 
 

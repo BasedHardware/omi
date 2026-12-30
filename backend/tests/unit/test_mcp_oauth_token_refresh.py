@@ -15,7 +15,7 @@ import copy
 import math
 import os
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 from urllib.parse import urlsplit
 
 os.environ.setdefault('OPENAI_API_KEY', 'sk-test-not-real')
@@ -29,7 +29,7 @@ from database import apps as apps_db  # noqa: E402
 from models.app import ChatTool  # noqa: E402
 from routers import apps as apps_router  # noqa: E402
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore  # noqa: E402
-from utils import http_client, mcp_client  # noqa: E402
+from utils import http_client, mcp_client, webhook_delivery  # noqa: E402
 from utils.retrieval.tools import app_tools  # noqa: E402
 
 _SERVER_URL = 'https://mcp.example.test/mcp'
@@ -130,7 +130,7 @@ async def test_refresh_oauth_token_detects_rotation(monkeypatch):
             'token_type': 'Bearer',
         },
     )
-    result = await mcp_client.refresh_oauth_token(_TOKEN_ENDPOINT, 'refresh-1', 'client-1', 'secret-1')
+    result = await mcp_client.refresh_oauth_token(_TOKEN_ENDPOINT, 'refresh-1', 'client-1', 'secret-1', uid='owner')
     assert result == {
         'access_token': 'access-2',
         'refresh_token': 'refresh-2',
@@ -158,7 +158,7 @@ async def test_refresh_oauth_token_does_not_mask_omitted_or_invalid_refresh_toke
         body['refresh_token'] = returned_value
     _mock_token_transport(monkeypatch, body)
 
-    result = await mcp_client.refresh_oauth_token(_TOKEN_ENDPOINT, 'refresh-1', 'client-1')
+    result = await mcp_client.refresh_oauth_token(_TOKEN_ENDPOINT, 'refresh-1', 'client-1', uid='owner')
     assert result['access_token'] == 'access-2'
     assert result['refresh_token'] is None
     assert result['refresh_token_rotated'] is False
@@ -172,7 +172,7 @@ async def test_refresh_oauth_token_same_refresh_token_marks_not_rotated(monkeypa
         monkeypatch,
         {'access_token': 'access-2', 'refresh_token': 'refresh-1', 'expires_in': 900},
     )
-    result = await mcp_client.refresh_oauth_token(_TOKEN_ENDPOINT, 'refresh-1', 'client-1')
+    result = await mcp_client.refresh_oauth_token(_TOKEN_ENDPOINT, 'refresh-1', 'client-1', uid='owner')
     assert result['refresh_token'] == 'refresh-1'
     assert result['refresh_token_rotated'] is False
 
@@ -384,7 +384,7 @@ def refresh_route_env(monkeypatch):
 async def test_refresh_mcp_tools_commits_before_discovery_and_updates_only_chat_tools(refresh_route_env, monkeypatch):
     seen_tokens: list[str | None] = []
 
-    async def _discover(url, token=None):
+    async def _discover(url, token=None, *, uid):
         seen_tokens.append(token)
         refresh_route_env.events.append(f'discover:{token}')
         if token == 'access-old':
@@ -431,7 +431,7 @@ async def test_refresh_mcp_tools_commits_before_discovery_and_updates_only_chat_
 async def test_refresh_mcp_tools_preserves_rotated_refresh_token_when_retry_discovery_fails(
     refresh_route_env, monkeypatch
 ):
-    async def _discover(_url, token=None):
+    async def _discover(_url, token=None, *, uid):
         if token == 'access-old':
             raise mcp_client.McpAuthenticationRequired('401')
         raise RuntimeError('upstream MCP 500 with raw secret_token_12345')
@@ -479,7 +479,7 @@ async def test_refresh_mcp_tools_adopts_cas_winner_on_concurrent_conflict(refres
             'token_type': 'Bearer',
         }
 
-    async def _discover(url, token=None):
+    async def _discover(url, token=None, *, uid):
         seen_tokens.append(token)
         if token == 'access-old':
             raise mcp_client.McpAuthenticationRequired('401')
@@ -535,7 +535,7 @@ async def test_refresh_mcp_tools_recovers_from_refresh_error_using_fresh_store_t
         resp = httpx.Response(400, request=req, text='{"error":"invalid_grant","secret":"raw_leaked_token_999"}')
         raise httpx.HTTPStatusError('400 Bad Request', request=req, response=resp)
 
-    async def _discover(url, token=None):
+    async def _discover(url, token=None, *, uid):
         seen_tokens.append(token)
         if token == 'access-old':
             raise mcp_client.McpAuthenticationRequired('401')
@@ -594,13 +594,13 @@ async def test_call_mcp_tool_persists_before_retry_and_updates_in_memory(monkeyp
 
     if transport == 'streamable_http':
 
-        async def _init(_url, token=None):
+        async def _init(_url, token=None, *, uid):
             events.append(f'call:{token}')
             if token == 'access-old':
                 raise mcp_client.McpAuthenticationRequired('401')
             return 'sess-1'
 
-        async def _post(_url, _req, token=None, _sid=None):
+        async def _post(_url, _req, token=None, _sid=None, *, uid):
             assert token == 'access-persisted'
             return {'result': {'content': [{'type': 'text', 'text': 'http ok'}]}}, 'sess-1'
 
@@ -608,7 +608,7 @@ async def test_call_mcp_tool_persists_before_retry_and_updates_in_memory(monkeyp
         monkeypatch.setattr(mcp_client, '_mcp_post', _post)
     else:
 
-        async def _sse(_url, _tool, _args, token=None):
+        async def _sse(_url, _tool, _args, token=None, *, uid):
             events.append(f'call:{token}')
             if token == 'access-old':
                 raise mcp_client.McpAuthenticationRequired('401')
@@ -653,6 +653,7 @@ async def test_call_mcp_tool_persists_before_retry_and_updates_in_memory(monkeyp
         oauth_tokens=oauth_tokens,
         transport=transport,
         on_token_refresh=_on_refresh,
+        uid='owner',
     )
 
     assert result == ('http ok' if transport == 'streamable_http' else 'sse ok')
@@ -677,12 +678,12 @@ async def test_call_mcp_tool_recovers_via_reload_tokens_when_refresh_fails(monke
     }
     if transport == 'streamable_http':
 
-        async def _init(_url, token=None):
+        async def _init(_url, token=None, *, uid):
             if token == 'access-old':
                 raise mcp_client.McpAuthenticationRequired('401')
             return 'sess-1'
 
-        async def _post(_url, _req, token=None, _sid=None):
+        async def _post(_url, _req, token=None, _sid=None, *, uid):
             assert token == 'access-reloaded'
             return {'result': {'content': [{'type': 'text', 'text': 'recovered'}]}}, 'sess-1'
 
@@ -690,7 +691,7 @@ async def test_call_mcp_tool_recovers_via_reload_tokens_when_refresh_fails(monke
         monkeypatch.setattr(mcp_client, '_mcp_post', _post)
     else:
 
-        async def _sse(_url, _tool, _args, token=None):
+        async def _sse(_url, _tool, _args, token=None, *, uid):
             if token == 'access-old':
                 raise mcp_client.McpAuthenticationRequired('401')
             assert token == 'access-reloaded'
@@ -717,6 +718,7 @@ async def test_call_mcp_tool_recovers_via_reload_tokens_when_refresh_fails(monke
         oauth_tokens=oauth_tokens,
         transport=transport,
         reload_tokens=_reload,
+        uid='owner',
     )
 
     assert result == 'recovered'
@@ -752,6 +754,7 @@ async def test_call_mcp_tool_passing_refresh_failure_is_sanitized(monkeypatch, t
         oauth_tokens=oauth_tokens,
         transport=transport,
         reload_tokens=AsyncMock(return_value=dict(oauth_tokens)),
+        uid='owner',
     )
 
     assert result.startswith('Error:')
@@ -778,6 +781,7 @@ async def test_call_mcp_tool_reports_a_dead_sign_in(monkeypatch, transport, stat
             oauth_tokens=oauth_tokens,
             transport=transport,
             reload_tokens=AsyncMock(return_value=dict(oauth_tokens)),
+            uid='owner',
         )
 
     assert (refused.value.access_token, refused.value.refresh_token) == ('access-old', oauth_tokens['refresh_token'])
@@ -909,13 +913,13 @@ async def test_live_app_tools_persists_rotated_tokens_invalidates_cache_and_reus
             firestore_client=database,
         )
 
-    async def _init(_url, token=None):
+    async def _init(_url, token=None, *, uid):
         seen_bearer_tokens.append(token)
         if token == 'access-old':
             raise mcp_client.McpAuthenticationRequired('401')
         return 'sess-1'
 
-    async def _post(_url, req, token=None, _sid=None):
+    async def _post(_url, req, token=None, _sid=None, *, uid):
         tool_name = req['params']['name']
         return {'result': {'content': [{'type': 'text', 'text': f'{tool_name}:{token}'}]}}, 'sess-1'
 
@@ -983,12 +987,12 @@ async def test_live_app_tools_reload_fences_owner_uid_on_concurrent_refresh_erro
         row = database.rows.get((apps_db.apps_collection, app_id))
         return copy.deepcopy(row) if row is not None else None
 
-    async def _init(_url, token=None):
+    async def _init(_url, token=None, *, uid):
         if token == 'access-old':
             raise mcp_client.McpAuthenticationRequired('401')
         return 'sess-1'
 
-    async def _post(_url, _req, token=None, _sid=None):
+    async def _post(_url, _req, token=None, _sid=None, *, uid):
         return {'result': {'content': [{'type': 'text', 'text': f'ok:{token}'}]}}, 'sess-1'
 
     async def _failing_refresh(*_args, **_kwargs):
@@ -1045,3 +1049,54 @@ async def test_live_app_tools_reload_fences_owner_uid_on_concurrent_refresh_erro
     assert 'other-owner-token' not in out2
     assert 'needs a new sign-in' in out2
     assert 'mcp_sign_in_required' not in database.rows[path2]['external_integration']
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('decision', [True, TimeoutError()])
+async def test_refresh_delivery_during_discovery(refresh_route_env, monkeypatch, decision):
+    monkeypatch.setattr(apps_router, 'discover_mcp_tools', AsyncMock(side_effect=PermissionError()))
+    monkeypatch.setattr(
+        http_client,
+        'safe_request_targets_async',
+        AsyncMock(return_value=[(_TOKEN_ENDPOINT, {'headers': {}, 'extensions': {}})]),
+    )
+    sent = AsyncMock(return_value=httpx.Response(401, request=httpx.Request('POST', _TOKEN_ENDPOINT)))
+    monkeypatch.setattr(httpx.AsyncClient, 'request', sent)
+    checks = MagicMock(side_effect=[decision])
+    monkeypatch.setattr(webhook_delivery, 'account_deletion_blocks_user_work', checks)
+    with pytest.raises(HTTPException) as error:
+        await apps_router.refresh_mcp_tools('app-1', uid='owner')
+    assert error.value.status_code == 503
+    sent.assert_not_awaited()
+    checks.assert_called_once_with('owner', fresh=True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('allowed', [0, 1, 2, 3])
+async def test_callback_delivery_sequence(monkeypatch, allowed):
+    monkeypatch.setattr(apps_router, 'consume_mcp_oauth_state', lambda state: ('app-1', 'owner'))
+    monkeypatch.setattr(apps_router, 'get_app_by_id_db', lambda app_id: _make_app_doc())
+    monkeypatch.setattr(apps_router, 'is_app_creator_deletion_blocked', lambda app: False)
+    monkeypatch.setattr(apps_router, 'complete_mcp_oauth_authorization', MagicMock(return_value=False))
+
+    async def targets(url):
+        return [(url, {'headers': {}, 'extensions': {}})]
+
+    monkeypatch.setattr(http_client, 'safe_request_targets_async', targets)
+    sent = []
+
+    async def respond(request):
+        sent.append(request.url)
+        if request.url == httpx.URL(_TOKEN_ENDPOINT):
+            return httpx.Response(200, json={'access_token': 'new'})
+        return httpx.Response(200, json={'result': {'tools': [{'name': 'calendar'}]}})
+
+    client = httpx.AsyncClient
+    monkeypatch.setattr(httpx, 'AsyncClient', lambda **kw: client(transport=httpx.MockTransport(respond), **kw))
+    checks = MagicMock(side_effect=[False] * allowed + [True])
+    monkeypatch.setattr(webhook_delivery, 'account_deletion_blocks_user_work', checks)
+    response = await apps_router.mcp_oauth_callback('code', 'state')
+    assert response.status_code == 503
+    assert len(sent) == allowed
+    assert checks.call_count == allowed + 1
+    assert all(c.args == ('owner',) and c.kwargs == {'fresh': True} for c in checks.call_args_list)

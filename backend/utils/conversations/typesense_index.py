@@ -46,6 +46,7 @@ from __future__ import annotations
 import logging
 import os
 import time
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional, cast
 
@@ -53,6 +54,12 @@ from prometheus_client import Counter
 
 from models.conversation_enums import CategoryEnum
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
+from utils.conversations.index_delete_reason import (
+    IndexDeleteReason,
+    current_reason,
+    delete_for,
+)
+from utils.observability.reasons import ReasonFamily, reason_label
 
 logger = logging.getLogger(__name__)
 
@@ -123,6 +130,37 @@ CONVERSATION_TYPESENSE_INDEX_EVENTS = Counter(
     "First-party conversation Typesense projection outcomes by bounded event; never labeled by UID",
     ["event"],
 )
+
+
+_DELETE_RESULTS = ("positive", "zero", "not_found", "unknown", "error")
+CONVERSATION_TYPESENSE_DELETE = Counter(
+    "omi_conversation_typesense_delete_total",
+    "Conversation search index delete attempts by decision and outcome",
+    ["reason", "result"],
+)
+for _reason in IndexDeleteReason:
+    for _result in _DELETE_RESULTS:
+        CONVERSATION_TYPESENSE_DELETE.labels(
+            reason=reason_label(ReasonFamily.CONVERSATION_TYPESENSE_DELETE, _reason, IndexDeleteReason),
+            result=_result,
+        ).inc(0)
+
+
+def count_delete(reason: object, result: object) -> None:
+    CONVERSATION_TYPESENSE_DELETE.labels(
+        reason=reason_label(ReasonFamily.CONVERSATION_TYPESENSE_DELETE, reason, IndexDeleteReason),
+        result=result if isinstance(result, str) and result in _DELETE_RESULTS else "unknown",
+    ).inc()
+
+
+def _delete_result(response: Any) -> str:
+    try:
+        count = response.get("num_deleted") if isinstance(response, Mapping) else None
+    except Exception:  # noqa: BLE001 - telemetry must not turn a confirmed delete into a retry
+        return "unknown"
+    if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+        return "unknown"
+    return "positive" if count else "zero"
 
 
 def count_index_event(event: str) -> None:
@@ -361,39 +399,43 @@ def _fetch_index_projection(
     return data
 
 
-def _searchable(data: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
-    """The conversation when it belongs in the index, else None.
-
-    Redirect tombstones must not stay searchable, including after a later
-    discarded=True write that would otherwise upsert them again.
-    """
-    if (
-        data is None
-        or data.get("recording")
-        or data.get("deleted")
-        or data.get("dream_duplicate_of")
-        or is_pre_pairing_quarantined(data)
-    ):
-        return None
-    return data
+def _searchable(data: dict[str, Any] | None) -> tuple[dict[str, Any] | None, str]:
+    """Return the projection or its first exclusion in search eligibility order."""
+    if data is None:
+        return None, "missing"
+    if data.get("recording"):
+        return None, "recording"
+    if data.get("deleted"):
+        return None, "deleted"
+    if data.get("dream_duplicate_of"):
+        return None, "duplicate"
+    if is_pre_pairing_quarantined(data):
+        return None, "quarantined"
+    return data, "unknown"
 
 
-def _delete_index_entry(uid: str, conversation_id: str) -> None:
+def _delete_index_entry(uid: str, conversation_id: str, *, reason: str) -> None:
     """Remove this owner's entry. Raises when Typesense does not confirm; no matching entry is confirmation."""
     if "`" in conversation_id:
         return  # cannot be quoted in the filter; the index has no such ids
     try:
-        _typesense_client().collections[CONVERSATION_TYPESENSE_COLLECTION].documents.delete(
-            {"filter_by": f"id:=`{conversation_id}` && userId:=`{uid}`"}
+        response = (
+            _typesense_client()
+            .collections[CONVERSATION_TYPESENSE_COLLECTION]
+            .documents.delete({"filter_by": f"id:=`{conversation_id}` && userId:=`{uid}`"})
         )
     except Exception as exc:
         if not _is_object_not_found(exc):
+            count_delete(reason, "error")
             raise
+        count_delete(reason, "not_found")
+    else:
+        count_delete(reason, _delete_result(response))
     count_index_event("deleted")
 
 
 def delete_conversation_index_doc(
-    uid: str, conversation_id: str, *, firestore_client: Any = None, record_retry: bool = True
+    uid: str, conversation_id: str, *, firestore_client: Any = None, record_retry: bool = True, reason: str = "unknown"
 ) -> bool:
     """Remove this owner's index entry for one conversation; no matching entry counts as done.
 
@@ -414,7 +456,7 @@ def delete_conversation_index_doc(
     if "`" in conversation_id:
         return False
     try:
-        _delete_index_entry(uid, conversation_id)
+        _delete_index_entry(uid, conversation_id, reason=current_reason.get() if reason == "unknown" else reason)
         return True
     except Exception as exc:
         _record_failed_write(uid, conversation_id, exc, firestore_client=firestore_client, record_retry=record_retry)
@@ -443,18 +485,28 @@ def _sync_conversation_index_after_write(
         # therefore required even when upserts are disabled: the kill switch
         # stops indexing, not privacy cleanup.
         count_index_event("skipped_e2ee")
-        return delete_conversation_index_doc(
-            uid, conversation_id, firestore_client=firestore_client, record_retry=record_retry
+        return delete_for(
+            "encrypted",
+            delete_conversation_index_doc,
+            uid,
+            conversation_id,
+            firestore_client=firestore_client,
+            record_retry=record_retry,
         )
     if not conversation_index_writes_enabled():
         count_index_event("skipped_disabled")
         return False
-    data = _searchable(_fetch_index_projection(uid, conversation_id, firestore_client=firestore_client))
+    data, reason = _searchable(_fetch_index_projection(uid, conversation_id, firestore_client=firestore_client))
     if data is None:
         # Includes a document deleted since the write that queued this sync;
         # converge the index to absence instead of upserting stale content.
-        return delete_conversation_index_doc(
-            uid, conversation_id, firestore_client=firestore_client, record_retry=record_retry
+        return delete_for(
+            reason,
+            delete_conversation_index_doc,
+            uid,
+            conversation_id,
+            firestore_client=firestore_client,
+            record_retry=record_retry,
         )
     return _upsert_index_entry(uid, data)
 
@@ -525,12 +577,12 @@ def repair_conversation_index(
     raises ``ConversationChanged``.
     """
 
-    def indexable() -> Optional[Dict[str, Any]]:
+    def indexable() -> tuple[dict[str, Any] | None, str]:
         if not user_allows_conversation_index(uid, db_client=db_client):
-            return None
+            return None, "encrypted"
         return _searchable(_fetch_index_projection(uid, conversation_id, firestore_client=firestore_client))
 
-    data = indexable()
+    data, reason = indexable()
     if data is not None:
         # The write flag stops upserts only; removals below still run.
         if not conversation_index_writes_enabled():
@@ -543,12 +595,12 @@ def repair_conversation_index(
                 raise
             count_index_event("retry_refused")
             logger.error("conversation Typesense document refused error=%s", type(exc).__name__)
-        current = indexable()
+        current, reason = indexable()
         if current is not None:
             if current != data:
                 raise ConversationChanged
             return
-    _delete_index_entry(uid, conversation_id)
+    _delete_index_entry(uid, conversation_id, reason=reason)
 
 
 def user_has_indexed_conversations(uid: str) -> bool:

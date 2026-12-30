@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-sync-delete-confirm.png",
+      "platform": "mobile-ios",
+      "description": "Delete Everything separates unconfirmed originals from saved backups",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-sync-invalid-format.png",
+      "platform": "mobile-ios",
+      "description": "Unsupported recording retained without an automatic retry action",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-sync-manage-storage.png",
+      "platform": "mobile-ios",
+      "description": "Storage cleanup options and recording totals",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-sync-export-incomplete.png",
+      "platform": "mobile-ios",
+      "description": "Incomplete export offers a support action without sharing the file",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

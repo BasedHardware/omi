@@ -17,7 +17,7 @@ from utils.capture.coverage_endpoint import router as coverage_router
 from utils.capture import shared_receipt_http
 from utils.sync.owner_cancel_endpoint import router as owner_cancel_router
 from utils.sync.audio_resend_endpoint import router as audio_resend_router
-from utils.observability.sync_upload import compare_recovery_label, observe_hold_age
+from utils.observability.sync_upload import compare_recovery_label, log_ingest_failure, observe_hold_age
 import asyncio
 import json
 import logging
@@ -46,7 +46,7 @@ from google.api_core.exceptions import (
 )
 from pydantic import BaseModel
 
-from config.policy import resolve_batch_policy
+from config.policy import kill_switch, resolve_batch_policy
 from config.policy.ramp import audio_span
 from database.batch_ramp import ramp_admission_policy
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
@@ -122,7 +122,7 @@ from config.stt_cap_dispatch import offline_admission_enabled as cap_dispatch_en
 from utils.sync.cap_hold import hold_capture_if_exhausted
 from utils.sync.admission_responses import owner_cancelled_response, sync_finalization_retrying
 from utils.sync.admission_responses import privacy_blocked_response
-from utils.batch_pipeline.intake_support import sync_unavailable_response
+from utils.batch_pipeline.intake_support import empty_upload_response, status_receipt, sync_unavailable_response
 from utils.sync.assignment_errors import SyncAssignmentSuperseded
 from utils.analytics import record_sync_v1_usage as record_usage
 from utils.other import endpoints as auth
@@ -266,6 +266,7 @@ from utils.sync.backfill import (
     reserve_backfill_speech,
     retry_after_next_utc_day,
 )
+from config.batch_pipeline_record_wal_handoff import park_after_seal_enabled
 from config.batch_pipeline_coverage_wait import (
     coverage_precheck_enabled,
     coverage_recovery_enabled,
@@ -281,6 +282,7 @@ from utils.batch_pipeline.live_upload import (
     RecordUploadRoute,
     has_conversation_wait_hint,
     memoized_record_wait,
+    pace_legacy_conflict,
     record_wait_expired,
     registered_record_response,
 )
@@ -820,6 +822,22 @@ def sync_local_files(uid: str = Depends(auth.get_current_user_uid)):
     )
 
 
+def _park_capture_start(names, received, start, end):
+    """Released park writers send only filenames. A claim may narrow the proof, never widen it."""
+    if not names or any(
+        not name.startswith('audio_omibatchpark') or capture_clock_run_from_path(name) for name in names
+    ):
+        return None
+    starts = [get_timestamp_from_path(name) for name in names]
+    if max(starts) > received:
+        return None
+    if start is None and end is None:
+        return min(starts)
+    if isinstance(start, (int, float)) and isinstance(end, (int, float)) and 0 < start <= end < float('inf'):
+        return min(start, min(starts))
+    return None
+
+
 def _backfill_day_cap_defers(uid: str, lane: SyncLane, repair_identity: Optional[str], allowance: Any) -> bool:
     """Whether the unlimited_v2 backfill day cap defers this upload (historical lane only, never repairs)."""
     if lane is not SyncLane.BACKFILL or repair_identity is not None or not backfill_hours_cap.cap_enabled():
@@ -941,7 +959,7 @@ async def sync_local_files_v2(
                     'detail': 'The original complete upload is required; retain local audio',
                 },
             )
-        return JSONResponse(status_code=200, content={'new_memories': [], 'updated_memories': []})
+        return empty_upload_response()
     compare_recovery_label(
         x_omi_upload_journal_recovery if isinstance(x_omi_upload_journal_recovery, str) else None,
         x_omi_upload_recovered,
@@ -1268,6 +1286,12 @@ async def sync_local_files_v2(
     byok_enabled = has_byok_keys()
 
     measurement_clock = (request.headers.get('x-request-start-time'), upload_arrived_at) if request else None
+    # Snapshot the response policy before either admission path can answer.
+    legacy_wait = kill_switch('SYNC_LEGACY_CONFLICT_WAIT_ENABLED')
+
+    def pace_conflict(response):
+        return pace_legacy_conflict(response, x_app_platform, x_app_build, enabled=legacy_wait)
+
     # Every gate above has answered. Most late uploads end in one certain 409: give it before staging and hashing.
     refusal = await early_session_conflict.refusal(
         request_skip=route_skip(
@@ -1287,7 +1311,7 @@ async def sync_local_files_v2(
     )
     if refusal is not None:
         record_wal_metrics.observe_phone_clock(measurement_clock)
-        return refusal
+        return pace_conflict(refusal)
 
     # Create job_id early so we have it for the directory
     job_id = str(_uuid.uuid4())
@@ -1300,7 +1324,7 @@ async def sync_local_files_v2(
     paths = []
     content_id: Optional[str] = None
     sequencer_registration_started = False
-
+    intake_started = asyncio.get_running_loop().time()
     try:
         await custody_lease.begin_upload(uid, conversation_id, job_id, recording_session_id=recording_session_id)
         # --- Fast path: save raw files only (< 2s typical) ---
@@ -1636,6 +1660,19 @@ async def sync_local_files_v2(
                 if isinstance(audio_end_seconds, (int, float))
                 else latest + SESSION_CLAIM_TRAILING_SLACK_SECONDS
             )
+        # Only the first lookup sees the complete original multipart and clock.
+        park_start = None
+        if (
+            recording_session_id
+            and not supplied_conversation_id
+            and record_end is not None
+            and batch_policy.live_admission_enabled
+            and park_after_seal_enabled()
+            and not (end_id or recovery_hint or recovery_source_id or x_omi_wal_coverage_recovery)
+            and filenames == upload_filenames
+            and len(paths) == len(filenames)
+        ):
+            park_start = _park_capture_start(filenames, capture_received_at, audio_start_seconds, audio_end_seconds)
         route_record = partial(
             observe_upload,
             registered_record_response,
@@ -1729,7 +1766,7 @@ async def sync_local_files_v2(
         )
         if (
             repair_identity is not None
-            or (session_pin and not owner and not moved_original)
+            or (session_pin and not owner and not moved_original and park_start is None)
             or (wal_route and owner == 'batch_sync_v1')
         ):
             record_response = RecordUploadRoute.BATCH
@@ -1792,6 +1829,7 @@ async def sync_local_files_v2(
                     loaded_conversation=record_snapshot if owner else None,
                     rollover_target=supplied_conversation_id if rollover_skip is None else None,
                     rollover_skip=rollover_skip,
+                    **({'park_start': park_start} if park_start is not None else {}),
                     late_funded=has_credits is True
                     and not (should_lock or ledger or end_id or recovery_hint or recovery_source_id),
                     rollover_s1=rollover_s1,
@@ -1807,7 +1845,15 @@ async def sync_local_files_v2(
                         bound=has_server_capture_proof,
                         parsed=bool(capture_claims),
                     )
-                if routing_pin.engine != 'python' and not isinstance(record_response, JSONResponse):
+                if (
+                    session_pin
+                    and park_start is not None
+                    and not owner
+                    and (intake_evidence.detached_record or record_response is RecordUploadRoute.BATCH)
+                ):
+                    # The sealed target is a privacy source only. Keep the Go pin and journal.
+                    record_response = RecordUploadRoute.BATCH
+                elif routing_pin.engine != 'python' and not isinstance(record_response, JSONResponse):
                     return go_session_intake.record_refusal(owner, 'go_record_snapshot')
         if isinstance(record_response, JSONResponse):
             await annotate_coverage_wait(record_response)
@@ -1839,10 +1885,18 @@ async def sync_local_files_v2(
                     conversation_id,
                     audio_end_seconds if isinstance(audio_end_seconds, (float, int)) else None,
                 )
-            return track_archive_answer(record_response)
+            return pace_conflict(track_archive_answer(record_response))
 
+        if intake_evidence.detached_record:
+            # Keep the old target as a deletion fence only. The normal content
+            # ledger and batch intake still have to earn this upload's receipt.
+            recovery_source_id = intake_evidence.detached_record
+            await custody_lease.detach_upload(uid, recovery_source_id)
+            recording_session_id = None
+            route_record = partial(route_record, recording_session_id=None)
+            logger.info('event=sync_record_upload outcome=park_after_seal')
         if session_pin is None:
-            await archive_originals(hint_cid=supplied_conversation_id)
+            await archive_originals(hint_cid=supplied_conversation_id or intake_evidence.detached_record)
 
         batch_attempted = False
         if record_response is RecordUploadRoute.BATCH:
@@ -1998,7 +2052,7 @@ async def sync_local_files_v2(
                         conversation_id,
                         audio_end_seconds if isinstance(audio_end_seconds, (float, int)) else None,
                     )
-                return track_archive_answer(batch_response)
+                return pace_conflict(track_archive_answer(batch_response))
             if session_pin is not None:
                 raise sync_finalization_retrying()
             sequencer_registration_started = False
@@ -2055,7 +2109,7 @@ async def sync_local_files_v2(
                 pass
         raise
     except Exception as e:
-        logger.error('event=sync_ingest outcome=failed exception_type=%s', type(e).__name__)
+        log_ingest_failure(logger, e, intake_started)
         if content_id and not sequencer_registration_started:
             try:
                 await run_blocking(db_executor, release_sync_content_claim, uid, content_id, job_id)
@@ -2142,7 +2196,7 @@ def get_sync_job_status(
             detail='Sync job polling too frequent; retry later',
             headers={'Retry-After': str(SYNC_POLL_WINDOW_SECONDS)},
         )
-    return _read_sync_job_status(job_id, uid, x_omi_custody_repair_protocol, budget=budget)
+    return status_receipt(_read_sync_job_status(job_id, uid, x_omi_custody_repair_protocol, budget=budget))
 
 
 def _status_read_budget(start: float | None) -> ArtifactReadBudget | None:

@@ -27,6 +27,7 @@ import (
 // forms the owner takes inside a key: its sha256 hex, and base64 in `cache:` keys.
 func renameOwner(raw []byte, uid string) []byte {
 	pairs := []string{hashHex(caseUID), hashHex(uid)}
+	pairs = append(pairs, hashHex(fmt.Sprintf("[%q]", caseUID)), hashHex(fmt.Sprintf("[%q]", uid)))
 	for _, key := range regexp.MustCompile(`cache:[A-Za-z0-9+/=]+`).FindAll(raw, -1) {
 		decoded, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(string(key), "cache:"))
 		if err == nil && strings.Contains(string(decoded), caseUID) {
@@ -85,14 +86,7 @@ func (w window) mask(v any) any {
 		if isoTime.MatchString(x) && w.instant(x) {
 			return serverTime
 		}
-		return epochNanos.ReplaceAllStringFunc(x, func(m string) string {
-			digits := strings.TrimFunc(m, func(r rune) bool { return r < '0' || r > '9' })
-			n, err := strconv.ParseInt(digits, 10, 64)
-			if err != nil || !w.inside(float64(n)/1e9) {
-				return m
-			}
-			return strings.Replace(m, digits, serverTime, 1)
-		})
+		return w.maskEpochNanos(x)
 	case float64:
 		if w.inside(x) || w.inside(x/1000) {
 			return serverTime
@@ -146,7 +140,9 @@ func (e restEmulator) seed(t *testing.T, documents map[string]json.RawMessage) {
 		}
 		writes = append(writes, map[string]any{"update": map[string]any{"name": e.documents + "/" + path, "fields": doc.Fields}})
 	}
-	e.call(t, ":commit", map[string]any{"writes": writes})
+	for batch := range slices.Chunk(writes, 400) {
+		e.call(t, ":commit", map[string]any{"writes": batch})
+	}
 }
 
 // dump is every document, as the recorder's Emulator.dump: path to {"fields": ...}.
@@ -195,36 +191,23 @@ func changed(t *testing.T, before, after map[string]any) any {
 }
 
 // ownerKeys is every Redis key naming uid, plainly, as its sha256 or inside a base64 `cache:`
-// key, in the recorder's {type, value, ttl} shape.
-func ownerKeys(ctx context.Context, t *testing.T, rdb *redisx.Client, uid string) map[string]any {
+// key, plus any reserved global keys, in the recorder's {type, value, ttl} shape.
+func ownerKeys(ctx context.Context, t *testing.T, rdb *redisx.Client, uid string, globalKeys ...string) map[string]any {
 	t.Helper()
 	out := map[string]any{}
 	for _, key := range scanKeys(ctx, t, rdb) {
-		if !namesOwner(key, uid) {
+		chatKey := strings.Contains(t.Name(), "/chat-data-") && chatFixtureKey(key)
+		if strings.Contains(t.Name(), "/chat-data-save-") && key == chatSince {
+			chatKey = true
+		}
+		if !namesOwner(key, uid) && !chatKey && !slices.Contains(globalKeys, key) {
 			continue
 		}
 		kind, err := rdb.Do(ctx, "TYPE", key)
 		if err != nil {
 			t.Fatal(err)
 		}
-		var value any
-		switch kind.Str {
-		case "string":
-			text, _, getErr := rdb.Get(ctx, key)
-			if getErr != nil {
-				t.Fatal(getErr)
-			}
-			value = text
-		case "set":
-			members, membersErr := rdb.SMembers(ctx, key)
-			if membersErr != nil {
-				t.Fatal(membersErr)
-			}
-			slices.Sort(members)
-			value = members
-		default:
-			value = map[string]any{"$type": kind.Str}
-		}
+		value := replayRedisValue(ctx, t, rdb, key, kind.Str)
 		ttl, err := rdb.Do(ctx, "TTL", key)
 		if err != nil {
 			t.Fatal(err)
@@ -268,6 +251,9 @@ func deleteOwnerKeys(t *testing.T, rdb *redisx.Client, uid string) {
 	t.Helper()
 	ctx := context.WithoutCancel(t.Context())
 	for key := range ownerKeys(ctx, t, rdb, uid) {
+		if key == chatSince {
+			continue
+		}
 		if _, err := rdb.Del(ctx, key); err != nil {
 			t.Error(err)
 		}

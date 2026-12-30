@@ -33,7 +33,8 @@ func fieldSizeRejection(message string) bool {
 }
 
 func sizeRejection(message string) *DocumentSizeError {
-	if !strings.Contains(strings.ToLower(message), "exceeds the maximum allowed size") {
+	// The emulator words the same limit as "maximum entity size is 1048576 bytes".
+	if m := strings.ToLower(message); !strings.Contains(m, "exceeds the maximum allowed size") && !strings.Contains(m, "maximum entity size is") {
 		return nil
 	}
 	result := &DocumentSizeError{}
@@ -88,8 +89,17 @@ func (t *Tx) HasChildren(parent Ref, collection string) (bool, error) {
 
 // Delete removes a document as part of the current fenced transaction.
 func (t *Tx) Delete(ref Ref) error {
+	return t.DeleteAtVersion(ref, time.Time{})
+}
+
+// DeleteAtVersion requires the document to have the observed server version.
+// A zero version keeps Delete's unconditional behavior.
+func (t *Tx) DeleteAtVersion(ref Ref, version time.Time) error {
 	if err := t.notePrivacyWrite(ref, true, false, nil); err != nil {
 		return err
 	}
-	return t.tx.Delete(t.store.client.Doc(ref.path))
+	if version.IsZero() {
+		return t.tx.Delete(t.store.client.Doc(ref.path))
+	}
+	return t.tx.Delete(t.store.client.Doc(ref.path), firestore.LastUpdateTime(version))
 }

@@ -1,5 +1,6 @@
 """Measure accepted uploads and authenticated batch status polls over real HTTP routes."""
 
+import asyncio
 import os
 from pathlib import Path
 import shutil
@@ -67,7 +68,11 @@ def sync_http(tmp_path, monkeypatch):
     monkeypatch.setattr(sync_jobs, 'r', redis)
     monkeypatch.setattr(fair_use, 'redis_client', redis)
 
-    def archive(_uid, paths, _metadata):
+    def archive(uid, paths, metadata):
+        # Mirror the waiting link created by the real archive before it returns.
+        sync.archive_links.pending(client, uid, metadata['_archive_content']).set(
+            {'state': 'waiting', 'registered': time.time()}
+        )
         archive_dir = tmp_path / 'archive'
         archive_dir.mkdir(exist_ok=True)
         return [shutil.copyfile(path, str(archive_dir / Path(path).name)) for path in paths]
@@ -77,26 +82,46 @@ def sync_http(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(intake, 'artifacts_for', lambda _: artifacts)
     monkeypatch.setattr(sync, 'archive_mobile_batch_raw_files', archive)
+    # Run the real annotation between measurements so it cannot race the
+    # acceptance snapshot or leak into a subsequent status poll.
+    annotations = []
+    start = sync.start_background_task
+
+    def schedule(coro, *, name, **kwargs):
+        if name == 'archive_wait_reason':
+            annotations.append(coro)
+            return
+        return start(coro, name=name, **kwargs)
+
+    monkeypatch.setattr(sync, 'start_background_task', schedule)
     monkeypatch.setattr(sync.auth, 'verify_token', lambda token, **_: uid if token == 'synthetic-token' else None)
 
     app = FastAPI()
     app.include_router(sync.router)
     try:
         with TestClient(app, headers={'Authorization': 'Bearer synthetic-token'}) as http:
-            yield http, store, uid
+            yield http, store, uid, annotations
     finally:
         client.close()
 
 
-def _upload(http):
+def _upload(http, annotations):
     frame = b'\x01\x00' * 16000
     pcm = (struct.pack('<I', len(frame)) + frame) * 4
     name = f'audio_omi_pcm16_16000_{int(time.time()) - 3 * 3600}.bin'
+    before = snapshot_reads()
     response = http.post('/v2/sync-local-files', files={'files': (name, pcm, 'application/octet-stream')})
+    acceptance = delta_reads(before)
     assert response.status_code == 202, response.text
     job_id = response.json()['job_id']
     assert job_id.startswith('bp_'), response.text
-    return job_id
+    assert len(annotations) == 1
+    before_annotation = snapshot_reads()
+    asyncio.run(annotations.pop())
+    annotation = delta_reads(before_annotation)
+    assert annotation.reads == 1, annotation
+    _report_and_check('sync_upload_with_archive_annotation', delta_reads(before))
+    return job_id, acceptance
 
 
 def _report_and_check(scenario, delta, *, state='', expect_privacy=True):
@@ -108,20 +133,20 @@ def _report_and_check(scenario, delta, *, state='', expect_privacy=True):
 
 
 def test_sync_upload_accept_and_request_privacy(sync_http):
-    http, store, uid = sync_http
-    before = snapshot_reads()
-    job_id = _upload(http)
-    delta = delta_reads(before)
+    http, store, uid, annotations = sync_http
+    job_id, delta = _upload(http, annotations)
 
     receipt = store.run(lambda tx: tx.get('intakes', job_id))
     assert receipt['owner_id'] == uid and len(receipt['segment_ids']) == 1
+    link = sync.archive_links.pending(store.client, uid, receipt['content_id'])
+    assert link.get().get('wait_reason') == 'answered_success'
     for scenario in ('sync_upload_accept', 'sync_request_privacy'):
         _report_and_check(scenario, delta)
 
 
 def test_sync_job_status_poll(sync_http, monkeypatch):
-    http, store, uid = sync_http
-    job_id = _upload(http)
+    http, store, uid, annotations = sync_http
+    job_id, _ = _upload(http, annotations)
     path = f'/v2/sync-local-files/{job_id}'
     assert http.get(path, headers={'Authorization': ''}).status_code == 401
 

@@ -27,7 +27,7 @@ class ChatAppsDrawer extends StatelessWidget {
   });
 
   /// The id of the chosen app, or `'no_selected'` for Omi.
-  final ValueChanged<String> onSelectApp;
+  final ValueChanged<String>? onSelectApp;
   final VoidCallback onEnableApps;
   final ValueChanged<App> onDisableApp;
   final VoidCallback onClearChat;
@@ -47,7 +47,7 @@ class ChatAppsDrawer extends StatelessWidget {
 
             void choose(String id) {
               Scaffold.of(context).closeEndDrawer();
-              onSelectApp(id);
+              onSelectApp?.call(id);
             }
 
             return Column(
@@ -98,18 +98,19 @@ class ChatAppsDrawer extends StatelessWidget {
                             onRetry: messageProvider.fetchChatApps,
                           ),
                         ),
-                      ListTile(
-                        leading: Padding(
-                          padding: const EdgeInsets.only(left: 2),
-                          child: FaIcon(FontAwesomeIcons.circlePlus, color: OmiColors.textPrimary, size: 20),
+                      if (onSelectApp != null)
+                        ListTile(
+                          leading: Padding(
+                            padding: const EdgeInsets.only(left: 2),
+                            child: FaIcon(FontAwesomeIcons.circlePlus, color: OmiColors.textPrimary, size: 20),
+                          ),
+                          title: Text(l10n.enableApps, style: OmiType.callout),
+                          trailing: Icon(Icons.chevron_right, color: OmiColors.textTertiary),
+                          onTap: () {
+                            Scaffold.of(context).closeEndDrawer();
+                            onEnableApps();
+                          },
                         ),
-                        title: Text(l10n.enableApps, style: OmiType.callout),
-                        trailing: Icon(Icons.chevron_right, color: OmiColors.textTertiary),
-                        onTap: () {
-                          Scaffold.of(context).closeEndDrawer();
-                          onEnableApps();
-                        },
-                      ),
                     ],
                   ),
                 ),

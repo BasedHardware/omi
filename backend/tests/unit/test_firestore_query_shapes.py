@@ -41,11 +41,19 @@ import pytest
 
 import database.conversations
 from scripts import firestore_query_shapes as export_mod
+from scripts import firestore_index_oracle as oracle
+from tests.unit.fixtures.offline_firestore_sdk import OfflineFirestoreClient
 from config.batch_census_selectors import EXCEPTIONS
 from database.batch_pipeline_indexes import BATCH_PIPELINE_JOB_FIELD_EXEMPTIONS, BATCH_PIPELINE_JOB_FIELD_REQUIREMENTS
 from database.firestore_index_registry import FIELD_INDEXING_EXEMPTIONS
 from tests.support.batch_census_selector_guard import requires_exception, violation as selector_violation
-from tests.support.firestore_index_rules import is_served, required_index
+from tests.support.firestore_index_rules import (
+    MERGING_REASON,
+    candidate_index,
+    is_served,
+    matches_index,
+    required_index,
+)
 from tests.support.firestore_caller_witnesses import (
     WITNESSES,
     matching_profile,
@@ -969,3 +977,23 @@ def test_export_main_writes_exact_path(tmp_path, driver_results, monkeypatch, ca
     assert export_mod.main(['--export', str(out2), '--manifest', str(MANIFEST_PATH)]) == 0
     assert out.read_bytes() == out2.read_bytes()
     capsys.readouterr()
+
+
+def test_memory_refresh_has_a_full_group_index(driver_results):
+    # Two equality fields always raise the generic merging caveat. Require the complete
+    # composite independently, including the name order used by the recovery cursor.
+    manifest = export_mod.load_manifest()
+    client = OfflineFirestoreClient(project='shape-contract')
+    groups = set()
+    for method in ('work', 'project'):
+        for shape in driver_results[f'jobs.memory_search_refresh.Run.{method}'].shapes:
+            assert is_served(shape, manifest)
+            assert oracle.build_query(oracle.hydrate_shape(shape.to_dict(), client, 'refresh'), client) is not None
+            spec = candidate_index(shape)
+            if shape.scope == 'COLLECTION_GROUP':
+                assert spec.reason in ('', MERGING_REASON)
+                assert any(matches_index(spec, index) for index in manifest['indexes'])
+                groups.add(shape.collection_group)
+            else:
+                assert not spec.uncertain
+    assert groups == {'memory_outbox'}

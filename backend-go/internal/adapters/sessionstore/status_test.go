@@ -1,7 +1,9 @@
 package sessionstore
 
 import (
+	"crypto/sha256"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -24,7 +26,7 @@ func TestSilentUploadStatusIsTerminalAndTenantScoped(t *testing.T) {
 	if err := q.Tenant(ctx, "owner", func(sc *queue.Scope) error {
 		status, err := s.Status(ctx, sc.Admitting(), receipt.Handle)
 		if err != nil || status.Status != "completed" || status.Files != 4 || status.Total != 2 ||
-			status.Processed != 2 || status.Lane != "backfill" || status.Result == nil || status.Result.New == nil {
+			status.Processed != 2 || status.Lane != "backfill" || status.Result == nil || status.Result.New == nil || status.AudioDisposition != "silence_proved" {
 			t.Fatalf("status: %+v %v", status, err)
 		}
 		return err
@@ -120,5 +122,137 @@ func TestStatusReportsAllowanceExpiry(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// A shared chunk can match handles from different GIN groups. Check the
+// original owner/handle pairs and every state that can hold back a wake.
+func TestFinishedSharedChunks(t *testing.T) {
+	s, q := testStore(t)
+	ctx := t.Context()
+	if _, err := s.pool.Exec(ctx, `
+		INSERT INTO queue_tenants(uid) VALUES ('a'),('b');
+		INSERT INTO sessions(uid,session_id,capture_start_s,capture_end_s,conversation_id,revision,dirty_since,deleted_at)
+		VALUES ('a','clean',1,2,'c',0,NULL,NULL),('a','dirty',1,2,'d',1,now(),NULL),
+			('a','gone',1,2,'g',0,NULL,now()),('b','clean',1,2,'c',0,NULL,NULL);
+		INSERT INTO session_chunks(uid,session_id,chunk_key,capture_start_s,capture_end_s,
+			state,upload_ids,result,allowance_deadline,metadata) VALUES
+			('a','clean','shared',1,2,'complete',ARRAY['first','z-last','mixed','held','other'],NULL,NULL,NULL),
+			('a','clean','pending',1,2,'pending',ARRAY['mixed'],NULL,NULL,NULL),
+			('a','clean','repeat',1,2,'failed',ARRAY['held','retry'],NULL,now(),'{"already_recorded":1}'),
+			('a','clean','failed',1,2,'failed',ARRAY['retry'],NULL,NULL,NULL),
+			('a','dirty','empty',1,2,'complete',ARRAY['empty','dirty'],NULL,NULL,NULL),
+			('a','dirty','text',1,2,'complete',ARRAY['dirty'],'{}',NULL,NULL),
+			('a','gone','deleted',1,2,'pending',ARRAY['gone'],NULL,NULL,NULL),
+			('b','clean','own',1,2,'pending',ARRAY['other'],NULL,NULL,NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	waited := []Upload{{"a", "z-last"}, {"a", "first"}, {"b", "first"}, {"a", "mixed"}, {"a", "held"},
+		{"a", "retry"}, {"a", "dirty"}, {"a", "empty"}, {"a", "gone"}, {"b", "other"}, {"a", "missing"}, {"a", "z-last"}}
+	want := []Upload{{"a", "z-last"}, {"a", "first"}, {"a", "retry"}, {"a", "empty"}, {"a", "gone"}}
+	for _, u := range waited {
+		if err := q.Tenant(ctx, u.UID, func(sc *queue.Scope) error {
+			st, err := s.Status(ctx, sc.Admitting(), u.Handle)
+			if err != nil && !errors.Is(err, session.ErrAbsent) {
+				return err
+			}
+			if terminal := err == nil && st.PollAfter == 0; terminal != slices.Contains(want, u) {
+				t.Errorf("Status(%v) = %+v, %v", u, st, err)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := s.Finished(ctx, waited); err != nil || !slices.Equal(got, want) {
+		t.Fatalf("finished = %v, %v; want %v", got, err, want)
+	}
+}
+
+func TestUploadAudioProof(t *testing.T) {
+	for _, tc := range []struct {
+		saved, text, noSpeech, heard bool
+		want                         string
+	}{
+		{false, false, false, false, "unproved"},
+		{false, false, true, true, "unproved"},
+		{false, false, true, false, "silence_proved"},
+		{true, false, false, false, "stored"},
+		{false, true, false, false, ""},
+	} {
+		var p uploadProof
+		p.add(session.Complete, tc.saved, tc.text, tc.noSpeech, tc.heard)
+		s := UploadStatus{Status: "completed", Total: 1, Result: &UploadResult{}}
+		p.apply(&s)
+		if s.AudioDisposition != tc.want || s.Result.AudioDisposition != tc.want {
+			t.Fatalf("%+v: %+v", tc, s)
+		}
+		s.Total++
+		p.apply(&s)
+		if s.AudioDisposition != "unproved" {
+			t.Fatal("unproved sibling released")
+		}
+	}
+}
+
+func TestDeletedUploadHasNoStorageClaim(t *testing.T) {
+	var s UploadStatus
+	r := &UploadResult{}
+	s.addChunk(r, session.Failed, true, false, false, "", false, false)
+	s.finalize(r, 0, 0, 0)
+	(&uploadProof{}).apply(&s)
+	if s.Status != "failed" || s.Reason != "" || s.Failed != 1 || r.Failed != 1 || s.AudioDisposition != "" || r.AudioDisposition != "" {
+		t.Fatalf("%+v %+v", s, r)
+	}
+}
+
+func TestSettledSilenceNeedsWorkerEvidence(t *testing.T) {
+	s, q := testStore(t)
+	for i, tc := range []struct {
+		result session.Result
+		want   string
+	}{
+		{session.Result{SilenceProved: true}, "silence_proved"},
+		{session.Result{}, "unproved"},
+		{session.Result{SpeechDetectedNoText: true}, "unproved"},
+	} {
+		start := float64(100 + i*10)
+		admitWithMetadata(t, s, "owner", start, 2, "{}", nil)
+		settleNext(t, s, "owner", tc.result)
+		key := session.Key("owner", start, sha256.Sum256([]byte("clip")))
+		if err := q.Tenant(t.Context(), "owner", func(sc *queue.Scope) error {
+			status, err := s.Status(t.Context(), sc.Admitting(), key.UploadID())
+			if err != nil || status.AudioDisposition != tc.want || status.Result == nil || status.Result.AudioDisposition != tc.want {
+				t.Fatalf("want %s, got %+v, %v", tc.want, status, err)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestStatusChunkAudioEvidence(t *testing.T) {
+	s, q := testStore(t)
+	ctx := t.Context()
+	if _, err := s.pool.Exec(ctx, `
+ INSERT INTO queue_tenants(uid) VALUES ('owner');
+ INSERT INTO sessions(uid,session_id,capture_start_s,capture_end_s,conversation_id) VALUES ('owner','s',1,2,'c');
+ INSERT INTO session_chunks(uid,session_id,chunk_key,capture_start_s,capture_end_s,state,upload_ids,result,audio_state,metadata) VALUES
+ ('owner','s','text',1,2,'complete',ARRAY['text','mixed'],'{}','row_sync_off',NULL),
+ ('owner','s','saved',1,2,'complete',ARRAY['saved','mixed'],'{}','saved',NULL),
+ ('owner','s','vendor',1,2,'complete',ARRAY['vendor'],NULL,NULL,'{"vendor_skip":true,"vendor_spans":[{"end":0.2}],"no_speech":true}')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.Tenant(ctx, "owner", func(sc *queue.Scope) error {
+		for handle, want := range map[string]string{"text": "", "mixed": "", "saved": "stored", "vendor": "unproved"} {
+			got, err := s.Status(ctx, sc.Admitting(), handle)
+			if err != nil || got.Status != "completed" || got.AudioDisposition != want || got.Result == nil || got.Result.AudioDisposition != want {
+				t.Fatalf("%s: %+v %v", handle, got, err)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

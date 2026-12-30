@@ -155,6 +155,8 @@ class Query:
     def stream(self, transaction=None, timeout=None, retry=None):
         if timeout is not None:
             assert 0 < timeout <= 3
+        if self.path[-1] == 'deleted_conversations' and self.projection == [] and self.bound == 1:
+            return [self.document(path[-1]).get() for path, _ in self._rows()[:1]]
         assert self.order and self.bound
         if transaction is not None:
             assert transaction._database is self.database
@@ -250,8 +252,15 @@ class DreamFirestore(StrictFirestore):
     def batch(self):
         return Batch(self)
 
-    def get_all(self, references, *, transaction=None, timeout=None, field_paths=None):
+    def get_all(self, references, *, transaction=None, timeout=None, field_paths=None, retry=None):
         assert len(references) <= 100
+        if field_paths == ['id']:
+            assert all(reference._database is self for reference in references)
+            # BatchGet promises no order.
+            return [
+                reference.get(transaction=transaction, timeout=timeout, retry=retry)
+                for reference in reversed(references)
+            ]
         if field_paths is not None:
             return super().get_all(references, transaction=transaction, field_paths=field_paths)
         if timeout is not None:

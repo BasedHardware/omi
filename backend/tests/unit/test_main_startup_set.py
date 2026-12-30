@@ -6,6 +6,7 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
+import firebase_admin
 import pytest
 
 import main
@@ -141,3 +142,9 @@ def test_run_fsr_loop_leases_the_loop(monkeypatch):
 
 def test_the_served_app_answers_a_held_account_gate():
     assert DestructiveOperationInProgress in main.app.exception_handlers
+
+
+def test_initializing_firebase_admin_again_reuses_the_existing_app():
+    before = firebase_admin.get_app()
+    main._initialize_firebase_admin()
+    assert firebase_admin.get_app() is before

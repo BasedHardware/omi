@@ -82,10 +82,11 @@ func testMergeRecovery(t *testing.T, sealed bool) {
 	owner := req.Ref.Owner
 	base := "users/" + owner + "/conversations/"
 	a := queuetest.Admitting(t, owner)
-	for _, id := range []string{"a", "b"} {
+	sources := []string{"a", "b", "c", "d"}
+	for _, id := range sources {
 		put(t, bench, base+id, document{"status": "completed"})
 	}
-	job, err := store.AdmitMerge(t.Context(), a, finalization.MergeRequest{Owner: owner, Sources: []string{"a", "b"}})
+	job, err := store.AdmitMerge(t.Context(), a, finalization.MergeRequest{Owner: owner, Sources: sources})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,11 +122,19 @@ func testMergeRecovery(t *testing.T, sealed bool) {
 		t.Fatal(deleteErr)
 	}
 	put(t, bench, base+"b", document{"status": "merging", "merge_job_id": "new-owner"})
+	put(t, bench, base+"c", document{"status": "completed", "merge_job_id": job.ID})
+	put(t, bench, base+"d", document{"status": "processing", "merge_job_id": job.ID})
 	if rollbackErr := store.FinishMergeRollback(t.Context(), a, recovery.Job); rollbackErr != nil {
 		t.Fatal(rollbackErr)
 	}
 	if read(t, bench, base+"a")["status"] != "completed" || read(t, bench, base+"b")["merge_job_id"] != "new-owner" {
 		t.Fatal("rollback did not preserve new source ownership")
+	}
+	for id, status := range map[string]string{"c": "completed", "d": "processing"} {
+		row := read(t, bench, base+id)
+		if _, claimed := row["merge_job_id"]; claimed || row["status"] != status {
+			t.Fatal("rollback must only remove its own claim from a changed source")
+		}
 	}
 }
 

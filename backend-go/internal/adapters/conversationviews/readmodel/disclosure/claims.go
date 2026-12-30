@@ -174,7 +174,7 @@ func (c *claims) project(row readmodel.Row) (readmodel.Row, bool, error) {
 	if len(owned) == 0 {
 		return nil, false, ErrHidden
 	}
-	if len(cuts) == 0 && c.whole(row, card, owned) {
+	if len(cuts) == 0 && c.covers(card, owned) && (noSpeech(row) || vouched(row["transcript_segments"], card, owned)) {
 		return row, false, nil
 	}
 	reduced, err := cut(row, cuts, owned)
@@ -223,10 +223,9 @@ func (c *claims) owned(card window) []window {
 	return out
 }
 
-// whole reports a card its recordings cover from end to end with nothing withheld: only then may
-// its title, summary and other stored derivatives be shown.
-func (c *claims) whole(row readmodel.Row, card window, owned []window) bool {
-	if c.withheld || !owned[0].start.Equal(card.start) || !owned[len(owned)-1].end.Equal(card.end) {
+// covers checks the card clock. Ordinary reads must also verify every line, which can extend past the card.
+func (c *claims) covers(card window, owned []window) bool {
+	if len(owned) == 0 || c.withheld || !owned[0].start.Equal(card.start) || !owned[len(owned)-1].end.Equal(card.end) {
 		return false
 	}
 	for i := 1; i < len(owned); i++ {
@@ -238,7 +237,7 @@ func (c *claims) whole(row readmodel.Row, card window, owned []window) bool {
 	if len(owned) > 1 && slices.ContainsFunc(c.elsewhere, func(claim map[string]any) bool { return touches(claim, card) }) {
 		return false
 	}
-	return noSpeech(row) || vouched(row["transcript_segments"], card, owned)
+	return true
 }
 
 // pause is _is_pause: each recording claims from its first line to its last, so the silence

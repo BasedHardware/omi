@@ -16,6 +16,7 @@ func (p *projector) historical(row map[string]any) {
 func (p *projector) redactForList(row map[string]any) {
 	delete(row, "live_summary")
 	delete(row, "v3_live_summary")
+	delete(row, "v3_early_name")
 	redactLegacyLiveRecap(row)
 	p.stripMatchScores(row)
 	omitNoteClaims(row)

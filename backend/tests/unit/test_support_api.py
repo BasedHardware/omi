@@ -948,6 +948,8 @@ def test_held_upload_cancel_refuses_owner_cancelled_row_already_erased(api, held
 
 @pytest.mark.parametrize('deleted', [False, True])
 def test_support_read_never_returns_removed_recording_text(api, monkeypatch, deleted):
+    monkeypatch.setattr(support_ops.media_disclosure.copies, 'evidence', lambda *a, **kw: {})
+    monkeypatch.setattr(support_ops.media_disclosure, 'get_firestore_client', Mock())
     row = _stored_conversation(UID, 'conv-1')
     row.update(
         recording=True,
@@ -1022,3 +1024,32 @@ def test_support_requires_a_current_source(api, monkeypatch, reason):
         assert response.json()['metadata']['audio_files'] == 0
     assert ('Weekly sync' in response.text) is (reason == 'separate')
     client.get_all.assert_called_once()
+
+
+def test_uploads_gate_read_is_authenticated_and_audited_before_access(api, monkeypatch):
+    client = Mock()
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    monkeypatch.setattr(support_ops.uploads, 'account_deletion_firestore_client', lambda: client)
+    ledger = client.collection.return_value.document.return_value.collection.return_value
+    doc = Mock(create_time=NOW)
+    doc.to_dict.return_value = {'status': 'held', 'result': 'private'}
+    ledger.select.return_value.limit.return_value.stream.return_value = [doc]
+    url = f'/v1/support/uploads/{UID}'
+    assert api.client.get(url).status_code == 401
+    api.audit.fail = True
+    assert _get(api, url).status_code == 503
+    client.collection.assert_not_called()
+    api.audit.fail = False
+    response = _get(api, url)
+    assert response.status_code == 200
+    data = response.json()
+    assert data['apply'] is False
+    assert data['uploads']['held']['count'] == 1
+    assert data['newest'] == NOW.isoformat()
+    assert 'private' not in response.text
+    client.collection.return_value.document.assert_called_once_with(UID)
+    assert 'result' not in ledger.select.call_args.args[0]
+    (audit,) = api.audit.records()
+    assert audit['command'] == 'uploads status'
+    assert audit['outcome'] == 'succeeded'
+    assert 'private' not in str(audit)

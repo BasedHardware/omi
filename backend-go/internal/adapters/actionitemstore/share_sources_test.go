@@ -1,6 +1,7 @@
 package actionitemstore_test
 
 import (
+	"maps"
 	"slices"
 	"testing"
 
@@ -121,5 +122,72 @@ func TestASharedLinkStaysGoneWhileADeleteRemovesItsTasks(t *testing.T) {
 	}
 	if gone := a.refused(t, public, preview, link); gone.Status != 404 {
 		t.Errorf("with the task removed: %v", gone)
+	}
+}
+
+// task_sources (backend/utils/action_item_visibility.py) reads every source, not only conversation_id.
+func TestASharedTaskFollowsAllItsSources(t *testing.T) {
+	t.Parallel()
+	const preview, accept = "GET /v1/action-items/shared/{token}", "POST /v1/action-items/accept"
+	a := serve(t, options{})
+	public := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Class: apix.AuthNone}, Unit: "action-items", Method: "GET", Pattern: "/v1/action-items/shared/{token}"})
+	recipient := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Class: apix.AuthFirebaseUser, Tenant: a.uid + "-recipient"}, Unit: "action-items", Method: "POST", Pattern: "/v1/action-items/accept"})
+	for id, marker := range map[string]map[string]any{
+		"gone": {}, "gone too": {}, "merged": {"sync_merged_into": "kept"}, "kept by merge": {"kept_by_merge": true}, "not merged": {"kept_by_merge": false, "sync_merged_into": ""},
+	} {
+		if _, err := a.docs.Raw.Doc("users/"+a.uid+"/deleted_conversations/"+id).Set(t.Context(), marker); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refs := func(ids ...any) []any {
+		out := []any{}
+		for _, id := range ids {
+			out = append(out, map[string]any{"kind": "conversation", "id": id})
+		}
+		return out
+	}
+	for name, tc := range map[string]struct {
+		task  map[string]any
+		shown bool
+	}{
+		"own kept, other gone":           {map[string]any{"conversation_id": "kept", "provenance": refs("gone")}, true},
+		"own gone, other kept":           {map[string]any{"conversation_id": "gone", "provenance": refs("kept")}, false},
+		"one of two kept":                {map[string]any{"provenance": refs("gone", "kept")}, true},
+		"both gone":                      {map[string]any{"provenance": refs("gone"), "evidence_refs": refs("gone too")}, false},
+		"provenance gone":                {map[string]any{"provenance": refs("gone")}, false},
+		"evidence gone":                  {map[string]any{"evidence_refs": refs("gone")}, false},
+		"source conversation gone":       {map[string]any{"source_conversation_id": "gone"}, false},
+		"source conversation kept":       {map[string]any{"source_conversation_id": "kept"}, true},
+		"other merged":                   {map[string]any{"provenance": refs("merged")}, true},
+		"other kept by merge":            {map[string]any{"provenance": refs("kept by merge")}, true},
+		"empty merge fields":             {map[string]any{"provenance": refs("not merged")}, false},
+		"own merged":                     {map[string]any{"conversation_id": "merged", "provenance": refs("kept")}, false},
+		"other cannot name one":          {map[string]any{"conversation_id": "kept", "provenance": refs("a/b")}, false},
+		"source conversation not a name": {map[string]any{"source_conversation_id": 7}, false},
+		"other kinds are not sources":    {map[string]any{"provenance": []any{map[string]any{"kind": "message", "id": "gone"}, map[string]any{"kind": "conversation", "id": 7}, "gone"}}, true},
+	} {
+		row := map[string]any{"description": name, "completed": false}
+		maps.Copy(row, tc.task)
+		a.seed(t, name, row)
+		token, err := a.store.PutShare(t.Context(), a.call, "Sam", []string{name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		link := request{path: map[string]string{"token": token}, body: `{"token":"` + token + `"}`}
+		if !tc.shown {
+			if refusal := a.refused(t, public, preview, link); refusal.Status != 404 {
+				t.Errorf("%s: preview = %+v, want 404", name, refusal)
+			}
+			if refusal := a.refused(t, recipient, accept, link); refusal.Status != 404 {
+				t.Errorf("%s: accept = %+v, want 404", name, refusal)
+			}
+			continue
+		}
+		if out, err := a.do(t, public, preview, link); err != nil || decoded(t, out)["count"] != float64(1) {
+			t.Errorf("%s: preview = %v, %v, want the task", name, out, err)
+		}
+		if out, err := a.do(t, recipient, accept, link); err != nil || decoded(t, out)["count"] != float64(1) {
+			t.Errorf("%s: accept = %v, %v, want one copy", name, out, err)
+		}
 	}
 }

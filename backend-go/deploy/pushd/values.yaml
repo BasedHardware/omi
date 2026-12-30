@@ -1,3 +1,4 @@
+GO_RECORDING_SHADOW: "false"
 # Renders nothing unless enabled. Enabled, it renders a Deployment at `replicas` (0 by
 # default), its KSA and PodMonitoring, and a Service only on explicit opt-in.
 enabled: false
@@ -75,7 +76,7 @@ maxFrameBytes: 4194304
 receiveTimeoutSeconds: 300
 # SIGTERM: readiness fails at once (the preStop hook already flipped it), open sockets get
 # shutdownGraceSeconds to move, are closed 1012, and their queues get drainTimeoutSeconds.
-# terminationGracePeriodSeconds includes another 30s for live custody.
+# All modes budget the preStop hook and the binary’s full shutdown deadline.
 shutdownGraceSeconds: 10
 drainTimeoutSeconds: 30
 podMonitoring:

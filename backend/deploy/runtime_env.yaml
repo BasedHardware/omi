@@ -21,6 +21,9 @@ environments:
         - conversation.finalize.persisted
         - memory.canonical.mutate
         env:
+          GO_RECORDING_SHADOW:
+            value: 'false'
+            category: ops_kill
           OMI_FALLBACK_STT_ZERO_BASELINE:
             value: '1'
             category: ops_kill
@@ -497,6 +500,9 @@ environments:
         - memory.canonical.mutate
         values_file: backend/charts/pusher/dev_omi_pusher_values.yaml
         env:
+          GO_RECORDING_SHADOW:
+            value: 'false'
+            category: ops_kill
           BATCH_PIPELINE_PROJECTION_GHOST_SETTLE_COHORT:
             value: g1
             category: config
@@ -881,6 +887,9 @@ environments:
     region: us-central1
     desktop_backend:
       env:
+        GO_RECORDING_SHADOW:
+          value: 'false'
+          category: ops_kill
         DELETION_MARKER_FOUND_CACHE:
           value: 'false'
           category: ops_kill
@@ -1028,6 +1037,9 @@ environments:
               secret: POSTHOG_PROJECT_API_KEY
               version: latest
           env:
+            GO_RECORDING_SHADOW:
+              value: 'false'
+              category: ops_kill
             TRIAL_DECLINE_PUSH_MODE: {value: 'off', category: rollout}
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
@@ -1474,6 +1486,9 @@ environments:
               secret: POSTHOG_PROJECT_API_KEY
               version: latest
           env:
+            GO_RECORDING_SHADOW:
+              value: 'false'
+              category: ops_kill
             TRIAL_DECLINE_PUSH_MODE: {value: 'off', category: rollout}
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
@@ -1913,6 +1928,9 @@ environments:
               secret: POSTHOG_PROJECT_API_KEY
               version: latest
           env:
+            GO_RECORDING_SHADOW:
+              value: 'false'
+              category: ops_kill
             TRIAL_DECLINE_PUSH_MODE: {value: 'off', category: rollout}
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
@@ -2331,6 +2349,9 @@ environments:
               secret: POSTHOG_PROJECT_API_KEY
               version: latest
           env:
+            GO_RECORDING_SHADOW:
+              value: 'false'
+              category: ops_kill
             TRIAL_DECLINE_PUSH_MODE: {value: 'off', category: rollout}
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
@@ -2744,6 +2765,9 @@ environments:
               secret: PINECONE_API_KEY
               version: latest
           env:
+            GO_RECORDING_SHADOW:
+              value: 'false'
+              category: ops_kill
             FIRESTORE_READ_LEDGER:
               value: '1'
             FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":5,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":0,"usage_month_total":0}',
@@ -2832,6 +2856,9 @@ environments:
               secret: REDIS_DB_PASSWORD
               version: latest
           env:
+            GO_RECORDING_SHADOW:
+              value: 'false'
+              category: ops_kill
             FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":5,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":0,"usage_month_total":0}',
               category: rollout}
             DELETION_MARKER_FOUND_CACHE:
@@ -2896,6 +2923,9 @@ environments:
               secret: POSTHOG_PROJECT_API_KEY
               version: latest
           env:
+            GO_RECORDING_SHADOW:
+              value: 'false'
+              category: ops_kill
             FIRESTORE_READ_LEDGER:
               value: '1'
             FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":5,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":0,"usage_month_total":0}',
@@ -2963,6 +2993,9 @@ environments:
               secret: LIFECYCLE_EMAIL_SIGNING_SECRET
               version: latest
           env:
+            GO_RECORDING_SHADOW:
+              value: 'false'
+              category: ops_kill
             FIRESTORE_READ_LEDGER:
               value: '1'
             FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":5,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":0,"usage_month_total":0}',
@@ -3070,6 +3103,9 @@ environments:
         - conversation.finalize.persisted
         - memory.canonical.mutate
         env:
+          GO_RECORDING_SHADOW:
+            value: 'false'
+            category: ops_kill
           OMI_FALLBACK_STT_ZERO_BASELINE:
             value: '1'
             category: ops_kill
@@ -3459,6 +3495,9 @@ environments:
           BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
           BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
           BATCH_PIPELINE_RECOVERY_UID_ALLOWLIST: {value: '', category: rollout}
+          LISTEN_DRAIN_JITTER_SECONDS:
+            value: '80'
+            category: reliability
           LIVE_AUDIO_HOLD_ENABLED:
             config_map:
               name: prod-omi-backend-config
@@ -3704,6 +3743,9 @@ environments:
         - memory.canonical.mutate
         values_file: backend/charts/pusher/prod_omi_pusher_values.yaml
         env:
+          GO_RECORDING_SHADOW:
+            value: 'false'
+            category: ops_kill
           BATCH_PIPELINE_PROJECTION_GHOST_SETTLE_COHORT:
             value: g1
             category: config
@@ -4104,6 +4146,9 @@ environments:
     region: us-central1
     desktop_backend:
       env:
+        GO_RECORDING_SHADOW:
+          value: 'false'
+          category: ops_kill
         DELETION_MARKER_FOUND_CACHE:
           value: 'false'
           category: ops_kill
@@ -4368,6 +4413,9 @@ environments:
               secret: PLAY_ACCOUNT_ID_HMAC_KEY
               version: latest
           env:
+            GO_RECORDING_SHADOW:
+              value: 'false'
+              category: ops_kill
             TRIAL_DECLINE_PUSH_MODE: {value: 'on', category: rollout}
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
@@ -4694,6 +4742,10 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
+            MANUAL_CONVERSATION_MERGE_ENABLED:
+              value: 'false'
+              category: ops_kill
+            LADDER_V1_MCP_DAILY_CAPS_ENABLED: {value: 'true', category: rollout}
             RECORD_REPAIR_HOLD_REVISION: {value: '', category: rollout}
             OMI_LEXICAL_RECALL_ENABLED:
               value: 'false'
@@ -4820,6 +4872,7 @@ environments:
             BATCH_PIPELINE_FOLLOWUP_CLAIMED_SIBLING_SKIP_ENABLED:
               value: 'false'
               category: ops_kill
+            STRIPE_PAYMENT_ACTION_RECOVERY_ENABLED: {value: 'true', category: rollout}
             STRIPE_DUNNING_GRACE_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED: {value: 'false', category: rollout}
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
@@ -5154,6 +5207,9 @@ environments:
               secret: OMI_PLUGIN_TRANSPORT_JSON
               version: latest
           env:
+            GO_RECORDING_SHADOW:
+              value: 'false'
+              category: ops_kill
             TRIAL_DECLINE_PUSH_MODE: {value: 'on', category: rollout}
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
@@ -5473,6 +5529,9 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
+            MANUAL_CONVERSATION_MERGE_ENABLED:
+              value: 'false'
+              category: ops_kill
             RECORD_REPAIR_HOLD_REVISION: {value: '', category: rollout}
             OMI_LEXICAL_RECALL_ENABLED:
               value: 'false'
@@ -5533,7 +5592,9 @@ environments:
             FIRST_SUMMARY_DEADLINE_SECONDS: {value: '60', category: rollout}
             FAIR_USE_ENABLED: {value: 'true', category: rollout}
             CONVERSATION_BATCH_PURGE_COALESCING_ENABLED: {value: 'false', category: rollout}
-            CONVERSATIONS_V3_LIVE_TITLE: {value: 'on', category: rollout}
+            CONVERSATIONS_V3_LIVE_TITLE:
+              value: 'on'
+              category: ops_kill
             CONVERSATIONS_V3_FAST_FINISH:
               value: 'on'
               category: ops_kill
@@ -5640,6 +5701,9 @@ environments:
             BATCH_VENDOR_ROUTE_TABLE_PREVIOUS: {value: '{"schema_version":1,"table_version":"soniox-unsupported-1127","selection":"ordered","gpu_floor_percent":0.0,"routes":{"gpu":{"price_usd_per_audio_hour":null,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"modulate":{"price_usd_per_audio_hour":0.06,"daily_audio_hours_cap":5000.0,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"soniox":{"price_usd_per_audio_hour":0.12,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"}},"rows":[{"language_class":"en","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"staging_drill"}]},{"language_class":"gpu_supported","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"gpu_unsupported","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"*","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]}]}',
               category: rollout}
             BATCH_VENDOR_LANGUAGE_SPLIT_ENABLED:
+              value: 'true'
+              category: ops_kill
+            BATCH_VENDOR_PAID_SONIOX_FIRST_ENABLED:
               value: 'true'
               category: ops_kill
             BATCH_VENDOR_OVERFLOW_PRIORITIES:
@@ -5929,6 +5993,9 @@ environments:
               secret: OMI_PLUGIN_TRANSPORT_JSON
               version: latest
           env:
+            GO_RECORDING_SHADOW:
+              value: 'false'
+              category: ops_kill
             TRIAL_DECLINE_PUSH_MODE: {value: 'on', category: rollout}
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
@@ -6388,6 +6455,9 @@ environments:
             BATCH_VENDOR_LANGUAGE_SPLIT_ENABLED:
               value: 'true'
               category: ops_kill
+            BATCH_VENDOR_PAID_SONIOX_FIRST_ENABLED:
+              value: 'true'
+              category: ops_kill
             BATCH_VENDOR_OVERFLOW_ENTER_SECONDS:
               value: '600'
               category: config
@@ -6648,6 +6718,9 @@ environments:
               secret: BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_OWNERS
               version: '1'
           env:
+            GO_RECORDING_SHADOW:
+              value: 'false'
+              category: ops_kill
             TRIAL_DECLINE_PUSH_MODE: {value: 'on', category: rollout}
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
@@ -6915,6 +6988,12 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'on', category: rollout}
+            MANUAL_CONVERSATION_MERGE_ENABLED:
+              value: 'false'
+              category: ops_kill
+            OMI_CPU_SAMPLER: {value: '0', category: rollout}
+            OMI_CPU_SAMPLER_FRACTION: {value: '1', category: rollout}
+            LADDER_V1_MCP_DAILY_CAPS_ENABLED: {value: 'true', category: rollout}
             RECORD_REPAIR_HOLD_REVISION: {value: '', category: rollout}
             OMI_LEXICAL_RECALL_ENABLED:
               value: 'false'
@@ -7119,6 +7198,9 @@ environments:
             BATCH_VENDOR_ROUTE_TABLE_PREVIOUS: {value: '{"schema_version":1,"table_version":"soniox-unsupported-1127","selection":"ordered","gpu_floor_percent":0.0,"routes":{"gpu":{"price_usd_per_audio_hour":null,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"modulate":{"price_usd_per_audio_hour":0.06,"daily_audio_hours_cap":5000.0,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"soniox":{"price_usd_per_audio_hour":0.12,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"}},"rows":[{"language_class":"en","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"staging_drill"}]},{"language_class":"gpu_supported","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"gpu_unsupported","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"*","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]}]}',
               category: rollout}
             BATCH_VENDOR_LANGUAGE_SPLIT_ENABLED:
+              value: 'true'
+              category: ops_kill
+            BATCH_VENDOR_PAID_SONIOX_FIRST_ENABLED:
               value: 'true'
               category: ops_kill
             BATCH_VENDOR_OVERFLOW_ENTER_SECONDS:
@@ -7360,6 +7442,9 @@ environments:
               secret: REDIS_DB_PASSWORD
               version: latest
           env:
+            GO_RECORDING_SHADOW:
+              value: 'false'
+              category: ops_kill
             FIRESTORE_READ_LEDGER:
               value: '1'
             FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":5,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":0,"usage_month_total":0}',
@@ -7424,7 +7509,7 @@ environments:
             LANGCHAIN_PROJECT:
               value: production
               category: integrations
-            LANGCHAIN_TRACING_V2: {value: 'true', category: rollout}
+            LANGCHAIN_TRACING_V2: {value: 'false', category: rollout}
             REDIS_DB_HOST:
               value: redis-13151.c1.us-central1-2.gce.redns.redis-cloud.com
             REDIS_DB_PORT:
@@ -7474,6 +7559,9 @@ environments:
               secret: REDIS_DB_PASSWORD
               version: latest
           env:
+            GO_RECORDING_SHADOW:
+              value: 'false'
+              category: ops_kill
             FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":5,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":0,"usage_month_total":0}',
               category: rollout}
             DELETION_MARKER_FOUND_CACHE:
@@ -7545,6 +7633,9 @@ environments:
               secret: SERVICE_ACCOUNT_JSON
               version: latest
           env:
+            GO_RECORDING_SHADOW:
+              value: 'false'
+              category: ops_kill
             FIRESTORE_READ_LEDGER:
               value: '1'
             FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":5,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":0,"usage_month_total":0}',
@@ -7617,6 +7708,9 @@ environments:
               secret: LIFECYCLE_EMAIL_SIGNING_SECRET
               version: latest
           env:
+            GO_RECORDING_SHADOW:
+              value: 'false'
+              category: ops_kill
             FIRESTORE_READ_LEDGER:
               value: '1'
             FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":5,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":0,"usage_month_total":0}',

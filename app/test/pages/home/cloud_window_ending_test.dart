@@ -95,6 +95,14 @@ void main() {
     expect(UserSubscriptionResponse.fromJson(known.toJson()).pairingCloudWindowEndsAt, at);
   });
 
+  test('not while a sent Omi Pro code has no answer', () {
+    phone(OnDeviceModelPhase.installed);
+    final provider = usage(now.add(const Duration(hours: 24)))..addPendingCode('OMI-TEST-CODE');
+    expect(due(provider), isNull);
+    provider.removePendingCode('OMI-TEST-CODE');
+    expect(due(provider), isNotNull);
+  });
+
   test('due only in the last 24 hours, on the free plan, once this phone knows what it can do', () {
     phone(OnDeviceModelPhase.installed);
     final day = now.add(const Duration(hours: 24));

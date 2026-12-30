@@ -20,6 +20,12 @@ type SessionCapture struct {
 // without refused: audio accepted before it is still transcribed and published.
 const SessionUploadRefusal = "(refused OR purge_staging)"
 
+// SessionAudioErased matches a chunk c whose audio goes once it is transcribed under the settings
+// of its owner o. E2EE keeps none. Cloud sync off erases only what arrived after the switch: audio
+// accepted before it waits in staging until its normal expiry, and is not saved for playback meanwhile.
+// The revision is never earlier than the switch, so a clock can only err towards keeping audio.
+const SessionAudioErased = "(o.purge_staging AND (o.refused OR c.received_at>=o.revision))"
+
 // SessionUploadBlocked is SessionCaptureBlocked for new audio.
 func SessionUploadBlocked(ctx context.Context, tx pgx.Tx, uid string, spans []SessionCapture, gap float64) (bool, error) {
 	return captureBlocked(ctx, tx, uid, spans, gap, SessionUploadRefusal)

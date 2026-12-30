@@ -50,6 +50,15 @@ def due_count(now: datetime, *, firestore_client: Any = None) -> int:
     return int(query.count().get()[0][0].value)
 
 
+def future_start_count(cutoff: datetime, *, firestore_client: Any = None) -> int:
+    query = _queue(firestore_client).where(filter=firestore.FieldFilter(STARTED, '>', cutoff))
+    count = query.count().get(timeout=3, retry=None)[0][0].value
+    # The Firestore SDK can decode a zero count as 0.0.
+    if not (type(count) is int or (type(count) is float and count.is_integer())) or count < 0:
+        raise ValueError('Invalid future start count')
+    return int(count)
+
+
 def due_rows(now: datetime, *, limit: int, firestore_client: Any = None) -> list[Any]:
     query = _queue(firestore_client).where(filter=firestore.FieldFilter(DUE, '<=', now)).order_by(DUE)
     return list(query.select(FIELDS).limit(limit).stream())

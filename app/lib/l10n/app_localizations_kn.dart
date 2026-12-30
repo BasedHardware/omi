@@ -587,6 +587,35 @@ class AppLocalizationsKn extends AppLocalizations {
       'ಇದು ಸಾಧನ ಜೋಡಿ ರದ್ದುಗೊಳಿಸುತ್ತದೆ ಆದ್ದರಿಂದ ಅದು ಬೇರೆ ದೂರವಾಣಿಗೆ ಸಂಪರ್ಕ ಮಾಡಬಹುದು. ನೀವು ಜೋಡಿ ಪ್ರಕ್ರಿಯೆ ಪೂರ್ಣ ಮಾಡಲು ಸೆಟ್ಟಿಂಗ್ > ಬ್ಲೂಟೂತ್ ಗಿಂತ ಸಾಧನ ಸಾಬೋಟ್‌ಗೆ ಹೋಗಿದ್ದರಿಂದ ಅದನ್ನು ನೀವೇ ಸಾಬೋಟ್ ಮಾಡಿ.';
 
   @override
+  String get deviceLastKnownLocation => 'ಕೊನೆಯ ತಿಳಿದ ಸ್ಥಳ';
+
+  @override
+  String get deviceApproximateLocation => 'ಕೊನೆಯ ಅಂದಾಜು ಸ್ಥಳ';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'ಕೊನೆಯದಾಗಿ ಕಂಡದ್ದು $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'ಕೊನೆಯದಾಗಿ ಕಂಡದ್ದು ಈಗಷ್ಟೇ';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'ಸ್ಥಳವನ್ನು $when ಉಳಿಸಲಾಗಿದೆ, ಸಂಪರ್ಕ ಕಡಿತವಾಗುವ ಮೊದಲು';
+  }
+
+  @override
+  String get openInMaps => 'ನಕ್ಷೆಯಲ್ಲಿ ತೆರೆಯಿರಿ';
+
+  @override
+  String get deviceSaveLastLocation => 'ಕೊನೆಯ ಸ್ಥಳವನ್ನು ಉಳಿಸಿ';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'ನಿಮ್ಮ ಸಾಧನ ಮುಂದೆ ಎಲ್ಲಿ ಸಂಪರ್ಕ ಕಡಿತವಾಗುತ್ತದೆ ಎಂಬುದನ್ನು ನೋಡಲು ಸ್ಥಳ ಪ್ರವೇಶವನ್ನು ಅನುಮತಿಸಿ.';
+
+  @override
   String get deviceNotConnected => 'ಸಾಧನ ಸಂಪರ್ಕ ಆಗಿಲ್ಲ';
 
   @override
@@ -1542,7 +1571,7 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get storedLocallyNeverShared =>
-      'ಈ ಫೋನ್‌ನಲ್ಲಿ ಉಳಿಸಲಾಗಿದೆ. ಕೇವಲ ನಿಮ್ಮ ಟ್ರಾನ್ಸ್‌ಕ್ರಿಪ್ಷನ್ ಸೇವಾ ಪೂರೈಕೆದಾರರಿಗೆ ಮಾತ್ರ ಕಳುಹಿಸಲಾಗುತ್ತದೆ.';
+      'API ಕೀಯನ್ನು ಈ ಫೋನ್‌ನಲ್ಲಿ ಸಂಗ್ರಹಿಸಲಾಗುತ್ತದೆ ಮತ್ತು ನಿಮ್ಮ ಪ್ರತಿಲೇಖನ ಸೇವಾ ಪೂರೈಕೆದಾರರಿಗೆ ಕಳುಹಿಸಲಾಗುತ್ತದೆ.';
 
   @override
   String get host => 'ಹೋಸ್ಟ್';
@@ -9233,6 +9262,9 @@ class AppLocalizationsKn extends AppLocalizations {
   String get applyCodeToCurrentPlan => 'ಪ್ರಸ್ತುತ ಯೋಜನೆಗೆ ಅನ್ವಯಿಸಿ';
 
   @override
+  String get monthlyProCodeOnly => 'ಈ ಕೋಡ್ Omi Pro ಮಾಸಿಕ ಪ್ಲಾನ್‌ಗಾಗಿ ಮಾತ್ರ.';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,
@@ -13712,13 +13744,10 @@ class AppLocalizationsKn extends AppLocalizations {
   String get connectChatGptTitle => 'ChatGPT ಸಂಪರ್ಕಿಸಿ';
 
   @override
-  String get connectChatGptStepOpen => 'ನಾವು ChatGPT ಯಲ್ಲಿ Omi ತೆರೆಯುತ್ತೇವೆ';
-
-  @override
   String get connectChatGptStepApprove => '\"ಸಂಪರ್ಕಿಸಿ\" ಟ್ಯಾಪ್ ಮಾಡಿ, ನಂತರ Omi ಗೆ ಸೈನ್ ಇನ್ ಮಾಡಿ';
 
   @override
-  String get connectChatGptStepReturn => 'Omi ಗೆ ಹಿಂತಿರುಗಿ';
+  String get connectChatGptStepSend => 'ನಿಮಗಾಗಿ ನಾವು ಬರೆದ ಸಂದೇಶವನ್ನು ಕಳುಹಿಸಿ';
 
   @override
   String get openChatGpt => 'ChatGPT ತೆರೆಯಿರಿ';
@@ -13768,11 +13797,6 @@ class AppLocalizationsKn extends AppLocalizations {
   String get copyPrompt => 'ಪ್ರಾಂಪ್ಟ್ ನಕಲಿಸಿ';
 
   @override
-  String connectAgentActiveTitle(String name) {
-    return '$name ಸಂಪರ್ಕಗೊಂಡಿದೆ';
-  }
-
-  @override
   String revokeAgentKeyQuestion(String name) {
     return '$name ಕೀ ರದ್ದುಗೊಳಿಸಬೇಕೇ?';
   }
@@ -13787,11 +13811,6 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get chatGptNeedsReconnect => 'ಹೆಚ್ಚಿನ ಪ್ರವೇಶ ಬೇಕು. ಸರಿಪಡಿಸಲು ಮರುಸಂಪರ್ಕಿಸಿ.';
-
-  @override
-  String connectAgentWaitingTitle(String name) {
-    return '$name ಇನ್ನೂ ಸಂಪರ್ಕಗೊಂಡಿಲ್ಲ';
-  }
 
   @override
   String get summaryNotSummarizedYet => 'ಇನ್ನೂ ಸಾರಾಂಶ ಮಾಡಿಲ್ಲ';
@@ -14096,7 +14115,7 @@ class AppLocalizationsKn extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'ಸಾರಾಂಶವನ್ನೂ ಈ iPhone ನಲ್ಲೇ ಬರೆಯಲಾಗಿದೆ.';
 
   @override
-  String get onDeviceWhyNoSummary => 'ನೀವು ಎಲ್ಲವನ್ನೂ ಈ ಫೋನ್‌ನಲ್ಲೇ ಇರಿಸುತ್ತೀರಿ, ಆದ್ದರಿಂದ ಸಾರಾಂಶ ಇಲ್ಲ.';
+  String get onDeviceWhyNoSummary => 'ಸಾಧನದಲ್ಲಿ ರಚಿಸಿದ ಪ್ರತಿಲಿಪಿಗಳಿಗೆ ಸಾರಾಂಶಗಳನ್ನು ಆಫ್ ಮಾಡಿರುವುದರಿಂದ ಸಾರಾಂಶ ಇಲ್ಲ.';
 
   @override
   String get onDeviceWhyCloudTitle => 'Omi Cloud ಈ ಸಾರಾಂಶವನ್ನು ಏಕೆ ಬರೆಯಿತು';
@@ -14116,10 +14135,11 @@ class AppLocalizationsKn extends AppLocalizations {
   String get onDeviceRedoHint => 'ಮಾತನಾಡುವವರನ್ನು ಪ್ರತ್ಯೇಕಿಸಲು ಮತ್ತು ಹೆಚ್ಚಿನ ನಿಖರತೆಗಾಗಿ Omi Pro ಗೆ ಅಪ್‌ಗ್ರೇಡ್ ಮಾಡಿ';
 
   @override
-  String get onDeviceKeepEverything => 'ಎಲ್ಲವನ್ನೂ ಈ ಫೋನ್‌ನಲ್ಲೇ ಇರಿಸಿ';
+  String get onDeviceKeepEverything => 'ಸಾಧನದಲ್ಲಿ ರಚಿಸಿದ ಪ್ರತಿಲಿಪಿಗಳಿಗೆ ಸಾರಾಂಶಗಳನ್ನು ಬಿಟ್ಟುಬಿಡಿ';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'ಪ್ರತಿಲಿಪಿಗಳು ಮಾತ್ರ, ಸಾರಾಂಶಗಳಿಲ್ಲ';
+  String get onDeviceKeepEverythingSubtitle =>
+      'ಸಾಧನದಲ್ಲಿ ರಚಿಸಿದ ಪ್ರತಿಲಿಪಿಗಳಿಗೆ ಸ್ವಯಂಚಾಲಿತ ಸಾರಾಂಶ ಸಿಗುವುದಿಲ್ಲ. ನೇರ ಪ್ರತಿಲೇಖನ ಮತ್ತು ಕ್ಲೌಡ್ ಸಿಂಕ್‌ನಿಂದ Omi ಇನ್ನೂ ಆಡಿಯೊ ಪಡೆಯಬಹುದು. ನೀವು ಚಾಟ್ ಮಾಡುವಾಗ, ಸಂಪಾದಿಸುವಾಗ ಅಥವಾ ಈ ಸೆಟ್ಟಿಂಗ್ ಆಫ್ ಮಾಡಿದ ನಂತರ Omi ಪಠ್ಯವನ್ನೂ ಪಡೆಯಬಹುದು.';
 
   @override
   String get onDeviceAfterLiveHours => 'ನಿಮ್ಮ ಮಿತಿಯನ್ನು ತಲುಪಿದಾಗ';
@@ -15327,6 +15347,11 @@ class AppLocalizationsKn extends AppLocalizations {
       'ನಿಮ್ಮ Omi ಪ್ಲಾನ್ ಪ್ರಾರಂಭವಾಗಲಿಲ್ಲ. ಅದನ್ನು ಆನ್ ಮಾಡಲು ನಿಮ್ಮ ಕಾರ್ಡ್ ಅನ್ನು ಅಪ್‌ಡೇಟ್ ಮಾಡಿ.';
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return '$plan ಮುಂದುವರಿಸಲು ಕಾರ್ಡ್ ನವೀಕರಿಸಿ';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return '$plan ಮರಳಿ ಪಡೆಯಲು ಕಾರ್ಡ್ ನವೀಕರಿಸಿ';
   }
@@ -16196,6 +16221,22 @@ class AppLocalizationsKn extends AppLocalizations {
   String get activityOnThisPhone => 'ಈ ಫೋನ್‌ನಲ್ಲಿ';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          'ಈ ಫೋನ್‌ನಲ್ಲಿರುವ $count ರೆಕಾರ್ಡಿಂಗ್‌ಗಳು ಯಾವ ಖಾತೆಯಿಂದ ಮಾಡಲಾಗಿದೆ ಎಂದು ತಿಳಿಯಲಿಲ್ಲ. ಅವು ಈ ಫೋನ್‌ನಲ್ಲೇ ಉಳಿಯುತ್ತವೆ.',
+      many:
+          'ಈ ಫೋನ್‌ನಲ್ಲಿರುವ $count ರೆಕಾರ್ಡಿಂಗ್‌ಗಳು ಯಾವ ಖಾತೆಯಿಂದ ಮಾಡಲಾಗಿದೆ ಎಂದು ತಿಳಿಯಲಿಲ್ಲ. ಅವು ಈ ಫೋನ್‌ನಲ್ಲೇ ಉಳಿಯುತ್ತವೆ.',
+      few:
+          'ಈ ಫೋನ್‌ನಲ್ಲಿರುವ $count ರೆಕಾರ್ಡಿಂಗ್‌ಗಳು ಯಾವ ಖಾತೆಯಿಂದ ಮಾಡಲಾಗಿದೆ ಎಂದು ತಿಳಿಯಲಿಲ್ಲ. ಅವು ಈ ಫೋನ್‌ನಲ್ಲೇ ಉಳಿಯುತ್ತವೆ.',
+      one: 'ಈ ಫೋನ್‌ನಲ್ಲಿರುವ $count ರೆಕಾರ್ಡಿಂಗ್ ಯಾವ ಖಾತೆಯಿಂದ ಮಾಡಲಾಗಿದೆ ಎಂದು ತಿಳಿಯಲಿಲ್ಲ. ಅದು ಈ ಫೋನ್‌ನಲ್ಲೇ ಉಳಿಯುತ್ತದೆ.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -16308,9 +16349,6 @@ class AppLocalizationsKn extends AppLocalizations {
   String get pairingHelpOtherDevices => 'ಬೇರೆ ಸಾಧನ ಬಳಸುತ್ತಿದ್ದೀರಾ? ಬೆಂಬಲಿತ ಸಾಧನಗಳ ಪಟ್ಟಿಯನ್ನು ನೋಡಿ';
 
   @override
-  String get connectAgentChatApps => 'ಚಾಟ್ ಆ್ಯಪ್‌ಗಳು';
-
-  @override
   String get connectClaudeTitle => 'Claude ಸಂಪರ್ಕಿಸಿ';
 
   @override
@@ -16321,6 +16359,30 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get connectClaudeStepApprove => 'ಸೇರಿಸಿ, ನಂತರ ಸಂಪರ್ಕಿಸಿ ಟ್ಯಾಪ್ ಮಾಡಿ ಮತ್ತು Omiಗೆ ಸೈನ್ ಇನ್ ಮಾಡಿ';
+
+  @override
+  String get connectClaudeStepRoutine => 'ಇದಕ್ಕೆ Omi ಎಂದು ಹೆಸರಿಸಿ ಮತ್ತು ನಾವು ನಕಲಿಸಿದ್ದನ್ನು ಅಂಟಿಸಿ';
+
+  @override
+  String get connectClaudeStepApi => 'API, ನಂತರ ರಚಿಸಿ ಟ್ಯಾಪ್ ಮಾಡಿ';
+
+  @override
+  String get connectClaudeStepToken => 'ಟೋಕನ್ ನಕಲಿಸಿ, ಹಿಂತಿರುಗಿ ಮತ್ತು ಅಂಟಿಸಿ';
+
+  @override
+  String get connectClaudePasteEmpty => 'ಅಂಟಿಸಲು ಏನೂ ಇಲ್ಲ. ಮೊದಲು Claude ನಲ್ಲಿ ನಕಲಿಸಿ.';
+
+  @override
+  String get connectClaudeTokenMissing => 'ಇದು ಟೋಕನ್ ಅಲ್ಲ. Claude ನಲ್ಲಿ ಅದನ್ನು ನಕಲಿಸಿ ಇಲ್ಲಿ ಅಂಟಿಸಿ.';
+
+  @override
+  String get connectClaudeRejected => 'Claude ಈ ಟೋಕನ್ ಅನ್ನು ಸ್ವೀಕರಿಸಲಿಲ್ಲ. Claude ನಲ್ಲಿ ಹೊಸದನ್ನು ರಚಿಸಿ ಅಂಟಿಸಿ.';
+
+  @override
+  String get connectClaudeStepLink => 'ಮುಗಿದಿದೆ ಟ್ಯಾಪ್ ಮಾಡಿ, API ಲಿಂಕ್ ಅನ್ನು ನಕಲಿಸಿ, ಹಿಂತಿರುಗಿ ಮತ್ತು ಅಂಟಿಸಿ';
+
+  @override
+  String get connectClaudeLinkMissing => 'ಇದು API ಲಿಂಕ್ ಅಲ್ಲ. Claude ನಲ್ಲಿ ಅದನ್ನು ನಕಲಿಸಿ ಇಲ್ಲಿ ಅಂಟಿಸಿ.';
 
   @override
   String get connectClaudeOpen => 'ಲಿಂಕ್ ನಕಲಿಸಿ Claude ತೆರೆಯಿರಿ';
@@ -16800,9 +16862,6 @@ class AppLocalizationsKn extends AppLocalizations {
   String get connectAgentKeyWhat => 'ಕೀ';
 
   @override
-  String get connectAgentYourAgents => 'ಇತರ ಏಜೆಂಟ್‌ಗಳು';
-
-  @override
   String disconnectAgentQuestion(String name) {
     return '$name ಅನ್ನು ಸಂಪರ್ಕ ಕಡಿತಗೊಳಿಸಬೇಕೇ?';
   }
@@ -16830,6 +16889,12 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get onboardingAiToolsOther => 'ಇತರೆ';
+
+  @override
+  String get moreAgents => 'ಇನ್ನಷ್ಟು ಏಜೆಂಟ್‌ಗಳು';
+
+  @override
+  String get moreApps => 'ಇನ್ನಷ್ಟು ಅಪ್ಲಿಕೇಶನ್‌ಗಳು';
 
   @override
   String get connectAgentAgents => 'ಏಜೆಂಟ್‌ಗಳು';
@@ -17433,6 +17498,118 @@ class AppLocalizationsKn extends AppLocalizations {
   String get cancelOfferConfirmKeep => 'ನನ್ನ ಯೋಜನೆಯನ್ನು ಉಳಿಸಿಕೊಳ್ಳಿ';
 
   @override
+  String get cancelTrialTitle30 => '30 ದಿನ ಪಡೆಯಿರಿ, ಉಚಿತ';
+
+  @override
+  String get cancelTrialTitle45 => 'ಇನ್ನೂ 15 ದಿನ ಪಡೆಯಿರಿ, ಉಚಿತ';
+
+  @override
+  String get cancelTrialSub30 => 'ಒಂದು ವಾರ ಬೇಗ ಕಳೆಯುತ್ತದೆ. ಇಡೀ ತಿಂಗಳು ನಮ್ಮ ಕಡೆಯಿಂದ.';
+
+  @override
+  String get cancelTrialSub45 => 'ಇನ್ನೂ ಖಚಿತವಿಲ್ಲವೇ? ನಿಧಾನವಾಗಿ ನಿರ್ಧರಿಸಿ, ಇದು ನಮ್ಮ ಕಡೆಯಿಂದ.';
+
+  @override
+  String get cancelTrialBadge => 'ಒಂದು ಬಾರಿಯ ಕೊಡುಗೆ';
+
+  @override
+  String get cancelTrialWas7 => '7 ದಿನ';
+
+  @override
+  String get cancelTrialWas30 => '30 ದಿನ';
+
+  @override
+  String get cancelTrialFree30 => '30 ದಿನ\nಉಚಿತ';
+
+  @override
+  String get cancelTrialFree45 => '45 ದಿನ\nಉಚಿತ';
+
+  @override
+  String get cancelTrialUnit => 'Omi Pro';
+
+  @override
+  String get cancelTrialToday => 'ಇಂದು \$0';
+
+  @override
+  String get cancelTrialTodayBody => 'Pro ನ ಎಲ್ಲವೂ ತೆರೆದಿರುತ್ತದೆ.';
+
+  @override
+  String get cancelTrialReminder => 'ಅಚ್ಚರಿಗಳಿಲ್ಲ';
+
+  @override
+  String get cancelTrialReminderBody => 'ಮುಗಿಯುವ 3 ದಿನ ಮೊದಲು ನೆನಪಿಸುತ್ತೇವೆ.';
+
+  @override
+  String cancelTrialTermsYear(String date, String price) {
+    return '$date ವರೆಗೆ ಉಚಿತ, ನಂತರ ವರ್ಷಕ್ಕೆ $price. ಅದಕ್ಕೂ ಮೊದಲು ಯಾವಾಗ ಬೇಕಾದರೂ ರದ್ದುಮಾಡಿ.';
+  }
+
+  @override
+  String cancelTrialTermsMonth(String date, String price) {
+    return '$date ವರೆಗೆ ಉಚಿತ, ನಂತರ ತಿಂಗಳಿಗೆ $price. ಅದಕ್ಕೂ ಮೊದಲು ಯಾವಾಗ ಬೇಕಾದರೂ ರದ್ದುಮಾಡಿ.';
+  }
+
+  @override
+  String get cancelTrialAccept30 => '30 ಉಚಿತ ದಿನ ಪಡೆಯಿರಿ';
+
+  @override
+  String get cancelTrialAccept45 => 'ಇನ್ನೂ 15 ಉಚಿತ ದಿನ ಪಡೆಯಿರಿ';
+
+  @override
+  String cancelPaidTitleMonth(String price) {
+    return 'ಮುಂದಿನ ತಿಂಗಳು ಕೇವಲ $priceಗೆ';
+  }
+
+  @override
+  String get cancelPaidTitleYear => 'ಮುಂದಿನ ವರ್ಷದ ಅರ್ಧ ವೆಚ್ಚ ನಮ್ಮದು';
+
+  @override
+  String get cancelPaidSubtitle => 'Omi Pro ಜೊತೆಗೆ ಮುಂದುವರಿಯಿರಿ ಮತ್ತು ಎಲ್ಲ ಸೌಲಭ್ಯಗಳನ್ನು ಉಳಿಸಿಕೊಳ್ಳಿ.';
+
+  @override
+  String cancelPaidAcceptMonth(String price) {
+    return '$priceಗೆ ಒಂದು ತಿಂಗಳು ಪಡೆಯಿರಿ';
+  }
+
+  @override
+  String get cancelPaidAcceptYear => '6 ತಿಂಗಳು ಉಚಿತವಾಗಿ ಪಡೆಯಿರಿ';
+
+  @override
+  String get cancelPaidFreeYear => '6 ತಿಂಗಳು\nಉಚಿತ';
+
+  @override
+  String get cancelPaidUnitYear => 'ನಿಮ್ಮ ಮುಂದಿನ ವರ್ಷದ ಚಂದಾದಾರಿಕೆಯಲ್ಲಿ';
+
+  @override
+  String get cancelPaidUnitMonth => 'ಒಂದು ಪೂರ್ಣ ತಿಂಗಳ Omi Pro ಬಳಕೆಗೆ';
+
+  @override
+  String cancelPaidTodayYear(String date) {
+    return 'ನಿಮ್ಮ ಚಂದಾದಾರಿಕೆ $date ವರೆಗೆ ಸಕ್ರಿಯವಾಗಿರುತ್ತದೆ.';
+  }
+
+  @override
+  String cancelPaidTodayMonth(String price, String date) {
+    return '$price ದರದ ನಿಮ್ಮ ತಿಂಗಳು $date ರಂದು ಆರಂಭವಾಗುತ್ತದೆ.';
+  }
+
+  @override
+  String get cancelPaidFact => 'ಎಲ್ಲ ಸೌಲಭ್ಯಗಳು ಲಭ್ಯವಿರುತ್ತವೆ';
+
+  @override
+  String get cancelPaidFactBody => 'Omi Pro ನ ಎಲ್ಲ ಸೌಲಭ್ಯಗಳನ್ನು ಉಳಿಸಿಕೊಳ್ಳಿ.';
+
+  @override
+  String cancelPaidTermsMonth(String price, String date, String renewal, String renewalDate) {
+    return '$price ಅನ್ನು $date ರಂದು ವಿಧಿಸಲಾಗುತ್ತದೆ. ನಂತರ ತಿಂಗಳಿಗೆ $renewal ದರವು $renewalDate ರಿಂದ ಅನ್ವಯಿಸುತ್ತದೆ. ಯಾವಾಗ ಬೇಕಾದರೂ ರದ್ದುಗೊಳಿಸಿ.';
+  }
+
+  @override
+  String cancelPaidTermsYear(String price, String date, String renewal, String renewalDate) {
+    return 'ವರ್ಷಕ್ಕೆ $price ಅನ್ನು $date ರಂದು ವಿಧಿಸಲಾಗುತ್ತದೆ. ನಂತರ ವರ್ಷಕ್ಕೆ $renewal ದರವು $renewalDate ರಿಂದ ಅನ್ವಯಿಸುತ್ತದೆ. ಯಾವಾಗ ಬೇಕಾದರೂ ರದ್ದುಗೊಳಿಸಿ.';
+  }
+
+  @override
   String get deviceCalendarTitle => 'ಸಾಧನ ಕ್ಯಾಲೆಂಡರ್';
 
   @override
@@ -18000,18 +18177,6 @@ class AppLocalizationsKn extends AppLocalizations {
   String get leadAgentCopySetupPrompt => 'ಧ್ವನಿ ಸೆಟಪ್ ನಿರ್ದೇಶನ ನಕಲಿಸಿ';
 
   @override
-  String get leadAgentStatusListening => 'ಮುಖ್ಯ · ಆಲಿಸುತ್ತಿದೆ';
-
-  @override
-  String get leadAgentStatusWebhook => 'ಮುಖ್ಯ · Webhook';
-
-  @override
-  String get leadAgentStatusQueuing => 'ಮುಖ್ಯ · ಆಫ್‌ಲೈನ್‌ನಲ್ಲಿ ಕಾಯುತ್ತಿದೆ';
-
-  @override
-  String get leadAgentStatusVoiceReady => 'ಧ್ವನಿ ಸಿದ್ಧವಿದೆ';
-
-  @override
   String leadAgentSentTo(String name) {
     return 'ಕಳುಹಿಸಲಾಗಿದೆ: $name';
   }
@@ -18393,32 +18558,56 @@ class AppLocalizationsKn extends AppLocalizations {
   String get waitingForSound => 'ಧ್ವನಿಗಾಗಿ ಕಾಯುತ್ತಿದೆ';
 
   @override
-  String get pendantButtonTitle => 'ಪೆಂಡೆಂಟ್ ಬಟನ್';
+  String get agentHandoffNotDelivered => 'ತಲುಪಿಲ್ಲ';
 
   @override
-  String get pendantButtonOmi => 'Omi (ಡೀಫಾಲ್ಟ್)';
+  String get agentHandoffUnconfirmedTitle => 'ದೃಢಪಟ್ಟಿಲ್ಲ';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name ಗೆ ಇದು ಈಗಾಗಲೇ ತಲುಪಿರಬಹುದು. ಮತ್ತೆ ಕೇಳುವ ಮೊದಲು $name ಪರಿಶೀಲಿಸಿ.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name ತನ್ನ ಮಿತಿಯನ್ನು ತಲುಪಿದೆ';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name ಸಂಪರ್ಕಗೊಂಡಿಲ್ಲ';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'ಕಳುಹಿಸಲಾಗಿಲ್ಲ. Omi ಇದನ್ನು ತಾನೇ ಮಾಡಲು ಸಾಧ್ಯವಿಲ್ಲ.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'ಇತ್ತೀಚಿನ ಚಾಟ್ ಸಂದೇಶಗಳೂ ಜೊತೆಗೆ ಹೋಗುತ್ತವೆ.';
+
+  @override
+  String get agentHandoffIncluded => 'ನಂತರದ ವಿನಂತಿಯಲ್ಲಿ ಸೇರಿಸಲಾಗಿದೆ.';
+
+  @override
+  String get agentHandoffAsksOnce => 'ಮುಂದಿನ ಬಾರಿ Omi ನೇರವಾಗಿ ಕಳುಹಿಸುತ್ತದೆ, ಅಗತ್ಯವಿದ್ದರೆ ಇತ್ತೀಚಿನ ಸಂದೇಶಗಳೊಂದಿಗೆ.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return 'Omi ಬದಲಿಗೆ $name ನಿಮ್ಮ ಪೆಂಡೆಂಟ್ ಬಟನ್‌ಗೂ ಪ್ರತಿಕ್ರಿಯಿಸುತ್ತದೆ. ಇದನ್ನು ಸಮಾವೇಶದಲ್ಲಿ ಬದಲಾಯಿಸಬಹುದು.';
+  }
+
+  @override
+  String get pendantButtonTitle => 'ಪೆಂಡೆಂಟ್ ಬಟನ್';
 
   @override
   String get pendantButtonOmiDetail => 'ನಿಮ್ಮ ಪೆಂಡೆಂಟ್ ಬಟನ್‌ಗೆ ಪ್ರತಿಕ್ರಿಯಿಸುತ್ತದೆ';
 
   @override
-  String get pendantButtonLiveWebhook => 'ಲೈವ್ · Webhook';
-
-  @override
-  String get pendantButtonLiveListening => 'ಲೈವ್ · ಕೇಳುತ್ತಿದೆ';
-
-  @override
-  String get pendantButtonQueuing => 'ಸಿದ್ಧ · ಆಫ್‌ಲೈನ್‌ನಲ್ಲಿ ಸರದಿಯಲ್ಲಿದೆ';
+  String pendantButtonPressOnce(String name) {
+    return '$name ಜೊತೆ ಮಾತನಾಡಲು ಒಮ್ಮೆ ಒತ್ತಿ';
+  }
 
   @override
   String get pendantButtonNeedsSetup => 'ಧ್ವನಿ ಸೆಟಪ್ ಬೇಕು';
-
-  @override
-  String get pendantButtonSetUpAgent => 'ಧ್ವನಿಗಾಗಿ ಏಜೆಂಟ್ ಅನ್ನು ಸೆಟಪ್ ಮಾಡಿ…';
-
-  @override
-  String get pendantButtonSetUpHint =>
-      'ಸಂಪರ್ಕಿಸಲು ಈ ಪಟ್ಟಿಯಲ್ಲಿನ ಏಜೆಂಟ್ ಅನ್ನು ಟ್ಯಾಪ್ ಮಾಡಿ ಅಥವಾ ಅದರ ಧ್ವನಿ ಸೆಟಪ್ ನಿರ್ದೇಶನವನ್ನು ನಕಲಿಸಿ.';
 
   @override
   String get pendantButtonSendTest => 'ಪರೀಕ್ಷೆ ಕಳುಹಿಸಿ';
@@ -18459,4 +18648,29 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => 'ಪಾವತಿ ವಿಧಾನವನ್ನು ನವೀಕರಿಸಿ';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'ದೃಢೀಕೃತ ಬ್ಯಾಕಪ್ ಇಲ್ಲದ ಆಡಿಯೊ ($duration) ಶಾಶ್ವತವಾಗಿ ಕಳೆದುಹೋಗಬಹುದು.';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi ನಿಮ್ಮ ಎಲ್ಲಾ ಡೇಟಾವನ್ನು ಸೇರಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ಯಾವುದೇ ಫೈಲ್ ಹಂಚಿಕೊಳ್ಳಲಾಗಿಲ್ಲ.';
+
+  @override
+  String get exportSaveFailed =>
+      'ಈ ಸಾಧನದಲ್ಲಿ ರಫ್ತನ್ನು ಉಳಿಸಲಾಗಲಿಲ್ಲ. ಲಭ್ಯವಿರುವ ಸಂಗ್ರಹವನ್ನು ಪರಿಶೀಲಿಸಿ ಮತ್ತು ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.';
+
+  @override
+  String get syncInvalidFile =>
+      'Omi ಈ ಫಾರ್ಮ್ಯಾಟ್‌ನ ಫೈಲ್ ಅಪ್‌ಲೋಡ್ ಮಾಡಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ಸಹಾಯಕ್ಕಾಗಿ ಬೆಂಬಲವನ್ನು ಸಂಪರ್ಕಿಸಿ.';
+
+  @override
+  String get transcriptReadUnavailable => 'ಈ ಪ್ರತಿಲಿಪಿಯನ್ನು ಪ್ರಸ್ತುತ ಲೋಡ್ ಮಾಡಲು ಸಾಧ್ಯವಿಲ್ಲ.';
+
+  @override
+  String get connectDotStepPaste => 'ನಕಲಿಸಿದ ಸಂದೇಶವನ್ನು ನಿಮ್ಮ Dot ಗೆ ಅಂಟಿಸಿ';
+
+  @override
+  String get connectDotSetUp => 'Dot ನಲ್ಲಿ ಸೆಟಪ್ ಮಾಡಿ';
 }

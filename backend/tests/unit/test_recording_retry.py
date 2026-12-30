@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from fastapi import BackgroundTasks
+from fastapi import BackgroundTasks, HTTPException
 from google.api_core.exceptions import NotFound, ServiceUnavailable
 
 from config import listen_reconnect
@@ -41,6 +41,7 @@ def claims(*ids):
 @pytest.fixture
 def client(monkeypatch, settings):
     data = store()
+    monkeypatch.setattr('database._client.db', data)
     data.rows[ATTENTION].update(id=ITEM, retryable=True, generation=ledger.generation(data.rows[ROW]))
     for module in (routes, ledger):
         monkeypatch.setattr(module, 'db', data)
@@ -349,7 +350,12 @@ def test_fences(client, monkeypatch, block):
         client.rows[CARD]['v3_recording_ids'].append('another')
         client.rows[(*CARD[:-1], 'another')] = quiet.recording()
     before = deepcopy(client.rows)
-    assert retry().status_code == 409
+    if block == 'deleted':
+        with pytest.raises(HTTPException) as error:
+            retry()
+        assert error.value.status_code == 404
+    else:
+        assert retry().status_code == 409
     assert client.rows == before
 
 

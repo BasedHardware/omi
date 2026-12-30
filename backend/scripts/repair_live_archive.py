@@ -46,6 +46,7 @@ from config.prerecorded_stt import PrerecordedSTTService, required_env_for_provi
 from config.record_audio import record_identity
 from config.recording_speakers import SCOPE_INDEX_FIELD
 from config.server_batch import has_retained_audio
+from database import transcript_pointer
 from database.home_feed_fields import LIST_TRANSCRIPT
 from database.owner_edit_fields import OWNER_EDIT_FIELDS
 
@@ -584,6 +585,8 @@ class Recording:
 
         expected, actions, version = self.versions(), self.actions, self.version
         after = {k: patch if restore else {**self.docs[k].to_dict(), **patch} for k, patch in patches.items()}
+        for k, data in after.items():
+            transcript_pointer.require_own_reference(self.uid, k, data, 'archive_repair')
         if not restore:
             # Home reads its cached words instead of the transcript until they are dropped.
             touched = {

@@ -276,3 +276,34 @@ func serveOnce(t *testing.T, c corpusCase) corpusReply {
 	}
 	return reply
 }
+
+// TestProductConversationReads compares the current Python responses for the app's
+// Home and detail requests, including withheld sources and partial transcripts.
+func TestProductConversationReads(t *testing.T) {
+	data, err := os.ReadFile("testdata/product-reads.json.gz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := gzip.NewReader(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []corpusCase
+	if err := json.NewDecoder(r).Decode(&cases); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range cases {
+		if c.When.Method != http.MethodGet || c.Then.Status == 0 {
+			t.Fatalf("invalid recording %s", c.ID)
+		}
+	}
+	t.Run("list", func(t *testing.T) {
+		replayCorpus(t, slices.DeleteFunc(slices.Clone(cases), func(c corpusCase) bool { return !listShape(c) }))
+	})
+	t.Run("detail", func(t *testing.T) {
+		replayCorpus(t, slices.DeleteFunc(cases, listShape))
+	})
+}

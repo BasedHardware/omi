@@ -27,6 +27,11 @@ void main() {
       expect(SttLanguage.derived(SttProvider.openai, '', isIOS: false), 'en');
     });
 
+    test('iPhone on-device transcription follows Japanese regional preferences', () {
+      expect(SttLanguage.supported(SttProvider.onDeviceWhisper, isIOS: true), contains('ja'));
+      expect(SttLanguage.derived(SttProvider.onDeviceWhisper, 'ja-JP', isIOS: true), 'ja');
+    });
+
     test('iOS has no auto-detect', () {
       expect(SttLanguage.mapPrimary(SttProvider.openai, 'multi', isIOS: true), isNull);
       expect(SttLanguage.derived(SttProvider.omiParakeet, 'tl', isIOS: true), 'en');

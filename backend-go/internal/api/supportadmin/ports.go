@@ -292,6 +292,7 @@ type Ports struct {
 	FairUse       FairUse
 	Expiry        ExpiryWriter
 	Meter         FairMeter
+	ObserveFair   func(FairObservation)
 	Feedback      Feedback
 	Chat          ChatDecrypt
 	Diagnostics   Diagnostics

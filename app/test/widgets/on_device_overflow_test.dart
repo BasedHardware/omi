@@ -28,6 +28,7 @@ import 'package:omi/services/on_device/on_device_schedule_policy.dart';
 import 'package:omi/services/on_device/on_device_settings.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
 import 'package:omi/services/on_device/phone_power_source.dart';
+import 'package:omi/ui/ui.dart';
 
 import '../support/on_device_fakes.dart';
 import 'storefront_plans_content_test.dart' as renders;
@@ -693,6 +694,13 @@ void main() {
       await tester.pumpAndSettle();
       expect(controller.settings.schedule, OnDeviceSchedule.everyFewHours);
       expect(controller.settings.enabled, isFalse);
+    });
+
+    testWidgets('the schedule is a step in setup and a plain page in settings', (tester) async {
+      for (final step in [2, null]) {
+        await _pump(tester, OnDeviceSchedulePage(controller: phoneFirst(), step: step), page: true);
+        expect(tester.widget<OmiPageBar>(find.byType(OmiPageBar)).isStep, step != null);
+      }
     });
   });
 

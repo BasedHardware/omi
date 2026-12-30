@@ -497,7 +497,7 @@ PINNED_CONVERSATION_DUMPS: FrozenSet[DumpSite] = frozenset(
         DumpSite('models/conversation.py', 'project_shared_conversation', 'model_dump'),
         DumpSite('models/conversation.py', 'as_dict_cleaned_dates', 'model_dump'),
         DumpSite('utils/conversations/render.py', 'conversation_to_dict', 'model_dump'),
-        DumpSite('utils/app_integrations.py', '_single', 'conversation_to_dict'),
+        DumpSite('utils/app_integrations.py', '_delivery_payload', 'conversation_to_dict'),
         DumpSite('utils/webhooks.py', '_build_conversation_webhook_payload_sync', 'conversation_to_dict'),
         DumpSite('utils/memory/developer_memory_list.py', '_validated_memories', 'model_dump'),
         DumpSite('utils/goals_response.py', 'list_developer_goals', 'model_dump'),
@@ -689,6 +689,7 @@ PINNED_CONVERSATION_FIELDS: FrozenSet[str] = frozenset(
         'geolocation',
         'photos',
         'audio_files',
+        'audio_status',  # Server-derived availability, also public on integration payloads.
         'conversation_audio',
         'private_cloud_sync_enabled',
         'screenshot_sharing_enabled',

@@ -458,6 +458,7 @@ def _processor(world, persist=None, speaker_map_dirty=False):
     processor.cache = transcripts.ConversationCache(None)
     store, path, _ = world
     processor.cache.data = deepcopy(store.rows[path])
+    processor.cache.conversation_id = 'c'
     return processor
 
 

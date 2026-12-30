@@ -94,13 +94,9 @@ func TestMoveAndFolderApplyManualAssignmentsOnce(t *testing.T) {
 		t.Fatalf("folder page used %d reads, want 5", n)
 	}
 	for _, v := range []folders.View{view, page[0]} {
-		body, ok := v.Body.(map[string]any)
-		if !ok {
-			t.Fatal("missing body")
-		}
-		turns, ok := body["transcript_segments"].([]Segment)
-		if !ok || len(turns) != 3 {
-			t.Fatalf("unexpected turns %T", body["transcript_segments"])
+		turns := folderSegments(t, v)
+		if len(turns) != 3 {
+			t.Fatalf("turns = %d", len(turns))
 		}
 		for _, s := range turns {
 			if !s.IsUser || s.PersonID != nil || s.IdentityStatus != "user" || s.MatchSource != nil || s.LabelSource == nil || *s.LabelSource != "manual" {
@@ -118,7 +114,7 @@ func TestFolderPartBudgetSpansRows(t *testing.T) {
 	f, p := folderPartsFixture(t)
 	call := apitest.CallForTest(t, ownerID)
 	for _, id := range []string{"a", "b"} {
-		blob := sealRowPart(t, id, `[{"text":"fixture","start":0,"end":1}]`)
+		blob := sealRowPart(t, id, `[{"text":"fixture","is_user":false,"start":0,"end":1}]`)
 		digest := sha256.Sum256(blob)
 		key := hex.EncodeToString(digest[:])
 		ref := f.bench.Raw.Doc("users/" + ownerID + "/conversations/" + id + "/transcript_parts/" + key)
@@ -133,12 +129,16 @@ func TestFolderPartBudgetSpansRows(t *testing.T) {
 		manifest["conversation_id"] = id
 		seedDetail(t, f.bench, id, fields)
 	}
-	// Two parents, one tombstone probe, then one part for each parent.
+	// Two parents and two marker reads leave no room for either part.
 	page := folders.Page{Limit: 2}
+	if rows, err := f.store.InFolder(t.Context(), call, "folder", page); !errors.Is(err, readmodel.ErrBudgetExhausted) || rows != nil || p.reads.Load() != 0 {
+		t.Fatalf("no part budget: rows=%d parts=%d err=%v", len(rows), p.reads.Load(), err)
+	}
+	f.store.list.cfg.MaxDocuments = 5
 	if rows, err := f.store.InFolder(t.Context(), call, "folder", page); !errors.Is(err, readmodel.ErrBudgetExhausted) || rows != nil || p.reads.Load() != 1 {
 		t.Fatalf("partial page: rows=%d parts=%d err=%v", len(rows), p.reads.Load(), err)
 	}
-	f.store.list.cfg.MaxDocuments = 5
+	f.store.list.cfg.MaxDocuments = 6
 	if rows, err := f.store.InFolder(t.Context(), call, "folder", page); err != nil || len(rows) != 2 || p.reads.Load() != 3 {
 		t.Fatalf("exact budget: rows=%d parts=%d err=%v", len(rows), p.reads.Load(), err)
 	}
@@ -177,5 +177,28 @@ func TestMovePrecheckVisibility(t *testing.T) {
 	}
 	if err := f.store.CheckMove(t.Context(), call, "row"); err == nil || p.reads.Load() != 0 {
 		t.Fatal("tombstone or part read")
+	}
+}
+
+func TestFolderCorrectionBudgetFailsPage(t *testing.T) {
+	f, _ := folderPartsFixture(t)
+	call := apitest.CallForTest(t, ownerID)
+	seedDetail(t, f.bench, "row", map[string]any{
+		"started_at": nil, "finished_at": nil, "folder_id": "folder", "discarded": false, "status": "completed",
+		"transcript_segments": []any{}, "has_transcript_corrections": true,
+	})
+	ref := f.bench.Raw.Doc("users/" + ownerID + "/transcript_corrections/row")
+	if _, err := ref.Set(t.Context(), map[string]any{"source": []any{}}); err != nil {
+		t.Fatal(err)
+	}
+	// The parent and its tombstone check fit. The correction read does not.
+	f.store.list.cfg.MaxDocuments = 2
+	page := folders.Page{Limit: 1}
+	if rows, err := f.store.InFolder(t.Context(), call, "folder", page); !errors.Is(err, readmodel.ErrBudgetExhausted) || rows != nil {
+		t.Fatalf("correction budget: rows=%d err=%v", len(rows), err)
+	}
+	f.store.list.cfg.MaxDocuments = 3
+	if rows, err := f.store.InFolder(t.Context(), call, "folder", page); err != nil || len(rows) != 1 {
+		t.Fatalf("exact budget: rows=%d err=%v", len(rows), err)
 	}
 }

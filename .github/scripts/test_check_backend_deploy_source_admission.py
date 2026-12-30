@@ -1111,6 +1111,19 @@ class WorkflowContractTests(unittest.TestCase):
                 (root / "target").write_text(json.dumps(changed))
                 result = run(preflight)
                 self.assertEqual(result.returncode == 0, ok, result.stderr)
+            # SCA-11601: fixed production retained-record buckets and GO_RECORDING_SHADOW may appear on a running worker.
+            for env_entry, ok in (
+                ({"name": "BUCKET_PRIVATE_CLOUD_SYNC", "value": "omi-private-cloud-sync"}, True),
+                ({"name": "BUCKET_AUDIO_CANONICAL_REGIONAL", "value": "omi-audio-canonical-uc1"}, True),
+                ({"name": "BUCKET_AUDIO_DERIVED", "value": "omi-audio-derived-uc1"}, True),
+                ({"name": "BUCKET_AUDIO_DERIVED", "value": "other-bucket"}, False),
+                ({"name": "GO_RECORDING_SHADOW", "value": "false"}, True),
+            ):
+                changed = json.loads(json.dumps(live).replace(digest, target))
+                changed["spec"]["template"]["spec"]["containers"][0]["env"].append(env_entry)
+                (root / "target").write_text(json.dumps(changed))
+                result = run(preflight)
+                self.assertEqual(result.returncode == 0, ok, result.stderr)
             for port in ("ERASE_PORT", "INTAKE_PORT"):
                 changed = json.loads(json.dumps(live).replace(digest, target))
                 changed["spec"]["template"]["spec"]["containers"][0]["env"].append({"name": port, "value": "9443"})
@@ -1216,6 +1229,14 @@ class WorkflowContractTests(unittest.TestCase):
             return json.dumps(live)
 
         stubs = {
+            "git": """
+                case "$*" in
+                  "show origin/main:backend/deploy/release_floor.json") echo "$POLICY" ;;
+                  "cat-file -t $LABEL") echo commit ;;
+                  "merge-base --is-ancestor $LABEL $LABEL") ;;
+                  *) exit 1 ;;
+                esac""",
+            "docker": 'echo "$LABEL"',
             "kubectl": """
                 case "$*" in
                   *"get secret/sh.helm.release.v1.prod-omi-workerd.v53 "*) cat "$RUNNER_TEMP/secret" ;;
@@ -1228,6 +1249,7 @@ class WorkflowContractTests(unittest.TestCase):
                 case "$*" in
                   template*) exec "$REAL_HELM" "$@" ;;
                   *"get values "*) cat "$RUNNER_TEMP/values" ;;
+                  *"get manifest $RELEASE --revision 53") sed "s/prod-omi-workerd/$RELEASE/g" "$RUNNER_TEMP/manifest" ;;
                   *" history prod-omi-workerd -o json") echo "$HISTORY" ;;
                   *" upgrade "*|*" rollback "*) echo "$*" >> "$RUNNER_TEMP/writes" ;;
                   *) exit 1 ;;
@@ -1269,10 +1291,12 @@ class WorkflowContractTests(unittest.TestCase):
                 (root / "ledger-control").symlink_to(ROOT)
                 (root / "backend-go").symlink_to(ROOT / "backend-go")
                 (root / "secret").write_text(stored(extra.pop("manifest", manifest), templates))
+                (root / "manifest").write_text(manifest)
                 (root / "live").write_text(deployment(changes, owned))
                 (root / "values").write_text(json.dumps({"intake": listener}))
                 result = subprocess.run(["bash", "-c", way], cwd=root, capture_output=True, text=True, env={
                     **os.environ, "PATH": f"{root / 'bin'}:{os.environ['PATH']}", "REAL_HELM": shutil.which("helm"), "RUNNER_TEMP": tmp,
+                    "LABEL": SHA, "POLICY": json.dumps({"workerd": {"floor": SHA, "reason": "test", "since": "2026-12-27"}}),
                     "NAMESPACE": namespace, "RELEASE": release, "REVISION": "53", "RELEASE_VALUES": str(root / "values"),
                     "GITHUB_STEP_SUMMARY": str(root / "summary"), "CONFLICT": "0",
                     "HISTORY": '[{"revision": 53, "status": "superseded"}, {"revision": 54, "status": "failed"}]', **extra})

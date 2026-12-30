@@ -1582,7 +1582,7 @@ def _reprocess_merged_conversations(
 
     hold = processing_hold.scheduling_enabled()
     coalescing = (hold or coalesce_enabled() or demand_enabled(uid)) and not user_selected
-    end_tails = response.pop('_end_tails', set())
+    end_tails = response.pop('_end_tails', {})
     merged = response.pop('_merged', {})
     if coalescing:
         # Partial-result IDs survive a crash after append/checkpoint but before
@@ -1606,7 +1606,7 @@ def _reprocess_merged_conversations(
             if user_selected and not lifecycle_service.restore_discarded(uid, conversation_id):
                 raise SyncConversationPersistenceFenced('selected recording no longer exists')
             if conversation_id in end_tails and not user_selected:
-                mark(uid, conversation_id, language, end_tail=True)
+                mark(uid, conversation_id, language, end_tail=True, **end_tails[conversation_id])
             elif coalescing:
                 mark(uid, conversation_id, language, sync_hold=hold)
             else:
@@ -1729,11 +1729,9 @@ def _finalize_sync_audio_files(uid: str, response: dict):
     conversation_ids = set(response.get('new_memories', set())) | set(response.get('updated_memories', set()))
     for conversation_id in conversation_ids:
         try:
-            audio_files = conversations_db.create_audio_files_from_chunks(uid, conversation_id)
-            if not audio_files:
+            files_payload = conversations_db.rebuild_playback_list(uid, conversation_id, caller='sync_finalize')
+            if not files_payload:
                 continue
-            files_payload = [af.model_dump() for af in audio_files]
-            conversations_db.update_conversation(uid, conversation_id, {'audio_files': files_payload})
             precache_conversation_audio(uid, conversation_id, files_payload)
             if is_audio_merge_dispatch_enabled():
                 enqueue_conversation_artifact_build(

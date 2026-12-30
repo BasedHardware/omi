@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 
 import 'package:omi/services/experiments/experimental_design.dart';
+import 'package:omi/ui/navigation/omi_panes.dart';
 import 'package:omi/ui/omi_tokens.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/widgets/footer_glass.dart';
@@ -40,7 +41,8 @@ double homeBottomClearance(BuildContext context) => homeBottomInset(context) + k
 /// Offset from the bottom of the screen to the bottom edge of Home's chat bar: where the Listening
 /// and conversation pages' bar rests (`detailFloatingBarBottom`), so Ask Omi does not jump between
 /// Home and those pages.
-double homeChatBarOffset(BuildContext context) => math.max(32, homeBottomInset(context));
+double homeChatBarOffset(BuildContext context) =>
+    OmiPanes.besideStrip(context) ? homeBottomInset(context) : math.max(32, homeBottomInset(context));
 
 /// Distance from the bottom of the screen that Home content clears to stay out from under the
 /// floating chat bar, with a little air above it.

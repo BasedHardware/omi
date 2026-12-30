@@ -62,7 +62,7 @@ func begin(t *testing.T, s Store, token string, wantLate bool) {
 
 func seal(t *testing.T, s Store, want SealOutcome) {
 	t.Helper()
-	if got, err := s.Seal(t.Context(), "owner", "capture"); err != nil || got != want {
+	if got, _, err := s.Seal(t.Context(), "owner", "capture"); err != nil || got != want {
 		t.Fatalf("Seal = (%q, %v), want (%q, nil)", got, err, want)
 	}
 }
@@ -297,8 +297,42 @@ var _ interface {
 	Begin(context.Context, string, string, string) (bool, bool, error)
 	Renew(context.Context, string, string, string) (bool, error)
 	Clear(context.Context, string, string, string) error
-	Seal(context.Context, string, string) (SealOutcome, error)
+	Seal(context.Context, string, string) (SealOutcome, Projection, error)
 	MarkFailed(context.Context, string, string) error
 	Abandon(context.Context, string, string, string) (bool, error)
 	Lease(string) Lease
 } = Store{}
+
+func TestProjectionWaitIsBoundedAndFenced(t *testing.T) {
+	var reads int
+	bench := docstoretest.OpenAccounted(t, docstore.Accounting{
+		Enabled: func(context.Context) bool { return true },
+		Read:    func(_, _, _ string, n int) { reads += n },
+	})
+	store := Store{Docs: bench.Store, Clock: clock.Fixed{}}
+	wait := func(want bool, cost int) {
+		t.Helper()
+		reads = 0
+		ready, err := store.WaitForProjection(t.Context(), "owner", "capture", 100)
+		if err != nil || ready != want || reads != cost {
+			t.Fatalf("ready=%v err=%v reads=%d, want %v and %d", ready, err, reads, want, cost)
+		}
+	}
+	fields := row{"record_lane_owner": "batch_live_v1", closedField: true, "record_sealed_at": 100.0}
+	write(t, bench, conversation, fields)
+	wait(false, 9)
+	fields["audio_files"] = []any{row{"id": "part", "uid": "owner", "conversation_id": "capture"}}
+	write(t, bench, conversation, fields)
+	wait(true, 3)
+	for key, value := range (row{"record_sealed_at": 101.0, closedField: false, "discarded": true, "private_cloud_sync_enabled": false, "deleted": true}) {
+		copyFields := maps.Clone(fields)
+		copyFields[key] = value
+		write(t, bench, conversation, copyFields)
+		wait(false, 3)
+	}
+	write(t, bench, conversation, fields)
+	bench.Mark(t, "owner", row{"wipe_status": "pending"})
+	if ready, err := store.WaitForProjection(t.Context(), "owner", "capture", 100); ready || !errors.Is(err, docstore.ErrOwnerDeleting) {
+		t.Fatalf("deletion: ready=%v err=%v", ready, err)
+	}
+}

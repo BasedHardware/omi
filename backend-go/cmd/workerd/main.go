@@ -21,7 +21,11 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
-const startupTimeout = 30 * time.Second
+const (
+	startupTimeout = 30 * time.Second
+	// migrationTimeout stays under the migration Job's 120 s deadline.
+	migrationTimeout = 90 * time.Second
+)
 
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
@@ -35,6 +39,12 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, logger *slog.Logger) error {
+	if len(args) == 1 && args[0] == "recording-replay" {
+		return recordingReplay(ctx, os.LookupEnv, os.Stdin, os.Stdout)
+	}
+	if len(args) > 0 && args[0] == "owe-audio" {
+		return runOweAudio(ctx, args[1:], os.LookupEnv, os.Stdout)
+	}
 	if len(args) > 0 && args[0] == "summary-cohort" {
 		return runSummaryCohort(ctx, args[1:], os.LookupEnv, os.Stdout)
 	}
@@ -46,7 +56,7 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 	}
 	migrate := len(args) == 1 && args[0] == "migrate"
 	if len(args) != 0 && !migrate {
-		return errors.New("usage: workerd [migrate|migration-plan|migrate-additive|preflight|summary-cohort <S>]")
+		return errors.New("usage: workerd [migrate|migration-plan|migrate-additive|preflight|recording-replay|owe-audio [options]|summary-cohort <S>]")
 	}
 	cfg, err := readConfig(os.LookupEnv, migrate)
 	if err != nil {
@@ -57,7 +67,11 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 	registry := prometheus.NewRegistry()
 	metrics := newQueueMetrics(registry, kinds, cfg.policy.GateAbandoned)
 
-	startup, endStartup := context.WithTimeout(ctx, startupTimeout)
+	limit := startupTimeout
+	if migrate {
+		limit = migrationTimeout
+	}
+	startup, endStartup := context.WithTimeout(ctx, limit)
 	// Session vendors pin a Tenant connection across storage and HTTP.
 	// The concurrency limit is zero when the session runtime is disabled.
 	cfg.policy.ExtraConns = cfg.session.vendorConcurrency
@@ -96,7 +110,7 @@ func serveWorkerd(ctx, startup context.Context, endStartup context.CancelFunc, c
 		store.Close()
 		return errors.New("could not verify PostgreSQL queue schema; check connectivity and migration state")
 	}
-	maintenance, err := openFinalizationRuntime(ctx, startup, cfg, store, logger, newFinalizationFirestoreAccounting(registry))
+	maintenance, err := openFinalizationRuntime(ctx, startup, cfg, store, logger, registry)
 	if err != nil {
 		endStartup()
 		store.Close()

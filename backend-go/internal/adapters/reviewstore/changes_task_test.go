@@ -51,7 +51,8 @@ func TestJournalHidesTasksOfDeletedConversations(t *testing.T) {
 		t.Errorf("deleted long before: %v", got)
 	}
 	b.seed(t, owner+"/deleted_conversations/gone", map[string]any{"deleted_at": b.now.Add(time.Hour)})
-	if got, want := shown(reads), []string{"live", "manual"}; !slices.Equal(got, want) {
+	// The newest deletion is one of two markers read.
+	if got, want := shown(reads+1), []string{"live", "manual"}; !slices.Equal(got, want) {
 		t.Errorf("deleted since: %v, want %v", got, want)
 	}
 }
