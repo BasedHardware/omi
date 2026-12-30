@@ -2585,27 +2585,6 @@ def _source_quarantine_patch(
     return {}
 
 
-def go_chase_allowed(uid, cid):
-    client = get_firestore_client()
-    lease = leases.lease_ref(client, uid, 'builder').get().to_dict() or {}
-    if go_recovery_blocked(lease):
-        return False
-    source = client.collection('users').document(uid).collection('conversations').document(cid).get().to_dict() or {}
-    return source.get('go_record_chase') is True and not source.get('deleted')
-
-
-def go_recovery_blocked(lease):
-    # A retry can retire its own park. Explicit SCA-11246 holds survive expiry.
-    until = lease.get('v3_backoff_until')
-    if until is not None and (
-        not isinstance(until, datetime) or until.tzinfo is None or until > datetime.now(timezone.utc)
-    ):
-        return True
-    return any(
-        lease.get(key) for key in ('v3_blocked_head', 'v3_size_quarantine', 'v3_set_aside_reason', 'paused', 'guarded')
-    )
-
-
 def commit_projection(
     uid,
     token,
@@ -2828,8 +2807,7 @@ def commit_projection(
             marker_exists=deletion.exists, raw_status=(deletion.to_dict() or {}).get('wipe_status')
         ):
             raise Conflict('account_deletion')
-        if lease.get('token') != token or not lease.get('until') or lease['until'] <= now:
-            raise Conflict('lease_lost')
+        leases.require_current_row(lease, token, now)
         watch.phase('intervals')
         recording_intervals.check_builder_evidence(uid, recordings, client, tx)
         inputs = {**recordings, **existing}
@@ -2848,8 +2826,7 @@ def commit_projection(
                 batch_moved.add(rid)
             observed[rid] = current or {}
             note_stored_conversation(tx, coll.document(rid), current)
-        if any(doc.get('go_record_chase') for doc in observed.values()) and go_recovery_blocked(lease):
-            raise Conflict('source_changed')
+        leases.check_go_recovery(lease, observed.values())
         watch.reads_done()
         watch.phase('guards')
         absorbed = {cid: row['id'] for row in batch_rows for cid in row.get('_v3_absorbed', ())}
