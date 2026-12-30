@@ -43,13 +43,20 @@ async def _upload(module, BytesIO):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('mode', [ON, DRAINING, DARK])
-async def test_router_rejects_duplicate_cancelled_content_before_archiving(monkeypatch, mode):
+@pytest.mark.parametrize(
+    'receipt',
+    [
+        {'status': 'owner_cancelled', 'dispatch_protocol': 'stt_cap_hold_v1'},
+        {'status': 'partial', 'dispatch_protocol': 'batch_v1', 'owner_cancel_requested_at': 1.0},
+    ],
+)
+async def test_router_rejects_duplicate_cancelled_content_before_archiving(monkeypatch, mode, receipt):
     from unittest.mock import MagicMock
 
     module, saved, _, BytesIO = _router()
     try:
         monkeypatch.setattr(legacy_dark, 'current_mode', lambda uid=None: mode)
-        row = {'status': 'owner_cancelled', 'dispatch_protocol': 'stt_cap_hold_v1', 'job_id': 'held-job'}
+        row = {**receipt, 'job_id': 'held-job'}
         monkeypatch.setattr(legacy_dark, 'read_ledger_row', lambda uid, content_id: row)
         module.archive_mobile_batch_raw_files = MagicMock()
         module.create_sync_job = MagicMock()

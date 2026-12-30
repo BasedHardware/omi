@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from config.batch_pipeline import FRESH_CAPTURE_LAG_SECONDS
+from config.sync_owner_cancel import owner_cancel_requested
 from database.batch_pipeline_staging import (
     ResultReservationUnavailable,
     artifact_id,
@@ -220,8 +221,8 @@ def prepare(session, transaction):
         )
     ):
         raise SourceReuseUnavailable('source owner generation changed')
-    if session.receipt():
-        return
+    if session.receipt() or owner_cancel_requested(session.ledger):
+        return  # A deleted recording publishes nothing, so it does not wait for another owner of its source.
     if row and row.get('segment_id') != session.segment_id and not getattr(session, 'allow_source_alias', False):
         source_reuse.observe('duplicate_projection_refusal')
         raise SourceReuseUnavailable('source range already has a projection owner')

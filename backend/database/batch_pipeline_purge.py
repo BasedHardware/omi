@@ -85,11 +85,16 @@ INTAKE_RECORD_WAL_KINDS = frozenset({'record_wal_file', 'record_wal_reservation'
 
 
 def intake_purge_scope(data: dict, segments: AbstractSet[str]) -> str | None:
-    """``'all'`` when every unit of an intake is being purged, ``'some'`` for a strict subset, else None."""
+    """``'all'`` when every unit of an intake is being purged, ``'some'`` for a strict subset, else None.
+
+    An intake whose upload the owner deleted is never ``'all'``: the phone still asks about it, and its request
+    may not be finished. Only the purge of the whole account, or of a conversation the intake itself names, takes
+    that row.
+    """
     ids = set(data.get('segment_ids') or [])
     if not ids & segments:
         return None
-    return 'all' if ids <= segments else 'some'
+    return 'all' if ids <= segments and data.get('owner_cancelled_at') is None else 'some'
 
 
 def _positive_seconds(value: Any) -> float:
@@ -154,7 +159,7 @@ def erase_intake_segments(
 ) -> str | None:
     """Remove the purged units from one shared intake in a single transaction.
 
-    Deletes the row when no unit survives, otherwise rewrites it with
+    Deletes the row when no unit survives and the owner has not deleted the upload, otherwise rewrites it with
     ``trimmed_intake``. ``fence`` re-proves the caller's deletion authority
     inside the same transaction; ``in_transaction`` is the caller's transaction
     runner (default: a new Firestore transaction on ``client``). The row and the
@@ -171,7 +176,7 @@ def erase_intake_segments(
         if not segments & set(ids):
             return None
         keep = list(dict.fromkeys(segment for segment in ids if segment not in segments))
-        if not keep:
+        if not keep and intake.get('owner_cancelled_at') is None:
             transaction.delete(reference)
             return 'deleted'
         durations = {}

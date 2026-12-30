@@ -45,7 +45,7 @@ from database import batch_pipeline_projection_release as projection_release
 from database.batch_pipeline_projection import ProjectionBlocked, ProjectionReplay, ProjectionStore
 from database.batch_pipeline_projection_hold import note_deleted_output
 from database.batch_pipeline_projection_session import ProjectedOutputDeleted
-from database.batch_pipeline_projection_protocol import ProjectionGenerationAmbiguous
+from database.batch_pipeline_projection_protocol import OwnerCancelRequested, ProjectionGenerationAmbiguous
 from database.batch_pipeline_projection_protocol import ProjectionPredecessorPending
 from utils.batch_pipeline.projection_receipts import followup_parts
 from utils.batch_pipeline.projection_delivery import assert_delivery_claim, publish_client_completion
@@ -630,7 +630,7 @@ class Projector:
                 # A receipt is assignment progress, not completion. Resume
                 # every post-persist obligation after losing the empty race.
                 # Without the pre-check this is the replay it would have seen.
-            except SyncAssignmentSuperseded:
+            except (SyncAssignmentSuperseded, OwnerCancelRequested):
                 self.supersede(session)
             except SyncAssignmentConflict as error:
                 if not quarantines_assignment_conflict(error, job, now=self.clock()):
@@ -1315,7 +1315,7 @@ class Projector:
                 receipt = replay.receipt
             except ProjectionGenerationAmbiguous:
                 receipt = persist_disposition(session, quarantined=True, hold_reason='ambiguous_generation')
-            except SyncAssignmentSuperseded:
+            except (SyncAssignmentSuperseded, OwnerCancelRequested):
                 receipt = self.supersede(session)
             except SyncAssignmentConflict as error:
                 if not quarantines_assignment_conflict(error, job, now=self.clock()):

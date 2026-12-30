@@ -787,6 +787,10 @@
     "policy": "both",
     "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
   },
+  "backend/utils/batch_pipeline/owner_cancel_erase.py:collection": {
+    "policy": "storage",
+    "reason": "Audio custody: before an owner's delete of an upload keeps or erases an original, follows the merge fields of the conversation its text went to. Reads only `sync_merged_into`, scoped to the owner; returns no content."
+  },
   "backend/utils/batch_pipeline/projection.py:collection": {
     "policy": "both",
     "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."

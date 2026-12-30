@@ -101,13 +101,14 @@ def held_upload(store, holds=None, **ledger):
         'cap_hold_ids': sorted([*holds, 'h-settled']),
         'pending_cap_hold_ids': sorted(holds),
         'result': {'held_audio': True, 'new_memories': [], 'updated_memories': []},
+        'raw_capture_paths': [],
         **ledger,
     }
 
 
-def cancel(store, eraser=None, *, uid=OWNER, job_id=JOB, now=NOW):
+def cancel(store, eraser=None, *, uid=OWNER, job_id=JOB, now=NOW, **kwargs):
     eraser = eraser or FakeLegacyEraser(store)
-    return owner_cancel.cancel_owner_upload(uid, job_id, store=None, eraser=eraser, legacy=store, now=now)
+    return owner_cancel.cancel_owner_upload(uid, job_id, store=None, eraser=eraser, legacy=store, now=now, **kwargs)
 
 
 def recovery_claim(store, hold_id, now, lease=1800):
@@ -128,7 +129,8 @@ def recovery_claim(store, hold_id, now, lease=1800):
     return store.run(commit)
 
 
-def test_held_legacy_upload_is_fenced_and_every_copy_erased():
+def test_held_legacy_upload_is_fenced_and_every_copy_erased(caplog):
+    caplog.set_level('INFO')
     store = MemoryLegacyStore()
     held_upload(store)
     eraser = FakeLegacyEraser(store)
@@ -147,6 +149,19 @@ def test_held_legacy_upload_is_fenced_and_every_copy_erased():
     again = FakeLegacyEraser(store)
     assert cancel(store, again, now=NOW + 5) == result
     assert store.rows == before and again.erased == [] and again.archives == []
+    # It waited for the allowance, so the app may have asked. The log counts the one erasure.
+    assert [' erasure=complete asked_by=unknown ' in line for line in caplog.messages if 'asked_by=' in line] == [True]
+
+
+def test_under_a_legal_hold_the_upload_is_stopped_and_erased_only_afterwards():
+    store = MemoryLegacyStore()
+    held_upload(store)
+    eraser = FakeLegacyEraser(store)
+    result = cancel(store, eraser, erase=False)
+    assert (result.outcome, result.erasure) == (Outcome.IN_PROGRESS, 'pending')
+    assert not recovery_claim(store, 'h1', NOW + 10) and not recovery_claim(store, 'h2', NOW + 10)
+    assert eraser.erased == [] and eraser.archives == []
+    assert cancel(store, eraser, now=NOW + 60).erasure == 'complete' and len(eraser.erased) == 2
 
 
 @pytest.mark.parametrize(
@@ -197,7 +212,7 @@ def test_erasure_failure_keeps_earlier_archive_reachable_past_receipt_ttl():
     earlier_archive = f'raw-mobile-batch/{OWNER}/a/prior.bin'
     held_upload(store, raw_capture_paths=[earlier_archive], expires_at=datetime.fromtimestamp(NOW, timezone.utc))
     first = cancel(store, FakeLegacyEraser(store, fail_holds=1))
-    assert first.outcome is Outcome.CANCELLED and first.erasure == 'pending'
+    assert first.outcome is Outcome.IN_PROGRESS and first.erasure == 'pending'
     ledger = store.rows[('ledger', OWNER, CONTENT)]
     assert 'expires_at' not in ledger
     assert 'owner_cancel_erased_at' not in ledger
@@ -210,6 +225,19 @@ def test_erasure_failure_keeps_earlier_archive_reachable_past_receipt_ttl():
     ledger = store.rows[('ledger', OWNER, CONTENT)]
     assert 'raw_capture_paths' not in ledger
     assert ledger['expires_at'] == datetime.fromtimestamp(retry_at, timezone.utc) + timedelta(days=45)
+
+
+@pytest.mark.parametrize('hold_active', [False, True])
+def test_with_several_originals_nothing_is_sent_again_before_they_are_erased(hold_active):
+    store = MemoryLegacyStore()
+    held_upload(store, raw_capture_paths=[f'raw-mobile-batch/{OWNER}/{name}/x.bin' for name in 'ab'])
+    eraser = FakeLegacyEraser(store, fail_holds=0 if hold_active else 1)
+    assert cancel(store, eraser, erase=not hold_active).outcome is Outcome.IN_PROGRESS
+    assert store.rows[('hold', OWNER, 'h1')]['state'] == cap_hold.OWNER_CANCELLED_STATE
+    assert eraser.archives == []
+    result = cancel(store, eraser, now=NOW + 300)
+    assert (result.outcome, result.erasure) == (Outcome.CANCELLED, 'complete')
+    assert eraser.archives == [(OWNER, JOB)]
 
 
 @pytest.mark.parametrize('mode', tuple(legacy_dark.LegacySyncMode))
@@ -353,7 +381,9 @@ def test_production_eraser_erases_a_fenced_hold_and_skips_gone_ones(monkeypatch)
     monkeypatch.setattr(cap_hold_erasure, 'erase', lambda uid, snapshot, row: erased.append((uid, row['audio_path'])))
     archives = []
     eraser = owner_cancel_erase.FirestoreEraser(
-        'batch_pipeline_prod', client=object(), delete_archives=lambda uid, raw, paths: archives.append((uid, raw)) or 0
+        'batch_pipeline_prod',
+        client=object(),
+        delete_archives=lambda uid, raw, paths, **_: archives.append((uid, raw)) or 0,
     )
     for hold_id in ('h1', 'h2', 'missing'):
         eraser.erase_hold(OWNER, hold_id)

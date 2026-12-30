@@ -13,6 +13,7 @@ from database import batch_pipeline_queue_flow as flow
 from google.cloud import firestore
 from prometheus_client import Counter
 
+from config.sync_owner_cancel import owner_cancel_requested
 from config.capture_retention import RETAINED_AT
 from config import historical_tier
 from config.batch_pipeline import (
@@ -30,6 +31,7 @@ from database.batch_pipeline_privacy import (
 from database.batch_pipeline_projection_privacy import HOLD_REASONS, checkpoint, completed_checkpoint_fields
 from database.batch_pipeline_projection_protocol import (
     DeletedTargetRefused,
+    OwnerCancelRequested,
     ProjectionBlocked,
     ProjectionPredecessorPending,
     ProjectionReplay,
@@ -659,6 +661,11 @@ class ProjectionSession:
     def persist(
         self, transaction, planned=None, *, superseded=False, quarantined=False, privacy_deleted=False, silence=False
     ):
+        if owner_cancel_requested(self.ledger):
+            # The owner deleted the recording: close the unit without text, so the chain moves on.
+            if planned is not None:
+                raise OwnerCancelRequested('the owner deleted this recording')
+            superseded, quarantined, silence = True, False, False
         if silence and (
             planned is not None
             or superseded
@@ -730,14 +737,15 @@ class ProjectionSession:
         receipt = followup_receipt(self.entry, receipt)
         from database.batch_pipeline_source_reuse import claim
 
-        claim(
-            self,
-            transaction,
-            {
-                **receipt,
-                'size_rollover_outputs': [{'conversation_id': row['id']} for row, _ in outputs if row.get('id')],
-            },
-        )
+        if not owner_cancel_requested(self.ledger):  # The same file sent again must not wait for a deleted recording.
+            claim(
+                self,
+                transaction,
+                {
+                    **receipt,
+                    'size_rollover_outputs': [{'conversation_id': row['id']} for row, _ in outputs if row.get('id')],
+                },
+            )
         if len(outputs) > 1:
             receipt['size_rollover_outputs'] = [
                 {'conversation_id': row['id'], 'created': row_created} for row, row_created in outputs

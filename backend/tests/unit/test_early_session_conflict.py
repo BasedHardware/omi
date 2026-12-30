@@ -259,6 +259,14 @@ CASES = {
     'owner_cancelled_these_bytes': Case(
         202, 'receipt', rows=_put(_content, {'status': 'owner_cancelled', 'job_id': 'bp_cancelled'})
     ),
+    'owner_asked_to_delete_these_bytes': Case(
+        202,
+        'receipt',
+        rows=_put(
+            _content,
+            {'status': 'committed', 'owner_cancel_requested_at': 1.0, 'job_id': 'bp', 'record_content_id': RECORD},
+        ),
+    ),
     'prior_go_receipt_for_this_recording': Case(
         202,
         'receipt',

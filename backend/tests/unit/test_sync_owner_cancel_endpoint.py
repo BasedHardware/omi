@@ -10,9 +10,9 @@ import pytest
 
 import routers.sync as sync_router
 import utils.sync.owner_cancel_endpoint as router
-from database.legal_holds import LegalHoldActive
+from database.legal_holds import DestructiveOperationInProgress, LegalHoldActive, LegalHoldAuthorityUnavailable
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore
-from tests.unit.test_sync_owner_cancel import FakeEraser, JOB, OWNER, OTHER, admit
+from tests.unit.test_sync_owner_cancel import FakeEraser, JOB, OWNER, OTHER, admit, publish
 from utils.other import endpoints as auth
 
 
@@ -68,10 +68,28 @@ def test_wrong_owner_and_unknown_handles_are_indistinguishable(api):
     assert store.rows['jobs', 'a']['state'] == 'ready'
 
 
-def test_in_flight_work_is_a_retryable_conflict(api):
+def accepted(response):
+    return response.status_code == 200 and response.json() == {
+        'job_id': JOB,
+        'outcome': 'cancelled',
+        'erasure': 'pending',
+        'conversation_ids': [],
+    }
+
+
+def test_in_flight_work_is_accepted_and_erased_later(api):
     client, store, _, _, _ = api
     admit(store, ['a'])
     store.rows['jobs', 'a'].update(state='leased', token='worker')
+    assert accepted(client.delete(f'/v2/sync-local-files/{JOB}'))
+    assert store.rows['intakes', JOB]['owner_cancelled_at'] is not None
+
+
+def test_in_flight_work_beside_text_in_a_conversation_is_a_retryable_conflict(api):
+    client, store, _, _, _ = api
+    admit(store, ['a', 'b'])
+    store.rows['jobs', 'a'].update(state='leased', token='worker')
+    publish(store, 'b', 'conv-1')
     response = client.delete(f'/v2/sync-local-files/{JOB}')
     assert response.status_code == 409
     assert response.json()['code'] == 'sync_job_processing'
@@ -105,7 +123,9 @@ def test_not_cancellable_upload_is_a_terminal_conflict(api):
     admit(store, ['a'])
     store.rows['intakes', JOB]['coalesce_group'] = 'group'
     response = client.delete(f'/v2/sync-local-files/{JOB}')
-    assert response.status_code == 409 and response.json()['code'] == 'sync_job_not_cancellable'
+    assert response.status_code == 409
+    # The phone reads ``detail``: it tells the owner that the recording will still be processed.
+    assert response.json()['code'] == response.json()['detail'] == 'sync_job_not_cancellable'
 
 
 def test_kill_switch_off_pauses_without_touching_the_gate_or_store(api, monkeypatch):
@@ -117,16 +137,29 @@ def test_kill_switch_off_pauses_without_touching_the_gate_or_store(api, monkeypa
     assert gates == [] and store.rows['jobs', 'a']['state'] == 'ready'
 
 
-def test_legal_hold_or_busy_gate_is_a_retryable_conflict(api, monkeypatch):
-    client, store, _, _, _ = api
-    admit(store, ['a'])
-
+def refuse_gate(monkeypatch, error):
     @contextmanager
-    def held(uid, *, kind, wait_seconds):
-        raise LegalHoldActive('hold')
+    def refused(uid, *, kind, wait_seconds):
+        raise error
         yield
 
-    monkeypatch.setattr(router, 'destructive_operation_gate', held)
+    monkeypatch.setattr(router, 'destructive_operation_gate', refused)
+
+
+def test_under_a_legal_hold_the_request_is_accepted_and_nothing_is_erased(api, monkeypatch):
+    client, store, eraser, _, _ = api
+    admit(store, ['a'])
+    refuse_gate(monkeypatch, LegalHoldActive('hold'))
+    assert accepted(client.delete(f'/v2/sync-local-files/{JOB}'))
+    assert store.rows['jobs', 'a']['state'] == 'privacy_blocked'
+    assert store.rows['jobs', 'a']['audio_uri'] and eraser.deleted_uris == eraser.archive_calls == []
+
+
+@pytest.mark.parametrize('error', [DestructiveOperationInProgress, LegalHoldAuthorityUnavailable])
+def test_a_busy_or_unsure_gate_is_a_retryable_conflict_and_records_nothing(api, monkeypatch, error):
+    client, store, _, _, _ = api
+    admit(store, ['a'])
+    refuse_gate(monkeypatch, error('no'))
     response = client.delete(f'/v2/sync-local-files/{JOB}')
     assert response.status_code == 409
     assert store.rows['jobs', 'a']['state'] == 'ready'

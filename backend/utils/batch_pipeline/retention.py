@@ -462,7 +462,8 @@ def stage_completion_expiry(
     expires = completed_at + RECEIPT_RETENTION
     job_patch['expires_at'] = result_patch['expires_at'] = expires
     touched.extend([('jobs', segment_id), ('results', segment_id)])
-    if intake_ref is not None and intake is not None and intake.exists:
+    # An owner's delete sets its own expiry, once everything it asked for is erased.
+    if intake is not None and intake.exists and (intake.to_dict() or {}).get('owner_cancelled_at') is None:
         transaction.update(intake_ref, {'expires_at': expires})
         touched.append(('intakes', str(intake_id)))
     touched.extend(('artifacts', artifact.id) for artifact in artifacts)

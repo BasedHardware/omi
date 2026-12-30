@@ -17,6 +17,7 @@ from google.auth.credentials import AnonymousCredentials
 from google.cloud import firestore
 import pytest
 
+from config.sync_owner_cancel import OPERATOR_STOP_TOKEN
 from database import batch_privacy_late_intents as intents, batch_privacy_late_sweeps as sweeps
 from prometheus_client import REGISTRY
 from utils.other.local_storage import LocalStorageClient
@@ -183,6 +184,54 @@ def test_parked_job_keeps_a_receipt_obligation_without_blocking_the_owner(plane,
         sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=plane.client)
         clock[0] += sweeps.PAGE_RETRY
     assert _retry_row(plane, parked) is None and not parked.get().exists and not parked_blob.exists()
+
+
+@pytest.mark.parametrize('policy', [sweeps.DEAD_HEADS, 'recording_policy'])
+def test_only_the_exact_mark_of_an_operator_keeps_a_stopped_row(plane, monkeypatch, policy):
+    """Its owner asked to delete the upload, and the next request of the phone erases the row and gets the answer."""
+    monkeypatch.setenv('BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS', f'account_deleted,{policy}')
+    stopped, job, blob = plane.unit('a-stopped', 'privacy_blocked')
+    job.update({'token': OPERATOR_STOP_TOKEN})
+    others = [plane.unit(f'b-{index}', 'privacy_blocked') for index in range(3)]
+    for (_, other, _), token in zip(others, ('', f'{OPERATOR_STOP_TOKEN}-2', 'kept-for-one-file')):
+        other.update({'token': token})
+    intent, clock = _opt_out(plane, monkeypatch)
+    for item in (blob, *(other[2] for other in others)):
+        item.upload_from_string(b'in-flight audio')
+    before = job.get().to_dict()
+
+    for _ in range(20):
+        sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=plane.client)
+        clock[0] += sweeps.PAGE_RETRY
+
+    assert not intent.reference.get().exists
+    assert not any(receipt.get().exists or audio.exists() for receipt, _, audio in others)
+    assert stopped.get().exists and blob.exists() and job.get().to_dict() == before
+    assert _retry_row(plane, stopped) is not None  # not forgotten either
+
+
+@pytest.mark.parametrize('token, state', [(OPERATOR_STOP_TOKEN, 'privacy_blocked'), ('', 'quarantined')])
+def test_the_sweep_of_a_deleted_account_erases_every_row(plane, monkeypatch, token, state):
+    receipt, job, blob = plane.unit('a-stopped', state)
+    job.update({'token': token})
+    blob.upload_from_string(b'in-flight audio')
+    plane.client.collection('users').document(plane.uid).delete()
+    plane.client.collection('account_deletions').document(plane.uid).set({'wipe_status': 'completed'})
+    [intent] = plane.client.collection(intents.COLLECTION).stream()
+    assert intent.get('reason') == 'account_deleted'
+    clock = [plane.pending + timedelta(seconds=10)]
+    monkeypatch.setattr(sweeps, '_now', lambda: clock[0])
+    _drain(plane, clock)
+    assert not receipt.get().exists and not blob.exists()
+
+
+def test_a_full_pass_of_the_recording_setting_waits_for_no_parked_job(plane, monkeypatch):
+    monkeypatch.setenv('BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS', 'account_deleted,recording_policy')
+    receipt, _, blob = plane.unit('a-parked', 'quarantined')
+    intent, clock = _opt_out(plane, monkeypatch)
+    blob.upload_from_string(b'in-flight audio')
+    _drain(plane, clock)
+    assert not intent.reference.get().exists and not receipt.get().exists and not blob.exists()
 
 
 def test_a_job_that_never_settles_dead_letters_visibly(plane, monkeypatch):

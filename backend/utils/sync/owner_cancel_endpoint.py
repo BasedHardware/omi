@@ -52,6 +52,18 @@ def _refusal(status_code: int, code: str, message: str, retry_after: int | None 
     )
 
 
+def _cancel(uid: str, job_id: str, *, erase: bool) -> owner_cancel.CancelResult:
+    namespace = f'batch_pipeline_{current_stage()}'
+    return owner_cancel.cancel_owner_upload(
+        uid,
+        job_id,
+        store=shadow_from_env(FirestoreStore(namespace)),
+        eraser=FirestoreEraser(namespace),
+        legacy=FirestoreLegacyStore(),
+        erase=erase,
+    )
+
+
 def _disabled() -> JSONResponse:
     return _refusal(503, 'sync_job_cancel_disabled', 'Deleting server copies is paused; retry later', 3600)
 
@@ -64,11 +76,22 @@ def _processing() -> JSONResponse:
 def cancel_sync_upload(job_id: str, uid: str = Depends(auth.get_current_user_uid)):
     """Owner deletes an uploaded recording that has not been transcribed; its server copy is erased.
 
-    Batch (``bp_``) uploads and legacy uploads held in cap holds are both covered. Idempotent. Wrong-owner, unknown and legacy handles share the ``not_found``
-    answer. Work that a worker is computing, merging or projecting answers 409
-    ``sync_job_processing`` (retry later); a committed transcript is never
-    deleted here and answers ``already_processed`` with its conversations.
-    Runs under the account destructive-operation gate, so a legal hold refuses it.
+    Batch (``bp_``) uploads and legacy uploads held in cap holds are both covered. Idempotent. Wrong-owner,
+    unknown and legacy handles share the ``not_found`` answer. The request is recorded even when only part of
+    the upload can be erased now. Some uploads are erased whole or left alone: then the answer is 409
+    ``sync_job_processing`` and nothing is recorded (see ``utils.batch_pipeline.owner_cancel``). ``cancelled`` means
+    that no text of the upload is in a conversation and none will be; ``erasure`` is ``pending`` until its server copy
+    is gone (ask again later). While some text is in a conversation, or the upload has several files or is a legacy
+    one, and the rest is not settled yet, the answer is 409 ``sync_job_processing`` (retry later).
+    ``already_processed`` means that there is nothing to ask again; a completed upload answers it at once and is not
+    changed.
+    Transcripts already in a conversation are never deleted here and are named by their conversations, and
+    original audio that may belong to one stays with it. Coalesced uploads and live handoffs answer
+    409 ``sync_job_not_cancellable`` and nothing is recorded. A ``bp_go_`` handle always answers 409
+    ``sync_job_processing``, and nothing is recorded either.
+    Erasure runs under the account destructive-operation gate. Where the account's data may not be erased, the
+    request for an upload of one file is still recorded and the upload stopped, unless a part of it waited for the
+    monthly allowance; the answers are those of an unfinished erasure.
     """
     if not admit_sync_job_poll(uid):
         raise HTTPException(
@@ -83,18 +106,16 @@ def cancel_sync_upload(job_id: str, uid: str = Depends(auth.get_current_user_uid
         # handle. The phone keeps the request and repeats it.
         OMI_SYNC_OWNER_CANCEL_TOTAL.labels(queue='go', outcome='in_progress').inc()
         return _processing()
-    namespace = f'batch_pipeline_{current_stage()}'
     try:
-        with destructive_operation_gate(
-            uid, kind='audio_conversation_deletion', wait_seconds=OWNER_CANCEL_GATE_WAIT_SECONDS
-        ):
-            result = owner_cancel.cancel_owner_upload(
-                uid,
-                job_id,
-                store=shadow_from_env(FirestoreStore(namespace)),
-                eraser=FirestoreEraser(namespace),
-                legacy=FirestoreLegacyStore(),
-            )
+        try:
+            with destructive_operation_gate(
+                uid, kind='audio_conversation_deletion', wait_seconds=OWNER_CANCEL_GATE_WAIT_SECONDS
+            ):
+                result = _cancel(uid, job_id, erase=True)
+        except RuntimeError as error:
+            if type(error).__name__ != 'LegalHoldActive':
+                raise
+            result = _cancel(uid, job_id, erase=False)
     except owner_cancel.CancelDisabled:
         return _disabled()
     except BatchPrivacyBlocked as error:

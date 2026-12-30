@@ -33,7 +33,7 @@ from database.sync_ledger import (
 )
 from database.sync_cap_holds import PROTOCOL as HOLD_PROTOCOL
 from utils.batch_pipeline.cap_hold_admission import held_content_id
-from utils.batch_pipeline.owner_cancel import CancelResult, Outcome, conversation_ids
+from utils.batch_pipeline.owner_cancel import CancelResult, OriginalsUnproven, Outcome, conversation_ids
 from utils.sync import cap_hold
 from utils.sync.stage import collection_name
 
@@ -60,7 +60,7 @@ class LegacyEraser(Protocol):
         """Erase one fenced hold's objects and row; a no-op when absent. Raises on failure."""
 
     def erase_archives(self, uid: str, job_id: str, paths: tuple[str, ...]) -> None:
-        """Erase the upload's unlinked private-cloud originals. Raises on failure."""
+        """Erase the upload's unlinked private-cloud originals. Raises on failure, as in ``owner_cancel``."""
 
 
 def is_legacy_handle(job_id: str) -> bool:
@@ -165,15 +165,22 @@ def _mark_erased(tx: Any, uid: str, job_id: str, content_id: str, now: float) ->
 
 
 def cancel_legacy_upload(
-    uid: str, job_id: str, *, store: LegacyStore, eraser: LegacyEraser, now: float
+    uid: str, job_id: str, *, store: LegacyStore, eraser: LegacyEraser, now: float, erase: bool = True
 ) -> CancelResult:
+    """``erase=False`` stops at the fence: nothing transcribes, and the owner's next call erases.
+
+    ``cancelled`` comes only once the originals are erased: after it the phone sends the upload's other
+    recordings again, and the ledger row does not say how many the upload had.
+    """
     content_id = store.find_content(uid, job_id)
     if content_id is None:
         return CancelResult(Outcome.NOT_FOUND)
     result, hold_ids = store.run(lambda tx: _fence(tx, uid, job_id, content_id, now))
-    if result.outcome is not Outcome.CANCELLED or result.erasure == 'complete':
-        logger.info('event=sync_owner_cancel lane=legacy outcome=%s erasure=%s', result.outcome.value, result.erasure)
-        return result
+    unfinished = CancelResult(Outcome.IN_PROGRESS, erasure='pending')
+    if result.outcome is not Outcome.CANCELLED or result.erasure == 'complete' or not erase:
+        answer = unfinished if result.erasure == 'pending' else result
+        logger.info('event=sync_owner_cancel lane=legacy outcome=%s erasure=%s', answer.outcome.value, answer.erasure)
+        return answer
     try:
         for hold_id in hold_ids:
             eraser.erase_hold(uid, hold_id)
@@ -181,11 +188,18 @@ def cancel_legacy_upload(
         store.run(lambda tx: _mark_erased(tx, uid, job_id, content_id, now))
     except Exception as error:  # The fence holds; the owner's next call resumes erasure.
         logger.warning(
-            'event=sync_owner_cancel lane=legacy outcome=cancelled erasure=pending exception_type=%s',
+            'event=sync_owner_cancel lane=legacy outcome=%s erasure=pending exception_type=%s',
+            unfinished.outcome.value,
             type(error).__name__,
         )
-        return CancelResult(Outcome.CANCELLED, erasure='pending')
-    logger.info('event=sync_owner_cancel lane=legacy outcome=cancelled erasure=complete holds=%d', len(hold_ids))
+        return (
+            CancelResult(Outcome.CANCELLED, erasure='pending') if isinstance(error, OriginalsUnproven) else unfinished
+        )
+    # Every upload here waited for the allowance, and the app also cancels those by itself.
+    logger.info(
+        'event=sync_owner_cancel lane=legacy outcome=cancelled erasure=complete asked_by=unknown holds=%d',
+        len(hold_ids),
+    )
     return CancelResult(Outcome.CANCELLED, erasure='complete')
 
 

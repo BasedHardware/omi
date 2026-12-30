@@ -251,6 +251,22 @@ def test_erase_intake_segments_deletes_the_row_when_no_unit_survives(monkeypatch
 def test_intake_purge_scope(segments, scope):
     assert purge.intake_purge_scope(shared_intake(), segments) == scope
     assert purge.intake_purge_scope({'segment_ids': []}, segments) is None
+    deleted_upload = {**shared_intake(), 'owner_cancelled_at': 100.0}
+    assert purge.intake_purge_scope(deleted_upload, segments) == ('some' if scope == 'all' else scope)
+
+
+def test_the_receipt_of_an_owner_deleted_upload_outlives_its_last_unit(monkeypatch):
+    """The phone still asks about it, and what the request erases last may not be erased yet."""
+    monkeypatch.setattr(purge, 'mirror_refresh', lambda *a: None)
+    client = _client({**shared_intake(), 'owner_cancelled_at': 100.0})
+    reference = client.collection(f'{NS}_intakes').document('bp_shared')
+    assert purge.erase_intake_segments(client, NS, reference, {PURGED, SURVIVOR, OTHER}) == 'trimmed'
+    row = client.rows[(f'{NS}_intakes', 'bp_shared')]
+    assert (row['segment_ids'], row['owner_cancelled_at']) == ([], 100.0)
+    assert row['raw_capture_paths'] == shared_intake()['raw_capture_paths']
+    for trace in (PURGED, SURVIVOR, OTHER, PURGED_URI):
+        assert trace not in json.dumps(row, default=str)
+    assert purge.erase_intake_segments(client, NS, reference, {PURGED}) is None
 
 
 # --- purge_batch_owner: the conversation scope trims, the full-owner scope is unchanged ---

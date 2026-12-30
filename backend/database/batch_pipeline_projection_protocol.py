@@ -19,6 +19,10 @@ class ProjectionGenerationAmbiguous(ProjectionBlocked):
     """Validated intake reached the unresolved generation fence; never assign text."""
 
 
+class OwnerCancelRequested(ProjectionBlocked):
+    """The owner deleted this recording before the unit reached a conversation; its text is never assigned."""
+
+
 class DeletedTargetRefused(ProjectionBlocked):
     """A deleted conversation refused this row, but none of the row's own inputs is deleted.
 

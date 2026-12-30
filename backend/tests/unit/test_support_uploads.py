@@ -5,6 +5,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from config.sync_owner_cancel import OWNER_CANCEL_REQUESTED_FIELD
 from database.support_actions import ActionContext, ActionRecord
 from scripts.support import ops
 from utils.support import uploads
@@ -77,6 +78,31 @@ def test_each_receipt_counts_once_with_dates(monkeypatch):
         'pieces_capped': False,
     }
     assert 'p1' not in str(result) and 'someone-else' not in str(result)
+
+
+def test_an_upload_its_owner_partly_deleted_is_not_listed_as_active(monkeypatch):
+    """Its receipt keeps the status of the recordings that stayed, so the query has to ask for the request too."""
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    stored = [processing('p1'), {**processing('p2'), OWNER_CANCEL_REQUESTED_FIELD: 5.0}]
+
+    class Ledger:
+        def collection(self, *_):
+            return self
+
+        document = limit = collection
+
+        def select(self, fields):
+            self.top = {field.split('.')[0] for field in fields}
+            return self
+
+        def stream(self):
+            for row in stored:
+                chosen = {key: value for key, value in row.items() if key in self.top}
+                yield Mock(create_time=NOW, to_dict=Mock(return_value=chosen))
+
+    rows = list(uploads._receipts(Ledger(), 'test'))
+    result, _ = invoke(monkeypatch, rows, {'p1': GATED, 'p2': GATED})
+    assert result['total'] == 1
 
 
 def test_empty_and_bounded(monkeypatch):

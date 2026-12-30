@@ -804,7 +804,7 @@ class StrictFirestoreIdQuery:
     def select(self, fields: tuple[str, ...]) -> StrictFirestoreIdQuery:
         if fields and not (
             (self._path[-1] == 'action_items' and fields == ('conversation_id',))
-            or (self._any is not None and fields == ('status', 'engine'))
+            or (self._any is not None and fields == ('status', 'engine', 'owner_cancel_requested_at'))
         ):
             raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
         result = self._copy()

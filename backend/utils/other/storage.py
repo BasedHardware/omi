@@ -3129,9 +3129,10 @@ def link_archive_captures(uid: str, paths: List[str], conversation_ids: List[str
                     raise
 
 
-def _archive_linked(metadata: Dict[str, Any]) -> bool | None:
+def _archive_linked(metadata: Dict[str, Any], skip: Callable[[list[str]], bool] | None = None) -> bool | None:
     try:
-        if archive_links.final_ids(metadata):
+        filed = list(archive_links.final_ids(metadata))
+        if filed and not (skip and skip(filed)):
             return True
     except (ValueError, TypeError):
         return None
@@ -3148,15 +3149,27 @@ class ArchiveReceiptIncomplete(RuntimeError):
     """The receipt cannot prove all of its original audio was erased."""
 
 
-def delete_unlinked_upload_archives(uid: str, sync_job_id: str, archive_paths: tuple[str, ...] = ()) -> int:
+class ArchiveOwnershipUnresolved(ArchiveReceiptIncomplete):
+    """Nothing is left that names the upload. Without its list, an original that names another one could still be its own."""
+
+
+def delete_unlinked_upload_archives(
+    uid: str,
+    sync_job_id: str,
+    archive_paths: tuple[str, ...] = (),
+    keep: tuple[str, ...] = (),
+    skip: Callable[[list[str]], bool] | None = None,
+) -> int:
     """Erase the private-cloud originals archived for one owner-cancelled upload.
 
     Delete unlinked generations named by the durable receipt or tagged with this
     job id. A create-only retry can reuse a path tagged by an earlier attempt.
-    An original that a conversation already
-    references stays with it and is erased when that conversation is deleted.
+    An original that a conversation references stays.
+    The follow-up of an upload files all its originals under all its conversations, also those of a recording
+    without text there. ``skip`` says of an original of the exact list that these conversations do not keep it.
     Without exact archive paths, an unlinked object tagged to another attempt
     could belong to this upload. Preserve it and keep erasure pending.
+    ``keep`` names originals of this upload whose text is already in a conversation.
     The caller holds the account destructive-operation gate.
     """
     if not sync_job_id or '/' in sync_job_id:
@@ -3169,28 +3182,30 @@ def delete_unlinked_upload_archives(uid: str, sync_job_id: str, archive_paths: t
 
     def scan():
         unlinked = []
-        unresolved = False
+        unresolved = foreign = False
         for prefix in owner_prefixes:
             for blob in bucket.list_blobs(prefix=prefix, versions=True):
                 metadata = blob.metadata or {}
-                linked = _archive_linked(metadata)
-                if linked is True:
+                linked = _archive_linked(metadata, skip if blob.name in paths else None)
+                if linked is True or blob.name in keep:
                     continue
                 belongs_to_upload = blob.name in paths or metadata.get('sync_job_id') == sync_job_id
                 if linked is False and belongs_to_upload:
                     unlinked.append(blob)
-                elif belongs_to_upload or metadata.get('reason') != 'before_account_created':  # Kept without a job.
-                    unresolved |= not paths or belongs_to_upload
-        return unlinked, unresolved
+                elif belongs_to_upload:
+                    unresolved = True
+                elif metadata.get('reason') != 'before_account_created':  # Kept without a job.
+                    foreign |= not paths
+        return unlinked, unresolved, foreign
 
-    first, _ = scan()
+    first, _, _ = scan()
     deleted = sum(_delete_archive_generation(blob) for blob in first)
     # Sweep again for writers that passed the write gate before the cancel fence.
     try:
-        late, unresolved = scan()
+        late, unresolved, foreign = scan()
         deleted += sum(_delete_archive_generation(blob) for blob in late)
         if late:
-            remaining, unresolved = scan()
+            remaining, unresolved, foreign = scan()
             if remaining:
                 raise ArchiveReceiptIncomplete('unlinked archives remain after the second delete pass')
     except ArchiveReceiptIncomplete:
@@ -3198,7 +3213,9 @@ def delete_unlinked_upload_archives(uid: str, sync_job_id: str, archive_paths: t
     except Exception as error:
         raise ArchiveReceiptIncomplete('archive erasure could not be verified') from error
     if unresolved:
-        raise ArchiveReceiptIncomplete('unlinked archive ownership cannot be resolved')
+        raise ArchiveReceiptIncomplete('the linkage of an original of this upload cannot be read')
+    if foreign:
+        raise ArchiveOwnershipUnresolved('unlinked archive ownership cannot be resolved')
     return deleted
 
 
