@@ -43,6 +43,7 @@ from feature_flag_registry import (
     relevant_code,
     render_admission_baseline,
     render_settlements,
+    experiment_expiry,
     render_shadow_expiry,
     settlement_dates,
     shadow_expiry,
@@ -640,7 +641,7 @@ def check(root: Path, *, check_render: bool = True, as_of: date | None = None) -
         if not mirror.is_file() or mirror.read_text(encoding="utf-8") != render_settlements(registry):
             errors.append(f"{SETTLEMENT_PATH}: settlement drift; run python3 scripts/render_shadow_expiry.py")
     expiry_path = root / SHADOW_EXPIRY_PATH
-    if expiry_path.is_file() or shadow_expiry(registry):
+    if expiry_path.is_file() or shadow_expiry(registry) or experiment_expiry(registry):
         current = expiry_path.read_text(encoding="utf-8") if expiry_path.is_file() else ""
         if current != render_shadow_expiry(registry):
             errors.append(f"{SHADOW_EXPIRY_PATH}: shadow expiry table drift; regenerate with python3 scripts/render_shadow_expiry.py")

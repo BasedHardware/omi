@@ -46,6 +46,10 @@ SETTLEMENT_PATH = "config/feature-flag-settlements.json"
 SHADOW_KEY = re.compile(r"_MODE$")
 SHADOW_METRIC = re.compile(r"^[A-Za-z_][A-Za-z0-9_:.]*$")
 SHADOW_EXPIRY_PATH = "backend/config/shadow_expiry.py"
+# R-20261230-06: a backend-only experiment names its test up front and stops by itself at expires_at.
+# Product experiments on other surfaces keep the rules in product/experiments/README.md.
+SCORED_EXPERIMENT_FROM = date(2026, 12, 31)
+EXPERIMENT_MAX_DAYS = 14
 # DEC-BTR-001 keeps these two fail-closed allocation controls as permanent
 # ops_kill flags: production declares 100 explicitly and zero withdraws the leg.
 OPS_KILL_DEFAULT_OFF_ALLOWLIST = frozenset({
@@ -312,15 +316,67 @@ def shadow_expiry(registry: dict[str, list[dict[str, Any]]]) -> dict[str, str]:
     return dict(sorted(table.items()))
 
 
+def _scored_experiment(entry: dict[str, Any]) -> bool:
+    """A running backend-only experiment created since the rule; a settled one no longer needs an end date."""
+    created = _iso_date(entry.get("created"))
+    return (
+        entry.get("lifecycle") == "experiment"
+        and entry.get("surfaces") == ["backend"]
+        and entry.get("decision") not in SETTLED_DECISIONS
+        and created is not None
+        and created >= SCORED_EXPERIMENT_FROM
+    )
+
+
+def _validate_experiment(entry: dict[str, Any], label: str, errors: list[str]) -> None:
+    if not _scored_experiment(entry):
+        return
+
+    def positive(value: object, kinds: tuple[type, ...]) -> bool:
+        return type(value) in kinds and 0 < value < float("inf")  # type: ignore[operator]
+
+    def named(value: object) -> bool:
+        return isinstance(value, str) and bool(value.strip())
+
+    guardrails = entry.get("guardrails")
+    checks = {
+        "intent: experiment": entry.get("intent") == "experiment",
+        "approval_ref": named(entry.get("approval_ref")),
+        "prereg": named(entry.get("prereg")),
+        "metric": named(entry.get("metric")),
+        "min_effect (points, above 0)": positive(entry.get("min_effect"), (int, float)),
+        "sample_per_arm (whole number, above 0)": positive(entry.get("sample_per_arm"), (int,)),
+        "guardrails (a list of names)": isinstance(guardrails, list) and bool(guardrails) and all(map(named, guardrails)),
+    }
+    errors.extend(f"{label}: a backend experiment needs {need}" for need, ok in checks.items() if not ok)
+    created, expires = _iso_date(entry.get("created")), _iso_date(entry.get("expires_at"))
+    if created is None or expires is None or not 0 < (expires - created).days <= EXPERIMENT_MAX_DAYS:
+        errors.append(f"{label}: a backend experiment needs expires_at 1 to {EXPERIMENT_MAX_DAYS} days after created")
+
+
+def experiment_expiry(registry: dict[str, list[dict[str, Any]]]) -> dict[str, str]:
+    """Every scored experiment, mapped to the first UTC date it no longer runs."""
+    return {
+        entry["key"]: expires.isoformat()
+        for entry in sorted(registry.get("flags", []), key=lambda row: row["key"])
+        if _scored_experiment(entry) and (expires := _iso_date(entry.get("expires_at"))) is not None
+    }
+
+
+def _render_table(table: dict[str, str]) -> str:
+    rows = "".join(f"    {key!r}: {value!r},\n" for key, value in table.items())
+    return "{\n" + rows + "}" if rows else "{}"
+
+
 def render_shadow_expiry(registry: dict[str, list[dict[str, Any]]]) -> str:
-    rows = "".join(f"    {key!r}: {value!r},\n" for key, value in shadow_expiry(registry).items())
-    body = "{\n" + rows + "}" if rows else "{}"
     return (
         '"""Generated from config/feature-flags.yaml by scripts/render_shadow_expiry.py; do not edit.\n\n'
         "A shadow row stops by itself: from the date here, config.refactor_modes.mode() reads a\n"
-        "``shadow`` binding as ``off`` (created + 7 days by default, R-20261222-04).\n"
+        "``shadow`` binding as ``off`` (created + 7 days by default, R-20261222-04). A backend experiment\n"
+        "does too: from its date, config.reliability_experiments reads it as off for every account.\n"
         '"""\n\n'
-        f"SHADOW_EXPIRES: dict[str, str] = {body}\n"
+        f"SHADOW_EXPIRES: dict[str, str] = {_render_table(shadow_expiry(registry))}\n\n"
+        f"EXPERIMENT_EXPIRES: dict[str, str] = {_render_table(experiment_expiry(registry))}\n"
     )
 
 
@@ -694,6 +750,7 @@ def validate_registry(
                 if "partial" in entry and entry["partial"] is not True:
                     errors.append(f"{label}: partial must be true when present")
                 _validate_shadow(entry, label, errors)
+                _validate_experiment(entry, label, errors)
                 _validate_extension(entry, key, errors, current_date)
                 if lifecycle == "ops_kill" and entry.get("fail") == "closed":
                     default_off_ops.add(key)

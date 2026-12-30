@@ -35,6 +35,7 @@ from feature_flag_registry import (
     effective_due,
     load_registry,
     ramp_due,
+    experiment_expiry,
     render_shadow_expiry,
     shadow_expiry,
     validate_registry,
@@ -946,6 +947,47 @@ class RegistryFixture(unittest.TestCase):
         self.write("backend/config/shadow_expiry.py", render_shadow_expiry(load_registry(self.root / "config/feature-flags.yaml")))
         errors, _ = check(self.root, check_render=False, as_of=date(2026, 11, 28))
         self.assertNotIn("shadow expiry table drift", "\n".join(errors))
+
+    def _experiment(self, **overrides: object) -> dict[str, object]:
+        fields: dict[str, object] = dict(
+            kind="posthog", lifecycle="experiment", created="2026-12-31", review_by="2027-01-13", terminal="undecided",
+            intent="experiment", approval_ref="R-20261230-06", prereg="docs/test.md", metric="home_visible",
+            min_effect=2.5, sample_per_arm=4000, guardrails=["audio_loss"], expires_at="2027-01-13",
+        )
+        return flag("home_bet", **{**fields, **overrides})
+
+    def test_new_backend_experiment_names_its_test_and_end(self) -> None:
+        self.write("docs/test.md", "prereg")
+        self.assertEqual("", self._shadow_errors(self._experiment()))
+        for field, bad in (
+            ("intent", "cohort_feature"), ("approval_ref", ""), ("prereg", None), ("metric", " "),
+            ("min_effect", 0), ("min_effect", True), ("min_effect", float("nan")), ("sample_per_arm", 10.5),
+            ("sample_per_arm", None), ("guardrails", []), ("guardrails", "audio_loss"), ("guardrails", [""]),
+            ("expires_at", None), ("expires_at", "2026-12-31"), ("expires_at", "2027-01-15"),
+        ):
+            with self.subTest(field=field, bad=bad):
+                self.assertIn(f"a backend experiment needs {field}", self._shadow_errors(self._experiment(**{field: bad})))
+
+    def test_experiment_fields_bind_new_backend_only_rows(self) -> None:
+        bare = dict(min_effect=None, sample_per_arm=None, guardrails=None, expires_at=None)
+        self.write("docs/test.md", "prereg")
+        for exempt in ({"created": "2026-12-30"}, {"surfaces": ["mobile"]}, {"surfaces": ["backend", "mobile"]},
+                       {"decision": "kill", "terminal": "off"}):
+            with self.subTest(exempt=exempt):
+                row = self._experiment(**bare, **exempt)
+                self.assertNotIn("a backend experiment needs", self._shadow_errors(row))
+                self.assertEqual({}, experiment_expiry({"flags": [dict(row, expires_at="2027-01-13")]}))
+
+    def test_experiment_end_date_drift_fails_check(self) -> None:
+        self.write("docs/test.md", "prereg")
+        self.write_flags([self._experiment()])
+        errors, _ = check(self.root, check_render=False, as_of=date(2026, 12, 31))
+        self.assertIn("expiry table drift", "\n".join(errors))
+        table = render_shadow_expiry(load_registry(self.root / "config/feature-flags.yaml"))
+        self.assertIn("'home_bet': '2027-01-13'", table)
+        self.write("backend/config/shadow_expiry.py", table)
+        errors, _ = check(self.root, check_render=False, as_of=date(2026, 12, 31))
+        self.assertNotIn("expiry table drift", "\n".join(errors))
 
     def test_ramp_requires_all_fields(self) -> None:
         entry = flag(
