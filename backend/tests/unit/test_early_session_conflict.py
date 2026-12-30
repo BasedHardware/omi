@@ -15,6 +15,7 @@ from typing import Any
 from unittest.mock import AsyncMock, Mock
 import asyncio
 import hashlib
+import json
 import shutil
 import time
 import uuid
@@ -368,7 +369,7 @@ def send(client, monkeypatch, clock):
     retained_offsets = receipt_clock.retained_source_offsets
     stage = router._retrieve_file_paths_v2
 
-    def run(case: Case, *, switch: bool) -> Answer:
+    def run(case: Case, *, switch: bool, route='/v2/sync-local-files') -> Answer:
         with monkeypatch.context() as patch:
             serving(patch, clock, percent=100.0, intake={**OPEN, 'open': case.intake_open})
             rows = _rows()
@@ -462,7 +463,7 @@ def send(client, monkeypatch, clock):
             shutil.rmtree('syncing', ignore_errors=True)
             before = _outcomes()
             response = client.post(
-                '/v2/sync-local-files',
+                route,
                 params={'conversation_id': CID, 'recording_session_id': SESSION, **case.params},
                 headers={
                     'X-App-Platform': 'ios',
@@ -742,3 +743,62 @@ def test_early_skip_never_labels_unlisted_values(monkeypatch):
     monkeypatch.setattr(attribution, 'EARLY_MISSES', counter)
     attribution.begin('/v2/sync-local-files').finish(JSONResponse({}, status_code=409), early_skip='synthetic_uid')
     counter.labels.assert_not_called()
+
+
+@pytest.mark.parametrize('route', ['/v2/sync-local-files', '/v2/capture-receipts/upload'])
+@pytest.mark.parametrize('early_enabled', [True, False])
+@pytest.mark.parametrize('platform,build', [('ios', '1874'), ('android', '1851')])
+def test_legacy_conflict_paces_only_the_recording(send, client, monkeypatch, route, early_enabled, platform, build):
+    # Exclude asynchronous device-shadow reads from the admission read count.
+    monkeypatch.setattr(record_wal_device_shadow, 'launch', Mock())
+    # Start with expanded multipart files on the sparse route.
+    monkeypatch.setitem(client.app.dependency_overrides, router.shared_receipt_http.expand_upload, lambda: None)
+    case = Case(409, HIT, headers={'X-App-Platform': platform, 'X-App-Build': build})
+    monkeypatch.delenv('SYNC_LEGACY_CONFLICT_WAIT_ENABLED', raising=False)
+    answer = send(case, switch=early_enabled, route=route)
+    assert answer.status == 503
+    assert json.loads(answer.body) == {
+        'code': 'record_capture_pending',
+        'detail': 'Retain local audio',
+        'retry_after_seconds': 1800,
+    }
+    assert int(answer.headers['content-length']) == len(answer.body)
+    assert answer.headers['retry-after'] == 'fixed'
+    assert answer.headers['x-omi-record-retry'] == 'missing-jobs-v1'
+    # The stored device is iOS, so Android fails the owner check before session lookup.
+    branch = 'session_mismatch' if platform == 'ios' else 'owner_context_mismatch'
+    assert answer.attribution[:3] == ('503', 'record_capture_conflict', branch)
+
+    monkeypatch.setenv('SYNC_LEGACY_CONFLICT_WAIT_ENABLED', 'off')
+    original = send(case, switch=early_enabled, route=route)
+    assert original.status == 409 and json.loads(original.body) == CONFLICT
+    assert 'retry-after' not in original.headers
+    assert (answer.reads, answer.staged, answer.hashed) == (original.reads, original.staged, original.hashed)
+
+
+@pytest.mark.parametrize('platform,build', [('android', '1877'), ('ios', '1898'), ('ios', ''), ('web', '1874')])
+def test_daily_retry_and_unknown_clients_keep_conflict(send, platform, build):
+    answer = send(Case(409, HIT, headers={'X-App-Platform': platform, 'X-App-Build': build}), switch=True)
+    assert answer.status == 409 and json.loads(answer.body) == CONFLICT
+
+
+def test_legacy_pacing_does_not_change_privacy_refusal():
+    refusal = JSONResponse(status_code=409, content={'code': 'record_capture_privacy_blocked'})
+    assert live_upload.pace_legacy_conflict(refusal, 'ios', '1874', enabled=True) is refusal
+    assert refusal.status_code == 409
+
+
+@pytest.mark.parametrize('early_enabled', [True, False])
+def test_legacy_conflict_uses_admission_switch_until_next_request(send, monkeypatch, early_enabled):
+    key = 'SYNC_LEGACY_CONFLICT_WAIT_ENABLED'
+    monkeypatch.delenv(key, raising=False)
+    original = early.refusal
+
+    async def rollback_during_admission(**kwargs):
+        monkeypatch.setenv(key, 'false')
+        return await original(**kwargs)
+
+    monkeypatch.setattr(early, 'refusal', rollback_during_admission)
+    case = Case(409, HIT, headers={'X-App-Build': '1874'})
+    assert send(case, switch=early_enabled).status == 503
+    assert send(case, switch=early_enabled).status == 409

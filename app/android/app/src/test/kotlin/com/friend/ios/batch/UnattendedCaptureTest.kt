@@ -23,6 +23,7 @@ class UnattendedCaptureTest {
         override fun string(key: String, defaultValue: String) = values[key] as? String ?: defaultValue
         override fun boolean(key: String, defaultValue: Boolean) = values[key] as? Boolean ?: defaultValue
         override fun integer(key: String, defaultValue: Int) = values[key] as? Int ?: defaultValue
+        override fun long(key: String, defaultValue: Long) = (values[key] as? Number)?.toLong() ?: defaultValue
     }
 
     private companion object {

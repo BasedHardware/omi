@@ -11,7 +11,7 @@ import pytest
 from config import server_batch
 from config.listen_reconnect import FIELD as PRODUCER
 from database import conversations, server_batch_audio
-from routers.listen import conversations as conversation_module
+from routers.listen import conversations as conversation_module, generation_cleanup
 from routers.listen.conversations import LiveConversationController
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_audio_durable_outbox import remote, host as archive_host  # noqa: F401 (fixture)
@@ -300,6 +300,7 @@ def _failed_create_store(monkeypatch, stray_updates=None):
     from utils.conversations import lifecycle
 
     current, stray = _row('current', False), _row('stray', False)
+    stray['external_data'] = {**stray['external_data'], 'recording_session_id': 'session-2'}
     stray.update({'server_batch_audio_received': False, **(stray_updates or {})})
     db = _FakeFirestore({_key('current'): current})
     monkeypatch.setattr(recording_sessions.firestore, 'transactional', lambda fn: fn)
@@ -314,9 +315,7 @@ def _failed_create_store(monkeypatch, stray_updates=None):
     return db, stray
 
 
-def _failing_rotation_host(db, stray, *, archive=None, during_create=None):
-    from fastapi import WebSocketException
-
+def _failing_rotation_host(monkeypatch, db, stray, *, archive=None, during_create=None):
     h = archive_host()
     h.server_batch_only = True
     h.state = SimpleNamespace(current_conversation_id='current', active=True, first_audio_byte_timestamp=None)
@@ -338,6 +337,7 @@ def _failing_rotation_host(db, stray, *, archive=None, during_create=None):
         h.recording_session_id = 'session-2'
         h.recording_session_ids_by_conversation['stray'] = 'session-2'
         db.documents[_key('stray')] = stray
+        monkeypatch.setattr(controller, '_rotation_successor', 'stray')
         if during_create is not None:
             await during_create()
         raise RuntimeError('arm failed')
@@ -349,7 +349,7 @@ def _failing_rotation_host(db, stray, *, archive=None, during_create=None):
 @pytest.mark.asyncio
 async def test_a_failed_create_publishes_the_barrier_then_deletes_its_empty_successor(monkeypatch):
     db, stray = _failed_create_store(monkeypatch)
-    controller, h = _failing_rotation_host(db, stray)
+    controller, h = _failing_rotation_host(monkeypatch, db, stray)
     await controller._rotate_recording('current')
     assert _key('stray') not in db.documents  # real tombstone_and_delete_empty_conversation
     assert h.state.current_conversation_id == 'current' and h.recording_session_id == 'session-1'
@@ -370,8 +370,9 @@ async def test_a_failed_create_keeps_a_successor_that_has_audio(monkeypatch, aud
 
     outcomes = []
     monkeypatch.setattr(controller_module, 'record_rotation', outcomes.append)
+    monkeypatch.setattr(generation_cleanup, 'record_rotation', outcomes.append)
     db, stray = _failed_create_store(monkeypatch, audio)
-    controller, _ = _failing_rotation_host(db, stray)
+    controller, _ = _failing_rotation_host(monkeypatch, db, stray)
     await controller._rotate_recording('current')
     assert _key('stray') in db.documents
     assert outcomes == ['successor_kept', 'create_failed']
@@ -399,7 +400,7 @@ async def test_frames_during_a_failed_create_never_bind_to_its_successor(remote,
         successor_bound.set()
         await frame_appended.wait()
 
-    controller, h = _failing_rotation_host(db, stray, during_create=overlap_with_append)
+    controller, h = _failing_rotation_host(monkeypatch, db, stray, during_create=overlap_with_append)
     archive = h.receiver.raw_archive
     labels = []
 

@@ -10,12 +10,14 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"maps"
 	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -55,11 +57,12 @@ type parityCase struct {
 		Redis                 map[string]string          `json:"redis"`
 		RedisSets             map[string][]string        `json:"redis_sets"`
 		RedisDown             bool                       `json:"redis_down"`
-		RedisZSets            map[string]map[string]int  `json:"redis_zsets"`
+		RedisZSets            json.RawMessage            `json:"redis_zsets"`
 		IDSeed                int                        `json:"id_seed"`
 		Objects               map[string]any             `json:"objects"`
 		DeletionAtExpiryCheck map[string]json.RawMessage `json:"deletion_at_expiry_check"`
 		Disconnect            string                     `json:"disconnect"`
+		RedisTTL              map[string]int             `json:"redis_ttl"`
 	} `json:"given"`
 	When struct {
 		Method  string          `json:"method"`
@@ -85,16 +88,22 @@ type outcome struct {
 		Reads  int `json:"firestore_reads"`
 		Writes int `json:"firestore_writes"`
 	} `json:"cost"`
-	Status         int               `json:"status"`
-	Headers        map[string]string `json:"headers"`
-	Body           any               `json:"body"`
-	FirestoreAfter map[string]any    `json:"firestore_after"`
-	RedisChanged   map[string]any    `json:"redis_changed"`
+	Status             int               `json:"status"`
+	Headers            map[string]string `json:"headers"`
+	Body               any               `json:"body"`
+	SpeechObjectsAfter []string          `json:"speech_objects_after"`
+	FirestoreAfter     map[string]any    `json:"firestore_after"`
+	Effects            []any             `json:"effects"`
+	RedisChanged       map[string]any    `json:"redis_changed"`
 }
 
 // env is what a unit is built from: one emulator project and the test Redis, or an
 // unreachable one when the case has given.redis_down.
 type env struct {
+	Effects        []any
+	Project        string
+	Emulator       restEmulator
+	Raw            []byte
 	historyPayload string
 	firebaseName   string
 	HistoryRule    string
@@ -125,6 +134,10 @@ func replay(t *testing.T, dir string, mount build, options ...mountOption) {
 		t.Skip("no Firestore emulator: run through scripts/with-firestore.sh")
 	}
 	rdb := redistest.Open(t, os.Getenv)
+	if t.Name() == "TestChatSave" {
+		// Other packages write the same global activity marker on this server.
+		rdb = redistest.OpenDatabase(t, os.Getenv, "1")
+	}
 	files, err := filepath.Glob(filepath.Join(dir, "*-*.json"))
 	if err != nil || len(files) == 0 {
 		t.Fatalf("no cases in %s: %v", dir, err)
@@ -172,7 +185,7 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 	if c.Given.RefuseRead != "" {
 		endpoint = docstoretest.RefusingEndpoint(t, host, codes.PermissionDenied, c.Given.RefuseRead)
 	}
-	costs := memoryCosts(t, c)
+	costs := memoryCosts(t, c, raw)
 	onCall, serve := taskDisconnect(t, c.Given.Disconnect, costs)
 	docs, err := docstore.Open(ctx, docstore.Config{Project: project, Emulator: endpoint}, costs...)
 	if err != nil {
@@ -188,13 +201,24 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 	// invalidates Python's batch privacy decision cache in Redis.
 	docs.OnPrivacyCommits(privacywindow.New(served, clock.System{}, project, "").Invalidate)
 	emulator := restEmulator{base: "http://" + host, documents: "projects/" + project + "/databases/(default)/documents"}
+	if strings.HasPrefix(c.ID, "entity-pages-") {
+		pageSeed(t, raw, &c)
+	}
 	emulator.seed(t, c.Given.Firestore)
-	seedReplayRedis(t, rdb, uid, c)
+	globalKeys := seedAppKeys(t, rdb, uid, c)
+	var credential string
+	if strings.HasPrefix(c.ID, "developer-goals-") {
+		credential = goalCredential(t, rdb, c)
+		globalKeys = append(globalKeys, credential)
+	}
+	seedReplayRedis(t, rdb, uid, project, c)
 	fixed := clock.Fixed{T: c.Given.Clock}
-	e := env{historyPayload: c.Given.HistoryPayload, firebaseName: c.Given.FirebaseName, HistoryRule: c.Given.HistoryRule, IDSeed: c.Given.IDSeed, Objects: c.Given.Objects, Variables: c.Given.Variables, Docs: docs, Redis: served, Clock: fixed, Log: slog.New(slog.DiscardHandler), ProviderCall: onCall}
+	e := env{Effects: c.Then.Effects, Project: project, Emulator: emulator, Raw: raw, historyPayload: c.Given.HistoryPayload, firebaseName: c.Given.FirebaseName, HistoryRule: c.Given.HistoryRule, IDSeed: c.Given.IDSeed, Objects: c.Given.Objects, Variables: c.Given.Variables, Docs: docs, Redis: served, Clock: fixed, Log: slog.New(slog.DiscardHandler), ProviderCall: onCall}
 	configureProviders(t, e, c, uid, raw)
 	deps := apitest.Deps{Gate: markerGate{docs}, Limiter: redisLimiter{served}, ActivityHook: activityHook(e), Clock: fixed}
-	if firebaseRead {
+	if supportCase(c.ID) || strings.HasPrefix(c.ID, "dream-cohort-") {
+		deps.Auth = supportAuth(t, c)
+	} else if firebaseRead {
 		deps.Auth = make(apix.Authenticators)
 		deps.Auth[apix.AuthFirebaseUser] = memoryIdentity{}
 	}
@@ -208,23 +232,43 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 	if err != nil {
 		t.Fatal(err)
 	}
-	before, redisBefore := emulator.dump(t), ownerKeys(ctx, t, rdb, uid)
+	before, redisBefore := emulator.dump(t), ownerKeys(ctx, t, rdb, uid, globalKeys...)
 	seedPublicMemories(t, rdb, uid, c, redisBefore)
 	started := clock.System{}.Now()
 	got := httptest.NewRecorder()
-	serve(kit.Handler(), got, request(t, c))
-	redisAfter := ownerKeys(ctx, t, rdb, uid)
+	req := request(t, c)
+	if strings.HasPrefix(c.ID, "app-notification-") || strings.HasPrefix(c.ID, "app-tasks-") {
+		req = integrationRequest(req)
+	}
+	serve(kit.Handler(), got, req)
+	redisAfter := ownerKeys(ctx, t, rdb, uid, globalKeys...)
 	if taskIntegrationCase(c.ID) {
 		oauthURLState(t, got, rdb, uid, c.ID, redisAfter)
 	}
 	finished := clock.System{}.Now()
 	after := emulator.dump(t)
 	taskConnectionID(t, c.ID, uid, after, want)
+	if strings.HasPrefix(c.ID, "entity-pages-") {
+		revealOffers(t, uid, before, after)
+	}
 	in := window{started.Add(-2 * time.Second), finished.Add(2 * time.Second)}
 
+	if strings.HasPrefix(c.ID, "app-summary-") {
+		checkSummaryHeaders(t, got.Header(), want.Headers)
+	}
+	if want.SpeechObjectsAfter != nil {
+		names := []string{}
+		for key := range e.Objects {
+			names = append(names, strings.TrimPrefix(key, "speaker-fixture/"))
+		}
+		sort.Strings(names)
+		if !same(t, names, want.SpeechObjectsAfter) {
+			t.Errorf("speech objects %v, Python %v", names, want.SpeechObjectsAfter)
+		}
+	}
 	checkMemoryWire(t, c.ID, raw, got, want, in)
 	checkProductContent(t, c.ID, got.Body.String())
-	checkReplayResponse(t, got, want, in)
+	checkReplayResponse(t, got, want, in, c.ID)
 	changes := changed(t, before, after)
 	if strings.HasPrefix(id, "chat-data-save-") {
 		openSavedText(t, asObject(changes))
@@ -235,11 +279,40 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 		taskSourceVersions(actualDocs)
 		taskSourceVersions(wantDocs)
 	}
-	diffKeyed(t, "document", opaqueTokens(actionTokens(t, c.ID, actualDocs)), opaqueTokens(actionTokens(t, c.ID, wantDocs)), nil)
+	actualDocs, wantDocs = opaqueTokens(actionTokens(t, c.ID, actualDocs)), opaqueTokens(actionTokens(t, c.ID, wantDocs))
+	if strings.HasPrefix(c.ID, "speakers-delete-") || strings.HasPrefix(c.ID, "speakers-restore-") ||
+		strings.HasPrefix(c.ID, "speakers-settings-") || strings.HasPrefix(c.ID, "speakers-shown-") || strings.HasPrefix(c.ID, "speakers-extra-") {
+		speakerDocuments(t, uid, actualDocs)
+		speakerDocuments(t, caseUID, wantDocs)
+	}
+	// Keep int64 and float64 distinct after opening compressed fields.
+	diffKeyed(t, "document", actualDocs, wantDocs, func(_ *testing.T, a, b any) bool {
+		return sameStored(a, b)
+	})
 	if strings.HasPrefix(c.ID, "convwrite-") {
 		checkSignals(t, ctx, rdb, uid, redisAfter, want.RedisChanged)
 	}
-	written := strings.ReplaceAll(compact(t, redisChanges(t, redisBefore, redisAfter)), project, projectMark)
+	redisDiff := redisChanges(t, redisBefore, redisAfter)
+	mergeIntakeEffects(t, route, raw, redisDiff)
+	if strings.HasPrefix(c.ID, "developer-goals-") {
+		goalCacheJSON(t, redisDiff, credential)
+		goalCacheJSON(t, want.RedisChanged, credential)
+		maskGoalVersion(t, redisDiff, uid)
+		maskGoalVersion(t, want.RedisChanged, uid)
+	}
+	if strings.HasPrefix(c.ID, "app-notification-") {
+		for key, entry := range redisAfter {
+			old, persistent := asObject(redisBefore[key])["ttl"].(int64)
+			now, expiring := asObject(entry)["ttl"].(int64)
+			if persistent && old == -1 && expiring && now >= 0 {
+				redisDiff[key] = entry
+			}
+		}
+	}
+	if c.When.Path == "/v2/desktop/beta/breakglass" {
+		betaCacheJSON(t, redisDiff)
+	}
+	written := strings.ReplaceAll(compact(t, redisDiff), project, projectMark)
 	actual, expected := in.mask(normal(t, json.RawMessage(written))), normal(t, want.RedisChanged)
 	if taskCase(id) {
 		actual, expected = taskVersions(t, actual), taskVersions(t, expected)
@@ -263,7 +336,7 @@ func request(t *testing.T, c parityCase) *http.Request {
 	for _, pair := range c.When.Query {
 		q.Add(pair[0], pair[1])
 	}
-	target := c.When.Path
+	target := strings.ReplaceAll(c.When.Path, " ", "%20")
 	if len(q) > 0 {
 		target += "?" + q.Encode()
 	}
@@ -275,19 +348,6 @@ func request(t *testing.T, c parityCase) *http.Request {
 		req.Header.Set(h[0], h[1])
 	}
 	return req
-}
-
-func responseBody(got *httptest.ResponseRecorder) any {
-	if got.Body.Len() == 0 {
-		return nil
-	}
-	if strings.Contains(got.Header().Get("Content-Type"), "json") {
-		var v any
-		if json.Unmarshal(got.Body.Bytes(), &v) == nil {
-			return v
-		}
-	}
-	return map[string]any{"$text": got.Body.String()}
 }
 
 // diffKeyed reports every key whose value differs, and keys only one side wrote.
@@ -370,6 +430,21 @@ func opaqueTokens(v any) any {
 		}
 	}
 	return v
+}
+
+// sameStored compares decoded JSON directly. Marshaling would turn a
+// whole float64 into the same token as an int64.
+func sameStored(a, b any) bool {
+	switch v := a.(type) {
+	case map[string]any:
+		w, ok := b.(map[string]any)
+		return ok && maps.EqualFunc(v, w, sameStored)
+	case []any:
+		w, ok := b.([]any)
+		return ok && slices.EqualFunc(v, w, sameStored)
+	default:
+		return a == b
+	}
 }
 
 // same compares two JSON-shaped values by their canonical encoding (sorted keys).

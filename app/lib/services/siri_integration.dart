@@ -106,6 +106,7 @@ class SiriIntegration extends SiriEventsApi {
         _testMemoryPageFetcher = null,
         _testTaskPageFetcher = null,
         _testConversationPageFetcher = null,
+        _testConversationApi = null,
         _testRouteOpener = null,
         _testBuild = null,
         _prepareTimeout = const Duration(milliseconds: 1500),
@@ -123,6 +124,7 @@ class SiriIntegration extends SiriEventsApi {
     SiriMemoryPageFetcher? memoryPageFetcher,
     SiriTaskPageFetcher? taskPageFetcher,
     SiriConversationPageFetcher? conversationPageFetcher,
+    ConversationApi? conversationApi,
     Future<bool> Function(String route, String uid, int generation)? routeOpener,
     Duration prepareTimeout = const Duration(milliseconds: 1500),
     Duration nativeTimeout = const Duration(seconds: 12),
@@ -137,6 +139,7 @@ class SiriIntegration extends SiriEventsApi {
         _testMemoryPageFetcher = memoryPageFetcher,
         _testTaskPageFetcher = taskPageFetcher,
         _testConversationPageFetcher = conversationPageFetcher,
+        _testConversationApi = conversationApi,
         _testRouteOpener = routeOpener,
         _testBuild = 'test',
         _prepareTimeout = prepareTimeout,
@@ -157,6 +160,7 @@ class SiriIntegration extends SiriEventsApi {
   final SiriMemoryPageFetcher? _testMemoryPageFetcher;
   final SiriTaskPageFetcher? _testTaskPageFetcher;
   final SiriConversationPageFetcher? _testConversationPageFetcher;
+  final ConversationApi? _testConversationApi;
   final Future<bool> Function(String route, String uid, int generation)? _testRouteOpener;
   final String? _testBuild;
   final Duration _prepareTimeout;
@@ -716,16 +720,24 @@ class SiriIntegration extends SiriEventsApi {
     const maxEligible = 2000;
     final cutoff = DateTime.now().subtract(const Duration(days: 180));
     final rows = <ServerConversation>[];
+    var offset = 0;
+    String? cursor;
     var complete = false;
     var answered = true;
     for (var page = 0; page < maxPages; page++) {
       ApiResult<List<ServerConversation>> result;
+      int? storageCount;
+      var headers = const ConversationPageHeaders();
       try {
         Future<ApiResult<List<ServerConversation>>> fetch() =>
-            _testConversationPageFetcher?.call(limit: limit, offset: page * limit, startDate: cutoff) ??
-            ConversationApi(baseUrl: Env.apiBaseUrl ?? '').list(
+            _testConversationPageFetcher?.call(limit: limit, offset: offset, startDate: cutoff) ??
+            (_testConversationApi ?? ConversationApi(baseUrl: Env.apiBaseUrl ?? '')).list(
               limit: limit,
-              offset: page * limit,
+              offset: offset,
+              cursor: cursor,
+              acceptVerifiedPrefix: true,
+              onStorageCount: (count) => storageCount = count,
+              onPageHeaders: (pageHeaders) => headers = pageHeaders,
               statuses: const [ConversationStatus.completed],
               startDate: cutoff,
             );
@@ -745,14 +757,24 @@ class SiriIntegration extends SiriEventsApi {
         answered = false;
         break;
       }
-      if (result.truncated) answered = false;
-      if (result.rejectedRows > 0 || !answered) break;
+      // Only a confirmed end permits pruning. A hidden run can advance storage
+      // even when no visible conversation was returned.
+      final advance = storageCount ?? result.data.length;
+      final more = headers.hasMore ?? (result.data.length >= limit);
+      if (result.rejectedRows > 0 ||
+          (result.truncated && headers.hasMore != true) ||
+          (more && (advance <= 0 || advance < result.data.length))) {
+        answered = false;
+        break;
+      }
       rows.addAll(result.data);
       if (rows.where((row) => siriConversationIsIndexable(row, DateTime.now())).length >= maxEligible) break;
-      if (result.data.length < limit) {
+      if (!more) {
         complete = true;
         break;
       }
+      offset += advance;
+      cursor = headers.nextCursor;
     }
     if (_uid != uid || generation != _accountGeneration) return false;
     if (complete) {

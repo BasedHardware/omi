@@ -7,9 +7,13 @@ from typing import Any
 
 from prometheus_client import Counter
 
-from database import conversation_merge_jobs as store, conversation_merge_policy, legal_holds, raw_live_routes
+from config.conversations_v3 import released_audio_purge_paused
+from database import conversation_finalization_jobs
+from database import conversation_merge_jobs as store, conversation_merge_policy, kept_originals, legal_holds
+from database import raw_live_routes
 from database.listen_audio_writers import REVISIONS
 from models.finalization_owner import python_owns_finalization
+from utils.conversations import merge_steps
 from utils.executors import db_executor, lifecycle_executor, run_blocking, start_background_task
 from utils.observability.fallback import record_fallback
 from config.audio_outbox import HOLD_SECONDS
@@ -39,6 +43,38 @@ class MergeLeaseLost(RuntimeError):
 
 def admit(uid: str, conversation_ids: list[str], reprocess: bool, *, firestore_client: Any = None) -> dict | None:
     return store.admit(uid, conversation_ids, reprocess, firestore_client=firestore_client)
+
+
+def get_status(uid: str, job_id: str) -> dict | None:
+    job = conversation_finalization_jobs.get_finalization_job(job_id)
+    if not job or job.get('kind') != store.KIND or job.get('uid') != uid:
+        return None
+    # Firestore TTL deletion can lag the retention deadline.
+    expires_at = job.get('expires_at')
+    if expires_at is not None and expires_at <= datetime.now(timezone.utc):
+        return None
+
+    # Go records rollbacks as completed. Python records rollbacks and holds as dead_letter.
+    if job.get('phase') in ('rolled_back', store.HELD):
+        state = outcome = job['phase']
+    elif job['status'] == 'completed':
+        state, outcome = 'completed', 'success'
+    elif job['status'] == 'dead_letter':
+        state, outcome = 'dead_letter', 'failed'
+    else:
+        state = 'queued' if job['status'] == 'queued' else 'running'
+        outcome = 'unknown'
+    return {
+        'job_id': job_id,
+        'state': state,
+        'terminal': outcome != 'unknown',
+        'outcome': outcome,
+        'failure_code': job.get('failure_code'),
+        'source_conversation_ids': job['conversation_ids'],
+        'merged_conversation_id': job['merge_target_id'],
+        'updated_at': job.get('updated_at'),
+        'settled_at': job.get('settled_at'),
+    }
 
 
 def checkpoint(job_id: str, epoch: int, phase: str | None = None) -> None:
@@ -83,7 +119,7 @@ def _wait_for_audio(job: dict) -> str:
             job['job_id'], waiting['dispatch_generation'], schedule_at=int(waiting['run_at'].timestamp())
         )
     except Exception as error:
-        logger.warning('event=conversation_merge outcome=recovery_pending exception_type=%s', type(error).__name__)
+        merge_steps.report(error, 'recovery_pending')
         _report_wait(waiting, 'not_queued')
         return 'recovery_pending'
     return 'waiting_for_audio'
@@ -276,18 +312,37 @@ def _delete_sources(job: dict, *, sealed: bool = False) -> None:
             raise MergeLeaseLost('merge source binding changed; retain it')
         redirected = source.get('deleted') and source.get('sync_merged_into') == target and 'status' not in source
         if bound and not redirected:
-            _accept_owner_delete(owner, cid)
+            _accept_owner_delete(owner, cid, target)
 
 
-def _accept_owner_delete(owner: str, cid: str) -> None:
-    """The delete a user's request makes, also under a legal hold: hidden now, erased by the runner."""
+def _accept_owner_delete(owner: str, cid: str, target: str) -> None:
+    """The delete a user's request makes, also under a legal hold: hidden now, erased by the runner.
+
+    It covers what the delete of the merged card covers. Where that is not known, only the conversation goes.
+    """
+    from database import conversation_tombstones
+
+    scope = conversation_tombstones.owner_scope(owner, target)
+    if scope is None:
+        logger.warning('event=conversation_merge outcome=source_delete_scope_unknown')
+    _accept_as_far(owner, cid, target, scope)
+    # A repeated delete can have widened the card's record meanwhile, and looked at this source too early.
+    if (now := conversation_tombstones.owner_scope(owner, target)) not in (scope, None):
+        _accept_as_far(owner, cid, target, now)
+
+
+def _accept_as_far(owner: str, cid: str, target: str, scope: Any) -> None:
     from database import conversation_tombstones
     from database.legal_holds import LegalHoldActive
 
+    covers: dict[str, Any] = {
+        'owes': scope or conversation_tombstones.DeleteScope.CONVERSATION,
+        'follows': () if scope else (target,),  # Its record is all that the source's record can say then.
+    }
     try:
-        conversation_tombstones.accept_deletion(owner, cid)
+        conversation_tombstones.accept_deletion(owner, cid, **covers)
     except LegalHoldActive:
-        conversation_tombstones.accept_deletion(owner, cid, legal_hold_deferred=True)
+        conversation_tombstones.accept_deletion(owner, cid, legal_hold_deferred=True, **covers)
 
 
 def resume_source_cleanup(job: dict) -> bool:
@@ -298,6 +353,7 @@ def resume_source_cleanup(job: dict) -> bool:
     from database import conversations, conversations_v3
     from utils.conversations import merge_conversations
     from utils.notification_dispatch import dispatch_merge_completed
+    from utils.other import storage
 
     owner, target = job['uid'], job['merge_target_id']
     checkpoint(job['job_id'], job['lease_epoch'])
@@ -320,6 +376,9 @@ def resume_source_cleanup(job: dict) -> bool:
         checkpoint(job['job_id'], job['lease_epoch'])
         source = conversations.get_conversation_raw_snapshot(owner, cid)
         if source is None:
+            # Its owner can have deleted it before the cleanup came here. That delete can still wait for a link.
+            if released_audio_purge_paused():
+                kept_originals.leave(storage.get_private_cloud_sync_bucket(), owner, cid, target)
             continue
         if source.get('merge_job_id') != job['job_id'] or source.get('transcript_corrections_moved_to') != target:
             raise MergeLeaseLost('merge source binding changed; retain it')

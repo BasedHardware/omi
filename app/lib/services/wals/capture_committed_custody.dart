@@ -199,6 +199,7 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
   }
 
   bool _captureCommitEligible(Wal wal) =>
+      !wal.isRingMarker &&
       !wal.playbackCopy &&
       !wal.holdForUser &&
       !wal.onDeviceOnly &&

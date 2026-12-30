@@ -949,6 +949,18 @@ purges 60 s, transcript parts 45 s, memory 75 s and planned backfills 30 s. This
 45 s for request overhead. A phase timeout stops further dispatch from that phase.
 An in-flight executor call can still finish under its own RPC deadline.
 
+The [two discovery phases](../listen_pusher_pipeline/changes/2026-12-28-v3-sweep-windows.md)
+share 256 distinct owner attempts. Pending recordings get up to 128 attempts and
+512 rows. Markers aged 10 minutes through 3 hours get the first 96 attempts.
+Older markers through 7 days use the remaining recording slots. Owed summaries
+use all remaining owner slots and rotate through up to 256 rows by name, newest
+text first within each page. Both phases log `outside_window` counts. For recordings
+the gauge `omi_conversations_v3_sweep_outside_window` covers the entire expired
+backlog and retains its last value on `count_unavailable`. The summary count covers
+only scanned rows. Expired markers stay in place. The builder still loads the
+oldest recordings for a woken owner. Summary and created deliveries from a
+sweep are quiet after 24 hours, manual End included.
+
 The full sweep also has a transcript parts phase, so `conversations-v3-parts-sweep` stays paused while
 multipart writes are off for every account. Enable it for the first account that gets them, and only when backend-sync serves
 `POST /v1/conversations-v3/sweep-transcript-parts`, reclamation is on and you need
@@ -958,10 +970,11 @@ leaving the full sweep enabled.
 
 Watch `omi_conversations_v3_sweep_steps_total{phase,outcome}` across consecutive runs.
 
-- `finished` counts a phase that returned. `deferred` also increments when stale work
-  reaches 210 s and saves a cursor. The next run resumes after that row, including
-  timestamp ties. A completed scan clears the cursor. If the cursor expires after an
-  hour or Redis cannot read it, discovery starts at the head. Check Redis and queue
+- `finished` counts a phase that returned. `deferred` increments for each window that
+  saves a cursor at its owner limit or the shared 210 s deadline. The next run resumes
+  after that row, including timestamp ties. A completed window clears its cursor.
+  If a cursor expires after an hour or Redis cannot read it, that window starts at
+  its oldest eligible marker. Check Redis and queue
   latency if deferrals persist alongside increasing pending age.
 - `failed` counts a failed wake, unreadable row, scan, cursor write or phase timeout.
   `stopped` records three consecutive failed wakes. Later phases still run and
@@ -971,9 +984,11 @@ Watch `omi_conversations_v3_sweep_steps_total{phase,outcome}` across consecutive
   is on, its default. `v3_audio_purge_pending` stays set, holds are untouched and
   `omi_conversations_v3_audio_purges_total{outcome="erased"}` stops growing. The same switch makes
   a conversation delete leave an upload original that names other conversations in its
-  `conversation_ids`; that list and the deletion tombstone say what is owed. Account erasure and
+  `conversation_ids`; that list and the deletion tombstone say what is owed. The cleanup of a merge
+  [records upload custody](../listen_pusher_pipeline/changes/2026-12-27-merge-keeps-originals.md)
+  for its source. Account erasure and
   operator erasures ignore the switch. To resume, set it to `false` on backend, backend-sync and
-  backend-integration. The next sweep runs every owed purge. Shared originals do not resume by themselves.
+  backend-integration. The next sweep runs every owed purge. The archive worker reviews shared originals by account.
 
 After rollout, check 24 hours of backend-sync request logs for HTTP 200 under 600 s,
 zero 504s and zero sweep 500s. Check for recurring `stale_owners` failures, especially

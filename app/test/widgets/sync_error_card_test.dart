@@ -11,7 +11,7 @@ import 'package:omi/pages/conversations/widgets/sync_error_card.dart';
 const _longMessage = "Your Pendant's storage is full and it's still in recording mode, so its stored audio can't be "
     "transferred. Press the Pendant's button to stop recording, then sync again.";
 
-Future<void> _pump(WidgetTester tester, {required double textScale}) async {
+Future<void> _pump(WidgetTester tester, {required double textScale, bool canRetry = true}) async {
   await tester.pumpWidget(
     MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -23,7 +23,7 @@ Future<void> _pump(WidgetTester tester, {required double textScale}) async {
           child: Center(
             child: SizedBox(
               width: 360,
-              child: SyncErrorCard(message: _longMessage, onRetry: () {}),
+              child: SyncErrorCard(message: _longMessage, onRetry: canRetry ? () {} : null),
             ),
           ),
         ),
@@ -34,6 +34,12 @@ Future<void> _pump(WidgetTester tester, {required double textScale}) async {
 }
 
 void main() {
+  testWidgets('a permanent file problem has no retry action', (tester) async {
+    await _pump(tester, textScale: 1.0, canRetry: false);
+    expect(find.text(_longMessage), findsOneWidget);
+    expect(find.descendant(of: find.byType(SyncErrorCard), matching: find.byType(GestureDetector)), findsNothing);
+  });
+
   testWidgets('error message is never clamped to a fixed line count', (tester) async {
     await _pump(tester, textScale: 1.0);
 

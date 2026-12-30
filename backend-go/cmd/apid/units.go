@@ -8,12 +8,14 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/BasedHardware/omi/backend-go/cmd/apid/reviewwire"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/actionitemstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/authsessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/chatsessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/historygate"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/homemode"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/dreamcohortstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/entitlementstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/folderstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/goalstore"
@@ -38,6 +40,7 @@ import (
 	authrules "github.com/BasedHardware/omi/backend-go/internal/api/authsession/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/api/chatsessions"
 	"github.com/BasedHardware/omi/backend-go/internal/api/conversations"
+	"github.com/BasedHardware/omi/backend-go/internal/api/dreamcohort"
 	"github.com/BasedHardware/omi/backend-go/internal/api/entitlements"
 	"github.com/BasedHardware/omi/backend-go/internal/api/folders"
 	"github.com/BasedHardware/omi/backend-go/internal/api/goals"
@@ -138,12 +141,23 @@ func (b *batch) integrations() (apix.Unit, error) {
 
 func (b *batch) memories() (apix.Unit, error) { return memories.Unit(memorystore.New(b.docs)), nil }
 
-func (b *batch) review() (apix.Unit, error) {
-	c := clock.System{}
+func reviewSettings() (bool, bool) {
 	enabled := strings.EqualFold(strings.TrimSpace(os.Getenv("REVIEW_SURFACE_MODE")), "on")
 	spaces := strings.EqualFold(os.Getenv("SPACES_SYNC_API_ENABLED"), "true")
-	u := review.Unit(reviewstore.New(b.docs, c, b.secret, nil), enabled, true)
-	changes := review.ChangesUnit(reviewstore.NewChanges(b.docs, c, b.secret, reviewstore.DreamAudience{}), reviewstore.NewSpaces(nil, nil, c), enabled, spaces)
+	return enabled, spaces
+}
+
+func (b *batch) review() (apix.Unit, error) {
+	enabled, spaces := reviewSettings()
+	c := clock.System{}
+	u := review.Unit(reviewstore.New(b.docs, c, b.secret, nil), enabled, func() bool { return review.OpenLoopsEnabled(os.Getenv("OPEN_LOOPS_ENABLED")) })
+	journal := reviewwire.Changes(b.docs, c, b.secret)
+	if b.metrics != nil {
+		if err := journal.CountHidden(b.metrics); err != nil {
+			return apix.Unit{}, err
+		}
+	}
+	changes := review.ChangesUnit(journal, reviewstore.NewSpaces(nil, nil, c), enabled, spaces)
 	u.Routes = append(u.Routes, changes.Routes...)
 	u.Reasons = review.Reasons()
 	return u, nil
@@ -188,6 +202,7 @@ func (b *batch) conversations() (apix.Unit, error) {
 	list := b.listConfig()
 	list.Redis = homemode.RedisExists(b.redis)
 	views := conversationviews.New(b.docs, crypt.New(b.secret)).WithBatchStage(strings.ToLower(strings.TrimSpace(os.Getenv("OMI_ENV_STAGE"))), slog.Default()).WithList(list, clock.System{}, b.conversationReads)
+	views.ObserveDamage = b.observeDamage
 	return conversations.Unit(views, clock.System{}), nil
 }
 
@@ -216,6 +231,7 @@ func (b *batch) taskPresence() (apix.Unit, error) {
 func (b *batch) folders() (apix.Unit, error) {
 	s := folderstore.New(b.docs, newID)
 	views := conversationviews.New(b.docs, crypt.New(b.secret)).WithList(b.listConfig(), clock.System{}, nil)
+	views.ObserveDamage = b.observeDamage
 	return folders.Unit(folders.Ports{Folders: s, Membership: s, Views: views, Clock: clock.System{}}), nil
 }
 
@@ -286,6 +302,7 @@ func (b *batch) userMigration() (apix.Unit, error) {
 
 func (b *batch) userAudio() (apix.Unit, error) {
 	store := sessionstore.New(b.audioPool, b.jobs)
+	store.ObserveDamage = b.observeDamage
 	store.Plans = &sessionstore.PlanReader{Docs: b.docs, Clock: clock.System{}}
 	return userstail.AudioUnit(store), nil
 }
@@ -302,9 +319,10 @@ func (b *batch) notifications() (apix.Unit, error) {
 func (b *batch) content() (apix.Unit, error) {
 	c := clock.System{}
 	s := usercontentstore.New(b.docs, b.redis, c, rand.Text)
-	b.bindPeople(s)
-	u := usercontent.Unit(usercontent.Ports{Ratings: s, Usage: s, Recaps: s, Profiles: s, People: s}, c)
-	extra := usercontentstore.NewSliceB(s, usercontentstore.SliceBConfig{})
+	people := usercontentstore.New(b.docs, b.redis, c, nil)
+	b.bindPeople(people)
+	u := usercontent.Unit(usercontent.Ports{Ratings: s, Usage: s, Recaps: people, Profiles: s, People: people}, c)
+	extra := usercontentstore.NewSliceB(s, usercontentstore.SliceBConfig{ShareIndex: usercontentstore.RedisRecapShareIndex{Cache: b.redis}})
 	v := usercontent.SliceBUnit(extra, extra)
 	u.Routes = append(u.Routes, v.Routes...)
 	for _, reason := range v.Reasons {
@@ -321,6 +339,9 @@ func (b *batch) frames() (apix.Unit, error) {
 }
 
 func (b *batch) workIntents() (apix.Unit, error) {
+	if err := b.requireTaskIndexOff(); err != nil {
+		return apix.Unit{}, err
+	}
 	return workstreams.IntentUnit(workstreamstore.Intents{Store: workstreamstore.New(b.docs, clock.System{}, nil), Items: b.itemStore().Invalidator()}), nil
 }
 
@@ -437,4 +458,13 @@ func (b *batch) phone() (apix.Unit, error) {
 		Entitlements: entitlementstore.NewPlans(b.docs, c, entitlementstore.PlanConfig{}),
 		Clock:        c,
 	}), nil
+}
+
+func (b *batch) dreamCohort() (apix.Unit, error) {
+	enabled := dreamcohort.Enabled(os.Getenv("DREAM_AGENT_ENABLED"))
+	return dreamcohort.Unit(dreamcohortstore.New(b.docs, clock.System{}, enabled)), nil
+}
+
+func supportUserAuth(firebase apix.Authenticator) apix.Authenticator {
+	return dreamcohort.Firebase{Authenticator: firebase}
 }

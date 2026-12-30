@@ -240,7 +240,9 @@ def test_tombstone_contains_only_identity_and_point_lookup_is_owner_scoped(store
     tombstones.record_deletion('u', 'c')
     row = store.rows['users/u/deleted_conversations/c']
     times = {'deleted_at', 'created_at', 'started_at'}
-    assert set(row) == {'conversation_id', 'client_session_id', 'erases_voice_samples', *times}
+    fields = {'conversation_id', 'client_session_id', 'erases_voice_samples', 'delete_scope', 'recording_claimants'}
+    assert set(row) == fields | times
+    assert row['recording_claimants'] == []
     assert row['started_at'] == 'original-start'
     assert row['client_session_id'] == 'session'
     assert tombstones.is_deleted('u', 'c')
@@ -279,6 +281,32 @@ def test_recorded_delete_hides_a_row_at_the_size_ceiling(store, segments):
     row = store.rows['users/u/conversations/c']
     assert row['deleted'] is True and 'structured' not in row
     assert row.get('transcript_segments') == (segments if isinstance(segments, dict) else None)
+
+
+SCOPES = list(tombstones.DeleteScope)
+
+
+@pytest.mark.parametrize('first', [None, *SCOPES])
+@pytest.mark.parametrize('second', [None, *SCOPES])
+def test_a_repeated_delete_never_narrows_its_scope(store, first, second):
+    def said():
+        return store.rows['users/u/deleted_conversations/c'].get('delete_scope')
+
+    order = [None, tombstones.DeleteScope.CONVERSATION, tombstones.DeleteScope.WITH_MEMORIES, SCOPES[0]]
+    value = {None: 'not_by_person', **{scope: scope.value for scope in SCOPES}}
+    tombstones.record_deletion('u', 'c', owes=first)
+    assert said() == value[first]
+    tombstones.record_deletion('u', 'c', owes=second)
+    assert said() == value[max(first, second, key=order.index)]
+
+
+@pytest.mark.parametrize('scope', [None, *SCOPES])
+def test_a_record_without_a_scope_can_only_get_the_widest(store, scope):
+    tombstones.record_deletion('u', 'c')
+    del store.rows['users/u/deleted_conversations/c']['delete_scope']
+    tombstones.record_deletion('u', 'c', owes=scope)
+    said = store.rows['users/u/deleted_conversations/c'].get('delete_scope')
+    assert said == ('everything' if scope is tombstones.DeleteScope.EVERYTHING else None)
 
 
 @pytest.mark.parametrize('with_row', [True, False])
@@ -361,6 +389,7 @@ def test_non_cascade_delete_purges_prompt_evidence_and_primary_audio_after_inten
         'released_audio_purge_paused': lambda: True,
         'delete_vector': MagicMock(),
         'delete_transcript_chunk_vectors': MagicMock(),
+        'cancel_unsourced_reminders': MagicMock(),
         'record_product_event': MagicMock(),
         'conversations_db': SimpleNamespace(
             get_conversation_raw_snapshot=lambda uid, cid, **kw: store.rows.get(f'users/{uid}/conversations/{cid}')
@@ -474,6 +503,7 @@ def test_user_delete_records_intent_before_retraction_and_cleanup(store, failure
         'delete_conversation_screen_frames': cleanup,
         'delete_conversation_and_frame_evidence': hard_delete,
         'action_items_db': MagicMock(get_action_items_by_conversation=MagicMock(return_value=[])),
+        'cancel_unsourced_reminders': MagicMock(),
         'delete_privacy_conversation_audio': MagicMock(),
         'released_audio_purge_paused': lambda: True,
         'delete_owner_prompt_embedding_cache': MagicMock(),
@@ -735,6 +765,7 @@ def test_developer_delete_purges_prompt_evidence_audio_screen_frames_and_vectors
     frame_evidence.delete_conversation_and_frame_evidence = MagicMock(side_effect=lambda *a: calls.append('parent'))
     vector_db = SimpleNamespace(delete_vector=MagicMock(), delete_transcript_chunk_vectors=MagicMock())
 
+    reminders = MagicMock()
     delete = function(
         'routers/developer.py',
         'delete_conversation_endpoint',
@@ -746,6 +777,7 @@ def test_developer_delete_purges_prompt_evidence_audio_screen_frames_and_vectors
             'conversations_db': SimpleNamespace(get_conversation=lambda *a: {'id': 'c', 'sync_merged_from': ['donor']}),
             'released_audio_purge_paused': lambda: True,
             'vector_db': vector_db,
+            'cancel_unsourced_reminders': reminders,
         },
     )
     with stub_modules(
@@ -766,6 +798,7 @@ def test_developer_delete_purges_prompt_evidence_audio_screen_frames_and_vectors
         'u', 'c', source_ids=['donor'], owner_delete=True, keep_shared_originals=True
     )
     screen_frames.delete_conversation_screen_frames.assert_called_once_with('u', 'c')
+    reminders.assert_called_once_with('u', 'c')
     frame_evidence.delete_conversation_and_frame_evidence.assert_called_once_with('u', 'c')
     vector_db.delete_vector.assert_called_once_with('u', 'c')
     vector_db.delete_transcript_chunk_vectors.assert_called_once_with('u', 'c')

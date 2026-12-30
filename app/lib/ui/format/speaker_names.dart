@@ -46,16 +46,17 @@ class SpeakerNames {
     bool deferShortVoices = false,
     required AppLocalizations l10n,
   }) {
+    final collapsed = _surplusVoices(segments, people);
+    final ordered = deferShortVoices ? _qualifiedLiveOrdinals(segments) : denseOrdinals(segments);
+    // Unqualified live voices still read plain Speaker, even on an over-split recording.
+    if (deferShortVoices && collapsed.isNotEmpty) collapsed.retainAll(ordered.keys.map(DiarizationLabel.fromRaw));
     return SpeakerNames._(
-      {
-        for (final entry in (deferShortVoices ? _qualifiedLiveOrdinals(segments) : denseOrdinals(segments)).entries)
-          DiarizationLabel.fromRaw(entry.key): entry.value
-      },
+      _visibleOrdinals(ordered, collapsed),
       {for (final person in people) person.id: person},
       ownerName == null || ownerName.trim().isEmpty ? null : ownerName.trim(),
       l10n,
       unresolved,
-      _surplusVoices(segments, people),
+      collapsed,
       deferShortVoices,
     );
   }
@@ -104,10 +105,10 @@ class SpeakerNames {
   /// "Speaker N" for a diarized [speakerId], with N from [ordinalFor].
   String anonymousName(int speakerId) {
     if (speakerId == omiSpeakerId) return _l10n.omiAppName;
-    if (_unresolved || (_deferShortVoices && !_ordinals.containsKey(DiarizationLabel.fromRaw(speakerId)))) {
-      return _l10n.unnamedSpeakerLabel;
-    }
-    if (_collapsed.contains(DiarizationLabel.fromRaw(speakerId))) return _l10n.othersSpeakerLabel;
+    if (_unresolved) return _l10n.unnamedSpeakerLabel;
+    final label = DiarizationLabel.fromRaw(speakerId);
+    if (_collapsed.contains(label)) return _l10n.othersSpeakerLabel;
+    if (_deferShortVoices && !_ordinals.containsKey(label)) return _l10n.unnamedSpeakerLabel;
     return _l10n.speakerWithId('${ordinalFor(speakerId)}');
   }
 
@@ -115,6 +116,21 @@ class SpeakerNames {
   /// (a speaker that joined after [forSegments] ran) is numbered after the known ones.
   int ordinalFor(int speakerId) =>
       _ordinals.putIfAbsent(DiarizationLabel.fromRaw(speakerId), () => _ordinals.length + 1);
+
+  // Count only retained voices, preserving first appearance (qualification order for live speech).
+  static Map<DiarizationLabel, int> _visibleOrdinals(Map<int, int> ordered, Set<DiarizationLabel> collapsed) {
+    final visible = <DiarizationLabel, int>{};
+    for (final id in ordered.keys) {
+      final label = DiarizationLabel.fromRaw(id);
+      if (!collapsed.contains(label)) visible[label] = visible.length + 1;
+    }
+    return visible;
+  }
+
+  static int displayOrdinal(int speakerId, List<TranscriptSegment> segments) {
+    final visible = _visibleOrdinals(denseOrdinals(segments), _surplusVoices(segments, const []));
+    return visible[DiarizationLabel.fromRaw(speakerId)] ?? visible.length + 1;
+  }
 
   /// Speaker id → dense 1-based number, in order of first appearance, skipping the owner's
   /// segments, Omi and unplaced speech.

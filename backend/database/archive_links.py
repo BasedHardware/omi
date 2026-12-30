@@ -3,6 +3,7 @@
 import hashlib
 import json
 import time
+from datetime import datetime, timezone
 
 from google.cloud import firestore
 from google.api_core.exceptions import AlreadyExists, NotFound
@@ -15,6 +16,7 @@ from database.privacy_check_metrics import ORIGINAL_DECISIONS
 from database.sync_content_documents import LEDGER_RETENTION_DAYS
 from utils.sync.stage import collection_name, current_stage
 
+FIRST_CREATION = datetime(2026, 12, 25, 18, 51, tzinfo=timezone.utc)
 FINAL = 'final_conversation_ids'
 UNCERTAIN = 'final_conversation_ids_uncertain'
 INCOMPLETE = 'incomplete'
@@ -39,9 +41,11 @@ def pending(client, uid, content):
 
 
 LINK_LIMIT = 2000
+_CLOCKS = ('registered', 'since', 'ready_at', 'published_at')
 
 
 def open_paths(uid, *, firestore_client=None):
+    """The originals whose words are not all delivered yet, however long ago they were sent. None if that is not sure."""
     work = collection(firestore_client if firestore_client is not None else get_firestore_client())
     paths = set()
     # Finished receipts last as long as their file, so they must not use up the limit.
@@ -66,18 +70,11 @@ def open_paths(uid, *, firestore_client=None):
             )
         ):
             return None
-        # Registration and productive transitions count. Polls that only move due do not.
-        activity = max(row.get(k, 0) for k in ('registered', 'since', 'ready_at', 'published_at'))
-        declined = row['state'] == 'waiting' and row.get('wait_reason') in (
-            'deferred_open_record',
-            'audio_coverage_unproven',
-            'record_jobs_missing',
-            'record_capture_conflict',
-        )
         if 'generation' in row and (type(row['generation']) is not int or row['generation'] <= 0):
             return None
-        if not 0 < activity <= time.time() - (7 if declined else 14) * 86400:
-            paths.update(names)
+        if not all(isinstance(row.get(clock, 0), (int, float)) for clock in _CLOCKS):
+            return None
+        paths.update(names)
     return paths
 
 
@@ -323,16 +320,17 @@ def transition(row, state):
     return change
 
 
-def manual_target(client, uid, cid, tx):
+def manual_target(client, uid, cid, tx, *, sure=False, **limits):
     # Same indexed lookup as conversation_merge_jobs.merged_away. Bound the
     # negative proof too: never select a convenient target from a truncated set.
+    # ``sure``: raise then, so that None means that no such merge is known.
     query = (
         client.collection('conversation_finalization_jobs')
         .where(filter=firestore.FieldFilter('conversation_ids', 'array_contains', cid))
         .select(['uid', 'kind', 'phase', 'status', 'merge_target_id'])
         .limit(11)
     )
-    rows = [item.to_dict() for item in query.stream(transaction=tx, timeout=5)]
+    rows = [item.to_dict() for item in query.stream(transaction=tx, **{'timeout': 5, **limits})]
     targets = {
         job.get('merge_target_id')
         for job in rows
@@ -341,31 +339,46 @@ def manual_target(client, uid, cid, tx):
         and job.get('phase') != 'rolled_back'
         and (job.get('status') == 'completed' or job.get('phase') == 'source_cleanup')
     }
-    return targets.pop() if len(rows) <= 10 and len(targets) == 1 else None
+    if sure and any(
+        job.get('uid') == uid
+        and job.get('kind') == 'conversation_merge'
+        and (job.get('phase') in ('rolled_back', 'held') or job.get('status') == 'queued')
+        for job in rows
+    ):
+        raise UnresolvedRedirect('unsettled manual merge')
+    if len(rows) <= 10 and len(targets) == 1:
+        return targets.pop()
+    if sure and (len(rows) > 10 or targets):
+        raise UnresolvedRedirect('unresolved manual merge')
+    return None
 
 
 class UnresolvedRedirect(ValueError):
     pass
 
 
-def resolve(client, uid, cid, tx=None, edges=None):
-    """Resolve a server redirect or proven manual cleanup. Absence proves nothing."""
+def resolve(client, uid, cid, tx=None, edges=None, *, charge=None, manual=True, **limits):
+    """Resolve a server redirect or proven manual cleanup. Absence proves nothing. ``limits``: of each read."""
     owner = client.collection('users').document(uid)
     seen = set()
     while isinstance(cid, str) and cid and '/' not in cid and cid not in seen and len(seen) < 32:
+        if charge:
+            charge(2)
         seen.add(cid)
         snapshot = (
             owner.collection('conversations')
             .document(cid)
-            .get(field_paths=['discarded', 'deleted', 'sync_merged_into'], transaction=tx)
+            .get(field_paths=['discarded', 'deleted', 'sync_merged_into'], transaction=tx, **limits)
         )
         row = snapshot.to_dict() or {}
-        deleted = owner.collection('deleted_conversations').document(cid).get(transaction=tx).exists
+        deleted = owner.collection('deleted_conversations').document(cid).get(transaction=tx, **limits).exists
         target = (row or {}).get('sync_merged_into')
         if deleted and not target:
             return cid, 'deleted'
-        if not snapshot.exists and not deleted:
-            target = manual_target(client, uid, cid, tx) or (edges or {}).get(cid)
+        if manual and not snapshot.exists and not deleted:
+            if charge:
+                charge(11)
+            target = manual_target(client, uid, cid, tx, **limits) or (edges or {}).get(cid)
         if not target:
             return cid, 'live' if snapshot.exists and not row.get('deleted') else 'unknown'
         if edges is not None:

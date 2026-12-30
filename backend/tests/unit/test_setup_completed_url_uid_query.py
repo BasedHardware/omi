@@ -4,7 +4,10 @@ from unittest.mock import patch
 
 import httpx
 import pytest
+from fastapi import HTTPException
 from starlette.requests import Request
+
+from utils import webhook_delivery
 
 import routers.apps as apps_router
 from tests.unit.test_oauth_token_async_boundaries import _loaded_oauth_router
@@ -136,3 +139,17 @@ def test_setup_url_replaces_every_stale_uid_before_dispatch(check, registered, m
     if registered:
         claims = PluginTransport('app-1', 'https://app.test').decode(params['omi_token'], 'status')
         assert claims['query_sha256'] == launch_digest(params.multi_items())
+
+
+@pytest.mark.parametrize('check', [_enable, _exchange_token])
+@pytest.mark.parametrize('decision', [True, TimeoutError()])
+def test_setup_delivery_decision(check, decision):
+    with (
+        patch.object(webhook_delivery, 'account_deletion_blocks_user_work', side_effect=[decision]) as read,
+        patch.object(_RecordingClient, 'get') as send,
+        pytest.raises(HTTPException) as error,
+    ):
+        check('https://provider.test/status')
+    assert error.value.status_code == 503
+    read.assert_called_once_with('user-1', fresh=True)
+    send.assert_not_awaited()

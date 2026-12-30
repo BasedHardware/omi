@@ -577,17 +577,42 @@ def test_on_the_sweep_re_creates_the_summary_task_instead_of_waking_the_builder(
     assert service._sweep_summary_task(UID, 'rewrite', {**raw, 'v3_rewrites': 1}) is True
     assert service._sweep_summary_task(UID, 'ended-rewrite', {**raw, 'v3_rewrites': 1, 'manual_end': True}) is True
     assert [(queue, payload) for queue, _, _, payload, _ in tasks.seen] == [
-        ('conversations-v3-summary', {'uid': UID, 'stage': 'summary', 'cid': 'auto'}),
-        ('conversations-v3-summary', {'uid': UID, 'stage': 'summary', 'cid': 'auto'}),
-        ('conversations-v3-user', {'uid': UID, 'stage': 'summary', 'cid': 'ended'}),
+        ('conversations-v3-summary', {'uid': UID, 'origin': 'sweep', 'stage': 'summary', 'cid': 'auto'}),
+        ('conversations-v3-summary', {'uid': UID, 'origin': 'sweep', 'stage': 'summary', 'cid': 'auto'}),
+        ('conversations-v3-user', {'uid': UID, 'origin': 'sweep', 'stage': 'summary', 'cid': 'ended'}),
         # The same queues the grouping task would choose: an automatic rewrite waits behind everything.
-        ('conversations-v3-memory', {'uid': UID, 'stage': 'summary', 'cid': 'rewrite'}),
-        ('conversations-v3-user', {'uid': UID, 'stage': 'summary', 'cid': 'ended-rewrite'}),
+        ('conversations-v3-memory', {'uid': UID, 'origin': 'sweep', 'stage': 'summary', 'cid': 'rewrite'}),
+        ('conversations-v3-user', {'uid': UID, 'origin': 'sweep', 'stage': 'summary', 'cid': 'ended-rewrite'}),
     ]
     assert tasks.seen[0][2] == tasks.seen[1][2]
     # The same name the grouping task gave it: a sweep never adds a second task for work already queued.
     triggers.enqueue_summary(UID, {**raw, 'id': 'auto'}, source='summary_handoff')
     assert tasks.seen[-1][2] == tasks.seen[0][2]
+
+
+@pytest.mark.asyncio
+async def test_sweep_origin_follows_the_builder_and_summary_but_never_the_next_request(monkeypatch, drain, request_):
+    on(monkeypatch)
+    triggers.enqueue(UID, source='sweep')
+    payload = drain.tasks.seen[-1][3]
+    assert payload['origin'] == 'sweep'
+
+    async def reconcile(uid, **kwargs):
+        await service.drain_processing(uid)
+        return 'committed'
+
+    monkeypatch.setattr(service, 'reconcile', reconcile)
+    prepare = MagicMock(return_value=True)
+    monkeypatch.setattr(writers, 'prepare_sweep_summary', prepare)
+    await route.reconcile(route.ReconcileRequest(**payload), request_, _retry=0)
+    assert prepare.call_count == 2
+    summary = drain.tasks.seen[-1][3]
+    assert summary['origin'] == 'sweep' and summary['stage'] == 'summary'
+    prepare.return_value = False
+    await route.reconcile(route.ReconcileRequest(**summary), request_, _retry=0)
+    assert not drain.processed and prepare.call_count == 3
+    await route.reconcile(route.ReconcileRequest(uid=UID, stage='summary', cid='auto'), request_, _retry=0)
+    assert drain.processed == ['auto'] and prepare.call_count == 3
 
 
 def test_on_a_missing_summary_queue_leaves_the_sweep_to_wake_the_builder(monkeypatch, tasks):
@@ -618,6 +643,9 @@ class SweepQuery(StrictFirestore):
 
     limit = select = start_after = order_by
 
+    def count(self):
+        return SimpleNamespace(get=lambda **_: [[SimpleNamespace(value=0)]])
+
     def stream(self):
         return list(self.query_rows.get(self.field, ()))
 
@@ -631,10 +659,13 @@ class SweepQuery(StrictFirestore):
 async def test_the_sweep_counts_an_owner_whose_summary_it_re_queued(
     monkeypatch, inline, tasks, reclaim, retirement_fails, writes
 ):
+    finished = datetime.now(timezone.utc)
+
     def doc(uid, cid, **row):
         path = f'users/{uid}/conversations/{cid}'
         return SimpleNamespace(
-            reference=SimpleNamespace(path=path), to_dict=lambda: {'v3_process_pending': True, **row}
+            reference=SimpleNamespace(path=path),
+            to_dict=lambda: {'v3_process_pending': True, 'finished_at': finished, **row},
         )
 
     owed = [doc('staged', 'a', v3_derived=True), doc('staged', 'b', v3_derived=True), doc('plain', 'c')]

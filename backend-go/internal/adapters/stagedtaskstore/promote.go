@@ -12,6 +12,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
@@ -22,7 +23,10 @@ type itemInvalidator interface {
 // Promoter coordinates Candidate and action-item commits with their cache fences.
 type Promoter struct {
 	*ResolutionStore
-	Items             itemInvalidator
+	Items  itemInvalidator
+	Sender interface {
+		Reminder(ctx context.Context, uid, taskID, description, due string) error
+	}
 	EmptyTTL          time.Duration
 	RemindersDisabled bool
 }
@@ -201,7 +205,14 @@ func (p Promoter) promoteSelected(ctx context.Context, c apix.Call, gen int64, i
 	if candidate["status"] != "accepted" && candidate["status"] != "pending" {
 		return nil, failure(404, "Staged task not found or already closed")
 	}
-	task, err := p.accept(ctx, c, gen, candidate)
+	taskID, err := p.accept(ctx, c, gen, candidate)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := pg.Cleanup(ctx, 10*time.Second)
+	defer cancel()
+	c = apix.AccountingCall(ctx, c)
+	task, err := p.readPromoted(ctx, c, taskID, stringField(candidate, "candidate_id"))
 	if err != nil {
 		return nil, err
 	}
@@ -235,4 +246,116 @@ func (p Promoter) retire(ctx context.Context, c apix.Call, ids ...string) error 
 		}
 		return nil
 	})
+}
+
+// A committed decision owns both effects until the handler returns. Rebind
+// the call as well as the context so docstore keeps the shutdown fence but
+// ignores a disconnect. Local failure must not spend the reminder's budget.
+func (p Promoter) afterDecision(ctx context.Context, c apix.Call, gen int64, id, taskID string, create bool) error {
+	var localErr error
+	if create {
+		local, cancel := pg.Cleanup(ctx, 10*time.Second)
+		localErr = p.finishLocal(local, apix.AccountingCall(local, c), gen, id)
+		cancel()
+	}
+	if p.Sender == nil || taskID == "" {
+		return localErr
+	}
+	push, cancel := pg.Cleanup(ctx, 30*time.Second)
+	defer cancel()
+	task, err := p.takeReminder(push, apix.AccountingCall(push, c), gen, id, taskID)
+	if err == nil && task != nil && !rules.Fields(task).Hidden() && !rules.Fields(task).Deleted() {
+		err = p.sendReminder(push, c, taskID, task)
+	}
+	if localErr != nil {
+		return localErr
+	}
+	return err
+}
+
+// CandidateRecord forbids extra fields. Python reads resolution claims as
+// dictionaries and ignores this field. Merge preserves a legacy lease.
+const pendingReminder = "pending_reminder"
+
+func (w *promotionWrite) markReminder(id, taskID, attempt string) error {
+	ref, err := docstore.Doc("users", w.uid, "candidate_resolution_claims", id)
+	if err != nil {
+		return err
+	}
+	return w.tx.Merge(ref, document{pendingReminder: document{"generation": w.gen, "task_id": taskID, "attempt": attempt}})
+}
+
+// Only the nonce written by this invocation proves an ambiguous commit.
+func (p Promoter) committedReminder(ctx context.Context, c apix.Call, gen int64, id, attempt string) bool {
+	check, cancel := pg.Cleanup(ctx, 5*time.Second)
+	defer cancel()
+	var claim document
+	err := p.docs.ReadTenant(check, apix.AccountingCall(check, c), func(tx docstore.TenantReadTx) error {
+		claim = nil
+		_, err := tx.Get([]string{"candidate_resolution_claims", id}, &claim)
+		return err
+	})
+	pending := object(claim[pendingReminder])
+	return err == nil && pending["generation"] == gen && pending["attempt"] == attempt
+}
+
+// A replay and the original caller compete for the same pending attempt.
+// Consume it together with reading the current task, before contacting FCM.
+func (p Promoter) takeReminder(ctx context.Context, c apix.Call, gen int64, id, taskID string) (document, error) {
+	uid := c.Tenant()
+	ref, err := docstore.Doc("users", uid, "candidate_resolution_claims", id)
+	if err != nil {
+		return nil, err
+	}
+	var task document
+	err = p.docs.Fenced(ctx, c, uid, func(tx *docstore.Tx) error {
+		task = nil
+		var claim document
+		if _, e := tx.Get(ref, &claim); e != nil {
+			return e
+		}
+		pending := object(claim[pendingReminder])
+		if pending["generation"] != gen || pending["task_id"] != taskID || stringField(pending, "attempt") == "" {
+			return nil
+		}
+		w := promotionWrite{uid: uid, tx: tx}
+		var e error
+		task, e = w.get("action_items", taskID)
+		if e != nil {
+			return e
+		}
+		if len(claim) == 1 {
+			return tx.Delete(ref)
+		}
+		return tx.Update(ref, document{pendingReminder: docstore.DeleteField})
+	})
+	return task, err
+}
+
+func (p Promoter) sendReminder(ctx context.Context, c apix.Call, id string, task document) error {
+	if pyvalue.Truthy(task["reminder_origin"]) && (p.RemindersDisabled || oneOf(object(task["due"])["kind"], "date", "none", "unresolved")) {
+		return nil
+	}
+	due := ""
+	if !pyvalue.Truthy(task["completed"]) && (task["status"] == nil || task["status"] == "active") {
+		switch at := task["due_at"].(type) {
+		case time.Time:
+			due = iso(at)
+		case string:
+			due = legacyDeadline(at)
+		}
+	}
+	return p.Sender.Reminder(ctx, c.Tenant(), id, stringField(task, "description"), due)
+}
+
+// prepare_action_item_for_read converts legacy ISO strings to UTC and
+// drops malformed timestamps before deciding whether to cancel the alarm.
+func legacyDeadline(value string) string {
+	value = strings.Replace(value, " ", "T", 1)
+	for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04Z07:00", "2006-01-02T15:04:05Z0700", "2006-01-02T15:04Z0700", "2006-01-02T15:04:05", "2006-01-02T15:04", time.DateOnly} {
+		if t, err := time.Parse(layout, value); err == nil {
+			return iso(t.Truncate(time.Microsecond))
+		}
+	}
+	return ""
 }

@@ -73,7 +73,13 @@ REQUEST_REJECTIONS_TOTAL = Counter(
 )
 
 # A zero must be scraped before the first rejection for increase() to see it.
-for _surface in ('openai_chat_completions', 'openai_embeddings', 'openrouter_systemone', 'anthropic_messages'):
+for _surface in (
+    'openai_chat_completions',
+    'openai_responses',
+    'openai_embeddings',
+    'openrouter_systemone',
+    'anthropic_messages',
+):
     REQUEST_REJECTIONS_TOTAL.labels(api_surface=_surface, error_class='invalid_request')
 
 LUNA_UNSUPPORTED_PARAMS_DROPPED_TOTAL = Counter(
@@ -536,6 +542,7 @@ def observe_accounted_spend(event: AccountingEvent) -> None:
             if event.api_surface
             in {
                 'openai_chat_completions',
+                'openai_responses',
                 'openai_embeddings',
                 'openai_images_generations',
                 'openrouter_systemone',

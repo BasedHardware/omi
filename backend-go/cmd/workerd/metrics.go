@@ -194,3 +194,21 @@ func (c *customerWaitCollector) Collect(ch chan<- prometheus.Metric) {
 	ch <- prometheus.MustNewConstMetric(c.seconds, prometheus.GaugeValue, w.AudioSeconds)
 	ch <- prometheus.MustNewConstMetric(c.expired, prometheus.CounterValue, float64(w.ExpiredUnfunded))
 }
+
+func newDeletionMetrics(registry *prometheus.Registry) func(string, string) {
+	checks := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_session_vendor_deletion_checks_total", Help: "Deletion checks by boundary and outcome, including discarded provider replies."}, []string{"stage", "outcome"})
+	registry.MustRegister(checks)
+	return func(stage, outcome string) { checks.WithLabelValues(stage, outcome).Inc() }
+}
+
+func newServerTextMetrics(registry *prometheus.Registry) func(string, string) {
+	checks := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_session_server_text_checks_total",
+		Help: "Checks before sound reaches a recogniser whether its owner allows server text, by recogniser and outcome."}, []string{"recogniser", "outcome"})
+	for _, recogniser := range []string{"gpu", "vendor"} {
+		for _, outcome := range []string{"allow", "off", "unavailable"} {
+			checks.WithLabelValues(recogniser, outcome)
+		}
+	}
+	registry.MustRegister(checks)
+	return func(recogniser, outcome string) { checks.WithLabelValues(recogniser, outcome).Inc() }
+}

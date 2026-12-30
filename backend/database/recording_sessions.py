@@ -18,6 +18,7 @@ from config.server_batch import owned as server_batch_owned
 from config import listen_reconnect
 from config.batch_pipeline_projection_rebuild import enabled as projection_debt_enabled
 
+from database import recording_facts
 from database import (
     conversations as conversations_db,
     mobile_batch_guard,
@@ -68,6 +69,11 @@ class RecordingSessionEvent(TypedDict):
     lifecycle_sequence: int
     accepted: bool
     discard_reason: str | None
+
+
+def _made_by(conversation: Mapping[str, Any], recording_session_id: str | None) -> bool:
+    external = conversation.get('external_data') or {}
+    return bool(recording_session_id) and external.get('recording_session_id') == recording_session_id
 
 
 def _preserve_registered_audio(conversation: Mapping[str, Any]) -> bool:
@@ -188,6 +194,10 @@ def _create_or_get_recording_session_txn(
             transaction.update(session_ref, renewal)
     else:
         transaction.create(session_ref, current)
+        if not (conversation or {}).get('deleted'):
+            recording_facts.emit_for_owner(
+                transaction, user_ref, binding['conversation_id'], 'open', origin_id=recording_session_id
+            )
 
     if conversation is not None and not conversation.get('deleted') and not listen_reconnect.producer(conversation):
         external_data = conversation.get('external_data')
@@ -314,8 +324,12 @@ def tombstone_and_delete_empty_conversation(
     require_expired_recording_lease: bool = False,
     allow_empty_server_batch: bool = False,
     transaction_guard: Any = None,
+    creator_only: bool = False,
 ) -> bool:
     """Atomically delete an empty live row and terminalize its bound session.
+
+    ``creator_only`` keeps a row that no longer names ``recording_session_id``: another socket
+    stamps its own session when it takes a recording over.
 
     Segment/photo writes set the conversation's durable ``has_content`` marker
     in transactions on this same parent document. Firestore therefore retries
@@ -354,7 +368,7 @@ def tombstone_and_delete_empty_conversation(
         if not getattr(snapshot, 'exists', False):
             return False
         conversation = snapshot.to_dict() or {}
-        if RETAINED_AT in conversation:
+        if RETAINED_AT in conversation or (creator_only and not _made_by(conversation, recording_session_id)):
             return False
         closed_empty_batch = bool(
             server_batch_owned(conversation)

@@ -22,6 +22,7 @@ from utils.conversations import (
     historical_summary,
     home_step,
     lazy_enrichment,
+    media_disclosure,
     process_conversation,
 )
 from utils.conversations.processing_trigger import ProcessingTrigger
@@ -65,7 +66,9 @@ def test_projection_into_existing_row(batch_projection, monkeypatch, replacement
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('outline_policy', ['key', 'off'])
-async def test_reconcile_historical_recording_owes_only_owner_open(passes, monkeypatch, outline_policy):
+async def test_reconcile_historical_recording_owes_only_owner_open(
+    passes, monkeypatch, outline_policy, no_deletion_markers
+):
     monkeypatch.setenv('OMI_V3_OUTLINE_POLICY', outline_policy)
     run, calls, _ = passes
     recording = source(
@@ -87,6 +90,7 @@ async def test_reconcile_historical_recording_owes_only_owner_open(passes, monke
     memory._extract('u', row['id'], row)
     extract.assert_not_called()
     assert historical_projection.summary_on_open(row)
+    monkeypatch.setattr(media_disclosure, 'read_card', lambda *args, **kwargs: media_disclosure.CardRead(row))
     gates = Gates(monkeypatch, row)
     assert historical_summary.open_summary('u1', row['id'])[1] == 'generated'
     assert gates.process.call_args.kwargs['trigger'] == ProcessingTrigger.HISTORICAL_OPEN

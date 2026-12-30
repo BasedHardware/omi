@@ -256,16 +256,20 @@ class ProductV3Ops:
         from starlette.responses import Response
 
         from routers import conversations_v3_tasks as routes
-        from testing.pipeline_lab.v3.tasks import MEMORY_PATH
+        from testing.pipeline_lab.v3.tasks import EARLY_NAME_PATH, MEMORY_PATH
 
         # The two names Cloud Tasks sends with every delivery: a pass that spends its budget re-creates itself on
         # the delivering queue under a name derived from the delivered one.
         headers = [(b'x-cloudtasks-queuename', task.queue.encode()), (b'x-cloudtasks-taskname', task.name.encode())]
         request = Request({'type': 'http', 'method': 'POST', 'path': task.path, 'headers': headers})
         stage = 'memory' if task.path == MEMORY_PATH else str(task.payload.get('stage') or task.payload.get('lane'))
+        if task.path == EARLY_NAME_PATH:
+            stage = 'early_name'
         with capture_scope(task.payload.get('cid'), 'v3_' + stage):
             try:
-                if task.path == MEMORY_PATH:
+                if task.path == EARLY_NAME_PATH:
+                    answer = await routes.early_name(routes.EarlyNameRequest(**task.payload), _retry=task.attempt)
+                elif task.path == MEMORY_PATH:
                     body = routes.MemoryRequest(**task.payload)
                     answer = await routes.extract_memory(body, request, _retry=task.attempt)
                 else:

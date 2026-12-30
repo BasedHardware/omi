@@ -81,7 +81,7 @@ class _OnDeviceModelChoicePageState extends State<OnDeviceModelChoicePage> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     return Scaffold(
-      appBar: AppBar(leading: const OmiBackButton(), title: Text(l10n.onDeviceSpeechModel)),
+      appBar: OmiPageBar(leading: const OmiBackButton(), title: Text(l10n.onDeviceSpeechModel)),
       body: SafeArea(
         top: false,
         child: ListenableBuilder(

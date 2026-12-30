@@ -22,6 +22,9 @@ import (
 )
 
 type sessionGPU struct {
+	observeQuiet func(session.Route)
+	observeEmpty func(session.Route, float64, bool)
+
 	logger      *slog.Logger
 	queue       *queue.Store
 	store       *sessionstore.Store
@@ -425,7 +428,7 @@ func speechResult(raw []byte, duration float64, receipt *batch.ResultReceipt) (s
 		}
 	case rules.Silence:
 		if speech == 0 && len(payload.Words) == 0 {
-			return session.Result{}, nil
+			return session.Result{SilenceProved: true}, nil
 		}
 	case rules.NoRecoverableSpeech:
 		// Keep the acoustic observation in receipt validation. Empty recognition

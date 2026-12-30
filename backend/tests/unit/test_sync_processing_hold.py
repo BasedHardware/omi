@@ -174,9 +174,14 @@ def test_policy_reload_preserves_outcome_counts():
 
     hold.record('ready')
     before = REGISTRY.get_sample_value('omi_sync_processing_hold_total', {'outcome': 'ready'})
-    importlib.reload(hold)
-    hold.record('ready')
-    assert REGISTRY.get_sample_value('omi_sync_processing_hold_total', {'outcome': 'ready'}) == before + 1
+    original = dict(vars(hold))
+    try:
+        importlib.reload(hold)
+        hold.record('ready')
+        assert REGISTRY.get_sample_value('omi_sync_processing_hold_total', {'outcome': 'ready'}) == before + 1
+    finally:
+        # Modules already loaded catch the first ProcessingDeferred; a second class would escape them in later tests.
+        vars(hold).update(original)
 
 
 def test_merged_held_piece_transfers_to_parent_without_full_run(state, monkeypatch):

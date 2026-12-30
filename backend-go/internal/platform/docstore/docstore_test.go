@@ -406,3 +406,28 @@ func TestAccountingObservesScopedFirestoreRPCs(t *testing.T) {
 		t.Fatalf("reads=%v writes=%v", reads, writes)
 	}
 }
+
+func TestReadForOfferFencesOwner(t *testing.T) {
+	t.Parallel()
+	b := open(t)
+	const owner = "page-owner"
+	live := &alive{tenant: owner}
+	err := b.Store.ReadForOffer(t.Context(), live, func(tx docstore.TenantReadTx, write docstore.OfferWrite) error {
+		var fields map[string]any
+		if _, getErr := tx.Get([]string{"people", "a"}, &fields); getErr != nil {
+			return getErr
+		}
+		b.Mark(t, owner, map[string]any{"wipe_status": "deleting"})
+		return write(func(*docstore.Tx) error {
+			t.Error("offer admitted after deletion began")
+			return nil
+		})
+	})
+	if !errors.Is(err, docstore.ErrOwnerDeleting) {
+		t.Fatalf("offer fence: %v", err)
+	}
+	err = b.Store.ReadForOffer(t.Context(), live, func(docstore.TenantReadTx, docstore.OfferWrite) error { return nil })
+	if !errors.Is(err, docstore.ErrOwnerDeleting) {
+		t.Fatalf("page fence: %v", err)
+	}
+}

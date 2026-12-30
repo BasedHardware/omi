@@ -988,6 +988,7 @@ async def test_recovery_handoff_settles_closed_committed_record_immediately(worl
     assert response.status_code == 200
     body = json.loads(response.body)
     assert body == {
+        'audio_disposition': 'covered',
         'new_memories': [],
         'updated_memories': [],
         'failed_segments': 0,

@@ -1,7 +1,9 @@
 from datetime import datetime
 from typing import List, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
+
+from models.playback_spans import unpack_audio_file
 
 
 class ChunkSpan(BaseModel):
@@ -12,6 +14,11 @@ class ChunkSpan(BaseModel):
 
 
 class AudioFile(BaseModel):
+    @model_validator(mode='before')
+    @classmethod
+    def expand_stored_spans(cls, data):
+        return unpack_audio_file(data) if isinstance(data, dict) else data
+
     recording_id: Optional[str] = None
     recording_file_id: Optional[str] = None
 

@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-
 	"sync"
 	"time"
 
@@ -85,6 +84,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	objects := batchobjects.SessionObjects{Objects: storage.Objects, Bucket: s.bucket, Namespace: s.namespace, Codec: codec}
 	store.Plans = &sessionstore.PlanReader{Docs: docs, Clock: clock.System{}}
 	store.Copies = objects
+	configureRecording(startup, cfg, store, logger)
 	store.RegisterFinalTry(registry)
 	ops, intakes, invalid, steps, paidReleases := registerSessionMetrics(registry, store)
 	sampler, ages, custodyFailures, err := registerSamplers(registry, store, cfg)
@@ -106,6 +106,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 			return sessionprivacy.OwnerPending(ctx, docs, uid)
 		},
 		nativeRecord: s.nativeRecord,
+		walkRecord:   s.recordReader(storage.Objects, docs, &codec),
 		saverKey:     []byte(s.saverKey), pullAudio: s.pullAudio,
 		intake:         session.Intake{Queue: q, Store: store, Objects: objects},
 		observeInvalid: func(detail string) { invalid.WithLabelValues(detail).Inc() },
@@ -169,7 +170,29 @@ func registerSamplers(registry *prometheus.Registry, store *sessionstore.Store, 
 	return sampler, ages, failures, nil
 }
 
+func quietUploads(registry *prometheus.Registry) func(session.Route) {
+	count := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "omi_go_batch_quiet_uploads_total",
+		Help: "Upload pieces below two seconds of speech settled after two successful empty replies.",
+	}, []string{"pair"})
+	registry.MustRegister(count)
+	modulateFirst := count.WithLabelValues("modulate_soniox")
+	sonioxFirst := count.WithLabelValues("soniox_modulate")
+	return func(last session.Route) {
+		switch last {
+		case session.Soniox:
+			modulateFirst.Inc()
+		case session.Modulate:
+			sonioxFirst.Inc()
+		case session.GPU:
+			return
+		}
+	}
+}
+
 func sessionVendors(s sessionConfig, registry *prometheus.Registry, gpu *sessionGPU, sampler *leader, logger *slog.Logger, staging speech.SonioxStaging) map[session.Route]sessionVendor {
+	gpu.observeQuiet = quietUploads(registry)
+	gpu.observeEmpty = emptyReplyLengths(registry)
 	gpu.store.ObserveDeletion = newDeletionMetrics(registry)
 	gpu.store.ObserveServerText = newServerTextMetrics(registry)
 	var count429 map[session.Route]func()
@@ -349,7 +372,7 @@ func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
 		return
 	}
 	var group sync.WaitGroup
-	s.startVendors(ctx, &group)
+	s.startSessionLoops(ctx, logger, &group)
 	if s.chunkRecovery.on() && len(s.vendors) > 0 {
 		group.Go(func() {
 			l := &leader{dsn: s.ages.leader.dsn, secondError: true}
@@ -383,7 +406,7 @@ func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
 	}
 	group.Go(func() { s.tick(ctx, logger, "privacy_purge", 15*time.Second, s.purger.pass) })
 	group.Go(func() { s.tick(ctx, logger, "unpublished_sessions", time.Minute, s.ages.refreshUnpublished) })
-	group.Go(func() { s.tick(ctx, logger, "age_sample", 30*time.Second, s.ages.refresh) })
+	s.sample(ctx, logger, &group)
 	if s.gpu.routes != nil {
 		group.Go(func() { s.tick(ctx, logger, "route_depth", time.Minute, s.gpu.routes.refresh) })
 	}
@@ -457,22 +480,4 @@ func (s *sessionRuntime) observeStep(phase string, err error) {
 		}
 		s.steps.WithLabelValues(phase, outcome).Inc()
 	}
-}
-
-func newDeletionMetrics(registry *prometheus.Registry) func(string, string) {
-	checks := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_session_vendor_deletion_checks_total", Help: "Deletion checks by boundary and outcome, including discarded provider replies."}, []string{"stage", "outcome"})
-	registry.MustRegister(checks)
-	return func(stage, outcome string) { checks.WithLabelValues(stage, outcome).Inc() }
-}
-
-func newServerTextMetrics(registry *prometheus.Registry) func(string, string) {
-	checks := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_session_server_text_checks_total",
-		Help: "Checks before sound reaches a recogniser whether its owner allows server text, by recogniser and outcome."}, []string{"recogniser", "outcome"})
-	for _, recogniser := range []string{"gpu", "vendor"} {
-		for _, outcome := range []string{"allow", "off", "unavailable"} {
-			checks.WithLabelValues(recogniser, outcome)
-		}
-	}
-	registry.MustRegister(checks)
-	return func(recogniser, outcome string) { checks.WithLabelValues(recogniser, outcome).Inc() }
 }

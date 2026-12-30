@@ -28,6 +28,11 @@ import {
 } from './hubSession'
 import { OPENAI_REALTIME_MODEL } from '../tokenMint'
 
+// `whisper-1` shuts down on 2027-02-26; `gpt-transcribe` is the model OpenAI documents for
+// committed audio over the realtime WebSocket (PTT commits turns with `turn_detection: null`).
+// If a language hint is ever added it goes in `languages: [code]`, never `language`.
+export const OPENAI_INPUT_TRANSCRIPTION_MODEL = 'gpt-transcribe'
+
 export class OpenAiHubSession extends BaseHubSession {
   readonly provider: HubProvider = 'openai'
   readonly requiredInputSampleRate = 24000
@@ -68,7 +73,7 @@ export class OpenAiHubSession extends BaseHubSession {
 
   protected sessionSetupFrame(): object {
     // Idempotent full session.update (Swift openAISessionPayload). PCM 24k both
-    // ways, `turn_detection: null` so PTT owns turns, whisper-1 input transcription.
+    // ways, `turn_detection: null` so PTT owns turns, gpt-transcribe input transcription.
     return {
       type: 'session.update',
       session: {
@@ -79,7 +84,7 @@ export class OpenAiHubSession extends BaseHubSession {
           input: {
             format: { type: 'audio/pcm', rate: 24000 },
             turn_detection: null,
-            transcription: { model: 'whisper-1' }
+            transcription: { model: OPENAI_INPUT_TRANSCRIPTION_MODEL }
           },
           output: { format: { type: 'audio/pcm', rate: 24000 }, voice: 'marin' }
         },

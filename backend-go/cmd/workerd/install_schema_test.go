@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pgtest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
@@ -122,6 +123,29 @@ func TestInstallSchema(t *testing.T) {
 		t.Fatalf("manual installation of 018 after 020: %v", err)
 	}
 	runCommand("migration-plan", "current")
+	sessions := sessionstore.New(pool, store)
+	exec("UPDATE schema_sessionstore SET checksum=reverse(checksum) WHERE name='028_recording.sql'")
+	if sessions.Ready(ctx) == nil {
+		t.Fatal("accepted changed recording migration")
+	}
+	exec("DELETE FROM schema_sessionstore WHERE name='028_recording.sql'; DROP TABLE recordings, recording_facts_applied")
+	runCommand("migration-plan", "error")
+	runCommand("migrate-additive", "error")
+	if err = sessions.Ready(ctx); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config{recordingShadow: true}
+	configureRecording(ctx, cfg, sessions, slog.New(slog.DiscardHandler))
+	if sessions.RecordingFailure != nil {
+		t.Fatal("enabled recording before installing 028")
+	}
+	if err = sessions.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	configureRecording(ctx, cfg, sessions, slog.New(slog.DiscardHandler))
+	if sessions.RecordingFailure == nil {
+		t.Fatal("recording still disabled after installing 028")
+	}
 	// A later checksum failure must roll back the earlier pending column.
 	exec("DELETE FROM schema_sessionstore WHERE name='016_journal_generation.sql'; ALTER TABLE sessions DROP COLUMN journal_generation")
 	exec("UPDATE schema_sessionstore SET checksum=reverse(checksum) WHERE name='017_backfill_purge.sql'")

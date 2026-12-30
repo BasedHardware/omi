@@ -11,11 +11,12 @@ import (
 
 // Static plan catalog defaults, checked against the Python catalog.
 const (
-	Basic                  = "basic"
-	BasicDisplayName       = "Free"
-	BasicChatQuestions     = 30
-	FreeMonthlyCalls       = 0
-	FreeMaxDurationSeconds = 300
+	Basic                    = "basic"
+	BasicDisplayName         = "Free"
+	BasicChatQuestions       = 30
+	PlusTranscriptionSeconds = 90_000
+	FreeMonthlyCalls         = 0
+	FreeMaxDurationSeconds   = 300
 )
 
 // ErrSubscription reports a stored row that cannot be parsed.

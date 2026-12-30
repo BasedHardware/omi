@@ -22,7 +22,7 @@ from fastapi.testclient import TestClient
 from google.api_core.exceptions import Aborted, InvalidArgument
 
 from database import conversation_batch_purge_jobs as purge_jobs
-from database import conversation_tombstones, legal_holds
+from database import conversation_tombstones, legal_holds, merged_sources
 from database.account_deletion_projection_fence import ACCOUNT_DELETION_COLLECTION
 from database.firestore_transaction_retry import run_with_transaction_contention_retry
 from routers import conversations
@@ -152,8 +152,12 @@ def cascade(monkeypatch, plane):
     ):
         monkeypatch.setattr(conversations, name, MagicMock())
     monkeypatch.setattr(conversations.conversations_db, 'get_conversation_raw_snapshot', lambda *a, **k: {})
+    # The gate store does not implement Firestore collection queries. The wire
+    # contract exercises real sibling paging with an intervening legal hold.
+    monkeypatch.setattr(conversations.conversations_db, 'delete_pipeline_ledger_row', MagicMock())
     monkeypatch.setattr(conversations, 'retraction_can_be_skipped', lambda *args, **kwargs: True)
     monkeypatch.setattr(conversations.action_items_db, 'get_action_items_by_conversation', lambda *a, **k: [])
+    monkeypatch.setattr(conversations.action_items_db, 'get_action_items', lambda *a, **k: [])
     monkeypatch.setattr(conversations.action_items_db, 'delete_action_items_for_conversation', MagicMock())
     monkeypatch.setattr(conversations, 'db_client_module', MagicMock(db=plane))
 
@@ -353,13 +357,14 @@ def test_a_tap_takes_the_voice_samples_of_a_conversation_that_an_app_had_removed
     _delete_from(cascade, 'windows', query)
     assert _conversation_path('c1') not in plane.docs
     first, erased = dict(_tombstone(plane, 'c1')), list(cascade.erased)
-    for platform, asked in (('windows', '?cascade=true'), (None, '?cascade=true'), ('ios', '')):
+    # A repeat with more than the first delete covered is in test_wider_delete_firestore.py.
+    for platform, asked in (('windows', query), (None, query), ('ios', '')):
         _delete_from(cascade, platform, asked)
     assert cascade.erased == erased and _tombstone(plane, 'c1') == first
     _delete_from(cascade, 'ios')
     # The row is gone, so a failed attempt would look finished to the next tap. The runner owes it instead.
     assert cascade.erased == erased and _erasure(plane, 'c1')
-    assert _tombstone(plane, 'c1') == {**first, 'erases_voice_samples': True}
+    assert _tombstone(plane, 'c1') == {**first, 'erases_voice_samples': True, 'delete_scope': 'everything'}
     _delete_from(cascade, 'ios')
     _drain_erasures(plane, cascade)
     assert cascade.erased == [*erased, 'c1'] and not _erasure(plane, 'c1')
@@ -376,9 +381,17 @@ def test_a_tap_on_a_conversation_that_a_merge_removed_changes_nothing(plane, cas
     assert cascade.erased == [] and _tombstone(plane, 'c1') == marker and 'erases_voice_samples' not in marker
 
 
+@pytest.fixture
+def unlisted(monkeypatch):
+    """No living conversation lists the ID. test_shared_conversation_audio.py runs the real queries."""
+    lookup = MagicMock(return_value=False)
+    monkeypatch.setattr(merged_sources, 'listed_by_a_living', lookup)
+    return lookup
+
+
 @pytest.mark.parametrize('road', ['at_once', 'accepted', 'held'])
 @pytest.mark.parametrize('taught', [True, False])
-@pytest.mark.usefixtures('stored_rows')
+@pytest.mark.usefixtures('stored_rows', 'unlisted')
 def test_a_row_that_a_merge_took_over_keeps_its_voices(plane, cascade, monkeypatch, road, taught):
     """A merge by hand removes its sources and leaves no marker. An old list on a phone still shows them."""
     plane.docs.pop(_conversation_path('c1'))
@@ -394,11 +407,12 @@ def test_a_row_that_a_merge_took_over_keeps_its_voices(plane, cascade, monkeypat
 
 
 @pytest.mark.usefixtures('stored_rows')
-def test_a_delete_waits_if_it_cannot_tell_whether_a_merge_took_the_row_over(plane, cascade, monkeypatch):
+def test_a_delete_waits_if_it_cannot_tell_whether_a_merge_took_the_row_over(plane, cascade, monkeypatch, unlisted):
     plane.docs.pop(_conversation_path('c1'))
     monkeypatch.setattr(conversations, 'has_voice_samples_taught_from', MagicMock(side_effect=ConnectionError))
     assert _accept_behind_peer(cascade).status_code == 503
     assert _tombstone(plane, 'c1') is None and cascade.erased == []
+    unlisted.assert_not_called()  # the merge check refused, before the lookup
 
 
 @pytest.mark.parametrize('road', ['at_once', 'accepted', 'held'])
@@ -1076,6 +1090,8 @@ def test_delete_holds_one_audio_gate_through_every_blob_delete(
     monkeypatch.setattr(storage, '_get_storage_client', lambda: _Client({'private': private}))
     monkeypatch.setattr(storage, 'get_canonical_audio_bucket', lambda: 'canonical')
     monkeypatch.setattr(storage.audio_purge, '_open_paths', lambda _: set())
+    monkeypatch.setattr(storage.audio_purge, '_left_before', lambda _: {})
+    monkeypatch.setattr(storage.audio_purge, '_is_needed_by', lambda uid, deleting, name: name != deleting)
     monkeypatch.setattr(_Blob, 'metadata', {'conversation_id': 'c1'}, raising=False)
     monkeypatch.setattr(conversations, 'delete_privacy_conversation_audio', storage.delete_privacy_conversation_audio)
     place_transaction = legal_holds._place_legal_hold_transaction.to_wrap
@@ -1295,6 +1311,7 @@ def test_non_cascade_delete_purges_primary_audio_under_audio_gate_without_cascad
     monkeypatch.delenv('BUCKET_AUDIO_DERIVED', raising=False)
     monkeypatch.setattr(storage, 'private_cloud_sync_bucket', 'private')
     monkeypatch.setattr(storage, '_get_storage_client', lambda: _Client({'private': private}))
+    monkeypatch.setattr(storage.audio_purge, '_left_before', lambda _: {})
     monkeypatch.setattr(conversations, 'delete_privacy_conversation_audio', storage.delete_privacy_conversation_audio)
 
     seen_gates = []

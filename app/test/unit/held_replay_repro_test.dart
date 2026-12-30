@@ -550,4 +550,24 @@ void main() {
     expect(commits, hasLength(1));
     expect((await (await reopen()).receipts(clock())).single.reason, 'commit_ineligible');
   });
+
+  test('a deferred live group keeps its request until the manifest offers it again', () async {
+    live = true;
+    held.add('sibling');
+    conflict = true;
+    expect((await drain()).committedUnits, 0);
+    final saved = commits.single;
+    held.clear();
+    conflict = false;
+    advance();
+    expect((await drain()).committedUnits, 0);
+    expect((await (await reopen()).receipts(clock())).single.reason, 'commit_ineligible');
+    expect(commits, hasLength(1));
+    held.addAll(['speech', 'sibling']);
+    advance(24 * 60 + 6);
+    expect((await drain()).committedUnits, 2);
+    expect(commits, [saved, saved]);
+    expect(downloads, held);
+    expect(await (await reopen()).receipts(clock()), isEmpty);
+  });
 }

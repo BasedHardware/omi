@@ -108,6 +108,8 @@ def merge_rule(current: dict[str, Any] | None, entry: dict[str, Any], changes: d
     payload = rule.get('payload')
     if payload is not None:
         json.loads(payload)  # must be valid JSON text
+    if previous.get('uid_payloads'):
+        rule['uid_payloads'] = dict(previous['uid_payloads'])
     rule['allow_uids'] = sorted(set(rule.get('allow_uids') or ()))
     rule['deny_uids'] = sorted(set(rule.get('deny_uids') or ()))
     rule['surfaces'] = list(entry['surfaces'])
@@ -291,7 +293,9 @@ def cmd_preview(args: argparse.Namespace) -> None:
             'percentage': 100 * enabled / PREVIEW_UID_COUNT,
         }
     # Show rule settings without emitting stored account identifiers.
-    public_rule = {key: value for key, value in proposed.items() if key not in ('allow_uids', 'deny_uids')}
+    public_rule = {
+        key: value for key, value in proposed.items() if key not in ('allow_uids', 'deny_uids', 'uid_payloads')
+    }
     _print(
         {
             'rule': {
@@ -299,11 +303,23 @@ def cmd_preview(args: argparse.Namespace) -> None:
                 **public_rule,
                 'allow_count': len(rule.allow_uids),
                 'deny_count': len(rule.deny_uids),
+                'uid_payload_count': len(rule.uid_payloads),
             },
             'synthetic_uid_count': PREVIEW_UID_COUNT,
             'exposure': exposure,
         }
     )
+
+
+def _uid_payloads(entry: dict[str, Any], stored: dict[str, str], args: argparse.Namespace) -> dict[str, str]:
+    given = dict(args.uid_payload or ())
+    if given and entry['surfaces'] != ['mobile']:
+        # A server reader takes one payload for everyone; only a phone is answered per account.
+        raise FlagCliError('--uid-payload requires a mobile-only flag')
+    for text in given.values():
+        json.loads(text)  # must be valid JSON text
+    dropped = set(args.no_uid_payload or ())
+    return {uid: text for uid, text in {**stored, **given}.items() if uid not in dropped}
 
 
 def cmd_set(args: argparse.Namespace) -> None:
@@ -330,6 +346,9 @@ def cmd_set(args: argparse.Namespace) -> None:
         rule['payload'] = None
     rule['allow_uids'] = sorted((set(rule['allow_uids']) | set(args.allow or ())) - set(args.unallow or ()))
     rule['deny_uids'] = sorted((set(rule['deny_uids']) | set(args.deny or ())) - set(args.undeny or ()))
+    uid_payloads = _uid_payloads(entry, rule.pop('uid_payloads', {}), args)
+    if uid_payloads:
+        rule['uid_payloads'] = uid_payloads
     if args.key in sequence_config.SWITCH_KEYS and current is None and not (args.active or args.inactive):
         # A new rule is inactive unless told otherwise, and inactive turns this push off.
         raise FlagCliError(f'{args.key}: this rule is its push\'s switch; say --active or --inactive')
@@ -513,7 +532,11 @@ def _enrolment(key: str, rule: dict[str, Any], args: argparse.Namespace, now: da
 
 
 def _public_rule(rule: dict[str, Any]) -> dict[str, Any]:
-    shown = {name: value for name, value in rule.items() if name not in ('allow_uids', 'deny_uids', 'payload')}
+    shown = {
+        name: value
+        for name, value in rule.items()
+        if name not in ('allow_uids', 'deny_uids', 'payload', 'uid_payloads')
+    }
     experiment = dict(json.loads(rule['payload'])[flag_experiments.CONFIG_FIELD])
     experiment['overrides'] = len(experiment.get('overrides') or {})
     return {
@@ -654,6 +677,10 @@ def main(argv: list[str] | None = None) -> int:
     payload = p_set.add_mutually_exclusive_group()
     payload.add_argument('--payload', help='JSON text served with the flag when it is on')
     payload.add_argument('--no-payload', action='store_true')
+    p_set.add_argument(
+        '--uid-payload', nargs=2, action='append', metavar=('UID', 'JSON'), help='payload for one admitted account'
+    )
+    p_set.add_argument('--no-uid-payload', nargs='+', metavar='UID')
     for name in ('allow', 'unallow', 'deny', 'undeny'):
         p_set.add_argument(f'--{name}', nargs='+', metavar='UID')
     p_set.add_argument('--mirror-posthog', action='store_true')

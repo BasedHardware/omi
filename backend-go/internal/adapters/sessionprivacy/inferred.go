@@ -44,6 +44,13 @@ func (s Store) verify(ctx context.Context, tx pgx.Tx, e *slice, uid, conversatio
 	return nil, errors.New("unknown conversation state")
 }
 
+// Only the already retired, bound session proves which chunks belonged to the
+// missing card. Do not touch provisional sessions or an outstanding lease.
+const expiredChunksSQL = `SELECT c.chunk_key FROM sessions s JOIN session_chunks c USING(uid,session_id)
+ WHERE s.uid=$1 AND s.conversation_id=$2 AND s.deleted_at IS NOT NULL
+ AND (c.lease_until IS NULL OR c.lease_until<=statement_timestamp())
+ AND (c.result IS NULL OR c.object_uri IS NOT NULL) ORDER BY c.chunk_key LIMIT $3`
+
 func (w *slice) requireExpired(ctx context.Context, uid, key string) error {
 	if w.Expired == nil || key == "" {
 		return errors.New("missing staging expiry check")

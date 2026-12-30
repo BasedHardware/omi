@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
+from utils.action_item_visibility import TASK_SOURCE_FIELDS
 from utils.other.list_budget import ListReadBudget, budgeted_stream_list
 
 from ._client import get_firestore_client
@@ -65,7 +66,7 @@ def get_action_items_sync_page(
         if not isinstance(after_id, str) or not after_id.strip() or '/' in after_id:
             raise ValueError('action item sync doc id is invalid')
         query = query.start_after({'updated_at': after_dt, '__name__': collection.document(after_id)})
-    query = query.select(list(ACTION_ITEMS_LIST_SELECT_FIELDS)).limit(limit + 1)
+    query = query.select([*ACTION_ITEMS_LIST_SELECT_FIELDS, *TASK_SOURCE_FIELDS]).limit(limit + 1)
 
     shown: List[Tuple[Any, Dict[str, Any]]] = []
     docs = budgeted_stream_list(query, budget)

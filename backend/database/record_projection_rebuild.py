@@ -5,13 +5,25 @@ import json
 from datetime import datetime, timezone
 
 from google.cloud import firestore
+from prometheus_client import Counter
 from google.api_core.exceptions import FailedPrecondition, NotFound
 
+from config.sync_playback_audio_files import pack_spans_enabled
+from models.playback_spans import matches_projection, pack_audio_file
 from database.go_conversation_purge import GO_SESSION_BINDING
 from database._client import get_firestore_client, run_transactional
 from utils.firestore_document_size import estimate_firestore_document_bytes, estimate_firestore_value_bytes
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason, assert_batch_write_allowed
 
+PLAYBACK_LIST_SAVES = Counter(
+    'omi_playback_list_saves_total',
+    'Attempts to save rebuilt playback lists',
+    ['caller', 'outcome'],
+)
+PACK_MISMATCH = Counter(
+    'omi_playback_span_roundtrip_failures_total',
+    'Projection writes refused because packed audio did not decode exactly',
+)
 COLLECTION = 'record_projection_rebuild_jobs'
 KIND = 'record_projection_rebuild_due'
 MAX_MARKERS_PER_BATCH = 256
@@ -169,8 +181,43 @@ def go_only(conversation_id, row) -> bool:
     return row.get(GO_SESSION_BINDING) == conversation_id and row.get('sync_merged_from') is None
 
 
+def verified_packing(files):
+    """Return the exact compact list, or refuse the write on any discrepancy."""
+    packed = [pack_audio_file(file) for file in files]
+    if not all(matches_projection(file, candidate) for file, candidate in zip(files, packed, strict=True)):
+        PACK_MISMATCH.inc()
+        return None
+    return packed
+
+
+def playback_too_large(row, patch):
+    for field, value in patch.items():
+        size = estimate_firestore_value_bytes(value)
+        if size > estimate_firestore_value_bytes(row.get(field) or []) and (
+            size > MAX_AUDIO_LIST_BYTES or estimate_firestore_document_bytes({**row, **patch}, None) > MAX_ROW_BYTES
+        ):
+            return True
+    return False
+
+
+def pack_for_save(row, files):
+    """Keep packed lists packed, even when the replacement fits without packing."""
+    packed = any(isinstance(f.get('chunk_spans'), str) for f in row.get('audio_files') or [])
+    if packed or (pack_spans_enabled() and playback_too_large(row, {'audio_files': files})):
+        return verified_packing(files)
+    return files
+
+
 def apply_projection(
-    uid, cid, payload, *, expected_audio_files, firestore_client=None, skip_unchanged=False, chunks_only=False
+    uid,
+    cid,
+    payload,
+    *,
+    expected_audio_files,
+    firestore_client=None,
+    skip_unchanged=False,
+    chunks_only=False,
+    guard=None
 ):
     """Deletion intent and projection CAS share the commit. ``too_large`` wrote nothing: the row keeps the list it
     has, and pieces past it stay stored but unlisted."""
@@ -188,7 +235,12 @@ def apply_projection(
         if row.get('deleted') or row.get('discarded') or row.get('private_cloud_sync_enabled') is False:
             return False
         try:
-            assert_batch_write_allowed(client, tx, uid, conversation_ids=(cid,))
+            if guard is None:
+                assert_batch_write_allowed(client, tx, uid, conversation_ids=(cid,))
+            else:
+                snapshots = {}
+                assert_batch_write_allowed(client, tx, uid, conversation_ids=(cid,), live=True, snapshots=snapshots)
+                guard(tx, row, snapshots['user'])
         except BatchPrivacyBlocked as blocked:
             if blocked.reason in {
                 BatchPrivacyReason.ACCOUNT_DELETED,
@@ -204,18 +256,17 @@ def apply_projection(
             raise AudioFilesChanged('audio projection changed')
         current = row.get('audio_files') or []
         projected = retain_aliases(payload['audio_files'], current)
+        projected = pack_for_save(row, projected)
+        if projected is None:
+            return None
+        if playback_too_large(row, {'audio_files': projected}):
+            return 'too_large'
         if skip_unchanged and projected == current:
             if row.get('record_upload_sessions'):
                 return None
             # An existing recording marker may owe a wake after a previous
             # write committed and the worker stopped before marking v3 pending.
             return 'wake_pending' if row.get('recording') else 'unchanged'
-        size = estimate_firestore_value_bytes(projected)
-        if size > estimate_firestore_value_bytes(current) and (
-            size > MAX_AUDIO_LIST_BYTES
-            or estimate_firestore_document_bytes({**row, 'audio_files': projected}, None) > MAX_ROW_BYTES
-        ):
-            return 'too_large'
         tx.update(ref, {'audio_files': projected})
         # A retained socket worker may still publish a later tail. Its existing
         # producer fence is read-only here: repair never clears or seals it.

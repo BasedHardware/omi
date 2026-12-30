@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Internal recovery guard preventing stale Android native batch journal sidecars from demoting terminal WAL rows or clearing transcript-only evidence."
+}

@@ -25,7 +25,7 @@ func (s SessionObjects) StagingExpired(ctx context.Context, uid, chunk string) (
 	return s.scanStaged(ctx, uid, chunk, nil)
 }
 
-// RemoveStaged addresses only the session staging subtree. A chunk key comes from the
+// RemoveStaged addresses both chunk stores within the same erase gate. A chunk key comes from the
 // owner's SQL rows and narrows a conversation purge to that chunk's versions.
 // It stops cleanly once spent says so, and reports whether everything is gone.
 func (s SessionObjects) RemoveStaged(ctx context.Context, uid, chunk string, spent func() bool) (bool, error) {
@@ -44,12 +44,18 @@ func (s SessionObjects) scanStaged(ctx context.Context, uid, chunk string, spent
 		}
 		prefix += chunk + "/"
 	}
-	for {
-		gone, err := s.deletePage(ctx, prefix, spent)
-		if err != nil || gone || spent == nil || spent() {
-			return gone, err
+	for _, root := range []string{prefix, heldPrefix(prefix)} {
+		for {
+			gone, err := s.deletePage(ctx, root, spent)
+			if err != nil || !gone && (spent == nil || spent()) {
+				return false, err
+			}
+			if gone {
+				break
+			}
 		}
 	}
+	return true, nil
 }
 
 func (s SessionObjects) deletePage(ctx context.Context, prefix string, spent func() bool) (bool, error) {

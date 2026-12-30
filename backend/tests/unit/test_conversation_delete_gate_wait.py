@@ -105,6 +105,17 @@ class _Collection:
     def document(self, document_id):
         return _Ref(self.client, f'{self.path}/{document_id}')
 
+    def where(self, *, filter):
+        assert filter.op_string == '=='
+        with self.client.lock:
+            rows = {path: dict(row) for path, row in self.client.docs.items() if path.rsplit('/', 1)[0] == self.path}
+        found = [
+            _Snapshot(row, _Ref(self.client, path))
+            for path, row in rows.items()
+            if row.get(filter.field_path) == filter.value
+        ]
+        return SimpleNamespace(select=lambda _fields: SimpleNamespace(stream=lambda: iter(found)))
+
 
 class _Transaction:
     def __init__(self, client):
@@ -622,6 +633,7 @@ def _real_route_app(monkeypatch):
     monkeypatch.setattr(conversations.conversations_db, 'get_conversation_raw_snapshot', lambda *a, **k: {})
     monkeypatch.setattr(conversations, 'retraction_can_be_skipped', lambda *args, **kwargs: True)
     monkeypatch.setattr(conversations.action_items_db, 'get_action_items_by_conversation', lambda *a, **k: [])
+    monkeypatch.setattr(conversations.action_items_db, 'get_action_items', lambda *a, **k: [])
     monkeypatch.setattr(conversations.action_items_db, 'delete_action_items_for_conversation', MagicMock())
     monkeypatch.setattr(deletion_batch_purge, 'is_conversation_batch_purge_dispatch_configured', lambda: True)
     app = FastAPI()

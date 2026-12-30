@@ -1,9 +1,11 @@
 """Cancel-flow stay offer endpoints (utils.retention_offer) and the cancel-flow offer test (utils.cancel_flow_offer)."""
 
 import logging
+import re
+from dataclasses import asdict
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel
 
 import database.users as users_db
@@ -84,9 +86,11 @@ class CancelFlowOfferRequest(BaseModel):
     reason: Optional[str] = None
 
 
-def _cancel_flow_response(arm: Optional[str], terms: Optional[cancel_flow_offer.Terms]) -> CancelFlowOfferResponse:
-    response = CancelFlowOfferResponse(experiment=cancel_flow_offer.OFFER_FLAG_KEY, arm=arm)
-    if arm == cancel_flow_offer.OFFER and terms is not None:
+def _cancel_flow_response(
+    arm: Optional[str], terms: Optional[cancel_flow_offer.Terms], experiment: str = cancel_flow_offer.OFFER_FLAG_KEY
+) -> CancelFlowOfferResponse:
+    response = CancelFlowOfferResponse(experiment=experiment, arm=arm)
+    if arm in (cancel_flow_offer.OFFER, cancel_flow_offer.EXTEND_OFFER) and terms is not None:
         response.offer = terms.offer
         response.group = terms.group
         response.trial_end = terms.trial_end
@@ -108,11 +112,11 @@ def get_cancel_flow_offer_endpoint(reason: Optional[str] = None, uid: str = Depe
         uid,
         reason,
         resolve=omi_flags.resolve,
-        terms=lambda: cancel_flow_offer.terms_for(subscription_id, reason),
+        terms=lambda extend=False: cancel_flow_offer.terms_for(subscription_id, reason, extend),
         paywall_tests=lambda: users_db.get_onboarding_paywall_test_arms(uid),
     )
     logger.info(f'cancel flow offer uid={uid} arm={decision.arm} reason={decision.reason}')
-    return _cancel_flow_response(decision.arm, decision.terms)
+    return _cancel_flow_response(decision.arm, decision.terms, decision.experiment)
 
 
 @router.post('/v1/payments/cancel-flow-offer', response_model=CancelFlowOfferResponse, response_model_exclude_none=True)
@@ -138,4 +142,97 @@ def accept_cancel_flow_offer_endpoint(
         raise HTTPException(status_code=500, detail="Could not apply the offer. Please try again.")
     # Firestore follows from Stripe's customer.subscription.updated webhook, as for the stay offer.
     logger.info(f'Cancel flow offer accepted uid={uid} offer={terms.offer}')
+    if terms.offer in cancel_flow_offer.EXTEND_OFFERS:
+        return _cancel_flow_response(cancel_flow_offer.EXTEND_OFFER, terms, cancel_flow_offer.EXTEND_FLAG_KEY)
     return _cancel_flow_response(cancel_flow_offer.OFFER, terms)
+
+
+# Separate endpoints keep released builds out of an experiment they cannot display.
+PAID_RENEWAL_KEY = 'cancel-paid-renewal'
+PAID_CONTROL_SHARE = 0.10
+
+
+class PaidRenewalOfferResponse(BaseModel):
+    """All amounts are USD cents and both dates are Unix seconds. Only treatment gets a redeemable quote."""
+
+    experiment: str = PAID_RENEWAL_KEY
+    arm: Optional[str] = None
+    plan: Optional[str] = None
+    quote_id: Optional[str] = None
+    amount: Optional[int] = None
+    regular: Optional[int] = None
+    currency: Optional[str] = None
+    due: Optional[int] = None
+    renews: Optional[int] = None
+    today: Optional[int] = None
+
+
+class PaidRenewalOfferRequest(BaseModel, extra='forbid'):
+    quote_id: str
+
+
+def _paid_arm(uid: str) -> Optional[str]:
+    rule = omi_flags.resolve(PAID_RENEWAL_KEY, uid)
+    if not rule or not rule.enabled:
+        return None
+    # Keep enrollment independent of assignment, including during a staged rollout.
+    return 'control' if omi_flags.rollout_hash('cancel-paid-renewal-arm', uid) < PAID_CONTROL_SHARE else 'offer'
+
+
+@router.get(
+    '/v1/payments/paid-renewal-offer', response_model=PaidRenewalOfferResponse, response_model_exclude_none=True
+)
+def get_paid_renewal_offer(response: Response, uid: str = Depends(auth.get_current_user_uid)):
+    """Check eligibility for both arms against the same Stripe preview before counting an exposure."""
+    from utils import paid_renewal
+
+    response.headers['Cache-Control'] = 'private, no-store'
+    empty = PaidRenewalOfferResponse()
+    arm = _paid_arm(uid)
+    if arm is None:
+        return empty
+    subscription = users_db.get_user_subscription(uid)
+    if not subscription or not subscription.stripe_subscription_id:
+        return empty
+    try:
+        quote = paid_renewal.quote(uid, subscription.stripe_subscription_id)
+    except ValueError:
+        return empty
+    except Exception as exc:
+        logger.warning('Paid renewal preview unavailable (%s)', type(exc).__name__)
+        raise HTTPException(status_code=503, detail='Offer preview unavailable.') from exc
+    if quote is None:
+        return empty
+    if arm == 'control':
+        return PaidRenewalOfferResponse(arm=arm, plan=quote.plan)
+    return PaidRenewalOfferResponse(arm=arm, **asdict(quote))
+
+
+@router.post(
+    '/v1/payments/paid-renewal-offer', response_model=PaidRenewalOfferResponse, response_model_exclude_none=True
+)
+def accept_paid_renewal_offer(
+    request: PaidRenewalOfferRequest, response: Response, uid: str = Depends(auth.get_current_user_uid)
+):
+    """Only the quote reference travels back. Stripe and the authenticated subscription determine the terms."""
+    from utils import paid_renewal
+
+    response.headers['Cache-Control'] = 'private, no-store'
+    subscription = users_db.get_user_subscription(uid)
+    if (
+        not subscription
+        or not subscription.stripe_subscription_id
+        or not re.fullmatch('[0-9a-f]{64}', request.quote_id)
+    ):
+        raise HTTPException(status_code=409, detail='Offer unavailable.')
+    try:
+        # Inside the customer lock a confirmed replay may still succeed after the switch is turned off.
+        quote = paid_renewal.accept(
+            uid, subscription.stripe_subscription_id, request.quote_id, lambda: _paid_arm(uid) == 'offer'
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail='Offer unavailable or changed.') from exc
+    except Exception as exc:
+        logger.warning('Paid renewal acceptance failed (%s)', type(exc).__name__)
+        raise HTTPException(status_code=503, detail='Could not confirm the offer. Please try again.') from exc
+    return PaidRenewalOfferResponse(arm='offer', **asdict(quote))

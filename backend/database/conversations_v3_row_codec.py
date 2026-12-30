@@ -71,6 +71,7 @@ def decode_row(uid, snapshot, *, data=None, defer_multipart=False, replay=None) 
         data['transcript_segments'] = segments
     if multipart:
         data[transcript_multipart.PRIOR_FIELD] = raw_transcript
+        data['_v3_multipart_parent_id'] = snapshot.id
         if defer_multipart:
             data[DEFERRED_PARTS] = (snapshot, transcript_multipart.current_read_deadline())
     if receipt is not None:
@@ -79,6 +80,7 @@ def decode_row(uid, snapshot, *, data=None, defer_multipart=False, replay=None) 
 
         data['_v3_task_receipt_bytes'] = estimate_firestore_value_bytes(receipt)
     data['_v3_revision'] = snapshot.update_time
+    data['_v3_created'] = getattr(snapshot, 'create_time', None) if data['id'] == snapshot.id else None
     data[collisions.FIELDS_KEY] = loaded_fields
     return data
 

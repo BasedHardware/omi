@@ -973,11 +973,15 @@ fi
 # A distinct runtime per suite prevents sequential residue as well as races.
 # These are never batched: batching would put two of them in one process, which
 # is precisely the sharing this cluster exists to prevent (#11511).
+# Like a parallel worker, the serial lane needs only one SwiftPM scratch.
+# Cloning and deleting the full build tree per suite adds minutes on CI.
+if [ "${#serial_suites[@]}" -gt 0 ]; then
+  serial_build_path="$suite_worker_dir/serial-worker.build"
+  copy_prebuilt_scratch "$package_root/.build" "$serial_build_path"
+fi
 for ((serial_index = 0; serial_index < ${#serial_suites[@]}; serial_index++)); do
   suite="${serial_suites[$serial_index]}"
-  serial_build_path="$suite_worker_dir/serial-$serial_index.build"
   serial_runtime_path="$suite_worker_dir/serial-$serial_index.runtime"
-  copy_prebuilt_scratch "$package_root/.build" "$serial_build_path"
   mkdir -p "$serial_runtime_path/home" "$serial_runtime_path/tmp"
   "$SCRIPT_PATH" __run_suite "$suite_log_dir" "$suite" "$serial_build_path" "$serial_runtime_path" || true
 done

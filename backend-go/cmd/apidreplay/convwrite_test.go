@@ -16,7 +16,15 @@ import (
 
 func TestConversationActionsPython(t *testing.T) {
 	replay(t, unpackCases(t, "convwrite"), func(_ *testing.T, e env) apix.Unit {
-		s := livepoll.New(e.Docs, e.Redis, e.Clock, crypt.New("test-encryption-secret-for-e2e-testing-32chars!"), func(k string) (string, bool) { v, ok := e.Variables[k]; return v, ok })
+		lookup := func(k string) (string, bool) { v, ok := e.Variables[k]; return v, ok }
+		s := livepoll.New(e.Docs, e.Redis, e.Clock, crypt.New("test-encryption-secret-for-e2e-testing-32chars!"), lookup, nil)
+		s.SetUsagePlane(e.Project, "")
+		// Only the recorder can exercise Python's legacy unlaunched policy.
+		// A selected apid unit rejects this configuration at construction.
+		if s.SubscriptionLaunch.IsZero() {
+			required := launchRequired(lookup)
+			s.LegacyUnlaunched = func(uid string) bool { return required == nil || !required(uid) }
+		}
 		if origin := e.Variables["FIREBASE_AUTH_EMULATOR_HOST"]; origin != "" {
 			s.WithOwnerLookup("demo-owner", origin)
 		}
@@ -27,30 +35,6 @@ func TestConversationActionsPython(t *testing.T) {
 		}
 		return convwrite.Actions(s)
 	})
-}
-
-// Only these four capped-plan cases differ. Keep Python's read ceiling even
-// when Go must refuse a request that would have healed and edited the note.
-func actionWrites(t *testing.T, c parityCase) int {
-	t.Helper()
-	var pythonStatus int
-	switch c.ID {
-	case "convwrite-title-allowance-below":
-		pythonStatus = 200
-	case "convwrite-title-allowance-at", "convwrite-title-allowance-above", "convwrite-title-allowance-own-key":
-		pythonStatus = 402
-	default:
-		if c.ExpectGo != nil {
-			t.Fatal("unexpected conversation action exception")
-		}
-		return c.Then.Cost.Writes
-	}
-	want := c.ExpectGo
-	if c.Then.Status != pythonStatus || want == nil || want.Status != 503 ||
-		want.Cost.Writes != 0 || len(want.FirestoreAfter) != 0 || len(want.RedisChanged) != 0 {
-		t.Fatal("expected a capped plan refusal without writes")
-	}
-	return 0
 }
 
 func checkSignals(t *testing.T, ctx context.Context, rdb *redisx.Client, uid string, after, want map[string]any) {

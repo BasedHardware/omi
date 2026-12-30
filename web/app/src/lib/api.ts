@@ -270,6 +270,14 @@ function isTruncated(response: Response): boolean {
   return response.headers.get('X-Omi-List-Truncated')?.toLowerCase() === 'true';
 }
 
+// /live records capture capability. Gallery reads must use the read-only route.
+export async function getLiveRecordingPreview(signal: AbortSignal) {
+  return fetchWithAuth<import('./omiApi.generated').ConversationsLiveResponse>(
+    '/v1/conversations/live/preview',
+    { signal, cache: 'no-store' },
+  );
+}
+
 export async function getConversations(
   params: GetConversationsParams = {},
 ): Promise<Conversation[]> {

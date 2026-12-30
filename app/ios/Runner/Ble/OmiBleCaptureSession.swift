@@ -318,10 +318,6 @@ struct OmiPendingVoiceQuestion {
     static func isSingleTap(_ value: Data) -> Bool { value.starts(with: [1, 0, 0, 0]) }
     static func isDoubleTap(_ value: Data) -> Bool { value.starts(with: [2, 0, 0, 0]) }
 
-    static func isAskGesture(_ value: Data, doubleTapAsks: Bool) -> Bool {
-        doubleTapAsks ? isDoubleTap(value) : isSingleTap(value)
-    }
-
     mutating func append(packet: Data) {
         guard packet.count > Self.headerSize, frames.count < Self.maxFrames else { return }
         frames.append(packet.subdata(in: packet.startIndex + Self.headerSize..<packet.endIndex))
@@ -355,5 +351,54 @@ struct OmiPendingVoiceQuestion {
         } catch {
             return false
         }
+    }
+}
+
+/// Mirrors Dart's `PendantButtonMapping` for background BLE taps while no Flutter engine runs.
+struct OmiPendantButtonMapping: Equatable {
+    static let endConversation = 0
+    static let muteUnmute = 1
+    static let starConversation = 2
+    static let askOmi = 3
+    static let none = 4
+
+    let singleTap: Int
+    let doubleTap: Int
+
+    static func resolve(enabled: Bool, singleTapCode: Int?, doubleTapCode: Int?) -> OmiPendantButtonMapping {
+        guard enabled else { return OmiPendantButtonMapping(singleTap: none, doubleTap: none) }
+        let resolvedDouble = doubleTapCode.flatMap { isKnownAction($0) ? $0 : nil } ?? endConversation
+        if let singleTapCode {
+            let resolvedSingle = isKnownAction(singleTapCode) ? singleTapCode : askOmi
+            return OmiPendantButtonMapping(singleTap: resolvedSingle, doubleTap: resolvedDouble)
+        }
+        if resolvedDouble == askOmi {
+            return OmiPendantButtonMapping(singleTap: none, doubleTap: askOmi)
+        }
+        return OmiPendantButtonMapping(singleTap: askOmi, doubleTap: resolvedDouble)
+    }
+
+    static func fromUserDefaults(_ defaults: UserDefaults = .standard) -> OmiPendantButtonMapping {
+        let enabled = defaults.object(forKey: "flutter.omiButtonActionsEnabled") as? Bool ?? true
+        return resolve(
+            enabled: enabled,
+            singleTapCode: storedInt(defaults, forKey: "flutter.singleTapAction"),
+            doubleTapCode: storedInt(defaults, forKey: "flutter.doubleTapAction")
+        )
+    }
+
+    func isAskTrigger(_ value: Data) -> Bool {
+        if OmiPendingVoiceQuestion.isSingleTap(value) { return singleTap == Self.askOmi }
+        if OmiPendingVoiceQuestion.isDoubleTap(value) { return doubleTap == Self.askOmi }
+        return false
+    }
+
+    private static func isKnownAction(_ code: Int) -> Bool {
+        (endConversation...none).contains(code)
+    }
+
+    private static func storedInt(_ defaults: UserDefaults, forKey key: String) -> Int? {
+        guard let value = defaults.object(forKey: key), !(value is Bool) else { return nil }
+        return (value as? NSNumber)?.intValue
     }
 }

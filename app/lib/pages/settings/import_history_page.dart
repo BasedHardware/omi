@@ -816,7 +816,7 @@ class _ImportHistoryPageState extends State<ImportHistoryPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
+      appBar: OmiPageBar(
         leading: const OmiBackButton(),
         title: Text(context.l10n.importData),
         actions: [
@@ -830,7 +830,8 @@ class _ImportHistoryPageState extends State<ImportHistoryPage> {
           ),
           Padding(
             padding: const EdgeInsets.only(right: OmiSpacing.xxs),
-            child: PullDownButton(
+            child: OmiSymbol(
+                child: PullDownButton(
               itemBuilder: (context) => [
                 PullDownMenuItem(
                   title: context.l10n.deleteImportedData,
@@ -849,7 +850,7 @@ class _ImportHistoryPageState extends State<ImportHistoryPage> {
                   showMenu();
                 },
               ),
-            ),
+            )),
           ),
         ],
       ),

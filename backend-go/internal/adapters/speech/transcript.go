@@ -81,8 +81,24 @@ func parseReply(body []byte, fallback string) (Transcript, error) {
 	for index := range out.Utterances {
 		out.Utterances[index].SpeakerFallback = speakerFallback
 	}
+	out.AudioDurationMS = reportedDuration(raw.Duration)
 	out.Language = detectLanguage(raw.Utterances, hasLong, fallback)
 	return out, nil
+}
+
+// Untrusted optional metadata must not change the success of parsing a transcript.
+func reportedDuration(raw json.RawMessage) float64 {
+	var ms float64
+	if json.Unmarshal(raw, &ms) != nil || ms <= 0 {
+		return 0
+	}
+	return ms
+}
+
+// CoversAudio allows half a second for the provider's duration estimate.
+// A missing or zero duration is inconclusive even on a shorter clip.
+func (t Transcript) CoversAudio(seconds float64) bool {
+	return t.AudioDurationMS > 0 && t.AudioDurationMS >= (seconds-0.5)*1000
 }
 
 func (raw vendorReply) validSilence() bool {

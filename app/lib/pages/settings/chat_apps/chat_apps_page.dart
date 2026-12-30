@@ -219,7 +219,7 @@ class _ChatAppsPageState extends State<ChatAppsPage> {
     }
 
     return Scaffold(
-      appBar: AppBar(leading: const OmiBackButton(), title: Text(l10n.chatAppsChannelsTitle)),
+      appBar: OmiPageBar(leading: const OmiBackButton(), title: Text(l10n.chatAppsChannelsTitle)),
       body: SafeArea(top: false, child: body),
       bottomNavigationBar: justConnected == null
           ? null

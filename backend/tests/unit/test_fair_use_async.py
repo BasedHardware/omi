@@ -1,6 +1,7 @@
 """Tests for async fair-use flows: classifier trigger, notification, and admin router."""
 
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -8,6 +9,7 @@ import pytest
 import routers.fair_use_admin as fair_use_admin_mod
 import utils.fair_use as fair_use_mod
 from models.fair_use import SoftCapTrigger
+from models.users import PlanType
 
 # Fake database.fair_use module. Referenced directly by some test bodies, and
 # patched onto the real fair_use module per-test by the autouse fixture below.
@@ -329,6 +331,59 @@ class TestFairUseStatusRestrictionExpiry:
         assert 'temporarily limited' in result['message']
         _fair_use_db.get_fair_use_state.assert_called_once_with('user1')
         _fair_use_db.update_fair_use_state.assert_not_called()
+
+
+class TestFairUseStatusPlanLimits:
+    """The status screen must show the limits the account is held to, and those depend on its plan."""
+
+    HOUR = 3600000
+
+    def setup_method(self):
+        _reset()
+        _fair_use_db.get_fair_use_state.return_value = {'stage': 'none'}
+
+    def _status(self, subscription):
+        lookup = (
+            {'side_effect': subscription} if isinstance(subscription, Exception) else {'return_value': subscription}
+        )
+        speech = {'daily_ms': self.HOUR, 'three_day_ms': 4 * self.HOUR, 'weekly_ms': 12 * self.HOUR}
+        with patch.object(fair_use_admin_mod, 'fair_use_db', _fair_use_db), patch.object(
+            fair_use_mod.users_db, 'get_existing_user_subscription', **lookup
+        ), patch.object(fair_use_admin_mod, 'get_rolling_speech_ms', return_value=speech), patch.object(
+            fair_use_admin_mod, 'get_dg_budget_status', return_value=TestFairUseStatusRestrictionExpiry._dg_budget()
+        ):
+            return fair_use_admin_mod.get_my_fair_use_status('user1')
+
+    def _assert_limits(self, result, caps_ms):
+        daily, three_day, weekly = (cap / self.HOUR for cap in caps_ms)
+        assert result['limits'] == {'daily_hours': daily, 'three_day_hours': three_day, 'weekly_hours': weekly}
+        assert result['usage_pct'] == {
+            'daily': round(1 / daily * 100, 1),
+            'three_day': round(4 / three_day * 100, 1),
+            'weekly': round(12 / weekly * 100, 1),
+        }
+
+    @pytest.mark.parametrize('plan', [PlanType.unlimited, PlanType.unlimited_v2])
+    def test_unlimited_plans_see_their_raised_limits(self, plan):
+        self._assert_limits(
+            self._status(SimpleNamespace(plan=plan)),
+            (
+                fair_use_mod.FAIR_USE_DAILY_SPEECH_MS_UNLIMITED,
+                fair_use_mod.FAIR_USE_3DAY_SPEECH_MS_UNLIMITED,
+                fair_use_mod.FAIR_USE_WEEKLY_SPEECH_MS_UNLIMITED,
+            ),
+        )
+
+    @pytest.mark.parametrize('subscription', [SimpleNamespace(plan=PlanType.basic), None, RuntimeError('unavailable')])
+    def test_everyone_else_sees_the_default_limits(self, subscription):
+        self._assert_limits(
+            self._status(subscription),
+            (
+                fair_use_mod.FAIR_USE_DAILY_SPEECH_MS,
+                fair_use_mod.FAIR_USE_3DAY_SPEECH_MS,
+                fair_use_mod.FAIR_USE_WEEKLY_SPEECH_MS,
+            ),
+        )
 
 
 class TestAdminSetStageRestrictExpiry:

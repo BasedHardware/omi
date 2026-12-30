@@ -173,6 +173,12 @@ Runs that are already going are not stopped, and user deletes go as usual. Nothi
 again, so the next normal one starts delayed runs. The brake sees slowness only once a minute, and it does not see
 slow requests that use neither Firestore nor this process.
 
+A start more than ten minutes ahead can make a delayed job look younger and put it later in the queue.
+In Grafana Explore on gmp-cloud-run, read `omi_batch_pipeline_privacy_post_window_future_starts` on the replica with
+the newest positive `omi_batch_pipeline_privacy_post_window_future_starts_observed_at_seconds`. A missing or stale
+count is unknown. The alert (silent route for now) fires after 30 minutes above zero or 24 hours without a count. Check the clock and
+reconciler count errors. Do not edit rows by hand.
+
 **What to watch.** `omi_batch_pipeline_privacy_post_window_overdue_seconds` is how far the oldest delayed job is past
 its plan. People under a legal hold are left out, because their jobs wait on purpose. The alert
 `omi-bpp-delayed-erasure-overdue` pages above 24 hours, and when nothing measured it for 24 hours. The reconciler log

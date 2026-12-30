@@ -76,6 +76,8 @@ def chat():
         "database.apps": MagicMock(),
         "database.auth": MagicMock(),
         "database.users": users,
+        "utils.agent_handoff": MagicMock(),
+        "utils.voice_inbox": MagicMock(),
         "utils.apps": MagicMock(),
         "utils.llm.chat": MagicMock(),
         "utils.llm.persona": MagicMock(),

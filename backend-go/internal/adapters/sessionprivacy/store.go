@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
+	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
 //go:embed migrations/002_privacy.sql
@@ -39,13 +40,14 @@ var purgeWaitSchema string
 
 // Store maintains session privacy projections and purge requests in Postgres.
 type Store struct {
-	pool *pgxpool.Pool
+	pool   *pgxpool.Pool
+	locked session.LockedUploads
 	// DiscardProvisional retires a device witness or an unacknowledged named placeholder.
 	DiscardProvisional func(ctx context.Context, uid, id string, device bool) error
 }
 
 // New constructs a privacy store using the supplied pool.
-func New(pool *pgxpool.Pool) Store { return Store{pool: pool} }
+func New(pool *pgxpool.Pool) Store { return Store{pool: pool, locked: session.LockedInDecember()} }
 
 // Check the Ready and PurgeReady dependencies in the catalogs. Even LIMIT 0
 // would take read locks on the application tables before the advisory lock. A missing
@@ -132,7 +134,8 @@ type Notice struct {
 	// With Refused (E2EE), outstanding work ends and its audio goes. A deletion grace
 	// period also refuses work, but can restore the outstanding chunks. Without Refused
 	// (cloud sync off), new uploads are refused, accepted ones are still transcribed and
-	// published, and each recording's audio goes once it is transcribed.
+	// published, and their audio waits in staging until its normal expiry. Only audio that
+	// arrived after the switch goes once it is transcribed.
 	PurgeStaging bool
 }
 
@@ -194,10 +197,10 @@ func (s Store) Apply(ctx context.Context, notice Notice) error {
 	})
 }
 
-// purgeTranscribedSQL schedules the audio that an owner with cloud sync off no longer needs. The
-// settlement of a later chunk schedules its own.
+// purgeTranscribedSQL schedules the transcribed audio that arrived after its owner turned cloud sync
+// off. The settlement of a later chunk schedules its own.
 const purgeTranscribedSQL = `UPDATE session_chunks c SET staging_purge_at=statement_timestamp()
-	FROM session_owner_privacy o WHERE o.uid=$1 AND o.purge_staging AND NOT o.refused AND c.uid=o.uid
+	FROM session_owner_privacy o WHERE o.uid=$1 AND NOT o.refused AND ` + pg.SessionAudioErased + ` AND c.uid=o.uid
 	  AND c.state='complete' AND c.object_uri IS NOT NULL AND c.staging_purge_at IS NULL`
 
 // liftDuties drops the cleanup that only a refusal or a deletion owed.

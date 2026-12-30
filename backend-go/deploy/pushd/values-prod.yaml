@@ -1,3 +1,4 @@
+GO_RECORDING_SHADOW: "false"
 environment: prod
 # SCA-5987: keep out of us-central1-f, which has no pusher, workerd or batch nodes (every hop
 # from it crosses zones). Rollback: delete this block.

@@ -2955,7 +2955,12 @@ def set_user_training_data_opt_in(uid: str, status: str):
 
 
 def get_user_valid_subscription(
-    uid: str, *, firestore_client: Any | None = None, provision: bool = True, include_promotions: bool = True
+    uid: str,
+    *,
+    firestore_client: Any | None = None,
+    provision: bool = True,
+    include_promotions: bool = True,
+    use_cache: bool = False,
 ) -> Optional[Subscription]:
     """
     Gets the user's subscription if it is currently valid for use.
@@ -2988,9 +2993,12 @@ def get_user_valid_subscription(
             subscription = get_user_subscription(uid, firestore_client=firestore_client)
     else:
         if include_promotions and get_existing_user_subscription is _DEFAULT_GET_EXISTING_USER_SUBSCRIPTION:
-            subscription, extra = get_existing_user_subscription_and_fields(
-                uid, (PROMO_FIELD,), firestore_client=firestore_client
+            reader = (
+                get_existing_user_subscription_and_fields_cached
+                if use_cache
+                else get_existing_user_subscription_and_fields
             )
+            subscription, extra = reader(uid, (PROMO_FIELD,), firestore_client=firestore_client)
             promo = extra.get(PROMO_FIELD)
         else:
             subscription = get_existing_user_subscription(uid, firestore_client=firestore_client)

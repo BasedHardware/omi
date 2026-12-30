@@ -22,12 +22,17 @@ func TestStagingRemovesOnlyExactVersionInChunkPrefix(t *testing.T) {
 	prefix := fmt.Sprintf("batch-pipeline/batch_pipeline_dev/session-staging/owners/%x/%s/", sha256.Sum256([]byte("owner")), key)
 	audio := prefix + "audio"
 	neighbor := strings.TrimSuffix(prefix, "/") + "-neighbor/audio"
+	cold := heldPrefix(audio)
+	siblingKey := strings.Repeat("b", 64)
+	siblingPrefix := strings.Replace(prefix, key, siblingKey, 1)
+	sibling := heldPrefix(siblingPrefix) + "audio"
 	const concurrentlyRemoved = 41
 	remaining := []*gcs.Object{
 		{Name: audio, Generation: concurrentlyRemoved},
 		{Name: audio, Generation: 42},
 		{Name: audio, Generation: 43},
 		{Name: neighbor, Generation: 44},
+		{Name: cold, Generation: 45}, {Name: sibling, Generation: 46},
 	}
 	var mu sync.Mutex
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -36,7 +41,9 @@ func TestStagingRemovesOnlyExactVersionInChunkPrefix(t *testing.T) {
 		query := r.URL.Query()
 		switch r.Method {
 		case http.MethodGet:
-			if query.Get("prefix") != prefix || query.Get("versions") != "true" {
+			scope := query.Get("prefix")
+			valid := scope == prefix || scope == heldPrefix(prefix) || scope == siblingPrefix || scope == heldPrefix(siblingPrefix)
+			if !valid || query.Get("versions") != "true" {
 				t.Errorf("wrong listing scope: %s", r.URL.RawQuery)
 				w.WriteHeader(http.StatusBadRequest)
 				return
@@ -53,13 +60,17 @@ func TestStagingRemovesOnlyExactVersionInChunkPrefix(t *testing.T) {
 			}
 		case http.MethodDelete:
 			generation := query.Get("generation")
-			if !strings.HasSuffix(r.URL.Path, "/o/"+audio) || generation == "" || query.Get("ifGenerationMatch") != generation {
+			target := audio
+			if strings.HasSuffix(r.URL.Path, "/o/"+cold) {
+				target = cold
+			}
+			if !strings.HasSuffix(r.URL.Path, "/o/"+target) || generation == "" || query.Get("ifGenerationMatch") != generation {
 				t.Errorf("wrong deletion scope: %s", r.URL)
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
 			for i, object := range remaining {
-				if object.Name != audio || generation != strconv.FormatInt(object.Generation, 10) {
+				if object.Name != target || generation != strconv.FormatInt(object.Generation, 10) {
 					continue
 				}
 				remaining = append(remaining[:i], remaining[i+1:]...)
@@ -85,6 +96,10 @@ func TestStagingRemovesOnlyExactVersionInChunkPrefix(t *testing.T) {
 	staging := SessionObjects{Objects: client.Objects, Bucket: "fixture", Namespace: "batch_pipeline_dev"}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
+	// The sibling has only a held copy. A read-only expiry check must still find it.
+	if gone, err := staging.StagingExpired(ctx, "owner", siblingKey); gone || err != nil {
+		t.Fatalf("held version: %t %v", gone, err)
+	}
 	if gone, err := staging.StagingExpired(ctx, "owner", key); gone || err != nil {
 		t.Fatalf("live versions: %t %v", gone, err)
 	}
@@ -94,8 +109,8 @@ func TestStagingRemovesOnlyExactVersionInChunkPrefix(t *testing.T) {
 	mu.Lock()
 	untouched := len(remaining)
 	mu.Unlock()
-	if untouched != 4 {
-		t.Fatalf("deleted after the time was up: %d versions left, want 4", untouched)
+	if untouched != 6 {
+		t.Fatalf("deleted after the time was up: %d versions left, want 6", untouched)
 	}
 	if gone, err := staging.RemoveStaged(ctx, "owner", key, func() bool { return false }); !gone || err != nil {
 		t.Fatalf("staged audio was not removed: gone=%t %v", gone, err)
@@ -105,7 +120,7 @@ func TestStagingRemovesOnlyExactVersionInChunkPrefix(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(remaining) != 1 || remaining[0].Name != neighbor || remaining[0].Generation != 44 {
-		t.Fatalf("remaining versions = %v, want only the neighboring object", remaining)
+	if len(remaining) != 2 || remaining[1].Name != sibling || remaining[0].Name != neighbor || remaining[0].Generation != 44 {
+		t.Fatalf("remaining versions = %v, want only the neighboring objects", remaining)
 	}
 }

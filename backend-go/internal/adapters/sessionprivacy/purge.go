@@ -333,13 +333,6 @@ const purgeChunksSQL = `SELECT chunk_key FROM (
 		AND c.metadata->>'conversation_id'=$2
 ) page ORDER BY chunk_key LIMIT $3`
 
-// Only the already retired, bound session proves which chunks belonged to the
-// missing card. Do not touch provisional sessions or an outstanding lease.
-const expiredChunksSQL = `SELECT c.chunk_key FROM sessions s JOIN session_chunks c USING(uid,session_id)
- WHERE s.uid=$1 AND s.conversation_id=$2 AND s.deleted_at IS NOT NULL
- AND (c.lease_until IS NULL OR c.lease_until<=statement_timestamp())
- AND (c.result IS NULL OR c.object_uri IS NOT NULL) ORDER BY c.chunk_key LIMIT $3`
-
 const knownPurgeSQL = `SELECT EXISTS(SELECT FROM sessions WHERE ` + matchesPurge + `)
 	OR EXISTS(SELECT FROM session_chunks WHERE uid=$1 AND session_id IS NULL AND state='silent' AND metadata->>'conversation_id'=$2)
 	OR EXISTS(SELECT FROM session_record_retention WHERE uid=$1 AND conversation_id=$2)`
@@ -451,7 +444,32 @@ func (w *slice) retireChunk(ctx context.Context, tx pgx.Tx, uid, conversation, k
 	return nil
 }
 
+func purgeRecordings(ctx context.Context, tx pgx.Tx, uid, conversation string) error {
+	// Erasure must work before manual migration 028 and with the shadow disabled.
+	// Probe independently so a missing table cannot abort the purge transaction.
+	var rows, receipts bool
+	if err := tx.QueryRow(ctx, `SELECT to_regclass('recordings') IS NOT NULL,
+ to_regclass('recording_facts_applied') IS NOT NULL`).Scan(&rows, &receipts); err != nil {
+		return err
+	}
+	if rows {
+		if _, err := tx.Exec(ctx, `DELETE FROM recordings WHERE uid=$1 AND ($2='' OR conversation_id=$2 OR session_id=$2
+ OR session_id IN (SELECT session_id FROM sessions WHERE `+matchesPurge+`))`, uid, conversation); err != nil {
+			return err
+		}
+	}
+	if receipts && conversation == "" {
+		if _, err := tx.Exec(ctx, "DELETE FROM recording_facts_applied WHERE uid=$1", uid); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func finishPurge(ctx context.Context, tx pgx.Tx, uid, conversation string) error {
+	if err := purgeRecordings(ctx, tx, uid, conversation); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx, "DELETE FROM sessions WHERE "+matchesPurge, uid, conversation); err != nil {
 		return err
 	}
