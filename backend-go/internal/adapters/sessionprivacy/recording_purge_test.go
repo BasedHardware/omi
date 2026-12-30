@@ -81,11 +81,53 @@ func TestRecordingOnlyPurgeKeepsKnownBounds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() {
+		if err := tx.Rollback(ctx); err != nil {
+			t.Error(err)
+		}
+	}()
 	if err := CheckRecordingParts(ctx, tx, "owner", []Capture{{Start: 15, End: 16}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := CheckRecordingParts(ctx, tx, "owner", []Capture{{Start: 13, End: 13.5}}); err == nil {
 		t.Fatal("accepted erased audio")
+	}
+}
+
+func TestFinishedConversationPurgeWithoutSessionAllowsFutureRecording(t *testing.T) {
+	s := openTestStore(t)
+	ctx := t.Context()
+	if err := s.EnqueueConversation(ctx, "owner", "gone"); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if worked, err := s.Purge(ctx, noHold(func(context.Context, string, string) error { return nil })); !worked || err != nil {
+			t.Fatalf("purge: %t %v", worked, err)
+		}
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := tx.Rollback(ctx); err != nil {
+			t.Error(err)
+		}
+	}()
+	var finished float64
+	if err := tx.QueryRow(ctx, `SELECT extract(epoch FROM finished_at)::float8 FROM session_privacy_purges
+		WHERE uid='owner' AND conversation_id='gone' AND capture_start_s IS NULL AND capture_end_s IS NULL`).Scan(&finished); err != nil {
+		t.Fatal(err)
+	}
+	check := func(start float64, id string) error {
+		return CheckRecordingParts(ctx, tx, "owner", []Capture{
+			{Start: start, End: start + 2}, {Start: start, End: start + 2, Target: id},
+		})
+	}
+	if err := check(finished+1, "new"); err != nil {
+		t.Fatalf("unrelated future recording refused: %v", err)
+	}
+	if check(finished+1, "gone") == nil || check(finished-1, "new") == nil {
+		t.Fatal("accepted a deleted target or a recording spanning the purge")
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
 )
 
+// RecordingOffer describes a framed upload and its optional custody proof.
 type RecordingOffer struct {
 	Readback []PartReadback          `json:"readback"`
 	Edges    []float64               `json:"edges"`

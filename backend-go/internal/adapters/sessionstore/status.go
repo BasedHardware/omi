@@ -282,6 +282,7 @@ type PartReadback struct {
 	Stored   string `json:"stored"`
 }
 
+// RecordingDispositions verifies the readback for each planned conversation cut.
 func RecordingDispositions(cuts []rules.RecordingCut, proof []PartReadback) ([]string, bool) {
 	if proof == nil {
 		return nil, true

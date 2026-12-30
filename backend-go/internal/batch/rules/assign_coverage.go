@@ -381,20 +381,8 @@ func RecordingCuts(edges []float64, rows, deleted []RecordingWindow, trusted boo
 	if !trusted || len(edges) < 2 || len(edges) > 200001 || len(rows) == 0 || len(rows) > 16 || len(deleted) > 64 {
 		return nil, false
 	}
-	for _, r := range append(slices.Clone(rows), deleted...) {
-		if r.ID == "" || !(r.Start > 0 && r.Start < r.End && r.End < math.MaxFloat64) {
-			return nil, false
-		}
-	}
-	for _, d := range deleted {
-		if d.Start < edges[len(edges)-1] && d.End > edges[0] {
-			return nil, false
-		}
-		for _, r := range rows {
-			if r.ID == d.ID {
-				return nil, false
-			}
-		}
+	if !recordingWindowsAllowed(edges, rows, deleted) {
+		return nil, false
 	}
 	// A frame may straddle a shared boundary, but never bridge a real
 	// gap or overlap. Only the outermost frames may overhang the file's windows.
@@ -405,6 +393,29 @@ func RecordingCuts(edges []float64, rows, deleted []RecordingWindow, trusted boo
 			return nil, false
 		}
 	}
+	return cutRecordingFrames(edges, rows)
+}
+
+func recordingWindowsAllowed(edges []float64, rows, deleted []RecordingWindow) bool {
+	for _, r := range append(slices.Clone(rows), deleted...) {
+		if r.ID == "" || !(r.Start > 0 && r.Start < r.End && r.End < math.MaxFloat64) {
+			return false
+		}
+	}
+	for _, d := range deleted {
+		if d.Start < edges[len(edges)-1] && d.End > edges[0] {
+			return false
+		}
+		for _, r := range rows {
+			if r.ID == d.ID {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func cutRecordingFrames(edges []float64, rows []RecordingWindow) ([]RecordingCut, bool) {
 	var cuts []RecordingCut
 	seen := map[string]bool{}
 	for i, a := range edges[:len(edges)-1] {
