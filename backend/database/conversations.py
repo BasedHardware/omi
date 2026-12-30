@@ -17,6 +17,7 @@ from database.conversation_epoch import EpochWriter, bump_conversation_epoch, bu
 from database import conversation_merge_policy
 from database import recording_writes
 from database import conversation_recorded_time, conversations_v3_backfill_runs, conversations_v3_fence
+from database import recording_facts
 from database import conversation_markers, home_feed_writer, home_visibility_index, pipeline_ledger
 from database.batch_privacy_masked_writes import masked_writes_enabled
 from utils.conversations import summary_delivery, lifecycle_clocks, terminal_settled
@@ -2121,6 +2122,7 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
                 transaction.update(conversation_ref, privacy_neutral_update(stamped, existing))
             else:
                 transaction.set(conversation_ref, stamped, merge=True)
+            recording_facts.summary(transaction, user_ref, conversation_data['id'], ledger_stages)
             return
 
         if idle_automatic:
@@ -2142,6 +2144,7 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
         stamped = home_visibility_index.stamp(with_creation_scope_index(write_data))
         conversation_headroom.make_space(transaction, conversation_ref, uid, {}, stamped)
         transaction.set(conversation_ref, stamped)
+        recording_facts.summary(transaction, user_ref, conversation_data['id'], ledger_stages)
 
     if run_preloaded_transactional(db, _write_processing_result) is False:
         return False
@@ -2655,6 +2658,7 @@ def persist_processing_result_with_lifecycle(
             transaction.update(conversation_ref, privacy_neutral_update(write_data, existing))
         else:
             transaction.set(conversation_ref, write_data, merge=True)
+        recording_facts.summary(transaction, user_ref, conversation_data['id'], ledger_stages)
         if notes_refresh_state_write is not None:
             state_document, state_update = notes_refresh_state_write
             transaction.set(state_document, state_update)
@@ -4460,16 +4464,10 @@ def delete_conversation_photos(uid: str, conversation_id: str) -> int:
     return deleted_count
 
 
-def delete_pipeline_ledger_row(uid: str, conversation_id: str) -> None:
-    """Remove the capture's sibling ledger row; a deleted capture must not leave one.
-
-    The ledger is a sibling collection, not a child of the conversation, so the
-    recursive child sweep in :func:`delete_conversation` never reaches it. A
-    failure is raised, not swallowed: a deletion that reports success must not
-    leave the user-owned row behind until its TTL. The delete is idempotent, so
-    the caller's retry completes it.
-    """
-    db.collection('users').document(uid).collection('pipeline_ledger').document(conversation_id).delete()
+def delete_pipeline_ledger_row(uid: str, conversation_id: str, *, enforce_legal_hold: bool = True) -> None:
+    recording_facts.delete_for_conversation(
+        uid, conversation_id, firestore_client=db, enforce_legal_hold=enforce_legal_hold
+    )
 
 
 def delete_conversation(uid, conversation_id, *, merged_into=None, erase_later=False, merge_claim=None):
@@ -4507,9 +4505,9 @@ def delete_conversation(uid, conversation_id, *, merged_into=None, erase_later=F
     # Corrections and the automatic summary retry marker are sibling owner documents, not children.
     user_ref.collection('transcript_corrections').document(conversation_id).delete()
     user_ref.collection('summary_auto_retry').document(conversation_id).delete()
-    # The in-flight ledger is also a sibling; the fence stops new writes but
-    # does not remove the row that already exists.
-    delete_pipeline_ledger_row(uid, conversation_id)
+    # The in-flight ledger is a sibling; merges preserve content and stay permitted under legal hold.
+    kwargs = {'enforce_legal_hold': False} if (merged_into or merge_claim) else {}
+    delete_pipeline_ledger_row(uid, conversation_id, **kwargs)
     invalidate_people_stats_cache(uid)
     from database.proactivity import purge_source_items
 

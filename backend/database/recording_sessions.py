@@ -18,6 +18,7 @@ from config.server_batch import owned as server_batch_owned
 from config import listen_reconnect
 from config.batch_pipeline_projection_rebuild import enabled as projection_debt_enabled
 
+from database import recording_facts
 from database import (
     conversations as conversations_db,
     mobile_batch_guard,
@@ -193,6 +194,10 @@ def _create_or_get_recording_session_txn(
             transaction.update(session_ref, renewal)
     else:
         transaction.create(session_ref, current)
+        if not (conversation or {}).get('deleted'):
+            recording_facts.emit_for_owner(
+                transaction, user_ref, binding['conversation_id'], 'open', origin_id=recording_session_id
+            )
 
     if conversation is not None and not conversation.get('deleted') and not listen_reconnect.producer(conversation):
         external_data = conversation.get('external_data')

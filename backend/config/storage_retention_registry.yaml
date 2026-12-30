@@ -45,6 +45,7 @@ firestore_collections:
   sync_archive_links_dev: {"retention_class": "user_data", "owner": "field:owner", "notes": "Pending archive links until resolved or owner erasure"}
   sync_archive_links_local: {"retention_class": "user_data", "owner": "field:owner", "notes": "Pending archive links until resolved or owner erasure"}
   sync_archive_links_offline: {"retention_class": "user_data", "owner": "field:owner", "notes": "Pending archive links until resolved or owner erasure"}
+  recording_facts: {"retention_class": "internal_ttl:7d", "notes": "Immutable workerd observations. Delete on drain, conversation deletion or account erasure."}
   recording_sessions: {"retention_class": "internal_ttl:30d", "notes": "Live capture session bookkeeping"}
   import_jobs: {"retention_class": "internal_ttl:30d", "notes": "Import job state", "owner": "field:uid"}
   conversation_search_index_jobs: {"retention_class": "user_data", "owner": "field:uid", "notes": "Pending search-index retries: account and conversation ids, no content. The worker deletes a row once the index confirms it"}
@@ -174,6 +175,7 @@ gcs_prefixes:
   raw-live/: {"retention_class": "user_data", "notes": "Raw live capture audio retained until user erasure"}
   audio-outbox/: {"retention_class": "user_data", "notes": "Outbox audio retained until user erasure"}
   syncing/: {"retention_class": "user_data", "notes": "Accepted sync staging held until durable custody"}
+  session-held/: {"retention_class": "user_data", "notes": "Per-chunk COLDLINE for unbounded cloud recordings only. Erase through session purge."}
   session-staging/: {"retention_class": "internal_ttl:7d", "notes": "Batch session staging scratch (Delete 7d)"}
   v1/spaces/: {"retention_class": "user_data", "notes": "Space lake content retained until explicit erasure"}
   staging-20261015-v1/: {"retention_class": "internal_ttl:1d", "notes": "Forward cache staging (Delete 1d)"}

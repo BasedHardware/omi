@@ -2815,7 +2815,7 @@ def delete_conversation(
     condition = None
     voice_samples_too = cascade and delete_was_tapped(http_request)
     everything = conversation_tombstones.DeleteScope.EVERYTHING
-    asked_again = wider = False
+    asked_again = wider = already_deleted = False
     if values:
         condition = conversation_tombstones.DeleteCondition(_parse_delete_revision(values), cascade, voice_samples_too)
     else:
@@ -2827,18 +2827,18 @@ def delete_conversation(
             if taken_over:
                 voice_samples_too = None  # the voices live on in the merged conversation
             # An app removed it by itself and left the voice samples. Now a person asks.
-            if deleted and observed_row is None and voice_samples_too:
+            gone = deleted and observed_row is None
+            if gone and voice_samples_too:
                 asked_again = conversation_tombstones.left_voice_samples(uid, conversation_id)
-            # The delete on record covered less than this one does.
             wider = deleted and cascade and wider_delete.adds(uid, conversation_id, everything)
             asked_again = asked_again or (wider and observed_row is None)
+            if (already_deleted := gone and not asked_again) and not _legal_hold_defers_delete(uid):
+                conversations_db.delete_pipeline_ledger_row(uid, conversation_id)
         except Exception as error:
             raise HTTPException(
                 status_code=503, detail='Conversation storage deletion is busy, please retry'
             ) from error
-        if (deleted and observed_row is None and not asked_again) or (
-            observed_row and observed_row.get('sync_merged_into')
-        ):
+        if already_deleted or (observed_row and observed_row.get('sync_merged_into')):
             return Response(status_code=204, headers={'X-Omi-Delete-Outcome': 'already_deleted'})
 
     try:

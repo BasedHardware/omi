@@ -1260,6 +1260,8 @@ def test_flattened_lineage_delete_purges_every_source(world, monkeypatch):
         }
         doc.collection('photos').document('ph').data = {'url': 'synthetic'}
         doc.collection('deepgram_streaming').document('seg').data = {'text': 'synthetic'}
+        facts = store.collection('users').document(UID).collection('recording_facts')
+        facts.document(f'fact-{cid}').data = {'conversation_id': cid}
 
     memory_map = {f'{cid}-mem': {'conversation_id': cid, 'text': 'synthetic'} for cid in ('p', 'n', 'g1', 'g2')}
     task_map = {
@@ -1336,6 +1338,7 @@ def test_flattened_lineage_delete_purges_every_source(world, monkeypatch):
         assert f'users/{UID}/conversations/{cid}' in deleted
         assert f'users/{UID}/conversations/{cid}/photos/ph' in deleted
         assert f'users/{UID}/conversations/{cid}/deepgram_streaming/seg' in deleted
+        assert f'users/{UID}/recording_facts/fact-{cid}' in deleted
         assert cid in calls['vector']
     assert sorted(calls['batch_purge']) == ['g1', 'g2', 'n']
     assert calls['survivor'] == ['p']

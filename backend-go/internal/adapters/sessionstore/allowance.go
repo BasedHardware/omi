@@ -15,7 +15,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
-// A parked chunk has no wake time. Its only audio copy is staged under the
+// A parked chunk has no wake time. Unless already preserved in session-held, its audio is under the
 // session-staging prefix, which the bucket lifecycle deletes at object age 7
 // days, so parking stamps a deadline 6 days after the earlier of admission and
 // staging; an expired chunk fails and is no longer offered as processable. A
@@ -23,8 +23,10 @@ import (
 // creation time in microseconds, so it bounds the staging age. A copy under a hold
 // is not deleted by age and does not count (reopenExpiredSQL).
 const parkedChunk = "(c.ready_at='infinity' OR c.allowance_deadline IS NOT NULL)"
-const parkDeadline = `LEAST(statement_timestamp()+interval '6 days',
- CASE WHEN c.object_generation>1000000000000000 AND NOT COALESCE(c.metadata ? 'held_copy',false) THEN to_timestamp(c.object_generation/1000000.0)+interval '6 days' END)`
+const preservedChunk = `c.object_uri LIKE '%/session-held/owners/%'`
+const parkDeadline = `CASE WHEN ` + preservedChunk + ` THEN NULL ELSE
+ LEAST(statement_timestamp()+interval '6 days',
+ CASE WHEN c.object_generation>1000000000000000 AND NOT COALESCE(c.metadata ? 'held_copy',false) THEN to_timestamp(c.object_generation/1000000.0)+interval '6 days' END) END`
 const heldChunk = `c.state='pending' AND NOT ` + byokChunk + ` AND
  (c.allowance_deadline IS NULL OR c.allowance_deadline>statement_timestamp()) AND
  (` + parkedChunk + ` OR ((c.route='gpu' OR COALESCE(c.metadata ? 'gpu_handover',false) OR COALESCE(c.metadata ? 'vendor_resend',false)) AND t.entitlement_check_at IS NOT NULL))`

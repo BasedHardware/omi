@@ -84,6 +84,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	objects := batchobjects.SessionObjects{Objects: storage.Objects, Bucket: s.bucket, Namespace: s.namespace, Codec: codec}
 	store.Plans = &sessionstore.PlanReader{Docs: docs, Clock: clock.System{}}
 	store.Copies = objects
+	configureRecording(startup, cfg, store, logger)
 	store.RegisterFinalTry(registry)
 	ops, intakes, invalid, steps, paidReleases := registerSessionMetrics(registry, store)
 	sampler, ages, custodyFailures, err := registerSamplers(registry, store, cfg)
@@ -371,7 +372,7 @@ func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
 		return
 	}
 	var group sync.WaitGroup
-	s.startVendors(ctx, &group)
+	s.startSessionLoops(ctx, logger, &group)
 	if s.chunkRecovery.on() && len(s.vendors) > 0 {
 		group.Go(func() {
 			l := &leader{dsn: s.ages.leader.dsn, secondError: true}
@@ -479,22 +480,4 @@ func (s *sessionRuntime) observeStep(phase string, err error) {
 		}
 		s.steps.WithLabelValues(phase, outcome).Inc()
 	}
-}
-
-func newDeletionMetrics(registry *prometheus.Registry) func(string, string) {
-	checks := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_session_vendor_deletion_checks_total", Help: "Deletion checks by boundary and outcome, including discarded provider replies."}, []string{"stage", "outcome"})
-	registry.MustRegister(checks)
-	return func(stage, outcome string) { checks.WithLabelValues(stage, outcome).Inc() }
-}
-
-func newServerTextMetrics(registry *prometheus.Registry) func(string, string) {
-	checks := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_session_server_text_checks_total",
-		Help: "Checks before sound reaches a recogniser whether its owner allows server text, by recogniser and outcome."}, []string{"recogniser", "outcome"})
-	for _, recogniser := range []string{"gpu", "vendor"} {
-		for _, outcome := range []string{"allow", "off", "unavailable"} {
-			checks.WithLabelValues(recogniser, outcome)
-		}
-	}
-	registry.MustRegister(checks)
-	return func(recogniser, outcome string) { checks.WithLabelValues(recogniser, outcome).Inc() }
 }

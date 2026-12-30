@@ -22,8 +22,7 @@ from utils.observability.queue_flow_transaction import stage_queue_rows, track_q
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
-from database import home_visibility_index
-from database import capture_end as capture_end_store
+from database import capture_end as capture_end_store, home_visibility_index, recording_facts
 from database.conversations_v3_projection_budget import (
     encoded_bytes as _encoded_bytes,
     log_largest_write,
@@ -2250,8 +2249,7 @@ def unique_claims(claims):
 # split on whichever fills first, so the source rewrites each batch repeats count against the request.
 BATCH_ROW_BYTES = 2 * 1024 * 1024
 BATCH_WRITE_BYTES = 8 * 1024 * 1024
-# Documents one transaction writes: its rows, every loaded source's claim update and the lease. Kept under
-# Firestore's 500-write commit cap now that a closure can hold hundreds of short windows.
+# Primary writes include rows, claims and the lease. The outbox shares Firestore's 500-write commit limit.
 BATCH_MAX_WRITES = 450
 
 
@@ -3056,6 +3054,7 @@ def commit_projection(
             guard_staged(row, f'users/{uid}/conversations/{cid}')
             stage_conversation_flow(tx, observed.get(cid) or {}, row)
             tx.set(coll.document(cid), row)
+            recording_facts.project(tx, coll.document(cid), row, key, len(batch_rows), BATCH_MAX_WRITES)
             written.add(cid)
         for cid, survivor in absorbed.items():
             stage_conversation_flow(tx, observed.get(cid) or {}, {'summary_due_at': None})
