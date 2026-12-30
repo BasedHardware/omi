@@ -42,10 +42,12 @@ func (d *Drain) Pass(ctx context.Context) error {
 		return nil
 	}
 	failure := runTenantGroups(ctx, page, drainWorkers, d.apply)
-	if len(page) < limit {
-		d.after = ""
-	} else {
-		d.after = page[len(page)-1].Path
+	if ctx.Err() == nil {
+		if len(page) < limit {
+			d.after = ""
+		} else {
+			d.after = page[len(page)-1].Path
+		}
 	}
 	return failure
 }

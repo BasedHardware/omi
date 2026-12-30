@@ -48,12 +48,13 @@ def landed(transaction, conversation_ref, notes_outputs, native_silent_finish) -
         emit(transaction, conversation_ref, 'words_saved' if notes_outputs else 'silent')
 
 
-def _projected_state(row: Optional[Mapping[str, Any]]) -> Optional[str]:
+def _projected_key(row: Optional[Mapping[str, Any]]) -> Optional[tuple[str, bool]]:
     if not row or row.get('deleted') or row.get('discarded'):
         return None
     if row.get('transcript_segments') or row.get('transcript_parts_present'):
-        ready = row.get('status') == 'completed' and bool((row.get('structured') or {}).get('overview'))
-        return 'visible' if ready else 'words_saved'
+        completed = row.get('status') == 'completed'
+        ready = completed and bool((row.get('structured') or {}).get('overview'))
+        return ('visible' if ready else 'words_saved', completed)
     return None
 
 
@@ -76,12 +77,12 @@ def project(
         return
     if not enabled():
         return
-    state = _projected_state(row)
-    if state is None:
+    key = _projected_key(row)
+    if key is None:
         return
-    if previous is not None and _projected_state(previous) == state:
+    if previous is not None and _projected_key(previous) == key:
         return
-    emit(transaction, conversation_ref, state)
+    emit(transaction, conversation_ref, key[0])
 
 
 def delete_for_conversation(
