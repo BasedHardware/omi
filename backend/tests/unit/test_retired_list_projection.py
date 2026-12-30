@@ -127,6 +127,7 @@ def test_real_conversation_route_preserves_locked_allowance_recovery(monkeypatch
             truncated=False,
             exhaustion_reason=None,
             remaining_seconds=30.0,
+            remaining_documents=1000,
             observe=lambda outcome: None,
         ),
     )

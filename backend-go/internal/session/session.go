@@ -139,6 +139,7 @@ type Chunk struct {
 
 // Session tracks the publication state of a group of captured chunks.
 type Session struct {
+	AllowanceHeld       bool
 	IncompleteRecord    bool // Retained multi-part admission still lacks at least one result.
 	UID                 string
 	ID                  string

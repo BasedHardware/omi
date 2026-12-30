@@ -793,3 +793,245 @@ async def test_synced_only_build(pair, monkeypatch, case):
         cards = [s for s in arm.coll.stream() if s.to_dict().get('v3_derived')]
     assert outcome == 'committed' and len(cards) == 1
     assert prompts and all(f'Synthetic line {n} ' in prompts[0] for n in range(3))
+
+
+@pytest.mark.parametrize('case', ['distant', 'non_person', 'person', 'skew'])
+def test_home_copy_work_is_local_to_the_card(pair, monkeypatch, case):
+    from database import transcript_pointer
+    from utils.conversations import recording_intervals as copies
+
+    arm = pair.old
+    uid = arm.user.id
+    words = (
+        'We moved the outdoor rehearsal into the empty auditorium. The stage crew will bring folding chairs tomorrow.'
+    )
+    for cid, mark in [
+        ('part', {} if case == 'non_person' else {'erases_voice_samples': True}),
+        ('merged', {'kept_by_merge': True, 'erases_voice_samples': True}),
+    ]:
+        arm.user.collection('deleted_conversations').document(cid).set(mark)
+        at = 1800 if case == 'distant' else 90 if case == 'skew' else 0
+        origin: dict = recording(cid, DAY + timedelta(seconds=at), 1, deleted_spans=[span(at, at + 6, cid)])
+        origin['transcript_segments'][0].update(text=words, speaker_id_scope='socket:0')
+        arm.coll.document(cid).set(origin)
+        if case != 'non_person':
+            break
+    rows = []
+    for i in range(50):
+        row: dict = recording(
+            f'c{i}',
+            DAY + timedelta(hours=i),
+            2,
+            recording=False,
+            v3_pending=False,
+            sync_content_revision=1,
+            deleted=False,
+            discarded=False,
+        )
+        row['transcript_segments'][0].update(text=words, speaker_id_scope='sync:wal')
+        if i == 0:
+            arm.coll.document(row['id']).set(row)
+        row.pop('transcript_segments')
+        rows.append(row)
+    evidence = Mock(wraps=copies.evidence)
+    decode = Mock(wraps=transcript_pointer.decode_stored_transcript)
+    monkeypatch.setattr(copies, 'evidence', evidence)
+    monkeypatch.setattr(transcript_pointer, 'decode_stored_transcript', decode)
+    load = Mock(side_effect=lambda ids: conversations.get_conversations_by_id_without_photos(uid, ids))
+    probes = {k: copies.probe(uid, k, 2.0) for k in copies.PROBE_FIELDS}
+    views = media_disclosure.page_views(uid, rows, None, load, prefetched={**probes, 'markers': True})
+    evidence.assert_called_once()
+    if case in ('person', 'skew'):
+        load.assert_called_once_with(['c0'])
+        assert list(views) == ['c0']
+        assert [s['id'] for s in views['c0']['transcript_segments']] == ['c0-s1']
+    else:
+        decode.assert_not_called()
+        load.assert_not_called()
+        assert views == {}
+
+
+@pytest.mark.parametrize('deleted', [False, True])
+def test_home_off_page_claim(pair, monkeypatch, deleted):
+    arm = pair.old
+    arm.user.collection('deleted_conversations').document('neighbor' if deleted else 'unrelated').set({'id': 'marker'})
+    arm.coll.document('source').set(
+        recording('source', DAY, 3, v3_pending=False, claims=[span(8, 22, 'card'), span(0, 8, 'neighbor')])
+    )
+    card = recording('card', DAY, 3, recording=False, v3_pending=False, v3_derived=True, v3_recording_ids=['source'])
+    load = Mock(wraps=media_disclosure.visible_cards)
+    monkeypatch.setattr(media_disclosure, 'visible_cards', load)
+    probes = dict.fromkeys(media_disclosure.copies.PROBE_FIELDS, [])
+    views = media_disclosure.page_views(arm.user.id, [card], None, Mock(), prefetched={**probes, 'markers': True})
+    if deleted:
+        load.assert_called_once()
+        assert [s['id'] for s in views['card']['transcript_segments']] == ['card-s1', 'card-s2']
+    else:
+        load.assert_not_called()
+        assert views == {}
+
+
+@pytest.mark.asyncio
+async def test_clean_home_prefetches_once(pair, monkeypatch):
+    arm = pair.old
+    arm.coll.document('card').set(
+        recording(
+            'card',
+            DAY,
+            2,
+            recording=False,
+            v3_pending=False,
+            v3_recording_ids=['source'],
+            v3_derived=True,
+            deleted=False,
+            discarded=False,
+            structured={'title': 'Colors'},
+        )
+    )
+    copies = media_disclosure.copies
+    read = conversations.get_conversations_without_photos
+    finished = []
+
+    def page(*args, **kwargs):
+        result = read(*args, **kwargs)
+        finished.append(True)
+        return result
+
+    def after_page(*args, **kwargs):
+        assert finished
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(conversations, 'get_conversations_without_photos', page)
+    original = copies.probe
+    probe = Mock(side_effect=after_page)
+    markers = Mock(wraps=media_disclosure.has_markers)
+    monkeypatch.setattr(copies, 'probe', probe)
+    monkeypatch.setattr(media_disclosure, 'has_markers', markers)
+    for name in ('budgeted_get_all', 'visible_cards'):
+        monkeypatch.setattr(media_disclosure, name, Mock(side_effect=AssertionError(name)))
+    async with client_for(arm.user.id, monkeypatch) as client:
+        response = await client.get('/v1/conversations?limit=50')
+    assert response.status_code == 200
+    assert [row['id'] for row in response.json()] == ['card']
+    assert sorted(call.args[1] for call in probe.call_args_list) == sorted(copies.PROBE_FIELDS)
+    markers.assert_called_once()
+
+
+@pytest.mark.parametrize('case', ['untrusted', 'erased', 'source_marker'])
+def test_home_keeps_withdrawal_checks(pair, monkeypatch, case):
+    arm = pair.old
+    row: dict = recording(
+        'card', DAY, 3, recording=False, v3_pending=False, v3_derived=True, v3_recording_ids=['source']
+    )
+    if case == 'untrusted':
+        row['capture_time_trust'] = 'untrusted'
+        monkeypatch.setattr(media_disclosure.pairing, 'resolve_pairing_anchor', lambda *a, **kw: None)
+    else:
+        marker = 'source' if case == 'source_marker' else 'other'
+        arm.user.collection('deleted_conversations').document(marker).set({'id': marker})
+    arm.coll.document('source').set(
+        recording(
+            'source',
+            DAY,
+            3,
+            v3_pending=False,
+            claims=[span(8, 22, 'card'), span(0, 8, 'neighbor')],
+            deleted=case == 'erased',
+            v3_audio_erased=case == 'erased',
+        )
+    )
+    probes = dict.fromkeys(media_disclosure.copies.PROBE_FIELDS, [])
+    views = media_disclosure.page_views(
+        arm.user.id, [row], None, Mock(), prefetched={**probes, 'markers': case != 'untrusted'}
+    )
+    assert views == {'card': None}
+
+
+@pytest.mark.asyncio
+async def test_home_checks_deletion_committed_during_admissions(pair, monkeypatch):
+    arm = pair.old
+    row: dict = recording(
+        'card',
+        DAY,
+        3,
+        recording=False,
+        v3_pending=False,
+        v3_derived=True,
+        v3_recording_ids=['source'],
+        deleted=False,
+        discarded=False,
+        structured={'title': 'Colors'},
+    )
+    arm.coll.document('card').set(row)
+    arm.coll.document('source').set(
+        recording('source', DAY, 3, v3_pending=False, claims=[span(8, 22, 'card'), span(0, 8, 'neighbor')])
+    )
+
+    def admit(*args, **kwargs):
+        arm.user.collection('deleted_conversations').document('neighbor').set({'id': 'neighbor'})
+        return {}
+
+    async with client_for(arm.user.id, monkeypatch) as client:
+        monkeypatch.setattr(routes.transcribing_hold, 'read_admissions', admit)
+        response = await client.get('/v1/conversations?limit=50')
+    assert response.status_code == 200
+    [card] = response.json()
+    assert [s['id'] for s in card['transcript_segments']] == ['card-s1', 'card-s2']
+
+
+def test_home_incomplete_copy_evidence_reloads_and_omits_cut(pair, monkeypatch):
+    arm = pair.old
+    uid = arm.user.id
+    later = DAY + timedelta(days=3)
+    words = 'Synthetic words about the meeting time and where we park'
+    arm.user.collection('deleted_conversations').document('old-part').set(
+        {'delete_scope': 'conversation', 'erases_voice_samples': True, 'deleted_at': DAY}
+    )
+    arm.user.collection('deleted_conversations').document('part').set(
+        {'delete_scope': 'conversation', 'erases_voice_samples': True, 'deleted_at': later}
+    )
+    c0: dict = recording('c0', DAY, 2, recording=False, v3_pending=False, sync_content_revision=1)
+    c1: dict = recording('c1', later, 2, recording=False, v3_pending=False, sync_content_revision=1)
+    c1['transcript_segments'][0].update(text=words, speaker_id_scope='sync:wal')
+    for row in (c0, c1):
+        arm.coll.document(row['id']).set(row)
+    unrelated = recording('unrelated', DAY, 1, v3_pending=False, deleted=True, deleted_spans=[span(0, 8, 'old-part')])
+    arm.coll.document('unrelated').set(unrelated)
+    blocked = recording(
+        'blocked',
+        later,
+        2,
+        v3_pending=False,
+        deleted=True,
+        send_blocked_spans=[{'start': later, 'end': later + timedelta(seconds=10), 'conversation_id': 'part'}],
+    )
+    blocked['transcript_segments'][0].update(text=words, speaker_id_scope='socket:0')
+    arm.coll.document('blocked').set(blocked)
+    rows = [dict(c0), dict(c1)]
+    for row in rows:
+        row.pop('transcript_segments')
+    copies = media_disclosure.copies
+    query_cls = type(arm.coll.where(filter=FieldFilter('started_at', '>=', DAY)))
+    stream = query_cls.stream
+    failed_once = False
+
+    def flaky_stream(self, *args, **kwargs):
+        nonlocal failed_once
+        if (
+            not failed_once
+            and self._limit == 65
+            and any(f.field.field_path == media_disclosure.SEND_BLOCKED for f in self._field_filters)
+        ):
+            failed_once = True
+            raise TimeoutError('transient cut query failure')
+        return stream(self, *args, **kwargs)
+
+    evidence = Mock(wraps=copies.evidence)
+    monkeypatch.setattr(query_cls, 'stream', flaky_stream)
+    monkeypatch.setattr(copies, 'evidence', evidence)
+    load = Mock(side_effect=lambda ids: conversations.get_conversations_by_id_without_photos(uid, ids))
+    views = media_disclosure.page_views(uid, rows, None, load)
+    assert failed_once
+    assert evidence.call_count == 2
+    assert set(load.call_args.args[0]) == {'c0', 'c1'}
+    assert [s['id'] for s in views['c1']['transcript_segments']] == ['c1-s1']

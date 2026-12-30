@@ -16,6 +16,14 @@ for manifest in "$disabled" "$(helm template dev-omi-workerd "$chart" --namespac
   [[ "$manifest" != *CONVERSATIONS_V3_AUDIO_PURGE_PAUSED* ]]
 done
 enabled="$(render --set migration.enabled=true)"
+for flag in GO_RECORDING_SHADOW GO_RECORDING_STATE_READS GO_OWNER_RETRY; do
+  [[ "$disabled" == *"{name: $flag, value: \"false\"}"* ]] ||
+    { echo "expected $flag to default off" >&2; exit 1; }
+done
+[[ "$disabled" == *'{name: GO_OWNER_RETRY_DAILY_HOURS, value: "1"}'* ]] ||
+  { echo 'expected a one-hour rolling retry budget' >&2; exit 1; }
+[[ "$(render --set-string GO_OWNER_RETRY_DAILY_HOURS=0.5)" == *'{name: GO_OWNER_RETRY_DAILY_HOURS, value: "0.5"}'* ]] ||
+  { echo 'retry budget override did not render' >&2; exit 1; }
 [[ "$disabled" == *'terminationGracePeriodSeconds: 65'* ]] ||
   { echo 'workerd requires 65s for drain, claim release and shutdown' >&2; exit 1; }
 for fragment in 'kind: Job'; do
@@ -275,6 +283,9 @@ for flag in GO_RECORDING_SHADOW SYNC_PART_CUSTODY SYNC_PART_TRANSCRIBE; do
   claims_ok '[]' "$switch" && claims_ok "$switch" '[]' && claims_ok "$switch" "${switch/false/true}" ||
     { echo "claims preflight refused $flag" >&2; exit 1; }
 done
+retry_env='[{"name":"GO_RECORDING_STATE_READS","value":"false"},{"name":"GO_OWNER_RETRY","value":"false"},{"name":"GO_OWNER_RETRY_DAILY_HOURS","value":"1"}]'
+claims_ok '[]' "$retry_env" && claims_ok "$retry_env" '[]' && claims_ok "$retry_env" "${retry_env/1/0.5}" ||
+  { echo 'claims preflight refused recording state or retry settings' >&2; exit 1; }
 coldline_env='[{"name":"GO_ALLOWANCE_COLDLINE_COPY_ENABLED","value":"false"}]'
 claims_ok '[]' "$coldline_env" && claims_ok "$coldline_env" '[]' ||
   { echo 'claims preflight refused GO_ALLOWANCE_COLDLINE_COPY_ENABLED' >&2; exit 1; }

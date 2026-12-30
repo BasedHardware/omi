@@ -21,6 +21,8 @@ environment_shared:
       - conversation.finalize.persisted
       - memory.canonical.mutate
       env:
+        GO_RECORDING_STATE_READS: {value: 'false', category: ops_kill}
+        GO_OWNER_RETRY: {value: 'false', category: ops_kill}
         GO_RECORD_SEAL: {value: 'false', category: ops_kill}
         GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
         SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
@@ -536,6 +538,8 @@ environment_shared:
       - memory.canonical.mutate
       values_file: backend/charts/pusher/{env}_omi_pusher_values.yaml
       env:
+        GO_RECORDING_STATE_READS: {value: 'false', category: ops_kill}
+        GO_OWNER_RETRY: {value: 'false', category: ops_kill}
         GO_RECORD_SEAL: {value: 'false', category: ops_kill}
         GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
         SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
@@ -781,6 +785,8 @@ environment_shared:
   region: us-central1
   desktop_backend:
     env:
+      GO_RECORDING_STATE_READS: {value: 'false', category: ops_kill}
+      GO_OWNER_RETRY: {value: 'false', category: ops_kill}
       GO_RECORD_SEAL: {value: 'false', category: ops_kill}
       GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
       SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
@@ -948,6 +954,8 @@ environment_shared:
             secret: SCREEN_FRAME_SIGNING_SECRET
             version: latest
         env:
+          GO_RECORDING_STATE_READS: {value: 'false', category: ops_kill}
+          GO_OWNER_RETRY: {value: 'false', category: ops_kill}
           GO_RECORD_SEAL: {value: 'false', category: ops_kill}
           GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
           SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
@@ -1377,6 +1385,8 @@ environment_shared:
             secret: GOOGLE_MAPS_API_KEY
             version: latest
         env:
+          GO_RECORDING_STATE_READS: {value: 'false', category: ops_kill}
+          GO_OWNER_RETRY: {value: 'false', category: ops_kill}
           GO_RECORD_SEAL: {value: 'false', category: ops_kill}
           GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
           SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
@@ -1764,6 +1774,8 @@ environment_shared:
             secret: OMI_LLM_GATEWAY_SERVICE_TOKEN
             version: latest
         env:
+          GO_RECORDING_STATE_READS: {value: 'false', category: ops_kill}
+          GO_OWNER_RETRY: {value: 'false', category: ops_kill}
           GO_RECORD_SEAL: {value: 'false', category: ops_kill}
           GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
           SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
@@ -2127,6 +2139,8 @@ environment_shared:
             secret: MEMORY_V3_CURSOR_SECRET
             version: latest
         env:
+          GO_RECORDING_STATE_READS: {value: 'false', category: ops_kill}
+          GO_OWNER_RETRY: {value: 'false', category: ops_kill}
           GO_RECORD_SEAL: {value: 'false', category: ops_kill}
           GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
           SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
@@ -2467,6 +2481,8 @@ environment_shared:
             secret: PINECONE_API_KEY
             version: latest
         env:
+          GO_RECORDING_STATE_READS: {value: 'false', category: ops_kill}
+          GO_OWNER_RETRY: {value: 'false', category: ops_kill}
           GO_RECORD_SEAL: {value: 'false', category: ops_kill}
           GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
           SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
@@ -2564,6 +2580,8 @@ environment_shared:
             secret: REDIS_DB_PASSWORD
             version: latest
         env:
+          GO_RECORDING_STATE_READS: {value: 'false', category: ops_kill}
+          GO_OWNER_RETRY: {value: 'false', category: ops_kill}
           GO_RECORD_SEAL: {value: 'false', category: ops_kill}
           GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
           SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
@@ -2636,6 +2654,8 @@ environment_shared:
             secret: POSTHOG_PROJECT_API_KEY
             version: latest
         env:
+          GO_RECORDING_STATE_READS: {value: 'false', category: ops_kill}
+          GO_OWNER_RETRY: {value: 'false', category: ops_kill}
           GO_RECORD_SEAL: {value: 'false', category: ops_kill}
           GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
           SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
@@ -2717,6 +2737,8 @@ environment_shared:
             secret: LIFECYCLE_EMAIL_SIGNING_SECRET
             version: latest
         env:
+          GO_RECORDING_STATE_READS: {value: 'false', category: ops_kill}
+          GO_OWNER_RETRY: {value: 'false', category: ops_kill}
           GO_RECORD_SEAL: {value: 'false', category: ops_kill}
           GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
           SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}

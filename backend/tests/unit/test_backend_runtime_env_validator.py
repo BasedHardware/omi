@@ -671,6 +671,8 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
         r'\n        {"name": "BATCH_PARKED_JOB_SWEEPER_ENABLED", "value": "true"},'
         r'\n        {"name": "DELETION_MARKER_FOUND_CACHE", "value": "false"},'
         r'\n        {"name": "BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED", "value": "true"},'
+        r'\n        {"name": "GO_RECORDING_STATE_READS", "value": "false"},'
+        r'\n        {"name": "GO_OWNER_RETRY", "value": "false"},'
         r'\n        {"name": "GO_RECORDING_SHADOW", "value": "false"},'
         r'\n        {"name": "SYNC_PART_CUSTODY", "value": "false"},'
         r'\n        {"name": "SYNC_PART_TRANSCRIBE", "value": "false"},'

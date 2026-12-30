@@ -71,6 +71,8 @@ canary:
     - {name: MEMORY_V3_CURSOR_SECRET, secret: prod-omi-backend-secrets, key: MEMORY_V3_CURSOR_SECRET}
     - {name: GO_BATCH_SESSION_UID_ALLOWLIST, secret: prod-omi-backend-secrets, key: GO_BATCH_SESSION_UID_ALLOWLIST}
   env:
+    - {name: GO_RECORDING_STATE_READS, value: "false"}
+    - {name: GO_OWNER_RETRY, value: "false"}
     - {name: DREAM_AGENT_ELIGIBILITY, value: "paid"}
     - {name: APID_MCP_FALLBACK_ORIGIN, value: "https://backend-integration-hhibjajaja-uc.a.run.app"}
     - {name: ADMIN_KEY_AUTH_ENABLED, value: "true"}
