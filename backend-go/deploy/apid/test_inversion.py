@@ -88,7 +88,7 @@ def test_predicates_and_existing_rules_count_against_budget():
 def test_missing_inventory_and_unsafe_options_refused():
     with pytest.raises(ValueError, match='route dumps'):
         wave_plan.go_default(staged(), GO, [])
-    with pytest.raises(ValueError, match='OPTIONS'):
+    with pytest.raises(ValueError, match=r'OPTIONS.*canary[.]plan[(]saved, 100, 100[)]'):
         wave_plan.go_default(live(canary.rule(100)), GO, PYTHON)
     with pytest.raises(ValueError, match='unsupported'):
         inversion.pattern('/v1/{id:int}')
@@ -118,3 +118,35 @@ def test_wider_wave_prefix_keeps_its_inverse_after_conversion():
     after = wave_plan.go_default(before, dump, PYTHON)
     assert urlmap.managed_weight(canary._matcher(after), routes, 10, 'prefix wave',
                                  (0, 10, 100), canary.INCUMBENT, canary.TARGET) == 100
+
+
+def test_guard_inverted_canary_and_dark_route():
+    before = wave_plan.convert(live(canary.rule(100)))
+    before.update(canary.plan(before, 100, 100))
+    go = [{'method': 'GET', 'path': canary.PATH, 'unit': 'updates'},
+          {'method': 'GET', 'path': '/dark/{id}', 'unit': 'dark'}]
+    after = wave_plan.go_default(before, go, PYTHON)
+    assert wave_plan.guard(after, ['updates'], apid=go, python=PYTHON)['routed'] == ['updates']
+    with pytest.raises(ValueError, match='drop routed units.*updates'):
+        wave_plan.guard(after, [], apid=go, python=PYTHON)
+    with pytest.raises(ValueError, match='route dumps'):
+        wave_plan.guard(after, ['updates'])
+    with pytest.raises(ValueError, match='expected Go route'):
+        wave_plan.guard(after, ['updates'], apid=[dict(go[0], unit='other'), go[1]], python=PYTHON)
+    rules = canary._matcher(after)['routeRules']
+    rules.remove(next(r for r in rules if r['matchRules'] == [{'pathTemplateMatch': '/dark/*'}]))
+    with pytest.raises(ValueError, match='unproven apid default'):
+        wave_plan.guard(after, ['updates', 'dark'], apid=go, python=PYTHON)
+
+
+def test_inverted_guard_checks_another_unit_under_a_wave_prefix():
+    before = wave_plan.convert(live())
+    wave = wave_plan.wave('2B')
+    canary._matcher(before)['routeRules'].append(urlmap.managed_rule(
+        wave_plan.routes(wave), wave_plan.priority('2B'), wave_plan.description('2B'),
+        100, canary.INCUMBENT, canary.TARGET))
+    go = [{'method': r['method'], 'path': r['pattern'], 'unit': r['unit']} for r in wave['routes']]
+    go.append({'method': 'GET', 'path': '/v2/desktop/releases/{id}/extra', 'unit': 'extra'})
+    after = wave_plan.go_default(before, go, PYTHON)
+    with pytest.raises(ValueError, match='drop routed units.*extra'):
+        wave_plan.guard(after, wave['allowlist'], apid=go, python=PYTHON)

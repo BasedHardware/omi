@@ -567,31 +567,54 @@ def plan(snapshot: dict, name: str, from_weight: int, to_weight: int, low_traffi
     return {'fingerprint': snapshot['fingerprint'], 'pathMatchers': matchers}
 
 
-def routed_units(snapshot: dict) -> set[str]:
+def routed_units(snapshot: dict, apid=(), python=()) -> set[str]:
     """The units that live URL-map rules send traffic to. Refuses an apid rule it cannot attribute."""
     matcher = canary._matcher(snapshot)
-    if matcher.get('defaultService') == canary.TARGET:
-        raise ValueError('the api.omi.me default service is apid')
+    inverted = matcher.get('defaultService') == canary.TARGET
+    if inverted:
+        snapshot = inversion.verified_source(snapshot, apid, python)
+        matcher = canary._matcher(snapshot)
+        owners = {}
+        for row in apid:
+            key = row['method'], row['path']
+            if key in owners or not row.get('unit'):
+                raise ValueError(f'unproven Go route owner for {key}')
+            owners[key] = row['unit']
+
+    def require(method, path, unit):
+        if inverted and owners.get((method, path)) != unit:
+            raise ValueError(f'expected Go route {method} {path} in {unit}')
+        units.add(unit)
+
     rules = matcher.get('pathRules', []) or matcher.get('routeRules', [])
     units, claimed = set(), []
     if canary.current_weight(snapshot):
-        units.add('updates')
+        require('GET', canary.PATH, 'updates')
         claimed += urlmap.managed_rules(matcher, canary.DESCRIPTION, {canary.PATH})
     for name, w in WAVES.items():
         if current_weight(snapshot, name):
-            units |= {r['unit'] for r in w['routes']}
+            for route in w['routes']:
+                require(route['method'], route['pattern'], route['unit'])
             claimed += urlmap.managed_rules(matcher, description(name), set(paths(w)))
     for r in rules:
         if canary._to_apid(r) and r not in claimed:
             raise ValueError(f'a live rule for {r.get("paths") or r.get("matchRules")} routes to apid '
                              'outside every reviewed stage')
+    if inverted:
+        # A specific Go handler can sit under a broader reviewed template or prefix.
+        # Count even conditional splits, without assuming a sample query or header.
+        matches = [m for rule in claimed for m in rule['matchRules']]
+        for (method, path), unit in owners.items():
+            if unit not in units and any(method in urlmap._methods(m) and
+                                         inversion.overlaps(inversion.pattern(path), m) for m in matches):
+                units.add(unit)
     return units
 
 
-def guard(snapshot: dict, allowlist: list[str], manifest: str | None = None) -> dict:
+def guard(snapshot: dict, allowlist: list[str], manifest: str | None = None, *, apid=(), python=()) -> dict:
     """The one refusal for a rolling apid install or rollback: the release about to run must
     still load every unit the URL map routes to apid. Anything else may roll while serving."""
-    routed = routed_units(snapshot)
+    routed = routed_units(snapshot, apid, python)
     missing = sorted(routed - set(allowlist))
     if missing:
         raise ValueError(f'the release would drop routed units {missing}; plan their routes to 0 first')
@@ -1009,6 +1032,8 @@ def main(argv: list[str]) -> int:
     r = sub.add_parser('guard')
     r.add_argument('snapshot', type=Path)
     r.add_argument('manifest', type=Path)
+    r.add_argument('--apid', type=Path)
+    r.add_argument('--python', type=Path)
     k = sub.add_parser('convert')
     k.add_argument('snapshot', type=Path)
     k.add_argument('--default-backend', choices=('backend', 'apid'), default='backend')
@@ -1072,7 +1097,8 @@ def main(argv: list[str]) -> int:
                 result = convert(snapshot)
         elif args.command == 'guard':
             manifest = args.manifest.read_text()
-            result = guard(json.loads(args.snapshot.read_text()), manifest_allowlist(manifest), manifest)
+            result = guard(json.loads(args.snapshot.read_text()), manifest_allowlist(manifest), manifest,
+                           apid=load(args.apid), python=load(args.python))
         elif args.command == 'plan':
             backend_env = json.loads(args.backend_env.read_text()) if args.backend_env else None
             result = plan(json.loads(args.snapshot.read_text()), args.wave, args.from_weight, args.to_weight,
