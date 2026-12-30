@@ -38,6 +38,7 @@ from database import (
     users as users_db,
 )
 import database.device_pairing_state as device_pairing_state_db
+from utils.other.firestore_transient import is_firestore_transient
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from omi_logging import trace_context
 from database._client import get_customer_firestore_client
@@ -500,6 +501,8 @@ async def run_conversation_batch_purge(
     try:
         outcome = await run_blocking(erasure_executor, run, job_id, generation)
     except Exception as e:
+        if is_firestore_transient(e):
+            return retry_response(RetryReason.DEPENDENCY_WARMING)
         # The obligation stays durable; the queue retries and the reconciler redrives.
         logger.warning(
             f'conversation_batch_purge handler: attempt {retry_count + 1} failed kind={kind} job={job_id} '
