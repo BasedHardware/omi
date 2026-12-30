@@ -25,9 +25,11 @@ instance's drain signal. The worker and API share these receipt operations.
   same owner rule as apid and rechecks the whole upload after commit. Transcript results
   wait for publication. See `TestSettleWakesOnlyCommittedTerminalUploads` and
   `TestSessionPublicationAndSummaryOnPostgresAndFirestore` in cmd/workerd.
-* `Poller` covers missed hints and older workers. One loop per instance batches every waited session handle
-  into one terminal check (`sessionstore.Store.Finished`, wired by `cmd/apid`) every
-  `PollEvery` (2 s), and reads nothing while no wait names one. A woken handle is then
+* `Poller` covers missed hints and older workers. One loop per instance checks up to
+  128 distinct owner/handle pairs per `sessionstore.Store.Finished` call, in sequence
+  with a 5 s timeout per call and a shared 10 s deadline. A failed read ends the pass.
+  The pause starts at 2 s, doubles on consecutive failures up to 30 s and resets on
+  success. The next pass starts at the first unchecked pair and wraps around. A woken handle is then
   reread with the tenant-scoped status read.
 * `Gate`, Python's `reliability_experiments.enabled` for `receipt_long_poll`: the flag
   store's rule, `rules.Evaluate` with no platform and the PostHog SHA-1 bucket.
@@ -46,5 +48,8 @@ instance's drain signal. The worker and API share these receipt operations.
 | A Go Batch session handle reads its session status; an absent session, any other handle or a legacy job is not found; a read failure or mismatched status is unavailable; writes are refused | `TestLookupReadsOnlyGoBatchSessions` |
 | The rollout bucket is Python's SHA-1 formula | `TestRolloutBucketMatchesPython` |
 | The gate evaluates the account's rule as `omi_flags.evaluate` does with no platform | `TestGateEvaluatesTheAccountsRule` |
-| One read per tick covers every waiter; nothing is read while idle; a new wait wakes an idle poller; each waiter gets only its own finished handles | `TestPollerBatchesEveryWaiterIntoOneReadPerTick` |
+| One read covers a small batch; nothing is read while idle; a new wait wakes an idle poller; each waiter gets only its own finished handles | `TestPollerBatchesEveryWaiterIntoOneReadPerTick` |
+| A failed batch retains earlier wakes, pauses for 2 s and resumes at the tail | `TestPollerBoundsReadsAndResumesAfterError` |
+| A stalled read times out after 5 s, retries back off until success and shutdown cancels an active read | `TestPollerTimeoutBackoffAndShutdown` |
+| Batches in a pass share a 10 s deadline | `TestPollerSharesDeadlineAcrossBatches` |
 | A session settled during the wait answers with workerd's status before the window ends | `checkSessionReceipt` in `cmd/apid` `TestCombinedHTTP` |
