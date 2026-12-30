@@ -147,23 +147,43 @@ class Contract(Fixture):
                 gate.qualify(roll)
             resolve.assert_not_called()
 
-    def test_seal_probes_both_pins_for_forward_and_inverse(self):
+    def test_seal_forward_probes_only_target_and_rollback_probes_neither(self):
         good = dict(contract=2, cases=gate.proof.EXPECTED_CASES, static=gate.proof.EXPECTED_STATIC)
         probe = Path(".github/scripts/producer_proof_contract_probe.py")
-        for run_id in ("0", "123"):
-            roll = replace(gate.parse(inputs(True)), run_id=run_id)
-            for results in ([good, good], [{}, good], [good, {}]):
-                with (
-                    self.subTest(run_id=run_id, results=results),
-                    patch.object(gate.proof, "resolve", side_effect=[{"revision": OLD}, {"revision": NEW}]),
-                    patch.object(gate.proof, "probe_image", side_effect=results) as check,
-                ):
-                    if all(results):
-                        gate.qualify(roll)
-                        self.assertEqual(check.call_args_list, [call(roll.prior, probe), call(roll.target, probe)])
-                    else:
-                        with self.assertRaisesRegex(gate.proof.Refused, "contract_mismatch"):
-                            gate.qualify(roll)
+        forward = replace(gate.parse(inputs(True)), run_id="0")
+
+        def fails_if_old(image, _probe):
+            # The image being replaced predates the stricter check; the target is compliant.
+            return {} if image == forward.prior else good
+
+        with (
+            patch.object(gate.proof, "resolve", side_effect=[{"revision": OLD}, {"revision": NEW}]) as resolve,
+            patch.object(gate.proof, "probe_image", side_effect=fails_if_old) as check,
+        ):
+            gate.qualify(forward)
+        self.assertEqual(resolve.call_args_list, [call(forward.prior), call(forward.target)])
+        self.assertEqual(check.call_args_list, [call(forward.target, probe)])
+
+        with (
+            patch.object(gate.proof, "resolve", side_effect=[{"revision": OLD}, {"revision": NEW}]),
+            patch.object(gate.proof, "probe_image", return_value={}) as check,
+        ):
+            with self.assertRaisesRegex(gate.proof.Refused, "contract_mismatch"):
+                gate.qualify(forward)
+        self.assertEqual(check.call_args_list, [call(forward.target, probe)])
+
+        inverse = replace(gate.parse(inputs(True)), run_id="123")
+        with (
+            patch.object(gate.proof, "resolve", side_effect=[{"revision": OLD}, {"revision": NEW}]) as resolve,
+            patch.object(gate.proof, "probe_image") as check,
+        ):
+            gate.qualify(inverse)
+        self.assertEqual(resolve.call_args_list, [call(inverse.prior), call(inverse.target)])
+        check.assert_not_called()
+
+        with patch.object(gate.proof, "resolve", return_value={"revision": OLD}):
+            with self.assertRaisesRegex(ValueError, "revision"):
+                gate.qualify(inverse)
 
     def test_batch_provenance_and_role_qualification(self):
         with patch.object(gate.proof, "resolve", return_value={"revision": NEW}):
