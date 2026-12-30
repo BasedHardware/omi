@@ -9,10 +9,10 @@ import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/services/wals.dart';
 import 'package:omi/services/wals/orphan_audio_export.dart';
+import 'package:omi/services/wals/wal_cold_history.dart' show walRowKey;
 import 'package:omi/utils/audio_player_utils.dart';
 import 'package:omi/utils/conversation_sync_utils.dart';
 import 'package:omi/utils/logger.dart';
-import 'package:omi/utils/waveform_utils.dart';
 
 enum LocalUploadOutcome { started, fairUseLimited, backendBusy, planRefused, failed, busy }
 
@@ -221,7 +221,6 @@ class LocalRecordingsProvider extends ChangeNotifier {
     await _readLedger();
   }
 
-  String? get currentPlayingId => _audio.currentPlayingId;
   bool get isProcessingAudio => _audio.isProcessingAudio;
   Duration get currentPosition => _audio.currentPosition;
   Duration get totalDuration => _audio.totalDuration;
@@ -229,7 +228,7 @@ class LocalRecordingsProvider extends ChangeNotifier {
 
   bool isPlaying(LocalRecording r) {
     final wal = _walFor(r);
-    return wal != null && _audio.isPlaying(wal.id);
+    return wal != null && _audio.isPlaying(wal);
   }
 
   bool canPlay(LocalRecording r) {
@@ -249,10 +248,18 @@ class LocalRecordingsProvider extends ChangeNotifier {
     if (_isPreparingShare) return;
     final wal = _walFor(r);
     if (wal == null) return;
+    final session = SharedPreferencesUtil().accountSession;
+    final key = walRowKey(wal);
+    bool current() {
+      final row = _walFor(r);
+      return !_disposed && session == SharedPreferencesUtil().accountSession && row != null && walRowKey(row) == key;
+    }
+
     _isPreparingShare = true;
     notifyListeners();
     try {
       await Future.delayed(const Duration(milliseconds: 16));
+      if (!current()) return;
       await _audio.ensureAudioFileExists(wal);
     } catch (e) {
       Logger.error('LocalRecordings: preparing share failed for ${r.fileName}: $e');
@@ -261,7 +268,7 @@ class LocalRecordingsProvider extends ChangeNotifier {
       if (!_disposed) notifyListeners();
     }
     try {
-      await _audio.shareAsAudio(wal);
+      if (current()) await _audio.shareAsAudio(wal);
     } catch (e) {
       Logger.error('LocalRecordings: share failed for ${r.fileName}: $e');
     }
@@ -312,6 +319,8 @@ class LocalRecordingsProvider extends ChangeNotifier {
   Future<({ShareResultStatus status, int saved, int skipped})> saveAllAudio(List<LocalRecording> recordings,
       {required Future<bool> Function(int count) confirmUnmatched,
       void Function(int done, int total)? onProgress}) async {
+    final session = SharedPreferencesUtil().accountSession;
+    final generation = _generation;
     final wals = [
       for (final r in recordings)
         if (_walFor(r) case final wal? when _audio.canPlayOrShare(wal)) wal,
@@ -322,6 +331,9 @@ class LocalRecordingsProvider extends ChangeNotifier {
       if (wals.isEmpty && orphans.isEmpty) throw StateError('No audio on this phone to save');
       final unmatched = orphans.where((f) => !f.matchesAccount).length;
       if (unmatched > 0 && !await confirmUnmatched(unmatched)) {
+        return (status: ShareResultStatus.dismissed, saved: 0, skipped: 0);
+      }
+      if (_disposed || generation != _generation || session != SharedPreferencesUtil().accountSession) {
         return (status: ShareResultStatus.dismissed, saved: 0, skipped: 0);
       }
       return _audio.shareLocalAudio(wals, orphans, onProgress: onProgress);
@@ -335,15 +347,7 @@ class LocalRecordingsProvider extends ChangeNotifier {
   Future<List<double>?> getWaveform(LocalRecording r) async {
     final wal = _walFor(r);
     if (wal == null) return null;
-    String? wavPath = _audio.getCachedAudioPath(wal.id);
-    if (wavPath == null && _audio.canPlayOrShare(wal)) {
-      wavPath = await _audio.ensureAudioFileExists(wal);
-    }
-    return compute(_generateWaveform, {'id': wal.id, 'path': wavPath});
-  }
-
-  static Future<List<double>?> _generateWaveform(Map<String, dynamic> params) {
-    return WaveformUtils.generateWaveform(params['id'] as String, params['path'] as String?);
+    return _audio.getWaveform(wal);
   }
 
   void clearUserData() {
@@ -355,6 +359,7 @@ class LocalRecordingsProvider extends ChangeNotifier {
     _rows.clear();
     _recordings = [];
     _lastCompletion = null;
+    unawaited(_audio.clearUserData());
     if (!_disposed) notifyListeners();
   }
 

@@ -91,7 +91,11 @@ def populate_speaker_names(
     Mutates conversation dicts in-place. Works with both single conversations
     (pass as [conv]) and lists. A list budget bounds person batch reads.
     """
-    user_name = get_user_name(uid, use_default=False) or ('User' if preserve_api_values else 'You')
+    user_name = (
+        get_user_name(uid, use_default=False, budget=budget)
+        if budget is not None
+        else get_user_name(uid, use_default=False)
+    ) or ('User' if preserve_api_values else 'You')
 
     all_person_ids: Set[str] = set()
     for conv in conversations:
@@ -121,7 +125,9 @@ def populate_speaker_names(
             seg['speaker_name'] = display.label(seg)
 
 
-def populate_folder_names(uid: str, conversations: List[Dict[str, Any]]) -> None:
+def populate_folder_names(
+    uid: str, conversations: List[Dict[str, Any]], *, budget: Optional[ListReadBudget] = None
+) -> None:
     """Add folder_name to conversations based on folder_id mappings.
 
     Mutates conversation dicts in-place. Batch-loads all folder IDs in one query.
@@ -136,7 +142,8 @@ def populate_folder_names(uid: str, conversations: List[Dict[str, Any]]) -> None
             conv['folder_name'] = None
         return
 
-    all_folders = folders_db.get_folders(uid)
+    folder_options = {'budget': budget} if budget is not None else {}
+    all_folders = folders_db.get_folders(uid, **folder_options)
     folder_map: Dict[str, str] = {str(f.id): str(f.name) for f in all_folders}
 
     for conv in conversations:
@@ -280,6 +287,7 @@ def redact_conversation_for_list(conv: Dict[str, Any]) -> Dict[str, Any]:
     # The authenticated detail route owns the live preview and its encrypted cache receipt.
     conv.pop('live_summary', None)
     conv.pop('v3_live_summary', None)
+    conv.pop('v3_early_name', None)
     redact_legacy_live_recap_sections(conv)
     _strip_match_scores(conv)
     if not conv.get('is_locked', False):
@@ -321,6 +329,7 @@ def redact_conversation_for_integration(conv: Dict[str, Any]) -> Dict[str, Any]:
     # The authenticated detail route owns the live preview and its encrypted cache receipt.
     conv.pop('live_summary', None)
     conv.pop('v3_live_summary', None)
+    conv.pop('v3_early_name', None)
     redact_legacy_live_recap_sections(conv)
     _strip_match_scores(conv)
     conv.pop('geolocation', None)
@@ -526,7 +535,12 @@ def serialize_datetimes(obj: Any) -> Any:
 
 def conversation_to_dict(conversation: Conversation) -> Dict[str, Any]:
     """Convert a Conversation to a JSON-safe dict with ISO datetime strings."""
-    return _strip_match_scores(serialize_datetimes(conversation.model_dump()))
+    payload = conversation.model_dump()
+    # Storage-mode dumps omit incomplete lists. Preserve the reason at both integration sinks.
+    if conversation.audio_status is not None:
+        payload['audio_status'] = conversation.audio_status
+        payload['audio_files'] = [file.model_dump() for file in conversation.audio_files]
+    return _strip_match_scores(serialize_datetimes(payload))
 
 
 # Allowlisted citation-card fields. A denylist cannot protect a field added

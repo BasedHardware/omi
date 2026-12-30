@@ -332,10 +332,11 @@ WITH spend AS (
          MAX(trial_credit_organic_delta_usd_day) AS trial_credit_organic_delta_usd_day,
          MAX(trial_conversion_rate_organic) AS trial_conversion_rate_organic
   FROM (SELECT * FROM `{p}.{ds}.plan_revenue_daily`
-        QUALIFY run_id = FIRST_VALUE(run_id) OVER (PARTITION BY date ORDER BY computed_at DESC, run_id DESC))
+        QUALIFY run_id = FIRST_VALUE(run_id) OVER (PARTITION BY date ORDER BY computed_at DESC, run_id DESC)) AS plans
   GROUP BY date
-  HAVING date < DATE '2026-12-01' OR COUNTIF(trial_credit_usd_day IS NULL
-    OR trial_credit_organic_delta_usd_day IS NULL OR prepaid_revenue_usd_day IS NULL) = 0
+  -- Qualify inputs because HAVING resolves bare names to the MAX aliases above.
+  HAVING date < DATE '2026-12-01' OR COUNTIF(plans.trial_credit_usd_day IS NULL
+    OR plans.trial_credit_organic_delta_usd_day IS NULL OR plans.prepaid_revenue_usd_day IS NULL) = 0
 ), daily AS (
   SELECT cost.* REPLACE (cost.complete AND (cost.date < DATE '2026-12-01' OR revenue.mrr_usd IS NOT NULL) AS complete),
          revenue.mrr_usd, revenue.mrr_usd / {dpm} AS revenue_day_usd,
@@ -1348,6 +1349,9 @@ def refresh_settled_plan_allocations(dates: list[str], bq_fn, load_replace_fn) -
 
 
 def main() -> None:
+    # Only the serial loader needs the lease slot. Independent pulls are read-only.
+    if AUTH_MODE == "cloudrun" and os.getenv("FINOPS_PRODUCER_LEASE"):
+        os.environ["FINOPS_LOADER_LEASE"] = os.environ["FINOPS_PRODUCER_LEASE"]
     ap = argparse.ArgumentParser()
     ap.add_argument("--derived", default=None, help="required except with --book-only")
     ap.add_argument("--raw", required=True)

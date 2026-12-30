@@ -14,6 +14,7 @@ import (
 
 // Invalidator brackets a write that can affect cached task lists.
 type Invalidator interface {
+	BumpListVersion(context.Context, string)
 	Begin(context.Context, string) func(context.Context, bool)
 }
 

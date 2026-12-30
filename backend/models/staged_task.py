@@ -7,6 +7,7 @@ Collection: users/{uid}/staged_tasks.
 """
 
 from datetime import datetime
+from models.visibility_response import VisibilityResponse
 from typing import Optional
 
 from pydantic import BaseModel, Field
@@ -30,7 +31,7 @@ class StagedTask(BaseModel):
     )
 
 
-class StagedTaskListResponse(BaseModel):
+class StagedTaskListResponse(VisibilityResponse):
     """Paginated list of staged tasks."""
 
     items: list[StagedTask] = Field(description='Staged tasks for the current page.')

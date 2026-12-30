@@ -42,6 +42,7 @@ class CloudWindowEnding {
     final endsAt = response?.openPairingCloudWindowEndsAt;
     if (usage == null || endsAt == null || endsAt.difference(clock.now()) > notice) return null;
     if (!usage.showSubscriptionUI || usage.subscriptionStale || SharedPreferencesUtil().uid.isEmpty) return null;
+    if (usage.codePending) return null;
     final controller = OnDeviceTranscriptionController.instance;
     if (!controller.runnerEnabled || !(controller.model.engineResolved || controller.model.detectionFailed)) {
       return null;

@@ -10,6 +10,7 @@ import re
 from datetime import datetime, timezone
 from typing import List, Optional, Tuple
 
+from utils.conversations.index_delete_reason import delete_for
 from utils.executors import (
     cleanup_executor,
     db_executor,
@@ -599,7 +600,7 @@ def _cleanup_deleted_limitless_indexes(uid: str, deleted_ids: List[str], typesen
                 )
     for cid in typesense_ids:
         try:
-            delete_conversation_index_doc(uid, cid)
+            delete_for("explicit_delete", delete_conversation_index_doc, uid, cid)
         except Exception as exc:
             logger.warning(
                 'limitless delete search index failed uid=%s cid=%s error_class=%s',

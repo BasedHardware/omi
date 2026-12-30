@@ -136,16 +136,17 @@ def test_sidecars_attach_before_readiness_and_promotion_for_all_three_services(c
         assert '"backend-integration"' in exporter
 
 
-def test_integration_gmp_profile_adds_revision_attribution_and_batch_dispatch_counter():
+def test_integration_gmp_profile_preserves_revision_and_adds_batch_dispatch_counter():
     deploy = ROOT / 'backend' / 'deploy'
     shared = yaml.safe_load((deploy / 'cloud_run_gmp_sync.yaml').read_text())
     integration = yaml.safe_load((deploy / 'cloud_run_gmp_backend_integration.yaml').read_text())
-    assert shared['spec']['targetLabels']['metadata'] == ['service']
-    shared['spec']['targetLabels']['metadata'].append('revision')
+    assert shared['spec']['targetLabels']['metadata'] == ['service', 'revision']
     keep = shared['spec']['endpoints'][0]['metricRelabeling'][0]
     keep['regex'] = (
-        'omi_mcp_get_conversations_results_total|'
+        'omi_mcp_get_conversations_(results|read_failures)_total|'
         'list_read_(requests_total|documents_total|seconds_(bucket|sum|count))|'
+        # Only Integration trials the opt-in CPU sampler; the sync profiles drop it.
+        'omi_cpu_((group|module)_samples|(gc|handler|pool|process|sampler)_seconds)_total|'
         'omi_external_list_(http_requests|conversation_503)_total|' + keep['regex']
     )
     keep['regex'] = keep['regex'].replace(
@@ -154,6 +155,10 @@ def test_integration_gmp_profile_adds_revision_attribution_and_batch_dispatch_co
         '|batch_pipeline_.*|batch_realtime_webhook_dispatch_total|batch_compute_admission_stage_seconds_(bucket|count|sum)|',
         1,
     )
+    # Only backend-sync handles Cloud Tasks deliveries to V3 reconcile.
+    sync_only = '|reconcile_final_refusals'
+    assert keep['regex'].count(sync_only) == 1
+    keep['regex'] = keep['regex'].replace(sync_only, '', 1)
     assert integration == shared
 
 

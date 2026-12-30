@@ -585,6 +585,34 @@ class AppLocalizationsEn extends AppLocalizations {
       'This will unpair the device so it can be connected to another phone. You will need to go to Settings > Bluetooth and forget the device to complete the process.';
 
   @override
+  String get deviceLastKnownLocation => 'Last known location';
+
+  @override
+  String get deviceApproximateLocation => 'Approximate last location';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'Last seen $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'Last seen just now';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'Location saved $when, before it disconnected';
+  }
+
+  @override
+  String get openInMaps => 'Open in Maps';
+
+  @override
+  String get deviceSaveLastLocation => 'Save Last Location';
+
+  @override
+  String get deviceSaveLastLocationDesc => 'Allow location access to see where your device disconnects next time.';
+
+  @override
   String get deviceNotConnected => 'Device Not Connected';
 
   @override
@@ -1536,7 +1564,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get enterApiKey => 'Enter your API key';
 
   @override
-  String get storedLocallyNeverShared => 'Saved on this phone. Only sent to your transcription provider.';
+  String get storedLocallyNeverShared =>
+      'Your API key is stored on this phone and sent to your transcription provider.';
 
   @override
   String get host => 'Host';
@@ -9197,6 +9226,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get applyCodeToCurrentPlan => 'Apply to Current Plan';
 
   @override
+  String get monthlyProCodeOnly => 'This code is for the monthly Omi Pro plan.';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,
@@ -13658,13 +13690,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get connectChatGptTitle => 'Connect ChatGPT';
 
   @override
-  String get connectChatGptStepOpen => 'We open Omi in ChatGPT';
-
-  @override
   String get connectChatGptStepApprove => 'Tap Connect, then sign in to Omi';
 
   @override
-  String get connectChatGptStepReturn => 'Come back to Omi';
+  String get connectChatGptStepSend => 'Send the message we typed for you';
 
   @override
   String get openChatGpt => 'Open ChatGPT';
@@ -13714,11 +13743,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get copyPrompt => 'Copy Prompt';
 
   @override
-  String connectAgentActiveTitle(String name) {
-    return '$name Is Connected';
-  }
-
-  @override
   String revokeAgentKeyQuestion(String name) {
     return 'Revoke $name\'s Key?';
   }
@@ -13733,11 +13757,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get chatGptNeedsReconnect => 'Needs more access. Reconnect to fix.';
-
-  @override
-  String connectAgentWaitingTitle(String name) {
-    return '$name Hasn\'t Connected Yet';
-  }
 
   @override
   String get summaryNotSummarizedYet => 'Not summarized yet';
@@ -14035,7 +14054,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'The summary was written on this iPhone too.';
 
   @override
-  String get onDeviceWhyNoSummary => 'You keep everything on this phone, so there\'s no summary.';
+  String get onDeviceWhyNoSummary => 'Summaries are off for on-device transcripts, so there’s no summary.';
 
   @override
   String get onDeviceWhyCloudTitle => 'Why Omi Cloud wrote this summary';
@@ -14055,10 +14074,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get onDeviceRedoHint => 'Upgrade to Omi Pro for speaker separation and higher accuracy';
 
   @override
-  String get onDeviceKeepEverything => 'Keep everything on this phone';
+  String get onDeviceKeepEverything => 'Skip summaries for on-device transcripts';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'Transcripts only, no summaries';
+  String get onDeviceKeepEverythingSubtitle =>
+      'On-device transcripts get no automatic summary. Omi can still get audio from live transcription and cloud sync, and text when you chat, edit or turn this off.';
 
   @override
   String get onDeviceAfterLiveHours => 'When you reach your limit';
@@ -16128,6 +16148,19 @@ class AppLocalizationsEn extends AppLocalizations {
   String get activityOnThisPhone => 'On this phone';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'We couldn\'t tell which account made $count recordings on this phone. They stay on this phone.',
+      many: 'We couldn\'t tell which account made $count recordings on this phone. They stay on this phone.',
+      few: 'We couldn\'t tell which account made $count recordings on this phone. They stay on this phone.',
+      one: 'We couldn\'t tell which account made $count recording on this phone. It stays on this phone.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -16240,9 +16273,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Using another device? See all supported devices';
 
   @override
-  String get connectAgentChatApps => 'Chat Apps';
-
-  @override
   String get connectClaudeTitle => 'Connect Claude';
 
   @override
@@ -16253,6 +16283,30 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get connectClaudeStepApprove => 'Tap Add, then Connect, and sign in to Omi';
+
+  @override
+  String get connectClaudeStepRoutine => 'Name it Omi and paste what we copied';
+
+  @override
+  String get connectClaudeStepApi => 'Tap API, then Create';
+
+  @override
+  String get connectClaudeStepToken => 'Copy the token, come back and paste it';
+
+  @override
+  String get connectClaudePasteEmpty => 'Nothing to paste yet. Copy it in Claude first.';
+
+  @override
+  String get connectClaudeTokenMissing => 'That isn\'t the token. Copy it in Claude, then paste it here.';
+
+  @override
+  String get connectClaudeRejected => 'Claude didn\'t accept that token. Make a new one in Claude and paste it.';
+
+  @override
+  String get connectClaudeStepLink => 'Tap Done, copy the API link, come back and paste it';
+
+  @override
+  String get connectClaudeLinkMissing => 'That isn\'t the API link. Copy it in Claude, then paste it here.';
 
   @override
   String get connectClaudeOpen => 'Copy Link and Open Claude';
@@ -16727,9 +16781,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get connectAgentKeyWhat => 'Key';
 
   @override
-  String get connectAgentYourAgents => 'Other Agents';
-
-  @override
   String disconnectAgentQuestion(String name) {
     return 'Disconnect $name?';
   }
@@ -16757,6 +16808,12 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get onboardingAiToolsOther => 'Other';
+
+  @override
+  String get moreAgents => 'More Agents';
+
+  @override
+  String get moreApps => 'More Apps';
 
   @override
   String get connectAgentAgents => 'Agents';
@@ -17353,6 +17410,118 @@ class AppLocalizationsEn extends AppLocalizations {
   String get cancelOfferConfirmKeep => 'Keep My Plan';
 
   @override
+  String get cancelTrialTitle30 => 'Take 30 days, free';
+
+  @override
+  String get cancelTrialTitle45 => 'Take 15 more days, free';
+
+  @override
+  String get cancelTrialSub30 => 'A week goes by fast. Have the whole month on us.';
+
+  @override
+  String get cancelTrialSub45 => 'Not sure yet? Take your time, it\'s on us.';
+
+  @override
+  String get cancelTrialBadge => 'One-time offer';
+
+  @override
+  String get cancelTrialWas7 => '7 days';
+
+  @override
+  String get cancelTrialWas30 => '30 days';
+
+  @override
+  String get cancelTrialFree30 => '30 days\nfree';
+
+  @override
+  String get cancelTrialFree45 => '45 days\nfree';
+
+  @override
+  String get cancelTrialUnit => 'of Omi Pro';
+
+  @override
+  String get cancelTrialToday => '\$0 today';
+
+  @override
+  String get cancelTrialTodayBody => 'Everything in Pro stays unlocked.';
+
+  @override
+  String get cancelTrialReminder => 'No surprises';
+
+  @override
+  String get cancelTrialReminderBody => 'We\'ll remind you 3 days before it ends.';
+
+  @override
+  String cancelTrialTermsYear(String date, String price) {
+    return 'Free until $date, then $price/year. Cancel anytime before.';
+  }
+
+  @override
+  String cancelTrialTermsMonth(String date, String price) {
+    return 'Free until $date, then $price/month. Cancel anytime before.';
+  }
+
+  @override
+  String get cancelTrialAccept30 => 'Claim 30 Free Days';
+
+  @override
+  String get cancelTrialAccept45 => 'Claim 15 More Free Days';
+
+  @override
+  String cancelPaidTitleMonth(String price) {
+    return 'Your next month for $price';
+  }
+
+  @override
+  String get cancelPaidTitleYear => 'Half of next year is on us';
+
+  @override
+  String get cancelPaidSubtitle => 'Stay with Omi Pro and keep everything you have.';
+
+  @override
+  String cancelPaidAcceptMonth(String price) {
+    return 'Claim My $price Month';
+  }
+
+  @override
+  String get cancelPaidAcceptYear => 'Claim 6 Months Free';
+
+  @override
+  String get cancelPaidFreeYear => '6 months\nfree';
+
+  @override
+  String get cancelPaidUnitYear => 'on your next year';
+
+  @override
+  String get cancelPaidUnitMonth => 'for a full month of Omi Pro';
+
+  @override
+  String cancelPaidTodayYear(String date) {
+    return 'You\'re covered until $date.';
+  }
+
+  @override
+  String cancelPaidTodayMonth(String price, String date) {
+    return 'Your $price month starts $date.';
+  }
+
+  @override
+  String get cancelPaidFact => 'Everything stays unlocked';
+
+  @override
+  String get cancelPaidFactBody => 'Keep all of Omi Pro.';
+
+  @override
+  String cancelPaidTermsMonth(String price, String date, String renewal, String renewalDate) {
+    return '$price on $date, then $renewal/month from $renewalDate. Cancel anytime.';
+  }
+
+  @override
+  String cancelPaidTermsYear(String price, String date, String renewal, String renewalDate) {
+    return '$price for the year on $date, then $renewal/year from $renewalDate. Cancel anytime.';
+  }
+
+  @override
   String get deviceCalendarTitle => 'Device Calendar';
 
   @override
@@ -17917,18 +18086,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get leadAgentCopySetupPrompt => 'Copy Voice Setup Prompt';
 
   @override
-  String get leadAgentStatusListening => 'Lead · Listening';
-
-  @override
-  String get leadAgentStatusWebhook => 'Lead · Webhook';
-
-  @override
-  String get leadAgentStatusQueuing => 'Lead · Queuing offline';
-
-  @override
-  String get leadAgentStatusVoiceReady => 'Voice ready';
-
-  @override
   String leadAgentSentTo(String name) {
     return 'Sent to $name';
   }
@@ -18308,31 +18465,56 @@ class AppLocalizationsEn extends AppLocalizations {
   String get waitingForSound => 'Waiting for sound';
 
   @override
-  String get pendantButtonTitle => 'Pendant Button';
+  String get agentHandoffNotDelivered => 'Not delivered';
 
   @override
-  String get pendantButtonOmi => 'Omi (Default)';
+  String get agentHandoffUnconfirmedTitle => 'Not confirmed';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name may already have this. Check $name before you ask again.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name is at its limit';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name is not connected';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Not sent. Omi can\'t do this itself.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'Recent chat messages are sent too.';
+
+  @override
+  String get agentHandoffIncluded => 'Included in a later request.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Next time Omi sends right away, with recent messages if needed.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name will also answer your pendant button instead of Omi. You can change that in Integrations.';
+  }
+
+  @override
+  String get pendantButtonTitle => 'Pendant Button';
 
   @override
   String get pendantButtonOmiDetail => 'Answers your pendant button';
 
   @override
-  String get pendantButtonLiveWebhook => 'Live · Webhook';
-
-  @override
-  String get pendantButtonLiveListening => 'Live · Listening';
-
-  @override
-  String get pendantButtonQueuing => 'Ready · Queuing offline';
+  String pendantButtonPressOnce(String name) {
+    return 'Press once to talk to $name';
+  }
 
   @override
   String get pendantButtonNeedsSetup => 'Needs voice setup';
-
-  @override
-  String get pendantButtonSetUpAgent => 'Set up an agent for voice…';
-
-  @override
-  String get pendantButtonSetUpHint => 'Tap an agent in this list to connect it or copy its voice setup prompt.';
 
   @override
   String get pendantButtonSendTest => 'Send Test';
@@ -18373,4 +18555,42 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get updatePaymentMethod => 'Update payment method';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'Audio without a confirmed backup ($duration) may be lost permanently.';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi couldn’t include all your data. No file was shared.';
+
+  @override
+  String get exportSaveFailed => 'Couldn’t save the export on this device. Check available storage and try again.';
+
+  @override
+  String get syncInvalidFile => 'Omi couldn’t upload a file in this format. Contact support for help.';
+
+  @override
+  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+
+  @override
+  String get connectDotStepPaste => 'Paste the copied message into your Dot';
+
+  @override
+  String get connectDotSetUp => 'Set Up in Dot';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'Offline · Updated $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'Couldn\'t refresh · Updated $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'Last updated $time';
+  }
 }

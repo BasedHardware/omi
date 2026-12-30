@@ -35,7 +35,6 @@ import 'package:omi/env/env.dart';
 import 'package:omi/pages/action_items/action_items_page.dart';
 import 'package:omi/pages/action_items/services/action_item_export_service.dart';
 import 'package:omi/pages/action_items/widgets/task_selection_action_bar.dart';
-import 'package:omi/pages/apps/providers/add_app_provider.dart';
 import 'package:omi/pages/apps/widgets/capability_apps_page.dart';
 import 'package:omi/pages/chat/chat_route.dart';
 import 'package:omi/pages/chat/page.dart';
@@ -62,7 +61,6 @@ import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/integration_provider.dart';
-import 'package:omi/providers/messaging_channels_provider.dart';
 import 'package:omi/providers/people_provider.dart';
 import 'package:omi/providers/task_integration_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
@@ -76,6 +74,7 @@ import '../../integration_test/visual_audit/scenarios/capture.dart' show AuditCa
 import '../helpers/home_fixture_env.dart';
 import '../helpers/render_shells.dart';
 import '../helpers/reprocess_fakes.dart';
+import '../pages/settings/connect_agent/connect_agent_fixture.dart' show FakeAgentBackend;
 import '../support/pro_moment_fixture.dart';
 
 class _Temp extends PathProviderPlatform {
@@ -138,17 +137,6 @@ class _Reminders implements AppleRemindersService {
   Future<bool> requestPermission() async => grants;
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
-class _InertAddApp extends AddAppProvider {
-  @override
-  Future init({bool presetForConversationAnalysis = false, bool presetExternalIntegration = false}) async {}
-}
-
-class _NoChatApps extends MessagingChannelsProvider {
-  _NoChatApps() : super(readLocalFlag: (_) => false);
-  @override
-  Future<void> load() async {}
 }
 
 class _IdleDevice extends AuditDeviceProvider {
@@ -767,15 +755,13 @@ void main() {
   }
 
   Future<void> openCalendar(WidgetTester tester) async {
-    await pump(tester, const IntegrationsPage(), providers: [
+    await pump(tester, IntegrationsPage(service: FakeAgentBackend().service()), providers: [
       ChangeNotifierProvider<IntegrationProvider>.value(
         value: IntegrationProvider(
           fetchStatus: (key) async => IntegrationResponse(appKey: key, connected: false),
           persistPref: (_, __) async {},
         ),
       ),
-      ChangeNotifierProvider<AddAppProvider>(create: (_) => _InertAddApp()),
-      ChangeNotifierProvider<MessagingChannelsProvider>(create: (_) => _NoChatApps()),
     ]);
     await settleRenderFrames(tester, frames: 20);
     await shot(tester, '08-calendar-1-before');

@@ -1,0 +1,5 @@
+{
+  "changes": [
+    "Conversations now return to the list after a failed or rolled-back merge, even when they were on an older page."
+  ]
+}

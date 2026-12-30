@@ -1,0 +1,3 @@
+{
+  "change": "Goal numbers typed with a comma, like 82,5, are saved instead of being replaced by 100 or the old number"
+}

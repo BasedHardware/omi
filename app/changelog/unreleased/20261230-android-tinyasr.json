@@ -1,0 +1,4 @@
+{
+  "change": "On-device transcription now uses smaller language downloads on phones with less memory and supports more processors.",
+  "platforms": ["android"]
+}

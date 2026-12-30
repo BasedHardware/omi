@@ -278,7 +278,7 @@ class _NotificationsSettingsPageState extends State<NotificationsSettingsPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(leading: const OmiBackButton(), title: Text(context.l10n.notifications)),
+      appBar: OmiPageBar(leading: const OmiBackButton(), title: Text(context.l10n.notifications)),
       body: Column(
         children: [
           if (widget.showLiveActivity) const LiveActivitySettings(),

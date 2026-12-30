@@ -65,6 +65,8 @@ spec:
           securityContext:
             {{- include "workerd.securityContext" . | nindent 12 }}
           env:
+            - {name: GO_ALLOWANCE_COLDLINE_COPY_ENABLED, value: {{ .Values.GO_ALLOWANCE_COLDLINE_COPY_ENABLED | quote }}}
+            - {name: GO_RECORDING_SHADOW, value: {{ .Values.GO_RECORDING_SHADOW | quote }}}
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:
@@ -120,6 +122,15 @@ spec:
                   name: {{ . | quote }}
                   key: GO_BATCH_AUDIO_SAVER_KEY
             {{- end }}
+            {{- with .Values.intake.recordPrivateBucket }}
+            - {name: BUCKET_PRIVATE_CLOUD_SYNC, value: {{ . | quote }}}
+            {{- end }}
+            {{- with .Values.intake.recordRegionalBucket }}
+            - {name: BUCKET_AUDIO_CANONICAL_REGIONAL, value: {{ . | quote }}}
+            {{- end }}
+            {{- with .Values.intake.recordDerivedBucket }}
+            - {name: BUCKET_AUDIO_DERIVED, value: {{ . | quote }}}
+            {{- end }}
             - {name: GO_BATCH_SESSION_BUCKET, value: {{ .Values.intake.bucket | quote }}}
             - {name: GO_BATCH_SESSION_NAMESPACE, value: {{ .Values.intake.namespace | quote }}}
             - {name: GO_BATCH_COMPUTE_AUDIENCE, value: {{ .Values.intake.computeAudience | quote }}}
@@ -130,18 +141,18 @@ spec:
             - {name: GO_BATCH_SESSION_SUMMARY_INVOKER, value: {{ .Values.intake.summaryInvoker | quote }}}
             {{- with .Values.intake.multipartWrites }}
             {{- if not (has . (list "on" "off")) }}{{ fail "intake.multipartWrites must be on, off or empty" }}{{ end }}
-            {{- if and (eq . "on") (not (or $.Values.intake.multipartWriteCohort $.Values.intake.multipartWriteCohortSecret)) }}{{ fail "intake.multipartWrites on needs a cohort or its secret" }}{{ end }}
+            {{- if and (eq . "on") (not (or $.Values.intake.multipartWriteCohort $.Values.intake.multipartWriteCohortConfigMap)) }}{{ fail "intake.multipartWrites on needs a cohort or its ConfigMap" }}{{ end }}
             - {name: CONVERSATIONS_V3_MULTIPART_WRITES, value: {{ . | quote }}}
             {{- end }}
-            {{- if and .Values.intake.multipartWriteCohort .Values.intake.multipartWriteCohortSecret }}{{ fail "set intake.multipartWriteCohort or its secret, not both" }}{{ end }}
+            {{- if and .Values.intake.multipartWriteCohort .Values.intake.multipartWriteCohortConfigMap }}{{ fail "set intake.multipartWriteCohort or its ConfigMap, not both" }}{{ end }}
             {{- with .Values.intake.multipartWriteCohort }}
             - {name: CONVERSATIONS_V3_MULTIPART_WRITE_COHORT, value: {{ . | quote }}}
             {{- end }}
-            {{- if .Values.intake.multipartWriteCohortSecret }}
+            {{- with .Values.intake.multipartWriteCohortConfigMap }}
             - name: CONVERSATIONS_V3_MULTIPART_WRITE_COHORT
               valueFrom:
-                secretKeyRef:
-                  name: {{ printf "%s-omi-workerd-runtime" .Values.environment }}
+                configMapKeyRef:
+                  name: {{ . | quote }}
                   key: CONVERSATIONS_V3_MULTIPART_WRITE_COHORT
                   optional: true
             {{- end }}

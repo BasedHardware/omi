@@ -4,9 +4,39 @@ Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 
 ## Manual merge and live audio
 
+`MANUAL_CONVERSATION_MERGE_ENABLED` defaults to true. Set it to false on the API to
+reject new authenticated `POST /v1/conversations/merge` requests with HTTP 409 and
+`manual_merge_unavailable` before the merge quota or any source lookup. This is a
+definitive refusal without `Retry-After`. The client can leave both cards in place.
+Already admitted jobs, recovery and automatic merges continue. Restore true
+to reopen admission. The audio purge pause is independent.
+
 Listen registers writers before intake. Manual merges keep their existing behavior until
 [Release verifies writer exits and settled uploads](changes/2026-12-23-listen-merge-writers.md).
 Privacy deletion remains independent.
+
+## Conditional owner deletion
+
+The Python owner route `DELETE /v1/conversations/{conversation_id}` accepts one optional
+`X-Omi-Expected-Updated-At` header. Send the `updated_at` shown to the owner at confirmation.
+It comes from Firestore document metadata. Keep that value, the ID, account, `cascade` and
+voice-sample intent fixed across retries. An omitted header keeps the released behavior,
+including the default `cascade=false`. The Developer API and erase workers are unchanged.
+
+Authentication and the caller's own row or deletion marker are checked first. A shared link
+confers no delete rights. Missing and other owners' IDs give the same conditional response.
+The timestamp must have the form `2026-12-26T22:45:54.123456Z`, with whole seconds or one
+through six fractional digits, and `Z` or a numeric offset such as `+05:30`. Duplicate, empty,
+comma-joined and malformed values give 400. No rounding or truncation is allowed.
+
+Every write attempt checks the row's Firestore `update_time` in UTC before following sources.
+A different revision, a redirect or a missing row without a matching receipt gives 412
+with `{"detail":"conversation_revision_changed"}`. Refresh and ask for confirmation again.
+Gate contention still gives a retryable 409. Unavailable revision data gives 503.
+Success is an empty 204 with `X-Omi-Delete-Outcome`. The marker's `owner_delete` records only
+the confirmed revision, cascade and voice-sample choice. An exact retry after completion or
+durable acceptance returns `already_deleted` without rearming work. A live row never qualifies.
+See the [merge and retry tests](changes/2026-12-27-owner-delete-revision.md).
 
 ## Empty recording retention log
 
@@ -51,6 +81,15 @@ a missing receipt both leave `end_tail_pending` on the recording.
 A request with no checkpoint or lane `none` takes the existing Finish path. Set
 `END_CHECKPOINT_ENABLED=false` to disable checkpoint handling.
 See the [wire contract](changes/2026-11-30-end-checkpoint.md).
+
+For ordinary Python live recordings, new words during processing advance
+`sync_content_revision` in the transcript write. The finalizer uses the existing
+[bounded replay](sync-and-recovery.md#sync-overlap-visibility-and-revision-fenced-finalization).
+Inline Finish reloads a changed admission snapshot by ID and retries one lost save.
+Eligible words after completion commit a single coalesced notes refresh with the
+transcript. A checkpoint restricts that refresh to speech starting before the cut.
+The [refresh budget](changes/2026-12-26-live-transcript-revision.md) delays notes
+when speech continues. Transcript writes remain immediate.
 
 ## Summary vectors during durable finalization
 
@@ -693,8 +732,10 @@ offline BYOK is not supported without a separately reviewed credential broker;
 the worker must never silently use Omi keys.
 
 An app webhook failure is retryable (`ExternalIntegrationFanoutError`) only for a
-retryable HTTP response, a request transport error or an open circuit. Local transport
-configuration and unexpected processing errors stay deterministic, so the terminal
+retryable HTTP response, a request transport error, an open circuit or an unavailable
+delivery check. Each app gets a fresh check inside the outbound slot just before POST.
+A blocked check ends the obligation as refused. Neither check outcome changes endpoint
+health. Local transport configuration and unexpected processing errors stay deterministic, so the terminal
 attempt never drops them as undeliverable.
 
 #### Keyed managed notes
@@ -873,6 +914,21 @@ immediately releases the rule. False restores the old wire.
 The [phase-1 change note](changes/2026-11-05-home-transcribing-hold.md)
 records rollback, surface coverage, telemetry gaps and unmeasured acceptance.
 
+### Resuming large conversation pages
+
+On `GET /v1/conversations` with `limit > 50`, sending `X-Omi-List-Resume: 1`
+opts into verified partial pages. A partial response carries `X-Omi-List-Truncated: true`,
+`X-Omi-Has-More: true` and a positive `X-Omi-Conversation-Page-Size`. Advance the
+offset by that storage count even when all consumed rows were hidden. Send
+`X-Omi-Next-Cursor` as `cursor` when present. A marker timeout resumes after the
+last prepared row. Keep the local index intact until traversal reaches a complete end.
+
+Without opt-in the server can scan one extra window of hidden rows under the
+same budget. If the page still cannot be filled or confirmed final, retry the
+same position on 429 after `Retry-After`. Budget exhaustion and a timeout before
+any verified checkpoint retain that retry for both clients. See the
+[change note](changes/2026-12-27-large-list-resume.md).
+
 ### Home processing presentation age
 
 `HOME_PROCESSING_MAX_AGE_SECONDS` defaults to 21600 seconds (6h): normal
@@ -984,7 +1040,10 @@ examples and every other input must match. The profile writer can omit a merge w
 an identical unedited predecessor. Observation intake can reuse a fully validated half
 of a failed batch during its existing split retry. The switch changes no stored keys,
 publication deadlines or service tiers. Use the [decision counters](changes/2026-12-19-memory-reuse-readback.md)
-to check coverage and eligibility alongside gateway usage.
+and [per-revision coverage and accounting checks](changes/2026-12-21-memory-reuse-receipts.md)
+to verify eligible units. Memory operations correlate opaque request IDs to gateway
+attempts. The existing ledger write also records the invocation attempt count, Standard
+fallback after Flex and raw usage completeness for these three lanes.
 
 ### Fresh enrichment queue capacity
 
@@ -1041,12 +1100,20 @@ unmarked historical rows or change record-projection completion semantics.
 
 ### Manual merge completion observation
 
-Manual merge admission returns the preallocated, optional `merged_conversation_id` and always uses the durable lifecycle merge job,
+Manual merge admission (`POST /v1/conversations/merge`) returns `job_id` and the preallocated, optional `merged_conversation_id` and always uses the durable lifecycle merge job,
 including when the wider lifecycle mode is off/shadow. A mobile client can observe source 404s and the completed target without a completion
 push; legacy clients ignore the additive field. The merge worker/job owns source cleanup, notification dispatch, audio custody and cleanup
 retries. Previously consumed source receipts are refused rather than merged again. See `app/docs/conversation-merge-recovery.md` for
 restart, cache and
 release verification.
+
+The owner can poll `GET /v1/conversations/merge/{job_id}` even if the source or target rows disappear.
+The response includes `job_id`, `source_conversation_ids`, `merged_conversation_id`, nullable `failure_code`
+and nullable ISO timestamps `updated_at` and `settled_at`. While `state` is `queued` or `running`,
+`terminal` is false and `outcome` is `unknown`. Once terminal, reload the list. The states
+`completed`, `rolled_back`, `held` and `dead_letter` have outcomes `success`, `rolled_back`, `held`
+and `failed` respectively. A hold requires human intervention. Missing, expired, foreign and non-merge
+jobs all return 404. Reload the list then too. See the [change note](changes/2026-12-29-merge-job-status.md).
 
 If the owner deletes the merged card before the merge is over, its sources are deleted with it, also when the merge is
 rolled back or resumed. Under a legal hold they are hidden and kept. While the delete mark can't be read, the sources stay
@@ -1154,6 +1221,19 @@ Live flushes on a v3 recording row skip the search-index sync: [change note](cha
 
 ## Oversized conversations
 
+When `GET /v1/conversations/{conversation_id}` cannot verify a multipart transcript, the owner
+read checks access and visibility before returning HTTP 503 with `{"detail":"transcript_unavailable"}`.
+A client that sends `X-Omi-Transcript-Preview: 1` can also receive a `conversation` object on that
+[retryable failure](changes/2026-12-28-transcript-unavailable.md). It contains
+`transcript_unavailable: true` and only the normal detail projection's `id`, `created_at`, `started_at`,
+`finished_at`, `source`, `status`, `discarded`, `structured` and `apps_results`. Both `transcript_segments`
+and `transcript_segments_compressed` are absent. Display this preview read-only, never cache it or
+replace a full copy, and retry the same read for the transcript. Without a preview, keep the retry
+available. For a recording-backed note, every recording must confirm its claim and the claims
+must cover the card, allowing pauses between recordings. A deletion outside the card does not
+block it. Any overlapping deletion, withheld or uncertain source, or unverified merge origin
+leaves only the error code. Timeouts, deleted rows and access refusals retain their existing responses.
+
 When Firestore rejects the speaker-retraction source update of a delete for document size, retraction retries in a fresh transaction that requires the existing deletion tombstone and leaves the source for the hard-delete cascade. The tombstone already fences speaker publication.
 
 `CONVERSATION_HEADROOM_WRITES` defaults off. Roll out the readers first. With the switch on, the integration create-if-absent and summary claim transactions, v3 builder source patches and v3 on-open Notes patches target 32 KiB of parent headroom. Preexisting rows migrate only on a qualifying write. Indexed fields, exact claims, lease and delivery state remain inline. Conditional claims reread the stored revision to avoid publishing a hydrated client projection.
@@ -1166,3 +1246,22 @@ When Firestore rejects the speaker-retraction source update of a delete for docu
 ## Lost device matches
 
 When a deletion hides a reopened upload, and when it does not: [deletion rule and timing sample](changes/2026-12-23-lost-device-match.md).
+
+## Recording shadow
+
+`GO_RECORDING_SHADOW` defaults on in code. Deployments pin it to `false`. Install session migration 028 manually
+and enable the seven-day `recording_facts.expires_at` TTL first. Release uses
+`scripts/batch_pipeline_ttl.py` with `--policy deploy/batch-pipeline/recording-facts-retention.json`.
+The index manifest only exempts the expiry field from indexing. Producers create immutable
+`users/{uid}/recording_facts/{fact_id}` siblings in the conversation transaction. Each carries
+the conversation ID, optional origin, engine, state and expiry. The drain commits a tenant-scoped
+receipt and projection together before deleting the exact document version. Go publication
+observes the session revision after commit. Replay reads the projection and computes the
+Home step without affecting serving. V3 backfills do not emit facts. When a builder batch
+exceeds the spare Firestore writes, only the open capture emits a fact. Closed windows
+still get their ordinary notes and batch observations. The shadow never splits a commit.
+Stop producers first on rollback, then the drain.
+
+Start the workerd reader before enabling producers. Reads, DSAR exports and gated erasure
+cover `session-held/owners/{owner_hash}/{chunk_key}/audio` even with the shadow off.
+This release creates no held copies. Keep it as the rollback image before enabling a future writer.

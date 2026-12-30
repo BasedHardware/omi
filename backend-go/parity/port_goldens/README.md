@@ -86,3 +86,28 @@ State a case can set up today: `given.firestore` (REST `Value` encoding, `Emulat
 (the loopback stub), `given.clock` (`freeze_clock`, `_request_clock`), `given.id_seed`
 (`seed_ids`), `given.redis_down` (`_redis_outage`), `given.env` (string variables applied last in
 `_hermetic_app`, before the app is imported; an empty string unsets the variable).
+
+## Replay checks and limits
+
+Only Python supplies the outcome. A non-null `expect_go` is an error, including
+in archived recordings. From `backend-go`, run
+`go test -v ./cmd/apidreplay -run 'TestOracleCoverage|TestActionDeleteSiblings'`.
+The coverage test matches successful HTTP cases in the replay testdata against
+the route dump pinned by `cmd/apid`. It reports units without any such case
+and fails on new gaps. A mutation only counts with a Firestore delta. This is a
+lower bound on fixture coverage. Separate wire suites, unmounted corpus cases
+and known divergences do not count. It does not certify every route in a unit.
+
+Run `scripts/with-firestore.sh scripts/with-redis.sh go test ./cmd/apidreplay`
+for real commits. `TestStoreWriteFaults` drops and repeats a set and a delete
+independently. Replay compares final documents even where older ports have
+different commit counts (reported as `COMMIT-PARITY GAP` with `-v`). Those
+ports lack repeated-write parity. Cold desktop usage throttling also differs.
+Python records activity before a 429 and Go refuses first. The cold case stays
+in `testdata/divergences` outside the parity score. The warm case exercises
+the same rate limit with activity already throttled.
+
+The unmounted `action-delete` regression records the removal of the middle
+of three items. Regenerate it with the commands above using
+`--unit action-delete`. The surviving standalone documents have no delta.
+Both descriptions must also remain in the conversation, in order.

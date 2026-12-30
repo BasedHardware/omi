@@ -45,7 +45,6 @@ from database.account_deletion_marker import (
 import database.account_deletion_grace as account_deletion_grace_db
 from database import go_paid_release, guarded_scan, legal_holds, stripe_checkout
 from utils.observability.fallback import record_fallback
-from database.conversation_tombstones import ERASES_VOICE_SAMPLES
 from database.batch_account_authority import (
     account_authority_writer_enabled,
     merge_account_authority,
@@ -1476,6 +1475,13 @@ def add_person_speech_sample(
     return add_sample_transaction(transaction, person_ref, sample_path, transcript, max_samples)
 
 
+def person_references_sample(uid: str, person_id: str, sample_path: str) -> bool:
+    """Read the committed profile, including dismissed people, before retiring a staged sample."""
+    ref = db.collection('users').document(uid).collection('people').document(person_id)
+    snapshot = ref.get()
+    return snapshot.exists and sample_path in snapshot.to_dict().get('speech_samples', [])
+
+
 def get_person_speech_samples_count(uid: str, person_id: str) -> int:
     """Get the count of speech samples for a person."""
     person_ref = db.collection('users').document(uid).collection('people').document(person_id)
@@ -1490,9 +1496,18 @@ def get_person_speech_samples_count(uid: str, person_id: str) -> int:
 
 @transactional
 def _replace_speech_profile_transaction(
-    transaction, person_ref, expected_updated_at, profile, user_ref=None, source=None, enrollment_privacy_version=None
+    transaction,
+    person_ref,
+    expected_updated_at,
+    profile,
+    user_ref=None,
+    source=None,
+    enrollment_privacy_version=None,
+    checked_recording=None,
 ):
-    if source and not person_teaching_authorized(transaction, user_ref, person_ref.id, *source):
+    if source and not person_teaching_authorized(
+        transaction, user_ref, person_ref.id, *source, publication_client=db, checked_recording=checked_recording
+    ):
         return None
     snapshot = person_ref.get(transaction=transaction)
     if not snapshot.exists:
@@ -1500,10 +1515,6 @@ def _replace_speech_profile_transaction(
     user_doc = (user_ref.get(transaction=transaction).to_dict() or {}) if user_ref is not None else {}
     if user_ref is not None and not user_doc.get('save_other_voice_profiles', True):
         return None
-    if source:
-        marker = user_ref.collection('deleted_conversations').document(source[1]).get(transaction=transaction)
-        if (marker.to_dict() or {}).get(ERASES_VOICE_SAMPLES) is True:
-            return None  # Deleted while its sample was being cut.
     if enrollment_privacy_version is not None and (
         not source
         or not auto_enroll_db.authorize_audio(
@@ -1552,6 +1563,7 @@ def replace_person_speech_profile(
     speech_seconds: Optional[float] = None,
     expected_receipt_generation: Optional[int] = None,
     enrollment_privacy_version: Optional[int] = None,
+    checked_recording=None,
 ) -> Optional[list[str]]:
     """Publish verified teaching atomically; None means its source/version fence failed."""
     user_ref = db.collection('users').document(uid)
@@ -1572,6 +1584,7 @@ def replace_person_speech_profile(
         profile,
         user_ref=user_ref,
         source=(uid, conversation_id, segment_ids, expected_receipt_generation),
+        checked_recording=checked_recording,
         enrollment_privacy_version=enrollment_privacy_version,
     )
 
@@ -2942,7 +2955,12 @@ def set_user_training_data_opt_in(uid: str, status: str):
 
 
 def get_user_valid_subscription(
-    uid: str, *, firestore_client: Any | None = None, provision: bool = True, include_promotions: bool = True
+    uid: str,
+    *,
+    firestore_client: Any | None = None,
+    provision: bool = True,
+    include_promotions: bool = True,
+    use_cache: bool = False,
 ) -> Optional[Subscription]:
     """
     Gets the user's subscription if it is currently valid for use.
@@ -2975,9 +2993,12 @@ def get_user_valid_subscription(
             subscription = get_user_subscription(uid, firestore_client=firestore_client)
     else:
         if include_promotions and get_existing_user_subscription is _DEFAULT_GET_EXISTING_USER_SUBSCRIPTION:
-            subscription, extra = get_existing_user_subscription_and_fields(
-                uid, (PROMO_FIELD,), firestore_client=firestore_client
+            reader = (
+                get_existing_user_subscription_and_fields_cached
+                if use_cache
+                else get_existing_user_subscription_and_fields
             )
+            subscription, extra = reader(uid, (PROMO_FIELD,), firestore_client=firestore_client)
             promo = extra.get(PROMO_FIELD)
         else:
             subscription = get_existing_user_subscription(uid, firestore_client=firestore_client)

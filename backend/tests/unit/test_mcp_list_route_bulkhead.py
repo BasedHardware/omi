@@ -37,7 +37,7 @@ import dependencies
 import routers.mcp as rest
 from database import mcp_conversation_pages
 from utils.conversations import media_disclosure
-from utils.mcp_server import list_diagnostics
+from utils.observability import conversation_list_failures
 from utils.observability.external_lists import CONVERSATION_LIST_503, ExternalListMetricsMiddleware
 
 _CREATED_AT = datetime(2026, 6, 1, tzinfo=timezone.utc)
@@ -139,6 +139,9 @@ def _failure_event(capsys):
         'handler_entered',
         'operation',
         'reason',
+        'marker_attempt',
+        'first_marker_timeout',
+        'disclosure_markers',
         'checked_before_failure',
         'limit',
         'paging',
@@ -178,6 +181,7 @@ def test_marker_timeout_fails_closed_even_when_retry_exceeds_budget(
     expected = 'budget_documents' if attempts == 1 else 'firestore_deadline'
     event = _failure_event(capsys)
     assert event['operation'] == 'marker_query' and event['reason'] == expected
+    assert event['marker_attempt'] == 2 and event['first_marker_timeout'] == 'query'
     assert event['paging'] == ('offset' if offset else 'offset_zero')
 
 
@@ -310,7 +314,7 @@ def test_unclassified_visibility_error_stays_unknown(client_factory, monkeypatch
 def test_failed_log_write_preserves_retryable_response(client_factory, monkeypatch, marker_stream):
     sink = MagicMock()
     sink.write.side_effect = OSError('log unavailable')
-    monkeypatch.setattr(list_diagnostics, 'sys', SimpleNamespace(stdout=sink))
+    monkeypatch.setattr(conversation_list_failures, 'sys', SimpleNamespace(stdout=sink))
     marker_stream.side_effect = DeadlineExceeded('private marker error')
     client = client_factory(seconds_ago=0, executor=_ImmediateExecutor())
 

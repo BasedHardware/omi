@@ -299,9 +299,9 @@ func (s *Store) projectList(rows []readmodel.Row, admissions map[string]readmode
 		served = append(served, out)
 	}
 	if compact {
-		return convwire.EncodeCompactList(served)
+		return convwire.EncodeCompactList(served, s.ObserveDamage)
 	}
-	return convwire.EncodeList(served)
+	return convwire.EncodeList(served, s.ObserveDamage)
 }
 
 // listPage is the served page: the encoded rows, list_page_headers.apply's inputs, and the
@@ -356,7 +356,7 @@ func (s *Store) fill(ctx context.Context, tx docstore.TenantReadTx, req readmode
 	prepare := func(st readmodel.Stored) (readmodel.Row, bool, error) {
 		hide.marked.add(st)
 		var spent error
-		t := storedcodec.Transcript(s.codec, owner, st.Fields, s.parts(ctx, tx, st.ID, b, &spent))
+		t := s.listTranscript(&st, owner, capture, s.parts(ctx, tx, st.ID, b, &spent))
 		if spent != nil {
 			*loader = true
 			return nil, false, spent
@@ -389,6 +389,19 @@ func (s *Store) fill(ctx context.Context, tx docstore.TenantReadTx, req readmode
 	}
 	result, err := pagefill.Fill(src, req, mode, nil, cur, visible, scout, prepare, mint, b, l.clk)
 	return result, mode, err
+}
+
+func (s *Store) listTranscript(st *readmodel.Stored, owner string, capture bool, parts func(map[string]any) ([]any, error)) readmodel.Transcript {
+	decode := func() readmodel.Transcript {
+		return storedcodec.Transcript(s.codec, owner, st.Fields, parts)
+	}
+	if !capture {
+		return decode()
+	}
+	fields, t, result := disclosure.CaptureList(st.Fields, decode)
+	st.Fields = fields
+	s.list.metrics.captureRanges(result)
+	return t
 }
 
 // scope is the cursor scope of the arm that serves: the legacy list scope, or the indexed

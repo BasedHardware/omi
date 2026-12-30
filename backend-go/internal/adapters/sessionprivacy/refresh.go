@@ -19,9 +19,15 @@ const privacyCollection = "batch_pipeline_privacy"
 // Each pass reads one slice, so a lost notice is found within four hours.
 const refreshSlices = 24
 
+// copyWritten is the time a chunk's stored copy was written: its generation, in microseconds.
+const copyWritten = `CASE WHEN c.object_generation>1000000000000000
+	THEN to_timestamp(c.object_generation/1000000.0) ELSE c.received_at END`
+
 // The bucket's age rule removes staged audio after at most 21 days, whatever
-// object_uri still says. A copy replaced by a later upload is younger than
-// received_at, and its generation is its creation time in microseconds. A
+// object_uri still says. A lock keeps some copies for up to 60 days: those written
+// between $2 and $3 (session.LockedUploads), also once a payment had them
+// transcribed. Audio that expired while it waited for minutes is looked for as
+// long. A copy replaced by a later upload is younger than received_at. A
 // scheduled purge needs no further notice. LATERAL keeps the owner's own key
 // range as the only way into session_chunks.
 const refreshOwnersSQL = `
@@ -35,7 +41,8 @@ const refreshOwnersSQL = `
 		SELECT q.uid COLLATE "C" FROM queue_tenants q CROSS JOIN LATERAL (
 			SELECT FROM session_chunks c WHERE c.uid=q.uid COLLATE "C" AND c.object_uri IS NOT NULL
 			  AND c.staging_purge_at IS NULL AND GREATEST(c.received_at,to_timestamp(c.object_generation/1000000.0))
-			    >clock_timestamp()-interval '22 days' LIMIT 1) retained
+			    >clock_timestamp()-CASE WHEN c.state='failed' OR (` + copyWritten + `>=$2 AND ` + copyWritten + `<$3)
+			      THEN interval '62 days' ELSE interval '22 days' END LIMIT 1) retained
 		WHERE mod(hashtext(q.uid)::bigint+2147483648, 24)=$1`
 
 // Refresh reads one projection per owner with active work or deferred staging cleanup,
@@ -58,7 +65,7 @@ func (s Store) Refresh(ctx context.Context, docs *docstore.Store) error {
 }
 
 func (s Store) refreshSlice(ctx context.Context, docs *docstore.Store, slice int64) error {
-	rows, err := s.pool.Query(ctx, refreshOwnersSQL, slice)
+	rows, err := s.pool.Query(ctx, refreshOwnersSQL, slice, s.locked.From, s.locked.Until)
 	if err != nil {
 		return err
 	}

@@ -5,6 +5,10 @@ A Go server for the listen→pusher WebSocket, meant to replace Python `prod-omi
 `/v1/trigger/listen` wire protocol. The session engine is
 [`internal/pushd`](../../internal/pushd/README.md).
 
+**Only shadow and mirror can start.** This build refuses `PUSHD_DEV_WEBHOOKS=live`
+until the adapter checks delivery before each POST. Since serve requires live developer
+webhooks, leave routing on Python.
+
 **Shadow is the default.** Every side effect goes through a port in `ports.go`. A
 port uses its `shadow` adapter, which returns fixed settings and accepts every dispatch
 without egress, unless its production adapter is selected (`adapters.go`). `PUSHD_MODE=serve`
@@ -14,7 +18,7 @@ Python's `_validate_static_capabilities` checks the capabilities of a serving re
 | Port | Production adapter | Selected by |
 | --- | --- | --- |
 | `settingsSource` | [`pushdsettings`](../../internal/adapters/pushdsettings/README.md): Python's Redis keys and Firestore documents, read once per socket | `PUSHD_SETTINGS=live` with `REDIS_DB_HOST`/`REDIS_DB_PORT`/`REDIS_DB_PASSWORD`, `FIRESTORE_PROJECT`, `FIRESTORE_DATABASE_ID` |
-| `transcriptSink` `transcript_webhook`, `audioSink` `audio_webhook` | [`devwebhook`](../../internal/adapters/devwebhook/README.md): the developer realtime transcript and audio-bytes webhooks, with Python's retries, breaker, Redis health, auto-disable and dead letters. | `PUSHD_DEV_WEBHOOKS=live`, accepted only with `PUSHD_MODE=serve` and live settings: in shadow mode it would deliver twice beside Python |
+| `transcriptSink` `transcript_webhook`, `audioSink` `audio_webhook` | [`devwebhook`](../../internal/adapters/devwebhook/README.md): the developer realtime transcript and audio-bytes webhooks, with Python's retries, breaker, Redis health, auto-disable and dead letters. | `PUSHD_DEV_WEBHOOKS=live`, refused at startup until per-POST delivery checks are available |
 | `devwebhook.Notifier` | [`pushdfcm`](../../internal/adapters/pushdfcm/README.md): Python's `send_notification`, with firebase_admin's message, retries and token cleanup. Under `PUSHD_FCM=shadow` notifications are counted and not sent. | `PUSHD_FCM=live`, accepted only with live developer webhooks (its only caller); FCM project is `FIRESTORE_PROJECT` |
 | `custodian` (opcode `203` windows) | [`pushdcustody`](../../internal/adapters/pushdcustody/README.md): the GCS window writer, behind the [`pushdowner`](../../internal/adapters/pushdowner/README.md) account-deletion and legal-hold fence. The settings read then goes through `pushdowner` first, so a deleting owner is closed 1008, and takes `private_cloud_sync_enabled` and `data_protection_level` from that fenced read. The custody session (`custody_session.go`) drives it with the C1 window buffer and the C2 token store (`record_binding.go`). See item 6 for playback refresh. | `PUSHD_CUSTODY=live` with `BUCKET_PRIVATE_CLOUD_SYNC` and a 32-byte `ENCRYPTION_SECRET`, accepted only with `PUSHD_MODE=serve` and live settings: a shadow pod never writes audio |
 | `speakerLearner` (opcode `105`) | Creates an unnamed Cloud Task with a 120 s delay. Backend-sync runs Python learning under the existing ledger claim. | `PUSHD_SPEAKER_LEARNING=shadow` by default. Live requires serve mode, approved backend-sync learning readback and dedicated task bindings. |
@@ -34,7 +38,7 @@ Python's `_validate_static_capabilities` checks the capabilities of a serving re
 | Drain | `/ready` turns 503 on drain. `/__internal/drain` accepts only loopback peers; `pushd drain` (the preStop hook) calls it. The hook waits for Python’s 20 s deregistration, uniform 0–180 s restart flags (PUSHER_DRAIN_JITTER_SECONDS), and up to 25 s for acknowledgements. Each socket finishes its next frame before 1012. Without preStop, SIGTERM staggers 1012 restart closes over the last half of `PUSHD_SHUTDOWN_GRACE` (at most 5 s), then drains queues. Zero grace closes immediately. A listener failure runs the same drain and returns the listener error. | `TestPreStopUsesFullPythonWindow`, `TestPreStopClosesBetweenFrames`, `TestPreStopWaitsForJitterAndAcknowledgement`, `TestShutdownClosesOpenSocketsWith1012`, `TestHealthReadyAndLoopbackOnlyDrain`, `TestRunServesUntilSignalThenDrains`, `TestListenerErrorStillDrainsOpenSocketsAndKeepsTheError` |
 | Memory | 300 live sockets with audio flowing stay under 256 KiB of heap each, measured with the server and client in one process. `PUSHD_MODE=serve` refuses to start when `PUSHD_MAX_SESSIONS` × per-socket buffer allowance (20 MiB with live custody, plus 8 MiB with live audio apps or audio webhook) exceeds `PUSHD_POD_MEMORY_LIMIT_BYTES` (the container limit through the downward API; default 512 MiB) less 128 MiB. This check excludes inbound messages. See the [serve blockers](#blockers-before-routing-any-connection). Shadow never applies it. | `TestHundredsOfSessionsFitTheMemoryBudget`, `TestServeMemoryBudgetRefusesSessionsThePodCannotHold`, `TestServeMemoryBudgetReadsThePodLimitAndNeverRefusesShadow` |
 | Config | Defaults to shadow mode with fixed settings. Bad values fail at startup. Live settings need Redis and a Firestore project, and refuse a production database outside `based-hardware`. | `TestConfigDefaultsToShadowAndRefusesServeWithoutAdapters`, `TestLiveSettingsNeedTheirStoresAndRefuseAStrayProductionDatabase` |
-| Serve gate | `PUSHD_MODE=serve` needs live settings, live developer webhooks, live FCM, live app integrations, live speaker learning and live custody, and is refused while any port lacks a production adapter; the refusal names each. Live webhooks and live custody are refused in shadow mode; live custody needs its bucket and key. | `TestServeRequiresLiveAdaptersAndSufficientMemory`, `TestLiveSettingsNeedTheirStoresAndRefuseAStrayProductionDatabase`, `TestLiveCustodyNeedsServeLiveSettingsABucketAndAKey` |
+| Serve gate | `PUSHD_MODE=serve` needs live settings, live developer webhooks, live FCM, live app integrations, live speaker learning and live custody, and is currently refused by the live webhook guard. Live webhooks and live custody are refused in shadow mode; live custody needs its bucket and key. | `TestServeRequiresLiveAdaptersAndSufficientMemory`, `TestLiveSettingsNeedTheirStoresAndRefuseAStrayProductionDatabase`, `TestLiveCustodyNeedsServeLiveSettingsABucketAndAKey` |
 | Live adapters | Live settings and developer webhooks are wired to their ports and measured: `omi_pushd_settings_reads_total{result}`, `omi_pushd_firestore_reads_total{op}`, `omi_pushd_dev_webhook_deliveries_total{webhook,outcome}`, `omi_pushd_dev_webhook_attempts_total{webhook,result}`, `omi_pushd_port_seconds{port,result}`. | `TestLiveAdaptersAreWiredAndMeasured` |
 | Python webhook settings parity | Opt-in CPython 3.11 helpers write the Redis setting, then pushd reads it, buffers and queues a full audio batch, delivers it, auto-disables at the seeded health threshold, and Python reads back disabled. Uses real Redis and Firestore; skips by default. | `TestPythonWrittenAudioSettingsReachSessionAndAutoDisable` |
 | Live FCM | Notifications read the owner's tokens behind the deletion fence, post to the project's `messages:send` and are counted: `omi_pushd_fcm_notifications_total{outcome}`, `omi_pushd_fcm_device_sends_total{code}`. | `TestLiveFCMIsWiredAndMeasured` |
@@ -271,10 +275,10 @@ delivery adapters below.
 
 ## DESIGN: developer webhook delivery (`devwebhook`)
 
-Scope: the developer realtime transcript and audio-bytes webhooks, only when
-`PUSHD_MODE=serve` and `PUSHD_DEV_WEBHOOKS=live`. Shadow mode sends neither webhook.
+The adapter tests exercise realtime transcript and audio-bytes webhooks directly.
+The startup guard keeps this adapter offline in every mode.
 
-- **Reads, per delivery** (Python reads the same, uncached): Redis `GET` of the toggle, and
+- **Go adapter reads, per delivery**: Redis `GET` of the toggle, and
   when on, `GET` of the URL setting. No Firestore.
 - **Writes** (all Redis, all Python's existing keys and shapes; no new key):
   `dev_webhook_health:{uid}:{type}` — `HSET`+`EXPIRE 7d` on success, the unchanged

@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { it, expect, vi } from 'vitest';
 import { useState } from 'react';
 import type { Person } from '@/types/user';
+import { formatTimestamp } from '../formatTimestamp';
 import { TranscriptView } from '../TranscriptView';
 import { NoteSections } from '../NoteSections';
 
@@ -115,4 +116,30 @@ it('names speech placed with no voice as the phone does, without a number', () =
   expect(screen.getByText('Priya Example')).toBeInTheDocument();
   expect(screen.getByText('Speaker 2')).toBeInTheDocument();
   expect(screen.queryByText(/Speaker [357]/)).toBeNull();
+});
+
+it('shows pre-recording speech at zero and preserves elapsed minutes', () => {
+  render(
+    <TranscriptView
+      segments={[
+        { id: 'early', text: 'Ready?', start: -5, end: 3, is_user: false, speaker_id: 0 },
+        {
+          id: 'later',
+          text: 'Yes.',
+          start: 65.9,
+          end: 3665,
+          is_user: false,
+          speaker_id: 1,
+        },
+      ]}
+    />,
+  );
+  expect(screen.getByText('0:00 - 0:03')).toBeInTheDocument();
+  expect(screen.getByText('1:05 - 61:05')).toBeInTheDocument();
+});
+
+it('keeps the speaker sheet hour format and clamps either endpoint', () => {
+  expect(formatTimestamp(-5, 'hours')).toBe('0:00');
+  expect(formatTimestamp(3, 'hours')).toBe('0:03');
+  expect(formatTimestamp(3665.9, 'hours')).toBe('1:01:05');
 });

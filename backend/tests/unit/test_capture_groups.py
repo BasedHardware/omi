@@ -7,7 +7,7 @@ after the first write fail exactly as they would in production.
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, call
 
 import pytest
 
@@ -271,12 +271,11 @@ def test_delete_conversation_leaves_its_group_first(monkeypatch):
     owner = fake_db.collection.return_value.document.return_value
     owner.get.return_value.to_dict.return_value = {}
     fake_ref.get.return_value.to_dict.return_value = {'id': 'desktop'}
-    captures, overlays = MagicMock(), MagicMock()
+    captures, overlays, ledger = MagicMock(), MagicMock(), MagicMock()
     captures.document.return_value = fake_ref
     overlays.document.return_value = overlay_ref
-    owner.collection.side_effect = lambda name: {'conversations': captures, 'transcript_corrections': overlays}.get(
-        name, MagicMock()
-    )
+    refs = {'conversations': captures, 'transcript_corrections': overlays, 'pipeline_ledger': ledger}
+    owner.collection.side_effect = lambda name: refs.get(name, MagicMock())
     monkeypatch.setattr(conversations_db, 'db', fake_db)
     monkeypatch.setattr(conversations_db, '_delete_conversation_search_index', lambda *a: None)
     transaction = fake_db.transaction.return_value
@@ -286,7 +285,8 @@ def test_delete_conversation_leaves_its_group_first(monkeypatch):
 
     transaction.delete.side_effect = delete_after_group_exit
     conversations_db.delete_conversation(UID, 'desktop')
-    transaction.delete.assert_called_once_with(fake_ref)
+    ledger.document.assert_called_once_with('desktop')
+    assert transaction.delete.call_args_list == [call(fake_ref), call(ledger.document.return_value)]
     overlay_ref.delete.assert_called_once()
 
 

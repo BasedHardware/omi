@@ -23,8 +23,14 @@ from config.mcp_agents import (
     button_agent_id,
     key_supports_voice_inbox,
 )
-from database.voice_chat_wake import WaitUnavailable, publish_voice_inbox_message, wait_for_voice_inbox
+from database.voice_chat_wake import (
+    CONVERSATION_PREFIX,
+    WaitUnavailable,
+    publish_voice_inbox_message,
+    wait_for_voice_inbox,
+)
 from dependencies import ApiKeyAuth, api_key_header, get_mcp_api_key_auth, require_mcp_scope_auth
+from utils.agent_handoff import Sent, agent_connected, decline_handoff, retry_handoff, send_after_yes
 from utils.button_agents import parse_routine_trigger, routine_url, setup_step
 from utils.executors import db_executor, run_blocking
 from utils.http_client import UnsafeWebhookURLError
@@ -40,12 +46,15 @@ from utils.voice_inbox import (
     resolve_agent,
     resolve_hosted_agent,
     resolve_lead_agent,
+    with_earlier_words,
 )
 from utils.voice_inbox_guide import VOICE_INBOX_GUIDE
+from utils.webhook_delivery import DeliveryBlocked, DeliveryCheckUnavailable
 
 router = APIRouter()
 
 CHAT_READ_SCOPE = 'chat.read'
+CONVERSATIONS_READ_SCOPE = 'conversations.read'
 # Scans look this far behind an idle cursor, to cover clock skew and slow writes.
 CURSOR_OVERLAP = timedelta(seconds=60)
 
@@ -69,10 +78,14 @@ class LeadAgentResponse(BaseModel):
 
 
 class ButtonAgentSetup(BaseModel):
-    """What the person sends to the agent so that it answers the button, and the page to send it from."""
+    """What the person sends to the agent so that it answers the button, and the page to send it from.
+
+    ``app_url`` opens that page in the agent's own app. It is missing when only the browser can do this step.
+    """
 
     message: str
     url: str
+    app_url: Optional[str] = None
 
 
 class ClaudeRoutine(BaseModel):
@@ -97,22 +110,54 @@ class LeadAgentTestResponse(BaseModel):
     agent_name: str
 
 
+class HandoffRetry(BaseModel):
+    message_id: str = Field(min_length=1, max_length=128, pattern=r'^[^/]+$')
+
+
+class HandoffAnswer(HandoffRetry):
+    """The answer to "Send this to ChatGPT?"."""
+
+    agent_key_id: str = Field(min_length=1, max_length=128, pattern=r'^[^/]+$')
+    send: bool
+
+
+class HandoffRetryResponse(BaseModel):
+    """The same fields as on the chat message."""
+
+    routed_to_agent_key_id: str
+    routed_to_agent_name: str
+    delivery_status: str
+    delivery_error: Optional[str] = None
+
+
+class HandoffAnswerResponse(HandoffRetryResponse):
+    """``took_button``: the yes gave this agent the pendant button, which Omi had until now."""
+
+    took_button: bool = False
+
+
 class VoiceInboxConfigUpdate(BaseModel):
     mode: Literal['webhook', 'long_poll']
     webhook_url: Optional[str] = Field(default=None, max_length=2048)
 
 
 class VoiceInboxConfigResponse(BaseModel):
+    """``ready`` only when real prompts reach this key. ``next_step`` says what is missing while they do not."""
+
     mode: Literal['webhook', 'long_poll']
     ready: bool
     webhook_url: Optional[str] = None
     webhook_secret: Optional[str] = None
     is_lead_agent: bool
     active_lead_agent_name: Optional[str] = None
+    next_step: Optional[str] = None
 
 
 class VoiceInboxStatusResponse(BaseModel):
-    """What the calling key's agent needs to see why prompts do or do not arrive. Never the webhook secret."""
+    """What the calling key's agent needs to see why prompts do or do not arrive. Never the webhook secret.
+
+    ``ready`` needs a working delivery setup and the Lead Agent role; ``listening`` is about delivery alone.
+    """
 
     mode: Optional[Literal['webhook', 'long_poll']] = None
     ready: bool
@@ -120,14 +165,25 @@ class VoiceInboxStatusResponse(BaseModel):
     webhook_url: Optional[str] = None
     is_lead_agent: bool
     active_lead_agent_name: Optional[str] = None
+    next_step: Optional[str] = None
+    events: List[str] = []
     pending_count: int
     last_delivery_error: Optional[str] = None
     last_seen_at: Optional[datetime] = None
 
 
+class VoiceInboxEvents(BaseModel):
+    """What else wakes this key's agent. Independent of the Lead Agent role; an empty list turns all of it off."""
+
+    events: List[Literal['conversation.ready']] = Field(max_length=10)
+
+
 class VoiceInboxWake(BaseModel):
+    """``conversation_ids`` is present when conversations the agent asked to hear about became ready."""
+
     cursor: str
     message_ids: List[str]
+    conversation_ids: Optional[List[str]] = None
     pending_count: Optional[int] = None
 
 
@@ -152,11 +208,16 @@ class VoiceInboxAck(BaseModel):
 
 
 class VoiceInboxTestResponse(BaseModel):
+    """``ok`` is about this one test. Real prompts arrive only while ``is_lead_agent`` is true."""
+
     ok: bool
     mode: Literal['webhook', 'long_poll']
     status_code: Optional[int] = None
     error: Optional[str] = None
     test_id: Optional[str] = None
+    is_lead_agent: bool
+    active_lead_agent_name: Optional[str] = None
+    next_step: Optional[str] = None
 
 
 def _reject_oauth_token(api_key: Optional[str] = Security(api_key_header)) -> None:
@@ -172,6 +233,7 @@ def _reject_oauth_token(api_key: Optional[str] = Security(api_key_header)) -> No
 class VoiceInboxOwner:
     uid: str
     key_id: str
+    can_read_conversations: bool = False
 
 
 async def get_voice_inbox_auth(
@@ -180,13 +242,23 @@ async def get_voice_inbox_auth(
 ) -> VoiceInboxOwner:
     if not auth.key_id:
         raise HTTPException(status_code=403, detail='The voice inbox needs an MCP API key')
-    return VoiceInboxOwner(auth.uid, auth.key_id)
+    return VoiceInboxOwner(auth.uid, auth.key_id, has_scope(auth.scopes, CONVERSATIONS_READ_SCOPE))
 
 
 def _lead_status(uid: str, key_id: str) -> Dict[str, Any]:
     lead = resolve_lead_agent(uid)
     is_lead = lead is not None and lead.key_id == key_id
     return {'is_lead_agent': is_lead, 'active_lead_agent_name': lead.name if lead and not is_lead else None}
+
+
+def _next_step(lead: Dict[str, Any]) -> Optional[str]:
+    """What an agent that is not the Lead Agent must tell the user before it calls its setup done."""
+    if lead['is_lead_agent']:
+        return None
+    return (
+        f"Real pendant prompts go to {lead['active_lead_agent_name'] or 'Omi'}, not to you. Ask the user to select you "
+        'in the Omi app under Settings > Integrations. Setup is done only when is_lead_agent is true.'
+    )
 
 
 @dataclass(frozen=True)
@@ -211,9 +283,11 @@ async def _send_test_prompt(uid: str, agent: LeadAgent) -> _TestDelivery:
             'source': 'pendant',
         }
         try:
-            status_code = await post_webhook(agent, 'voice_prompt.test', test_id, prompt)
+            status_code = await post_webhook(uid, agent, 'voice_prompt.test', test_id, prompt)
             ok = 200 <= status_code < 300
             error = None if ok else f'HTTP {status_code}'
+        except (DeliveryBlocked, DeliveryCheckUnavailable):
+            ok, error = False, 'delivery_unavailable'
         except Exception as e:
             ok, error = False, delivery_error(e)
     else:
@@ -315,6 +389,7 @@ async def connect_claude_routine(
         raise HTTPException(status_code=502, detail='claude_unavailable')
     await run_blocking(db_executor, button_agents_db.save_routine, uid, routine_id, token)
     await run_blocking(db_executor, lead_agent_db.switch_lead_agent, uid, agent.key_id, keep='chosen')
+    agent_connected(uid, agent.key_id)
     return await run_blocking(db_executor, _lead_agent_state, uid)
 
 
@@ -323,6 +398,7 @@ def disconnect_button_agent(
     agent: str = Depends(_button_agent), uid: str = Depends(auth_endpoints.get_current_user_uid)
 ):
     button_agents_db.disconnect_agent(uid, agent)
+    lead_agent_db.withdraw_request_consent(uid, button_agent_id(agent))
     return _lead_agent_state(uid)
 
 
@@ -341,10 +417,11 @@ async def test_lead_agent(
         raise HTTPException(status_code=400, detail='No Lead Agent is selected')
     if agent.webhook_url:
         sent = await _send_test_prompt(uid, agent)
-        if agent.receiver_id:
-            await run_blocking(db_executor, button_agents_db.record_delivery, uid, agent.receiver_id, sent.error)
-        else:
-            await run_blocking(db_executor, lead_agent_db.record_delivery_error, agent.key_id, sent.error)
+        if sent.error != 'delivery_unavailable':
+            if agent.receiver_id:
+                await run_blocking(db_executor, button_agents_db.record_delivery, uid, agent.receiver_id, sent.error)
+            else:
+                await run_blocking(db_executor, lead_agent_db.record_delivery_error, agent.key_id, sent.error)
         return LeadAgentTestResponse(mode='webhook', agent_name=agent.name, **asdict(sent))
     status = await run_blocking(db_executor, _lead_agent_inbox_status, uid, agent.key_id)
     if status is None or status['mode'] is None:
@@ -353,6 +430,41 @@ async def test_lead_agent(
     if not status['listening']:
         sent = replace(sent, ok=False, error='not_listening')
     return LeadAgentTestResponse(mode='long_poll', agent_name=agent.name, **asdict(sent))
+
+
+@router.post('/v1/users/lead-agent/retry', response_model=HandoffRetryResponse, tags=['users'])
+async def retry_failed_handoff(
+    body: HandoffRetry,
+    uid: str = Depends(auth_endpoints.with_rate_limit(auth_endpoints.get_current_user_uid, 'users:lead_agent_test')),
+):
+    """Send a chat message again that ChatGPT or Claude did not take."""
+    return _sent(await retry_handoff(uid, body.message_id))
+
+
+def _sent(sent: Optional[Sent]) -> HandoffAnswerResponse:
+    if sent is None:
+        raise HTTPException(status_code=409, detail='Nothing to send, or the agent is not connected')
+    agent, state, took_button = sent
+    return HandoffAnswerResponse(
+        routed_to_agent_key_id=agent.key_id,
+        routed_to_agent_name=agent.name,
+        delivery_status=state.status or 'pending',
+        delivery_error=state.error,
+        took_button=took_button,
+    )
+
+
+@router.post('/v1/users/lead-agent/answer', response_model=Optional[HandoffAnswerResponse], tags=['users'])
+async def answer_handoff_question(
+    body: HandoffAnswer,
+    uid: str = Depends(auth_endpoints.with_rate_limit(auth_endpoints.get_current_user_uid, 'users:lead_agent_test')),
+):
+    """Yes or no to "Send this to ChatGPT?". A yes sends the message and answers what became of it, a no answers null."""
+    if body.send:
+        return _sent(await send_after_yes(uid, body.message_id, body.agent_key_id))
+    if not await decline_handoff(uid, body.message_id):
+        raise HTTPException(status_code=409, detail='This message was already sent, or nobody asked about it')
+    return None
 
 
 # --- Agents (MCP API key) -------------------------------------------------------------------------
@@ -413,8 +525,17 @@ async def configure_voice_inbox(
     replaced_key_id = await run_blocking(db_executor, _claim_lead, auth, first_setup)
     if replaced_key_id:
         await move_pending_prompts(auth.uid, replaced_key_id, auth.key_id)
+    if first_setup:  # A later one may come from the agent alone.
+        agent_connected(auth.uid, auth.key_id)
     lead = await run_blocking(db_executor, _lead_status, auth.uid, auth.key_id)
-    return VoiceInboxConfigResponse(mode=body.mode, ready=True, webhook_url=url, webhook_secret=secret, **lead)
+    return VoiceInboxConfigResponse(
+        mode=body.mode,
+        ready=lead['is_lead_agent'],
+        webhook_url=url,
+        webhook_secret=secret,
+        next_step=_next_step(lead),
+        **lead,
+    )
 
 
 @router.get('/v1/mcp/voice-inbox/config', response_model=VoiceInboxStatusResponse, tags=['mcp'])
@@ -426,13 +547,67 @@ def get_voice_inbox_config(response: Response, auth: VoiceInboxOwner = Depends(g
         raise HTTPException(status_code=404, detail='API key not found')
     config = lead_agent_db.voice_inbox_config(key)
     status = lead_agent_db.voice_inbox_summary(key) or {'ready': False, 'listening': False}
+    lead = _lead_status(auth.uid, auth.key_id)
     return VoiceInboxStatusResponse(
-        **status,
-        **_lead_status(auth.uid, auth.key_id),
+        **{**status, 'ready': status['ready'] and lead['is_lead_agent']},
+        **lead,
+        next_step=_next_step(lead),
         webhook_url=config.get('webhook_url'),
+        events=lead_agent_db.event_names(key),
         pending_count=len(voice_inbox_db.list_routed_messages(auth.uid, auth.key_id)),
         last_delivery_error=config.get('last_delivery_error'),
     )
+
+
+@router.put('/v1/mcp/voice-inbox/events', response_model=VoiceInboxEvents, tags=['mcp'])
+def set_voice_inbox_events(
+    body: VoiceInboxEvents, response: Response, auth: VoiceInboxOwner = Depends(get_voice_inbox_auth)
+):
+    """Choose what else wakes this agent, over the delivery it already set up. Changes nothing else about the key."""
+    response.headers['Cache-Control'] = 'private, no-store'
+    if body.events and not auth.can_read_conversations:
+        raise HTTPException(
+            status_code=403, detail=f'Insufficient permissions. Required scope: {CONVERSATIONS_READ_SCOPE}'
+        )
+    key = lead_agent_db.get_owned_key(auth.uid, auth.key_id)
+    if key is None:
+        raise HTTPException(status_code=404, detail='API key not found')
+    if not lead_agent_db.voice_inbox_config(key).get('mode'):
+        if body.events:
+            raise HTTPException(status_code=409, detail='Set up delivery first: PUT /v1/mcp/voice-inbox/config')
+        return VoiceInboxEvents(events=[])  # Nothing is on, and a write would make the key look set up.
+    events = list(dict.fromkeys(body.events))
+    try:
+        lead_agent_db.save_event_names(auth.key_id, events)
+    except NotFound as error:
+        raise HTTPException(status_code=404, detail='API key not found') from error
+    return VoiceInboxEvents(events=events)
+
+
+def _split_wakes(ids: List[str]) -> Tuple[List[str], List[str]]:
+    """Message ids and conversation ids of one agent's wakes, each in order."""
+    messages = [wake for wake in ids if not wake.startswith(CONVERSATION_PREFIX)]
+    return messages, [wake.removeprefix(CONVERSATION_PREFIX) for wake in ids if wake.startswith(CONVERSATION_PREFIX)]
+
+
+async def _ready_conversations(auth: VoiceInboxOwner, after: str) -> Optional[List[str]]:
+    """Look once, because the cursor of a new prompt passes any earlier conversation. Never holds up the prompt."""
+    if not auth.can_read_conversations:
+        return None
+    try:
+        _cursor_seen, ids = await wait_for_voice_inbox(auth.uid, auth.key_id, after, 0)
+    except WaitUnavailable as exc:
+        exc.log_refusal('voice-inbox')
+        return None
+    return _split_wakes(ids)[1] or None
+
+
+async def _check_access_again(auth: VoiceInboxOwner, request: Request, response: Response) -> bool:
+    """Scope, key revocation, and deletion may change during the wait. Returns whether it may see conversations."""
+    current = await get_mcp_api_key_auth(request.headers.get('Authorization', ''), request, response)
+    if current.key_id != auth.key_id or not has_scope(current.scopes, CHAT_READ_SCOPE):
+        raise HTTPException(status_code=403, detail='Voice inbox access is no longer available')
+    return has_scope(current.scopes, CONVERSATIONS_READ_SCOPE)
 
 
 def _cursor(moment: datetime) -> str:
@@ -460,25 +635,29 @@ async def wait_for_voice_prompts(
         created_after=datetime.fromtimestamp(after_ms / 1000, timezone.utc),
     )
     if pending:
+        conversation_ids = await _ready_conversations(auth, after)
+        if conversation_ids and not await _check_access_again(auth, request, response):
+            conversation_ids = None
         # One millisecond past the newest prompt, because created_at is finer than the cursor.
         return VoiceInboxWake(
             cursor=_cursor(pending[0]['created_at'] + timedelta(milliseconds=1)),
             message_ids=[message['id'] for message in reversed(pending)],
+            conversation_ids=conversation_ids,
             pending_count=len(pending),
         )
     try:
         cursor, ids = await wait_for_voice_inbox(auth.uid, auth.key_id, after, wait_seconds)
-    except WaitUnavailable:
-        raise HTTPException(status_code=503, detail='Voice wake temporarily unavailable', headers={'Retry-After': '5'})
-    if ids:
-        # Scope, key revocation, and deletion may change during the wait.
-        current = await get_mcp_api_key_auth(request.headers.get('Authorization', ''), request, response)
-        if current.key_id != auth.key_id or not has_scope(current.scopes, CHAT_READ_SCOPE):
-            raise HTTPException(status_code=403, detail='Voice inbox access is no longer available')
+    except WaitUnavailable as exc:
+        exc.log_refusal('voice-inbox')
+        raise HTTPException(503, 'Voice wake temporarily unavailable', headers={'Retry-After': '5'}) from None
+    ids, conversation_ids = _split_wakes(ids)
+    if ids or conversation_ids:
+        if not await _check_access_again(auth, request, response):
+            conversation_ids = []
     elif after_ms < int((started - CURSOR_OVERLAP).timestamp() * 1000):
         # Nothing older is pending. Move an idle cursor up so the next scan reads only recent rows.
         cursor = _cursor(started - CURSOR_OVERLAP)
-    return VoiceInboxWake(cursor=cursor, message_ids=ids)
+    return VoiceInboxWake(cursor=cursor, message_ids=ids, conversation_ids=conversation_ids or None)
 
 
 @router.get('/v1/mcp/voice-inbox', response_model=VoiceInboxResponse, tags=['mcp'])
@@ -492,6 +671,11 @@ def list_voice_inbox(
     response.headers['Cache-Control'] = 'private, no-store'
     lead_agent_db.record_agent_seen(auth.key_id)
     messages = voice_inbox_db.list_routed_messages(auth.uid, auth.key_id, status=status, limit=max(1, min(limit, 50)))
+    for message in messages:
+        if message.get('routed_as_follow_up'):
+            message['text'] = with_earlier_words(
+                auth.uid, auth.key_id, message['id'], message['text'], message['created_at']
+            )
     return {'items': messages, **_lead_status(auth.uid, auth.key_id)}
 
 
@@ -512,6 +696,11 @@ async def test_voice_inbox(auth: VoiceInboxOwner = Depends(get_voice_inbox_auth)
     if agent is None:
         raise HTTPException(status_code=404, detail='API key not found')
     sent = await _send_test_prompt(auth.uid, agent)
+    lead = await run_blocking(db_executor, _lead_status, auth.uid, auth.key_id)
+    if not lead['is_lead_agent']:
+        lead['next_step'] = _next_step(lead)
     if agent.webhook_url:
-        return VoiceInboxTestResponse(ok=sent.ok, mode='webhook', status_code=sent.status_code, error=sent.error)
-    return VoiceInboxTestResponse(ok=sent.ok, mode='long_poll', test_id=sent.test_id)
+        return VoiceInboxTestResponse(
+            ok=sent.ok, mode='webhook', status_code=sent.status_code, error=sent.error, **lead
+        )
+    return VoiceInboxTestResponse(ok=sent.ok, mode='long_poll', test_id=sent.test_id, **lead)

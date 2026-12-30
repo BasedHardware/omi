@@ -1,13 +1,58 @@
 package memorystore
 
 import (
+	"encoding/json"
 	"strings"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 )
 
 const legacyFlags = "reviewed is_locked is_baseline is_read is_dismissed manually_added edited kg_extracted intent_backed"
+
+// DecodeStoredMemory decodes and validates a stored memory in place for memory reads and entity pages.
+func DecodeStoredMemory(codec crypt.Codec, uid string, row map[string]any) bool {
+	f := fields(row)
+	if f["data_protection_level"] == "enhanced" {
+		b, err := codec.Open(uid, f.text("content"))
+		if err != nil {
+			return false
+		}
+		f["content"] = string(b)
+		if encoded, ok := f["evidence"].(string); ok {
+			raw, openErr := codec.Open(uid, encoded)
+			var evidence []any
+			if openErr != nil || json.Unmarshal(raw, &evidence) != nil {
+				return false
+			}
+			f["evidence"] = evidence
+		}
+	}
+
+	return validLegacy(f) && validStoredEvidence(f)
+}
+
+func validStoredEvidence(f fields) bool {
+	entries, present := f["evidence"].([]any)
+	if !present {
+		return f["evidence"] == nil
+	}
+	for _, v := range entries {
+		raw, ok := v.(productRow)
+		if !ok {
+			return false
+		}
+		e := fields(raw)
+		if !e.shape("evidence_id independence_group", "source_id client_device_id source_version lineage_id attribution", "", "", "", "source_usable") ||
+			!e.check("source_type source_signal extractor_id extractor_version redaction_status", false, isString) ||
+			!e.maps("artifact_ref") || !e.check("quote_refs", false, mapList) || !e.check("capture_confidence", false, isNumber) ||
+			!e.dateFields("created_at", false) || !e.dateFields("captured_at", true) {
+			return false
+		}
+	}
+	return true
+}
 
 func validLegacy(f fields) bool {
 	const text = "headline predicate subject_entity_id durability conversation_id scoring app_id data_protection_level superseded_by canonical_memory_id primary_capture_device ledger_schema_version slot body"
@@ -42,12 +87,6 @@ func legacyEvidence(row productRow, list []any, created time.Time) ([]string, bo
 			return nil, false
 		}
 		e := fields(raw)
-		if !e.shape("evidence_id independence_group", "source_id client_device_id source_version lineage_id attribution", "", "", "", "source_usable") ||
-			!e.check("source_type source_signal extractor_id extractor_version redaction_status", false, isString) ||
-			!e.maps("artifact_ref") || !e.check("quote_refs", false, mapList) || !e.check("capture_confidence", false, isNumber) ||
-			!e.dateFields("created_at", false) || !e.dateFields("captured_at", true) {
-			return nil, false
-		}
 		r := legacyEvidenceRow(e, created)
 		if id := e.text("source_id"); id != "" && e["source_type"] == "conversation" {
 			links = append(links, id)

@@ -103,7 +103,7 @@ UNPROVEN = 'unproven'
 _slot = threading.BoundedSemaphore(1)
 
 
-def _report(go, outcome, *, uid='', plan=None, age=None, kinds=()) -> None:
+def _report(go, outcome, *, uid='', plan=None, age=None, kinds=(), generation=None) -> None:
     """Count one file. ``go`` is None for an account not pinned to Go, else ``same`` or ``changed`` for its phone id.
     It is ``UNPROVEN`` for any account when the audio, not the session or phone, could not be matched.
 
@@ -123,10 +123,12 @@ def _report(go, outcome, *, uid='', plan=None, age=None, kinds=()) -> None:
         go_files.labels(go, outcome).inc()
         for kind, value in kinds:
             go_seconds.labels(go, plan, age, kind).inc(value)
-        if not kinds:
+        if not kinds or not generation:
             return
         found = dict(kinds)
-        group = refused_speech_accounts(uid, go, sum(found.values()), found['speech'] + found['edge_speech'])
+        group = refused_speech_accounts(
+            uid, go, sum(found.values()), found['speech'] + found['edge_speech'], generation
+        )
         if group:
             event = {'event': 'refused_speech_go_totals', 'severity': 'INFO', 'phone_id': go}
             event.update((key, round(value, 5)) for key, value in group.items())
@@ -225,9 +227,10 @@ def _covered_spans(store, uid, sid, cid, source, device, start, end, deadline, g
 
 
 def measure(store, uid, sid, cid, source, device, content_id, offset, go, paths) -> str:
-    claimed = claim_refused_speech_marker(content_id)
+    claimed = claim_refused_speech_marker(content_id, phone_sums=go in ('same', 'changed'))
     if not claimed:
         return 'daily_limit' if claimed is None else 'repeat'
+    generation = claimed if isinstance(claimed, bytes) else None
     deadline = time.monotonic() + DEADLINE_SECONDS
     planned = 0.0
     for path in paths:
@@ -263,7 +266,7 @@ def measure(store, uid, sid, cid, source, device, content_id, offset, go, paths)
         ('edge_non_speech', edge - edge_speech),
     )
     kinds = tuple((kind, max(0.0, value)) for kind, value in kinds)
-    _report(go, 'measured', uid=uid, plan=plan, age=age, kinds=kinds)
+    _report(go, 'measured', uid=uid, plan=plan, age=age, kinds=kinds, generation=generation)
     return 'measured'
 
 

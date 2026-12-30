@@ -1,5 +1,5 @@
 // Derived by python3 tool/perf_shell.py from main.dart. Do not hand edit.
-// Extracted shell SHA256 (imports, telemetry field, builder chain): 80903e2700e418d95a8b80fcc11403f9b784387403464c557f1d6b9433ae9c80
+// Extracted shell SHA256 (imports, telemetry field, builder chain): 29fa61f96bdc14f7cc9402e990d6d999a8a458e2892d74a234c9af9e0049dafe
 // ignore_for_file: unused_import, unnecessary_import
 import 'package:omi/services/experiments/server_experiments.dart';
 import 'package:omi/services/live_preview/live_preview_setup.dart';
@@ -68,6 +68,7 @@ import 'package:omi/startup/local_dev_reachability.dart';
 import 'package:omi/startup/single_start.dart';
 import 'package:omi/startup/startup_error_router.dart';
 import 'package:omi/l10n/app_localizations.dart';
+import 'package:omi/pages/home/widgets/page_rail_foot.dart';
 import 'package:omi/pages/apps/providers/add_app_provider.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
 import 'package:omi/pages/payments/payment_method_provider.dart';
@@ -215,6 +216,7 @@ class _PerfProductionShellState extends State<PerfProductionShell> {
                   child: OmiPanes(
                     controller: _panes,
                     enabled: AdaptivePanesGate.enabled,
+                    railFoot: pageRailFoot,
                     child: KeyedSubtree(key: ValueKey(OmiColors.active), child: child!),
                   ),
                 );

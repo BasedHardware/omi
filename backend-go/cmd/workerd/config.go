@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"google.golang.org/api/idtoken"
 
+	"github.com/BasedHardware/omi/backend-go/cmd/internal/captureconfig"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/llmgateway"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
@@ -25,6 +26,7 @@ import (
 const gateAbandoned queue.Cause = "gate_abandoned"
 
 type config struct {
+	recordingShadow, allowanceColdline   bool
 	syncJobs                             http.Handler
 	sessionHandler                       http.Handler
 	policy                               queue.Config
@@ -119,6 +121,9 @@ func readConfig(lookup lookupEnv, migrate bool) (config, error) {
 }
 
 func (c *config) readWorkerConfig(lookup lookupEnv) error {
+	shadow, _ := lookup("GO_RECORDING_SHADOW")
+	coldline, _ := lookup("GO_ALLOWANCE_COLDLINE_COPY_ENABLED")
+	c.recordingShadow, c.allowanceColdline = captureconfig.DefaultOn(shadow), captureconfig.DefaultOn(coldline)
 	c.firestoreProject, _ = lookup("FIRESTORE_PROJECT")
 	stage, _ := lookup("OMI_ENV_STAGE")
 	c.identityStage = strings.ToLower(strings.TrimSpace(stage))

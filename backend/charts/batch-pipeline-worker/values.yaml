@@ -1,3 +1,4 @@
+GO_RECORDING_SHADOW: "false"
 # Rendering defaults creates no resources. Enabling this release only drains
 # durable admitted work; the lead separately controls backend admission cohorts.
 enabled: false
@@ -389,6 +390,7 @@ liveEmbedding:
 podMonitoring:
   enabled: true
 recordSealRepair:
+  playbackIndexReadDerive: "off"
   shards: 1
   # Independently pin the repair artifact; never change the GPU image for a repair-only patch.
   imageRepository: ""
@@ -472,5 +474,7 @@ audioSaver:
   # Set for a trial: a Job with one pod instead of the Deployment. It ends once it has spent this much, or when its pod
   # stops for any other reason, and nothing starts it again.
   stopUsd: ""
+  stopSaves: 0
+  checkShare: "0.01"
   serviceAccountName: go-playback-saver
   keySecret: go-playback-saver

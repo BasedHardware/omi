@@ -156,6 +156,7 @@ func TestSessionAudioOwnsOnlyItsOwnTranscribedPieces(t *testing.T) {
 	states := sessionstore.AudioStates()
 	f.seed("owner", "bss_a", "conv-a", len(states))
 	keys := f.unsaved()
+	f.expire(keys[slices.Index(states, "sync_off")])
 	for i, state := range states {
 		f.settle(state, false, keys[i])
 	}
@@ -311,6 +312,12 @@ func (f sessionAudioFixture) slot() (retry *time.Time) {
 	return retry
 }
 
+// expire ages a piece past the bucket's rule.
+func (f sessionAudioFixture) expire(key string) {
+	f.t.Helper()
+	f.exec("UPDATE session_chunks SET received_at=now()-interval '15 days' WHERE chunk_key=$1", key)
+}
+
 // offers records each request, after checking that its revision has committed.
 func (f sessionAudioFixture) offers() *[]sessionstore.AudioTarget {
 	var sent []sessionstore.AudioTarget
@@ -409,6 +416,7 @@ func TestOnlySomeStatesAreLookedAtAgain(t *testing.T) {
 	sent := f.offers()
 	keys := f.unsaved()
 	want := map[string]bool{}
+	f.expire(keys[slices.Index(sessionstore.AudioStates(), "sync_off")])
 	for i, state := range sessionstore.AudioStates() {
 		f.settle(state, false, keys[i])
 		switch state {

@@ -31,7 +31,7 @@ class _GoalsPageState extends State<GoalsPage> {
   Widget build(BuildContext context) {
     final goals = context.watch<GoalsProvider>();
     return Scaffold(
-      appBar: AppBar(
+      appBar: OmiPageBar(
         leading: const OmiBackButton(),
         title: Text(context.l10n.goals),
         actions: [

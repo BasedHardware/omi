@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { MergeJobStatusResponse } from '../lib/omiApi.generated'
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import {
   GanttChartSquare,
@@ -13,6 +14,7 @@ import {
 import type { AxiosRequestConfig } from 'axios'
 import { omiApi } from '../lib/apiClient'
 import {
+  type ConversationMerge,
   conversationsCache,
   subscribeConversations,
   subscribeCloudRefresh,
@@ -57,7 +59,7 @@ import {
 import { SEARCH_DEBOUNCE_MS, buildSearchRequest, searchRows } from '../lib/conversations/search'
 import { fetchFolders, loadCachedFolders } from '../lib/conversations/folders'
 import { isConversationsPanelActive } from '../lib/conversations/conversationsPanelActivity'
-import { removeRows, mergeApplied, shouldCommit } from '../lib/conversations/optimistic'
+import { removeRows, shouldCommit } from '../lib/conversations/optimistic'
 import {
   mergeConversations,
   moveConversationToFolder,
@@ -209,7 +211,9 @@ export function Conversations(): React.JSX.Element {
   const [loading, setLoading] = useState(
     !conversationsCache.loaded && (conversationsCache.rows?.length ?? 0) === 0
   )
-  const [error, setError] = useState<string | null>(conversationsCache.error)
+  const [error, setError] = useState<Error | null>(() =>
+    conversationsCache.error ? new Error(conversationsCache.error) : null
+  )
   const [query, setQuery] = useState('')
   const [type, setType] = useState<FilterKind>('all')
   const [folderFilter, setFolderFilter] = useState<FolderFilter>({ kind: 'all' })
@@ -224,7 +228,7 @@ export function Conversations(): React.JSX.Element {
   } | null>(null)
   const pendingTimeoutRef = useRef<number | null>(null)
   // Ids hidden from the list and from search results: deleted, in the delete
-  // undo-window, or merged away. The rows themselves stay in state, so a failed delete
+  // undo-window. The rows themselves stay in state, so a failed delete
   // or Undo only has to drop the id. An id whose delete succeeded stays, so a page or a
   // search that was already in flight can't bring the row back.
   const [suppressed, setSuppressed] = useState<Set<string>>(new Set())
@@ -254,11 +258,7 @@ export function Conversations(): React.JSX.Element {
   // Monotonic generation of loadAll() calls — a superseded (stale) fetch must not
   // overwrite fresher rows (fixes the concurrent-refetch clobber).
   const loadGenRef = useRef(0)
-  // Generation + timer for the post-merge poll, so a new merge (or unmount) cancels
-  // an in-flight poll and its pending setTimeout.
-  const mergePollGenRef = useRef(0)
-  const pollTimerRef = useRef<number | null>(null)
-  const mountedRef = useRef(true)
+  const [merge, setMerge] = useState(conversationsCache.merge)
   // Full local set (including hidden synced rows) — drives the backfill banner.
   const [locals, setLocals] = useState<LocalConversation[]>([])
   const [backfill, setBackfill] = useState<BackfillProgress | null>(null)
@@ -295,7 +295,9 @@ export function Conversations(): React.JSX.Element {
   )
 
   const loadAll = useCallback(
-    async (showLoading = false, through?: number): Promise<Set<string> | null> => {
+    async (showLoading = false): Promise<void> => {
+      const recovery = conversationsCache.merge?.settled ? conversationsCache.merge : null
+      const boundary = recovery?.through ?? conversationsCache.mergeThrough
       const gen = ++loadGenRef.current
       // The account this fetch belongs to; re-checked before committing so a fetch
       // that resolves after an account switch can't publish A's rows under B.
@@ -306,11 +308,16 @@ export function Conversations(): React.JSX.Element {
       setError(null)
       // Older pages can only be kept for the same filters.
       const sameView = loadedViewRef.current?.key === viewKey
+      // Preserve the depth already on screen without retaining any stale cloud rows.
+      const through =
+        boundary !== undefined && sameView
+          ? rowsRef.current.reduce(
+              (oldest, row) => (isLoadedCloudRow(row) ? Math.min(oldest, row.sortAt) : oldest),
+              boundary
+            )
+          : boundary
       let first: { rows: ConversationRow[]; next: NextPage | null } | null = null
       let cloudLite: CloudConversation[] = []
-      // Null unless the cloud fetch succeeds; the merge poll only trusts a real
-      // fetch to decide whether the originals are gone.
-      let cloudIds: Set<string> | null = null
       try {
         const page = await fetchFirstPage<CloudConversation>(fetchListPage, folderFilter, dateRange)
         cloudLite = page.rows
@@ -319,8 +326,9 @@ export function Conversations(): React.JSX.Element {
         while (
           through !== undefined &&
           nextPage &&
-          !list.some((c) => cloudToRow(c).sortAt <= through)
+          !list.some((c) => cloudToRow(c).sortAt < through)
         ) {
+          if (!shouldCommit(gen, loadGenRef.current) || getCacheUid() !== originUid) return
           const known = new Set(list.map((c) => c.id))
           const older = await fetchOlderPage<CloudConversation>(
             fetchListPage,
@@ -332,13 +340,14 @@ export function Conversations(): React.JSX.Element {
           list = appendPage(list, older.rows)
           nextPage = older.next
         }
-        cloudIds = new Set(list.map((c) => c.id))
         first = { rows: list.map(cloudToRow), next: nextPage }
       } catch (e) {
+        if (!shouldCommit(gen, loadGenRef.current) || getCacheUid() !== originUid) return
         const msg = (e as Error).message
         conversationsCache.error = msg
-        setError(msg)
+        setError(new Error(msg))
       }
+      if (!shouldCommit(gen, loadGenRef.current) || getCacheUid() !== originUid) return
       let localRows: LocalConversation[] = []
       try {
         // Reconcile: rows still awaiting sync whose cloud twin has now appeared
@@ -357,17 +366,8 @@ export function Conversations(): React.JSX.Element {
       } catch (e) {
         console.error('Failed to load local conversations:', e)
       }
-      // Drop optimistic pendings the backend has now produced, then fold the rest in
-      // at the top so a just-finalized conversation shows instantly.
+      if (!shouldCommit(gen, loadGenRef.current) || getCacheUid() !== originUid) return
       reconcilePending(first?.rows ?? [])
-      // A superseded fetch (a newer loadAll already started) must not overwrite the
-      // fresher state — but still return its cloud ids so a caller can inspect them.
-      if (!shouldCommit(gen, loadGenRef.current)) return cloudIds
-      // Account-switch guard: if the signed-in account changed while this fetch was
-      // in flight, drop the result entirely — teardown already purged the outgoing
-      // account, and committing here would repopulate its conversations (in memory
-      // AND in the per-uid disk snapshot) under the new account's uid.
-      if (getCacheUid() !== originUid) return cloudIds
       // Cache-first resilience: a SILENT revalidation whose cloud fetch failed
       // (offline cold start, transient blip) must not wipe the already-shown
       // default-view rows — a hydrated cold-start snapshot or a prior load — down to
@@ -379,28 +379,43 @@ export function Conversations(): React.JSX.Element {
         sameView || (!loadedViewRef.current && isDefaultView(folderFilter, dateRange))
       if (!first && !showLoading && showsThisView && rowsRef.current.some(isLoadedCloudRow)) {
         setLoading(false)
-        return cloudIds
+        return
       }
       const { rows: cloud, next: nextPage } = first
-        ? replaceFirstPage(
-            sameView ? rowsRef.current.filter(isLoadedCloudRow) : [],
-            sameView ? nextRef.current : undefined,
-            first
-          )
+        ? through !== undefined
+          ? first
+          : replaceFirstPage(
+              sameView ? rowsRef.current.filter(isLoadedCloudRow) : [],
+              sameView ? nextRef.current : undefined,
+              first
+            )
         : { rows: [], next: undefined }
       // Synced rows whose cloud twin is loaded are hidden (the cloud row is the real
       // one); if the cloud fetch failed the local copy stays visible.
       commitRows(mergeRows(cloud, localRows, suppressedIdsRef.current), nextPage, cloudLite)
+      if (first && recovery && conversationsCache.merge === recovery) {
+        conversationsCache.merge = null
+        setMerge(null)
+      }
       if (first && !sameView) loadedViewRef.current = { key: viewKey, at: Date.now() }
       if (!first) loadedViewRef.current = null
       // An older page still in flight was read against the list this one replaced.
       loadGenRef.current += 1
       setMoreError(false)
       setLoading(false)
-      return cloudIds
     },
     [folderFilter, dateRange, viewKey, commitRows]
   )
+
+  // Keep the job's suppression until a fresh list succeeds. A cached source
+  // might have been deleted elsewhere. Each failed read schedules one retry.
+  useEffect(() => {
+    if (!panelIsActive || !merge?.settled || !error) return
+    const timer = window.setTimeout(() => {
+      if (conversationsCache.merge === merge && getCacheUid() === merge.uid) void loadAll()
+    }, 5000)
+    return () => window.clearTimeout(timer)
+  }, [panelIsActive, merge, error, loadAll])
 
   // Read the next older page. Runs when the end of the loaded list comes near the
   // screen, never by itself. A failure keeps every row and offers to try again.
@@ -522,6 +537,8 @@ export function Conversations(): React.JSX.Element {
     // In-session warm cache: skip the fetch entirely (instant paint from the seed).
     if (
       firstMount &&
+      !conversationsCache.merge?.settled &&
+      conversationsCache.mergeThrough === undefined &&
       defaultView &&
       conversationsCache.loaded &&
       conversationsCache.next !== undefined &&
@@ -573,6 +590,7 @@ export function Conversations(): React.JSX.Element {
             searchGenRef.current += 1
             setSearch(null)
             setQuery('')
+            setMerge(null)
             loadedViewRef.current = null
             commitRows([], undefined)
             void loadAll(true)
@@ -620,8 +638,9 @@ export function Conversations(): React.JSX.Element {
     const base = searchText
       ? searchRows(searchText, rows, activeSearch?.hits ?? [], locals, localToRow)
       : rows
-    return applyFilters(removeRows(base, suppressed), { ...filters, query: '' })
-  }, [searchText, activeSearch, rows, locals, suppressed, filters])
+    const shown = merge ? removeRows(base, merge.ids) : base
+    return applyFilters(removeRows(shown, suppressed), { ...filters, query: '' })
+  }, [searchText, activeSearch, rows, locals, suppressed, filters, merge])
   // Chats exist only on this computer, so no cloud page can add one.
   const hasOlder = !searchText && type !== 'chat' && !!next
   // Local rows older than the loaded cloud pages wait for those pages: shown now, they
@@ -799,18 +818,73 @@ export function Conversations(): React.JSX.Element {
     setPendingDelete(null)
   }
 
-  // Cleanup timers + stop the merge poll on unmount (avoids setState-after-unmount).
+  // Cancel pending deletes and invalidate outstanding reads on unmount.
   useEffect(() => {
     return () => {
-      mountedRef.current = false
       // A read still in flight must not overwrite the stored rows, which may change now.
       loadGenRef.current += 1
       if (pendingTimeoutRef.current) clearTimeout(pendingTimeoutRef.current)
-      if (pollTimerRef.current) clearTimeout(pollTimerRef.current)
     }
   }, [])
 
-  // --- Merge (fire-and-forget; refetch after) ---
+  // Read the current filters even when the view changed during a job request.
+  const reloadAfterMerge = useEffectEvent((job: ConversationMerge, completed = false) => {
+    job.settled = true
+    if (completed)
+      conversationsCache.mergeThrough = Math.min(
+        job.through,
+        conversationsCache.mergeThrough ?? Infinity
+      )
+    conversationsCache.loaded = false
+    searchGenRef.current++
+    setSearch(null)
+    if (searchText) void runSearch(searchText, 1)
+    // loadAll increments the generation synchronously before its first await.
+    void loadAll()
+  })
+
+  useEffect(() => {
+    if (!merge || merge.settled || !panelIsActive) return
+    let cancelled = false
+    let timer: number
+    const current = (): boolean =>
+      !cancelled && conversationsCache.merge === merge && getCacheUid() === merge.uid
+
+    void merge.admission.then((response) => {
+      if (!current()) return
+      if (!response) {
+        conversationsCache.merge = null
+        setMerge(null)
+        return
+      }
+      const id = response.job_id
+      const poll = async (): Promise<void> => {
+        if (!current()) return
+        // Older servers acknowledge admission without a pollable job.
+        // Refresh once at the normal poll interval, just as for an expired job.
+        if (!id) return reloadAfterMerge(merge)
+        try {
+          const { data } = await omiApi.get<MergeJobStatusResponse>(
+            '/v1/conversations/merge/' + encodeURIComponent(id),
+            NO_RETRY
+          )
+          if (!current()) return
+          if (data.terminal) return reloadAfterMerge(merge, data.state === 'completed')
+        } catch (error) {
+          if (!current()) return
+          // An expired job has no outcome to poll. The list is authoritative.
+          if ((error as { response?: { status: number } }).response?.status === 404)
+            return reloadAfterMerge(merge)
+        }
+        timer = window.setTimeout(poll, 2200)
+      }
+      timer = window.setTimeout(poll, 2200)
+    })
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [merge, panelIsActive])
 
   const handleMergeConfirmed = async (): Promise<void> => {
     const targets = mergeableRows(selectedRows)
@@ -818,43 +892,16 @@ export function Conversations(): React.JSX.Element {
     setMergeOpen(false)
     setSelected(new Set())
     setSelectMode(false)
-    if (ids.length < 2) return
-    // New generation cancels any in-flight poll from a previous merge.
-    const gen = ++mergePollGenRef.current
-    // Optimistically remove ALL originals — the backend merges them into a new
-    // conversation and deletes every one of them (no new id in the response).
-    suppress(ids, true)
-    try {
-      await mergeConversations(ids)
-    } catch (e) {
-      // The merge request itself failed — un-suppress and restore the originals.
-      console.error('Merge failed:', e)
-      suppress(ids, false)
-      return
+    if (ids.length < 2 || conversationsCache.merge) return
+    const job = {
+      uid: getCacheUid(),
+      ids,
+      through: Math.min(...targets.map((r) => r.sortAt)),
+      admission: mergeConversations(ids).catch(() => null),
+      settled: false
     }
-    // Merge is async (returns status:merging, deletes originals later). Poll a bounded
-    // number of times until the server drops the originals, guarded by `gen` so a
-    // stale poll (superseded by a new merge or unmount) can't act, and by loadAll()'s
-    // own generation guard so a late refetch can't clobber fresher rows.
-    // The first page alone can't tell: an original may simply be further down, and the
-    // merged conversation is dated like the oldest of them.
-    const oldest = Math.min(...targets.map((r) => r.sortAt))
-    const ATTEMPTS = 6
-    const INTERVAL_MS = 2200 // ~13s total budget
-    for (let i = 0; i < ATTEMPTS; i++) {
-      await new Promise<void>((resolve) => {
-        pollTimerRef.current = window.setTimeout(resolve, INTERVAL_MS)
-      })
-      if (!mountedRef.current || gen !== mergePollGenRef.current) return
-      const cloudIds = await loadAll(false, oldest)
-      if (!mountedRef.current || gen !== mergePollGenRef.current) return
-      if (cloudIds && mergeApplied(ids, cloudIds)) {
-        return // originals gone server-side
-      }
-    }
-    // Poll exhausted without confirming the merge — leave the originals optimistically
-    // removed (they stay suppressed so an in-flight refetch can't re-add them); the
-    // server is authoritative on the next real load.
+    conversationsCache.merge = job
+    setMerge(job)
   }
 
   // --- Folder dialog callbacks ---
@@ -982,12 +1029,13 @@ export function Conversations(): React.JSX.Element {
       />
 
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6 lg:px-10 lg:py-8">
-        {/* Silent revalidation: only surface the cloud error when there are no cloud
-            rows to show. A failed revalidation over already-visible rows (offline
-            cold start) stays quiet — the last-known list is on screen. */}
-        {error && !rows.some(isLoadedCloudRow) && (
+        {/* Ordinary revalidation stays quiet over cached rows. A merge recovery
+            needs a fresh list even if other conversations are visible. */}
+        {error && (merge?.settled || !rows.some(isLoadedCloudRow)) && (
           <div className="surface-panel mb-5 px-4 py-3 text-sm text-white/60">
-            Cloud conversations: {error}
+            {merge?.settled
+              ? 'Could not refresh conversations after merge. Retrying…'
+              : `Cloud conversations: ${error.message}`}
           </div>
         )}
         {(unsyncedPast > 0 || backfillRunning) && (
@@ -1116,6 +1164,7 @@ export function Conversations(): React.JSX.Element {
         <SelectionActionBar
           selectedCount={selectedRows.length}
           mergeableCount={mergeableCount}
+          merging={!!merge}
           allSelected={allVisibleSelected}
           onToggleSelectAll={() =>
             setSelected(allVisibleSelected ? new Set() : new Set(visible.map((r) => r.id)))

@@ -350,7 +350,9 @@ final class ConversationRepository {
     ServerPaging.hasMore(received: received, loaded: loaded, total: totalCount)
   }
 
-  func load(query: ConversationListQuery, includeCache: Bool = true) async {
+  /// Returns whether the server answered this load.
+  @discardableResult
+  func load(query: ConversationListQuery, includeCache: Bool = true) async -> Bool {
     let session = cacheWriteScope.capture()
     let previous = conversations
     requestGeneration += 1
@@ -373,10 +375,10 @@ final class ConversationRepository {
     if includeCache && query.date == nil {
       do {
         let cached = try await local.list(query: query)
-        guard generation == requestGeneration else { return }
+        guard generation == requestGeneration else { return false }
         if !cached.isEmpty {
           let cachedCount = try? await local.count(query: query)
-          guard generation == requestGeneration else { return }
+          guard generation == requestGeneration else { return false }
           // Overlay in-flight optimistic mutations before publishing, mirroring
           // the server merge path (mergeList → apply). Without this, a load()
           // that races a pending star/title/folder edit (e.g. the user toggles a
@@ -404,7 +406,7 @@ final class ConversationRepository {
       async let countTask = remote.count(query: query)
       let received = try await listTask
       let serverCount = try? await countTask
-      guard generation == requestGeneration else { return }
+      guard generation == requestGeneration else { return false }
       let server = accepting(received)
 
       let result = ConversationReconciliationPolicy.mergeList(
@@ -433,17 +435,20 @@ final class ConversationRepository {
       isLoading = false
       emit(.server)
       await storeInBackground(server, session: session)
+      return true
     } catch {
-      guard generation == requestGeneration else { return }
+      guard generation == requestGeneration else { return false }
       isLoading = false
       if conversations.isEmpty {
         self.error = UserFacingErrorPresentation.message(for: error, while: .conversations)
       }
       emit(conversations.isEmpty ? .server : .cache)
+      return false
     }
   }
 
-  func refresh(query: ConversationListQuery) async {
+  @discardableResult
+  func refresh(query: ConversationListQuery) async -> Bool {
     await load(query: query, includeCache: false)
   }
 

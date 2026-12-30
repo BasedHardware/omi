@@ -11,6 +11,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/screenframes"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/transcriptparts"
 )
 
 const (
@@ -99,7 +100,11 @@ func (s Store) allowedFrameSet(tx docstore.TenantReadTx, id string, row map[stri
 	}
 	set := screenframes.StoredSet{Owner: owner}
 	if trusted {
-		set.Trusted = s.selection(owner, row)
+		segments, err := transcriptparts.ReadTenantSegments(tx.Get, s.Codec, owner, id, row)
+		if err != nil {
+			return screenframes.StoredSet{}, err
+		}
+		set.Trusted = selection(segments, row)
 	}
 	if !allowed || bucket == "" {
 		return set, nil

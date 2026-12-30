@@ -13,6 +13,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/goalstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/screenframestore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/actionitems"
+	"github.com/BasedHardware/omi/backend-go/internal/api/conversations"
 	"github.com/BasedHardware/omi/backend-go/internal/api/folders"
 	"github.com/BasedHardware/omi/backend-go/internal/api/goals"
 	"github.com/BasedHardware/omi/backend-go/internal/api/screenframes"
@@ -21,44 +22,45 @@ import (
 )
 
 func TestProductReadsPython(t *testing.T) {
-	replay(t, unpackCases(t, "goal-reads"), func(t *testing.T, e env) apix.Unit {
-		t.Helper()
-		s := actionitemstore.New(e.Docs, e.Redis, nil, e.Clock, actionitemstore.Config{})
-		u, err := goals.Unit(goalstore.New(e.Docs, e.Clock, rand.Text, s.Invalidator()))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return u
-	})
+	replay(t, unpackCases(t, "goal-reads"), goalReadsUnit)
 	replay(t, unpackCases(t, "screen-summary"), func(_ *testing.T, e env) apix.Unit {
 		s := screenframestore.Store{Docs: e.Docs, Clock: e.Clock, Codec: crypt.New(corpusKey)}
 		return screenframes.Unit(screenframes.Ports{Activity: s, Requests: s, Promotions: s, Screenshots: s, NewID: rand.Text})
 	})
-	replay(t, unpackCases(t, "folder-reads"), func(_ *testing.T, e env) apix.Unit {
-		s := folderstore.New(e.Docs, func() (string, error) { return rand.Text(), nil })
-		views := conversationviews.New(e.Docs, crypt.New(corpusKey)).WithList(conversationviews.ListConfig{FreeHistory: func(context.Context, apix.Call) (string, bool) {
-			v, ok := e.Variables["TEST_HISTORY_RULE"]
-			return v, ok
-		}, MaxDocuments: 25000, ReadBudget: 24 * time.Second}, e.Clock, nil)
-		return folders.Unit(folders.Ports{Folders: s, Membership: s, Views: views, Clock: e.Clock})
+	replay(t, unpackCases(t, "shared-reads"), func(_ *testing.T, e env) apix.Unit {
+		views := conversationviews.New(e.Docs, crypt.New(corpusKey)).WithMedia(e.Redis, nil)
+		return conversations.Unit(views, e.Clock)
 	})
-	replay(t, unpackCases(t, "item-reads"), func(t *testing.T, e env) apix.Unit {
-		t.Helper()
-		s := actionitemstore.New(e.Docs, e.Redis, nil, e.Clock, actionitemstore.Config{})
-		// These reads must never call an external provider or a write-only port.
-		type searchPort = actionitems.Search
-		var unused struct {
-			searchPort
-			actionitems.Directory
-			actionitems.Throttle
-			actionitems.Links
-		}
-		u, err := actionitems.Unit(actionitems.Ports{Reader: s, Conversations: s, Writer: s, Cache: s, Shares: s, Search: unused, Directory: unused, Throttle: unused, Links: unused}, actionitems.Config{Clock: e.Clock, ShareBaseURL: actionitems.DefaultShareBaseURL, ListBudget: actionitems.DefaultListBudget, ListMaxDocuments: actionitems.DefaultListMaxDocuments})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return u
-	})
+	replay(t, unpackCases(t, "folder-reads"), folderUnit)
+	replay(t, unpackCases(t, "folder-reads-enhanced"), folderUnit)
+	replay(t, unpackCases(t, "item-reads"), itemUnit)
+}
+
+func folderUnit(_ *testing.T, e env) apix.Unit {
+	s := folderstore.New(e.Docs, func() (string, error) { return mutationID(e), nil })
+	views := conversationviews.New(e.Docs, crypt.New(corpusKey)).WithList(conversationviews.ListConfig{FreeHistory: func(context.Context, apix.Call) (string, bool) {
+		v, ok := e.Variables["TEST_HISTORY_RULE"]
+		return v, ok
+	}, MaxDocuments: 25000, ReadBudget: 24 * time.Second}, e.Clock, nil)
+	return folders.Unit(folders.Ports{Folders: s, Membership: s, Views: views, Clock: e.Clock})
+}
+
+func itemUnit(t *testing.T, e env) apix.Unit {
+	t.Helper()
+	s := actionitemstore.New(e.Docs, e.Redis, nil, e.Clock, actionitemstore.Config{})
+	// These fixtures need no external search, shares, list throttle or task links.
+	type searchPort = actionitems.Search
+	var unused struct {
+		searchPort
+		actionitems.Directory
+		actionitems.Throttle
+		actionitems.Links
+	}
+	u, err := actionitems.Unit(actionitems.Ports{Reader: s, Conversations: s, Writer: s, Cache: s, Shares: s, Search: unused, Directory: unused, Throttle: unused, Links: unused}, actionitems.Config{Clock: e.Clock, ShareBaseURL: actionitems.DefaultShareBaseURL, ListBudget: actionitems.DefaultListBudget, ListMaxDocuments: actionitems.DefaultListMaxDocuments})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u
 }
 
 const corpusKey = "test-encryption-secret-for-e2e-testing-32chars!"
@@ -73,4 +75,14 @@ func checkProductContent(t *testing.T, id, body string) {
 			}
 		}
 	}
+}
+
+func goalReadsUnit(t *testing.T, e env) apix.Unit {
+	t.Helper()
+	s := actionitemstore.New(e.Docs, e.Redis, nil, e.Clock, actionitemstore.Config{})
+	u, err := goals.Unit(goalstore.New(e.Docs, e.Clock, func() string { return mutationID(e) }, s.Invalidator()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u
 }

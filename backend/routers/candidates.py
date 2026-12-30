@@ -18,6 +18,7 @@ from models.candidate import (
     SummaryTaskReference,
 )
 from models.task_intelligence import TaskWorkflowControl, TaskWorkflowMode
+from utils.action_item_visibility import visible_action_items
 from utils.other import endpoints as auth
 from utils.task_intelligence import candidate_service
 from utils.task_intelligence.chat_first_eligibility import resolve_task_intelligence_for_user
@@ -189,6 +190,8 @@ def get_candidate(candidate_id: str, uid: str = Depends(auth.get_current_user_ui
     rollout = _require_suggested_rollout(uid)
     candidate = candidates_db.get_candidate(uid, candidate_id)
     if candidate is None or candidate.account_generation != rollout.account_generation:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='Candidate not found')
+    if not visible_action_items(uid, [candidate.model_dump(mode='json')], include_evidence=True):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='Candidate not found')
     return candidate
 

@@ -431,6 +431,15 @@ playback_metadata_executor = MonitoredThreadPoolExecutor(
     wait_on_saturation=True,
     thread_name_prefix="playback-metadata",
 )
+# Read-time index derivation has its own admission so shadow cannot consume
+# the legacy on-open repair pool.
+playback_index_executor = MonitoredThreadPoolExecutor(
+    name="playback_index",
+    max_workers=2,
+    max_queue_size=0,
+    wait_on_saturation=True,
+    thread_name_prefix="playback-index",
+)
 playback_debt_executor = MonitoredThreadPoolExecutor(
     name="playback_debt",
     max_workers=2,
@@ -504,6 +513,7 @@ _ALL_EXECUTORS = [
     batch_identity_revalidation_executor,
     batch_identity_lookup_executor,
     playback_metadata_executor,
+    playback_index_executor,
     playback_debt_executor,
     speaker_tag_verify_executor,
     cimd_executor,
@@ -705,6 +715,8 @@ def track_executor_future(executor, future):
 async def run_blocking(executor: ThreadPoolExecutor, fn: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:
     """Offload *fn* to *executor*, propagating ContextVars."""
     loop = asyncio.get_running_loop()
+    # Retain the submission time in the traceback for failed sync intake diagnostics.
+    blocking_started = loop.time()  # pyright: ignore[reportUnusedVariable]
     callbacks: list[Callable[[], Coroutine[Any, Any, Any]]] = []
     token = _after_db.set(callbacks) if executor is db_executor else None
     ctx = contextvars.copy_context()

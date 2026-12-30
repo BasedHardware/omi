@@ -143,6 +143,10 @@ void main() {
       final provider = HomeProvider();
       addTearDown(provider.dispose);
       expect(provider.getLanguageName('en'), 'English');
+      expect(provider.getLanguageName('ja-JP'), 'Japanese');
+      expect(provider.getLanguageName('ja_JP'), 'Japanese');
+      expect(provider.getLanguageName('zh_Hans_CN'), provider.getLanguageName('zh-Hans'));
+      expect(provider.getLanguageName('pt_BR'), 'Portuguese (Brazil)');
     });
 
     test('falls back to the bundled name for a code the server list dropped', () async {
@@ -154,6 +158,8 @@ void main() {
       await provider.loadAvailableLanguages(fetch: () async => null);
 
       expect(provider.getLanguageName('ja'), 'Japanese');
+      expect(provider.getLanguageName('en-US'), 'English (US)');
+      expect(provider.getLanguageName('en_GB'), 'English (UK)');
     });
 
     test('returns the code itself for one nothing knows about', () {

@@ -110,6 +110,18 @@ def _install_query_stream_retry_compat() -> None:
 _install_query_stream_retry_compat()
 
 
+def _install_grpc_stream_cleanup() -> None:
+    """Keep a garbage collection from freezing a Firestore channel (SCA-11400)."""
+    try:
+        from database.grpc_stream_cleanup import install_stream_cleanup
+    except ImportError:
+        return
+    install_stream_cleanup()
+
+
+_install_grpc_stream_cleanup()
+
+
 def _install_document_read_probe() -> None:
     """Count every Firestore read on the SDK classes, for every client in-process.
 

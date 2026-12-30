@@ -245,3 +245,23 @@ func TestPostFenceStallCannotBeSetOutsideTheDevProject(t *testing.T) {
 		})
 	}
 }
+
+func TestRecordingKillSwitches(t *testing.T) {
+	for _, tc := range []struct {
+		shadow, coldline   string
+		observe, copyAudio bool
+	}{
+		{"", "", true, true},
+		{"unknown", "unknown", true, true},
+		{"false", "on", false, true},
+		{"on", "0", true, false},
+	} {
+		env := fixtureEnv()
+		env["GO_RECORDING_SHADOW"] = tc.shadow
+		env["GO_ALLOWANCE_COLDLINE_COPY_ENABLED"] = tc.coldline
+		cfg, err := readConfig(envLookup(env), false)
+		if err != nil || cfg.recordingShadow != tc.observe || cfg.allowanceColdline != tc.copyAudio {
+			t.Fatalf("switches %+v: observe=%t copy=%t err=%v", tc, cfg.recordingShadow, cfg.allowanceColdline, err)
+		}
+	}
+}

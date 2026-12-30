@@ -1,22 +1,27 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/providers/home_provider.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/backend/schema/action_item.dart';
 import 'package:omi/backend/http/api/memories.dart' show GetMemoriesResult;
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/memory.dart';
 import 'package:omi/backend/schema/phone_call.dart';
 import 'package:omi/pages/episodes/live_episode_page.dart';
 import 'package:omi/pages/home/home_deep_links.dart';
 import 'package:omi/pages/home/home_navigation.dart';
 import 'package:omi/pages/home/home_prompt_gate.dart';
+import 'package:omi/pages/settings/integrations_page.dart';
 import 'package:omi/providers/action_items_provider.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/memories_provider.dart';
 import 'package:omi/services/capture/local_segment_store.dart';
 import 'package:omi/utils/enums.dart';
+
+import '../../pages/settings/connect_agent/connect_agent_fixture.dart';
 
 /// Home shell navigation: links open inside the one Home (nav #3, #18), prompts wait while the
 /// person is busy (onboarding-home #23), and Settings changes are compared after the sheet closes
@@ -266,6 +271,20 @@ void main() {
     // L1 (audit 2026-11-19): it says why nothing opened.
     expect(find.text('That recording has ended.'), findsOneWidget);
     await tester.pump(const Duration(seconds: 5));
+  });
+
+  testWidgets('an agent that stopped answering the pendant button links to Integrations', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await SharedPreferencesUtil.init();
+    await tester.pumpWidget(connectAgentHost(const Scaffold(body: SizedBox(key: Key('integrations-link-home')))));
+    final opened = await openHomeDeepLink(
+      tester.element(find.byKey(const Key('integrations-link-home'))),
+      HomeDeepLink.parse('/integrations')!,
+      openSettings: () async {},
+    );
+    await settle(tester);
+    expect(opened, isTrue);
+    expect(find.byType(IntegrationsPage), findsOneWidget);
   });
 
   testWidgets('a link to a memory that no longer exists says so, not "Something went wrong"', (tester) async {

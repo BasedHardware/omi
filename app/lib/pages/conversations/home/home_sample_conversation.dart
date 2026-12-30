@@ -145,9 +145,9 @@ class _SampleConversationPageState extends State<SampleConversationPage> with Si
     final l10n = context.l10n;
     return Scaffold(
       backgroundColor: OmiColors.surface0,
-      appBar: AppBar(
+      appBar: const OmiPageBar(
         automaticallyImplyLeading: false,
-        leading: const Center(child: OmiBackButton.circled()),
+        leading: Center(child: OmiBackButton.circled()),
         titleSpacing: 0,
       ),
       body: Column(

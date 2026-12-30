@@ -32,6 +32,7 @@ def producer(monkeypatch):
     monkeypatch.setattr(notif.daily_summaries_db, 'create_daily_summary', save)
     monkeypatch.setattr(notif.daily_summaries_db, 'update_daily_summary', save)
     monkeypatch.setattr(notif.conversations_db, 'get_conversations', lambda *_a, **_k: list(rows))
+    monkeypatch.setattr(notif.recap_window, 'app_cards', lambda _uid, shown: shown)
     conversation = SimpleNamespace(
         discarded=False, transcript_segments=[object()], structured=SimpleNamespace(overview='Ready'), apps_results=[]
     )

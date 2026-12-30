@@ -446,6 +446,20 @@ def _v3_fixture(monkeypatch):
     return audio, row, recording
 
 
+@pytest.mark.parametrize('field', ['deleted_spans', 'send_blocked_spans'])
+@pytest.mark.parametrize('bounds', ['missing', 'inverted'])
+def test_v3_playback_omits_pieces_with_invalid_bounds(monkeypatch, field, bounds):
+    from datetime import timedelta
+
+    audio, row, recording = _v3_fixture(monkeypatch)
+    start = row['started_at']
+    recording[field] = [{'start': start}]
+    if bounds == 'inverted':
+        recording[field][0]['end'] = start - timedelta(seconds=1)
+    snapshot = audio.playback_snapshot('u', row)
+    assert snapshot['_v3_playback_parts'] == [{'piece': piece} for piece in row['recording_pieces']]
+
+
 def test_v3_dense_artifact_trims_pieces_and_neighbour_speech(monkeypatch):
     audio, row, recording = _v3_fixture(monkeypatch)
     captured = []

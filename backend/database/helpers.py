@@ -122,6 +122,7 @@ def prepare_for_write(
     prepare_func: Callable[[Dict[str, Any], str, str], Dict[str, Any]],
     *,
     preserve_result: bool = False,
+    preserve_refusal: bool = False,
 ) -> Callable[[F], F]:
     """
     Decorator to prepare data before writing to the database.
@@ -182,6 +183,8 @@ def prepare_for_write(
             bound_args.arguments[data_arg_name] = prepared_data
             result = func(*bound_args.args, **bound_args.kwargs)
 
+            if preserve_refusal and result is False:
+                return False
             # Return the original, unmodified data from the initial call
             return result if preserve_result else cast(Any, original_data)
 
