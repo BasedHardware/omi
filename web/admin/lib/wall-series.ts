@@ -83,6 +83,7 @@ import {
   usableLedger,
   ledgerAllInByDay,
   ledgerFixedCloudByDay,
+  ledgerGrossMarginByDay,
   ledgerSoftwareProfitByDay,
   ledgerCostFrame,
   ledgerVariableMargin,
@@ -741,7 +742,7 @@ export function funnelFrames(legs: Legs, now: Date) {
   const count = (rows: unknown[][], column: number) =>
     rows.reduce((sum, r) => sum + Number(r[column]), 0);
   const percent = (part: number, whole: number) =>
-    whole ? Math.round((1000 * part) / whole) / 10 : null;
+    whole ? Math.min(100, Math.round((1000 * part) / whole) / 10) : null;
   const rate = (rows: unknown[][], column: number) =>
     percent(count(rows, column), count(rows, PEOPLE));
   const split = (step: string, rows: unknown[][], column: number): Row => ({
@@ -974,7 +975,35 @@ export function revenueFrames(
     units: units && units.trend.at(-1)?.date === w.date ? units.value : w.units,
     prepayUsd: round(w.prepayUsd, 0),
   }));
-  return { mrr, arpmau, hardware };
+
+  // Rolling 60-day standard-trial conversion (profit basis 2026-12-18.1 organic
+  // primary, with headline all-standard-trials companion and active trial counts).
+  const trialPoints = new Map<string, Row>();
+  for (const [day, t] of Object.entries(legs.finops?.trialConversion || {})) {
+    if (t.organicPct == null && t.headlinePct == null) continue;
+    trialPoints.set(day, {
+      organic: t.organicPct,
+      headline: t.headlinePct,
+      standardTrials: t.standardTrials,
+      activeTrials: t.trialingSubs,
+    });
+  }
+  if (!trialPoints.size) {
+    for (const m of legs.ledger?.margin ?? []) {
+      if (m.trialConversionRateOrganic == null) continue;
+      trialPoints.set(m.day, {
+        organic: round(m.trialConversionRateOrganic * 100, 1),
+        headline: null,
+        standardTrials: null,
+        activeTrials: null,
+      });
+    }
+  }
+  const trialConversion: Row[] = Array.from(trialPoints.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([date, row]) => ({ date: ts(date), ...row }));
+
+  return { mrr, arpmau, hardware, trialConversion };
 }
 
 /** Daily, settled D−2: day k's 30-day all-in cost (`byDay`, a missing day
@@ -1628,10 +1657,17 @@ export const DELTA_STRIPS: Record<string, string[]> = {
   growth: ["wau", "dau", "mau"],
   activation: ["activation", "capture"],
   retention: ["retained", "established"],
-  revenue: ["mrr", "arpmau", "hardware"],
-  health: ["softwareProfit", "costPerMau"],
+  revenue: ["mrr", "trialConversion", "hardware"],
+  health: ["softwareProfit", "grossMargin"],
 };
-const RATE_KEYS = new Set(["activation", "capture", "retained", "established"]);
+const RATE_KEYS = new Set([
+  "activation",
+  "capture",
+  "retained",
+  "established",
+  "trialConversion",
+  "grossMargin",
+]);
 const UP_IS_BAD = new Set(["netCost", "fixedCloud", "costPerMau"]);
 /** Invisible tone markers the Grafana strip colors by (regex value mappings). */
 export const GOOD_MARK = "\u200b";
@@ -1745,11 +1781,44 @@ export function headlineFrames(
           { date: lastProfit, value: softwareProfit.get(lastProfit)! }
         )
       : [];
+    const grossMargin = ledgerGrossMarginByDay(legs.ledger);
+    const lastMargin = Array.from(grossMargin.keys()).sort().at(-1);
+    const priorMarginDay =
+      lastMargin && isoDay(shiftDay(new Date(ts(lastMargin)), -1));
+    frames.grossMargin = lastMargin
+      ? pair(
+          priorMarginDay && grossMargin.has(priorMarginDay)
+            ? {
+                date: priorMarginDay,
+                value: grossMargin.get(priorMarginDay)!,
+              }
+            : undefined,
+          { date: lastMargin, value: grossMargin.get(lastMargin)! }
+        )
+      : [];
   } else {
     // Legacy rollback mode (OMI_TV_COST_SOURCE=legacy): feed Health's cost stat
     // and delta strip from netCost so rollback retains the legacy All-in/day figure.
     frames.fixedCloud = frames.netCost ?? [];
     frames.softwareProfit = frames.netCost ?? [];
+    const vm = healthFrames(legs, snapshot, now).variableMargin;
+    const vmNow = vm.at(-1);
+    const vmPrior = vm.length >= 2 ? vm.at(-2) : undefined;
+    frames.grossMargin =
+      vmNow && vmNow.marginPct != null
+        ? pair(
+            vmPrior && vmPrior.marginPct != null
+              ? {
+                  date: String(vmPrior.date).slice(0, 10),
+                  value: vmPrior.marginPct as number,
+                }
+              : undefined,
+            {
+              date: String(vmNow.date).slice(0, 10),
+              value: vmNow.marginPct as number,
+            }
+          )
+        : [];
   }
   // Money: the live book is the stat; the delta is the same-source FinOps
   // 7-day change, so the known FinOps gaps do not show up as growth.
@@ -1808,6 +1877,21 @@ export function headlineFrames(
         }
       )
     : [];
+  const [trialPrior, trialNow] = weekBefore(
+    revenue.trialConversion.filter((r) => r.organic != null)
+  );
+  frames.trialConversion = trialNow
+    ? pair(
+        trialPrior && {
+          date: String(trialPrior.date).slice(0, 10),
+          value: trialPrior.organic as number,
+        },
+        {
+          date: String(trialNow.date).slice(0, 10),
+          value: trialNow.organic as number,
+        }
+      )
+    : [];
   const [cpmPrior, cpmNow] = weekBefore(
     healthFrames(legs, snapshot, now).costPerMau
   );
@@ -1833,9 +1917,9 @@ export function headlineFrames(
   for (const keys of Object.values(DELTA_STRIPS))
     for (const key of keys)
       if (!frames[key]?.length) frames[key] = [{ date: through, value: null }];
-  // Keep legacy netCost slot populated when empty for rollback compatibility.
-  if (!frames.netCost?.length)
-    frames.netCost = [{ date: through, value: null }];
+  // Keep legacy/diagnostic slots populated when empty for compatibility.
+  for (const key of ["netCost", "arpmau", "costPerMau"])
+    if (!frames[key]?.length) frames[key] = [{ date: through, value: null }];
   frames.deltas = [];
   for (const [column, keys] of Object.entries(DELTA_STRIPS)) {
     const strip: Row = {};
@@ -1907,8 +1991,9 @@ type Doc = LegDoc<LegEntry>;
 /** Bump a leg's version when its rows change shape, so a deploy refills it
  * that day instead of serving the old rows until the next UTC day.
  * growth 2: FG_DAYS_ROW_PREFIX rows for Power users.
- * finops 2: carried book days and `carriedFrom` (carryBookGaps). */
-const LEG_VERSIONS: Partial<Record<LegName, number>> = { growth: 2, finops: 2 };
+ * finops 2: carried book days and `carriedFrom` (carryBookGaps).
+ * finops 3: daily `trialConversion` series from plan_revenue_daily. */
+const LEG_VERSIONS: Partial<Record<LegName, number>> = { growth: 2, finops: 3 };
 interface LocalLeg {
   doc: Doc | null;
   readAt: number;

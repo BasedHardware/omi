@@ -21,7 +21,10 @@ import {
   UNIT_DAYS,
   warmSeries,
   funnelFrames,
+  headlineFrames,
+  revenueFrames,
 } from "../wall-series";
+import type { FinopsHistory } from "../wall-finops";
 import { resetWallCache, wallPayload } from "../wall-cache";
 import {
   LEASE_MS,
@@ -2418,4 +2421,89 @@ it("compares Power users on foreground and MCP days across the sampling cutover"
     "4 weeks earlier": null,
   });
   expect(result.power[6]).toMatchObject({ "4 weeks earlier": 50 });
+});
+
+it("clamps sampled capture steps in funnelFrames to 100%", () => {
+  const rows = Object.assign(
+    [
+      [0, "macos", 1, 20, 18, 50, 50, 12, 0],
+      [0, "macos", 0, 80, 60, 10, 20, 10, 0],
+    ],
+    { sourceRefreshedAt: null }
+  );
+  const { funnel } = funnelFrames(
+    { deviceFunnel: rows },
+    new Date("2026-12-04T12:00Z")
+  );
+  expect(funnel.find((r) => r.step === "Conversation, day 1")).toEqual({
+    step: "Conversation, day 1",
+    Device: 100,
+    Organic: 12.5,
+  });
+  expect(funnel.find((r) => r.step === "Conversation, week 1")).toEqual({
+    step: "Conversation, week 1",
+    Device: 100,
+    Organic: 25,
+  });
+});
+
+it("emits trialConversion series and headline 7d pp delta plus grossMargin headline", () => {
+  const nowDate = new Date("2026-12-30T12:00Z");
+  const finops: FinopsHistory = {
+    mrr: {},
+    paying: {},
+    payingCustomers: {},
+    nonUsdPaying: {},
+    refreshed: {},
+    trialConversion: {
+      "2026-12-21": {
+        organicPct: 55.0,
+        headlinePct: 46.0,
+        standardTrials: 300,
+        longTrials: 50,
+        trialingSubs: 500,
+      },
+      "2026-12-28": {
+        organicPct: 52.0,
+        headlinePct: 44.0,
+        standardTrials: 320,
+        longTrials: 60,
+        trialingSubs: 550,
+      },
+    },
+  };
+  const rev = revenueFrames({ finops }, null, nowDate);
+  expect(rev.trialConversion).toEqual([
+    {
+      date: "2026-12-21T00:00:00Z",
+      organic: 55,
+      headline: 46,
+      standardTrials: 300,
+      activeTrials: 500,
+    },
+    {
+      date: "2026-12-28T00:00:00Z",
+      organic: 52,
+      headline: 44,
+      standardTrials: 320,
+      activeTrials: 550,
+    },
+  ]);
+  const head = headlineFrames({ finops }, null, nowDate);
+  expect(head.trialConversion).toEqual([
+    { date: "2026-12-21T00:00:00Z", value: 55 },
+    { date: "2026-12-28T00:00:00Z", value: 52 },
+  ]);
+  expect(head.strip_revenue[0].trialConversion).toBe(
+    `▼\u00a03.0\u00a0pp${BAD_MARK}`
+  );
+  expect(Object.keys(head.strip_revenue[0])).toEqual([
+    "mrr",
+    "trialConversion",
+    "hardware",
+  ]);
+  expect(Object.keys(head.strip_health[0])).toEqual([
+    "softwareProfit",
+    "grossMargin",
+  ]);
 });

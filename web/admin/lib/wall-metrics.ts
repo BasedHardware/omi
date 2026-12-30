@@ -330,13 +330,16 @@ export function aggregatePeriod(
     denominatorIndex == null
       ? null
       : subset.reduce((a, r) => a + Number(r[denominatorIndex]), 0);
+  // Bounded proportion rates (denominatorIndex != null) clamp at 100% so 2%-sampled
+  // capture numerators cannot exceed 100% on small platform cohorts.
+  const ratePct = (n: number, d: number) => Math.min(100, (100 * n) / d);
   const value =
     subset.length === 0
       ? null
       : den == null
       ? num
       : den > 0
-      ? (100 * num) / den
+      ? ratePct(num, den)
       : null;
   const counts = {
     macos: { numerator: 0, denominator: 0 },
@@ -361,7 +364,7 @@ export function aggregatePeriod(
       den == null
         ? counts[key].numerator
         : counts[key].denominator
-        ? (100 * counts[key].numerator) / counts[key].denominator
+        ? ratePct(counts[key].numerator, counts[key].denominator)
         : null;
   return { value, num, den, counts, split, observed: subset.length > 0 };
 }

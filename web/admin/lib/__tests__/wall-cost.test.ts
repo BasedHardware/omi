@@ -775,6 +775,41 @@ describe("FinOps book history: customer counts and fee coverage", () => {
   it("carries the foreign-fee count so the wall can label coverage partial", () => {
     expect(FINOPS_STRIPE_FEE_QUERY).toContain("foreign_transaction_count");
   });
+
+  it("parses daily trial conversion rates and counts when present", () => {
+    const history = parseFinopsHistory(
+      JSON.stringify({
+        mrr: [],
+        trials: [
+          {
+            day: "2026-12-20",
+            organic_rate: 0.525,
+            headline_rate: 0.442,
+            standard_trials: 400,
+            long_trials: 80,
+            trialing_subs: 600,
+          },
+          {
+            day: "2026-12-21",
+            organic_rate: null,
+            headline_rate: null,
+            standard_trials: null,
+            long_trials: null,
+            trialing_subs: 610,
+          },
+        ],
+      })
+    );
+    expect(history.trialConversion).toEqual({
+      "2026-12-20": {
+        organicPct: 52.5,
+        headlinePct: 44.2,
+        standardTrials: 400,
+        longTrials: 80,
+        trialingSubs: 600,
+      },
+    });
+  });
 });
 
 describe("FinOps book history: failed-run gaps", () => {

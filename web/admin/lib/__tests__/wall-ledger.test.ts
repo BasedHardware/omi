@@ -1333,5 +1333,14 @@ describe("monthly software profit, trial-adjusted", () => {
       profitHeadlineBasisVersion: "2026-12-18.1",
     });
     expect(ledgerSoftwareProfitByDay(l).get("2026-11-26")).toBe(4320.65);
+    const headline = headlineFrames(
+      { ledger: l },
+      null,
+      new Date("2026-11-28T12:00:00Z")
+    );
+    expect(headline.grossMargin.at(-1)).toEqual({
+      date: "2026-11-26T00:00:00Z",
+      value: 6.512,
+    });
   });
 });
