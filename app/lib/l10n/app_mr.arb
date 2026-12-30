@@ -13014,5 +13014,8 @@
     "syncInvalidFile": "Omi या फॉरमॅटमधील फाइल अपलोड करू शकला नाही. मदतीसाठी सपोर्टशी संपर्क साधा.",
     "transcriptReadUnavailable": "सध्या हा प्रतिलेख लोड होऊ शकत नाही.",
     "connectDotStepPaste": "कॉपी केलेला संदेश आपल्या Dot मध्ये पेस्ट करा",
-    "connectDotSetUp": "Dot मध्ये सेटअप करा"
+    "connectDotSetUp": "Dot मध्ये सेटअप करा",
+    "homeOfflineUpdated": "ऑफलाइन · {time} अपडेट केलं",
+    "homeCouldNotRefreshUpdated": "रीफ्रेश करता आलं नाही · {time} अपडेट केलं",
+    "homeLastUpdated": "शेवटचं अपडेट {time}"
 }

@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 # Never expose arbitrary remote headers or exception text to Cloud Logging.
 _REJECTION_TAGS = frozenset(
     'owner_proof byok_disabled wire envelope manifest expired deleted privacy privacy_pending receipt_conflict '
-    'invalid_input epoch_sealed store wav epoch generation funding route capture vendor_spans metadata'.split()
+    'record_busy record_timeout invalid_input epoch_sealed store wav epoch generation funding route capture vendor_spans metadata'.split()
 )
 
 
@@ -91,6 +91,10 @@ class RetainedRecord:
         reply = _call('POST', ADMISSION_PATH, uid, _json_bytes(prepare), byok=byok)
         if not isinstance(reply, dict):
             raise GoAdmissionRefused('invalid retained record manifest')
+        digest = reply.get('source_digest')
+        if not isinstance(digest, str) or not re.fullmatch('[0-9a-f]{64}', digest):
+            raise GoAdmissionRefused('invalid retained source digest')
+        self.wire['record_source'] = {**source, 'source_digest': digest}
         keys = reply.get('chunk_keys') or []
         ranges = reply.get('record_ranges') or []
         if (
@@ -349,7 +353,7 @@ def _call(
     capture=None,
     replay=False,
     limit=65536,
-):
+) -> dict[str, Any] | None:
     origin, audience = workerd_endpoint()
     secret = session_edge_key().encode()
     if not secret and method == 'POST' and path in (AUDIO_CLAIM_PATH, AUDIO_PATH, AUDIO_SAVED_PATH, AUDIO_OWNED_PATH):
@@ -411,6 +415,8 @@ def _call(
             follow_redirects=False,
         ) as response:
             status = response.status_code
+            if status == 409 and path == RETRY_PATH:
+                return {'version': 1, 'refused': True}
             if status == 409 and (replay or path == '/internal/batch/session-receipt'):
                 raise AdmissionPrivacyBlocked('deleted session receipt')
             # A paid release must not read a workerd without the route as done: only 410 is final there.
@@ -437,6 +443,9 @@ def _call(
             if isinstance(error, (TimeoutError, httpx.TimeoutException)):
                 reason = 'timeout'
             _warn(status, reason)
+            if status == 503 and reason in {'record_busy', 'record_timeout'}:
+                # Workerd only sends these before publication. A lost reply remains ambiguous.
+                raise GoAdmissionRefused('retained record refused before admission', reason=failure) from None
             if status == 503 and reason == 'epoch_sealed':
                 # Only a single-request native claim can hand back on this proof.
                 raise AdmissionEpochSealed('session epoch sealed', reason=failure) from None
@@ -448,6 +457,20 @@ def _call(
         if status in {401, 403, 422}:
             raise GoAdmissionRefused('session workerd refused the request', reason=failure) from None
         raise GoAdmissionUnavailable('session workerd request unavailable', reason=failure) from None
+
+
+RETRY_PATH = '/internal/batch/session-retry'
+
+
+def owner_retry(uid, conversation_id):
+    reply = _call('POST', RETRY_PATH, uid, _json_bytes({'conversation_id': conversation_id}), timeout=15)
+    if reply is None:
+        return 404
+    if reply.get('refused') is True:
+        return 409
+    if reply.get('version') != 1 or reply.get('home_step') != 'transcribing':
+        raise GoAdmissionUnavailable('invalid retry receipt')
+    return 200
 
 
 def record_summary_delivery(uid, session_id, conversation_id, committed_at):

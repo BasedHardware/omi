@@ -124,6 +124,20 @@ func TestInstallSchema(t *testing.T) {
 	}
 	runCommand("migration-plan", "current")
 	sessions := sessionstore.New(pool, store)
+	exec("UPDATE schema_sessionstore SET checksum=reverse(checksum) WHERE name='029_owner_retry.sql'")
+	runCommand("migration-plan", "error")
+	if sessions.Ready(ctx) == nil {
+		t.Fatal("accepted changed retry migration")
+	}
+	exec("DELETE FROM schema_sessionstore WHERE name='029_owner_retry.sql'; DROP TABLE recording_retry_budget")
+	runCommand("migration-plan", "current")
+	runCommand("migrate-additive", "current")
+	if err = sessions.Ready(ctx); err != nil || sessions.RetryInstalled(ctx) {
+		t.Fatalf("retry must stay disabled without 029 while the session log is ready: %v", err)
+	}
+	if err = sessions.Migrate(ctx); err != nil || !sessions.RetryInstalled(ctx) {
+		t.Fatalf("manual retry installation: %v", err)
+	}
 	exec("UPDATE schema_sessionstore SET checksum=reverse(checksum) WHERE name='028_recording.sql'")
 	if sessions.Ready(ctx) == nil {
 		t.Fatal("accepted changed recording migration")
@@ -134,15 +148,15 @@ func TestInstallSchema(t *testing.T) {
 	if err = sessions.Ready(ctx); err != nil {
 		t.Fatal(err)
 	}
-	cfg := config{recordingShadow: true}
-	configureRecording(ctx, cfg, sessions, slog.New(slog.DiscardHandler))
+	cfg := config{recordingShadow: true, allowanceColdline: true}
+	configureRecording(ctx, cfg, sessions, nil, slog.New(slog.DiscardHandler))
 	if sessions.RecordingFailure != nil {
 		t.Fatal("enabled recording before installing 028")
 	}
 	if err = sessions.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	configureRecording(ctx, cfg, sessions, slog.New(slog.DiscardHandler))
+	configureRecording(ctx, cfg, sessions, nil, slog.New(slog.DiscardHandler))
 	if sessions.RecordingFailure == nil {
 		t.Fatal("recording still disabled after installing 028")
 	}

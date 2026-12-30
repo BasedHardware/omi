@@ -1046,7 +1046,8 @@ enum DeviceDisconnectedDetailedReason {
   appClosed("app_closed"),
   manual("manual"),
   gattError("gatt_error"),
-  unknown("unknown");
+  unknown("unknown"),
+  discoveryTimeout("discovery_timeout");
   const DeviceDisconnectedDetailedReason(this.wireName);
   final String wireName;
 }

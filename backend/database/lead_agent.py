@@ -208,6 +208,45 @@ def set_lead_agent_key_id(
     merge_user_row(uid, row, client=client)
 
 
+def rotate_lead_agent_key(
+    uid: str,
+    old_key_id: str,
+    new_key_id: str,
+    *,
+    firestore_client: Any = None,
+) -> bool:
+    """Atomically move ``lead_agent_key_id`` from ``old_key_id`` to ``new_key_id``.
+
+    Returns True only when the stored pointer still named ``old_key_id`` and
+    ``new_key_id`` still exists for ``uid``. Preserves ``lead_agent_chosen``
+    verbatim: a legacy row without the field stays without it instead of
+    promoting non-consent into explicit consent.
+    """
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    if get_owned_key(uid, new_key_id, firestore_client=client) is None:
+        return False
+    moved = False
+
+    def rotate(row: Dict[str, Any]) -> Dict[str, Any]:
+        nonlocal moved
+        moved = False
+        if row.get('lead_agent_key_id') != old_key_id:
+            return {}
+        if get_owned_key(uid, new_key_id, firestore_client=client) is None:
+            return {}
+        patch: Dict[str, Any] = {
+            'lead_agent_key_id': new_key_id,
+            'lead_agent_set_at': datetime.now(timezone.utc),
+        }
+        if 'lead_agent_chosen' in row:
+            patch['lead_agent_chosen'] = row['lead_agent_chosen']
+        moved = True
+        return patch
+
+    _save_agreed(uid, rotate, client)
+    return moved
+
+
 def read_stored_lead_agent(uid: str, *, firestore_client: Any = None) -> StoredLeadAgent:
     """The stored Lead Agent, whether it is set up to receive prompts, and whether the person chose it.
 

@@ -5540,5 +5540,8 @@
     "syncInvalidFile": "Omi не вдалося надіслати файл у цьому форматі. Зверніться по допомогу до служби підтримки.",
     "transcriptReadUnavailable": "Наразі не вдається завантажити цю транскрипцію.",
     "connectDotStepPaste": "Вставте скопійоване повідомлення у свій Dot",
-    "connectDotSetUp": "Налаштувати в Dot"
+    "connectDotSetUp": "Налаштувати в Dot",
+    "homeOfflineUpdated": "Офлайн · Оновлено {time}",
+    "homeCouldNotRefreshUpdated": "Не вдалося оновити · Оновлено {time}",
+    "homeLastUpdated": "Останнє оновлення {time}"
 }

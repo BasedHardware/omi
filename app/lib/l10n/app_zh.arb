@@ -5540,5 +5540,8 @@
     "syncInvalidFile": "Omi 无法上传此格式的文件。如需帮助，请联系客服。",
     "transcriptReadUnavailable": "我们暂时无法加载此文字记录。",
     "connectDotStepPaste": "将已复制的消息粘贴到您的 Dot 中",
-    "connectDotSetUp": "在 Dot 中设置"
+    "connectDotSetUp": "在 Dot 中设置",
+    "homeOfflineUpdated": "离线 · 更新于 {time}",
+    "homeCouldNotRefreshUpdated": "无法刷新 · 更新于 {time}",
+    "homeLastUpdated": "上次更新于 {time}"
 }

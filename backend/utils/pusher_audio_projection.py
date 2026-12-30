@@ -11,6 +11,7 @@ from google.api_core.exceptions import InvalidArgument
 from prometheus_client import Counter
 
 from config import audio_archive
+from config.playback_index import read_mode
 from config.pusher_record import close_fast_path_enabled
 from config.batch_pipeline_projection_rebuild import enabled as durable_debt_enabled
 from database import conversations as conversations_db, record_projection_rebuild
@@ -365,6 +366,8 @@ class PusherAudioProjection:
 
     async def defer_rebuild(self, conv_id: str) -> bool:
         """Success means a committed write, never only a scheduled task."""
+        if read_mode() == 'serve':
+            return True
         if not durable_debt_enabled():
             return True
         if not close_fast_path_enabled():

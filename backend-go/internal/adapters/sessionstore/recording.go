@@ -59,7 +59,7 @@ func foldRecording(ctx context.Context, tx pgx.Tx, uid string, span projection.S
 		return err
 	}
 	r.DeadlineAt = stamp(deadline)
-	next := rules.Next(r, f, f.At)
+	next := rules.Next(r, f)
 	if next == r {
 		return nil
 	}
@@ -125,4 +125,37 @@ func (s *Store) RecordingInstalled(ctx context.Context) bool {
  AND to_regclass('recording_facts_applied') IS NOT NULL
  AND EXISTS (SELECT FROM schema_sessionstore WHERE name='028_recording.sql')`).Scan(&installed)
 	return err == nil && installed
+}
+
+// A parked first piece has no compute wake. Include it until its binding exists.
+const recordingTargets = publicationTargetsSQL + `
+ UNION ALL (SELECT DISTINCT s.uid,s.session_id FROM sessions s JOIN session_chunks c USING(uid,session_id)
+ JOIN queue_tenants t ON t.uid=c.uid COLLATE "default"
+ WHERE s.conversation_id IS NULL AND s.empty_at IS NULL AND ` + visibleSession + ` AND ` + heldChunk + ` LIMIT $2) LIMIT $2`
+
+func publishFailure(ctx context.Context, tx pgx.Tx, a queue.Admitting, row session.Session, writer session.ConversationWriter) (bool, error) {
+	var failed bool
+	if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM session_chunks WHERE uid=$1 AND session_id=$2 AND state='failed')", row.UID, row.ID).Scan(&failed); err != nil || !failed {
+		return false, err
+	}
+	w, ok := writer.(RetryWriter)
+	if !ok {
+		return false, session.ErrInvalid
+	}
+	var now time.Time
+	if err := tx.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&now); err != nil {
+		return false, err
+	}
+	if err := foldRecording(ctx, tx, row.UID, projection.SpanID(row.ConversationID), projection.Fact{Engine: "go", Session: row.ID, State: rules.Failed, At: now, CaptureStart: row.CaptureStart, CaptureEnd: row.CaptureEnd}); err != nil {
+		return false, err
+	}
+	err := w.RecordingState(ctx, a, row, "failed")
+	if errors.Is(err, session.ErrDeleted) {
+		return true, endLost(ctx, tx, row, err)
+	}
+	if err != nil {
+		return false, err
+	}
+	_, err = tx.Exec(ctx, "UPDATE sessions SET empty_at=clock_timestamp() WHERE uid=$1 AND session_id=$2", row.UID, row.ID)
+	return true, err
 }

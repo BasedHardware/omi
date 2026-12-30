@@ -704,3 +704,12 @@ def test_paused_repair_seals_once_despite_metric_failure(source, monkeypatch):
     monkeypatch.setattr(custody.SEALS, 'inc', Mock(side_effect=TimeoutError))
     assert repair.apply_seals(store, result, result['plan_sha256']) == {'sealed': 1}
     assert client.rows[PATH][custody.SEALED]
+
+
+def test_go_ownership_fences_plan_and_commit(source):
+    store, client, _ = source
+    approved = plan(source)
+    client.rows[PATH]['record_seal_engine'] = 'go'
+    assert repair.plan_summary(plan(source))['dispositions'] == {'go_owned': 1}
+    assert repair.apply_seals(store, approved, approved['plan_sha256']) == {'go_owned': 1}
+    assert not client.rows[PATH].get('record_audio_closed')

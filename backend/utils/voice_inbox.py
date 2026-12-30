@@ -580,3 +580,26 @@ async def move_pending_prompts(uid: str, old_key_id: str, new_key_id: str) -> No
         return
     for message in moved:
         await hand_off_voice_prompt(uid, agent, message['id'], message['text'], message['created_at'])
+
+
+def move_pending_prompts_sync(uid: str, old_key_id: str, new_key_id: str) -> None:
+    """Sync-worker twin of ``move_pending_prompts``: reassign, wake Redis, and deliver webhooks."""
+    if button_agent_for_id(old_key_id):
+        return
+    agent = resolve_lead_agent(uid)
+    if agent is None or agent.key_id != new_key_id or agent.receiver_id:
+        return
+    moved = voice_inbox_db.reassign_recent_pending(uid, old_key_id, agent.key_id, agent.name)
+    if not moved:
+        return
+    if lead_agent_db.stored_lead_agent_id(uid) != new_key_id:
+        return
+    for message in moved:
+        voice_chat_wake.publish_voice_inbox_message_sync(uid, agent.key_id, message['id'])
+    if agent.webhook_url:
+
+        async def _deliver_all() -> None:
+            for message in moved:
+                await deliver_voice_prompt(uid, agent, message['id'], message['text'], message['created_at'])
+
+        asyncio.run(_deliver_all())

@@ -23,7 +23,11 @@ const publicationTargetsSQL = `SELECT uid, session_id FROM session_publication_t
 
 // PublicationTargets lists sessions due for publication.
 func (s *Store) PublicationTargets(ctx context.Context, now time.Time, limit int) ([]PublicationTarget, error) {
-	rows, err := s.pool.Query(ctx, publicationTargetsSQL, now, limit)
+	query := publicationTargetsSQL
+	if s.RecordingReads {
+		query = recordingTargets
+	}
+	rows, err := s.pool.Query(ctx, query, now, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -110,6 +114,15 @@ func (s *Store) Publish(ctx context.Context, a queue.Admitting, id string, now t
 	}
 	// An unacknowledged placeholder still needs recovery before empty cleanup.
 	recoverEmpty := row.Kind == session.ExternalUpload && attempted && row.ConversationID == ""
+	if s.RecordingReads && row.DrainedEmpty && row.ConversationID == "" && !attempted {
+		var failed bool
+		if err = s.pool.QueryRow(ctx, "SELECT EXISTS(SELECT FROM session_chunks WHERE uid=$1 AND session_id=$2 AND state='failed')", row.UID, id).Scan(&failed); err != nil {
+			return err
+		}
+		if failed {
+			return s.initialize(ctx, a, row, attempted, writer)
+		}
+	}
 	if row.DrainedEmpty && !recoverEmpty {
 		return s.discardEmpty(ctx, a, id, writer)
 	}
@@ -194,6 +207,11 @@ func (s *Store) attemptInitialization(ctx context.Context, a queue.Admitting, ro
 		}
 		current.Metadata, current.DeviceTarget, current.DeviceUnsavedSince = row.Metadata, row.DeviceTarget, row.DeviceUnsavedSince
 		row = current
+	}
+	if s.RecordingReads {
+		if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM session_chunks c JOIN queue_tenants t ON t.uid=c.uid COLLATE "default" WHERE c.uid=$1 AND c.session_id=$2 AND `+heldChunk+`)`, row.UID, row.ID).Scan(&row.AllowanceHeld); err != nil {
+			return err
+		}
 	}
 	err = initializeTarget(ctx, tx, a, row, attempted, writer)
 	if err == nil {

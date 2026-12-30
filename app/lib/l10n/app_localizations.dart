@@ -32438,6 +32438,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Set Up in Dot'**
   String get connectDotSetUp;
+
+  /// Tiny neutral status line under the Home title when cached conversations are shown while the phone has no internet connection. {time} is a localized timestamp such as 'Yesterday at 10:28 PM' or '10:28 AM'.
+  ///
+  /// In en, this message translates to:
+  /// **'Offline · Updated {time}'**
+  String homeOfflineUpdated(String time);
+
+  /// Tiny neutral status line under the Home title when refreshing conversations failed while the phone appears online and cached conversations remain visible. {time} is a localized timestamp such as 'Yesterday at 10:28 PM' or '10:28 AM'.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t refresh · Updated {time}'**
+  String homeCouldNotRefreshUpdated(String time);
+
+  /// Tiny neutral status line under the Home title when cached conversations are older than two hours and have not yet refreshed. {time} is a localized timestamp such as 'Yesterday at 10:28 PM' or '10:28 AM'.
+  ///
+  /// In en, this message translates to:
+  /// **'Last updated {time}'**
+  String homeLastUpdated(String time);
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

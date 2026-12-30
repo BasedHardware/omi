@@ -115,6 +115,9 @@ def mark(row, recordings, now):
     if row.get('backfilled'):
         return  # History never owes a delivery.
     sources = [recordings[rid] for rid in row['v3_recording_ids'] if rid in recordings]
+    if any(source.get('go_record_chase') and source.get(QUIET_FIELD) for source in sources):
+        row[QUIET_FIELD] = True
+        return
     stored = [sound_stored_at(source) for source in sources]
     if not any(stored):
         return

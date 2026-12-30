@@ -7,8 +7,9 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import AwareDatetime, BaseModel, Field, ValidationInfo, ValidatorFunctionWrapHandler, field_validator
+from starlette.responses import JSONResponse
 
-from database import conversations_v3 as store, early_name_budget
+from database import conversations_v3 as store, conversations_v3_leases as leases, early_name_budget
 from database.conversations_v3_fence import ProcessingPersistenceFenced
 from database.firestore_write_probe import count_delivery_writes
 from utils.cloud_tasks import verify_cloud_tasks_oidc
@@ -99,6 +100,13 @@ def _observe_final_refusal(request: Request, retry: int, body: ReconcileRequest,
 def _refuse(seen: dict, reason: RetryReason):
     seen['refusal'] = reason.value
     return retry_response(reason)
+
+
+async def chase_recording(uid, cid):
+    if not await run_blocking(db_executor, leases.go_chase_allowed, uid, cid):
+        return JSONResponse({'status': 'held'})
+    result = await _builder_task(ReconcileRequest(uid=uid))
+    return JSONResponse(result) if isinstance(result, dict) else result
 
 
 async def _builder_task(body: ReconcileRequest, seen: dict | None = None):

@@ -18495,4 +18495,19 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get connectDotSetUp => 'الإعداد في Dot';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'دون اتصال · تم التحديث $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'تعذّر التحديث · تم التحديث $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'آخر تحديث $time';
+  }
 }

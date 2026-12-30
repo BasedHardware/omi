@@ -208,6 +208,9 @@ func (b *batch) conversations() (apix.Unit, error) {
 
 func (b *batch) listConfig() conversationviews.ListConfig {
 	list := b.conversationList
+	if list.Home == nil {
+		list.Home = cardHomeConfig()
+	}
 	if b.flags != nil {
 		gate := syncreceipts.Gate{Snapshot: b.flags.Snapshot}
 		list.ExperimentEnabled = gate.Enabled

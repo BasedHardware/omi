@@ -24,7 +24,6 @@ Read the guide for the area you are changing. `CLAUDE.md` points here.
 | App E2E | `app/e2e/SKILL.md`, `desktop/macos/e2e/SKILL.md` |
 | Cursor Cloud environment | `.cursor/cloud-agent-environment.md` |
 | Contributions / PR requirements | `docs/doc/developer/Contribution.mdx` |
-| Failure-class classification | `product/failure-classes.md`, `scripts/failure-class` |
 | Formatting | `.github/agent-docs/formatting.md` |
 | Agent documentation / new checks | `.github/agent-docs/doc-maintenance.md` |
 
@@ -36,6 +35,6 @@ Read the guide for the area you are changing. `CLAUDE.md` points here.
 - Upstream `main` changes land through PRs with merge commits, never squash or direct pushes. When a merge is authorized, submit the reviewed head to the merge queue with `gh pr merge <PR> --match-head-commit <SHA>`. If admission is waiting on CI, track required checks with `gh pr checks <PR> --required` and retry once eligible.
 - macOS development uses dev or `omi-*` named bundles. Do not stop or replace the production Omi or Omi Beta apps; bundle details and commands live in the macOS guide.
 - Migrate in-tree callers together rather than preserving retired APIs with compatibility wrappers. Released clients follow the compatibility contracts above.
-- Run the component's documented verification and `make preflight`. For PR metadata, start with `scripts/pr-preflight --suggest`, then validate the draft with `scripts/pr-preflight --pr-body-file <file>`. These tools identify required invariant citations and failure-class declarations.
+- Run the component's documented verification and `make preflight`. For PR metadata, start with `scripts/pr-preflight --suggest`, then validate the draft with `scripts/pr-preflight --pr-body-file <file>`. These tools identify required invariant citations.
 
 Keep this file a router. Add repository-specific facts at their owning guide; omit generic agent behavior and duplicated procedures. Size budgets live in `.github/scripts/check_agents_md_lean.py`.

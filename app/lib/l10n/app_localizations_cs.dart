@@ -18604,4 +18604,19 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get connectDotSetUp => 'Nastavit v Dotu';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'Offline · Aktualizováno $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'Obnovení se nezdařilo · Aktualizováno $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'Naposledy aktualizováno $time';
+  }
 }

@@ -5540,5 +5540,8 @@
     "syncInvalidFile": "Omi nepavyko įkelti šio formato failo. Jei reikia pagalbos, susisiekite su pagalbos centru.",
     "transcriptReadUnavailable": "Šiuo metu nepavyksta įkelti šios transkripcijos.",
     "connectDotStepPaste": "Įklijuokite nukopijuotą pranešimą į savo Dot",
-    "connectDotSetUp": "Nustatyti programoje Dot"
+    "connectDotSetUp": "Nustatyti programoje Dot",
+    "homeOfflineUpdated": "Neprisijungus · Atnaujinta {time}",
+    "homeCouldNotRefreshUpdated": "Nepavyko atnaujinti · Atnaujinta {time}",
+    "homeLastUpdated": "Paskutinį kartą atnaujinta {time}"
 }

@@ -18334,4 +18334,19 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get connectDotSetUp => 'Dot에서 설정';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return '오프라인 · $time 업데이트됨';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return '새로고침할 수 없음 · $time 업데이트됨';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return '마지막 업데이트 $time';
+  }
 }

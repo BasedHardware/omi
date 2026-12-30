@@ -33,6 +33,10 @@ const (
 )
 
 type sessionHTTP struct {
+	retryEnabled   bool
+	retrySeconds   float64
+	retryWriter    sessionstore.RetryWriter
+	recordingSeal  bool
 	intake         session.Intake
 	store          *sessionstore.Store
 	queue          *queue.Store
@@ -55,6 +59,7 @@ type sessionHTTP struct {
 	// nativeRecord admits the native_record and wal kinds (GO_BATCH_SESSION_NATIVE_RECORD).
 	nativeRecord bool
 	walkRecord   recordaudio.Walk
+	recordSlots  chan struct{}
 }
 
 // sessionOwnerProof is the signed edge claim. Funding is only present on an
@@ -122,6 +127,7 @@ func (s sessionHTTP) mount(mux interface{ Handle(string, http.Handler) }) {
 	mux.Handle("POST "+sessionAudioPath, s.auth(s.audio))
 	mux.Handle("POST "+sessionAudioSavedPath, s.auth(s.audioSaved))
 	mux.Handle("POST "+sessionAudioOwnedPath, s.auth(s.audioOwned))
+	s.mountRetry(mux)
 	mux.Handle("POST "+sessionPiecesPath, s.auth(s.pieces))
 	mux.Handle("POST "+sessionEvidencePath, s.auth(s.evidence))
 	mux.Handle("GET "+sessionUsagePath, s.auth(s.usage))

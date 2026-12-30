@@ -127,3 +127,29 @@ func TestPreservedChunkEvidence(t *testing.T) {
 	exe("UPDATE session_chunks SET object_uri='gs://fixture/staged'")
 	check(true, true)
 }
+
+func TestDueLateFrameReopens(t *testing.T) {
+	s, q := testStore(t)
+	ctx := t.Context()
+	err := q.Tenant(ctx, "owner", func(sc *queue.Scope) error {
+		a := sc.Admitting()
+		for i, state := range []rules.State{rules.Sealed, rules.Open} {
+			if e := projection.Deliver(ctx, s, a, "c", projection.Fact{ID: projection.FactID(state), State: state, Engine: "go", At: time.Unix(int64(i+1), 0)}); e != nil {
+				return e
+			}
+			rows, e := s.ClaimRecordings(ctx)
+			if e != nil || len(rows) != 1 || rows[0].State != string(state) {
+				t.Fatalf("claim %v err %v", rows, e)
+			}
+			if i == 1 {
+				if e = s.FinishRecording(ctx, a, rows[0], "words_saved"); e != nil {
+					return e
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}

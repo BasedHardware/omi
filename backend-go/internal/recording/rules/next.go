@@ -1,7 +1,11 @@
 // Package rules folds durable observations. A deadline is a reminder, never evidence.
 package rules
 
-import "time"
+import (
+	"cmp"
+	"slices"
+	"time"
+)
 
 // OwnerID is the authenticated tenant.
 type OwnerID string
@@ -78,71 +82,134 @@ func (s State) Pending() bool {
 	return false
 }
 
-// Next ignores replay, older observations and progress already superseded by
-// words. A late piece can reopen publication, but never resurrect an erasure.
-func Next(r Row, f Fact, now time.Time) Row {
-	if !f.State.Valid() || r.State == Erased || f.At.IsZero() || f.AudioBytes < 0 || f.PartsRev < 0 || f.WordsRev < 0 {
+// Next joins one observation into the projection. Every field is a maximum over
+// the facts seen so far, so any delivery order, and any replay, gives the same Row:
+//
+//   - Erasure is final and keeps only the identity.
+//   - Published words outrank everything before them. The higher revision wins,
+//     whatever its commit time.
+//   - Before words, the newest checkpoint wins. A newer seal therefore reopens a
+//     failed or silent recording, and also replaces one being transcribed.
+//   - A Go open can report a late frame and competes by commit time. Other
+//     opens are only starting points.
+//
+// The deadline follows the winning observation. No clock is read here.
+func Next(r Row, f Fact) Row {
+	if !f.valid() || r.State == Erased && f.State != Erased {
 		return r
 	}
-	// Document ID order is unrelated to commit time. Recover an older open's
-	// origin without regressing publication or extending the deadline.
-	if f.State == Open && f.Origin != "" && (r.Origin == "" || r.Origin == OriginID(r.Span)) {
-		r.Origin = f.Origin
+	if f.State == Erased {
+		return erase(r, f)
 	}
-	if !canAdvance(r, f) {
-		return r
-	}
-	if f.State == WordsSaved || f.State == Visible {
-		r.WordsRev = f.WordsRev
-	}
-	if f.State == Visible {
-		r.ShownRev = r.WordsRev
-	}
-	if f.CaptureEnd > f.CaptureStart {
-		r.CaptureStart, r.CaptureEnd = f.CaptureStart, f.CaptureEnd
-	}
-	if f.Origin != "" {
-		r.Origin = f.Origin
-	}
-	if f.Session != "" {
-		r.Session = f.Session
-	}
-	if f.Engine == "go" || f.Engine == "python" {
-		r.Engine = f.Engine
-	}
+	before := r
+	r.Origin = joinOrigin(r, f.Origin)
+	r = joinCapture(r, f)
 	r.AudioBytes = max(r.AudioBytes, f.AudioBytes)
-	r.PartsRev = max(r.PartsRev, f.PartsRev)
-	r.Reason = ""
-	if f.State == Failed {
-		r.Reason = "processing_failed"
+	if f.State == Visible {
+		r.ShownRev = max(r.ShownRev, f.WordsRev)
 	}
-	if !f.State.Pending() {
-		r.DeadlineAt = time.Time{}
-	} else if r.State != f.State || r.DeadlineAt.IsZero() {
-		r.DeadlineAt = now.Add(10 * time.Minute)
+	// Audio disproves a claim that there was none. The recording still needs words.
+	if r.State == NoAudio && r.AudioBytes > 0 {
+		r.State = Sealed
 	}
-	r.State = f.State
-	r.ObservedAt = f.At
+	if f.State == NoAudio && r.AudioBytes > 0 {
+		f.State = Sealed
+	}
+	if supersedes(r, f) {
+		r.State, r.ObservedAt, r.Engine = f.State, f.At, f.engine()
+		if f.State.words() {
+			r.WordsRev = f.WordsRev
+		}
+	}
+	if r.State != before.State || !r.ObservedAt.Equal(before.ObservedAt) {
+		r = settle(r)
+	}
 	return r
 }
 
-func canAdvance(r Row, f Fact) bool {
-	if f.State != Erased && !f.At.After(r.ObservedAt) {
-		return false
+// erase keeps the first erasure and none of the content.
+func erase(r Row, f Fact) Row {
+	if r.State == Erased && cmp.Or(f.At.Compare(r.ObservedAt), cmp.Compare(f.engine(), r.Engine)) >= 0 {
+		return r
 	}
-	switch f.State {
-	case Open:
-		return r.State == ""
-	case Sealed:
-		return r.WordsRev == 0 && r.State != Held && r.State != Transcribing
-	case Transcribing, Held, Silent, Failed:
-		return r.WordsRev == 0
-	case NoAudio:
-		return r.AudioBytes == 0 && f.AudioBytes == 0 && r.WordsRev == 0
-	case WordsSaved, Visible:
-		return f.WordsRev > 0 && f.WordsRev >= r.WordsRev && (f.State == Visible || f.WordsRev != r.ShownRev)
-	case Erased:
-		return true
+	return Row{Owner: r.Owner, Span: r.Span, Origin: OriginID(r.Span), Conversation: r.Conversation,
+		OwnerRetries: r.OwnerRetries, Engine: f.engine(), State: Erased, ObservedAt: f.At}
+}
+
+// settle derives the fields that depend only on the winning checkpoint.
+func settle(r Row) Row {
+	r.Reason, r.DeadlineAt = "", time.Time{}
+	if r.State == Failed {
+		r.Reason = "processing_failed"
 	}
-	return false
+	if r.State.Pending() {
+		r.DeadlineAt = r.ObservedAt.Add(10 * time.Minute)
+	}
+	return r
+}
+
+func (f Fact) valid() bool {
+	return f.State.Valid() && !f.At.IsZero() && f.AudioBytes >= 0 && f.PartsRev >= 0 && f.WordsRev >= 0 &&
+		(f.WordsRev > 0 || !f.State.words())
+}
+
+func (f Fact) engine() string {
+	if f.Engine == "go" {
+		return "go"
+	}
+	return "python"
+}
+
+func (s State) words() bool { return s == WordsSaved || s == Visible }
+
+// rank breaks ties between checkpoints with the same commit time. Keep Sealed and
+// NoAudio adjacent, because audio turns the second into the first.
+func (s State) rank() int {
+	return slices.Index([]State{Open, Sealed, NoAudio, Transcribing, Held, Silent, Failed, WordsSaved, Visible}, s)
+}
+
+func (s State) phase(engine string) int {
+	switch {
+	case s == "":
+		return 0
+	case s == Open && engine != "go":
+		return 1
+	case !s.words():
+		return 2
+	}
+	return 3
+}
+
+// supersedes is a total order over checkpoints.
+func supersedes(r Row, f Fact) bool {
+	if order := cmp.Compare(f.State.phase(f.Engine), r.State.phase(r.Engine)); order != 0 {
+		return order > 0
+	}
+	at, engine, rank := f.At.Compare(r.ObservedAt), cmp.Compare(f.engine(), r.Engine), cmp.Compare(f.State.rank(), r.State.rank())
+	if f.State.words() {
+		return cmp.Or(cmp.Compare(f.WordsRev, r.WordsRev), rank, at, engine) > 0
+	}
+	return cmp.Or(at, engine, rank) > 0
+}
+
+// joinOrigin prefers a real origin to the span's own ID. Two origins carry no
+// revision to order them, so the smaller ID wins.
+func joinOrigin(r Row, origin OriginID) OriginID {
+	known := func(o OriginID) bool { return o != "" && o != OriginID(r.Span) }
+	if known(origin) && (!known(r.Origin) || origin < r.Origin) {
+		return origin
+	}
+	return r.Origin
+}
+
+// joinCapture keeps the session's identity and bounds from its highest revision.
+func joinCapture(r Row, f Fact) Row {
+	if !(f.CaptureEnd > f.CaptureStart) {
+		f.CaptureStart, f.CaptureEnd = 0, 0
+	}
+	if cmp.Or(cmp.Compare(f.PartsRev, r.PartsRev), cmp.Compare(f.Session, r.Session),
+		cmp.Compare(f.CaptureEnd, r.CaptureEnd), cmp.Compare(r.CaptureStart, f.CaptureStart)) > 0 {
+		r.PartsRev, r.Session, r.CaptureStart, r.CaptureEnd = f.PartsRev, f.Session, f.CaptureStart, f.CaptureEnd
+	}
+	return r
 }

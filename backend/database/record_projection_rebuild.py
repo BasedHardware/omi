@@ -13,6 +13,7 @@ from models.playback_spans import matches_projection, pack_audio_file
 from database.go_conversation_purge import GO_SESSION_BINDING
 from database._client import get_firestore_client, run_transactional
 from utils.firestore_document_size import estimate_firestore_document_bytes, estimate_firestore_value_bytes
+from database.batch_account_authority_schema import account_recording_policy_denies
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason, assert_batch_write_allowed
 
 PLAYBACK_LIST_SAVES = Counter(
@@ -208,6 +209,99 @@ def pack_for_save(row, files):
     return files
 
 
+class IndexUnavailable(RuntimeError):
+    def __init__(self, outcome: str):
+        super().__init__(outcome)
+        self.outcome = outcome
+
+
+def is_index_card(row) -> bool:
+    return bool(row) and (row.get('recording_pieces') is not None or row.get('v3_derived') is True)
+
+
+def source_publication_held(row) -> bool:
+    return bool(
+        row
+        and (
+            row.get('deleted_spans')
+            or row.get('v3_audio_purge_pending')
+            or row.get('v3_audio_erased')
+            or row.get('deleted')
+            or row.get('discarded')
+            or row.get('is_locked')
+        )
+    )
+
+
+def index_owner(uid, cid, *, firestore_client=None):
+    """Read the source row and privacy generation before listing objects."""
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    snapshots = {}
+    try:
+        generation = assert_batch_write_allowed(client, None, uid, conversation_ids=(cid,), snapshots=snapshots)
+    except BatchPrivacyBlocked as blocked:
+        if blocked.reason in {
+            BatchPrivacyReason.ACCOUNT_DELETED,
+            BatchPrivacyReason.ACCOUNT_MISSING,
+            BatchPrivacyReason.CONVERSATION_DELETED,
+        }:
+            raise IndexUnavailable('gone') from blocked
+        raise IndexUnavailable('held') from blocked
+    row = snapshots.get('conversations', {}).get(cid)
+    if not row:
+        raise IndexUnavailable('gone')
+    if row.get('deleted') or row.get('discarded'):
+        raise IndexUnavailable('gone')
+    if (
+        row.get('private_cloud_sync_enabled') is False
+        or snapshots.get('user', {}).get('private_cloud_sync_enabled', True) is False
+        or row.get('is_locked')
+        or source_publication_held(row)
+    ):
+        raise IndexUnavailable('held')
+    return row, generation
+
+
+def apply_index(uid, cid, row, generation, files, *, firestore_client=None):
+    """Commit a fill or verified growth after rechecking owner, role, consent and prior index."""
+    expected = row.get('audio_files') or []
+
+    def guard(tx, current, owner):
+        if source_publication_held(current) or is_index_card(current):
+            raise IndexUnavailable('held')
+        if current.get('recording') != row.get('recording'):
+            raise IndexUnavailable('held')
+        if account_recording_policy_denies(owner):
+            raise IndexUnavailable('held')
+
+    wrote_out: list[list[dict]] = []
+    try:
+        applied = apply_projection(
+            uid,
+            cid,
+            {'audio_files': files},
+            expected_audio_files=expected,
+            firestore_client=firestore_client,
+            skip_unchanged=True,
+            guard=guard,
+            expected_generation=generation,
+            wrote_out=wrote_out,
+        )
+    except IndexUnavailable:
+        raise
+    if applied is False:
+        raise IndexUnavailable('gone')
+    if applied == 'too_large':
+        raise IndexUnavailable('held')
+    if applied is None:
+        # apply_projection returns None both on no-write holds and after a
+        # committed write while a live producer still holds the row.
+        if wrote_out:
+            return wrote_out[-1]
+        raise IndexUnavailable('held')
+    return wrote_out[-1] if wrote_out else (expected or files)
+
+
 def apply_projection(
     uid,
     cid,
@@ -217,7 +311,9 @@ def apply_projection(
     firestore_client=None,
     skip_unchanged=False,
     chunks_only=False,
-    guard=None
+    guard=None,
+    expected_generation=None,
+    wrote_out=None,
 ):
     """Deletion intent and projection CAS share the commit. ``too_large`` wrote nothing: the row keeps the list it
     has, and pieces past it stay stored but unlisted."""
@@ -228,6 +324,8 @@ def apply_projection(
 
     @firestore.transactional
     def commit(tx):
+        if wrote_out is not None:
+            wrote_out.clear()
         snapshot = ref.get(transaction=tx)
         if not snapshot.exists:
             return False
@@ -235,12 +333,22 @@ def apply_projection(
         if row.get('deleted') or row.get('discarded') or row.get('private_cloud_sync_enabled') is False:
             return False
         try:
-            if guard is None:
-                assert_batch_write_allowed(client, tx, uid, conversation_ids=(cid,))
-            else:
-                snapshots = {}
-                assert_batch_write_allowed(client, tx, uid, conversation_ids=(cid,), live=True, snapshots=snapshots)
+            snapshots = {}
+            generation = assert_batch_write_allowed(
+                client,
+                tx,
+                uid,
+                conversation_ids=(cid,),
+                expected_generation=expected_generation,
+                live=guard is not None,
+                snapshots=snapshots,
+            )
+            if expected_generation is not None and generation != expected_generation:
+                return None
+            if guard is not None:
                 guard(tx, row, snapshots['user'])
+        except IndexUnavailable:
+            return None
         except BatchPrivacyBlocked as blocked:
             if blocked.reason in {
                 BatchPrivacyReason.ACCOUNT_DELETED,
@@ -267,6 +375,8 @@ def apply_projection(
             # An existing recording marker may owe a wake after a previous
             # write committed and the worker stopped before marking v3 pending.
             return 'wake_pending' if row.get('recording') else 'unchanged'
+        if wrote_out is not None:
+            wrote_out.append(projected)
         tx.update(ref, {'audio_files': projected})
         # A retained socket worker may still publish a later tail. Its existing
         # producer fence is read-only here: repair never clears or seals it.
