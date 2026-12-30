@@ -1,0 +1,4 @@
+{
+  "change": "Checkout checks that a special offer still matches the plan and trial you saw before you continue.",
+  "platforms": ["ios"]
+}
