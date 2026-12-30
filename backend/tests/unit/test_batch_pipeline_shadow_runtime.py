@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from fastapi import HTTPException
 
 from diarizer import batch_pipeline
 from tests.unit.test_batch_pipeline_worker import setup_worker, item
@@ -41,12 +42,14 @@ def test_shadow_endpoint_uses_recovery_audience_with_gpu_principal(monkeypatch, 
     assert verify.call_args.kwargs['invoker_sa'] == 'synthetic-worker@example.invalid'
 
 
-async def test_retired_worker_requests_keep_off_outcomes(monkeypatch):
+def test_retired_worker_requests_keep_off_outcomes(monkeypatch):
     monkeypatch.setattr(router, 'current_stage', lambda: 'dev')
-    monkeypatch.setattr(router, 'serving_for_stage', lambda stage: object())
+    with pytest.raises(HTTPException) as mismatch:
+        router.shadow_recover(router.RedriveRequest(stage='prod', segment_id='synthetic'))
+    assert mismatch.value.status_code == 409
     args = dict(stage='dev', segment_id='synthetic')
-    assert await router.shadow_recover(router.RedriveRequest(**args)) == {'status': 'held'}
-    assert await router.shadow_project(router.ShadowProjectionRequest(**args, payload={})) == {'status': 'not_eligible'}
+    assert router.shadow_recover(router.RedriveRequest(**args)) == {'status': 'held'}
+    assert router.shadow_project(router.ShadowProjectionRequest(**args, payload={})) == {'status': 'not_eligible'}
 
 
 def test_shadow_empty_asr_cannot_increment_live_fallback_metrics(monkeypatch):
