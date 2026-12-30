@@ -1167,7 +1167,14 @@ jobs:
           timeout 1440 python3 .github/firestore-workflow/backend/scripts/deploy_status_report.py \
             --env prod --include-gke --gke-service batch-pipeline-worker --worker-rollback-digest "${IMAGE_DIGEST:?}"
 
-      # Fail distinctly only after the image, fallback and sibling checks pass.
+      # Jobs API consumers can read this step's success independently of the run conclusion.
+      # A deadline hold alone permits mixed running images and cannot prove restoration.
+      - name: restored_capacity_held
+        if: steps.rollback_health.outputs.gpu_hold == 'true' && inputs.worker_dry_run != true
+        run: echo "Rollback restored on every scheduled worker. Remaining replicas await GPU capacity." >> "$GITHUB_STEP_SUMMARY"
+
+      # omi-deployer requires this exact sole failed step, then rechecks live pods
+      # before returning a restored rollback to idle without a trip or quarantine.
       - name: Batch rollout held for GPU capacity
         if: (steps.rollout.outputs.gpu_hold == 'true' || steps.rollback_health.outputs.gpu_hold == 'true') && inputs.worker_dry_run != true
         run: |
