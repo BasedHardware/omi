@@ -176,6 +176,7 @@ class OnDeviceRunner with WidgetsBindingObserver {
   bool _busy = false;
   Completer<void>? _runDone;
   bool _cancelled = false;
+  SherpaOnDeviceModel? _heldModel;
   bool _stoppedForHeat = false;
   final _published = <String>{};
   int? _publishedGeneration;
@@ -483,15 +484,34 @@ class OnDeviceRunner with WidgetsBindingObserver {
       return await replay.drain(
         controller: controller,
         prepareTranscription: needsSherpa
-            ? () async {
-                sherpa = await (model as SherpaOnDeviceModel).openEngine(language: defaultLanguage);
-                return sherpa != null;
+            ? (language) async {
+                final code = normalizeAsrLanguage(language, deviceLocale: Platform.localeName);
+                if (sherpa?.spec.languages.contains(code) == true) return true;
+                final selected = model as SherpaOnDeviceModel;
+                var source = selected;
+                if (selected.choice?.spec?.languages.contains(code) != true) {
+                  // Bound downloads to one additional pack per run. Other packs
+                  // wait for a future drain, without claiming their recordings.
+                  final replayModel = _heldModel ??= selected.forHeldReplay(code);
+                  if (replayModel == null) return false;
+                  source = replayModel;
+                  if (source.choice == null) {
+                    await source.download(wifiOnly: controller.settings.wifiOnlyDownload);
+                  }
+                  if (source.choice?.spec?.languages.contains(code) != true || !source.status.isInstalled) return false;
+                }
+                await sherpa?.close();
+                sherpa = null;
+                if (!stillActive()) return false;
+                sherpa = await source.openEngine(language: code);
+                return sherpa?.spec.languages.contains(code) == true;
               }
             : null,
         transcribeWav: (wav, lang) => transcribeChunk != null
             ? transcribeChunk!(wav, lang)
             : sherpa != null
-                ? sherpa!.transcribe(wav, language: lang, allowLongAudio: true)
+                ? sherpa!.transcribe(wav,
+                    language: normalizeAsrLanguage(lang, deviceLocale: Platform.localeName), allowLongAudio: true)
                 : apple.transcribe(wav, language: lang.isEmpty ? 'en' : lang),
         publish: (conv) {
           if (_published.add(conv.id)) publish(conv);
@@ -505,7 +525,14 @@ class OnDeviceRunner with WidgetsBindingObserver {
         transcribeNow: transcribeNow,
       );
     } finally {
-      await sherpa?.close();
+      final held = _heldModel;
+      _heldModel = null;
+      try {
+        await sherpa?.close();
+        if (held != null && held.status.isInstalled) await held.remove();
+      } finally {
+        held?.dispose();
+      }
     }
   }
 
@@ -859,12 +886,14 @@ class OnDeviceRunner with WidgetsBindingObserver {
 
   Future<void> cancel() async {
     _cancelled = true;
+    _heldModel?.cancel();
     if (!controller.manageNativeCustody) controller.model.cancel();
     if (Platform.isIOS) await AppleBatchEngine().cancel();
   }
 
   void dispose() {
     _cancelled = true;
+    _heldModel?.cancel();
     _timer?.cancel();
     controller.runPending = null;
     controller.deleteLocalConversation = null;

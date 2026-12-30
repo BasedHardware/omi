@@ -105,6 +105,7 @@ class SherpaOnDeviceModel extends OnDeviceModel {
     OnDeviceSettings Function()? readSettings,
     String Function()? readLanguage,
     Future<Directory> Function()? root,
+    Future<Directory> Function()? lockRoot,
     Future<List<ConnectivityResult>> Function()? checkConnectivity,
     Stream<List<ConnectivityResult>>? connectivityChanges,
     PhonePowerSource? power,
@@ -119,6 +120,7 @@ class SherpaOnDeviceModel extends OnDeviceModel {
         _readSettings = readSettings ?? (() => OnDeviceSettingsStore().load()),
         _readLanguage = readLanguage ?? (() => SharedPreferencesUtil().userPrimaryLanguage),
         _root = root ?? _defaultRoot,
+        _lockRoot = lockRoot ?? root ?? _defaultRoot,
         _checkConnectivity = checkConnectivity ?? (() => Connectivity().checkConnectivity()),
         _connectivityChanges = connectivityChanges,
         _power = power ?? const NativePhonePowerSource(),
@@ -134,6 +136,7 @@ class SherpaOnDeviceModel extends OnDeviceModel {
   final OnDeviceSettings Function() _readSettings;
   final String Function() _readLanguage;
   final Future<Directory> Function() _root;
+  final Future<Directory> Function() _lockRoot;
   final Future<List<ConnectivityResult>> Function() _checkConnectivity;
   final Stream<List<ConnectivityResult>>? _connectivityChanges;
   final PhonePowerSource _power;
@@ -161,6 +164,30 @@ class SherpaOnDeviceModel extends OnDeviceModel {
 
   /// The model this phone uses now, after [refresh].
   AsrChoice? get choice => _choice;
+
+  /// Held recordings can predate a language change. Keep one resumable
+  /// replay pack separate from the selected model and its settings.
+  SherpaOnDeviceModel? forHeldReplay(String language) {
+    final device = _device;
+    if (device == null || _choose(language: language, picked: _readSettings().asrModel, device: device).spec == null) {
+      return null;
+    }
+    return SherpaOnDeviceModel(
+      readDevice: _readDevice,
+      readSettings: _readSettings,
+      readLanguage: () => language,
+      root: () async => Directory('${(await _root()).path}/held'),
+      lockRoot: _lockRoot,
+      checkConnectivity: _checkConnectivity,
+      connectivityChanges: _connectivityChanges,
+      power: _power,
+      newClient: _newClient,
+      hashFile: _hashFile,
+      openRecognizer: _openRecognizer,
+      choose: _choose,
+      backoff: backoff,
+    );
+  }
 
   /// Phone facts, after [refresh].
   AsrDevice? get device => _device;
@@ -345,7 +372,7 @@ class SherpaOnDeviceModel extends OnDeviceModel {
   // The foreground and WorkManager Flutter engines share files but not Dart state.
   // Keep the lock outside the model directories so changing packs cannot unlink it.
   Future<NativeBatchFileLock> _lockInstallation() async =>
-      acquireNativeBatchFileLock(File('${(await _root()).path}/.install'));
+      acquireNativeBatchFileLock(File('${(await _lockRoot()).path}/.install'));
 
   Future<void> _deleteAllExcept(String? keep) async {
     _verifiedFiles.clear();

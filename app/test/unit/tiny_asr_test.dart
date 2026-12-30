@@ -124,6 +124,38 @@ void main() {
       expect(await a.installedDirectory(), endsWith('vi.tzf'));
     });
 
+    test('unsupported held audio leaves the extra slot available to another language', () async {
+      final model = SherpaOnDeviceModel(
+        root: () async => root,
+        readDevice: () async => const AsrDevice(androidSdk: 37, arm64: true, ramMiB: 3000),
+        readLanguage: () => 'en',
+        readSettings: () => const OnDeviceSettings(),
+      );
+      await model.refresh();
+      expect(model.forHeldReplay('mt'), isNull);
+      final replay = model.forHeldReplay('ja')!;
+      await replay.refresh();
+      expect(replay.choice!.spec!.languages, contains('ja'));
+      expect(model.choice!.language, 'en');
+      replay.dispose();
+      model.dispose();
+    });
+
+    test('a temporary held pack preserves the current language and its installation', () async {
+      final model = create();
+      await model.download(wifiOnly: false);
+      final primary = await model.installedDirectory();
+      final replay = model.forHeldReplay('de')!;
+      await replay.download(wifiOnly: false);
+      expect(replay.choice!.language, 'de');
+      expect(await replay.installedDirectory(), isNot(primary));
+      expect(model.choice!.language, 'ja');
+      await replay.remove();
+      replay.dispose();
+      expect(await model.installedDirectory(), primary);
+      expect(requests.map((r) => r.url.pathSegments.last), ['ja.tzf.gz', 'de.tzf.gz']);
+    });
+
     test('neither a corrupt archive nor an unexpected raw hash can publish a marker', () async {
       for (final model in [create(corrupt: true), create(badRaw: true)]) {
         await model.download(wifiOnly: false);
