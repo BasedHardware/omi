@@ -300,11 +300,11 @@ function freshMeterExpiry(meter: MeterTile | null | undefined, now: Date) {
 }
 
 /** Legs a series reads. Ledger mode adds the margin ledger to the series that
- * draw cost (health) or its stats (headline: All-in/day, Cost / user); legacy
- * mode reads exactly the legs it always did. */
+ * draw cost (health), its stats (headline), or trial conversion fallback (revenue);
+ * legacy mode reads exactly the legs it always did. */
 function legsFor(name: SeriesName): LegName[] {
   return tvCostSource() === "ledger" &&
-    (name === "health" || name === "headline")
+    (name === "health" || name === "headline" || name === "revenue")
     ? [...LEGS_FOR[name], "ledger"]
     : LEGS_FOR[name];
 }
@@ -1877,21 +1877,22 @@ export function headlineFrames(
         }
       )
     : [];
-  const [trialPrior, trialNow] = weekBefore(
-    revenue.trialConversion.filter((r) => r.organic != null)
-  );
-  frames.trialConversion = trialNow
-    ? pair(
-        trialPrior && {
-          date: String(trialPrior.date).slice(0, 10),
-          value: trialPrior.organic as number,
-        },
-        {
-          date: String(trialNow.date).slice(0, 10),
-          value: trialNow.organic as number,
-        }
-      )
-    : [];
+  const [trialPrior, trialNow] = weekBefore(revenue.trialConversion);
+  frames.trialConversion =
+    trialNow && trialNow.organic != null
+      ? pair(
+          trialPrior && trialPrior.organic != null
+            ? {
+                date: String(trialPrior.date).slice(0, 10),
+                value: trialPrior.organic as number,
+              }
+            : undefined,
+          {
+            date: String(trialNow.date).slice(0, 10),
+            value: trialNow.organic as number,
+          }
+        )
+      : [];
   const [cpmPrior, cpmNow] = weekBefore(
     healthFrames(legs, snapshot, now).costPerMau
   );
@@ -2559,7 +2560,11 @@ export async function seriesPayload(
   // A finished partial snapshot is retried in 30s: keep it unsettled so the
   // proxy does not pin the gap (or a retained stat) for its settled TTL.
   // Ledger mode draws settled ledger days only: no live doc, no meter.
-  if (name === "health" && tvCostSource() === "legacy") {
+  // In legacy rollback mode both health and headline (Cash MRR stat) read live/meter.
+  if (
+    (name === "health" || name === "headline") &&
+    tvCostSource() === "legacy"
+  ) {
     // Metered live days ride on the health legs: read directly (not a lazily
     // filled leg), bounded by the store wait; any failure is no live days.
     legs.live = await withTimeout(

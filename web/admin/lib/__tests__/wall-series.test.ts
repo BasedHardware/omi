@@ -2507,3 +2507,110 @@ it("emits trialConversion series and headline 7d pp delta plus grossMargin headl
     "grossMargin",
   ]);
 });
+
+it("emits null trialConversion headline instead of borrowing an older day when newest organic rate is null", () => {
+  const nowDate = new Date("2026-12-30T12:00Z");
+  const finops: FinopsHistory = {
+    mrr: {},
+    paying: {},
+    payingCustomers: {},
+    nonUsdPaying: {},
+    refreshed: {},
+    trialConversion: {
+      "2026-12-27": {
+        organicPct: 54.0,
+        headlinePct: 45.0,
+        standardTrials: 300,
+        longTrials: 50,
+        trialingSubs: 500,
+      },
+      "2026-12-28": {
+        organicPct: null,
+        headlinePct: 40.0,
+        standardTrials: 10,
+        longTrials: 50,
+        trialingSubs: 510,
+      },
+    },
+  };
+  const head = headlineFrames({ finops }, null, nowDate);
+  expect(head.trialConversion).toEqual([
+    { date: "2026-12-29T00:00:00Z", value: null },
+  ]);
+  expect(head.strip_revenue[0].trialConversion).toBe("—");
+});
+
+it("loads the fresh meter headline for /series/headline in legacy rollback mode", async () => {
+  vi.stubEnv("OMI_TV_COST_SOURCE", "legacy");
+  try {
+    resetSeriesCache();
+    const s = sources();
+    const meterAt = new Date(now.getTime() - 30 * 60_000).toISOString();
+    s.meter = async () => ({
+      asOf: meterAt,
+      variableMarginPct: 48.5,
+      allInMarginPct: 30.0,
+      basisVersion: "2026-11-28.1",
+    });
+    const payload = await seriesPayload(
+      "headline",
+      Promise.resolve(null),
+      now,
+      s
+    );
+    expect(payload.frames.grossMargin.at(-1)?.value).toBe(48.5);
+  } finally {
+    vi.unstubAllEnvs();
+    resetSeriesCache();
+  }
+});
+
+it("loads the ledger leg on /series/revenue in ledger mode for trialConversion fallback", async () => {
+  vi.stubEnv("OMI_TV_COST_SOURCE", "ledger");
+  try {
+    resetSeriesCache();
+    const s = sources();
+    s.ledger = async () => ({
+      lines: [],
+      margin: [
+        {
+          day: "2026-10-13",
+          basisVersion: "2026-11-28.1",
+          currentBasis: true,
+          complete: true,
+          variableUsd: 100,
+          allInUsd: 150,
+          memoUsd: 0,
+          mrrUsd: 9000,
+          revenueDayUsd: 300,
+          variableMarginPct: 66.7,
+          allInMarginPct: 50.0,
+          variableUsd7d: 100,
+          allInUsd7d: 150,
+          revenueDayUsd7d: 300,
+          variableMarginPct7d: 66.7,
+          allInMarginPct7d: 50.0,
+          trialConversionRateOrganic: 0.54,
+        },
+      ],
+    });
+    const payload = await seriesPayload(
+      "revenue",
+      Promise.resolve(null),
+      now,
+      s
+    );
+    expect(payload.frames.trialConversion).toEqual([
+      {
+        date: "2026-10-13T00:00:00Z",
+        organic: 54,
+        headline: null,
+        standardTrials: null,
+        activeTrials: null,
+      },
+    ]);
+  } finally {
+    vi.unstubAllEnvs();
+    resetSeriesCache();
+  }
+});

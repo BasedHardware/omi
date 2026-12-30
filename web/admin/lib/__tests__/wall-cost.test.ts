@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   fetchInfraHistory,
   fetchStripeFeeHistory,
+  FINOPS_HISTORY_QUERY,
   FINOPS_INFRA_QUERY,
   FINOPS_MODULATE_MODELLED_QUERY,
   FINOPS_PLAN_COST_QUERY,
@@ -777,6 +778,9 @@ describe("FinOps book history: customer counts and fee coverage", () => {
   });
 
   it("parses daily trial conversion rates and counts when present", () => {
+    expect(FINOPS_HISTORY_QUERY).toContain(
+      "SUM(trialing_subs) AS trialing_subs"
+    );
     const history = parseFinopsHistory(
       JSON.stringify({
         mrr: [],
@@ -791,6 +795,14 @@ describe("FinOps book history: customer counts and fee coverage", () => {
           },
           {
             day: "2026-12-21",
+            organic_rate: 0.51,
+            headline_rate: 0.43,
+            standard_trials: 390,
+            long_trials: 75,
+            trialing_subs: null,
+          },
+          {
+            day: "2026-12-22",
             organic_rate: null,
             headline_rate: null,
             standard_trials: null,
@@ -807,6 +819,13 @@ describe("FinOps book history: customer counts and fee coverage", () => {
         standardTrials: 400,
         longTrials: 80,
         trialingSubs: 600,
+      },
+      "2026-12-21": {
+        organicPct: 51,
+        headlinePct: 43,
+        standardTrials: 390,
+        longTrials: 75,
+        trialingSubs: null,
       },
     });
   });

@@ -233,7 +233,8 @@ class WallV2Contract(unittest.TestCase):
         from build_wall_dashboard import help_selector, help_texts
         board = load("omi-tv-v2")
         variables = {v["name"]: v for v in board["templating"]["list"]}
-        self.assertEqual(set(variables), {*help_texts(), "costTitle", "costLabel", "gmLabel"})
+        board_help = {k: v for k, v in help_texts().items() if k != "marginHelp"}
+        self.assertEqual(set(variables), {*board_help, "costTitle", "costLabel", "gmLabel"})
         self.assertEqual(
             variables["costLabel"]["query"]["infinityQuery"]["root_selector"],
             help_selector("Sw profit/mo", "All-in/day"),
@@ -242,7 +243,7 @@ class WallV2Contract(unittest.TestCase):
             variables["gmLabel"]["query"]["infinityQuery"]["root_selector"],
             help_selector("Gross margin", "Cash MRR"),
         )
-        for name, (ledger, legacy) in help_texts().items():
+        for name, (ledger, legacy) in board_help.items():
             v = variables[name]
             # Hidden, out of the kiosk URL, re-read with the board's time range.
             self.assertEqual((v["type"], v["hide"], v["skipUrlSync"], v["refresh"]), ("query", 2, True, 2))

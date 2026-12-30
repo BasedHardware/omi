@@ -1090,7 +1090,7 @@ def build_wall_board():
     return _board("omi-tv-v2", "Omi TV · v3", panels,
                   "Growth → Activation → Retention → Revenue → Health. Stats above native charts; v2 metric definitions via /api/omi/stats/wall/series. Every chart's latest point is the stat above it. The data-through day is the line under Health.",
                   [cost_title_variable(), cost_label_variable(), margin_label_variable(),
-                   *[help_variable(name, *texts) for name, texts in help_texts().items()]])
+                   *[help_variable(name, *texts) for name, texts in help_texts().items() if name != "marginHelp"]])
 
 
 def build_funnel_board():

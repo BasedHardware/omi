@@ -67,7 +67,7 @@ WITH revenue AS (
     MAX(headline_rate) AS headline_rate,
     MAX(standard_trials) AS standard_trials,
     MAX(long_trials) AS long_trials,
-    SUM(IFNULL(trialing_subs, 0)) AS trialing_subs
+    SUM(trialing_subs) AS trialing_subs
   FROM trial_runs
   GROUP BY day
   HAVING organic_rate IS NOT NULL OR headline_rate IS NOT NULL
