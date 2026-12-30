@@ -6,6 +6,7 @@ import (
 	"errors"
 	"image"
 	"image/color"
+	_ "image/jpeg" // Register JPEG provider renders for image.Decode.
 	"image/png"
 	"math"
 	"sort"
@@ -24,7 +25,7 @@ var (
 	pinLightPNG []byte
 )
 
-var errRender = errors.New("edgestore: render is not a PNG of the expected size")
+var errRender = errors.New("edgestore: render is not an image of the expected size")
 
 // loadSprite decodes an embedded sprite into straight-alpha pixels.
 func loadSprite(raw []byte) (*image.NRGBA, error) {
@@ -59,15 +60,15 @@ func toNRGBA(src image.Image) *image.NRGBA {
 	return out
 }
 
-// drawPins draws each pin's dot onto a provider render, PNG in and PNG out
+// drawPins draws each pin's dot onto a provider render, JPEG or PNG in and PNG out
 // (utils/static_map.py:250-270). The render must be exactly width x height pixels: the pins
 // are placed in that frame, and on any other size they would land in the wrong place.
 func drawPins(render []byte, sprite *image.NRGBA, points []rules.Point, width, height int) ([]byte, error) {
-	config, err := png.DecodeConfig(bytes.NewReader(render))
-	if err != nil || config.Width != width || config.Height != height {
+	config, format, err := image.DecodeConfig(bytes.NewReader(render))
+	if err != nil || (format != "png" && format != "jpeg") || config.Width != width || config.Height != height {
 		return nil, errRender
 	}
-	decoded, err := png.Decode(bytes.NewReader(render))
+	decoded, _, err := image.Decode(bytes.NewReader(render))
 	if err != nil {
 		return nil, errRender
 	}

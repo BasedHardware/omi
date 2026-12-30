@@ -38,6 +38,7 @@ import re
 import sys
 
 import canary
+import inversion
 import urlmap
 
 CONTRACT = json.loads((Path(__file__).parent / 'waves.json').read_text())
@@ -671,6 +672,13 @@ def convert(snapshot: dict) -> dict:
     return out
 
 
+def go_default(snapshot, apid, python):
+    """Normalize describe output exactly as for the original routeRules conversion."""
+    if urlmap.mode(canary._matcher(snapshot)) == 'path':
+        snapshot = convert(snapshot)
+    return inversion.invert({k: v for k, v in snapshot.items() if k not in OUTPUT_ONLY}, apid, python)
+
+
 def restore(saved: dict, live: dict) -> dict:
     """The rollback map: the live map with only the api.omi.me path matcher and api.omi.me tests
     put back from the saved pre-conversion map. Everything else, other hosts' changes since the
@@ -1003,7 +1011,11 @@ def main(argv: list[str]) -> int:
     r.add_argument('manifest', type=Path)
     k = sub.add_parser('convert')
     k.add_argument('snapshot', type=Path)
+    k.add_argument('--default-backend', choices=('backend', 'apid'), default='backend')
+    k.add_argument('--apid', type=Path)
+    k.add_argument('--python', type=Path)
     d = sub.add_parser('diff')
+    d.add_argument('--replay', type=Path, help='sanitized request shapes (JSONL) for the apid inversion')
     d.add_argument('before', type=Path)
     d.add_argument('after', type=Path)
     d.add_argument('--apid', type=Path)
@@ -1028,10 +1040,14 @@ def main(argv: list[str]) -> int:
             problems, unsafe = audit(json.loads(args.apid_routes.read_text()), json.loads(args.python_routes.read_text()))
             print(json.dumps({'clean': not problems, 'problems': problems, 'path_rule_unsafe': unsafe}, indent=2))
             return 1 if problems else 0
+        load = lambda f: json.loads(f.read_text()) if f else []
         if args.command == 'diff':
-            load = lambda f: json.loads(f.read_text()) if f else []
-            result = dry_diff(json.loads(args.before.read_text()), json.loads(args.after.read_text()),
-                              load(args.apid), load(args.python))
+            inputs = load(args.before), load(args.after), load(args.apid), load(args.python)
+            if args.replay:
+                with args.replay.open() as rows:
+                    result = inversion.replay(*inputs, rows, go_default(inputs[0], *inputs[2:]))
+            else:
+                result = dry_diff(*inputs)
             print(json.dumps(result, indent=2))
             return 0 if result['equivalent'] else 1
         if args.command == 'values':
@@ -1048,7 +1064,12 @@ def main(argv: list[str]) -> int:
         elif args.command == 'restore':
             result = restore(json.loads(args.saved.read_text()), json.loads(args.live.read_text()))
         elif args.command == 'convert':
-            result = convert(json.loads(args.snapshot.read_text()))
+            snapshot = load(args.snapshot)
+            if args.default_backend == 'apid':
+                result = go_default(snapshot, load(args.apid), load(args.python))
+                print(json.dumps(urlmap.counts(canary._matcher(result))), file=sys.stderr)
+            else:
+                result = convert(snapshot)
         elif args.command == 'guard':
             manifest = args.manifest.read_text()
             result = guard(json.loads(args.snapshot.read_text()), manifest_allowlist(manifest), manifest)

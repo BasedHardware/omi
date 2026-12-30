@@ -153,7 +153,7 @@ void main() {
         conversations: ConversationApi(baseUrl: base, send: send),
       ).drain(
         controller: controller,
-        prepareTranscription: () async => ready,
+        prepareTranscription: (_) async => ready,
         hasLocalClaim: (_) async => ownedLocally,
         transcribeWav: (bytes, _) async {
           final unit = utf8.decode(bytes);

@@ -239,7 +239,7 @@ build to equal the tag build.
 
 With the platform's Shorebird switch on, a store tag must be platform-specific
 (`-mobile-cm` is refused), an iOS tag must carry an even build and an Android
-tag an odd one (`FC-mobile-shared-ota-release-identity`). The automatic lanes
+tag an odd one. The automatic lanes
 also read `shorebird releases list` and allocate above every registered
 Shorebird release, because `shorebird release` registers `version+build`
 before the store upload and a failed upload would otherwise reuse it.

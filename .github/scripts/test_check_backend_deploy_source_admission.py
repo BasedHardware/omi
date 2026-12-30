@@ -1118,6 +1118,7 @@ class WorkflowContractTests(unittest.TestCase):
                 ({"name": "BUCKET_AUDIO_DERIVED", "value": "omi-audio-derived-uc1"}, True),
                 ({"name": "BUCKET_AUDIO_DERIVED", "value": "other-bucket"}, False),
                 ({"name": "GO_RECORDING_SHADOW", "value": "false"}, True),
+                ({"name": "GO_ALLOWANCE_COLDLINE_COPY_ENABLED", "value": "false"}, True),
                 ({"name": "GO_RECORD_SEAL", "value": "false"}, True),
                 ({"name": "GO_RECORD_SEAL", "value": "true"}, False),
             ):

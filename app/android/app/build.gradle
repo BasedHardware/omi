@@ -218,6 +218,23 @@ android {
     ndkVersion System.getenv()["NDK_VERSION"] ?: "28.2.13676358"
 }
 
+// Shared by Flutter, Gradle and Shorebird builds. Only native packaging needs Rust.
+def tinyAsrDir = layout.buildDirectory.dir("tinyasr").get().asFile
+def tinyAsrSource = rootProject.file("tinyasr")
+def tinyAsrNdk = new File(android.sdkDirectory, "ndk/${android.ndkVersion}")
+def buildTinyAsr = tasks.register("buildTinyAsr", Exec) {
+    inputs.dir(tinyAsrSource)
+    inputs.property("ndkVersion", android.ndkVersion)
+    outputs.dir(new File(tinyAsrDir, "jniLibs"))
+    outputs.dir(new File(tinyAsrDir, "assets"))
+    commandLine "bash", new File(tinyAsrSource, "build.sh"), tinyAsrDir, tinyAsrNdk
+}
+android.sourceSets.main.jniLibs.srcDir(new File(tinyAsrDir, "jniLibs"))
+android.sourceSets.main.assets.srcDir(new File(tinyAsrDir, "assets"))
+tasks.configureEach { task ->
+    if (task.name ==~ /merge.*(JniLibFolders|Assets)/) task.dependsOn(buildTinyAsr)
+}
+
 flutter {
     source '../..'
 }
