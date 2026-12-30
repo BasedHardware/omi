@@ -1577,10 +1577,6 @@
   },
   "retired_history": "docs/history/retired-pipeline-flags.json",
   "retired": {
-    "BATCH_PIPELINE_SHADOW_PAID_RECOVERY_PER_HOUR": {
-      "on": "2026-12-30",
-      "replaced_by": null
-    },
     "POD_NAME": {
       "on": "2026-12-30",
       "replaced_by": null
