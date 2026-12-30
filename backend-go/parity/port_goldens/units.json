@@ -1551,6 +1551,93 @@
         "DELETE /v1/goals/{goal_id}/focus"
       ],
       "rules": []
+    },
+    "mutation-goal-cache": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/goals.py",
+        "backend/database/goals.py",
+        "backend/models/goal.py",
+        "backend/database/action_item_versions.py",
+        "backend/database/action_items_cache.py"
+      ],
+      "routes": [
+        "PATCH /v1/goals/{goal_id}",
+        "DELETE /v1/goals/{goal_id}",
+        "POST /v1/goals/{goal_id}/lifecycle"
+      ],
+      "rules": []
+    },
+    "wave-control": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/candidates.py",
+        "backend/database/task_intelligence_control.py"
+      ],
+      "routes": [
+        "GET /v1/candidates/control"
+      ],
+      "rules": []
+    },
+    "wave-preferences": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/users.py",
+        "backend/database/users.py",
+        "backend/database/redis_db.py"
+      ],
+      "routes": [
+        "PATCH /v1/users/transcription-preferences",
+        "PATCH /v1/users/assistant-settings",
+        "DELETE /v1/users/preferences/app"
+      ],
+      "rules": []
+    },
+    "wave-notifications": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/users.py",
+        "backend/routers/notifications.py",
+        "backend/database/users.py",
+        "backend/database/notifications.py",
+        "backend/models/other.py"
+      ],
+      "routes": [
+        "GET /v1/users/daily-summary-settings",
+        "GET /v1/users/mentor-notification-settings",
+        "PATCH /v1/users/mentor-notification-settings",
+        "GET /v1/users/notification-settings",
+        "PATCH /v1/users/notification-settings",
+        "PUT /v1/users/time-zone",
+        "POST /v1/users/fcm-token"
+      ],
+      "rules": []
+    },
+    "wave-dismiss": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/announcements.py",
+        "backend/database/announcements.py"
+      ],
+      "routes": [
+        "POST /v1/announcements/{announcement_id}/dismiss"
+      ],
+      "rules": []
+    },
+    "wave-profile": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/users.py",
+        "backend/database/users.py",
+        "backend/models/users.py"
+      ],
+      "routes": [
+        "GET /v1/users/ai-profile",
+        "PATCH /v1/users/ai-profile",
+        "DELETE /v1/users/ai-profile",
+        "GET /v1/users/analytics/memory_summary"
+      ],
+      "rules": []
     }
   },
   "version": 1
