@@ -1604,6 +1604,11 @@ checks:
     local: fast
     ci_p90_s: 0.15
     reason: "backend tests or their isolation allowlist changed"
+  - id: apid-production-env
+    command: ["bash", "scripts/dev-harness/run-python.sh", "backend-go/deploy/apid/test_prod_env.py"]
+    triggers: ["backend-go/deploy/apid/**", "backend/deploy/runtime_env/_base.yaml", "backend/deploy/runtime_env/prod.overlay.yaml", "backend/deploy/compose_runtime_env.py", "backend/charts/backend-secrets/prod_omi_backend_secrets_values.yaml", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "SCA-10339 / #28725 compare rendered apid settings and secret references to the composed Python production services"
   - id: backend-runtime-env-compose
     command: ["bash", "backend/scripts/check_runtime_env_compose.sh"]
     triggers: ["backend/deploy/runtime_env/_base.yaml", "backend/deploy/runtime_env/dev.overlay.yaml", "backend/deploy/runtime_env/prod.overlay.yaml", "backend/deploy/compose_runtime_env.py", "backend/deploy/_generate_runtime_env_sources.py", "backend/deploy/runtime_env.yaml", "backend/scripts/check_runtime_env_compose.sh", ".github/checks-manifest.yaml"]
