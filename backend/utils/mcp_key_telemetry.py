@@ -67,7 +67,7 @@ def _cleanup_expired_unclaimed_mcp_keys(uid: str, key_ids: tuple[str, ...]) -> N
 
 def schedule_expired_mcp_key_cleanup(uid: str, key_ids: Sequence[str]) -> None:
     """Queue best-effort deletion of expired unclaimed MCP keys off the request path."""
-    ids = tuple(dict.fromkeys(key_id for key_id in key_ids if isinstance(key_id, str) and key_id))
+    ids = tuple(dict.fromkeys(key_id for key_id in key_ids if key_id))
     if not uid or not ids:
         return
     try:

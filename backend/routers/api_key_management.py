@@ -71,14 +71,19 @@ def create_mcp_key(key_data: McpApiKeyCreate, uid: str = Depends(get_current_use
         raise HTTPException(status_code=400, detail=f"Invalid scopes. Available: {MCP_SUPPORTED_SCOPES}")
 
     try:
-        create_kwargs = {"scopes": key_data.scopes}
         if key_data.unclaimed_ttl_seconds is not None:
-            create_kwargs["unclaimed_ttl_seconds"] = key_data.unclaimed_ttl_seconds
-        raw_key, api_key_data = mcp_api_key_db.create_mcp_key(
-            uid,
-            key_data.name.strip(),
-            **create_kwargs,
-        )
+            raw_key, api_key_data = mcp_api_key_db.create_mcp_key(
+                uid,
+                key_data.name.strip(),
+                scopes=key_data.scopes,
+                unclaimed_ttl_seconds=key_data.unclaimed_ttl_seconds,
+            )
+        else:
+            raw_key, api_key_data = mcp_api_key_db.create_mcp_key(
+                uid,
+                key_data.name.strip(),
+                scopes=key_data.scopes,
+            )
     except ApiKeyValidationError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     emit_mcp_key_created(uid=uid, key_name=api_key_data.name)

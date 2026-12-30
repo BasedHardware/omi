@@ -21,7 +21,7 @@ from database.api_key_metadata import (
     ApiKeyMetadataRepair,
     ApiKeyRevocationUnavailableError,
     ApiKeyValidationError,
-    _coerce_utc_datetime,
+    coerce_utc_datetime,
     api_key_scopes_need_repair,
     api_key_auth_user_id,
     contains_raw_api_key,
@@ -33,7 +33,6 @@ from database.api_key_metadata import (
 from models.mcp_api_key import McpApiKey
 from utils.mcp_api_keys import generate_api_key, hash_api_key
 from config.mcp_agents import (
-    APP_KEY_SUFFIX,
     agent_for_key_name,
     bounded_agent,
     is_same_app_agent,
@@ -65,7 +64,7 @@ def _is_expired_unclaimed_key(data: Mapping[str, Any], *, now: Optional[datetime
     """True when a key was minted with an unclaimed TTL and expired before its first auth."""
     if data.get("last_used_at") is not None:
         return False
-    expires_at = _coerce_utc_datetime(data.get(MCP_UNCLAIMED_EXPIRES_AT_FIELD))
+    expires_at = coerce_utc_datetime(data.get(MCP_UNCLAIMED_EXPIRES_AT_FIELD))
     if expires_at is None:
         return False
     return (now or datetime.now(timezone.utc)) >= expires_at
@@ -253,7 +252,7 @@ def create_mcp_key(
         raise ApiKeyValidationError("Invalid MCP API key scopes")
     if unclaimed_ttl_seconds is not None and (
         isinstance(unclaimed_ttl_seconds, bool)
-        or not isinstance(unclaimed_ttl_seconds, int)
+        or not isinstance(cast(object, unclaimed_ttl_seconds), int)
         or unclaimed_ttl_seconds < MCP_UNCLAIMED_TTL_MIN_SECONDS
         or unclaimed_ttl_seconds > MCP_UNCLAIMED_TTL_MAX_SECONDS
     ):
@@ -461,7 +460,7 @@ def retire_superseded_app_keys(user_id: str, active_key_id: str) -> list[str]:
     if superseded and newest_used is not None:
         superseded_ids = {key.id for key in superseded}
         try:
-            stored_lead = lead_agent_db.read_stored_lead_agent(user_id)
+            lead_id = lead_agent_db.stored_lead_agent_id(user_id)
         except Exception as exc:  # noqa: BLE001 - never revoke when Lead Agent state is unknown
             logger.warning(
                 "superseded app key retirement skipped: lead agent unreadable uid=%s error=%s",
@@ -469,39 +468,43 @@ def retire_superseded_app_keys(user_id: str, active_key_id: str) -> list[str]:
                 type(exc).__name__,
             )
             superseded = []
-            stored_lead = None
-        if stored_lead is not None and stored_lead.agent_id in superseded_ids:
-            old_lead_id = stored_lead.agent_id
+            lead_id = None
+        if lead_id is not None and lead_id in superseded_ids:
             if key_supports_voice_inbox(newest_used.name):
                 try:
-                    lead_agent_db.set_lead_agent_key_id(
-                        user_id,
-                        newest_used.id,
-                        chosen=stored_lead.chosen,
-                    )
+                    moved = lead_agent_db.rotate_lead_agent_key(user_id, lead_id, newest_used.id)
                 except Exception as exc:  # noqa: BLE001 - keep old Lead Agent key until moved
                     logger.warning(
                         "superseded app key lead migration failed uid=%s old=%s new=%s error=%s",
                         user_id,
-                        old_lead_id,
+                        lead_id,
                         newest_used.id,
                         type(exc).__name__,
                     )
-                    superseded = [key for key in superseded if key.id != old_lead_id]
+                    superseded = [key for key in superseded if key.id != lead_id]
                 else:
-                    agent_name = newest_used.name.strip().removesuffix(APP_KEY_SUFFIX).strip() or "Agent"
-                    try:
-                        import database.voice_inbox as voice_inbox_db
+                    if moved:
+                        try:
+                            import utils.voice_inbox as voice_inbox_utils
 
-                        voice_inbox_db.reassign_recent_pending(user_id, old_lead_id, newest_used.id, agent_name)
-                    except Exception as exc:  # noqa: BLE001 - prompt reassignment is best-effort
-                        logger.warning(
-                            "superseded app key pending prompt reassign failed uid=%s error=%s",
-                            user_id,
-                            type(exc).__name__,
-                        )
+                            voice_inbox_utils.move_pending_prompts_sync(user_id, lead_id, newest_used.id)
+                        except Exception as exc:  # noqa: BLE001 - prompt handoff is best-effort
+                            logger.warning(
+                                "superseded app key pending prompt handoff failed uid=%s error=%s",
+                                user_id,
+                                type(exc).__name__,
+                            )
+                    else:
+                        # Pointer moved elsewhere or newest_used was deleted by a newer task:
+                        # keep old_lead_id if the pointer still references it.
+                        try:
+                            current_lead_id = lead_agent_db.stored_lead_agent_id(user_id)
+                        except Exception:  # noqa: BLE001 - fail safe on unreadable pointer
+                            current_lead_id = lead_id
+                        if current_lead_id == lead_id:
+                            superseded = [key for key in superseded if key.id != lead_id]
             else:
-                superseded = [key for key in superseded if key.id != old_lead_id]
+                superseded = [key for key in superseded if key.id != lead_id]
 
     deleted: list[str] = []
     for key in superseded:
@@ -647,12 +650,12 @@ def _get_api_key_auth_result(hashed_key: str, *, cache_available: bool = True) -
     ):
         repairs.add(ApiKeyAuthRepair.SCOPES)
 
-    # Telemetry only: which agent the key was made for, and whether this is the
-    # first authentication it has ever had (a key's first auth is always a cache
-    # miss, so it always reaches this Firestore path). Concurrent first requests
-    # all see no last_used_at; the Redis claim lets one of them report it.
+    # Telemetry & first-use retirement: defer the one-time Redis claim until
+    # AFTER the atomic Firestore batch commits and passes the final revocation
+    # fence, so a transient commit failure cannot burn the claim and block
+    # retry retirement.
     agent = agent_for_key_name(key_data.get("name"))
-    first_use = key_data.get("last_used_at") is None and bool(key_id) and redis_db.claim_mcp_key_first_use(key_id)
+    was_unclaimed = key_data.get("last_used_at") is None
     key_created_at = key_data.get("created_at")
 
     key_ref = key_doc.reference
@@ -700,6 +703,7 @@ def _get_api_key_auth_result(hashed_key: str, *, cache_available: bool = True) -
         return ApiKeyAuthLookupResult(context=None, repairs=frozenset(repairs))
     if revoked is None and cache_available:
         return _get_api_key_auth_result(hashed_key, cache_available=False)
+    first_use = was_unclaimed and bool(key_id) and redis_db.claim_mcp_key_first_use(key_id)
     return ApiKeyAuthLookupResult(
         context={
             "user_id": user_id,
