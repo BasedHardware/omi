@@ -108,6 +108,11 @@ def test_regional_custody_retry_and_inventory_without_bucket_listing(remote, mon
     monkeypatch.setattr(storage, 'archive_capture_bytes', real_archive)
     receipt = commit()
     assert receipt.bucket == regional.name
+    audio_outbox.verify_held_receipt(uid, cid, receipt)
+    with monkeypatch.context() as changed:
+        changed.setattr(raw_live_routes, 'receipt_for_path', lambda *args, **kwargs: None)
+        with pytest.raises(ValueError, match='route changed'):
+            audio_outbox.verify_held_receipt(uid, cid, receipt)
     assert commit() == receipt
     with pytest.raises(ValueError, match='manifest digest mismatch'):
         commit(clock_source='arrival_estimate')
