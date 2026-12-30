@@ -18609,4 +18609,19 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get connectDotSetUp => 'Konfigurer i Dot';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'Offline · Oppdatert $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'Kunne ikke oppdatere · Oppdatert $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'Sist oppdatert $time';
+  }
 }

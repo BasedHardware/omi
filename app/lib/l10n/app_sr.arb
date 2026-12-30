@@ -13014,5 +13014,8 @@
     "syncInvalidFile": "Omi није успело да отпреми датотеку у овом формату. Контактирајте подршку за помоћ.",
     "transcriptReadUnavailable": "Тренутно не можемо учитати овај препис.",
     "connectDotStepPaste": "Налепите копирану поруку у свој Dot",
-    "connectDotSetUp": "Подеси у апликацији Dot"
+    "connectDotSetUp": "Подеси у апликацији Dot",
+    "homeOfflineUpdated": "Офлајн · Ажурирано {time}",
+    "homeCouldNotRefreshUpdated": "Није могуће освежити · Ажурирано {time}",
+    "homeLastUpdated": "Последње ажурирање {time}"
 }

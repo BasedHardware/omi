@@ -13014,5 +13014,8 @@
     "syncInvalidFile": "Omi ఈ ఫార్మాట్‌లో ఉన్న ఫైల్‌ను అప్‌లోడ్ చేయలేకపోయింది. సహాయం కోసం సపోర్ట్‌ను సంప్రదించండి.",
     "transcriptReadUnavailable": "మేము ప్రస్తుతం ఈ ట్రాన్‌స్క్రిప్ట్‌ను లోడ్ చేయలేకపోతున్నాము.",
     "connectDotStepPaste": "కాపీ చేసిన సందేశాన్ని మీ Dot లో పేస్ట్ చేయండి",
-    "connectDotSetUp": "Dot లో సెటప్ చేయండి"
+    "connectDotSetUp": "Dot లో సెటప్ చేయండి",
+    "homeOfflineUpdated": "ఆఫ్‌లైన్ · {time} నవీకరించబడింది",
+    "homeCouldNotRefreshUpdated": "రిఫ్రెష్ చేయలేకపోయింది · {time} నవీకరించబడింది",
+    "homeLastUpdated": "చివరిగా నవీకరించబడిన సమయం {time}"
 }

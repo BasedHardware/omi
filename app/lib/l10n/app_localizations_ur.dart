@@ -18625,4 +18625,19 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get connectDotSetUp => 'Dot میں سیٹ اپ کریں';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'آفلائن · $time کو اپ ڈیٹ ہوا';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'تازہ کاری نہیں ہو سکی · $time کو اپ ڈیٹ ہوا';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'آخری اپ ڈیٹ $time';
+  }
 }

@@ -18682,4 +18682,19 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get connectDotSetUp => 'Dot లో సెటప్ చేయండి';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'ఆఫ్‌లైన్ · $time నవీకరించబడింది';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'రిఫ్రెష్ చేయలేకపోయింది · $time నవీకరించబడింది';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'చివరిగా నవీకరించబడిన సమయం $time';
+  }
 }

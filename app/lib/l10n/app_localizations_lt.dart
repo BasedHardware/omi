@@ -18644,4 +18644,19 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get connectDotSetUp => 'Nustatyti programoje Dot';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'Neprisijungus · Atnaujinta $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'Nepavyko atnaujinti · Atnaujinta $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'Paskutinį kartą atnaujinta $time';
+  }
 }

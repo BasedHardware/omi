@@ -5575,5 +5575,8 @@
     "syncInvalidFile": "Omi tidak dapat mengunggah file dalam format ini. Hubungi dukungan untuk bantuan.",
     "transcriptReadUnavailable": "Kami tidak dapat memuat transkrip ini saat ini.",
     "connectDotStepPaste": "Tempelkan pesan yang disalin ke Dot Anda",
-    "connectDotSetUp": "Siapkan di Dot"
+    "connectDotSetUp": "Siapkan di Dot",
+    "homeOfflineUpdated": "Offline · Diperbarui {time}",
+    "homeCouldNotRefreshUpdated": "Gagal menyegarkan · Diperbarui {time}",
+    "homeLastUpdated": "Terakhir diperbarui {time}"
 }
