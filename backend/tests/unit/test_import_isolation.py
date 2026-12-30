@@ -13,6 +13,7 @@ from testing.import_isolation import (
     install_package_submodule_stubs,
     load_module_fresh,
     package_submodule_stubs,
+    restore_sys_modules_snapshot,
     stub_modules,
 )
 
@@ -511,3 +512,39 @@ def test_install_package_submodule_stubs_fills_an_empty_path_package(tmp_path: P
                 sys.modules.pop(name, None)
             else:
                 sys.modules[name] = module
+
+
+def test_restore_sys_modules_snapshot_preserves_cryptography_openssl_synthetic_modules(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    binding = importlib.import_module("cryptography.hazmat.bindings.openssl.binding")
+    openssl = sys.modules["_openssl"]
+    openssl_lib = sys.modules["_openssl.lib"]
+    assert getattr(openssl, "lib", None) is openssl_lib
+
+    # Simulate a test that is the first to load cryptography inside a snapshot
+    # block: restore_sys_modules_snapshot must keep _openssl and _openssl.lib
+    # intact instead of running delattr(_openssl, "lib") on teardown.
+    monkeypatch.delitem(sys.modules, "_openssl.lib")
+    monkeypatch.delitem(sys.modules, "_openssl")
+    with restore_sys_modules_snapshot():
+        sys.modules["_openssl"] = openssl
+        sys.modules["_openssl.lib"] = openssl_lib
+
+    assert sys.modules.get("_openssl") is openssl
+    assert sys.modules.get("_openssl.lib") is openssl_lib
+    assert getattr(openssl, "lib", None) is openssl_lib
+    assert binding.Binding() is not None
+
+
+def test_restore_sys_modules_snapshot_still_evicts_stub_under_openssl_name(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.delitem(sys.modules, "_openssl.lib", raising=False)
+    monkeypatch.delitem(sys.modules, "_openssl", raising=False)
+    fake = AutoMockModule("_openssl")
+
+    with restore_sys_modules_snapshot():
+        sys.modules["_openssl"] = fake
+
+    assert "_openssl" not in sys.modules

@@ -46,8 +46,8 @@ from unittest.mock import MagicMock
 _ZONEINFO_FAMILY = ("_zoneinfo", "zoneinfo", "zoneinfo._common", "zoneinfo._tzpath")
 _STDLIB_DIRS = tuple({Path(sysconfig.get_path(key)).resolve() for key in ("stdlib", "platstdlib")})
 _STUB_TYPE_NAMES = frozenset({"AutoMockModule", "MagicMock", "Mock", "AsyncMock", "NonCallableMagicMock"})
-# Production synthetic module caches that intentionally have no backing file on disk.
-_PRODUCTION_SYNTHETIC_MODULES = frozenset({"utils._async_tasks_metric_cache"})
+# Production synthetic modules with no backing file (incl. cryptography's _openssl/_openssl.lib).
+_PRODUCTION_SYNTHETIC_MODULES = frozenset({"utils._async_tasks_metric_cache", "_openssl", "_openssl.lib"})
 
 
 class AutoMockModule(ModuleType):
@@ -104,11 +104,11 @@ def _is_real_package(module: ModuleType) -> bool:
 
 def _is_fake_module_entry(name: str, module: object) -> bool:
     """True when a newly-added ``sys.modules`` entry looks like a test stub rather than a real import."""
+    if type(module).__name__ in _STUB_TYPE_NAMES:
+        return True
     if name in _PRODUCTION_SYNTHETIC_MODULES:
         return False
     if not isinstance(module, ModuleType):
-        return True
-    if type(module).__name__ in _STUB_TYPE_NAMES:
         return True
     if _has_existing_file_origin(module) or _is_real_stdlib_module(module) or _is_real_package(module):
         return False
