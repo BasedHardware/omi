@@ -7,6 +7,10 @@
     "policy": "storage",
     "reason": "Owner-scoped recording and claim fields determine whether an original is still needed. Returns no content."
   },
+  "backend/database/conversations_v3_leases.py:collection": {
+    "policy": "storage",
+    "reason": "Owner-scoped recording chase guard checks only go_record_chase and deleted metadata before queuing V3 recovery. Returns no content."
+  },
   "backend/database/archive_links.py:collection": {
     "policy": "storage",
     "reason": "Owner-scoped lifecycle and merge redirect metadata only, used to resolve archive delivery."
