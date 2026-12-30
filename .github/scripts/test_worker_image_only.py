@@ -1629,7 +1629,11 @@ esac
             # A premature report or a blocking rollout status fails this command.
             subprocess.run(["bash", "-ec", rollout["run"]], cwd=root, env=env, check=True)
 
+            output = root / "rollback-output"
+            env["GITHUB_OUTPUT"] = str(output)
+
             def inspect(rollback=True):
+                output.write_text("")
                 (root / "state.json").write_text(json.dumps(state))
                 script = report["run"].strip() + " --k8s-state state.json"
                 if not rollback:
@@ -1639,7 +1643,28 @@ esac
             result = inspect()
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn("waiting for GPU", result.stdout)
+            self.assertEqual(output.read_text(), "gpu_hold=true\n")
+            marker = self.step("Batch rollout held for GPU capacity")
+            restored = self.step("restored_capacity_held")
+            self.assertLess(self.steps.index(report), self.steps.index(restored))
+            self.assertLess(self.steps.index(restored), self.steps.index(marker))
+            self.assertEqual(restored["if"], f"steps.{report['id']}.outputs.gpu_hold == 'true' && inputs.worker_dry_run != true")
+            summary = root / "summary"
+            subprocess.run(["bash", "-ec", restored["run"]], check=True,
+                           env=dict(env, GITHUB_STEP_SUMMARY=str(summary)))
+            self.assertIn("Rollback restored", summary.read_text())
+            self.assertIn("GPU capacity", summary.read_text())
+            self.assertIn("steps.rollout.outputs.gpu_hold != 'true'", report["if"])
+            self.assertEqual(marker["if"], "(steps.rollout.outputs.gpu_hold == 'true' || "
+                             f"steps.{report['id']}.outputs.gpu_hold == 'true') && inputs.worker_dry_run != true")
             self.assertEqual(inspect(rollback=False).returncode, 1)
+            self.assertEqual(output.read_text(), "")
+
+            with mock.patch.dict(second["status"]["containerStatuses"][0], ready=False):
+                unready = inspect()
+                self.assertEqual(unready.returncode, 1)
+                self.assertIn("rollback worker not ready", unready.stdout)
+                self.assertEqual(output.read_text(), "")
 
             # HPA adds the pending pod between the first deployment and pod reads.
             before = copy.deepcopy(primary)
@@ -1658,6 +1683,7 @@ print(json.dumps({"items": snapshots[index].get(resource, [])}))
 """)
 
             def live_report(snapshots):
+                output.write_text("")
                 (root / "calls").write_text("")
                 (root / "snapshots.json").write_text(json.dumps(snapshots))
                 result = subprocess.run(["bash", "-ec", report["run"]], cwd=root, env=env,
@@ -1684,10 +1710,13 @@ print(json.dumps({"items": snapshots[index].get(resource, [])}))
             ])
             self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
 
+            self.assertEqual(output.read_text(), "")
+
             skew = dict(state, deployments=[before])
             recovered = live_report([skew, state])
             self.assertEqual(recovered.returncode, 0, recovered.stdout + recovered.stderr)
             self.assertIn("waiting for GPU", recovered.stdout)
+            self.assertEqual(output.read_text(), "gpu_hold=true\n")
             # Scale-down removes the pending pod before the deployment read catches up.
             fewer = dict(state, pods=[running, second])
             scaled_down = live_report([fewer, dict(fewer, deployments=[before])])
@@ -1698,6 +1727,7 @@ print(json.dumps({"items": snapshots[index].get(resource, [])}))
             self.assertIn("inconsistent with deployment counts", exhausted.stdout)
             with mock.patch.dict(second["status"]["containerStatuses"][0], imageID=NEW):
                 self.assertEqual(live_report([skew]).returncode, 1)
+                self.assertEqual(output.read_text(), "")
 
             for image_id in (NEW, ""):
                 with mock.patch.dict(second["status"]["containerStatuses"][0], imageID=image_id):
@@ -2128,7 +2158,7 @@ print(json.dumps({"items": snapshots[index].get(resource, [])}))
         ('deploy', 16, 'Verify promoted worker digest'): "056e49857ac17eed185f56054b279491c8b1179a2add910494721987d3eca406",
         ('deploy', 17, 'Admit producer-proof contract'): "3aeb57679efe41d3fee284916d1c1679e9f48bacaf5311c805b1fadafee9e8e4",
         ('deploy', 24, 'Dry-run worker image preserving live runtime'): "69e8633b819c9b41d41bdca246ae545afb064f73e4d14ab9f0b33e8129080c94",
-        ('deploy', 31, 'Dry-run the dormant T4 image repin'): "79e2c18c35b95cc5bfc964c60df03c62bea7d69c2e014bb695ea7e74524490de",
+        ('deploy', 32, 'Dry-run the dormant T4 image repin'): "79e2c18c35b95cc5bfc964c60df03c62bea7d69c2e014bb695ea7e74524490de",
     }
 
     @staticmethod
@@ -2180,8 +2210,8 @@ print(json.dumps({"items": snapshots[index].get(resource, [])}))
         ('deploy', 12, 'google-github-actions/auth@v3'): "6fc980f3f5bfc28ac2316bf7d0b0a8d3742dcb06f095984d3b19f5db6849f6b4",
         ('deploy', 13, 'google-github-actions/setup-gcloud@v3'): "e3fd7e6baeab8ee7db74e6663c5ab2aa64e920cda51244892d565afbf67e34dd",
         ('deploy', 18, 'google-github-actions/get-gke-credentials@v3'): "8a9d8e3f7f225df5a89848df7a79275196ee00d189e97b336b808e67fc9968d1",
-        ('deploy', 33, 'BasedHardware/omi/.github/actions/deployment-summary@979b573718fd74b31edab3530adf2ed6082622dc'): "498ffc07e6298380cd1f1d525e80e4ced421b55f61d1dcd7c8e6a85f1545bdd4",
-        ('deploy', 34, 'BasedHardware/omi/.github/actions/deployment-notifier@979b573718fd74b31edab3530adf2ed6082622dc'): "3e4f1023d7be669b318d1bbbbecafdd9f63aa8f8b64f80af6eda38a5c49449ed",
+        ('deploy', 34, 'BasedHardware/omi/.github/actions/deployment-summary@979b573718fd74b31edab3530adf2ed6082622dc'): "498ffc07e6298380cd1f1d525e80e4ced421b55f61d1dcd7c8e6a85f1545bdd4",
+        ('deploy', 35, 'BasedHardware/omi/.github/actions/deployment-notifier@979b573718fd74b31edab3530adf2ed6082622dc'): "3e4f1023d7be669b318d1bbbbecafdd9f63aa8f8b64f80af6eda38a5c49449ed",
     }
 
     @staticmethod
