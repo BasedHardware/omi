@@ -4468,9 +4468,10 @@ def delete_conversation_photos(uid: str, conversation_id: str) -> int:
     return deleted_count
 
 
-def delete_pipeline_ledger_row(uid: str, conversation_id: str) -> None:
-    """Idempotently delete both sibling stores. Propagate failures so the caller retries."""
-    recording_facts.delete_for_conversation(uid, conversation_id, firestore_client=db)
+def delete_pipeline_ledger_row(uid: str, conversation_id: str, *, enforce_legal_hold: bool = True) -> None:
+    recording_facts.delete_for_conversation(
+        uid, conversation_id, firestore_client=db, enforce_legal_hold=enforce_legal_hold
+    )
 
 
 def delete_conversation(uid, conversation_id, *, merged_into=None, erase_later=False, merge_claim=None):
@@ -4508,9 +4509,9 @@ def delete_conversation(uid, conversation_id, *, merged_into=None, erase_later=F
     # Corrections and the automatic summary retry marker are sibling owner documents, not children.
     user_ref.collection('transcript_corrections').document(conversation_id).delete()
     user_ref.collection('summary_auto_retry').document(conversation_id).delete()
-    # The in-flight ledger is also a sibling; the fence stops new writes but
-    # does not remove the row that already exists.
-    delete_pipeline_ledger_row(uid, conversation_id)
+    # The in-flight ledger is a sibling; merges preserve content and stay permitted under legal hold.
+    kwargs = {'enforce_legal_hold': False} if (merged_into or merge_claim) else {}
+    delete_pipeline_ledger_row(uid, conversation_id, **kwargs)
     invalidate_people_stats_cache(uid)
     from database.proactivity import purge_source_items
 
