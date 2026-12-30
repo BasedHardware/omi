@@ -80,10 +80,7 @@ func (s *Store) CheckVendorDeletion(caller context.Context, a queue.Admitting, k
 		return nil
 	}
 	if ownerRetry {
-		if fenced || len(ids) != 1 || ids[0].IDs[1] == "" {
-			return session.ErrDeleted
-		}
-		return s.retryAllowed(caller, a, ids[0].IDs[1], ids[0].IDs[0])
+		return s.checkRetryBinding(caller, a, ids, fenced)
 	}
 	if extra {
 		finalCtx, stop := context.WithTimeout(caller, 2*time.Second)
@@ -91,6 +88,13 @@ func (s *Store) CheckVendorDeletion(caller context.Context, a queue.Admitting, k
 		return s.checkFinal(finalCtx, a, key)
 	}
 	return nil
+}
+
+func (s *Store) checkRetryBinding(ctx context.Context, a queue.Admitting, ids []docstore.DeletionBinding, fenced bool) error {
+	if fenced || len(ids) != 1 || ids[0].IDs[1] == "" {
+		return session.ErrDeleted
+	}
+	return s.retryAllowed(ctx, a, ids[0].IDs[1], ids[0].IDs[0])
 }
 
 func (s *Store) checkDeletionBindings(ctx context.Context, a queue.Admitting, ids []docstore.DeletionBinding, handle string) error {

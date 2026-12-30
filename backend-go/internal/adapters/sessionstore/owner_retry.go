@@ -27,7 +27,7 @@ type RetryWriter interface {
 // OwnerRetried serializes owner taps against publication, deletion and allowance changes.
 // An acknowledgement is not a second grant. A new failure is needed to spend the next one.
 func (s *Store) OwnerRetried(ctx context.Context, a queue.Admitting, cid string, limit float64, w RetryWriter) (err error) {
-	if err := a.Err(); err != nil {
+	if err = a.Err(); err != nil {
 		return err
 	}
 	tx, err := s.pool.Begin(ctx)

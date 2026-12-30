@@ -39,11 +39,7 @@ func (s *Store) discardEmpty(ctx context.Context, a queue.Admitting, id string, 
 		}
 	}
 	if row.ConversationID != "" {
-		discard, ok := writer.(emptyDiscarder)
-		if !ok {
-			return session.ErrInvalid
-		}
-		err = discard.DiscardEmpty(ctx, a, row)
+		err = discardPlaceholder(ctx, a, row, writer)
 		if errors.Is(err, session.ErrDeleted) {
 			if err = endLost(ctx, tx, row, err); err != nil {
 				return err
@@ -59,4 +55,12 @@ func (s *Store) discardEmpty(ctx context.Context, a queue.Admitting, id string, 
 		return err
 	}
 	return s.commitEmpty(ctx, tx, a, row)
+}
+
+func discardPlaceholder(ctx context.Context, a queue.Admitting, row session.Session, writer session.ConversationWriter) error {
+	discard, ok := writer.(emptyDiscarder)
+	if !ok {
+		return session.ErrInvalid
+	}
+	return discard.DiscardEmpty(ctx, a, row)
 }
