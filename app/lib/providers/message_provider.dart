@@ -108,6 +108,10 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState, AgentHandoff
         _voiceReplyTimeout = voiceReplyTimeout,
         _readAloud = readAloud ?? ChatReplyReadAloud.instance;
 
+  /// A sheet owns its transcript, uploads and reply lifecycle. It deliberately
+  /// has no AppProvider: a Home app selection must never supersede this id.
+  MessageProvider forConversation(String sessionId) => _ConversationMessages(this, sessionId);
+
   @override
   final ChatSessionsApi chatSessionsApi;
   @override
@@ -1259,5 +1263,50 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState, AgentHandoff
     }
     _chatTelemetryAttempts.clear();
     super.dispose();
+  }
+}
+
+class _ConversationMessages extends MessageProvider {
+  _ConversationMessages(MessageProvider home, String sessionId)
+      : super(sessionsApi: _ConversationHistory(home.chatSessionsApi), filesUploader: home._filesUploader) {
+    chatSessionId = sessionId;
+    replyStreamOverride = home.replyStreamOverride;
+    applyChatAtCap(home.chatAtCap);
+  }
+
+  // A conversation already has a title and never goes in the Home session list.
+  @override
+  void nameChatSession() {}
+
+  bool _closed = false;
+
+  @override
+  void notifyListeners() {
+    // Uploads and the stream's finally block can finish after the sheet closes.
+    if (!_closed) super.notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _closed = true;
+    unawaited(stopReply());
+    super.dispose();
+  }
+}
+
+/// ChatHistoryState recovers thrown reads from the unkeyed Home cache. Keep
+/// exceptional reads on its explicit-session failure path instead.
+class _ConversationHistory extends ChatSessionsApi {
+  _ConversationHistory(this.api);
+  final ChatSessionsApi api;
+
+  @override
+  Future<ApiResult<List<ServerMessage>>> messages(String id, {int offset = 0, int limit = 100}) async {
+    try {
+      return await api.messages(id, offset: offset, limit: limit);
+    } catch (error) {
+      Logger.debug('Conversation history unavailable: ${error.runtimeType}');
+      return const ApiFailure(ApiProblem(ApiProblemKind.decode));
+    }
   }
 }

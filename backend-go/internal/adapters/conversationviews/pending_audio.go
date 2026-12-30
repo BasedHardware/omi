@@ -66,7 +66,7 @@ func (s *Store) pendingAudio(ctx context.Context, call apix.Call, id string) (js
 	if homeproject.StepEnabled(l.cfg.Home) {
 		row["home_step"] = "transcribing"
 	}
-	return convwire.Encode(row)
+	return convwire.Encode(row, s.ObserveDamage)
 }
 
 const audioGap = 300 // seconds

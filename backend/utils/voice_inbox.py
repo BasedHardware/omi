@@ -3,6 +3,9 @@
 The routed chat row is the durable record. The Redis wake and the signed webhook only make
 delivery fast: whatever they miss stays ``pending`` for ``GET /v1/mcp/voice-inbox``.
 
+An agent with a key can also ask to hear when a conversation is ready (``announce_conversation_ready`` in
+``utils/webhooks.py``). That is only a wake: the agent reads the conversation with the tools it already has.
+
 ChatGPT and Claude have no pull path. A receiver failure triggers a push. A check failure alone allows resend.
 """
 
@@ -15,7 +18,7 @@ import secrets
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional, Tuple, cast
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple, cast
 from urllib.parse import urlsplit
 
 import httpx
@@ -25,6 +28,7 @@ from config.mcp_agents import APP_KEY_SUFFIX, BUTTON_AGENT_NAMES, button_agent_f
 import database.button_agents as button_agents_db
 import database.lead_agent as lead_agent_db
 import database.voice_inbox as voice_inbox_db
+from database import voice_chat_wake
 from utils.button_agents import button_event, routine_request, routine_url, signed_event
 from utils.executors import db_executor, run_blocking, start_background_task
 from utils.http_client import (
@@ -155,9 +159,11 @@ class _CheckCancelled(asyncio.CancelledError):
         self.last_error = last_error
 
 
-async def _check_voice_delivery(uid: str, last_error: Exception | None = None) -> None:
+async def _check_voice_delivery(
+    uid: str, last_error: Exception | None = None, *, event_type: str = 'voice_prompt'
+) -> None:
     try:
-        await check_delivery(uid)
+        await check_delivery(uid, event_type=event_type)
     except asyncio.CancelledError as exc:
         raise _CheckCancelled(last_error) from exc
     except DeliveryCheckUnavailable as exc:
@@ -167,18 +173,23 @@ async def _check_voice_delivery(uid: str, last_error: Exception | None = None) -
 
 
 async def post_checked(
-    url: str, body: bytes, headers: Dict[str, str], timeout_seconds: float, *, uid: str | None = None
+    url: str,
+    body: bytes,
+    headers: Dict[str, str],
+    timeout_seconds: float,
+    *,
+    uid: str,
+    event_type: str = 'voice_prompt',
 ) -> httpx.Response:
     """POST to a public address. It is resolved and checked again here, then connected to as checked."""
     loop = asyncio.get_running_loop()
 
     async def before_attempt(last_error: Exception | None):
-        if uid is not None:
-            # Pause the shared receiver deadline only for this independently bounded check.
-            remaining = cast(float, deadline.when()) - loop.time()
-            deadline.reschedule(None)
-            await _check_voice_delivery(uid, last_error)
-            deadline.reschedule(loop.time() + remaining)
+        # Pause the shared receiver deadline only for this independently bounded check.
+        remaining = cast(float, deadline.when()) - loop.time()
+        deadline.reschedule(None)
+        await _check_voice_delivery(uid, last_error, event_type=event_type)
+        deadline.reschedule(loop.time() + remaining)
 
     async with get_webhook_semaphore():
         async with asyncio.timeout(timeout_seconds) as deadline:
@@ -193,7 +204,15 @@ async def post_checked(
             )
 
 
-async def post_webhook(uid: str, agent: LeadAgent, event: str, delivery_id: str, prompt: Dict[str, Any]) -> int:
+async def post_webhook(
+    uid: str,
+    agent: LeadAgent,
+    event: str,
+    delivery_id: str,
+    prompt: Dict[str, Any],
+    *,
+    event_type: str = 'voice_prompt',
+) -> int:
     """Send one signed event and return the HTTP status. Raises on an unsafe target."""
     if not agent.webhook_url or not agent.webhook_secret:
         raise UnsafeWebhookURLError('Webhook is not configured')
@@ -214,7 +233,10 @@ async def post_webhook(uid: str, agent: LeadAgent, event: str, delivery_id: str,
         'X-Omi-Signature': sign_webhook(agent.webhook_secret, timestamp, body),
         'X-Omi-Delivery-Id': delivery_id,
     }
-    return (await post_checked(agent.webhook_url, body, headers, WEBHOOK_TIMEOUT_SECONDS, uid=uid)).status_code
+    response = await post_checked(
+        agent.webhook_url, body, headers, WEBHOOK_TIMEOUT_SECONDS, uid=uid, event_type=event_type
+    )
+    return response.status_code
 
 
 def delivery_error(error: Exception) -> str:
@@ -456,18 +478,47 @@ async def deliver_voice_prompt(uid: str, agent: LeadAgent, message_id: str, text
         await _deliver_to_hosted_agent(uid, agent, message_id, prompt)
         return
     prompt = await _in_context(uid, agent, message_id, prompt)
-    breaker = get_webhook_circuit_breaker(agent.webhook_url or '')
-    error = 'circuit_open'
+    sent = await post_with_retries(uid, agent, 'voice_prompt', message_id, prompt)
+    if sent.ok:
+        await run_blocking(db_executor, voice_inbox_db.mark_delivered, uid, agent.key_id, message_id)
+    await record_outcome(uid, agent, 'voice_prompt', message_id, sent)
+
+
+@dataclass(frozen=True)
+class Outcome:
+    """``error`` is None on success, and when Omi itself stopped the delivery."""
+
+    ok: bool
+    error: Optional[str] = None
+
+
+async def post_with_retries(
+    uid: str,
+    agent: LeadAgent,
+    event: str,
+    delivery_id: str,
+    payload: Dict[str, Any],
+    *,
+    event_type: str = 'voice_prompt',
+    still_wanted: Optional[Callable[[], Awaitable[bool]]] = None,
+) -> Outcome:
+    """Try the webhook of an agent with a key three times. ``still_wanted`` is asked before each repeat."""
+    # One breaker for each event: an agent that rejects a conversation must still get prompts at the same address.
+    address = agent.webhook_url or ''
+    breaker = get_webhook_circuit_breaker(address if event == 'voice_prompt' else f'{event} {address}')
+    error: Optional[str] = 'circuit_open'
     for delay in RETRY_DELAYS_SECONDS:
         if delay:
             await asyncio.sleep(delay)
+            if still_wanted is not None and not await still_wanted():
+                return Outcome(False)
         if not breaker.allow_request():
             continue
         try:
-            status = await post_webhook(uid, agent, 'voice_prompt', message_id, prompt)
+            status = await post_webhook(uid, agent, event, delivery_id, payload, event_type=event_type)
         except DeliveryBlocked:
             breaker.release_unused_probe()
-            return
+            return Outcome(False)
         except DeliveryCheckUnavailable:
             breaker.release_unused_probe()
             if error == 'circuit_open':
@@ -479,23 +530,24 @@ async def deliver_voice_prompt(uid: str, agent: LeadAgent, message_id: str, text
             continue
         if 200 <= status < 300:
             breaker.record_success()
-            await run_blocking(db_executor, voice_inbox_db.mark_delivered, uid, agent.key_id, message_id)
-            await run_blocking(db_executor, lead_agent_db.record_delivery_error, agent.key_id, None)
-            return
+            return Outcome(True)
         breaker.record_failure()
         error = f'HTTP {status}'
-    if error is None:
+    return Outcome(False, error)
+
+
+async def record_outcome(uid: str, agent: LeadAgent, event: str, delivery_id: str, sent: Outcome) -> None:
+    if not sent.ok and sent.error is None:
         return
-    logger.warning('voice prompt webhook failed uid=%s message_id=%s error=%s', uid, message_id, error)
-    await run_blocking(db_executor, lead_agent_db.record_delivery_error, agent.key_id, error)
+    if not sent.ok:
+        logger.warning('%s webhook failed uid=%s id=%s error=%s', event, uid, delivery_id, sent.error)
+    await run_blocking(db_executor, lead_agent_db.record_delivery_error, agent.key_id, sent.error)
 
 
 async def hand_off_voice_prompt(
     uid: str, agent: LeadAgent, message_id: str, text: str, created_at: datetime
 ) -> Optional['asyncio.Task[None]']:
     """Wake the agent about a prompt that is already persisted. Returns the running webhook delivery, if it has one."""
-    from database import voice_chat_wake
-
     if not agent.receiver_id:
         await voice_chat_wake.publish_voice_inbox_message(uid, agent.key_id, message_id)
     if not agent.webhook_url:
@@ -528,3 +580,26 @@ async def move_pending_prompts(uid: str, old_key_id: str, new_key_id: str) -> No
         return
     for message in moved:
         await hand_off_voice_prompt(uid, agent, message['id'], message['text'], message['created_at'])
+
+
+def move_pending_prompts_sync(uid: str, old_key_id: str, new_key_id: str) -> None:
+    """Sync-worker twin of ``move_pending_prompts``: reassign, wake Redis, and deliver webhooks."""
+    if button_agent_for_id(old_key_id):
+        return
+    agent = resolve_lead_agent(uid)
+    if agent is None or agent.key_id != new_key_id or agent.receiver_id:
+        return
+    moved = voice_inbox_db.reassign_recent_pending(uid, old_key_id, agent.key_id, agent.name)
+    if not moved:
+        return
+    if lead_agent_db.stored_lead_agent_id(uid) != new_key_id:
+        return
+    for message in moved:
+        voice_chat_wake.publish_voice_inbox_message_sync(uid, agent.key_id, message['id'])
+    if agent.webhook_url:
+
+        async def _deliver_all() -> None:
+            for message in moved:
+                await deliver_voice_prompt(uid, agent, message['id'], message['text'], message['created_at'])
+
+        asyncio.run(_deliver_all())

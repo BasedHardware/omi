@@ -2820,8 +2820,7 @@ extension OmiBleManager: CBPeripheralDelegate {
             if characteristic.uuid == Self.audioCharUuid {
                 OmiBluetoothLaunchDiagnostics.recordAudioDropBeforeFlutter()
             } else if characteristic.uuid == Self.buttonCharUuid {
-                let doubleTapAsks = UserDefaults.standard.integer(forKey: "flutter.doubleTapAction") == 3
-                if OmiPendingVoiceQuestion.isAskGesture(data, doubleTapAsks: doubleTapAsks) {
+                if OmiPendantButtonMapping.fromUserDefaults().isAskTrigger(data) {
                     voiceQuestionTapBeforeFlutter(uuid: uuid)
                 }
             }

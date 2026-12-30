@@ -3495,6 +3495,9 @@ environments:
           BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
           BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
           BATCH_PIPELINE_RECOVERY_UID_ALLOWLIST: {value: '', category: rollout}
+          LISTEN_DRAIN_JITTER_SECONDS:
+            value: '80'
+            category: reliability
           LIVE_AUDIO_HOLD_ENABLED:
             config_map:
               name: prod-omi-backend-config
@@ -4739,6 +4742,9 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
+            MANUAL_CONVERSATION_MERGE_ENABLED:
+              value: 'false'
+              category: ops_kill
             LADDER_V1_MCP_DAILY_CAPS_ENABLED: {value: 'true', category: rollout}
             RECORD_REPAIR_HOLD_REVISION: {value: '', category: rollout}
             OMI_LEXICAL_RECALL_ENABLED:
@@ -4866,6 +4872,7 @@ environments:
             BATCH_PIPELINE_FOLLOWUP_CLAIMED_SIBLING_SKIP_ENABLED:
               value: 'false'
               category: ops_kill
+            STRIPE_PAYMENT_ACTION_RECOVERY_ENABLED: {value: 'true', category: rollout}
             STRIPE_DUNNING_GRACE_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED: {value: 'false', category: rollout}
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
@@ -5522,6 +5529,9 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
+            MANUAL_CONVERSATION_MERGE_ENABLED:
+              value: 'false'
+              category: ops_kill
             RECORD_REPAIR_HOLD_REVISION: {value: '', category: rollout}
             OMI_LEXICAL_RECALL_ENABLED:
               value: 'false'
@@ -6978,6 +6988,9 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'on', category: rollout}
+            MANUAL_CONVERSATION_MERGE_ENABLED:
+              value: 'false'
+              category: ops_kill
             OMI_CPU_SAMPLER: {value: '0', category: rollout}
             OMI_CPU_SAMPLER_FRACTION: {value: '1', category: rollout}
             LADDER_V1_MCP_DAILY_CAPS_ENABLED: {value: 'true', category: rollout}

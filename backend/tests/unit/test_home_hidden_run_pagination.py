@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
+import logging
 import re
 from threading import Event
 from types import SimpleNamespace
@@ -368,7 +369,7 @@ def test_slow_home_daily_alias(monkeypatch, caplog, timed_list):
     uid = 'synthetic-owner@example.invalid'
     (first,) = timed_list(uid=uid)
     assert re.fullmatch(
-        r'event=slow_home_first_page utc_day=2026-12-23 owner_alias=[0-9a-f]{32} hidden=0 scan_ms=\d+ marker_ms=0 total_ms=11000 status=200 read_queue_ms=0 finish_queue_ms=0 read_count=0 longest_ms=0 marker_retries=0 omitted=0 reads=-',
+        r'event=slow_home_first_page utc_day=2026-12-23 owner_alias=[0-9a-f]{32} hidden=0 scan_ms=\d+ marker_ms=0 total_ms=11000 status=200 limit=50 v1_projection=False reason=- docs=0 exhaustion=- sdk_deadline=- v1_refill_rows=0 v1_replay=False read_queue_ms=0 finish_queue_ms=0 read_count=0 longest_ms=0 marker_retries=0 omitted=0 reads=-',
         first,
     )
     assert uid not in caplog.text and 'synthetic-telemetry-secret' not in caplog.text
@@ -1374,6 +1375,65 @@ def test_marker_probe_error_retries_then_refuses_page(monkeypatch, routes, limit
     assert error.value.status_code == (429 if limit > 50 else 503)
     assert error.value.__cause__.budget_or_timeout
     assert probes == [4.0, 4.0]
+
+
+@pytest.mark.parametrize('header,certified', [(False, True), (True, False), (True, True)])
+def test_slow_home_deadline_logs_actual_projection_before_first_row(monkeypatch, routes, caplog, header, certified):
+    stamp_compact_rows(monkeypatch, [], certified=certified)
+    monkeypatch.delenv(list_transcript.PERCENT_ENV, raising=False)
+    monkeypatch.setenv('OMI_LIST_PAGE_WALL_BUDGET_ENABLED', 'true')
+    monkeypatch.delenv('ENCRYPTION_SECRET', raising=False)
+    monkeypatch.setattr(db, 'db', CountingQuery([]))
+    now = 0
+    monkeypatch.setattr(routes, 'time', SimpleNamespace(monotonic=lambda: now))
+    meter = ListReadBudget(deadline_monotonic=24, started_monotonic=0, clock=lambda: now)
+    monkeypatch.setattr(routes, 'list_read_budget_for_request', lambda *a, **kw: meter)
+
+    def expire(query, *, budget, hydrate_fields, **kwargs):
+        nonlocal now
+        assert (hydrate_fields is not None) == (header and certified)
+        budget.used_deadline_queries = True
+        now = 24
+        raise db.ListReadBudgetExhausted('deadline')
+
+    monkeypatch.setattr(db, '_collect_visible_conversation_page', expire)
+    caplog.set_level('INFO', logger=list_telemetry.logger.name)
+    with pytest.raises(HTTPException) as error:
+        call_route(routes, request=home_request('legacy', compact=header), statuses='', limit=50)
+    assert error.value.status_code == 503 and error.value.headers == {'Retry-After': '10'}
+    (record,) = [r for r in caplog.records if r.getMessage().startswith('event=slow_home_first_page ')]
+    assert record.levelno == logging.WARNING
+    assert 'owner_alias=' not in record.getMessage()
+    assert (
+        f'total_ms=24000 status=503 limit=50 v1_projection={header and certified} reason=deadline_queries'
+        in record.getMessage()
+    )
+    assert 'exhaustion=deadline' in record.getMessage()
+
+
+def test_slow_home_503_survives_failed_diagnostics(monkeypatch, caplog):
+    def fail(*args):
+        raise RuntimeError('synthetic-private-detail')
+
+    monkeypatch.setenv('ENCRYPTION_SECRET', 'synthetic-only')
+    monkeypatch.setattr(list_telemetry, 'hmac', SimpleNamespace(digest=fail))
+    meter = budget()
+    meter.home_v1_projection = True
+    list_telemetry.record_slow_home_owner(
+        'synthetic-private-owner',
+        home=True,
+        paging='first',
+        total_ms=24000,
+        budget=meter,
+        hidden=None,
+        trace=SimpleNamespace(fields=fail),
+        status=503,
+        limit=50,
+        reason='deadline_queries',
+    )
+    assert caplog.text.count('event=slow_home_first_page') == 1
+    assert 'status=503 limit=50 v1_projection=True reason=deadline_queries timings=unavailable' in caplog.text
+    assert 'owner_alias=' not in caplog.text and 'synthetic' not in caplog.text
 
 
 def test_slow_unavailable_page_reports_one_event_with_its_retry(monkeypatch, routes, caplog):

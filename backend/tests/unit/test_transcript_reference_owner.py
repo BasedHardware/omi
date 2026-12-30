@@ -1,5 +1,9 @@
 """Reference ownership is checked locally, even with lake reads disabled."""
 
+import ast
+import inspect
+from itertools import product
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -122,3 +126,55 @@ def test_record_replacement_encodes_for_the_document_path():
     incoming['_batch_replace_live'] = {'start': 1000, 'end': 1010}
     intake(store, incoming, target_id='live')
     assert store.rows[key]['id'] == 'live'
+
+
+WRITER_CALLS = (b'require_own_reference', b'count_reference_mismatch', b'_prepare_conversation_for_write')
+
+
+def _writers(path):
+    """The writer labels one module passes. A label that is not a literal must be a plain ``writer`` argument."""
+    source = path.read_bytes()
+    if not any(name in source for name in WRITER_CALLS):
+        return
+    for call in (node for node in ast.walk(ast.parse(source)) if isinstance(node, ast.Call)):
+        name = getattr(call.func, 'attr', getattr(call.func, 'id', None))
+        prepares = any(
+            getattr(node, 'attr', getattr(node, 'id', None)) == '_prepare_conversation_for_write'
+            for node in (call.func, *call.args[:1])
+        )
+        given = [word.value for word in call.keywords if word.arg == 'writer']
+        if name in {'require_own_reference', 'count_reference_mismatch'}:
+            given = given or [call.args[3]]
+        elif not prepares:
+            continue
+        for value in given:
+            if isinstance(value, ast.Constant):
+                yield value.value
+            else:
+                assert isinstance(value, ast.Name) and value.id == 'writer', f'{path}:{value.lineno}: use a literal'
+
+
+@pytest.mark.slow  # parses every module that names a writer; over the fast-unit CPU limit
+def test_every_service_writer_has_its_series():
+    backend = Path(transcript_pointer.__file__).parents[1]
+    # Tests and command line tools have no scraped process.
+    skipped = {'tests', 'testing', 'scripts'}
+    paths = [
+        path
+        for path in backend.rglob('*.py')
+        if not any(part in skipped or part.startswith('.') for part in path.relative_to(backend).parts)
+    ]
+    assert {backend / 'routers/review.py', backend / 'database/conversations.py'} <= set(paths)
+    signature = inspect.signature(conversations._prepare_conversation_for_write)
+    used = {signature.parameters['writer'].default}
+    for path in paths:
+        used.update(_writers(path))
+    assert used == set(transcript_pointer.REFERENCE_WRITERS)
+
+    samples = {
+        (sample.labels['writer'], sample.labels['kind'])
+        for family in transcript_pointer.reference_refusals.collect()
+        for sample in family.samples
+        if sample.name == 'omi_transcript_reference_refusals_total'
+    }
+    assert samples >= set(product(transcript_pointer.REFERENCE_WRITERS, transcript_pointer.REFERENCE_KINDS))

@@ -34,6 +34,10 @@ class ChatPageContext {
     this.endDate,
   });
 
+  /// Address the reserved session explicitly, even on a backend that predates
+  /// conversation threads. An unknown session must fail instead of returning Home.
+  String? get conversationSessionId => type == 'conversation' && (id?.isNotEmpty ?? false) ? 'conv_$id' : null;
+
   Map<String, dynamic> toJson() => {
         'type': type,
         if (id != null) 'id': id,

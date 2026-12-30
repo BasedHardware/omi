@@ -575,6 +575,34 @@ class AppLocalizationsZh extends AppLocalizations {
   String get unpairDialogMessage => '这将取消配对设备，使其可以连接到其他手机。您必须前往 设置 > 蓝牙 并遗忘该设备以完成此过程。';
 
   @override
+  String get deviceLastKnownLocation => '最后已知位置';
+
+  @override
+  String get deviceApproximateLocation => '最后的大致位置';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return '最后出现于 $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => '最后出现于刚刚';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return '位置保存于 $when，在断开连接之前';
+  }
+
+  @override
+  String get openInMaps => '在地图中打开';
+
+  @override
+  String get deviceSaveLastLocation => '保存最后位置';
+
+  @override
+  String get deviceSaveLastLocationDesc => '允许获取位置权限，以便查看您的设备下次在何处断开连接。';
+
+  @override
   String get deviceNotConnected => '设备未连接';
 
   @override
@@ -17116,6 +17144,118 @@ class AppLocalizationsZh extends AppLocalizations {
   String get cancelOfferConfirmKeep => '保留我的套餐';
 
   @override
+  String get cancelTrialTitle30 => '免费使用 30 天';
+
+  @override
+  String get cancelTrialTitle45 => '再免费使用 15 天';
+
+  @override
+  String get cancelTrialSub30 => '一周过得很快。整个月我们请客。';
+
+  @override
+  String get cancelTrialSub45 => '还没想好？慢慢来，我们请客。';
+
+  @override
+  String get cancelTrialBadge => '仅限一次';
+
+  @override
+  String get cancelTrialWas7 => '7 天';
+
+  @override
+  String get cancelTrialWas30 => '30 天';
+
+  @override
+  String get cancelTrialFree30 => '30 天\n免费';
+
+  @override
+  String get cancelTrialFree45 => '45 天\n免费';
+
+  @override
+  String get cancelTrialUnit => 'Omi Pro';
+
+  @override
+  String get cancelTrialToday => '今天 \$0';
+
+  @override
+  String get cancelTrialTodayBody => 'Pro 的所有功能保持开放。';
+
+  @override
+  String get cancelTrialReminder => '没有意外扣费';
+
+  @override
+  String get cancelTrialReminderBody => '结束前 3 天我们会提醒你。';
+
+  @override
+  String cancelTrialTermsYear(String date, String price) {
+    return '$date 前免费，之后每年 $price。在此之前可随时取消。';
+  }
+
+  @override
+  String cancelTrialTermsMonth(String date, String price) {
+    return '$date 前免费，之后每月 $price。在此之前可随时取消。';
+  }
+
+  @override
+  String get cancelTrialAccept30 => '领取 30 天免费';
+
+  @override
+  String get cancelTrialAccept45 => '再领取 15 天免费';
+
+  @override
+  String cancelPaidTitleMonth(String price) {
+    return '下个月只需 $price';
+  }
+
+  @override
+  String get cancelPaidTitleYear => '下一年的费用我们承担一半';
+
+  @override
+  String get cancelPaidSubtitle => '继续使用 Omi Pro，保留现有的全部权益。';
+
+  @override
+  String cancelPaidAcceptMonth(String price) {
+    return '以 $price 享用一个月';
+  }
+
+  @override
+  String get cancelPaidAcceptYear => '领取 6 个月免费权益';
+
+  @override
+  String get cancelPaidFreeYear => '6 个月\n免费';
+
+  @override
+  String get cancelPaidUnitYear => '下次按年续订时享受';
+
+  @override
+  String get cancelPaidUnitMonth => '畅享整整一个月的 Omi Pro';
+
+  @override
+  String cancelPaidTodayYear(String date) {
+    return '你已付费至 $date。';
+  }
+
+  @override
+  String cancelPaidTodayMonth(String price, String date) {
+    return '只需 $price 的优惠月将于 $date 开始。';
+  }
+
+  @override
+  String get cancelPaidFact => '所有功能继续开放';
+
+  @override
+  String get cancelPaidFactBody => '保留 Omi Pro 的全部功能。';
+
+  @override
+  String cancelPaidTermsMonth(String price, String date, String renewal, String renewalDate) {
+    return '优惠价 $price 将于 $date 扣款，之后每月 $renewal，自 $renewalDate 起收取。可随时取消。';
+  }
+
+  @override
+  String cancelPaidTermsYear(String price, String date, String renewal, String renewalDate) {
+    return '全年优惠价 $price 将于 $date 扣款，之后每年 $renewal，自 $renewalDate 起收取。可随时取消。';
+  }
+
+  @override
   String get deviceCalendarTitle => '设备日历';
 
   @override
@@ -18136,5 +18276,11 @@ class AppLocalizationsZh extends AppLocalizations {
   String get syncInvalidFile => 'Omi 无法上传此格式的文件。如需帮助，请联系客服。';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => '我们暂时无法加载此文字记录。';
+
+  @override
+  String get connectDotStepPaste => '将已复制的消息粘贴到您的 Dot 中';
+
+  @override
+  String get connectDotSetUp => '在 Dot 中设置';
 }

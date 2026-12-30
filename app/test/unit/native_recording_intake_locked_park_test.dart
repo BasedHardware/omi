@@ -94,6 +94,28 @@ void main() {
     });
   }
 
+  test('a post-handoff cut is retried by time without binding it to the live session', () async {
+    await File('${file.path}.park.json').writeAsString(jsonEncode({'uid': 'owner', 'postHandoff': true}));
+    final ledger = await custodyLedger();
+    await NativeRecordingIntake(ledger).scan();
+    final row = (await ledger.getAllWals()).single;
+    expect(row.recordingSessionId, isNull);
+    final later = await ledger.finalizeAndSnapshotSession(sessionStartSeconds: 1720000000, recordingSessionId: 'next');
+    await ledger.stampConversationSnapshot(later!, 'next-conversation');
+    expect(row.conversationId, isNull, reason: 'a later live close cannot take a time-bound cut');
+    expect(row.status, WalStatus.miss);
+    expect(row.holdForUser, isFalse);
+    expect(await file.readAsBytes(), bytes);
+  });
+
+  test('a missing live ID without a post-handoff stamp is still unclaimed', () async {
+    await File('${file.path}.park.json').writeAsString(jsonEncode({'uid': 'owner'}));
+    final ledger = await custodyLedger();
+    await NativeRecordingIntake(ledger).scan();
+    expect(await ledger.getAllWals(), isEmpty);
+    expect(await file.readAsBytes(), bytes);
+  });
+
   test('a different login or missing owner stamp cannot claim the file', () async {
     final owner = File('${file.path}.park.json');
     await owner.writeAsString(jsonEncode({'uid': 'foreign', 'recordingSessionId': 'session'}));

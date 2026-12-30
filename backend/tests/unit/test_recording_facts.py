@@ -42,6 +42,31 @@ def test_sibling_delete_pages_and_preserves_other_spans_and_owners():
         assert db.rows == survivors
 
 
+def test_sibling_delete_enforces_legal_hold_for_user_delete_but_permits_merge():
+    import pytest
+
+    from database import legal_holds
+
+    held = {
+        ('legal_holds', 'a'): {
+            'active': True,
+            'schema_version': legal_holds.LEGAL_HOLD_SCHEMA_VERSION,
+            'issuer': 'legal_hold_service',
+        },
+        ('users', 'a', 'pipeline_ledger', 'target'): {'state': 'open'},
+        ('users', 'a', 'recording_facts', 'f1'): {'conversation_id': 'target'},
+    }
+    db = StrictFirestore(dict(held))
+    with pytest.raises(legal_holds.LegalHoldActive):
+        recording_facts.delete_for_conversation('a', 'target', firestore_client=db)
+    assert ('users', 'a', 'pipeline_ledger', 'target') in db.rows
+    assert ('users', 'a', 'recording_facts', 'f1') in db.rows
+
+    recording_facts.delete_for_conversation('a', 'target', firestore_client=db, enforce_legal_hold=False)
+    assert ('users', 'a', 'pipeline_ledger', 'target') not in db.rows
+    assert ('users', 'a', 'recording_facts', 'f1') not in db.rows
+
+
 def test_only_live_capture_needs_a_fact_during_large_rebuilds(monkeypatch):
     monkeypatch.delenv('GO_RECORDING_SHADOW', raising=False)
     db = StrictFirestore()

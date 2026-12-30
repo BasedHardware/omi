@@ -405,6 +405,8 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             "LISTEN_FINALIZATION_ORPHAN_STALE_SECONDS",
             # Reconnect admission is local to the /v4/listen runtime; pusher does not open client listen sockets.
             "LISTEN_RECONNECT_BUDGET_PER_MIN",
+            # Only prod Listen budgets its close window against the HTTP preStop timeout.
+            "LISTEN_DRAIN_JITTER_SECONDS",
             # The mobile batch reconnect protocol is local to the /v4/listen runtime and the
             # backend-sync quiet-check reconciler; pusher never opens client listen sockets.
             "LISTEN_BATCH_RECONNECT_ENABLED",

@@ -193,3 +193,23 @@ func TestSearchExcerptKeepsOriginalWords(t *testing.T) {
 		t.Fatalf("excerpt %v", hits)
 	}
 }
+
+func TestKeywordSearchKeepsDamagedAudioRow(t *testing.T) {
+	b := docstoretest.Open(t)
+	store := New(b.Store, crypt.New(""))
+	c := apitest.CallForTest(t, ownerID)
+	now := time.Now().UTC()
+	for _, id := range []string{"bad", "good"} {
+		fields := mcpDoc{"created_at": now, "status": "completed", "discarded": false, "structured": mcpDoc{"title": "needle"}}
+		if id == "bad" {
+			fields["audio_files"] = []any{mcpDoc{"chunk_spans": "z1:bad", "chunk_timestamps": []any{1.0}}}
+		}
+		seedDetail(t, b, id, fields)
+	}
+	q := mcpoauth.ReadQuery{Now: now, Query: "needle", Zone: "UTC", Limit: 10}
+	result, err := store.MCPKeywordCards(t.Context(), c, q, []string{"bad", "good"})
+	cards := mcpValue[[]mcpDoc](result["conversations"])
+	if err != nil || len(cards) != 2 || cards[0]["audio_files"] != nil {
+		t.Fatalf("search dropped a hit or returned private playback metadata: %v", err)
+	}
+}
