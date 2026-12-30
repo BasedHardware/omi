@@ -12,12 +12,12 @@ import 'package:omi/services/wals/wal_coverage_waits.dart';
 /// by an older build have no time stamp, so only a phone that cannot transcribe gives them back.
 abstract final class PhoneReturn {
   static const _prefix = 'phoneReturn.';
-  static const _returned = -1;
 
   /// Sent next to [PhoneFirst.header]. [ready]: this app can give a kept recording back, so the
-  /// server may leave this one here. [used]: this recording came back; only the month's minutes decide.
+  /// server may leave this one here. [PhoneReturnReason.wire]: this recording came back; only the month's
+  /// minutes decide.
   static const header = 'X-Omi-Phone-Return';
-  static const ready = 'ready', used = 'used';
+  static const ready = 'ready';
 
   static const patience = Duration(hours: 48);
 
@@ -29,6 +29,11 @@ abstract final class PhoneReturn {
     return value is int ? value : null;
   }
 
+  static PhoneReturnReason? _returned(String? path) {
+    final value = _read(path);
+    return PhoneReturnReason.values.where((reason) => reason.code == value).firstOrNull;
+  }
+
   /// Keeps the first time, and never clears a return.
   static Future<void> kept(String? path, DateTime at) async {
     if (path == null || _read(path) != null) return;
@@ -37,17 +42,17 @@ abstract final class PhoneReturn {
 
   static bool isDue(String? path, DateTime now, {required bool phoneCannot}) {
     final at = _read(path);
-    if (path == null || at == _returned) return false;
+    if (path == null || _returned(path) != null) return false;
     // A stamp from the future was made while the clock was wrong.
     return phoneCannot || at != null && (now.millisecondsSinceEpoch - at).abs() >= patience.inMilliseconds;
   }
 
   /// Marks the files before they leave the phone. The result undoes it if they did not.
-  static Future<Future<void> Function()> giveBack(Iterable<String> paths) async {
+  static Future<Future<void> Function()> giveBack(Iterable<String> paths, PhoneReturnReason reason) async {
     final prefs = SharedPreferencesUtil.rawPreferences;
     final before = {for (final path in paths) path: _read(path)};
     for (final path in before.keys) {
-      await prefs?.setInt(_key(path), _returned);
+      await prefs?.setInt(_key(path), reason.code);
     }
     return () async {
       for (final MapEntry(key: path, value: at) in before.entries) {
@@ -57,8 +62,9 @@ abstract final class PhoneReturn {
   }
 
   static Map<String, String> headers(Iterable<File> files) {
-    if (!PhoneFirst.capable) return const {};
-    return {header: files.any((file) => _read(file.path) == _returned) ? used : ready};
+    final reason = files.map((file) => _returned(file.path)).nonNulls.firstOrNull;
+    if (reason == null && !PhoneFirst.capable) return const {};
+    return {header: reason?.wire ?? ready};
   }
 
   /// Forgets files that are gone from the phone.
@@ -73,4 +79,23 @@ abstract final class PhoneReturn {
       }
     }
   }
+}
+
+/// Why a recording went back to the cloud. The server counts returns by [wire].
+enum PhoneReturnReason {
+  /// The reader chose "Use This Month's Minutes".
+  reader(-1, 'used'),
+
+  /// This phone has no speech engine it may use.
+  cannot(-2, 'used-cannot'),
+
+  /// The speech engine failed on this recording.
+  failed(-3, 'used-failed'),
+
+  /// No text after [PhoneReturn.patience].
+  late(-4, 'used-late');
+
+  const PhoneReturnReason(this.code, this.wire);
+  final int code;
+  final String wire;
 }

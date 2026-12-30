@@ -42,7 +42,7 @@ extension WalPhoneFirstCustody on LocalWalSyncImpl {
   /// The user chose "Use this month's minutes": phone-kept recordings the runner is not transcribing
   /// now return to the ordinary cloud upload path. All of them: the server charges only the speech it
   /// finds, so recorded length cannot say here what the minutes cover. Returns how many moved.
-  Future<int> releaseKeptAudioForUpload() => _giveBackToCloud(keptForAllowanceWals);
+  Future<int> releaseKeptAudioForUpload() => _giveBackToCloud(keptForAllowanceWals, PhoneReturnReason.reader);
 
   /// The phone was to transcribe these and cannot ([phoneCannot]), or has not within
   /// [PhoneReturn.patience]: each goes to the cloud once, for this month's minutes. Not while those
@@ -58,14 +58,19 @@ extension WalPhoneFirstCustody on LocalWalSyncImpl {
           // The phone has its text, and the server may have it too: only sending it failed.
           .where((wal) => wal.onDeviceTranscript == null)
           .where((wal) => PhoneReturn.isDue(wal.filePath, now, phoneCannot: phoneCannot)),
+      only != null
+          ? PhoneReturnReason.failed
+          : phoneCannot
+              ? PhoneReturnReason.cannot
+              : PhoneReturnReason.late,
     );
   }
 
-  Future<int> _giveBackToCloud(Iterable<Wal> kept) async {
+  Future<int> _giveBackToCloud(Iterable<Wal> kept, PhoneReturnReason reason) async {
     final generation = _sessionGeneration;
     final rows = kept.where((wal) => !_claimedForOnDevice(wal)).toList();
     if (rows.isEmpty) return 0;
-    final undo = await PhoneReturn.giveBack(rows.map((wal) => wal.filePath).nonNulls);
+    final undo = await PhoneReturn.giveBack(rows.map((wal) => wal.filePath).nonNulls, reason);
     var released = 0;
     try {
       released = await _releasePhoneRows(rows, generation);

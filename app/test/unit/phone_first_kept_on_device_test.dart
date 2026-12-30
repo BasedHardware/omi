@@ -225,7 +225,7 @@ void main() {
         clock = now.add(const Duration(hours: 48));
         expect(await sync.giveBackUntranscribed(phoneCannot: false), 1);
         expect(isAutoUploadEligible(kept, nowSeconds: nowSeconds), isTrue);
-        expect(header(), {'X-Omi-Phone-Return': 'used'});
+        expect(header(), {'X-Omi-Phone-Return': 'used-late'});
 
         // The server keeps it again: no loop, whatever the phone can do.
         await sync.keepOnPhoneForAllowance([kept], sync.sessionGeneration);
@@ -237,6 +237,12 @@ void main() {
       test('a phone that cannot transcribe gives it back at once', () async {
         expect(await sync.giveBackUntranscribed(phoneCannot: true), 1);
         expect(kept.onDeviceOnly, isFalse);
+        expect(header(), {'X-Omi-Phone-Return': 'used-cannot'});
+      });
+
+      test('a recording the engine failed on says so', () async {
+        expect(await sync.giveBackUntranscribed(phoneCannot: true, only: [kept]), 1);
+        expect(header(), {'X-Omi-Phone-Return': 'used-failed'});
       });
 
       test('not while the runner has it, nor once it has text', () async {
@@ -291,13 +297,13 @@ void main() {
         expect(await sync.giveBackUntranscribed(phoneCannot: true), 1);
       });
 
-      test('the mark goes with the file, and a phone that cannot transcribe sends no header', () async {
+      test('the mark goes with the file, and a phone that cannot transcribe says only what came back', () async {
         final file = await File('${dir.path}/kept.bin').writeAsBytes([1]);
-        await sync.giveBackUntranscribed(phoneCannot: true);
-        await PhoneReturn.prune(dir);
-        expect(header(), {'X-Omi-Phone-Return': 'used'});
         PhoneFirst.update(active: true, capable: false);
         expect(header(), isEmpty);
+        await sync.giveBackUntranscribed(phoneCannot: true);
+        await PhoneReturn.prune(dir);
+        expect(header(), {'X-Omi-Phone-Return': 'used-cannot'});
         PhoneFirst.update(active: true, capable: true);
         await file.delete();
         await PhoneReturn.prune(dir);
