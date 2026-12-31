@@ -65,6 +65,10 @@ class _SinglePressStepState extends State<SinglePressStep> with TickerProviderSt
   @override
   void initState() {
     super.initState();
+    final initial = context.read<DeviceOnboardingProvider>();
+    _wasListening = initial.voiceSessionActive;
+    _hadAnswer = initial.aiResponse != null;
+    _hadFailure = initial.questionFailed;
     _animController = AnimationController(vsync: this, duration: const Duration(seconds: 4))..repeat();
     _bounceController = AnimationController(vsync: this, duration: const Duration(milliseconds: 1200))..repeat();
   }

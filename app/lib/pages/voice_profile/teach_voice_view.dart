@@ -174,7 +174,6 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
       builder: (routeContext) => ConnectDevicePage(onConnected: () => Navigator.of(routeContext).pop(true)),
     ));
     if (connected != true || !mounted || _left) return;
-    unawaited(OmiHaptics.success());
     _connectedHere = true;
     await _start();
   }

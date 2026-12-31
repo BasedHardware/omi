@@ -13,9 +13,10 @@ import io.flutter.plugin.common.MethodChannel
 /**
  * Native haptic bridge backing `OmiHaptics` (`com.omi/haptics`).
  *
- * Uses `VibrationEffect` predefined ticks/clicks and amplitude waveforms so Android gets the same
- * tactile grammar as iOS (crisp rigid choice clicks, double-tap success, triple-tap error, and a
- * 3-beat rising celebration crescendo) while respecting the user's system touch-feedback toggle.
+ * Uses `VibrationEffect` predefined ticks/clicks and amplitude waveforms (minSdk 29 / Android 10+)
+ * so Android gets the same tactile grammar as iOS (crisp rigid choice clicks, double-tap success,
+ * triple-tap error, and a 3-beat rising celebration crescendo) while respecting the user's system
+ * touch-feedback toggle.
  */
 object OmiHapticsPlugin {
     private const val CHANNEL = "com.omi/haptics"
@@ -23,8 +24,7 @@ object OmiHapticsPlugin {
     fun register(context: Context, flutterEngine: FlutterEngine) {
         val appContext = context.applicationContext
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler { call, result ->
-            val handled = play(appContext, call.method)
-            if (handled) {
+            if (play(appContext, call.method)) {
                 result.success(null)
             } else {
                 result.notImplemented()
@@ -33,12 +33,7 @@ object OmiHapticsPlugin {
     }
 
     private fun play(context: Context, method: String): Boolean {
-        val recognized = method in setOf(
-            "selection", "soft", "light", "rigid", "medium", "heavy",
-            "success", "warning", "error", "celebration"
-        )
-        if (!recognized) return false
-
+        val effect = buildEffect(context, method) ?: return false
         val vibrator = resolveVibrator(context) ?: return true
         if (!vibrator.hasVibrator()) return true
 
@@ -47,36 +42,27 @@ object OmiHapticsPlugin {
             return true
         }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val effect = buildEffect(vibrator, method) ?: return true
-            vibrate(vibrator, effect)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val attrs = VibrationAttributes.Builder()
+                .setUsage(VibrationAttributes.USAGE_TOUCH)
+                .build()
+            vibrator.vibrate(effect, attrs)
         } else {
-            @Suppress("DEPRECATION")
-            when (method) {
-                "selection", "soft", "light" -> vibrator.vibrate(10L)
-                "rigid", "medium" -> vibrator.vibrate(18L)
-                "heavy" -> vibrator.vibrate(26L)
-                "success" -> vibrator.vibrate(longArrayOf(0, 20, 62, 30), -1)
-                "warning" -> vibrator.vibrate(longArrayOf(0, 28, 75, 22), -1)
-                "error" -> vibrator.vibrate(longArrayOf(0, 20, 52, 20, 52, 28), -1)
-                "celebration" -> vibrator.vibrate(longArrayOf(0, 18, 72, 24, 78, 42), -1)
-            }
+            vibrator.vibrate(effect)
         }
         return true
     }
 
-    private fun buildEffect(vibrator: Vibrator, method: String): VibrationEffect? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return null
-        val ampControl = vibrator.hasAmplitudeControl()
+    private fun buildEffect(context: Context, method: String): VibrationEffect? {
+        val vibrator = resolveVibrator(context)
+        val ampControl = vibrator?.hasAmplitudeControl() == true
 
-        fun oneShot(ms: Long, amplitude: Int, predefined: Int? = null): VibrationEffect {
-            if (!ampControl && predefined != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                return VibrationEffect.createPredefined(predefined)
+        fun oneShot(ms: Long, amplitude: Int, predefined: Int): VibrationEffect {
+            return if (ampControl) {
+                VibrationEffect.createOneShot(ms, amplitude)
+            } else {
+                VibrationEffect.createPredefined(predefined)
             }
-            return VibrationEffect.createOneShot(
-                ms,
-                if (ampControl) amplitude else VibrationEffect.DEFAULT_AMPLITUDE
-            )
         }
 
         fun waveform(timings: LongArray, amplitudes: IntArray): VibrationEffect {
@@ -88,24 +74,12 @@ object OmiHapticsPlugin {
         }
 
         return when (method) {
-            "selection" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK)
-            } else {
-                oneShot(8L, 70)
-            }
-            "soft" -> oneShot(14L, 75, if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) VibrationEffect.EFFECT_TICK else null)
-            "light" -> oneShot(12L, 115, if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) VibrationEffect.EFFECT_TICK else null)
-            "rigid" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK)
-            } else {
-                oneShot(12L, 200)
-            }
-            "medium" -> oneShot(18L, 175, if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) VibrationEffect.EFFECT_CLICK else null)
-            "heavy" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                VibrationEffect.createPredefined(VibrationEffect.EFFECT_HEAVY_CLICK)
-            } else {
-                oneShot(26L, 255)
-            }
+            "selection" -> VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK)
+            "soft" -> oneShot(14L, 75, VibrationEffect.EFFECT_TICK)
+            "light" -> oneShot(12L, 115, VibrationEffect.EFFECT_TICK)
+            "rigid" -> VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK)
+            "medium" -> oneShot(18L, 175, VibrationEffect.EFFECT_CLICK)
+            "heavy" -> VibrationEffect.createPredefined(VibrationEffect.EFFECT_HEAVY_CLICK)
             "success" -> waveform(
                 longArrayOf(0, 20, 62, 30),
                 intArrayOf(0, 145, 0, 240)
@@ -123,17 +97,6 @@ object OmiHapticsPlugin {
                 intArrayOf(0, 115, 0, 185, 0, 255)
             )
             else -> null
-        }
-    }
-
-    private fun vibrate(vibrator: Vibrator, effect: VibrationEffect) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val attrs = VibrationAttributes.Builder()
-                .setUsage(VibrationAttributes.USAGE_TOUCH)
-                .build()
-            vibrator.vibrate(effect, attrs)
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            vibrator.vibrate(effect)
         }
     }
 
