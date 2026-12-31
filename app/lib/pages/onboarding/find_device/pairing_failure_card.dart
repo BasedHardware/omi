@@ -1,20 +1,33 @@
 import 'package:flutter/material.dart';
 
 import 'package:omi/l10n/app_localizations.dart';
+import 'package:omi/services/devices/bluetooth_readiness.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/analytics/registry/typed_events.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
-String pairingFailureCopy(AppLocalizations l10n, DeviceConnectFailureShownFailureReason reason) => switch (reason) {
-      DeviceConnectFailureShownFailureReason.bluetoothOff => l10n.pairingBluetoothOff,
-      DeviceConnectFailureShownFailureReason.bluetoothPermissionDenied => l10n.pairingBluetoothPermission,
-      DeviceConnectFailureShownFailureReason.nearbyDevicesDenied => l10n.pairingNearbyPermission,
-      DeviceConnectFailureShownFailureReason.locationPermissionMissing => l10n.pairingLocationPermission,
-      DeviceConnectFailureShownFailureReason.notFoundOrDropped => l10n.pairingNotFoundOrDropped,
-      DeviceConnectFailureShownFailureReason.staleBond => l10n.pairingBondRecovery,
-      DeviceConnectFailureShownFailureReason.unknown => l10n.anErrorOccurredTryAgain,
+String pairingFailureCopy(AppLocalizations l10n, DeviceConnectFailureShownFailureReason reason,
+    {bool needsSettings = false, BluetoothAdapterState? adapterState}) {
+  if (adapterState != null) {
+    return switch (adapterState) {
+      BluetoothAdapterState.off => l10n.pairingAndroidBluetoothOff,
+      BluetoothAdapterState.resetting => l10n.pairingBluetoothWaiting,
+      _ => l10n.pairingBluetoothUnavailable,
     };
+  }
+  return switch (reason) {
+    DeviceConnectFailureShownFailureReason.bluetoothOff => l10n.pairingBluetoothOff,
+    DeviceConnectFailureShownFailureReason.bluetoothPermissionDenied => l10n.pairingBluetoothPermission,
+    DeviceConnectFailureShownFailureReason.nearbyDevicesDenied =>
+      needsSettings ? l10n.pairingNearbySettings : l10n.pairingNearbyReason,
+    DeviceConnectFailureShownFailureReason.locationPermissionMissing =>
+      needsSettings ? l10n.pairingLocationSettings : l10n.pairingLocationReason,
+    DeviceConnectFailureShownFailureReason.notFoundOrDropped => l10n.pairingNotFoundOrDropped,
+    DeviceConnectFailureShownFailureReason.staleBond => l10n.pairingBondRecovery,
+    DeviceConnectFailureShownFailureReason.unknown => l10n.anErrorOccurredTryAgain,
+  };
+}
 
 DevicePairingSettingsOpenedFailureReason? _settingsReason(DeviceConnectFailureShownFailureReason reason) =>
     switch (reason) {
@@ -36,9 +49,13 @@ class PairingFailureCard extends StatefulWidget {
       required this.onDismiss,
       required this.onGuide,
       this.onRetry,
+      this.adapterState,
+      this.onEnableBluetooth,
       this.onOpenSettings,
       this.emit});
   final DeviceConnectFailureShownFailureReason reason;
+  final BluetoothAdapterState? adapterState;
+  final Future<void> Function()? onEnableBluetooth;
   final VoidCallback onDismiss;
   final VoidCallback onGuide;
   final Future<void> Function()? onRetry;
@@ -90,6 +107,7 @@ class _PairingFailureCardState extends State<PairingFailureCard> {
 
   @override
   Widget build(BuildContext context) {
+    final waiting = widget.adapterState == BluetoothAdapterState.resetting;
     final settingsReason = widget.onOpenSettings == null ? null : _settingsReason(widget.reason);
     final labelStyle = OmiType.callout
         .copyWith(fontWeight: FontWeight.w600, fontFamily: Theme.of(context).textTheme.labelLarge?.fontFamily);
@@ -102,13 +120,19 @@ class _PairingFailureCardState extends State<PairingFailureCard> {
           Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Padding(
               padding: const EdgeInsets.only(top: OmiSpacing.sm),
-              child: ExcludeSemantics(child: Icon(Icons.error_outline, color: OmiColors.danger)),
+              child: ExcludeSemantics(
+                  child: waiting
+                      ? Icon(Icons.bluetooth_searching, color: OmiColors.textPrimary)
+                      : Icon(Icons.error_outline, color: OmiColors.danger)),
             ),
             const SizedBox(width: OmiSpacing.sm),
             Expanded(
               child: Semantics(
                 liveRegion: true,
-                child: Text(pairingFailureCopy(context.l10n, widget.reason), style: OmiType.body),
+                child: Text(
+                    pairingFailureCopy(context.l10n, widget.reason,
+                        needsSettings: settingsReason != null, adapterState: widget.adapterState),
+                    style: OmiType.body),
               ),
             ),
             OmiCloseButton(
@@ -127,7 +151,15 @@ class _PairingFailureCardState extends State<PairingFailureCard> {
                 expand: true),
             const SizedBox(height: OmiSpacing.sm),
           ],
-          if (widget.onRetry != null) ...[
+          if (widget.onEnableBluetooth != null) ...[
+            OmiButton(
+                key: const Key('pairing_failure_enable_bluetooth'),
+                labelStyle: labelStyle,
+                label: context.l10n.pairingTurnBluetoothOn,
+                onPressed: widget.onEnableBluetooth,
+                expand: true),
+            const SizedBox(height: OmiSpacing.sm),
+          ] else if (widget.onRetry != null) ...[
             OmiButton(
                 key: const Key('pairing_failure_retry'),
                 variant: settingsReason == null ? OmiButtonVariant.primary : OmiButtonVariant.secondary,

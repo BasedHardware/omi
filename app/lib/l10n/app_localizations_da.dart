@@ -18623,4 +18623,33 @@ class AppLocalizationsDa extends AppLocalizations {
   String homeLastUpdated(String time) {
     return 'Senest opdateret $time';
   }
+
+  @override
+  String get pairingTurnBluetoothOn => 'Turn Bluetooth On';
+
+  @override
+  String get pairingAndroidBluetoothOff => 'Bluetooth is off. Turn it on to find your Omi.';
+
+  @override
+  String get pairingBluetoothWaiting => 'Waiting for Bluetooth. Omi will search when it’s ready.';
+
+  @override
+  String get pairingBluetoothUnavailable =>
+      'Bluetooth is unavailable. Check your phone’s Bluetooth settings and try again.';
+
+  @override
+  String get pairingNearbyDevices => 'Nearby Devices';
+
+  @override
+  String get pairingNearbyReason => 'Omi needs Nearby Devices access to find and connect to your wearable.';
+
+  @override
+  String get pairingLocationReason =>
+      'This version of Android requires Location access to find nearby Bluetooth devices.';
+
+  @override
+  String get pairingNearbySettings => 'In Settings, tap Permissions and allow Nearby Devices for Omi.';
+
+  @override
+  String get pairingLocationSettings => 'In Settings, tap Permissions and allow Location for Omi while using the app.';
 }

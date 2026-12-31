@@ -13017,5 +13017,14 @@
     "connectDotSetUp": "Dot లో సెటప్ చేయండి",
     "homeOfflineUpdated": "ఆఫ్‌లైన్ · {time} నవీకరించబడింది",
     "homeCouldNotRefreshUpdated": "రిఫ్రెష్ చేయలేకపోయింది · {time} నవీకరించబడింది",
-    "homeLastUpdated": "చివరిగా నవీకరించబడిన సమయం {time}"
+    "homeLastUpdated": "చివరిగా నవీకరించబడిన సమయం {time}",
+    "pairingTurnBluetoothOn": "Turn Bluetooth On",
+    "pairingAndroidBluetoothOff": "Bluetooth is off. Turn it on to find your Omi.",
+    "pairingBluetoothWaiting": "Waiting for Bluetooth. Omi will search when it’s ready.",
+    "pairingBluetoothUnavailable": "Bluetooth is unavailable. Check your phone’s Bluetooth settings and try again.",
+    "pairingNearbyDevices": "Nearby Devices",
+    "pairingNearbyReason": "Omi needs Nearby Devices access to find and connect to your wearable.",
+    "pairingLocationReason": "This version of Android requires Location access to find nearby Bluetooth devices.",
+    "pairingNearbySettings": "In Settings, tap Permissions and allow Nearby Devices for Omi.",
+    "pairingLocationSettings": "In Settings, tap Permissions and allow Location for Omi while using the app."
 }

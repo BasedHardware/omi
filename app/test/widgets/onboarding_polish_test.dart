@@ -16,6 +16,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/l10n/app_localizations_en.dart';
 import 'package:omi/pages/capture/connect.dart';
+import 'package:omi/pages/onboarding/device_gate/device_gate.dart';
 import 'package:omi/pages/onboarding/find_device/pairing_failure_card.dart';
 import 'package:omi/pages/onboarding/found_omi/found_omi_widget.dart';
 import 'package:omi/pages/onboarding/widgets/onboarding_step_layout.dart';
@@ -101,9 +102,13 @@ class PairingProvider extends BaseProvider with MessageNotifierMixin implements 
   @override
   bool get pairingBlockNeedsSettings => false;
   @override
-  Future<bool> recheckPermissionBlock() async => false;
+  Future<bool> recheckPairingBlock() async => false;
   @override
-  Future<bool> maySearch() async => true;
+  PairingPermission? get pairingPermissionPrompt => null;
+  @override
+  BluetoothAdapterState? get pairingAdapterState => null;
+  @override
+  bool get canRequestPairingPermission => false;
   @override
   bool get foundNothing => deviceList.isEmpty && enableInstructions && pairingFailureReason == null;
 }
@@ -113,14 +118,14 @@ class PairingHomeProvider extends HomeProvider {
   Future<void> setupHasSpeakerProfile() async {}
 }
 
-Widget connect(OnboardingProvider pairing, {DeviceProvider? device}) => MultiProvider(providers: [
+Widget connect(OnboardingProvider pairing, {DeviceProvider? device, DeviceGate? gate}) => MultiProvider(providers: [
       ChangeNotifierProvider<OnboardingProvider>.value(value: pairing),
       if (device == null)
         ChangeNotifierProvider<DeviceProvider>(create: (_) => AuditDeviceProvider())
       else
         ChangeNotifierProvider<DeviceProvider>.value(value: device),
       ChangeNotifierProvider<HomeProvider>(create: (_) => PairingHomeProvider()),
-    ], child: const ConnectDevicePage());
+    ], child: ConnectDevicePage(gate: gate));
 
 void main() {
   setUp(() async {
@@ -171,9 +176,9 @@ void main() {
     final copies = {
       Reason.bluetoothOff: 'Turn on Bluetooth on your phone, then try again.',
       Reason.bluetoothPermissionDenied: 'Allow Bluetooth access for Omi in Settings, then try again.',
-      Reason.nearbyDevicesDenied: 'Allow Nearby devices access for Omi in Settings, then try again.',
+      Reason.nearbyDevicesDenied: 'Omi needs Nearby Devices access to find and connect to your wearable.',
       Reason.locationPermissionMissing:
-          'Allow location access for Omi in Settings so this phone can find your device, then try again.',
+          'This version of Android requires Location access to find nearby Bluetooth devices.',
       Reason.notFoundOrDropped:
           "Couldn't reach your Omi. Make sure it's charged, close to your phone, and its light is blinking, then try again.",
       Reason.staleBond: 'Forget Omi in your phone’s Bluetooth settings, then try pairing again.',

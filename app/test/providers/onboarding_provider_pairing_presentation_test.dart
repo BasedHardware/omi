@@ -12,6 +12,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/l10n/app_localizations_en.dart';
+import 'package:omi/pages/onboarding/device_gate/device_gate.dart';
 import 'package:omi/pages/onboarding/find_device/pairing_failure_card.dart';
 import 'package:omi/providers/onboarding_provider.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
@@ -29,7 +30,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../integration_test/visual_audit/fakes.dart' show AuditDeviceProvider;
-import '../helpers/real_fonts.dart';
+import '../helpers/render_shells.dart';
 import '../widgets/onboarding_polish_test.dart' as polish;
 
 typedef Reason = DeviceConnectFailureShownFailureReason;
@@ -158,6 +159,14 @@ void main() {
     final child = polish.host(polish.connect(provider), platform: platform);
     await tester.pumpWidget(boundary == null ? child : RepaintBoundary(key: boundary, child: child));
     // FindDevicesPage's post-frame callback invokes the real scanDevices.
+    await tester.pump();
+    await tester.pump();
+  }
+
+  Future<void> allow(WidgetTester tester) async {
+    final button = find.byKey(const Key('omi_permission_allow'));
+    await tester.ensureVisible(button);
+    await tester.tap(button);
     await tester.pump();
     await tester.pump();
   }
@@ -520,8 +529,9 @@ void main() {
       // reports permanently denied only after seeing the first denial itself) and no rationale.
       status = 0;
       rationale = false;
+      provider.debugSetAndroidSdk(31);
       await pumpConnect(tester, platform: TargetPlatform.android);
-      BleBridge.instance.onScanBlocked('nearby_devices_denied');
+      await allow(tester);
       await tester.pump();
       expect(provider.pairingFailureReason, Reason.nearbyDevicesDenied);
       expect(provider.pairingBlockNeedsSettings, isTrue);
@@ -539,11 +549,43 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
+    testWidgets('Nearby Devices: second denial leads to Settings, return grants one scan without prompting again',
+        (tester) async {
+      final device = SearchingDeviceProvider();
+      provider
+        ..debugSetAndroidSdk(31)
+        ..deviceProvider = device;
+      status = 0;
+      await pumpConnect(tester, platform: TargetPlatform.android);
+      await allow(tester);
+      expect(requests, hasLength(1));
+      rationale = false;
+      final retry = find.byKey(const Key('pairing_failure_retry'));
+      await tester.ensureVisible(retry);
+      await tester.tap(retry);
+      await settleRenderFrames(tester);
+      expect(requests, hasLength(2));
+      expect(find.text(AppLocalizationsEn().pairingNearbySettings), findsOneWidget);
+      await backInApp(tester);
+      expect(device.sources, isEmpty);
+      status = 1;
+      await backInApp(tester);
+      expect(device.sources, ['Onboarding']);
+      expect(requests, hasLength(2));
+      expect(find.byType(PairingFailureCard), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    });
+
     testWidgets('Android: a denial it can still ask about keeps Try Again first, and Try Again asks again',
         (tester) async {
       status = 0;
       rationale = true;
+      provider.debugSetAndroidSdk(31);
       await pumpConnect(tester, platform: TargetPlatform.android);
+      expect(requests, isEmpty);
+      expect(find.text(AppLocalizationsEn().pairingNearbyReason), findsOneWidget);
+      expect(provider.pairingFailureReason, isNull);
+      await allow(tester);
       expect(provider.pairingBlockNeedsSettings, isFalse);
       expect(find.byKey(const Key('pairing_failure_open_settings')), findsNothing);
       // Both Nearby devices permissions in one request, so Android shows one dialog, not two in a row.
@@ -617,7 +659,9 @@ void main() {
     });
 
     testWidgets('Allow: no shared prompt, and the search starts once allowed', (tester) async {
+      provider.debugSetAndroidSdk(31);
       await pumpFirstVisit(tester);
+      await allow(tester);
       await settle(tester);
       // Android's dialog is up: nothing searches yet, so nothing raises the shared prompt behind it.
       expect(device.sources, isEmpty);
@@ -634,7 +678,9 @@ void main() {
     });
 
     testWidgets("Don't allow: the card shows with Try Again first, and no shared prompt covers it", (tester) async {
+      provider.debugSetAndroidSdk(31);
       await pumpFirstVisit(tester);
+      await allow(tester);
       dialog.complete(0);
       await settle(tester);
       expect(device.sources, isEmpty);
@@ -645,6 +691,123 @@ void main() {
       expect(find.text(l10n.permissionsRequired), findsNothing);
       await tester.pumpWidget(const SizedBox());
     });
+
+    testWidgets('Bluetooth off: decline, tap again, then adapter-on and resume search only once', (tester) async {
+      const enable = BasicMessageChannel<Object?>(
+        'dev.flutter.pigeon.omi_pigeon.BleHostApi.enableBluetooth',
+        BleHostApi.pigeonChannelCodec,
+      );
+      var requests = 0;
+      binding.defaultBinaryMessenger.setMockDecodedMessageHandler<Object?>(enable, (_) async {
+        if (++requests == 2) adapter = 'resetting';
+        return [requests == 2];
+      });
+      addTearDown(() => binding.defaultBinaryMessenger.setMockDecodedMessageHandler<Object?>(enable, null));
+      provider.debugSetAndroidSdk(31);
+      status = 1;
+      adapter = 'off';
+      await pumpFirstVisit(tester);
+      await settle(tester);
+      final turnOn = find.text(l10n.pairingTurnBluetoothOn);
+      expect(find.text(l10n.enableBluetooth), findsNothing);
+      expect(requests, 0);
+      await tester.ensureVisible(turnOn);
+      await tester.tap(turnOn);
+      await settle(tester);
+      expect(turnOn, findsOneWidget);
+      expect(requests, 1);
+      await tester.tap(turnOn);
+      await settle(tester);
+      expect(requests, 2);
+      expect(turnOn, findsNothing);
+      expect(find.text(l10n.pairingBluetoothWaiting), findsOneWidget);
+      expect(device.sources, isEmpty);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      adapter = 'on';
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      BleBridge.instance.onBluetoothStateChanged('on');
+      await settle(tester);
+      expect(device.sources, ['Onboarding']);
+      expect(find.byType(PairingFailureCard), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('unavailable is not off and recovers on resume without a broadcast', (tester) async {
+      provider.debugSetAndroidSdk(31);
+      status = 1;
+      adapter = 'unavailable';
+      await pumpFirstVisit(tester);
+      await settle(tester);
+      expect(find.text(l10n.pairingBluetoothUnavailable), findsOneWidget);
+      expect(find.text(l10n.pairingTurnBluetoothOn), findsNothing);
+      expect(device.sources, isEmpty);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      adapter = 'on';
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await settle(tester);
+      expect(device.sources, ['Onboarding']);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('native scanner refusal stops the empty timer and takes the inline recovery path', (tester) async {
+      provider.debugSetAndroidSdk(31);
+      status = 1;
+      adapter = 'on';
+      await pumpFirstVisit(tester);
+      BleBridge.instance.onScanBlocked('scanner_unavailable');
+      await tester.pump(const Duration(seconds: deviceScanEmptyAfterSeconds));
+      expect(find.text(l10n.pairingBluetoothUnavailable), findsOneWidget);
+      expect(find.text(l10n.pairingTurnBluetoothOn), findsNothing);
+      expect(provider.foundNothing, isFalse);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await settle(tester);
+      expect(device.sources, ['Onboarding', 'Onboarding']);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('Android adapter-on recovers discovery without leaving the app', (tester) async {
+      provider.debugSetAndroidSdk(31);
+      status = 1;
+      adapter = 'turning_on';
+      await pumpFirstVisit(tester);
+      expect(find.text(l10n.pairingBluetoothWaiting), findsOneWidget);
+      expect(device.sources, isEmpty);
+      adapter = 'on';
+      BleBridge.instance.onBluetoothStateChanged('on');
+      await settle(tester);
+      expect(device.sources, ['Onboarding']);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    for (final scenario in [
+      (sdk: 31, permission: 1, radio: 'off', name: 'android-bt-recovery'),
+      (sdk: 31, permission: 1, radio: 'resetting', name: 'android-bt-waiting'),
+      (sdk: 31, permission: 1, radio: 'unavailable', name: 'android-bt-unavailable'),
+      (sdk: 31, permission: 0, radio: 'unauthorized', name: 'android-bt-nearby'),
+      (sdk: 30, permission: 0, radio: 'unauthorized', name: 'android-bt-location'),
+      (sdk: 31, permission: 4, radio: 'unauthorized', name: 'android-bt-nearby-settings'),
+      (sdk: 30, permission: 4, radio: 'unauthorized', name: 'android-bt-location-settings'),
+    ]) {
+      testWidgets('render Connect recovery: ${scenario.name}', (tester) async {
+        await tester.runAsync(loadFonts);
+        provider.debugSetAndroidSdk(scenario.sdk);
+        status = scenario.permission;
+        adapter = scenario.radio;
+        final gate = DeviceGate(exitLabel: l10n.onboardingNoOmiYet, onExit: () {});
+        await pumpRenderApp(tester, polish.connect(provider, device: device, gate: gate),
+            includeDefaultProviders: false,
+            platform: TargetPlatform.android,
+            brightness: Brightness.light,
+            fresh: true);
+        expect(device.sources, isEmpty);
+        expect(find.byKey(const Key('omi_permission_allow')), status == 0 ? findsOneWidget : findsNothing);
+        expect(find.byKey(const Key('pairing_failure_open_settings')), status == 4 ? findsOneWidget : findsNothing);
+        expect(find.text(l10n.pairingTurnBluetoothOn), adapter == 'off' ? findsOneWidget : findsNothing);
+        await captureRenderFrame(tester, scenario.name, pixelRatio: 2);
+        await tester.pumpWidget(const SizedBox());
+      });
+    }
 
     testWidgets('iOS keeps the shared prompt for a Bluetooth denial', (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
@@ -716,6 +879,9 @@ void main() {
 
     testWidgets('the search asks for location itself, and starts once allowed', (tester) async {
       await open(tester);
+      expect(requests, isEmpty);
+      expect(find.text(AppLocalizationsEn().pairingLocationReason), findsOneWidget);
+      await allow(tester);
       expect(requests, [
         [location]
       ]);
@@ -728,6 +894,7 @@ void main() {
         (tester) async {
       answer = 0;
       await open(tester);
+      await allow(tester);
       expect(provider.pairingFailureReason, Reason.locationPermissionMissing);
       expect(provider.pairingBlockNeedsSettings, isFalse);
       expect(device.sources, isEmpty);
@@ -751,6 +918,7 @@ void main() {
       answer = 0;
       rationale = false;
       await open(tester);
+      await allow(tester);
       expect(provider.pairingBlockNeedsSettings, isTrue);
       final openSettings = find.byKey(const Key('pairing_failure_open_settings'));
       expect(tester.widget<OmiButton>(openSettings).variant, OmiButtonVariant.primary);

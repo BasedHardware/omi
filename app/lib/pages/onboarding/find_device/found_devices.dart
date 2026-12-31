@@ -15,6 +15,8 @@ import 'package:omi/pages/capture/apple_watch_connect.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/onboarding_provider.dart';
 import 'package:omi/services/devices/bee_key_store.dart';
+import 'package:omi/services/devices/bluetooth_readiness.dart';
+import 'package:omi/ui/components/omi_permission_row.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/discovery/rayban_meta_discoverer.dart';
 import 'package:omi/utils/error_message.dart';
@@ -55,31 +57,50 @@ class _FoundDevicesState extends State<FoundDevices> with WidgetsBindingObserver
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      if (!mounted) return;
-      // Android: no search before Nearby devices (location on Android 11 and older) is allowed. A
-      // search started while Android's dialog is up raised the shared "Permissions Required" prompt
-      // behind it; the page asks first and starts the search itself once allowed.
-      final pairing = context.read<OnboardingProvider>();
-      if (defaultTargetPlatform == TargetPlatform.android && !await pairing.maySearch()) return;
-      if (mounted) context.read<DeviceProvider>().initiateConnection('FoundDevices');
-    });
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      // The page starts the Android scan once, after the permission and radio checks.
+      BluetoothReadiness.instance.addListener(_adapterChanged);
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) context.read<DeviceProvider>().initiateConnection('FoundDevices');
+      });
+    }
   }
 
   @override
   void dispose() {
+    BluetoothReadiness.instance.removeListener(_adapterChanged);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
-  /// Back from Settings with Bluetooth now allowed: search again without another tap.
+  void _adapterChanged() {
+    final pairing = context.read<OnboardingProvider>();
+    final blocked = pairing.pairingAdapterState;
+    if (blocked == null || pairing.isConnected || pairing.isClicked || blocked == BluetoothReadiness.instance.state) {
+      return;
+    }
+    // onRescan clears the block synchronously, including when resume and the native callback overlap.
+    unawaited(widget.onRescan?.call());
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed) return;
     unawaited(() async {
-      if (!await context.read<OnboardingProvider>().recheckPermissionBlock() || !mounted) return;
+      if (!await context.read<OnboardingProvider>().recheckPairingBlock() || !mounted) return;
       await widget.onRescan?.call();
     }());
+  }
+
+  Future<void> _allowPermission() async {
+    if (await context.read<OnboardingProvider>().requestPairingPermission() && mounted) {
+      await widget.onRescan?.call();
+    }
+  }
+
+  Future<void> _enableBluetooth() async {
+    await BluetoothReadiness.instance.requestEnable(BluetoothUse.discovery);
   }
 
   Future<void> _handleRayBanMetaOnboarding(BtDevice device, OnboardingProvider provider) async {
@@ -223,6 +244,7 @@ class _FoundDevicesState extends State<FoundDevices> with WidgetsBindingObserver
     return Consumer<OnboardingProvider>(
       builder: (context, provider, child) {
         final visibleDevices = provider.visibleDeviceList;
+        final needsLocation = provider.pairingPermissionPrompt == PairingPermission.location;
         final isLiveDevice = liveDeviceId != null && liveDeviceId == provider.deviceId;
         final pairingType = isLiveDevice ? liveType : provider.deviceType;
         final showOmiStatus = isLiveDevice && pairingType == DeviceType.omi;
@@ -251,7 +273,18 @@ class _FoundDevicesState extends State<FoundDevices> with WidgetsBindingObserver
             mainAxisAlignment: MainAxisAlignment.start,
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              if (!widget.showStatus && !provider.isConnected)
+              if (provider.pairingPermissionPrompt != null && !provider.isConnected)
+                Padding(
+                  padding: const EdgeInsets.all(OmiSpacing.lg),
+                  child: OmiPermissionRow(
+                    icon: needsLocation ? Icons.location_on_outlined : Icons.bluetooth,
+                    title: needsLocation ? context.l10n.location : context.l10n.pairingNearbyDevices,
+                    reason: needsLocation ? context.l10n.pairingLocationReason : context.l10n.pairingNearbyReason,
+                    status: OmiPermissionStatus.askable,
+                    onAllow: _allowPermission,
+                  ),
+                )
+              else if (!widget.showStatus && !provider.isConnected)
                 const SizedBox.shrink()
               else if (!provider.isConnected)
                 Text(
@@ -269,7 +302,10 @@ class _FoundDevicesState extends State<FoundDevices> with WidgetsBindingObserver
                     key: ValueKey(provider.pairingFailureVersion),
                     reason: provider.pairingFailureReason!,
                     onDismiss: provider.dismissPairingFailure,
-                    onRetry: widget.onRescan,
+                    adapterState: provider.pairingAdapterState,
+                    onEnableBluetooth:
+                        provider.pairingAdapterState == BluetoothAdapterState.off ? _enableBluetooth : null,
+                    onRetry: provider.canRequestPairingPermission ? _allowPermission : widget.onRescan,
                     onOpenSettings: provider.pairingBlockNeedsSettings ? openAppSettings : null,
                     onGuide: () => ConnectionGuideSheet.show(context),
                   ),

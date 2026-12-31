@@ -1,0 +1,49 @@
+{
+  "strings": [
+    {
+      "key": "pairingTurnBluetoothOn",
+      "en": "Turn Bluetooth On",
+      "description": "Android pairing screen. Button opening the Android Bluetooth enable dialog."
+    },
+    {
+      "key": "pairingAndroidBluetoothOff",
+      "en": "Bluetooth is off. Turn it on to find your Omi.",
+      "description": "Android pairing screen. Shown when the phone radio is off."
+    },
+    {
+      "key": "pairingBluetoothWaiting",
+      "en": "Waiting for Bluetooth. Omi will search when it’s ready.",
+      "description": "Android pairing screen. Shown during a Bluetooth power transition."
+    },
+    {
+      "key": "pairingBluetoothUnavailable",
+      "en": "Bluetooth is unavailable. Check your phone’s Bluetooth settings and try again.",
+      "description": "Android pairing screen. Shown if the Bluetooth scanner cannot be used."
+    },
+    {
+      "key": "pairingNearbyDevices",
+      "en": "Nearby Devices",
+      "description": "Android pairing screen. Name of the Android 12+ Bluetooth runtime permission group."
+    },
+    {
+      "key": "pairingNearbyReason",
+      "en": "Omi needs Nearby Devices access to find and connect to your wearable.",
+      "description": "Android pairing screen. Why Android 12+ needs Nearby Devices permission, before the system dialog."
+    },
+    {
+      "key": "pairingLocationReason",
+      "en": "This version of Android requires Location access to find nearby Bluetooth devices.",
+      "description": "Android pairing screen. Why Android 11 and older need Location permission for Bluetooth discovery."
+    },
+    {
+      "key": "pairingNearbySettings",
+      "en": "In Settings, tap Permissions and allow Nearby Devices for Omi.",
+      "description": "Android pairing screen. Recovery when Android no longer prompts for Nearby Devices."
+    },
+    {
+      "key": "pairingLocationSettings",
+      "en": "In Settings, tap Permissions and allow Location for Omi while using the app.",
+      "description": "Android pairing screen. Recovery when Android no longer prompts for Location."
+    }
+  ]
+}

@@ -5543,5 +5543,14 @@
     "connectDotSetUp": "Dot में सेट अप करें",
     "homeOfflineUpdated": "ऑफ़लाइन · {time} को अपडेट किया गया",
     "homeCouldNotRefreshUpdated": "रीफ्रेश नहीं हो सका · {time} को अपडेट किया गया",
-    "homeLastUpdated": "आखिरी बार {time} को अपडेट किया गया"
+    "homeLastUpdated": "आखिरी बार {time} को अपडेट किया गया",
+    "pairingTurnBluetoothOn": "Turn Bluetooth On",
+    "pairingAndroidBluetoothOff": "Bluetooth is off. Turn it on to find your Omi.",
+    "pairingBluetoothWaiting": "Waiting for Bluetooth. Omi will search when it’s ready.",
+    "pairingBluetoothUnavailable": "Bluetooth is unavailable. Check your phone’s Bluetooth settings and try again.",
+    "pairingNearbyDevices": "Nearby Devices",
+    "pairingNearbyReason": "Omi needs Nearby Devices access to find and connect to your wearable.",
+    "pairingLocationReason": "This version of Android requires Location access to find nearby Bluetooth devices.",
+    "pairingNearbySettings": "In Settings, tap Permissions and allow Nearby Devices for Omi.",
+    "pairingLocationSettings": "In Settings, tap Permissions and allow Location for Omi while using the app."
 }

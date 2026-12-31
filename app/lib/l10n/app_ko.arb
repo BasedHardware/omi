@@ -5543,5 +5543,14 @@
     "connectDotSetUp": "Dot에서 설정",
     "homeOfflineUpdated": "오프라인 · {time} 업데이트됨",
     "homeCouldNotRefreshUpdated": "새로고침할 수 없음 · {time} 업데이트됨",
-    "homeLastUpdated": "마지막 업데이트 {time}"
+    "homeLastUpdated": "마지막 업데이트 {time}",
+    "pairingTurnBluetoothOn": "Turn Bluetooth On",
+    "pairingAndroidBluetoothOff": "Bluetooth is off. Turn it on to find your Omi.",
+    "pairingBluetoothWaiting": "Waiting for Bluetooth. Omi will search when it’s ready.",
+    "pairingBluetoothUnavailable": "Bluetooth is unavailable. Check your phone’s Bluetooth settings and try again.",
+    "pairingNearbyDevices": "Nearby Devices",
+    "pairingNearbyReason": "Omi needs Nearby Devices access to find and connect to your wearable.",
+    "pairingLocationReason": "This version of Android requires Location access to find nearby Bluetooth devices.",
+    "pairingNearbySettings": "In Settings, tap Permissions and allow Nearby Devices for Omi.",
+    "pairingLocationSettings": "In Settings, tap Permissions and allow Location for Omi while using the app."
 }

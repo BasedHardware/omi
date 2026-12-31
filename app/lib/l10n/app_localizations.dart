@@ -32456,6 +32456,60 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Last updated {time}'**
   String homeLastUpdated(String time);
+
+  /// Android pairing screen. Button opening the Android Bluetooth enable dialog.
+  ///
+  /// In en, this message translates to:
+  /// **'Turn Bluetooth On'**
+  String get pairingTurnBluetoothOn;
+
+  /// Android pairing screen. Shown when the phone radio is off.
+  ///
+  /// In en, this message translates to:
+  /// **'Bluetooth is off. Turn it on to find your Omi.'**
+  String get pairingAndroidBluetoothOff;
+
+  /// Android pairing screen. Shown during a Bluetooth power transition.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting for Bluetooth. Omi will search when it’s ready.'**
+  String get pairingBluetoothWaiting;
+
+  /// Android pairing screen. Shown if the Bluetooth scanner cannot be used.
+  ///
+  /// In en, this message translates to:
+  /// **'Bluetooth is unavailable. Check your phone’s Bluetooth settings and try again.'**
+  String get pairingBluetoothUnavailable;
+
+  /// Android pairing screen. Name of the Android 12+ Bluetooth runtime permission group.
+  ///
+  /// In en, this message translates to:
+  /// **'Nearby Devices'**
+  String get pairingNearbyDevices;
+
+  /// Android pairing screen. Why Android 12+ needs Nearby Devices permission, before the system dialog.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi needs Nearby Devices access to find and connect to your wearable.'**
+  String get pairingNearbyReason;
+
+  /// Android pairing screen. Why Android 11 and older need Location permission for Bluetooth discovery.
+  ///
+  /// In en, this message translates to:
+  /// **'This version of Android requires Location access to find nearby Bluetooth devices.'**
+  String get pairingLocationReason;
+
+  /// Android pairing screen. Recovery when Android no longer prompts for Nearby Devices.
+  ///
+  /// In en, this message translates to:
+  /// **'In Settings, tap Permissions and allow Nearby Devices for Omi.'**
+  String get pairingNearbySettings;
+
+  /// Android pairing screen. Recovery when Android no longer prompts for Location.
+  ///
+  /// In en, this message translates to:
+  /// **'In Settings, tap Permissions and allow Location for Omi while using the app.'**
+  String get pairingLocationSettings;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {
