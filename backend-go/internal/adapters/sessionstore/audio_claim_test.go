@@ -37,6 +37,9 @@ func TestAudioClaimPlan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err = s.pool.Exec(ctx, `VACUUM ANALYZE session_chunks`); err != nil {
+		t.Fatal(err)
+	}
 	checkAudioPlan(t, s, "force_custom_plan")
 	checkAudioPlan(t, s, "force_generic_plan")
 	// Session 0 is retrying, 1 was handed back and 18 has only a listing
@@ -105,10 +108,12 @@ func checkAudioPlan(t *testing.T, s *Store, mode string) {
 		t.Fatal(err)
 	}
 	t.Log(mode, plan)
-	if !strings.Contains(plan, "sessions_pkey") || !strings.Contains(plan, "session_audio_age") ||
+	if !strings.Contains(plan, "sessions_pkey") ||
+		!strings.Contains(plan, "Index Only Scan using session_audio_age_cover") ||
+		!strings.Contains(plan, "Heap Fetches: 0") ||
 		strings.Contains(plan, "Seq Scan on session") || strings.Contains(plan, "session_chunks_order") ||
 		strings.Contains(plan, "loops=4000") {
-		t.Error("expected age index and one session lookup for the long recording")
+		t.Error("expected Index Only Scan using session_audio_age_cover with Heap Fetches: 0 and one session lookup for the long recording")
 	}
 }
 

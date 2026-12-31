@@ -215,8 +215,16 @@ def test_credit_refuses_old_or_invalid_response(monkeypatch):
             api.reserve_audio()
 
 
-@pytest.mark.parametrize('sessions', [[], [{'uid': 'a', 'session': 'b'}]])
-def test_saver_resumes_a_partial_walk_after_one_second(monkeypatch, sessions):
+@pytest.mark.parametrize(
+    ('sessions', 'save_result', 'expect_backoff'),
+    [
+        ([], {'saved': 1}, True),
+        ([{'uid': 'a', 'session': 'b'}], {'saved': 1}, False),
+        ([{'uid': 'a', 'session': 'b'}], {'blocked': 1}, True),
+        ([{'uid': 'a', 'session': 'b'}], {'blocked': 1, 'staged_missing': 2}, False),
+    ],
+)
+def test_saver_resumes_a_partial_walk_after_one_second(monkeypatch, sessions, save_result, expect_backoff):
     stop = Event()
     events = []
     replies = iter([{'sessions': sessions, 'more': True}, {'sessions': []}])
@@ -227,15 +235,15 @@ def test_saver_resumes_a_partial_walk_after_one_second(monkeypatch, sessions):
             stop.set()
 
     monkeypatch.setattr(api, '_session_call', lambda *_: next(replies))
-    monkeypatch.setattr(worker.go_session_audio, 'save', lambda *args, **kwargs: {'saved': 1})
+    monkeypatch.setattr(worker.go_session_audio, 'save', lambda *args, **kwargs: dict(save_result))
     monkeypatch.setattr(PAID, 'ensure_credit', lambda: events.append('credit'))
     monkeypatch.setattr(stop, 'wait', wait)
     worker.run(stop, PAID)
     assert events[0] == 'credit' and events[2] == 'credit'
-    if sessions:
-        assert events[1] == 1
-    else:
+    if expect_backoff:
         assert 5 <= events[1] <= 10
+    else:
+        assert events[1] == 1
     assert 60 <= events[3] <= 70
 
 

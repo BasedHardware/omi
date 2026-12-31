@@ -200,20 +200,21 @@ func audioHorizon(now time.Time) time.Time {
 	return horizon.Add(-age)
 }
 
-// The age index includes deleted names, purged and blocked pieces. Apply those filters
-// *after* LIMIT so even a page made entirely of them advances. The index has
-// no tiebreaker, so finish a timestamp before moving past it.
+// Filter purged and phone-retry-blocked pieces in the pieces WHERE clause so
+// session_audio_age_cover serves ClaimAudio as an Index-Only Scan without
+// fetching cold session_chunks heap pages. The index has no tiebreaker, so
+// finish a timestamp before moving past it.
 const audioPageSQL = `WITH pieces AS MATERIALIZED (
-	SELECT c.uid,c.session_id,COALESCE(c.result_revision,0) AS revision,` + copyWritten + ` AS written,
-		c.staging_purge_at IS NULL AND NOT COALESCE(c.metadata ? 'phone_retry_blocked',false) AS usable
+	SELECT c.uid,c.session_id,COALESCE(c.result_revision,0) AS revision,` + copyWritten + ` AS written
 	FROM session_chunks c
 	WHERE c.state='complete' AND c.result IS NOT NULL AND c.object_uri IS NOT NULL
+		AND c.staging_purge_at IS NULL AND NOT COALESCE(c.metadata ? 'phone_retry_blocked',false)
 		AND ` + unsettledAudio + ` AND ` + copyWritten + ` >= $1
 	ORDER BY written FETCH FIRST $2 ROWS WITH TIES
 ), recordings AS (
 	SELECT uid,session_id,min(written) AS oldest,max(revision) AS latest,
 		array_agg(written) AS ages,array_agg(revision) AS revisions
-	FROM pieces WHERE usable GROUP BY uid,session_id
+	FROM pieces GROUP BY uid,session_id
 ), waiting AS MATERIALIZED (
 	SELECT r.uid,r.session_id,s.audio_retry_at,
 		CASE WHEN r.latest<=s.flushed THEN r.oldest ELSE
