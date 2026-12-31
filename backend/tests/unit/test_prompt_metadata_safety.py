@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 from pydantic import ValidationError
 
+from models.chat import ChatLocationContext
 from models.conversation_photo import ConversationPhoto
 from models.geolocation import (
     Geolocation,
@@ -15,10 +16,11 @@ import utils.llm.chat as llm_chat
 from utils.llm.chat import get_current_datetime_block
 
 
-def test_prompt_metadata_escapes_city_text():
-    metadata = get_current_datetime_block('uid1', tz='UTC', location='A < B & C')
+def test_prompt_metadata_escapes_location_label():
+    location = ChatLocationContext(status='available', latitude=30.2672, longitude=-97.7431, label='A < B & C')
+    metadata = get_current_datetime_block('uid1', tz='UTC', location=location)
 
-    assert 'Current city-level location: A &lt; B &amp; C' in metadata
+    assert 'Current user location: A &lt; B &amp; C (30.2672, -97.7431)' in metadata
 
 
 def test_current_datetime_block_mentions_relative_time_words():

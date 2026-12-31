@@ -1,0 +1,74 @@
+{
+  "cases": [
+    {
+      "id": "wave9-appscatalog-approved",
+      "sha256": "f79138578720e4c1b4efadd4e2cbeb795021982b4aff118991179e407dbc0dd5"
+    },
+    {
+      "id": "wave9-appscatalog-by-capability",
+      "sha256": "f1dabc8be63758d0f05f7b017b2d60754b9e6ee6eae68bf55c5f5d2aafe979f7"
+    },
+    {
+      "id": "wave9-appscatalog-capabilities",
+      "sha256": "ec8913c64f3b7f0f83604b3c9c86d5bb2c4d62e4485a7faf58ad687d589c0acf"
+    },
+    {
+      "id": "wave9-appscatalog-categories",
+      "sha256": "be1fd8d20152b0b44273084a4169d17318e90f94d50aec695d567abb7a6a1df3"
+    },
+    {
+      "id": "wave9-appscatalog-enabled",
+      "sha256": "83e8778610ce3aefc55170cae581a74f87aacfb5bdcf09535012a5d2aca928cb"
+    },
+    {
+      "id": "wave9-appscatalog-grouped-list",
+      "sha256": "1b2278ba4e253dd0d003e59ac68b53510e2bd952c216c1ea741cf3262bbb5f26"
+    },
+    {
+      "id": "wave9-appscatalog-list",
+      "sha256": "2e4ce2511eff3642e2e2f2268cc5b2c88371a4fe815d2a51565ed715c1536bec"
+    },
+    {
+      "id": "wave9-appscatalog-notification-scopes",
+      "sha256": "a03f5e6dda34bd108136476b27dcc89134401a51ee7dac530489293c5431435b"
+    },
+    {
+      "id": "wave9-appscatalog-payment-plans",
+      "sha256": "3da43083609ceb404dff2769cce37b312f4c6fa42aec99902869b9701f759ab5"
+    },
+    {
+      "id": "wave9-appscatalog-plans",
+      "sha256": "d74ba4d217ea66beac84a954389332c915e28460ba064437d840ea2ff5d12b06"
+    },
+    {
+      "id": "wave9-appscatalog-popular",
+      "sha256": "96a3509b43e60809f89a50c299b1f0836119fbe5798e2a4605eec1f04572e6d3"
+    },
+    {
+      "id": "wave9-appscatalog-reviews",
+      "sha256": "c4637c9eacdf3d8ff81c542b100ad2766babb4706da30a1c8453e970f3814e36"
+    },
+    {
+      "id": "wave9-appscatalog-search",
+      "sha256": "55003c59ae592210cf8ed8d2b5350fef571df2cdff036a1b85c67912f83fb291"
+    },
+    {
+      "id": "wave9-appscatalog-tester",
+      "sha256": "43f8f840642f7f25953cfb0bef4fc7107877197e747f91f3cb3c4cbcd8640318"
+    }
+  ],
+  "python": {
+    "commit": "483c30ee4c3f919e8d36f4c632aa348c1e11b6ab",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/apps.py": "8b3c7cae41fbbaff29b70c4511b33069c277a15a17af6960f90d6343c78a2f00",
+    "backend/database/apps_catalog_cache.py": "8f0ffb5d81cc9c2f0c4ec011409a267948f0cfcc6cdf6d462ab3c23b9af25727",
+    "backend/database/redis_db.py": "c6b9608a34b1be4cc9bb1480cbf20fbe3bb6df7b18cd99bcec78d4e4f50af3f2",
+    "backend/models/app.py": "80b7560419a2907b91fc0e75b362b451ea0f180539367a97b07896611ccbb2bf",
+    "backend/routers/apps.py": "4da85dc6a5205b946df9bcc710b3841f1e189782d43cd820f221b88f1f58cb9c",
+    "backend/utils/apps.py": "e11e30aff48a89d8edefb203e7cec6c9307e30c4b270edbe0275cf3d1ad9d0ee"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave9-appscatalog"
+}

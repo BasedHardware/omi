@@ -502,7 +502,6 @@
       "routes": [
         {"unit": "users", "method": "GET", "pattern": "/v1/users/assistant-settings", "graduated": true},
         {"unit": "users", "method": "GET", "pattern": "/v1/users/language", "graduated": true},
-        {"unit": "users", "method": "GET", "pattern": "/v1/users/location-context-consent", "graduated": true},
         {"unit": "users", "method": "GET", "pattern": "/v1/users/private-cloud-sync", "graduated": true},
         {"unit": "users", "method": "GET", "pattern": "/v1/users/store-recording-permission", "graduated": true},
         {"unit": "users", "method": "GET", "pattern": "/v1/users/training-data-opt-in", "graduated": true},

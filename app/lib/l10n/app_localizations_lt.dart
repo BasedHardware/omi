@@ -15929,7 +15929,7 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'Omi pažymi, kur vyko kiekvienas pokalbis, kad vėliau galėtumėte jį rasti pagal vietą. Tai bet kada galite pakeisti nustatymuose.';
+      'Omi naudoja jūsų vietovę, kad užfiksuotų, kur vyko pokalbiai, ir kad naudodama AI bei paiešką internete pateiktų vietinius atsakymus pokalbiuose (pavyzdžiui, apie orus ir netoliese esančias vietas). Tai bet kada galite pakeisti Nustatymuose.';
 
   @override
   String get permissionPrimingLocationCta => 'Leisti vietovės nustatymą';
@@ -18688,4 +18688,11 @@ class AppLocalizationsLt extends AppLocalizations {
   @override
   String get batteryFirstChargeUnplugTip =>
       'Kol įkraunama, rodmenys gali likti paslėpti, kol trumpam išimsite Omi iš įkroviklio.';
+
+  @override
+  String get useLocationInChat => 'Naudoti vietovę pokalbiuose';
+
+  @override
+  String get useLocationInChatDesc =>
+      'Bendrinkite savo vietovę su Omi pokalbiais ir paieška internete, kad gautumėte vietinius atsakymus, pavyzdžiui, apie orus ir netoliese esančias vietas.';
 }
