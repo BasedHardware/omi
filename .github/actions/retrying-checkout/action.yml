@@ -1,0 +1,89 @@
+name: Retrying checkout
+description: >-
+  actions/checkout followed by a bounded, verified git recovery when it fails.
+  Input names and defaults match actions/checkout.
+
+# Replaces the recovery block copied into the checkout steps of 19 workflows
+# (FC-checkout-retry-window-shorter-than-outage). A checkout has to exist before
+# a local action can be read, so callers use this one remotely at a commit that is
+# already on main:
+#
+#   - uses: BasedHardware/omi/.github/actions/retrying-checkout@<40-hex commit>
+#     timeout-minutes: 20
+#
+# Composite steps cannot set timeout-minutes, so the caller must: 10 minutes for
+# actions/checkout plus the recovery window. The caller's workflow must also set
+# GIT_HTTP_LOW_SPEED_LIMIT/TIME (check_workflow_checkout_stall_bounds.py).
+
+inputs:
+  ref:
+    description: Full 40-hex commit SHA, or a branch as `name` or `refs/heads/name`.
+    default: ${{ github.sha }}
+  fetch-depth:
+    description: Commits to fetch; 0 fetches all branches and tags with full history.
+    default: '1'
+  filter:
+    description: Partial clone filter, for example blob:none.
+    default: ''
+  sparse-checkout:
+    description: Newline-separated directories (cone mode) or patterns; empty for a full tree.
+    default: ''
+  sparse-checkout-cone-mode:
+    description: Read sparse-checkout as cone directories.
+    default: 'true'
+  submodules:
+    description: "false, true or recursive."
+    default: 'false'
+  token:
+    description: Token for the fetch.
+    default: ${{ github.token }}
+  persist-credentials:
+    description: >-
+      Keep the token in the local git config. When false, the recovery fetch is
+      anonymous, which a public repository allows.
+    default: 'true'
+  recovery-seconds:
+    description: Wall-clock window in which recovery attempts may start.
+    default: '480'
+
+runs:
+  using: composite
+  steps:
+    # Runs on every call, so an input that recovery cannot honour fails now and
+    # not during the next outage.
+    - name: Validate checkout inputs
+      shell: bash
+      env:
+        CHECKOUT_REF: ${{ inputs.ref }}
+        FETCH_DEPTH: ${{ inputs.fetch-depth }}
+        SPARSE_CONE_MODE: ${{ inputs.sparse-checkout-cone-mode }}
+        SUBMODULES: ${{ inputs.submodules }}
+        RECOVERY_SECONDS: ${{ inputs.recovery-seconds }}
+      run: bash "$GITHUB_ACTION_PATH/recover.sh" --validate
+
+    - name: Checkout
+      id: checkout
+      continue-on-error: true
+      uses: actions/checkout@v7
+      with:
+        ref: ${{ inputs.ref }}
+        fetch-depth: ${{ inputs.fetch-depth }}
+        filter: ${{ inputs.filter }}
+        sparse-checkout: ${{ inputs.sparse-checkout }}
+        sparse-checkout-cone-mode: ${{ inputs.sparse-checkout-cone-mode }}
+        submodules: ${{ inputs.submodules }}
+        token: ${{ inputs.token }}
+        persist-credentials: ${{ inputs.persist-credentials }}
+
+    - name: Recover failed checkout
+      if: steps.checkout.outcome == 'failure'
+      shell: bash
+      env:
+        CHECKOUT_REF: ${{ inputs.ref }}
+        FETCH_DEPTH: ${{ inputs.fetch-depth }}
+        FETCH_FILTER: ${{ inputs.filter }}
+        SPARSE_PATTERNS: ${{ inputs.sparse-checkout }}
+        SPARSE_CONE_MODE: ${{ inputs.sparse-checkout-cone-mode }}
+        SUBMODULES: ${{ inputs.submodules }}
+        RECOVERY_SECONDS: ${{ inputs.recovery-seconds }}
+      run: bash "$GITHUB_ACTION_PATH/recover.sh"

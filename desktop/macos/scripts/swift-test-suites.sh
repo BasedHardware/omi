@@ -37,9 +37,8 @@ WORKERS="${OMI_SWIFT_TEST_SUITE_WORKERS:-${SWIFT_TEST_SUITE_WORKERS:-4}}"
 SERIAL_SUITES="${OMI_SWIFT_TEST_SERIAL_SUITES:-APIClientAuthRetryTests AnalyticsIdentityTests AudioRecordingModeExternalChangeTests AuthRefreshResilienceTests AuthSessionAttemptFenceTests AuthTokenStorageTests ChatToolExecutorCreateMemoryTests FirebaseAuthAvailabilityTests KernelJournalOwnerBoundAuthTests RuntimeOwnerIdentityTests TasksStoreEmptyCloudReconcileTests TasksStoreOwnerBoundaryTests}"
 PREBUILD="${OMI_SWIFT_TEST_PREBUILD:-1}"
 # The per-suite budget must clear the slowest legitimate suite, not the median
-# one: MemoryAtlasPerformanceHarnessTests runs 19 tests whose XCTest `measure`
-# blocks take ~245s in isolation, so a 120s local default reported it FAILED on
-# a clean main while CI (300s, see .github/workflows/desktop-swift-ci.yml) was
+# one: MemoryAtlasPerformanceHarnessTests once took ~245s in isolation, so a 120s
+# local default reported it FAILED on a clean main while CI (300s, see .github/workflows/desktop-swift-ci.yml) was
 # green. Keep this in sync with that workflow — the check below proves it.
 SUITE_TIMEOUT_SECONDS="${OMI_SWIFT_TEST_SUITE_TIMEOUT_SECONDS:-300}"
 # One `xcrun swift test` invocation spends ~5.1s in SwiftPM before a single test
@@ -314,6 +313,12 @@ run_swift_test() {
   kill "$watchdog_pid" 2>/dev/null || true
   wait "$watchdog_pid" 2>/dev/null || true
   set -e
+  # A filter that matches nothing exits 0. Every invocation names at least one
+  # discovered suite, so a green exit with no executed test is a failure.
+  if [ "$status" = 0 ] && ! grep -Eq 'Executed [1-9][0-9]* tests?, with ' "$log_path"; then
+    echo "error: swift test exited 0 but executed no tests for: $*" >>"$log_path"
+    status=65
+  fi
   return "$status"
 }
 
@@ -658,8 +663,20 @@ mkdir -p "$suite_log_dir"
 trap 'rm -rf "$suite_worker_dir"' EXIT
 suite_map="$suite_worker_dir/suite-map.tsv"
 : >"$suite_map"
+# Package.swift drops some test files from the target below Swift 6.4, and a
+# suite that is not compiled trips the zero-test guard in run_swift_test. Read
+# the list from the manifest so the two cannot drift.
+excluded_tests=""
+swift_version="$(xcrun swift --version 2>/dev/null || true)"
+if ! grep -Eq 'Swift version (6\.([4-9]|[1-9][0-9])|([7-9]|[1-9][0-9]+)\.)' <<<"$swift_version"; then
+  excluded_tests="$(sed -nE 's/^[[:space:]]*let [A-Za-z]*TestExclusions = \[(.*)\]$/\1/p' \
+    "$MACOS_DIR/Desktop/Package.swift" | tr -d '",' | tr '\n' ' ')"
+fi
 while IFS= read -r file; do
   relative="${file#"$TESTS_ROOT"/}"
+  case " $excluded_tests " in
+    *" $relative "*) continue ;;
+  esac
   grep -E "$suite_class_pattern" "$file" 2>/dev/null \
     | sed -E "$suite_class_name" \
     | while IFS= read -r suite; do

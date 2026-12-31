@@ -48,10 +48,7 @@ on:
   # holding macos-26 and ubuntu-latest runners the required backend checks
   # waited on (2026-12-15 queue audit:
   # shard runner wait p50 11.8 min, p90 30.5 min).
-  # The merge_group branches below stay inert; restoring the two trigger lines
-  #   merge_group:
-  #     types: [checks_requested]
-  # turns them back on unchanged.
+  # The change detection and gate below still accept a merge_group event.
   # A later backend/docs commit must not make the last path-selected Desktop
   # Swift verdict look current. Run against default-branch HEAD every day at an
   # off-round UTC minute; the selector treats this as a full health event.
@@ -104,7 +101,7 @@ jobs:
       should_siri_advisory: ${{ steps.changed.outputs.should_siri_advisory }}
       should_release_compile: ${{ inputs.nightly_main_sha != '' && 'true' || (steps.changed.outputs.should_release_compile) }}
       should_release_test_compile: ${{ steps.changed.outputs.should_release_test_compile }}
-      should_notification_release_regression: ${{ inputs.nightly_main_sha != '' && 'true' || (steps.changed.outputs.should_notification_release_regression) }}
+      should_notification_release_regression: ${{ (inputs.nightly_main_sha != '' || github.event_name == 'schedule') && 'true' || (steps.changed.outputs.should_notification_release_regression) }}
       desktop_swift_changed_files: ${{ steps.changed.outputs.desktop_swift_changed_files }}
       swift_test_effective_lane: ${{ inputs.nightly_main_sha != '' && 'full' || steps.changed.outputs.swift_test_effective_lane }}
     steps:
@@ -193,7 +190,7 @@ jobs:
           exit 1
 
       - name: Inventory all nightly paths
-        if: inputs.nightly_main_sha != ''
+        if: inputs.nightly_main_sha != '' || github.event_name == 'schedule'
         shell: bash
         run: git ls-files -- . ':!omi/**' ':!omiGlass/**' > /tmp/nightly-all-files.txt
 
@@ -261,7 +258,7 @@ jobs:
             --exclusive-platform \
             --base "$DIFF_BASE" \
             --skip-pr-body-checks \
-            --changed-files "${{ inputs.nightly_main_sha != '' && '/tmp/nightly-all-files.txt' || '/tmp/desktop-impact-files.txt' }}" \
+            --changed-files "${{ (inputs.nightly_main_sha != '' || github.event_name == 'schedule') && '/tmp/nightly-all-files.txt' || '/tmp/desktop-impact-files.txt' }}" \
             --output json > /tmp/macos-manifest-selection.json
           SHOULD_RUN_STATIC=$(python3 - <<'PY'
           import json
@@ -422,7 +419,7 @@ jobs:
           exit 1
 
       - name: Inventory all nightly paths
-        if: inputs.nightly_main_sha != ''
+        if: inputs.nightly_main_sha != '' || github.event_name == 'schedule'
         shell: bash
         run: git ls-files -- . ':!omi/**' ':!omiGlass/**' > /tmp/nightly-all-files.txt
 
@@ -492,7 +489,7 @@ jobs:
             MANIFEST_ARGS+=(--skip-changelog)
           fi
           python3 .github/scripts/run_checks.py \
-            ${{ inputs.nightly_main_sha != '' && '--changed-files /tmp/nightly-all-files.txt --skip-pr-body-checks --keep-going' || '' }} \
+            ${{ (inputs.nightly_main_sha != '' || github.event_name == 'schedule') && '--changed-files /tmp/nightly-all-files.txt --skip-pr-body-checks --keep-going' || '' }} \
             --lane ci \
             --platform macos \
             --exclusive-platform \
@@ -737,34 +734,6 @@ jobs:
           require_success "$TESTS_REQUIRED" "desktop Swift tests" "$TEST_OUTCOME"
           require_success "$COMPILE_REQUIRED" "desktop Swift app and test compilation" "$COMPILE_OUTCOME"
 
-  cancel-failed-desktop-swift-verify:
-    name: "Cancel merge-group run (Desktop Swift Static & Test Contracts failure)"
-    runs-on: ubuntu-latest
-    needs: desktop-swift-verify
-    if: ${{ github.event_name == 'merge_group' && failure() && needs.desktop-swift-verify.result == 'failure' }}
-    timeout-minutes: 1
-    permissions:
-      actions: write
-    steps:
-      - name: Cancel this merge-group run
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
-
-  cancel-failed-desktop-swift-release-compile:
-    name: "Cancel merge-group run (Desktop Swift Release Compile failure)"
-    runs-on: ubuntu-latest
-    needs: desktop-swift-release-compile
-    if: ${{ github.event_name == 'merge_group' && failure() && needs.desktop-swift-release-compile.result == 'failure' }}
-    timeout-minutes: 1
-    permissions:
-      actions: write
-    steps:
-      - name: Cancel this merge-group run
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
-
   desktop-swift:
     # Keep this name a literal: desktop release planning looks this check up by
     # exact name on the source SHA. GitHub does not evaluate `name:` for a
@@ -814,7 +783,9 @@ jobs:
             echo "Detect Desktop Swift Changes returned invalid should_run: '$SHOULD_RUN'" >&2
             exit 1
           fi
-          if [ "$SHOULD_RUN" = false ]; then
+          # should_run covers the Swift lanes only. app/ios/** and package.json can
+          # select the macOS manifest checks alone, and that verdict counts too.
+          if [ "$SHOULD_RUN" = false ] && [ "$STATIC_REQUIRED" != true ]; then
             echo 'Desktop Swift Build & Tests: no desktop paths selected' | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
