@@ -12,15 +12,18 @@ import 'package:version/version.dart';
 void emitBatteryHidden(BatteryHideReason reason) =>
     const TypedEvents().emit(BatteryReadingHidden(reason: _hiddenReasonWire(reason)));
 
-void emitBatteryRevealed(BatteryReadingReveal reveal, {String? firmwareRevision, String? fallbackFirmwareRevision}) {
-  final effective = DeviceUtils.isValidFirmwareVersion(firmwareRevision) ? firmwareRevision : fallbackFirmwareRevision;
+/// Returns [primary] when it carries a valid firmware version, falling back to [fallback].
+String? resolveBatteryFirmwareRevision(String? primary, String? fallback) =>
+    DeviceUtils.isValidFirmwareVersion(primary) ? primary : fallback;
+
+void emitBatteryRevealed(BatteryReadingReveal reveal, {String? firmwareRevision}) {
   const TypedEvents().emit(
     BatteryReadingRevealed(
       reason: _revealedReasonWire(reveal.reason),
       elapsedSeconds: reveal.elapsed.inSeconds < 0 ? 0 : reveal.elapsed.inSeconds,
       firstCharge: reveal.firstCharge,
       wasCharging: reveal.wasCharging,
-      firmwareFamily: classifyBatteryFirmwareFamily(effective),
+      firmwareFamily: classifyBatteryFirmwareFamily(firmwareRevision),
     ),
   );
 }
