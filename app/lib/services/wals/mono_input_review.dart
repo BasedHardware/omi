@@ -23,7 +23,9 @@ extension MonoInputReview on LocalWalSyncImpl {
     if (frame == null ||
         frame.captureRoot == null ||
         frame.sourceFramePosition == null ||
-        frame.sourceClockEpoch == null) return MonoDeferral.missingPosition;
+        frame.sourceClockEpoch == null) {
+      return MonoDeferral.missingPosition;
+    }
     if (!isFrameDurable(frame)) return MonoDeferral.pendingCommit;
     return MonoDeferral.missingRecordingGeneration;
   }
@@ -46,7 +48,9 @@ extension MonoInputReview on LocalWalSyncImpl {
         wal.holdForUser ||
         wal.audioReclaimed ||
         wal.playbackCopy ||
-        _discardedRecordingSessionIds.contains(wal.recordingSessionId)) return null;
+        _discardedRecordingSessionIds.contains(wal.recordingSessionId)) {
+      return null;
+    }
     // Idle launch and a later capture both leave this row bound to its original recording.
     final recording = wal.recordingSessionId;
     final root = wal.captureRoot;
@@ -76,7 +80,9 @@ extension MonoInputReview on LocalWalSyncImpl {
         wal.totalFrames < 1 ||
         wal.totalFrames > 16384 ||
         bytes.length > 8 * 1024 * 1024 ||
-        sha256.convert(bytes).toString() != wal.fileSha256) return null;
+        sha256.convert(bytes).toString() != wal.fileSha256) {
+      return null;
+    }
 
     // Pendant offsets are relative to the source clock epoch. Microphone
     // offsets are relative to the persisted mic epoch. Neither is wall time.
