@@ -1,0 +1,89 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "compat-speaker-nested",
+  "normalize": [],
+  "python": {
+    "commit": "3ac4cda9d6b76aabd5da225dbcc73a449b4d25a3",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "compat.speaker-nested"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": [
+        {
+          "ctx": {
+            "min_length": 1
+          },
+          "input": "",
+          "loc": [
+            "body",
+            "selections",
+            0,
+            "conversation_id"
+          ],
+          "msg": "String should have at least 1 character",
+          "type": "string_too_short"
+        },
+        {
+          "ctx": {
+            "actual_length": 0,
+            "field_type": "List",
+            "min_length": 1
+          },
+          "input": [],
+          "loc": [
+            "body",
+            "selections",
+            0,
+            "segment_ids"
+          ],
+          "msg": "List should have at least 1 item after validation, not 0",
+          "type": "too_short"
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 422
+  },
+  "unit": "compat",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "json": {
+      "selections": [
+        {
+          "conversation_id": "",
+          "segment_ids": []
+        }
+      ]
+    },
+    "method": "PATCH",
+    "path": "/v1/episodes/e/assign-speaker",
+    "query": []
+  }
+}

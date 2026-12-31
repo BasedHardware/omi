@@ -19,6 +19,21 @@ The isolated [Go feeder](../../../backend-go/internal/gpufeed/README.md) sends o
 The worker calls `process_batch` once per flight, returning dispositions in request order. Flight size does not affect the model window limit.
 Replay preserves production admission and serving settings.
 
+The dedicated worker reads `BATCH_PIPELINE_WORDS_PROVIDER` (default `parakeet`).
+The Cohere release sets it to `cohere2` with `BATCH_PIPELINE_COHERE2_VLLM_URL` fixed to
+`http://127.0.0.1:8000/v1/audio/transcriptions`. The server starts before the three MPS pumps.
+Each pump has depth 3 and sends up to four simultaneous VAD windows by default
+(`BATCH_PIPELINE_COHERE2_CONCURRENCY` accepts 4 or 16). Each window covers 90 seconds
+plus up to 5 seconds of context on each side, with at most 800 padded seconds per batch.
+The checked image carries the pinned vLLM snapshot. The PyAnnote runtime downloads
+the same pinned community-1 revision as Parakeet. Without the URL, isolated reference
+runs need the prewarmed Transformers checkpoint and its separate CTC tokenizer.
+The worker accepts speech only for a frozen
+`ja`, `ko`, `zh`, `ar` or `vi` route. Auto decoding preserves language switches.
+Zero sample-rounded VAD speech never reaches the recognizer. Positive speech with
+missing or incomplete word alignment cannot publish a partial transcript.
+See the [qualification note](changes/2026-12-30-cohere2-worker.md).
+
 ## Batch final pass binding
 
 `BATCH_FINAL_PASS_ENABLED` defaults on; production binds it explicitly on Cloud

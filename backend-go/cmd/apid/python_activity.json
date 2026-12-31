@@ -81,6 +81,16 @@
 {"method": "GET", "path": "/v2/desktop/messages/reconcile", "python": "served", "records": "get_current_user_uid"}
 {"method": "PATCH", "path": "/v2/chat-sessions/{session_id}", "python": "served", "records": "get_current_user_uid"}
 {"method": "POST", "path": "/v2/chat-sessions", "python": "served", "records": "get_current_user_uid"}
+{"method": "GET", "path": "/r/{code}", "python": "served", "records": null}
+{"method": "GET", "path": "/v1/episodes", "python": "served", "records": "get_current_user_uid"}
+{"method": "GET", "path": "/v1/episodes/by-conversation/{conversation_id}", "python": "served", "records": "get_current_user_uid"}
+{"method": "GET", "path": "/v1/episodes/live", "python": "served", "records": "get_current_user_uid"}
+{"method": "GET", "path": "/v1/episodes/{episode_id}", "python": "served", "records": "get_current_user_uid"}
+{"method": "GET", "path": "/v1/pendant-journal/capabilities", "python": "served", "records": "get_current_user_uid"}
+{"method": "PATCH", "path": "/v1/episodes/{episode_id}/assign-speaker", "python": "served", "records": "get_current_user_uid"}
+{"method": "POST", "path": "/v1/episodes/{episode_id}/items/{item_id}/dismiss", "python": "served", "records": "get_current_user_uid"}
+{"method": "POST", "path": "/v1/episodes/{episode_id}/wrap-up", "python": "served", "records": "get_current_user_uid"}
+{"method": "POST", "path": "/v1/pendant-journal/epochs", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/conversations/{conversation_id}/entities", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/conversations", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/conversations/count", "python": "served", "records": "get_current_user_uid"}
@@ -233,6 +243,7 @@
 {"method": "GET", "path": "/v3/memories/review-queue/{review_id}", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v3/memories/ledger-history", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v3/memories", "python": "served", "records": "get_current_user_uid"}
+{"method": "GET", "path": "/v3/memories/review-queue", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/memory/search", "python": "served", "records": "get_current_user_uid"}
 {"method": "DELETE", "path": "/v1/messaging/links/{link_id}", "python": "served", "records": "get_current_user_uid"}
 {"method": "PATCH", "path": "/v1/messaging/links/{link_id}", "python": "served", "records": "get_current_user_uid"}

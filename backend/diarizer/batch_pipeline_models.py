@@ -520,6 +520,7 @@ def create_local_worker(
     vad_model,
     parakeet_model,
     pyannote_model,
+    cohere_words=None,
     live_words=None,
     single_speaker=None,
     on_failure=None,
@@ -534,14 +535,23 @@ def create_local_worker(
     config = provider_config()
     if config.pool_kind != 'dedicated_batch':
         raise ValueError('local model chain requires the dedicated batch GPU pool')
-    boost = arm_parakeet_decoding(parakeet_model, config)
-    if config.kernel_fastpath and config.asr_cuda_graphs:
-        # After phrase boosting reserved its multi-model, before any capture.
-        reserve_tdt_graph(parakeet_model, rows=config.batch_size)
-    words = ParakeetWords(parakeet_model, cuda_graphs=config.asr_cuda_graphs, boost=boost)
-    # Only an armed decoder asks /authorize-compute for vocabularies (SCA-9157 PR 2);
-    # off, the client sends no header and the server reads nothing.
-    set_vocabulary_sink(words.vocabularies.offer if words.vocabularies is not None else None)
+    if config.words == 'cohere2':
+        if cohere_words is None or parakeet_model is not None or config.parakeet_phrase_boosting:
+            raise ValueError('Cohere requires a dedicated worker without Parakeet or phrase boosting')
+        providers: dict[str, Any] = {'cohere2': cohere_words}
+        recover_words = None
+        set_vocabulary_sink(None)
+    else:
+        boost = arm_parakeet_decoding(parakeet_model, config)
+        if config.kernel_fastpath and config.asr_cuda_graphs:
+            # After phrase boosting reserved its multi-model, before any capture.
+            reserve_tdt_graph(parakeet_model, rows=config.batch_size)
+        words = ParakeetWords(parakeet_model, cuda_graphs=config.asr_cuda_graphs, boost=boost)
+        # Only an armed decoder asks /authorize-compute for vocabularies (SCA-9157 PR 2);
+        # off, the client sends no header and the server reads nothing.
+        set_vocabulary_sink(words.vocabularies.offer if words.vocabularies is not None else None)
+        providers = {'parakeet': words}
+        recover_words = words.recover_empty
     if config.shared_embedding_trunk:
         install_shared_trunk(pyannote_model, fastpath=config.kernel_fastpath)
     reuse = VadSegmentationReuse.install(pyannote_model, vad_model) if config.vad_segmentation_reuse else None
@@ -555,8 +565,8 @@ def create_local_worker(
     worker = PipelineWorker(
         decode=staged.decode,
         vad=PyannoteVAD(vad_model, segmentation_reuse=reuse),
-        words_providers={'parakeet': words},
-        recover_words=words.recover_empty,
+        words_providers=providers,
+        recover_words=recover_words,
         diarizers={
             'pyannote': PyannoteDiarizer(pyannote_model, timings_of=lambda: worker.timings, segmentation_reuse=reuse)
         },

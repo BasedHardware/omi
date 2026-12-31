@@ -604,6 +604,14 @@ Sum local Soniox and Modulate `slots_in_use`, and use the rate of
 time. `http_429_total` includes retries and polling. GPU workers pull leases
 externally, so workerd cannot observe their physical slots or HTTP responses.
 
+## Cohere GPU lane
+
+With an active `batch_cohere_lane` rule in the Omi flag store and migration 031 installed, an upload chunk that
+Python gave to a vendor starts on route `cohere` instead (`cohere_lane.go`). `metadata.cohere_fallback` keeps the
+vendor. A worker asks for this lane with `"route":"cohere"` in its pull; a pull without `route` returns Parakeet
+work only, and any other value is refused. Every end except a transcript gives the chunk to its vendor once.
+[Runbook](../../../backend/docs/runbooks/batch-vendor-routing-capacity.md#cohere-gpu-lane).
+
 ## Native recording sessions
 
 `GO_BATCH_SESSION_NATIVE_RECORD` is `on` or `off`; unset or empty is `off`.

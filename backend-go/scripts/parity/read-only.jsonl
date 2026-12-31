@@ -144,3 +144,4 @@
 {"method":"GET","path":"/v1/admin/fair-use/flagged"}
 {"method":"GET","path":"/download"}
 {"method":"GET","path":"/updates/latest"}
+{"method":"GET","path":"/r/fixture"}
