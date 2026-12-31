@@ -76403,6 +76403,16 @@
             }
           },
           {
+            "in": "query",
+            "name": "paywall_after_connect",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Paywall After Connect",
+              "type": "boolean"
+            }
+          },
+          {
             "in": "header",
             "name": "X-App-Platform",
             "required": false,

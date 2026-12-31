@@ -66,9 +66,9 @@ func installSchema(ctx context.Context, command string, lookup lookupEnv, out io
 }
 
 func migrationSatisfied(name, got, checksum string, err error) bool {
-	// Retry is optional. Only the manual migrator installs its budget.
+	// Optional manual-only migrations do not block workerd deploys before they are installed.
 	if errors.Is(err, pgx.ErrNoRows) {
-		return name == "029_owner_retry.sql"
+		return name == "029_owner_retry.sql" || name == "030_audio_age_cover.sql"
 	}
 	return err == nil && got == checksum
 }
@@ -183,7 +183,7 @@ func manualOnly(name string) bool {
 		"025_upload_lookup_fastupdate.sql",
 		"026_audio_saver.sql",
 		"027_cover_due.sql",
-		"028_recording.sql", "029_owner_retry.sql":
+		"028_recording.sql", "029_owner_retry.sql", "030_audio_age_cover.sql":
 		return true
 	}
 	return false
