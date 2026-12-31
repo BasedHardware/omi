@@ -54,3 +54,42 @@ func TestExperimentClaim(t *testing.T) {
 	check("owner", `{"assignments":[{"key":"a-b","arm":"`+name+`","payload_json":null}]}`)
 	check("other", empty, "7")
 }
+
+func TestExperimentLegacyOwner(t *testing.T) {
+	r := newFlagRig(t, nil, "")
+	r.setVersion(1)
+	r.setRule("legacy", map[string]any{"active": true, "rollout_percentage": 100, "payload": `{"experiment":{"audience":{"owner":true,"wore_within_days":1,"first_connection_within_days":7}}}`})
+	handle := edge.ExperimentUnit(r.flags, Arms{Docs: r.bench.Store}, r.clock).Routes[0].Handle
+	for _, tc := range []struct {
+		uid                      string
+		proof, old, hidden, want bool
+	}{
+		{"unproven", false, false, false, false}, {"relayed", true, false, false, true}, {"old", true, true, false, false}, {"hidden", true, false, true, false},
+	} {
+		t.Run(tc.uid, func(t *testing.T) {
+			ref := r.bench.Raw.Doc("users/" + tc.uid)
+			put := func(path string, data map[string]any) {
+				t.Helper()
+				if _, err := r.bench.Raw.Doc("users/"+tc.uid+path).Set(t.Context(), data); err != nil {
+					t.Fatal(err)
+				}
+			}
+			put("", map[string]any{"keep": true})
+			put("/conversations/card", map[string]any{"source": "friend", "created_at": r.clock.Now(), "recording_pieces": []any{map[string]any{"recording_id": "audio"}}, "pre_pairing_quarantined": tc.hidden})
+			if tc.proof {
+				put("/conversations/audio", map[string]any{"source": "omi", "client_platform": "ios"})
+			}
+			if tc.old {
+				put("/conversations/old", map[string]any{"source": "omi", "client_platform": "android", "created_at": r.clock.Now().AddDate(0, 0, -8)})
+			}
+			_, err := handle(t.Context(), apitest.CallForTest(t, tc.uid), apix.Input{Body: []byte(`{"keys":["legacy"]}`), HeaderValues: func(string) []string { return nil }})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := ref.Get(t.Context())
+			if err != nil || (got.Data()["flag_experiments"] != nil) != tc.want {
+				t.Fatalf("claim = %v, %v", got, err)
+			}
+		})
+	}
+}

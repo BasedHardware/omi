@@ -3,6 +3,8 @@ package edgestore
 import (
 	"context"
 
+	"github.com/BasedHardware/omi/backend-go/internal/api/edge"
+
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
@@ -11,8 +13,9 @@ import (
 type Arms struct{ Docs *docstore.Store }
 
 // Resolve atomically checks profile existence and claims only an absent key.
-func (s Arms) Resolve(ctx context.Context, c apix.Call, key string, proposal map[string]any, eligible func(map[string]any) bool) (string, error) {
-	ref, err := docstore.Doc("users", c.Tenant())
+func (s Arms) Resolve(ctx context.Context, c apix.Call, key string, proposal map[string]any, eligible edge.Eligibility) (string, error) {
+	uid := c.Tenant()
+	ref, err := docstore.Doc("users", uid)
 	if err != nil {
 		return "", err
 	}
@@ -35,8 +38,14 @@ func (s Arms) Resolve(ctx context.Context, c apix.Call, key string, proposal map
 			}
 			return nil
 		}
-		if !eligible(u) {
-			return nil
+		var readErr error
+		admitted := eligible(u, func(proof, first bool) edge.PendantHistory {
+			var h edge.PendantHistory
+			h, readErr = pendantHistory(tx, ref, uid, proof, first)
+			return h
+		})
+		if !admitted || readErr != nil {
+			return readErr
 		}
 		return tx.Merge(ref, map[string]any{"flag_experiments": map[string]any{key: proposal}})
 	})

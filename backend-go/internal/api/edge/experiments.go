@@ -18,7 +18,19 @@ import (
 
 // ArmStore returns the winner, including a concurrent claim. Only acknowledged arms may be served.
 type ArmStore interface {
-	Resolve(context.Context, apix.Call, string, map[string]any, func(map[string]any) bool) (string, error)
+	Resolve(context.Context, apix.Call, string, map[string]any, Eligibility) (string, error)
+}
+
+// Eligibility asks for pendant evidence only when the rule needs it.
+type Eligibility func(map[string]any, HistoryReader) bool
+
+// HistoryReader loads only the evidence needed for the pending claim.
+type HistoryReader func(needProof, needFirst bool) PendantHistory
+
+// PendantHistory reports the latest recording, earliest proven connection and ownership evidence.
+type PendantHistory struct {
+	Last, First time.Time
+	Proven      bool
 }
 
 type experiment struct {
@@ -35,6 +47,8 @@ type experiment struct {
 type audience struct {
 	Builds  map[string]int64     `json:"min_build"`
 	Plans   []string             `json:"plans"`
+	Wore    *int64               `json:"wore_within_days"`
+	First   *int64               `json:"first_connection_within_days"`
 	Owner   bool                 `json:"owner"`
 	Outside map[string]time.Time `json:"outside_paywall_tests"`
 }
@@ -87,6 +101,9 @@ func (e *experiment) parse(payload string) bool {
 }
 
 func (a audience) valid() bool {
+	if a.Wore != nil && *a.Wore < 1 || a.First != nil && *a.First < 1 {
+		return false
+	}
 	for k, n := range a.Builds {
 		if (k != "ios" && k != "android") || n < 1 {
 			return false
@@ -112,12 +129,12 @@ func accountMap(raw any) map[string]any {
 	return nil
 }
 
-func (a audience) admits(u map[string]any, now time.Time) bool {
+func (a audience) admits(u map[string]any, now time.Time, history HistoryReader) bool {
 	sub := accountMap(u["subscription"])
 	plan := "free"
 	if id, ok := sub["plan"].(string); ok && slices.Contains([]string{"plus", "unlimited", "unlimited_v2", "architect", "operator"}, id) {
 		plan = "paying"
-		if end, ok := sub["trial_end"].(int64); ok && end > now.Unix() {
+		if trialLive(sub["trial_end"], now) {
 			plan = "trial"
 		}
 	}
@@ -132,27 +149,60 @@ func (a audience) admits(u map[string]any, now time.Time) bool {
 			return false
 		}
 	}
-	if !a.Owner {
-		return true
-	}
-	if _, ok := u["first_device_paired_at"].(time.Time); ok {
-		return true
-	}
-	paired := accountMap(u["paired_pendants"])
-	for _, v := range paired {
-		entry := accountMap(v)
-		if _, ok := entry["first_paired_at"].(time.Time); ok {
-			return true
-		}
+	return a.pendant(u, now, history)
+}
+
+func trialLive(raw any, now time.Time) bool {
+	switch end := raw.(type) {
+	case int64:
+		return end > now.Unix()
+	case float64:
+		return end > float64(now.Unix())+float64(now.Nanosecond())/1e9
 	}
 	return false
+}
+
+func earlier(a, b time.Time) time.Time {
+	if a.IsZero() || !b.IsZero() && b.Before(a) {
+		return b
+	}
+	return a
+}
+
+func within(stamp, now time.Time, days *int64) bool {
+	return days == nil || !stamp.IsZero() && !stamp.Before(now.AddDate(0, 0, -int(min(*days, 3652059))))
+}
+
+func (a audience) pendant(u map[string]any, now time.Time, history HistoryReader) bool {
+	if !a.Owner && a.Wore == nil && a.First == nil {
+		return true
+	}
+	var paired time.Time
+	if t, ok := u["first_device_paired_at"].(time.Time); ok {
+		paired = t
+	}
+	for _, v := range accountMap(u["paired_pendants"]) {
+		if stamp, ok := accountMap(v)["first_paired_at"].(time.Time); ok {
+			paired = earlier(paired, stamp)
+		}
+	}
+	if !paired.IsZero() && a.Wore == nil && a.First == nil {
+		return true
+	}
+	h := history(paired.IsZero(), a.First != nil)
+	if paired.IsZero() && (!h.Proven || h.Last.IsZero()) {
+		return false
+	}
+	return within(h.Last, now, a.Wore) && within(earlier(paired, h.First), now, a.First)
 }
 
 func (e *experiment) draw(key, uid string) string {
 	h := sha256.Sum256([]byte(key + ":" + uid))
 	bucket := float64(binary.BigEndian.Uint32(h[:4]) % 10000)
+	bound := 0.0
 	for i, w := range e.weights {
-		if bucket < math.RoundToEven(w/e.total*10000) {
+		bound = max(bound+1, math.RoundToEven(w/e.total*10000))
+		if bucket < bound {
 			return e.names[i]
 		}
 	}
@@ -225,8 +275,8 @@ func singleValue(in apix.Input, name string) *string {
 	return nil
 }
 
-func (e *experiment) eligible(r rules.FlagRule, uid, platform string, build *int64, now time.Time) func(map[string]any) bool {
-	return func(u map[string]any) bool {
+func (e *experiment) eligible(r rules.FlagRule, uid, platform string, build *int64, now time.Time) Eligibility {
+	return func(u map[string]any, history HistoryReader) bool {
 		minimum, ok := e.Audience.Builds[platform]
 		if len(e.Audience.Builds) > 0 && (!ok || build == nil || *build < minimum) {
 			return false
@@ -237,7 +287,7 @@ func (e *experiment) eligible(r rules.FlagRule, uid, platform string, build *int
 		if slices.Contains(r.AllowUIDs, uid) {
 			return true
 		}
-		return rolloutHash.Available() && rules.Evaluate(r, uid, platform, rolloutBucket(r.Key, uid)).Enabled && e.Audience.admits(u, now)
+		return rolloutHash.Available() && rules.Evaluate(r, uid, platform, rolloutBucket(r.Key, uid)).Enabled && e.Audience.admits(u, now, history)
 	}
 }
 

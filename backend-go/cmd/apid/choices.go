@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"strings"
 
@@ -30,6 +31,13 @@ func (b *batch) budgetChoice() (apix.Unit, error) {
 		stage = "local"
 	}
 	authority := convwritestore.Budget{Polls: p, Stage: strings.ToLower(strings.TrimSpace(stage))}
+	// config/stt_provider_policy.py excludes Deepgram Cloud from streaming.
+	authority.DeepgramStreaming = false
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("CLOUD_ADMISSION_GATE_ENABLED")), "true") && b.flags != nil {
+		authority.Admission = func(ctx context.Context, c apix.Call) (bool, bool) {
+			return edge.CloudAdmission(b.flags.Snapshot(ctx, c), c.Tenant())
+		}
+	}
 	return userstail.BudgetUnit(userstail.Ports{Clock: clk, Data: userstailstore.Store{Docs: b.docs, Clock: clk}, Budget: authority}), nil
 }
 

@@ -18,7 +18,9 @@ import (
 // Budget uses the existing monthly usage reader without provisioning a plan.
 type Budget struct {
 	*Polls
-	Stage string
+	Stage             string
+	DeepgramStreaming bool
+	Admission         func(context.Context, apix.Call) (enforce, percent bool)
 }
 
 func cohort(uid, raw string) bool {
@@ -68,54 +70,108 @@ func (b Budget) Admitted(ctx context.Context, c apix.Call) (bool, error) {
 	return valid && err == nil && d["environment"] == b.Stage && cohort(c.Tenant(), tokens), nil
 }
 
-// Allowance withholds a choice when a credit could still fund transcription.
+// Allowance resolves funding before exposing the monthly choice.
 func (b Budget) Allowance(ctx context.Context, c apix.Call, _ string) (bool, string, error) {
-	now := b.Clock.Now().UTC()
-	uid := c.Tenant()
-	managed, reason := false, ""
+	now, uid := b.Clock.Now().UTC(), c.Tenant()
+	if b.Reviewers[uid] || uid == "omi-release-probe" {
+		return true, "", nil
+	}
+	var enforce, percent bool
+	if b.Admission != nil {
+		enforce, percent = b.Admission(ctx, c)
+	}
+	validated := slices.Contains(c.Principal().Keys, "deepgram")
+	var managed bool
+	var reason string
 	err := b.Docs.ReadTenant(ctx, c, func(tx docstore.TenantReadTx) error {
 		managed, reason = false, ""
 		var u row
-		found, e := tx.Get(nil, &u)
-		if e != nil || !found {
-			return e
+		found, err := tx.Get(nil, &u)
+		if err != nil || !found {
+			return err
 		}
-		sub, e := rules.EffectiveSubscription(u, now, false)
-		if e != nil || !sub.Active {
-			return e
-		}
-		plan, e := sub.ValidPlan(now, nil)
-		if e != nil || plan == "" {
-			return e
-		}
-		if rules.UnlimitedTranscription(plan) || b.SubscriptionLaunch.IsZero() || now.Before(b.SubscriptionLaunch) || b.Reviewers[uid] {
-			managed = true
+		if validated && b.byok(u, now) {
+			managed, reason = true, "byok"
 			return nil
 		}
-		limit := int64(userstail.FreeSeconds)
-		if plan == "plus" {
-			limit = rules.PlusTranscriptionSeconds
-		}
-		used, e := b.monthlySeconds(ctx, tx, uid, now, b.SubscriptionLaunch)
-		if e != nil {
-			return e
-		}
-		managed = used.Cmp(big.NewInt(limit)) < 0
-		if !managed && !b.hasCredit(u, now.Unix()) {
-			reason = "plan_allowance_exhausted"
+		r := fundingRead{tx, uid, now, u, enforce}
+		managed, reason, err = b.funding(ctx, r, percent)
+		// A failed funding lookup is transient and must never prompt a choice.
+		if err != nil {
+			managed, reason = false, "allowance_unavailable"
 		}
 		return nil
 	})
 	return managed, reason, err
 }
 
-func (b Budget) hasCredit(u row, now int64) bool {
-	if b.SupportCredit {
-		for _, v := range obj(u["support_transcription_credit"]) {
-			if g, ok := grantDates(obj(v)); ok && g.start <= now && now < g.end {
-				return true
-			}
+func (r fundingRead) plan() (string, error) {
+	sub, err := rules.EffectiveSubscription(r.user, r.now, false)
+	if err != nil {
+		return "", err
+	}
+	plan, err := sub.ValidPlan(r.now, nil)
+	if err == nil && r.enforce && plan == rules.Basic && sub.Plan != rules.Basic && sub.Active && !sub.CancelAtPeriodEnd && (sub.End == nil || r.now.Unix()-*sub.End < 86400) {
+		return sub.Plan, nil
+	}
+	return plan, err
+}
+
+func (b Budget) funding(ctx context.Context, r fundingRead, percent bool) (bool, string, error) {
+	plan, err := r.plan()
+	if err != nil || plan == "" {
+		return false, "subscription_inactive", err
+	}
+	if rules.UnlimitedTranscription(plan) {
+		return true, "", nil
+	}
+	limit := int64(userstail.FreeSeconds)
+	if plan == "plus" {
+		limit = rules.PlusTranscriptionSeconds
+	}
+	if r.enforce && plan == rules.Basic {
+		paired, e := r.pairing()
+		if e != nil {
+			return false, "allowance_unavailable", e
+		}
+		if paired {
+			return true, "first_pairing_window", nil
+		}
+		if live, valid := r.grace(); !valid {
+			return false, "allowance_unavailable", nil
+		} else if live {
+			return true, "declined_trial_grace", nil
+		}
+		limit = 0
+	}
+	return b.finite(ctx, r, limit, percent && plan == rules.Basic)
+}
+
+func (b Budget) finite(ctx context.Context, r fundingRead, limit int64, percent bool) (bool, string, error) {
+	if limit == 0 && (!b.SupportCredit || r.user["support_transcription_credit"] == nil) {
+		// cloud_admission.RefuseReason.UNENTITLED has this wire value.
+		return false, "plan_allowance_exhausted", nil
+	}
+	used := new(big.Int)
+	if !b.SubscriptionLaunch.IsZero() && !r.now.Before(b.SubscriptionLaunch) {
+		var err error
+		used, err = b.monthlySeconds(ctx, r.tx, r.uid, r.now, b.SubscriptionLaunch)
+		if err != nil {
+			return false, "allowance_unavailable", err
 		}
 	}
-	return false
+	if used.Cmp(big.NewInt(limit)) < 0 {
+		return true, "", nil
+	}
+	managed, reason, err := b.credit(ctx, r, used, limit)
+	if percent && !managed && reason == "plan_allowance_exhausted" {
+		paired, e := r.pairing()
+		if e != nil {
+			return false, "allowance_unavailable", e
+		}
+		if paired {
+			return true, "first_pairing_window", nil
+		}
+	}
+	return managed, reason, err
 }
