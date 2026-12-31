@@ -260,7 +260,7 @@
         {"unit": "edge", "method": "POST", "pattern": "/v1/proactivity/items/{item_id}/outcomes", "urlPath": "/v1/proactivity/items/*", "boostedRateLimit": "proactivity:api"},
         {"unit": "staged-tasks", "method": "POST", "pattern": "/v1/staged-tasks/migrate"},
         {"unit": "staged-tasks", "method": "POST", "pattern": "/v1/staged-tasks/migrate-conversation-items"},
-        {"unit": "staged-tasks", "method": "POST", "pattern": "/v1/action-items/restore-legacy-conversation-items"},
+        {"unit": "staged-tasks", "method": "POST", "pattern": "/v1/action-items/restore-legacy-conversation-items", "graduated": true},
         {"unit": "staged-tasks", "method": "POST", "pattern": "/v1/candidates/migrate-staged"}
       ]
     },
