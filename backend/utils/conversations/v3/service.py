@@ -3653,17 +3653,26 @@ def purge_audio(uid, rid):
     # The storage helpers' own audio gate nests in this one (same uid and kind) rather than releasing it.
     try:
         with storage.audio_purge_gate(uid):
+            claim = store.claim_audio_purge(uid, rid, go_closed=go_sources, verify=claim)
+            if not claim:
+                return
             for source in claim.go_source_ids:
                 storage.delete_conversation_chunks(uid, source)
             # A merge target's retained donors served only this recording, as a user delete erases them:
             # each donor's own prefixes, then their canonical packs with the recording's.
             for donor in claim.donor_ids:
-                storage.delete_conversation_audio_files(uid, donor)
+                storage.delete_conversation_audio_files(uid, donor, source_of=rid)
             packs: dict[str, Any] = {'source_ids': list(claim.donor_ids)} if claim.donor_ids else {}
-            storage.delete_privacy_conversation_audio(uid, rid, **packs)
+            storage.delete_privacy_conversation_audio(uid, rid, recording_purge=True, **packs)
     except legal_holds.LegalHoldActive:
         metrics.AUDIO_PURGES.labels('held').inc()
         raise
+    if claim.blocked:
+        conversations_db.update_conversation(
+            uid, rid, {'v3_audio_purge_retry_after': datetime.now(timezone.utc) + timedelta(days=1)}
+        )
+        metrics.AUDIO_PURGES.labels('blocked').inc()
+        return
     done = {'v3_audio_purge_pending': False, 'audio_files': []}
     if claim.donor_ids:
         # The donor list is the last identifier the erase needed; it goes with the pending bit.

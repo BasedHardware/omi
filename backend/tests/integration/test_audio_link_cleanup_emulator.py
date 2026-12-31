@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from google.auth.credentials import AnonymousCredentials
 from google.cloud import firestore
 
-from database import archive_links as links, legal_holds, merged_sources, owner_data_registry
+from database import archive_links as links, kept_originals, legal_holds, merged_sources, owner_data_registry
 from database import conversation_batch_purge_jobs as queue, session_audio_purge_jobs as jobs
 from database import conversation_tombstones as tombstones
 from database._client import delete_collection_recursive
@@ -588,6 +588,10 @@ def test_merged_conversations_count_as_one(plane, bucket, sent, how, order):
     blob = original(
         plane, bucket, cid='multiple', conversation_ids=json.dumps(names), final_conversation_ids=json.dumps(names)
     )
+    if how == 'by hand':
+        card(plane, 'm')
+        kept_originals.leave(bucket, plane.uid, 'm', 'n')
+        plane.client.document(f'users/{plane.uid}/conversations/m').delete()
     owner_deletes(plane, order[0])
     assert blob.exists() == (order != 'n')
     for cid in order[1:]:
@@ -1097,7 +1101,9 @@ def test_a_source_is_not_given_up_while_nobody_can_say(plane, bucket, sent, monk
     merge = plane.client.document('conversation_finalization_jobs/merge')
     with monkeypatch.context() as patch:
         if why == 'a read fails':
-            patch.setattr(storage.audio_purge, 'listed_by_a_living', Mock(side_effect=RuntimeError('unavailable')))
+            patch.setattr(
+                storage.audio_purge.merged_sources, 'listed_by_a_living', Mock(side_effect=RuntimeError('unavailable'))
+            )
         else:
             merge.set(dict(uid=plane.uid, kind='conversation_merge', status='leased', conversation_ids=['lost']))
         owner_deletes(plane, 'c')
@@ -1152,3 +1158,54 @@ def test_a_merged_source_respects_shared_ownership_with_the_switch_off(plane, bu
     own = original(plane, bucket, cid='d', name='own')
     tap('n')
     assert both.exists() and not own.exists()
+
+
+@pytest.mark.parametrize('state', ['cascade', 'merged', 'listed'])
+def test_link_delivery_after_merging_a_source(plane, bucket, tap, sent, state):
+    whole(plane, 'n', sync_merged_from=['d'])
+    mark = plane.client.document(f'users/{plane.uid}/deleted_conversations/d')
+    mark.set({'kept_by_merge': True, 'recording_claimants': [], 'sync_merged_into': 'n'})
+    blob = original(plane, bucket, cid='unknown')
+    ref = register(plane, blob)
+    if state == 'cascade':
+        tap('n')
+        saved = mark.get().to_dict()
+        assert saved['kept_by_merge'] and saved[tombstones.ERASED_WITH] == 'n'
+    elif state == 'listed':
+        mark.update({tombstones.ERASED_WITH: 'n'})
+    assert blob.exists() and not records(plane)
+    ref.update({'state': 'ready', 'ids': ['d']})
+    follow.deliver(plane.client, bucket, ref.get())
+    if state == 'merged':
+        assert blob.exists() and not records(plane)
+        return
+    (job,) = records(plane)
+    assert job.get().get('original_id') == 'd'
+    due(job)
+    assert _pass(sent)
+    assert blob.exists() == (state == 'listed')
+
+
+@pytest.mark.parametrize(
+    'redirect, cascade',
+    [('x', 'live'), ('live', 'x'), ('x', 'via'), ('x', 'unknown'), ('x', ['bad']), ('', 'x'), ('x', 'y')],
+)
+@pytest.mark.parametrize('with_row', [False, True])
+def test_archive_review_checks_both_mark_destinations(plane, bucket, redirect, cascade, with_row):
+    whole(plane, 'live')
+    whole(plane, 'via', deleted=True, sync_merged_into='live')
+    if with_row:
+        whole(plane, 'd', deleted=True, sync_merged_into='x')
+    for dead in ('x', 'y'):
+        mark_of(plane, dead).set({'created_at': jobs._now(), 'recording_claimants': [], 'erases_voice_samples': True})
+    mark_of(plane, 'd').set(
+        {
+            'kept_by_merge': True,
+            'recording_claimants': [],
+            'sync_merged_into': redirect,
+            tombstones.ERASED_WITH: cascade,
+        }
+    )
+    blob = original(plane, bucket, cid='d')
+    sweep(plane, 'd')
+    assert blob.exists() == (cascade != 'y')

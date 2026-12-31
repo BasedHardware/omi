@@ -79,7 +79,14 @@ from models.finalization_owner import ENGINE_FIELD, EPOCH_FIELD, python_owns_fin
 from utils.encryption import encrypt, decrypt
 from utils.firestore_document_size import FIRESTORE_MAX_DOCUMENT_BYTES, estimate_firestore_document_bytes
 from utils.home_feed.projection import stamp as stamp_home_display
-from database import go_conversation_purge, recording_cuts, session_audio_purge_jobs
+from database import (
+    audio_purge,
+    conversation_tombstones,
+    go_conversation_purge,
+    merged_sources,
+    recording_cuts,
+    session_audio_purge_jobs,
+)
 from database.conversation_batch_purge_jobs import arm_fields, job_ref
 from database.record_wal_merge import adds_original_claim, original_claims_changed, projection_blocked
 from config.record_wal_duplicate import (
@@ -4009,6 +4016,7 @@ class AudioPurgeClaim:
     intakes: str = 'none'
     donor_ids: tuple[str, ...] = ()
     go_source_ids: tuple[str, ...] = ()
+    blocked: tuple[str, ...] = ()
 
 
 def _audio_purge_due(row):
@@ -4067,9 +4075,13 @@ def _go_audio_sources(rid, row, proven, donors, read):
         and not merged.get('v3_backfill_run')
         and merged.get(MERGE_TARGET_FIELD) in (None, rid)
     ]
-    # An earlier claim proved the saved ones. One that has lost its row since belongs to nobody; any other must
-    # be proven again.
-    saved = [s for s in row.get(AUDIO_PURGE_GO_SOURCES_FIELD) or [] if s not in sources and not read(s)]
+    # Saved sources can lose a row after the claim. Follow deletion marks at every missing hop
+    # before treating a broken chain as unowned.
+    saved = [
+        s
+        for s in row.get(AUDIO_PURGE_GO_SOURCES_FIELD) or []
+        if s not in sources and go_conversation_purge.merge_end(s, read(s), read, stop=rid) in (None, rid)
+    ]
     return sources, saved
 
 
@@ -4086,7 +4098,7 @@ def go_purge_sources(uid, rid, *, firestore_client=None):
     return frozenset(_go_sources(rid, row, read)[0]) if _audio_purge_due(row) else frozenset()
 
 
-def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset(), firestore_client=None):
+def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset(), firestore_client=None, verify=None):
     """Close the owner before prefix deletion so late sync cannot reuse it.
 
     A user deletion outranks record-WAL duplicate custody: the same commit that
@@ -4099,8 +4111,8 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset
     may still hold speech no card shows. The Go audio saved under a source that
     provably ends here is erased too, and the commit marks that source and each
     donor as erased. The first commit lists every such source on the recording;
-    past ``AUDIO_PURGE_SOURCE_BATCH``, further commits prove them all again and mark
-    the rest before this returns. Where purges are dispatched
+    later commits recheck just the next batch and its redirects. The final
+    check under the gate covers the complete list before any blob deletion. Where purges are dispatched
     (``defer_intake_purge``), the last commit also owes the later erasures of
     everything the caller is about to erase, in one row that also takes over
     those of the recording's deleted cards. Returns False when the row is not
@@ -4110,20 +4122,44 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset
     conversations_ref = user_conversations(client, uid)
     ref = conversations_ref.document(rid)
     tombstones = client.collection('users').document(uid).collection('deleted_conversations')
-    settled: set[str] = set()
+    remaining = None
+    initial_ids = []
 
     @firestore.transactional
     def claim(tx):
-        row = ref.get(transaction=tx).to_dict() or {}
-        intent = tombstones.document(rid).get(transaction=tx)
+        mark_ref = tombstones.document(rid)
+        pair = {snap.reference.path: snap for snap in client.get_all([ref, mark_ref], transaction=tx)}
+        root, intent = pair[ref.path], pair[mark_ref.path]
+        row = root.to_dict() or {}
         if not _audio_purge_due(row):
+            if row.get('v3_audio_purge_pending'):
+                tx.update(ref, {'v3_audio_purge_retry_after': datetime.now(timezone.utc) + timedelta(days=1)})
             return False, []
 
         @functools.cache
-        def read(cid):
-            return conversations_ref.document(cid).get(transaction=tx).to_dict() or {}
+        def snapshot_of(cid):
+            return conversations_ref.document(cid).get(transaction=tx)
 
-        go_sources, proven = _go_sources(rid, row, read)
+        def read(cid):
+            return snapshot_of(cid).to_dict() or {}
+
+        @functools.cache
+        def redirect(cid):
+            current = snapshot_of(cid)
+            if current.exists:
+                return {'deleted': False, **read(cid)}
+            return go_conversation_purge.moved_by_its_mark(tombstones.document(cid).get(transaction=tx))
+
+        # Continue only the frozen work list. A changed root needs a fresh preflight.
+        if remaining is not None:
+            if _merged_ids(row, rid) != initial_ids:
+                raise Conflict('go_sources_changed')
+            batch_ids = remaining[:AUDIO_PURGE_SOURCE_BATCH]
+            go_sources, proven = _go_sources(rid, {**row, 'sync_merged_from': batch_ids}, read)
+            if rid not in batch_ids:
+                go_sources.pop(rid, None)
+        else:
+            go_sources, proven = _go_sources(rid, row, read)
         if not go_sources.keys() <= go_closed:
             raise Conflict('go_speech_unfinished')
         custody = has_retained_custody(row) or has_device_original(row) or bool(row.get(MERGE_PLAN_FIELD))
@@ -4135,9 +4171,9 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset
         if isinstance(retained, list) and retained and not donors:
             # The donor list goes with custody; the erase it is owed may run sweeps later.
             donors = [d for d in retained if isinstance(d, str) and d and '/' not in d and d != rid]
-        # Every read precedes the first write. Rows without custody or donors read nothing more.
-        donor_rows = {donor: conversations_ref.document(donor).get(transaction=tx) for donor in donors}
-        donor_intents = {donor: tombstones.document(donor).get(transaction=tx).exists for donor in donors}
+        # Every read precedes the first write, including the reverse listing proof.
+        donor_rows = {donor: snapshot_of(donor) for donor in donors}
+        donor_intents = {donor: tombstones.document(donor).get(transaction=tx) for donor in donors}
         # A donor another target now retains is not this recording's to erase.
         donors = [
             donor
@@ -4145,8 +4181,107 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset
             if not isinstance(target := (donor_rows[donor].to_dict() or {}).get(MERGE_TARGET_FIELD), str)
             or target == rid
         ]
-        go_audio, go_audio_unowned = _go_audio_sources(rid, row, proven, donors, read)
         owners = (rid, *donors)
+        marks = {rid: intent, **donor_intents}
+        snapshots = {rid: root, **donor_rows}
+        now = datetime.now(timezone.utc)
+
+        def blocked(cid, current, mark, *, listings):
+            data, evidence = current.to_dict() or {}, mark.to_dict() or {}
+            return (
+                data.get('claims')
+                or data.get('v3_pending')
+                or data.get('v3_backfill_run')
+                or cid in owners
+                and data.get('sync_merged_into') not in (None, rid)
+                or evidence.get('sync_merged_into') not in (None, rid)
+                or evidence.get(conversation_tombstones.ERASED_WITH) not in (None, rid)
+                or audio_purge.recording_needed(
+                    client, uid, cid, evidence, tx=tx, current=current, besides=rid, check_listings=listings
+                )
+            )
+
+        def defer():
+            tx.update(ref, {'v3_audio_purge_retry_after': now + timedelta(days=1)})
+            return False, None
+
+        # A recording's claims are authoritative. A card can still list it after releasing its last interval.
+        try:
+            if blocked(rid, root, intent, listings=False) or merged_sources.recording_in_merge(client, uid, rid, tx):
+                return defer()
+        except conversation_tombstones.SourcesUndecided:
+            return defer()
+        waiting = []
+        for donor in donors.copy():
+            try:
+                if not blocked(donor, donor_rows[donor], donor_intents[donor], listings=True):
+                    continue
+            except conversation_tombstones.SourcesUndecided:
+                pass
+            donors.remove(donor)
+            waiting.append(donor)
+        owners = (rid, *donors)
+        if remaining is None:
+            go_audio, unowned = _go_audio_sources(rid, row, proven, [*donors, *waiting], redirect)
+        else:
+            go_audio = list(row.get(AUDIO_PURGE_GO_SOURCES_FIELD) or [])
+            unowned = []
+        unsettled = remaining if remaining is not None else list(dict.fromkeys([*go_sources, *go_audio]))
+        batch = unsettled[:AUDIO_PURGE_SOURCE_BATCH]
+        # A source must be free both when we mark it and when we use the mark. Check only this
+        # write batch during the claim. The last read under the audio gate covers all the blobs.
+        if verify is not None:
+            if custody or not intent.exists or any(not donor_intents[d].exists for d in donors):
+                return defer()
+            candidates = go_audio + unowned
+        else:
+            candidates = [cid for cid in batch if cid not in owners and cid not in waiting]
+        blocked_go = set()
+        # Each alternative in the merge guard expands to four filters. Leave space for document order.
+        group_size = 24
+        former = frozenset(_merged_ids(row, rid))
+        for i in range(0, len(candidates), group_size):
+            group = candidates[i : i + group_size]
+            try:
+                listed = merged_sources.listed_by_a_living(client, uid, group, rid, tx)
+            except conversation_tombstones.SourcesUndecided:
+                listed = True
+            evidence = {m.id: m for m in client.get_all([tombstones.document(cid) for cid in group], transaction=tx)}
+            for cid in group:
+                try:
+                    if (
+                        (
+                            listed
+                            and merged_sources.listed_by_a_living(
+                                client,
+                                uid,
+                                cid,
+                                rid,
+                                tx,
+                                former=former if cid in proven and read(cid).get('sync_merged_into') == rid else (),
+                            )
+                        )
+                        or read(cid).get(MERGE_TARGET_FIELD) not in (None, rid)
+                        or blocked(cid, snapshot_of(cid), evidence[cid], listings=False)
+                        or cid in go_audio
+                        and (cid not in proven or verify is not None and not read(cid).get('v3_audio_erased'))
+                    ):
+                        blocked_go.add(cid)
+                except conversation_tombstones.SourcesUndecided:
+                    blocked_go.add(cid)
+        if verify is not None:
+            # Newly eligible sources need their own claim. Do not delay the independent ones.
+            blocked_go.update(set(candidates) - set(verify.go_source_ids))
+            waiting.extend(set(donors) - set(verify.donor_ids))
+            return (
+                replace(
+                    verify,
+                    donor_ids=tuple(cid for cid in donors if cid not in waiting),
+                    go_source_ids=tuple(cid for cid in candidates if cid not in blocked_go),
+                    blocked=tuple(waiting) + tuple(sorted(blocked_go)),
+                ),
+                [],
+            )
         armed = {owner: job_ref(client, uid, owner).get(transaction=tx).exists for owner in owners} if owed else {}
         successor_id = row.get(MERGE_TARGET_FIELD) if custody else None
         successor_ref = (
@@ -4159,18 +4294,24 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset
             if not later:
                 deleted_cards = [span.get('conversation_id') for span in row.get('deleted_spans') or []]
                 cards = session_audio_purge_jobs.replaceable_cards(tx, client, uid, deleted_cards, rid)
-        now = datetime.now(timezone.utc)
         # A donor goes with the recording, so its record says the same.
         scope = (intent.to_dict() or {}).get(DELETE_SCOPE) if intent.exists else NOT_BY_PERSON
-        if not intent.exists:
-            tx.set(tombstones.document(rid), {**deletion_metadata(rid, row, now), **scope_fields(scope)})
+        for owner in owners:
+            snapshot = snapshots[owner]
+            data = snapshot.to_dict() or {}
+            if not marks[owner].exists:
+                tx.set(
+                    tombstones.document(owner),
+                    {
+                        **deletion_metadata(owner, data, now),
+                        **scope_fields(scope if owner == rid or owner in donors else NOT_BY_PERSON),
+                        'recording_purge': True,
+                        'recording_claimants': conversation_tombstones.recording_claimants(data),
+                    },
+                )
         for donor in donors:
             snapshot = donor_rows[donor]
             donor_row = (snapshot.to_dict() or {}) if snapshot.exists else {}
-            if not donor_intents[donor]:
-                # The donor's own deletion intent: its batch purge requires it, and handoff,
-                # live upload and merge publication refuse a tombstoned donor.
-                tx.set(tombstones.document(donor), {**deletion_metadata(donor, donor_row, now), **scope_fields(scope)})
             stale = _custody_clear(donor_row)
             if snapshot.exists and (stale or not (donor_row.get('deleted') and donor_row.get('v3_audio_erased'))):
                 tx.update(conversations_ref.document(donor), {**stale, 'deleted': True, 'v3_audio_erased': True})
@@ -4184,25 +4325,25 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset
         if lineage:
             # The erased donor leaves its successor's lineage, so no later delete or merge resolves it.
             tx.update(successor_ref, lineage)
-        unsettled = [source for source in dict.fromkeys([*go_sources, *go_audio]) if source not in settled]
-        batch = unsettled[:AUDIO_PURGE_SOURCE_BATCH]
         for source in batch:
+            if source in waiting or source in blocked_go:
+                continue
             if source in go_sources:
                 # Go Batch keeps its own copy of the words it published to each of these.
                 go_conversation_purge.arm(tx, client, uid, source, go_sources[source], owner_deleted=True)
             if source in go_audio and not proven[source].get('v3_audio_erased'):
                 tx.update(conversations_ref.document(source), {'v3_audio_erased': True})
-        go_audio += go_audio_unowned
+        go_audio += unowned
         updates: dict[str, Any] = {'deleted': True, 'v3_audio_erased': True}
         if custody:
             updates.update(_custody_clear(row))
-        if donors != list(row.get(AUDIO_PURGE_DONORS_FIELD) or []):
-            updates[AUDIO_PURGE_DONORS_FIELD] = donors
+        if donors + waiting != list(row.get(AUDIO_PURGE_DONORS_FIELD) or []):
+            updates[AUDIO_PURGE_DONORS_FIELD] = donors + waiting
         if go_audio != list(row.get(AUDIO_PURGE_GO_SOURCES_FIELD) or []):
             updates[AUDIO_PURGE_GO_SOURCES_FIELD] = go_audio
-        if owed == 'inline' and defer_intake_purge:
+        if defer_intake_purge and (owed == 'inline' or owed == 'armed' and any(not marks[d].exists for d in donors)):
             for owner in owners:
-                if not armed[owner]:
+                if not armed[owner] and (owed == 'inline' or not marks[owner].exists):
                     # Each owner's tombstone above is the obligation runner's deletion intent.
                     tx.set(job_ref(client, uid, owner), arm_fields(uid, owner))
                     armed[owner] = True
@@ -4222,13 +4363,18 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset
         purge = AudioPurgeClaim(
             custody_invalidated=custody, intakes=intakes, donor_ids=tuple(donors), go_source_ids=tuple(go_audio)
         )
-        return purge, batch if more else []
+        return purge, (unsettled[len(batch) :], _merged_ids(row, rid)) if more else []
 
     purge, more = claim(client.transaction())
     custody_invalidated = purge and purge.custody_invalidated
     while purge and more:
-        settled.update(more)
+        remaining, initial_ids = more
         purge, more = claim(client.transaction())
+    if more is None:
+        # Count a committed deferral once, even if Firestore retried the transaction.
+        metrics.AUDIO_PURGES.labels('blocked').inc()
+    if verify is not None:
+        return purge
     # The first commit clears the custody, so a later one no longer sees it.
     return replace(purge, custody_invalidated=custody_invalidated) if purge else False
 
