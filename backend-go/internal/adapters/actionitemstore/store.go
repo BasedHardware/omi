@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"slices"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/actionitems"
@@ -144,18 +145,14 @@ func (s *Store) Get(ctx context.Context, call apix.Call, id string, checkSource 
 	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
 		var err error
 		fields, found, err = getItem(tx.Get, id)
-		if err != nil || !checkSource || !found || fields.Deleted() || fields["conversation_id"] == nil {
+		if err != nil || !checkSource || !found || fields.Deleted() {
 			return err
 		}
-		source, ok := fields["conversation_id"].(string)
-		if !ok || !docstore.StorableID(source) {
-			return actionitems.ErrMarkersUnavailable
-		}
-		deleted, err := tx.DeletedConversations([]string{source})
+		visible, err := visibleRows(tx, []rules.Row{{ID: id, Fields: fields}})
 		if err != nil {
-			return actionitems.ErrMarkersUnavailable
+			return err
 		}
-		if deleted[source] {
+		if len(visible) == 0 {
 			fields, found = nil, false
 		}
 		return nil
@@ -192,6 +189,15 @@ func (s *Store) Conversation(ctx context.Context, call apix.Call, id string) (Co
 	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
 		var err error
 		state, err = conversationState(tx.Get, id)
+		if err == nil && state.Visible {
+			removed, e := tx.DeletedConversations([]string{id})
+			if e != nil {
+				return actionitems.ErrMarkersUnavailable
+			}
+			if removed[id] {
+				state = ConversationState{}
+			}
+		}
 		return err
 	})
 	return state, err
@@ -224,4 +230,65 @@ func classifyWrite(err error) error {
 		return errors.Join(ErrContention, err)
 	}
 	return err
+}
+
+// Visible runs after pagination so hidden rows cannot pull the next page forward.
+func (s *Store) Visible(ctx context.Context, call apix.Call, rows []rules.Row) ([]rules.Row, error) {
+	var result []rules.Row
+	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
+		var err error
+		result, err = visibleRows(tx, rows)
+		return err
+	})
+	return result, err
+}
+
+func visibleRows(tx docstore.TenantReadTx, rows []rules.Row) ([]rules.Row, error) {
+	return filterSources(rows, func(ids []string) ([]docstore.Snapshot, error) { return tx.GetMany("deleted_conversations", ids) })
+}
+
+func filterSources(rows []rules.Row, read func([]string) ([]docstore.Snapshot, error)) ([]rules.Row, error) {
+	var ids []string
+	groups := make([][]string, len(rows))
+	for i, row := range rows {
+		group := rules.OtherSources(row.Fields)
+		if raw := row.Fields[rules.FieldConversationID]; raw != nil {
+			id, _ := raw.(string)
+			group = append(group, id)
+		}
+		groups[i] = group
+		for _, id := range group {
+			if docstore.StorableID(id) {
+				ids = append(ids, id)
+			}
+		}
+	}
+	removed := map[string]bool{}
+	for batch := range slices.Chunk(ids, 500) {
+		markers, err := read(batch)
+		if err != nil {
+			return nil, actionitems.ErrMarkersUnavailable
+		}
+		for i, m := range markers {
+			if m.Exists {
+				removed[batch[i]] = rules.Truthy(m.Fields["kept_by_merge"]) || rules.Truthy(m.Fields["sync_merged_into"])
+			}
+		}
+	}
+	result := make([]rules.Row, 0, len(rows))
+	for i, row := range rows {
+		if _, gone := removed[row.Fields.Text(rules.FieldConversationID)]; gone {
+			continue
+		}
+		valid, live := true, len(groups[i]) == 0
+		for _, id := range groups[i] {
+			valid = valid && docstore.StorableID(id)
+			merged, gone := removed[id]
+			live = live || !gone || merged
+		}
+		if valid && live {
+			result = append(result, row)
+		}
+	}
+	return result, nil
 }

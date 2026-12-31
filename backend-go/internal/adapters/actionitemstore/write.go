@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/actionitems"
 	"github.com/BasedHardware/omi/backend-go/internal/api/actionitems/rules"
@@ -11,11 +12,8 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
-// commit runs one fenced write transaction under the three brackets every write of this
-// collection carries, in this order: the effects job is recorded, the writer ticket is
-// taken, the transaction runs, the ticket is released (whatever happened), the list version
-// is bumped when a document changed, and the effects job is activated (or, when this request
-// recorded it and nothing changed, removed).
+// commit admits effects before the transaction and holds the writer ticket
+// from staging the changes through the final commit or abort.
 //
 // apply must be safe to repeat: Firestore reruns it when the transaction is retried. It
 // reports whether it staged any document change.
@@ -25,18 +23,30 @@ func (s *Store) commit(ctx context.Context, call apix.Call, plan effectsPlan, ap
 	if err != nil {
 		return err
 	}
-	held := s.beginTicket(ctx, owner)
+	// Acquire at most once across retries. A plain update that stages
+	// nothing does not enter Python's document write fence.
+	var held *ticket
 	var changed bool
 	err = s.docs.Fenced(ctx, call, owner, func(tx *docstore.Tx) error {
 		var applyErr error
 		changed, applyErr = apply(tx)
+		if applyErr == nil && held == nil && (changed || plan.deduplicate) {
+			t := s.beginTicket(ctx, owner)
+			held = &t
+		}
 		return applyErr
 	})
-	s.finishTicket(ctx, owner, held)
+	if held != nil {
+		s.finishTicket(ctx, owner, *held)
+	}
 	if err != nil {
 		return classifyWrite(err)
 	}
-	if changed {
+	if plan.batchChanged != nil {
+		if changed {
+			*plan.batchChanged = true
+		}
+	} else if changed || plan.deduplicate {
 		s.bumpListVersion(ctx, owner)
 	}
 	refreshDescription := plan.mutation == rules.MutationUpdate && len(plan.vectorIDs) > 0
@@ -88,6 +98,11 @@ func (s *Store) Create(ctx context.Context, call apix.Call, order CreateOrder) (
 			return false, sourceErr
 		}
 		documents := order.Build(rules.Stamp{Now: order.Now, IdempotencyKey: order.IdempotencyKey, AccountGeneration: generation})
+		for _, fields := range documents {
+			if err := validateLinks(mutationGet(tx, owner), fields, &generation, false); err != nil {
+				return false, err
+			}
+		}
 		rows, err := stage(tx, owner, ids, documents)
 		created = Created{Rows: rows}
 		return len(rows) > 0, err
@@ -105,7 +120,7 @@ func (s *Store) Create(ctx context.Context, call apix.Call, order CreateOrder) (
 	return created, s.settleEffects(ctx, owner, admitted, true)
 }
 
-// stage sets one new document per id and returns the rows as written.
+// stage creates one new document per id and returns the rows as written.
 func stage(tx *docstore.Tx, owner string, ids []string, documents []rules.Fields) ([]rules.Row, error) {
 	rows := make([]rules.Row, 0, len(documents))
 	for i, fields := range documents {
@@ -113,7 +128,7 @@ func stage(tx *docstore.Tx, owner string, ids []string, documents []rules.Fields
 		if err != nil {
 			return nil, err
 		}
-		if setErr := tx.Set(ref, map[string]any(fields)); setErr != nil {
+		if setErr := tx.Create(ref, map[string]any(fields)); setErr != nil {
 			return nil, setErr
 		}
 		rows = append(rows, rules.Row{ID: ids[i], Fields: fields})
@@ -153,7 +168,7 @@ func findByIdempotencyKey(tx *docstore.Tx, owner, key string, generation int64) 
 	if err != nil {
 		return rules.Row{}, false, err
 	}
-	rows, err := scanItems(tx.ScanChildren, parent, itemScan{filters: filters, fields: fields, maxDocs: rules.ScanPage, raw: true})
+	rows, err := scanItems(tx.ScanChildren, parent, itemScan{filters: filters, fields: fields, maxDocs: int(^uint(0) >> 1), raw: true})
 	if err != nil {
 		return rules.Row{}, false, err
 	}
@@ -209,6 +224,62 @@ func removalPending(tx *docstore.Tx, owner, conversationID string) (bool, error)
 	return tx.Get(ref, &marker)
 }
 
+// Sync follows request order, including repeated edits to one task. Each
+// document write holds its own ticket. One list bump covers the committed prefix.
+func (s *Store) Sync(ctx context.Context, call apix.Call, entries []rules.SyncEntry, now time.Time) ([]rules.Access, error) {
+	ids := make([]string, len(entries))
+	for i, entry := range entries {
+		ids[i] = entry.ID
+	}
+	rows, err := s.GetMany(ctx, call, ids)
+	if err != nil {
+		return nil, err
+	}
+	owner := call.Tenant()
+	access := make([]rules.Access, len(entries))
+	changed := false
+	defer func() {
+		if changed {
+			s.bumpListVersion(ctx, owner)
+		}
+	}()
+	for i, entry := range entries {
+		access[i] = rules.Admit(rows[i] != nil, rows[i])
+		patch := rules.SyncPatch(entry, now)
+		if access[i] != rules.AccessAllowed || len(patch) == 0 {
+			continue
+		}
+		plan := effectsPlan{mutation: rules.MutationSync, ids: []string{entry.ID}, part: i, batchChanged: &changed}
+		if entry.Description != nil {
+			plan.vectorIDs = plan.ids
+		}
+		var write rules.Write
+		err = s.commit(ctx, call, plan, func(tx *docstore.Tx) (bool, error) {
+			current, found, err := getItem(mutationGet(tx, owner), entry.ID)
+			if err != nil {
+				return false, err
+			}
+			access[i] = rules.Admit(found, current)
+			if access[i] != rules.AccessAllowed {
+				return false, nil
+			}
+			write = rules.SyncWrite(current, patch, now)
+			ref, err := itemRef(owner, entry.ID)
+			if err != nil {
+				return false, err
+			}
+			return true, tx.Update(ref, map[string]any(write.Fields))
+		})
+		if err != nil {
+			return nil, err
+		}
+		if done, ok := write.Fields[rules.FieldCompleted].(bool); ok && access[i] == rules.AccessAllowed {
+			s.mirrorCompletion(ctx, call, entry.ID, write.After, done)
+		}
+	}
+	return access, nil
+}
+
 // Mutate applies one decision per id, all in one transaction: every row is read, every
 // decision is made against the state it would overwrite, and either all writes commit or
 // none do. It returns the decisions in id order.
@@ -232,6 +303,14 @@ func (s *Store) Mutate(ctx context.Context, call apix.Call, mutation rules.Mutat
 			write, err := decide(id, found[i], current[i])
 			if err != nil {
 				return false, err
+			}
+			if mutation == rules.MutationUpdate {
+				if _, _, touched := rules.LinksOf(current[i], write.Fields); touched {
+					same := current[i]["goal_id"] == write.After["goal_id"] && current[i]["workstream_id"] == write.After["workstream_id"]
+					if err := validateLinks(mutationGet(tx, owner), write.After, nil, same); err != nil {
+						return false, err
+					}
+				}
 			}
 			writes[i] = write
 			if !write.Changed {
@@ -263,9 +342,17 @@ const deleteChunk = actionitems.DeleteChunk
 // ever half applied.
 func (s *Store) Delete(ctx context.Context, call apix.Call, mutation rules.Mutation, ids []string, screen Screen) error {
 	owner := call.Tenant()
+	// Python tickets each batch but invalidates the list once. Also invalidate
+	// a committed prefix if a later batch fails.
+	deleted := false
+	defer func() {
+		if deleted {
+			s.bumpListVersion(ctx, owner)
+		}
+	}()
 	for part, start := 0, 0; start < len(ids); part, start = part+1, start+deleteChunk {
 		chunk := ids[start:min(len(ids), start+deleteChunk)]
-		plan := effectsPlan{mutation: mutation, ids: chunk, part: part}
+		plan := effectsPlan{mutation: mutation, ids: chunk, part: part, batchChanged: &deleted}
 		err := s.commit(ctx, call, plan, func(tx *docstore.Tx) (bool, error) {
 			return deleteRows(tx, owner, chunk, screen)
 		})
@@ -278,13 +365,15 @@ func (s *Store) Delete(ctx context.Context, call apix.Call, mutation rules.Mutat
 
 func deleteRows(tx *docstore.Tx, owner string, ids []string, screen Screen) (bool, error) {
 	rows := make([]rules.Fields, len(ids))
+	hidden := make([]bool, len(ids))
 	for i, id := range ids {
 		fields, found, err := getItem(mutationGet(tx, owner), id)
 		if err != nil {
 			return false, err
 		}
-		if found && !fields.Hidden() {
-			rows[i] = fields // A hidden task stays, and is screened like one that does not exist.
+		hidden[i] = found && fields.Hidden()
+		if found && !hidden[i] {
+			rows[i] = fields
 		}
 	}
 	if screen != nil {
@@ -294,7 +383,7 @@ func deleteRows(tx *docstore.Tx, owner string, ids []string, screen Screen) (boo
 	}
 	changed := false
 	for i, id := range ids {
-		if rows[i] == nil {
+		if hidden[i] {
 			continue
 		}
 		ref, err := itemRef(owner, id)
@@ -307,4 +396,48 @@ func deleteRows(tx *docstore.Tx, owner string, ids []string, screen Screen) (boo
 		changed = true
 	}
 	return changed, nil
+}
+
+// Check resolves the caller's proposed links before an item write.
+func (s *Store) Check(ctx context.Context, call apix.Call, goal, stream *string) error {
+	fields := rules.Fields{}
+	if goal != nil {
+		fields["goal_id"] = *goal
+	}
+	if stream != nil {
+		fields["workstream_id"] = *stream
+	}
+	return s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error { return validateLinks(tx.Get, fields, nil, true) })
+}
+
+// Recheck relationships before commit, including the generation for new tasks.
+func validateLinks(get tenantGet, fields rules.Fields, generation *int64, allowEnded bool) error {
+	for _, kind := range []string{"goal", "workstream"} {
+		id, ok := fields[kind+"_id"].(string)
+		if !ok {
+			continue
+		}
+		var linked map[string]any
+		exists, err := get([]string{kind + "s", id}, &linked)
+		if err != nil {
+			return actionitems.ErrLinksUnavailable
+		}
+		if !exists {
+			return &actionitems.LinkConflictError{Message: kind + " does not exist"}
+		}
+		stored, _ := linked["account_generation"].(int64)
+		if generation != nil && stored != *generation {
+			return &actionitems.LinkConflictError{Message: kind + " account generation mismatch"}
+		}
+		if kind == "goal" && !allowEnded {
+			status := linked["status"]
+			if status == "achieved" || status == "abandoned" || status == nil && linked["is_active"] == false {
+				return &actionitems.LinkConflictError{Message: "ended goal cannot receive new task links"}
+			}
+		}
+		if kind == "workstream" && linked["goal_id"] != fields["goal_id"] {
+			return &actionitems.LinkConflictError{Message: "task goal_id must match workstream goal_id"}
+		}
+	}
+	return nil
 }

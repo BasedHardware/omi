@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/workstreams"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 const workstreamCollection = "workstreams"
@@ -159,9 +161,48 @@ func (s *Store) ListEvents(ctx context.Context, call apix.Call, page workstreams
 	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
 		var err error
 		events, err = listEvents(tx, page)
+		if err == nil {
+			events, err = visibleEvents(tx, events)
+		}
 		return err
 	})
 	return events, err
+}
+
+// Check the evidence of the selected window without refilling filtered slots.
+func visibleEvents(tx docstore.TenantReadTx, events []workstreams.Event) ([]workstreams.Event, error) {
+	var ids []string
+	for _, event := range events {
+		for _, ref := range event.Evidence {
+			if ref.Kind == "conversation" {
+				ids = append(ids, ref.ID)
+			}
+		}
+	}
+	removed := map[string]bool{}
+	for batch := range slices.Chunk(ids, 500) {
+		markers, err := tx.GetMany("deleted_conversations", batch)
+		if err != nil {
+			return nil, &apix.Error{Status: 503, Reason: workstreams.ReasonEventVisibility, Detail: "Events temporarily unavailable"}
+		}
+		for i, m := range markers {
+			if m.Exists && !pyvalue.Truthy(m.Fields["kept_by_merge"]) && !pyvalue.Truthy(m.Fields["sync_merged_into"]) {
+				removed[batch[i]] = true
+			}
+		}
+	}
+	return slices.DeleteFunc(events, func(event workstreams.Event) bool {
+		linked := false
+		for _, ref := range event.Evidence {
+			if ref.Kind == "conversation" {
+				if !removed[ref.ID] {
+					return false
+				}
+				linked = true
+			}
+		}
+		return linked
+	}), nil
 }
 
 func listEvents(tx docstore.TenantReadTx, page workstreams.EventPage) ([]workstreams.Event, error) {

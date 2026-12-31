@@ -81,3 +81,27 @@ func TestJournalWorkflowControl(t *testing.T) {
 		t.Fatalf("read mode: %v, %v", event, err)
 	}
 }
+
+func TestEventVisibilityAfterLimit(t *testing.T) {
+	t.Parallel()
+	b := docstoretest.Open(t)
+	s := New(b.Store, clock.System{}, nil)
+	call := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Class: apix.AuthFirebaseUser, Tenant: "owner"}})
+	for path, data := range map[string]map[string]any{"workstreams/s": {"latest_event_sequence": 0}, "deleted_conversations/gone": {"deleted": true}, "deleted_conversations/merged": {"sync_merged_into": "live"}} {
+		if _, err := b.Raw.Doc("users/owner/"+path).Set(t.Context(), data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []string{"gone", "merged", "live"} {
+		_, err := s.AppendEvent(t.Context(), call, workstreams.EventAppend{WorkstreamID: "s", Key: id, Proposal: workstreams.EventProposal{Kind: "conversation", Summary: id, Sensitivity: "normal", Evidence: []workstreams.EvidenceRef{{Kind: "conversation", ID: id, Scope: "canonical", SegmentIDs: []string{}}}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for limit := 1; limit <= 3; limit++ {
+		rows, err := s.ListEvents(t.Context(), call, workstreams.EventPage{WorkstreamID: "s", Limit: limit})
+		if err != nil || rows == nil || len(rows) != limit-1 || limit > 1 && rows[0].Summary != "merged" {
+			t.Fatalf("limit %d: %v %v", limit, rows, err)
+		}
+	}
+}

@@ -48,6 +48,7 @@ type Budget struct {
 // return after the offset; the route passes its page size plus one. A Limit of zero means
 // as many as the hard cap allows.
 type ListQuery struct {
+	CheckSources   bool
 	ConversationID *string
 	Completed      *bool
 	Start, End     *time.Time
@@ -127,6 +128,8 @@ type Share struct {
 
 // Reader reads the caller's action items. Every method runs behind the deletion fence.
 type Reader interface {
+	// Visible checks the source markers of a projected page, including cache hits.
+	Visible(context.Context, apix.Call, []rules.Row) ([]rules.Row, error)
 	// Get optionally checks the source marker in the same snapshot as the task.
 	Get(ctx context.Context, call apix.Call, id string, checkSource bool) (rules.Fields, bool, error)
 	// GetMany returns the rows for ids in order; a nil entry is a row that does not exist.
@@ -155,6 +158,8 @@ type MutationOptions struct {
 // keeps the list caches coherent.
 type Writer interface {
 	Create(ctx context.Context, call apix.Call, order CreateOrder) (Created, error)
+	// Sync applies each eligible entry independently, returning access in request order.
+	Sync(ctx context.Context, call apix.Call, entries []rules.SyncEntry, now time.Time) ([]rules.Access, error)
 	// Mutate applies one decision per id in one transaction: all writes commit or none.
 	Mutate(ctx context.Context, call apix.Call, mutation rules.Mutation, ids []string, options MutationOptions, decide Decide) ([]rules.Write, error)
 	// Delete removes rows in transactions of at most 499, each screened atomically.

@@ -1,6 +1,7 @@
 package actionitems
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -134,6 +135,10 @@ func (u unit) list(ctx context.Context, call apix.Call, req listRequest) (apix.O
 	}
 	if cacheable {
 		if etag, cached, hit := u.p.Cache.LoadPage(ctx, call, pinned, key); hit {
+			cached, etag, err := u.visiblePage(ctx, call, cached, etag)
+			if err != nil {
+				return apix.Output{}, known(err)
+			}
 			if rules.IfNoneMatch(req.ifNoneMatch, etag) {
 				return apix.Output{Status: 304, Header: cacheHeaders(etag)}, nil
 			}
@@ -141,7 +146,7 @@ func (u unit) list(ctx context.Context, call apix.Call, req listRequest) (apix.O
 		}
 	}
 	result, err := u.p.Reader.List(ctx, call, ListQuery{
-		ConversationID: req.conversationID, Completed: req.completed, Start: req.start, End: req.end,
+		CheckSources: true, ConversationID: req.conversationID, Completed: req.completed, Start: req.start, End: req.end,
 		DueStart: req.dueStart, DueEnd: req.dueEnd, Limit: req.limit + 1, Offset: req.offset,
 		Budget: u.budget(u.cfg.Clock.Now()),
 	})
@@ -149,7 +154,16 @@ func (u unit) list(ctx context.Context, call apix.Call, req listRequest) (apix.O
 		return apix.Output{}, known(err)
 	}
 	page := rules.Paginate(result.Rows, req.limit, result.Truncated)
-	wire := listWire{ActionItems: wireRows(page.Rows, true), HasMore: page.HasMore, Truncated: page.Truncated}
+	visible, err := u.p.Reader.Visible(ctx, call, page.Rows)
+	if err != nil {
+		return apix.Output{}, known(err)
+	}
+	sources := map[string][]string{}
+	for _, row := range visible {
+		sources[row.ID] = rules.OtherSources(row.Fields)
+		row.Fields[rules.FieldProvenance] = []any{}
+	}
+	wire := listWire{ActionItems: wireRows(visible, true), HasMore: page.HasMore, Truncated: page.Truncated}
 	if page.Truncated {
 		// A page the budget cut short is not the answer for this version: it gets no entity
 		// tag and is never cached.
@@ -164,7 +178,11 @@ func (u unit) list(ctx context.Context, call apix.Call, req listRequest) (apix.O
 		return apix.Output{}, err
 	}
 	if cacheable {
-		u.p.Cache.StorePage(ctx, call, pinned, key, etag, encoded)
+		private, err := cacheSources(encoded, sources)
+		if err != nil {
+			return apix.Output{}, err
+		}
+		u.p.Cache.StorePage(ctx, call, pinned, key, etag, private)
 	}
 	return apix.Output{Body: json.RawMessage(encoded), Header: cacheHeaders(etag)}, nil
 }
@@ -187,6 +205,10 @@ func (u unit) search(ctx context.Context, call apix.Call, req searchRequest) (it
 			rows = append(rows, rules.Row{ID: ids[i], Fields: fields})
 		}
 	}
+	rows, err = u.p.Reader.Visible(ctx, call, rows)
+	if err != nil {
+		return itemsWire{}, known(err)
+	}
 	return itemsWire{ActionItems: wireRows(rows, false)}, nil
 }
 
@@ -195,11 +217,10 @@ func (u unit) ids(ctx context.Context, call apix.Call, completed *bool) (apix.Ou
 	if err != nil {
 		return apix.Output{}, known(err)
 	}
-	out := apix.Output{Body: idsWire{IDs: append([]string{}, ids...), CompletedScope: completed}}
 	if truncated {
-		out.Header = map[string]string{headerTruncated: "true"}
+		return apix.Output{}, known(ErrMarkersUnavailable)
 	}
-	return out, nil
+	return apix.Output{Body: idsWire{IDs: append([]string{}, ids...), CompletedScope: completed}}, nil
 }
 
 // gate is the conversation routes' access check: 404 for a conversation the caller cannot
@@ -238,4 +259,67 @@ func (u unit) conversationCount(ctx context.Context, call apix.Call, conversatio
 		return countsWire{}, known(err)
 	}
 	return countsWire{Total: counts.Total, Completed: counts.Completed, Incomplete: counts.Incomplete}, nil
+}
+
+// Keep the exact JSON numbers on a Redis round trip. The private provenance
+// contains only conversation references and is never part of the public ETag.
+type cachedList struct {
+	Items     []rules.Fields `json:"action_items"`
+	HasMore   bool           `json:"has_more"`
+	Truncated bool           `json:"truncated"`
+}
+
+func decodeCached(data []byte) (cachedList, error) {
+	var page cachedList
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.UseNumber()
+	err := d.Decode(&page)
+	return page, err
+}
+
+func cacheSources(data []byte, sources map[string][]string) ([]byte, error) {
+	page, err := decodeCached(data)
+	if err != nil {
+		return nil, err
+	}
+	for _, item := range page.Items {
+		refs := []any{}
+		seen := map[string]bool{}
+		for _, id := range sources[item.Text("id")] {
+			if !seen[id] {
+				refs = append(refs, map[string]string{"kind": "conversation", "id": id})
+				seen[id] = true
+			}
+		}
+		item[rules.FieldProvenance] = refs
+	}
+	return json.Marshal(page)
+}
+
+func (u unit) visiblePage(ctx context.Context, call apix.Call, data []byte, etag string) ([]byte, string, error) {
+	page, err := decodeCached(data)
+	if err != nil {
+		return nil, "", err
+	}
+	rows := make([]rules.Row, len(page.Items))
+	for i, item := range page.Items {
+		if item == nil {
+			return nil, "", fmt.Errorf("empty cached action item")
+		}
+		rows[i] = rules.Row{ID: item.Text("id"), Fields: item}
+	}
+	visible, err := u.p.Reader.Visible(ctx, call, rows)
+	if err != nil {
+		return nil, "", known(err)
+	}
+	page.Items = make([]rules.Fields, 0, len(visible))
+	for _, row := range visible {
+		row.Fields[rules.FieldProvenance] = []any{}
+		page.Items = append(page.Items, row.Fields)
+	}
+	body, err := json.Marshal(page)
+	if err == nil && len(rows) != len(visible) {
+		etag, err = ETag(body)
+	}
+	return body, etag, err
 }

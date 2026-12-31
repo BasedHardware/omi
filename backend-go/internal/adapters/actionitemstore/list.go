@@ -132,6 +132,7 @@ func (s *Store) list(ctx context.Context, call apix.Call, q ListQuery, hosted bo
 
 // bucketReader reads the buckets of one list query inside one fenced read.
 type bucketReader struct {
+	search    bool
 	hosted    bool
 	tx        *docstore.Tx
 	owner     string
@@ -155,7 +156,7 @@ func (r bucketReader) rows(ctx context.Context, need int) ([]rules.Row, error) {
 		// list first asks two counts whether any such row exists and skips the scan when
 		// none does. A filtered list always scans, as the Python list does.
 		legacy := true
-		if filters, _ := base(r.query); len(filters) == 0 {
+		if filters, _ := base(r.query); len(filters) == 0 || r.search && *r.documents < rules.ScanBudget(need) {
 			if legacy, err = r.hasLegacyRows(ctx); err != nil {
 				return nil, err
 			}
@@ -168,7 +169,7 @@ func (r bucketReader) rows(ctx context.Context, need int) ([]rules.Row, error) {
 			active = rules.MergeLegacy(active, scanned, need)
 		}
 	}
-	if len(active) >= need || !r.meter.open() {
+	if r.search || len(active) >= need || !r.meter.open() {
 		return active, nil
 	}
 	done := true
@@ -215,7 +216,7 @@ func countReads(n int64) int {
 // bucket reads the rows of one completion bucket, ranked, at most want of them.
 func (r bucketReader) bucket(completed *bool, want int) ([]rules.Row, error) {
 	budget := rules.ScanBudget(want)
-	if want > 0 && !*completed && r.query.DueStart == nil && r.query.DueEnd == nil {
+	if !r.search && want > 0 && !*completed && r.query.DueStart == nil && r.query.DueEnd == nil {
 		// Only a due range streams in list order. Any other prefix is cut by document id or
 		// creation date: ranking it hides urgent tasks and makes pages overlap and skip.
 		// Rank the whole open set, then cut the page.
@@ -239,8 +240,12 @@ func (r bucketReader) scan(completed *bool, maxDocs int) ([]rules.Row, error) {
 	if err != nil {
 		return nil, err
 	}
+	fields := rules.ListProjection()
+	if !r.hosted && r.query.CheckSources {
+		fields = append(fields, "source_conversation_id", "evidence_refs", rules.FieldProvenance)
+	}
 	rows, err := scanItems(r.tx.ScanChildren, parent, itemScan{
-		filters: filters, orders: orders, fields: rules.ListProjection(), maxDocs: maxDocs,
+		filters: filters, orders: orders, fields: fields, maxDocs: maxDocs,
 		meter: r.meter, documents: r.documents, hosted: r.hosted,
 	})
 	return rows, err
@@ -268,9 +273,9 @@ type itemScan struct {
 // exhausted or the budget is spent.
 func scanItems[P any](readPage func(P, docstore.GroupScan) ([]docstore.ScanRow, error), parent P, scan itemScan) ([]rules.Row, error) {
 	var rows []rules.Row
-	// Hosted lexical search follows Python's implicit document ordering.
+	// Follow Python's implicit document ordering.
 	// Both created_at DESC indexes end in __name__ DESC.
-	desc := scan.hosted && len(scan.orders) > 0 && scan.orders[len(scan.orders)-1].Descending
+	desc := len(scan.orders) > 0 && scan.orders[len(scan.orders)-1].Descending
 	page := docstore.GroupScan{Collection: itemsCollection, Filters: scan.filters, Orders: scan.orders, Fields: scan.fields, DocumentIDDescending: desc}
 	for read := 0; read < scan.maxDocs; {
 		if scan.meter != nil && !scan.meter.open() {
@@ -332,6 +337,7 @@ func (s *Store) IDs(ctx context.Context, call apix.Call, completed *bool, budget
 	err = s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
 		scan := itemScan{fields: append(rules.HiddenReadFields(), rules.FieldCompleted, rules.FieldDeleted), maxDocs: int(^uint(0) >> 1), meter: m}
 		if completed != nil {
+			scan.fields = append(scan.fields, rules.FieldConversationID, "source_conversation_id", "evidence_refs", rules.FieldProvenance)
 			scan.filters = []docstore.Filter{{Field: rules.FieldCompleted, Operator: "==", Value: *completed}}
 		}
 		rows, scanErr := scanItems(tx.ScanChildren, []string(nil), scan)
@@ -339,7 +345,10 @@ func (s *Store) IDs(ctx context.Context, call apix.Call, completed *bool, budget
 			return scanErr
 		}
 		if completed != nil {
-			rows = rules.Live(rows)
+			rows, scanErr = visibleRows(tx, rules.Live(rows))
+			if scanErr != nil {
+				return scanErr
+			}
 		}
 		rows = slices.DeleteFunc(rows, func(row rules.Row) bool { return playback.Quarantined(row.Fields) })
 		ids = ids[:0]
@@ -354,7 +363,7 @@ func (s *Store) IDs(ctx context.Context, call apix.Call, completed *bool, budget
 // fullProjection is every field a single-item response can carry. A scan that must return
 // complete items selects it, because a fenced scan requires a projection.
 func fullProjection() []string {
-	return append(rules.ListProjection(), rules.FieldProvenance, rules.FieldDue, rules.FieldTaskID,
+	return append(rules.ListProjection(), rules.FieldProvenance, "source_conversation_id", "evidence_refs", rules.FieldDue, rules.FieldTaskID,
 		rules.FieldReminderOrigin, rules.FieldCreationReceipt, rules.FieldSharedFrom)
 }
 
@@ -362,8 +371,15 @@ func fullProjection() []string {
 // request that are not exported yet, and up to 100 already exported to Apple Reminders,
 // newest update first. Soft-deleted rows are left out of both.
 func (s *Store) PendingSync(ctx context.Context, call apix.Call) (pending, synced []rules.Row, err error) {
-	err = s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
-		requested, scanErr := scanItems(tx.ScanChildren, []string(nil), itemScan{
+	owner := call.Tenant()
+	parent, err := ownerRef(owner)
+	if err != nil {
+		return nil, nil, err
+	}
+	var held *ticket
+	var changed bool
+	err = s.docs.Fenced(ctx, call, owner, func(tx *docstore.Tx) error {
+		requested, scanErr := scanItems(tx.ScanChildren, parent, itemScan{
 			filters: []docstore.Filter{{Field: rules.FieldSyncRequested, Operator: "==", Value: true}},
 			fields:  fullProjection(), maxDocs: 50,
 		})
@@ -376,16 +392,66 @@ func (s *Store) PendingSync(ctx context.Context, call apix.Call) (pending, synce
 				pending = append(pending, row)
 			}
 		}
-		exported, scanErr := scanItems(tx.ScanChildren, []string(nil), itemScan{
+		exported, scanErr := scanItems(tx.ScanChildren, parent, itemScan{
 			filters: []docstore.Filter{
 				{Field: rules.FieldExportPlatform, Operator: "==", Value: "apple_reminders"},
 				{Field: rules.FieldExported, Operator: "==", Value: true},
 			},
 			fields: fullProjection(), maxDocs: 100,
 		})
+		if scanErr != nil {
+			return scanErr
+		}
 		synced = rules.SyncedOrder(rules.Live(exported))
-		return scanErr
+		shown, err := filterSources(slices.Concat(pending, synced), func(ids []string) ([]docstore.Snapshot, error) {
+			markers := make([]docstore.Snapshot, len(ids))
+			for i, id := range ids {
+				m := &markers[i]
+				var err error
+				m.Exists, err = mutationGet(tx, owner)([]string{"deleted_conversations", id}, &m.Fields)
+				if err != nil {
+					return nil, err
+				}
+			}
+			return markers, nil
+		})
+		if err != nil {
+			return err
+		}
+		visible := map[string]bool{}
+		for _, row := range shown {
+			visible[row.ID] = true
+		}
+		hidden := func(row rules.Row) bool { return !visible[row.ID] }
+		changed = false
+		now := s.clock.Now().UTC().Truncate(time.Microsecond)
+		for _, row := range pending {
+			if !hidden(row) || row.Fields.Locked() {
+				continue
+			}
+			ref, err := itemRef(owner, row.ID)
+			if err != nil {
+				return err
+			}
+			if held == nil {
+				t := s.beginTicket(ctx, owner)
+				held = &t
+			}
+			if err := tx.Update(ref, map[string]any{rules.FieldSyncRequested: false, rules.FieldUpdatedAt: now}); err != nil {
+				return err
+			}
+			changed = true
+		}
+		pending = slices.DeleteFunc(pending, hidden)
+		synced = slices.DeleteFunc(synced, hidden)
+		return nil
 	})
+	if held != nil {
+		s.finishTicket(ctx, owner, *held)
+	}
+	if err == nil && changed {
+		s.bumpListVersion(ctx, owner)
+	}
 	return pending, synced, err
 }
 
@@ -409,4 +475,26 @@ func (s *Store) Count(ctx context.Context, call apix.Call, conversationID string
 		return nil
 	})
 	return counts, err
+}
+
+// SearchCandidates mirrors the no-vector path in action_item_lexical_search.py.
+// Read finished tasks first against the shared budget, but rank open ones first.
+func (s *Store) SearchCandidates(ctx context.Context, call apix.Call) ([]rules.Row, error) {
+	now := s.clock.Now()
+	since := now.AddDate(0, 0, -365)
+	var result []rules.Row
+	err := s.readWithCounts(ctx, call, func(tx *docstore.Tx, owner string) error {
+		var documents int
+		reader := bucketReader{search: true, tx: tx, owner: owner, query: ListQuery{Start: &since}, documents: &documents, meter: s.meter(Budget{Deadline: now.Add(3 * time.Second), MaxDocuments: 2200})}
+		done := true
+		finished, err := reader.bucket(&done, 50)
+		if err != nil {
+			return err
+		}
+		documents = 0
+		open, err := reader.rows(ctx, 1000)
+		result = rules.Join(open, finished)
+		return err
+	})
+	return result, err
 }
