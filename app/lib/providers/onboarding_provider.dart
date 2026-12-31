@@ -703,7 +703,9 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
       if (_isDisposed || epoch != _scanEpoch) return;
       final granted = statuses.every((status) => status.isGranted);
       if (_searchNeedsLocation) {
-        hasLocationPermission = granted;
+        if (hasLocationPermission != granted || SharedPreferencesUtil().locationEnabled != granted) {
+          updateLocationPermission(granted);
+        }
         if (granted) _locationPermissionNeedsSettings = false;
       }
       updateBluetoothPermission(_searchNeedsLocation || granted);

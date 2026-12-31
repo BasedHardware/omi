@@ -930,12 +930,15 @@ void main() {
       expect(adapter.props['Device Pairing Settings Opened'],
           containsPair('failure_reason', 'location_permission_missing'));
 
+      expect(SharedPreferencesUtil().locationEnabled, isFalse);
       status = answer = 1;
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       for (var i = 0; i < 6; i++) {
         await tester.pump(const Duration(milliseconds: 100));
       }
+      expect(provider.hasLocationPermission, isTrue);
+      expect(SharedPreferencesUtil().locationEnabled, isTrue);
       expect(device.sources, contains('Onboarding'));
       expect(find.byType(PairingFailureCard), findsNothing);
       await tester.pumpWidget(const SizedBox());
