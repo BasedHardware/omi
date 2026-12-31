@@ -21,6 +21,8 @@ func (s *Store) ClearPreferredApp(ctx context.Context, call apix.Call) error {
 	return err
 }
 
+const geolocationTTL = 30 * time.Minute
+
 // CacheGeolocation stores a bounded location with the shared Redis expiry.
 func (s *Store) CacheGeolocation(ctx context.Context, call apix.Call, value users.Geolocation) (unchanged bool, err error) {
 	outcome := writeacct.Error
@@ -41,11 +43,15 @@ func (s *Store) CacheGeolocation(ctx context.Context, call apix.Call, value user
 	if ok && json.Unmarshal([]byte(raw), &prior) == nil && prior.Latitude != nil && prior.Longitude != nil &&
 		math.RoundToEven(*prior.Latitude*10000) == math.RoundToEven(*value.Latitude*10000) &&
 		math.RoundToEven(*prior.Longitude*10000) == math.RoundToEven(*value.Longitude*10000) {
-		outcome = writeacct.SkippedUnchanged
+		if renewed, err := s.redis.Expire(ctx, key, geolocationTTL); err == nil && renewed {
+			outcome = writeacct.SkippedUnchanged
+		} else if s.log != nil {
+			s.log.WarnContext(ctx, "geolocation cache renewal failed")
+		}
 		return true, nil
 	}
 	// Python swallows a failed cache write; the request still answers 200.
-	if err := s.redis.SetEX(ctx, key, geolocationJSON(value), 30*time.Minute); err != nil {
+	if err := s.redis.SetEX(ctx, key, geolocationJSON(value), geolocationTTL); err != nil {
 		if s.log != nil {
 			s.log.WarnContext(ctx, "geolocation cache write failed")
 		}
