@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 
 import pytest
 
+from database import conversation_batch_purge_jobs, session_audio_purge_jobs
 from database.recording_cuts import SEND_BLOCKED
 from tests.unit.test_go_session_audio import CID, KEYS, START, UID, save, world as world
 from utils.batch_pipeline import go_session_audio
@@ -244,6 +245,117 @@ def test_cut_racing_publish_erases_upload_keeps_owed_and_does_not_wake_old_recor
     assert world.states == {} and world.finished == 0
     assert world.relisted == []
     assert [path for path in world.client.rows if path[0] == 'session_audio_purge_jobs']
+
+
+def test_successful_cut_delete_persists_then_retires_cut_job(world, monkeypatch):
+    world.chunks = world.chunks[:1]
+    world.bucket.after = lambda *_: world.row.update(deleted_spans=[_span(0.0, 10.0)])
+    queue = conversation_batch_purge_jobs.SESSION_AUDIO_COLLECTION
+    events: list[str] = []
+    real_owe_cut = session_audio_purge_jobs.owe_cut
+    real_delete = go_session_audio.audio_purge.delete_generation
+    real_retire = session_audio_purge_jobs.retire
+
+    def track_owe_cut(*args, **kwargs):
+        events.append('owe_cut')
+        return real_owe_cut(*args, **kwargs)
+
+    def track_delete(blob):
+        events.append('delete')
+        assert any(p[0] == queue and 'cut' in row for p, row in world.client.rows.items())
+        return real_delete(blob)
+
+    def track_retire(job):
+        events.append('retire')
+        return real_retire(job)
+
+    monkeypatch.setattr(session_audio_purge_jobs, 'owe_cut', track_owe_cut)
+    monkeypatch.setattr(go_session_audio.audio_purge, 'delete_generation', track_delete)
+    monkeypatch.setattr(session_audio_purge_jobs, 'retire', track_retire)
+    assert save(guard=go_session_audio.SaverGuard(0, 0))['blocked'] == 1
+    assert not world.stored
+    assert events == ['owe_cut', 'delete', 'retire']
+    assert not [p for p, row in world.client.rows.items() if p[0] == queue and 'cut' in row]
+    assert sum(path[0] == queue for path in world.client.rows) == 1
+
+
+def test_non_raced_save_never_writes_cut_job(world, monkeypatch):
+    world.chunks = world.chunks[:1]
+    monkeypatch.setattr(session_audio_purge_jobs, 'owe_cut', lambda *_: pytest.fail('unexpected cut job'))
+    assert save(guard=go_session_audio.SaverGuard(0, 0))['stored'] == 1
+
+
+@pytest.mark.parametrize('replaced', [False, True])
+def test_failed_cut_delete_redrives_only_the_uploaded_generation(world, monkeypatch, replaced):
+    monkeypatch.setattr(go_session_audio.time, 'monotonic', lambda: 100.0)
+    world.row['recording'] = True
+    world.chunks = world.chunks[:1]
+    world.bucket.after = lambda *_: world.row.update(deleted_spans=[_span(0.0, 10.0)])
+    attempts = []
+
+    def fail(blob):
+        attempts.append(blob)
+        raise RuntimeError('gcs unavailable')
+
+    with monkeypatch.context() as patch:
+        patch.setattr(go_session_audio.audio_purge, 'delete_generation', fail)
+        with pytest.raises(RuntimeError, match='gcs unavailable'):
+            save(guard=go_session_audio.SaverGuard(0, 0))
+    first, second = attempts
+    assert first is second and world.finished == 0
+    queue = conversation_batch_purge_jobs.SESSION_AUDIO_COLLECTION
+    (path,) = [p for p, row in world.client.rows.items() if p[0] == queue and 'cut' in row]
+    assert world.client.rows[path]['cut'] == {
+        'cid': CID,
+        'bucket': world.bucket.name,
+        'name': first.name,
+        'generation': first.generation,
+    }
+    if replaced:
+        world.bucket.generations[first.name] += 1
+
+    def missing(**kwargs):
+        raise go_session_audio.NotFound('old generation gone')
+
+    def versioned(name, *, generation):
+        assert (name, generation) == (first.name, first.generation)
+        if replaced:
+            monkeypatch.setattr(first, 'reload', missing)
+        return first
+
+    monkeypatch.setattr(world.bucket, 'blob', versioned)
+    job = path[-1]
+    claim = conversation_batch_purge_jobs.claim_dispatch(job, collection=queue, firestore_client=world.client)
+    assert claim is not None
+
+    def erase(*_):
+        pytest.fail('unexpected prefix purge')
+
+    with pytest.raises(RuntimeError, match='cut purge callback not configured'):
+        session_audio_purge_jobs.run(job, claim[0], erase=erase, firestore_client=world.client)
+    assert path in world.client.rows
+    assert (
+        session_audio_purge_jobs.run(
+            job,
+            claim[0],
+            erase=erase,
+            erase_cut=go_session_audio.erase_cut_generation,
+            firestore_client=world.client,
+        )
+        == 'erased'
+    )
+    assert (first.name in world.bucket.names) == replaced
+    assert path not in world.client.rows and not world.relisted
+    assert (
+        session_audio_purge_jobs.run(
+            job,
+            claim[0],
+            erase=erase,
+            erase_cut=go_session_audio.erase_cut_generation,
+            firestore_client=world.client,
+        )
+        == 'missing'
+    )
 
 
 def test_failed_cut_erasure_retains_generation_and_obligation(world, monkeypatch):

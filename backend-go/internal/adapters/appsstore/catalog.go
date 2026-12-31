@@ -22,6 +22,9 @@ func (s *Store) scan(ctx context.Context, filters []docstore.Filter) ([]map[stri
 			return nil, err
 		}
 		for _, row := range rows {
+			if id, ok := row.Fields["id"].(string); !ok || row.Path != appsCollection+"/"+id {
+				continue
+			}
 			records = append(records, row.Fields)
 		}
 		if len(rows) < scanPage {
@@ -54,22 +57,39 @@ func (s *Store) ByID(ctx context.Context, call apix.Call, id string) (appscatalo
 	return app, ok, nil
 }
 
-// ByIDs reads the named apps that exist, a bounded "in" query at a time.
+// ByIDs reads the named apps that exist in bounded batches of up to 100 refs.
 func (s *Store) ByIDs(ctx context.Context, call apix.Call, ids []string) ([]appscatalog.App, error) {
 	if err := call.Err(); err != nil {
 		return nil, err
 	}
-	var records []map[string]any
-	for start := 0; start < len(ids); start += idsPerQuery {
-		chunk := ids[start:min(start+idsPerQuery, len(ids))]
-		found, err := s.scan(ctx, []docstore.Filter{{Field: "id", Operator: "in", Value: chunk}})
-		if err != nil {
-			return nil, err
+	refs := make([]docstore.Ref, 0, len(ids))
+	requested := make([]string, 0, len(ids))
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if seen[id] {
+			continue
 		}
-		records = append(records, found...)
+		seen[id] = true
+		ref, err := docstore.Doc(appsCollection, id)
+		if err != nil {
+			continue
+		}
+		refs = append(refs, ref)
+		requested = append(requested, id)
 	}
-	for i, record := range records {
-		records[i] = appscatalog.Redact(record)
+	snapshots, err := s.docs.ReadGlobals(ctx, refs)
+	if err != nil {
+		return nil, err
+	}
+	records := make([]map[string]any, 0, len(snapshots))
+	for i, snap := range snapshots {
+		if !snap.Exists {
+			continue
+		}
+		if storedID, ok := snap.Fields["id"].(string); !ok || storedID != requested[i] {
+			continue
+		}
+		records = append(records, appscatalog.Redact(snap.Fields))
 	}
 	return build(records), nil
 }

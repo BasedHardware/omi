@@ -2,7 +2,8 @@ package appscatalog
 
 import (
 	"context"
-	"time"
+	"maps"
+	"slices"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/appscatalog/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -32,8 +33,6 @@ type (
 type appList struct {
 	views     []view
 	hideLinks bool
-	// age is the snapshot's age; negative when the list is not snapshot-backed.
-	age time.Duration
 }
 
 // catalogGroup is one group of a grouped catalog response.
@@ -51,7 +50,6 @@ type catalogPage struct {
 	capability, category *rules.Option
 	groups               []catalogGroup
 	meta                 *catalogMeta
-	age                  time.Duration
 }
 
 type catalogMeta struct {
@@ -62,13 +60,17 @@ type catalogMeta struct {
 
 // approved serves GET /v1/approved-apps: the public catalog as a flat list.
 func (s *Service) approved(ctx context.Context, call apix.Call, request listRequest) (appList, error) {
-	views, snapshot, err := s.publicViews(ctx, call, request.reviews)
-	return appList{views: views, hideLinks: s.hidesLinks(request.client), age: snapshot.Age}, refused(err)
+	views, err := s.publicViews(ctx, call, request.reviews)
+	return appList{views: views, hideLinks: s.hidesLinks(request.client)}, refused(err)
 }
 
 // popular serves GET /v1/apps/popular: the approved popular apps, most installed first.
 func (s *Service) popular(ctx context.Context, call apix.Call, request listRequest) (appList, error) {
 	snapshot, err := s.ports.Catalog.Popular(ctx, call)
+	if err != nil {
+		return appList{}, refused(err)
+	}
+	snapshot.Apps, err = s.current(ctx, call, pointers(snapshot.Apps), nil)
 	if err != nil {
 		return appList{}, refused(err)
 	}
@@ -80,11 +82,13 @@ func (s *Service) popular(ctx context.Context, call apix.Call, request listReque
 	for i := range snapshot.Apps {
 		app := &snapshot.Apps[i]
 		if rules.Decide(rules.SurfacePopular, facts(app, deleting), rules.Viewer{UID: call.Tenant()}) == rules.Listed {
-			views = append(views, snapshotView(app, snapshot, true))
+			v := snapshotView(app, snapshot, true)
+			v.owner = call.Tenant() != "" && call.Tenant() == app.owner()
+			views = append(views, v)
 		}
 	}
 	views = pick(views, rules.ByInstalls(items(views)))
-	return appList{views: views, hideLinks: s.hidesLinks(request.client), age: snapshot.Age}, nil
+	return appList{views: views, hideLinks: s.hidesLinks(request.client)}, nil
 }
 
 // mine serves GET /v1/apps: the public catalog plus the viewer's own private and
@@ -98,12 +102,23 @@ func (s *Service) mine(ctx context.Context, call apix.Call, request listRequest)
 	if err != nil {
 		return appList{}, refused(err)
 	}
-	deleting, err := s.deleting(ctx, call, snapshot.Apps, viewer.own, viewer.granted)
+	hits := userCandidates(snapshot.Apps, viewer)
+	var extra []string
+	for _, id := range slices.Sorted(maps.Keys(viewer.enabled)) {
+		if _, held := snapshot.Installs[id]; !held {
+			extra = append(extra, id)
+		}
+	}
+	current, err := s.current(ctx, call, hits, extra)
+	if err != nil {
+		return appList{}, refused(err)
+	}
+	deleting, err := s.deleting(ctx, call, current)
 	if err != nil {
 		return appList{}, refused(err)
 	}
 	var shown []*App
-	for _, app := range userCandidates(snapshot.Apps, viewer) {
+	for _, app := range pointers(current) {
 		who := rules.Viewer{UID: call.Tenant(), Tester: viewer.grant.Is, Granted: viewer.grantedIDs[app.ID]}
 		if rules.Decide(rules.SurfaceUser, facts(app, deleting), who) == rules.Listed {
 			shown = append(shown, app)
@@ -116,7 +131,7 @@ func (s *Service) mine(ctx context.Context, call apix.Call, request listRequest)
 	if request.reviews {
 		views = pick(views, rules.ByWeightedRating(items(views)))
 	}
-	return appList{views: views, hideLinks: s.hidesLinks(request.client), age: snapshot.Age}, nil
+	return appList{views: views, hideLinks: s.hidesLinks(request.client)}, nil
 }
 
 // viewerSlice is what the viewer holds beyond the public catalog.
@@ -194,12 +209,12 @@ func (s *Service) Enabled(ctx context.Context, call apix.Call, _ struct{}) ([]st
 // catalog serves GET /v2/apps: one capability's page, one category's page, or every
 // capability group with a page each.
 func (s *Service) catalog(ctx context.Context, call apix.Call, request catalogRequest) (catalogPage, error) {
-	views, snapshot, err := s.publicViews(ctx, call, request.reviews)
+	views, err := s.publicViews(ctx, call, request.reviews)
 	if err != nil {
 		return catalogPage{}, refused(err)
 	}
 	all := items(views)
-	page := catalogPage{age: snapshot.Age}
+	page := catalogPage{}
 	switch {
 	case request.capability != "":
 		sorted := rules.ByScore(rules.InSection(all, request.capability))
@@ -238,13 +253,12 @@ func window(views []view, sorted []rules.Item, offset, limit int, filter string)
 // grouped serves GET /v2/apps/capability/{capability_id}/grouped: one capability's apps
 // grouped by master category.
 func (s *Service) grouped(ctx context.Context, call apix.Call, request groupedRequest) (catalogPage, error) {
-	views, snapshot, err := s.publicViews(ctx, call, request.reviews)
+	views, err := s.publicViews(ctx, call, request.reviews)
 	if err != nil {
 		return catalogPage{}, refused(err)
 	}
 	in := rules.InSection(items(views), request.capability)
 	page := catalogPage{
-		age:        snapshot.Age,
 		capability: &rules.Option{ID: request.capability, Title: capabilityTitle(request.capability)},
 	}
 	for _, group := range rules.GroupByMasterCategory(in, request.capability) {

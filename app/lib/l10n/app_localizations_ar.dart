@@ -15841,6 +15841,15 @@ class AppLocalizationsAr extends AppLocalizations {
   String get pairingConnected => 'متصل';
 
   @override
+  String get pairingEmptyWake => 'لا يوجد ضوء؟ اضغط زر Omi مرة واحدة. ما زال مطفأً؟ اشحنها.';
+
+  @override
+  String get pairingEmptyBlue => 'ضوء أزرق؟ افصل Omi عن هاتفك الآخر.';
+
+  @override
+  String get pairingEmptyRed => 'ضوء أحمر ثابت أو وامض؟ قرّب Omi من جهاز iPhone الخاص بك.';
+
+  @override
   String get pairingClosedCheckLight => 'لا يوجد ضوء؟ اضغط على الزر مرة واحدة لتشغيله.';
 
   @override

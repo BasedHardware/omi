@@ -328,13 +328,22 @@ SCHEDULED_FLOOR_RULE_STATIC: dict[str, Any] = {
 # demand (charts/monitoring/batch-cost/auto-floor-recording-rules.yaml). While that series
 # is absent or its last sample is 15 m old, the static schedule above answers. A range is
 # needed for the age check: an instant read drops the 5 m series between evaluations.
-SCHEDULED_FLOOR_RULE: dict[str, Any] = {
+SCHEDULED_FLOOR_RULE_CLAIMABLE: dict[str, Any] = {
     **SCHEDULED_FLOOR_RULE_STATIC,
     'metricsQuery': f"""{SCHEDULED_FLOOR_ANCHOR}+ scalar(
   max(last_over_time(omi:batch_gpu_auto_floor_replicas[15m]))
   or
   {SCHEDULED_FLOOR_STATIC}
 )""",
+}
+# Keep both prior forms pinned for upgrade. Only the fleet identity changes.
+SCHEDULED_FLOOR_RULE = {
+    **SCHEDULED_FLOOR_RULE_CLAIMABLE,
+    'seriesQuery': 'omi_batch_pipeline_worker_present{namespace!="",worker_release!=""}',
+    'name': {**SCHEDULED_FLOOR_RULE_STATIC['name'], 'matches': '^omi_batch_pipeline_worker_present$'},
+    'metricsQuery': SCHEDULED_FLOOR_RULE_CLAIMABLE['metricsQuery'].replace(
+        'omi_batch_pipeline_claimable_refreshed_at_seconds', 'omi_batch_pipeline_worker_present'
+    ),
 }
 # Listen HPA request guard: the 101-only form (BasedHardware/omi#27963) served from
 # 2026-12-13, and the SCA-8045 revert restores the all-codes form. Either may be
@@ -413,7 +422,7 @@ def expected_config(live):
     floor = [r for r in expected['externalRules'] if r['name']['as'] == SCHEDULED_FLOOR_RULE['name']['as']]
     if not floor:
         expected['externalRules'].append(copy.deepcopy(SCHEDULED_FLOOR_RULE))
-    elif floor == [SCHEDULED_FLOOR_RULE_STATIC]:
+    elif floor in ([SCHEDULED_FLOOR_RULE_STATIC], [SCHEDULED_FLOOR_RULE_CLAIMABLE]):
         floor[0].update(copy.deepcopy(SCHEDULED_FLOOR_RULE))
     elif floor != [SCHEDULED_FLOOR_RULE]:
         raise ValueError('Unexpected live scheduled floor rule: reconcile and review first')

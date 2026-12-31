@@ -104,17 +104,13 @@ func (s *SliceBStore) ToggleWebhook(ctx context.Context, c apix.Call, kind userc
 }
 
 // A single EVAL on redisx's pooled connection provides the transaction boundary.
-// Check the health type before writing any keys: Redis scripts do not roll back
-// a successful command when a later command errors.
+// Health is best effort in record_dev_webhook_success. A stale non-hash
+// must neither block the setting nor have its expiry changed.
 const writeWebhookConfig = `
 if ARGV[1] == 'true' then
-    local healthType = redis.call('TYPE', KEYS[3]).ok
-    if healthType ~= 'none' and healthType ~= 'hash' then
-        return redis.error_reply('WRONGTYPE invalid webhook health')
-    end
-    redis.call('HSET', KEYS[3], 'failure_count', '0', 'last_failure_at', '',
+    local result = redis.pcall('HSET', KEYS[3], 'failure_count', '0', 'last_failure_at', '',
                'last_success_at', ARGV[4], 'last_status', '200', 'last_error', '', 'disabled', '0')
-    redis.call('EXPIRE', KEYS[3], ARGV[5])
+    if type(result) == 'number' then redis.pcall('EXPIRE', KEYS[3], ARGV[5]) end
 end
 if ARGV[2] == 'true' then
     redis.call('SET', KEYS[1], ARGV[3])

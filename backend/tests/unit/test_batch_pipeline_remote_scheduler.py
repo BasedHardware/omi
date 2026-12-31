@@ -371,6 +371,10 @@ def test_go_only_requires_a_compute_endpoint_before_starting_models(monkeypatch)
 
 
 def test_go_only_worker_runs_remote_and_idle_flights_without_firestore(monkeypatch):
+    registry = CollectorRegistry()
+    monkeypatch.setattr(runtime, 'CollectorRegistry', lambda: registry)
+    monkeypatch.setenv('BATCH_PIPELINE_WORKER_RELEASE', 'batch')
+    monkeypatch.setenv('POD_NAMESPACE', 'dev')
     monkeypatch.setenv('BATCH_PIPELINE_PYTHON_SCHEDULER_ENABLED', 'off')
     monkeypatch.setenv('BATCH_PIPELINE_GO_COMPUTE_ENABLED', '1')
     monkeypatch.setenv('BATCH_PIPELINE_GO_COMPUTE_URL', 'https://go.invalid')
@@ -445,6 +449,9 @@ def test_go_only_worker_runs_remote_and_idle_flights_without_firestore(monkeypat
     with go_server(respond) as (client, calls):
         monkeypatch.setattr(scheduler_module, 'RemoteScheduler', lambda url, audience: client)
         runtime.main()
+    scope = {'namespace': 'dev', 'worker_release': 'batch'}
+    assert registry.get_sample_value('omi_batch_pipeline_worker_present', scope) == 1
+    assert registry.get_sample_value('omi_batch_pipeline_claimable_refreshed_at_seconds', scope) is None
     (result,) = [body['result']['object'] for action, body, _ in calls if action == 'complete']
     assert result['uri'].startswith(f'gs://synthetic/{prefix}results/') and result['generation'] == 41
     assert len(uploads) == 1 and uploads[0]['if_generation_match'] == 0
