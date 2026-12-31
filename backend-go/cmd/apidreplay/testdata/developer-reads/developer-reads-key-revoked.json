@@ -1,0 +1,55 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {
+      "api_key:revoked:dev:12c3c5038bdeb2d71cda944611aa55b0b409d0cb4ec4b4bf57ad211bb0465cd7": "1",
+      "dev_api_key:12c3c5038bdeb2d71cda944611aa55b0b409d0cb4ec4b4bf57ad211bb0465cd7": "{\"user_id\": \"uid-test-w1\", \"app_id\": \"developer_api\", \"scopes\": [], \"key_id\": \"key-uid-test-w1\", \"auth_context_version\": 1}"
+    }
+  },
+  "id": "developer-reads-key-revoked",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "a7a07b91de1719f62397f3393d2630a1aa1728d9",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "developer.key.revoked"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": "Unknown or revoked Developer API key. Check the full secret or create a new key."
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 0,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 401
+  },
+  "unit": "developer-reads",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer omi_dev_71c4977ec6073ad022835a698b2dbcfe"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/dev/key",
+    "query": []
+  }
+}

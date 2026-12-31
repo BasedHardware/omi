@@ -89,11 +89,21 @@ func (b *batch) developerCards() (apix.Unit, error) {
 	return developer.Cards(read, take, fences), nil
 }
 
-func (b *batch) developerGoals() (apix.Unit, error) {
+func (b *batch) developerAdmission() (developer.RateBucket, developer.Fences) {
 	fences := developer.Fences{Cutover: developerFence("ACCOUNT_CUTOVER_ENFORCEMENT"), Directory: developerFence("DIRECTORY_ROUTING_MODE"), DailyCap: developerFence("LADDER_V1_MCP_DAILY_CAPS_ENABLED")}
 	take := func(ctx context.Context, _ apix.Call, limit apix.RateLimit, key string) (apix.Count, error) {
 		return b.Take(ctx, limit, key)
 	}
+	return take, fences
+}
+
+func (b *batch) developerReads() (apix.Unit, error) {
+	take, fences := b.developerAdmission()
+	return developer.Reads(devapistore.New(b.docs, clock.System{}, 0), take, fences), nil
+}
+
+func (b *batch) developerGoals() (apix.Unit, error) {
+	take, fences := b.developerAdmission()
 	return developer.Goals(goalstore.New(b.docs, clock.System{}, uuid.NewString, b.itemStore().Invalidator()), take, fences), nil
 }
 

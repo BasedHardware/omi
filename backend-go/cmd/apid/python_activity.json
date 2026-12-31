@@ -121,6 +121,10 @@
 {"method": "GET", "path": "/v1/dev/user/goals/{goal_id}/history", "python": "served", "records": null}
 {"method": "PATCH", "path": "/v1/dev/user/goals/{goal_id}", "python": "served", "records": null}
 {"method": "PATCH", "path": "/v1/dev/user/goals/{goal_id}/progress", "python": "served", "records": null}
+{"method": "GET", "path": "/v1/dev/key", "python": "served", "records": null}
+{"method": "GET", "path": "/v1/dev/user/people", "python": "served", "records": null}
+{"method": "GET", "path": "/v1/dev/user/profile", "python": "served", "records": null}
+{"method": "GET", "path": "/v1/dev/user/screen-activity", "python": "served", "records": null}
 {"method": "DELETE", "path": "/v1/dev/keys/{key_id}", "python": "served", "records": null}
 {"method": "DELETE", "path": "/v1/mcp/keys/{key_id}", "python": "served", "records": null}
 {"method": "POST", "path": "/v1/dev/keys", "python": "served", "records": null}

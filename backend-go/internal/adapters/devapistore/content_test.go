@@ -35,6 +35,9 @@ func TestCredentialMetadataDoesNotDiscloseSecretsOrOtherOwners(t *testing.T) {
 		item["hashed_key"] != nil || item["user_id"] != nil {
 		t.Fatalf("unexpected metadata: %v", item)
 	}
+	if created, ok := item["created_at"].(time.Time); !ok || !created.After(time.Unix(0, 0)) {
+		t.Fatal("legacy credential should use snapshot creation time")
+	}
 	legacy, ok := item["scopes"].([]string)
 	if !ok || len(legacy) != 4 {
 		t.Fatalf("introspection should project legacy effective scopes: %#v", item["scopes"])

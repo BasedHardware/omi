@@ -37,7 +37,7 @@ func (s *Store) CallingKey(ctx context.Context, call apix.Call) (developer.Docum
 	if _, err := docstore.Doc(devCollection, id); err != nil {
 		return nil, unauthenticated("Invalid API Key")
 	}
-	rows, err := s.metadata(ctx, call, false, id, "")
+	rows, err := s.docs.CallingDeveloperCredential(ctx, call, id)
 	if err != nil {
 		return nil, err
 	}
@@ -45,6 +45,9 @@ func (s *Store) CallingKey(ctx context.Context, call apix.Call) (developer.Docum
 		return nil, unauthenticated("Invalid API Key")
 	}
 	result := keyMetadata(id, rows[0].Fields, false, s.now.Now())
+	if timestamp(rows[0].Fields["created_at"]) == nil {
+		result["created_at"] = rows[0].Created
+	}
 	scopes := call.Principal().Scopes
 	if scopes == nil {
 		scopes = rules.ReadOnly()

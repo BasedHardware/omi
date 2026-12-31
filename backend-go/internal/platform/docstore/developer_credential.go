@@ -99,6 +99,19 @@ type CredentialRow struct {
 // ListCredentialsUnfenced mirrors the single owner query after GateEnforced.
 // Like ScanTenantChildrenUnfenced, it is only for display, never authorization.
 func (s *Store) ListCredentialsUnfenced(ctx context.Context, live Live, mcp bool) ([]CredentialRow, error) {
+	return s.credentialRows(ctx, live, mcp, "")
+}
+
+// CallingDeveloperCredential reads only the admitted owner's calling key.
+// Keep snapshot creation time for legacy keys with no valid created_at.
+func (s *Store) CallingDeveloperCredential(ctx context.Context, live Live, id string) ([]CredentialRow, error) {
+	if !validSegment(id) {
+		return nil, ErrPath
+	}
+	return s.credentialRows(ctx, live, false, id)
+}
+
+func (s *Store) credentialRows(ctx context.Context, live Live, mcp bool, id string) ([]CredentialRow, error) {
 	owner := live.Tenant()
 	if !validSegment(owner) {
 		return nil, ErrPath
@@ -107,7 +120,12 @@ func (s *Store) ListCredentialsUnfenced(ctx context.Context, live Live, mcp bool
 		return nil, err
 	}
 	root, fields := credentialProjection(mcp)
-	docs, err := s.client.Collection(root).Select(fields...).Where("user_id", "==", owner).Documents(ctx).GetAll()
+	collection := s.client.Collection(root)
+	q := collection.Select(fields...).Where("user_id", "==", owner)
+	if id != "" {
+		q = q.Where(firestore.DocumentID, "==", collection.Doc(id)).Limit(1)
+	}
+	docs, err := q.Documents(ctx).GetAll()
 	if err != nil {
 		return nil, classify(err)
 	}

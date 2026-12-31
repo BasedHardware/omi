@@ -87,6 +87,12 @@ func readRoute[T any](p Ports, path string, policy routePolicy, decode func(apix
 				}
 			}
 			ignored, refused := checkQueryNames(path, names)
+			// FastAPI validates typed parameters before the endpoint rejects unknown names.
+			if refused != nil && path == userPath+"screen-activity" {
+				if _, issue := decodeScreen(in); issue != nil && issue.Status == 422 {
+					return apix.Output{}, withHeaders(issue, headers)
+				}
+			}
 			if refused != nil {
 				return apix.Output{}, withHeaders(refused, headers)
 			}
@@ -121,8 +127,21 @@ func noArgs[T any](read func(context.Context, apix.Call) (T, error)) func(contex
 	}
 }
 
+// Reads exposes only the calling credential and scoped, non-search user reads.
+func Reads(store interface {
+	Keys
+	Content
+}, limits RateBucket, fences Fences) apix.Unit {
+	p := Ports{Keys: store, Content: store, Limits: limits, Fences: fences}
+	return apix.Unit{Name: "developer-reads", Reasons: Reasons(), Routes: append([]apix.Route{callingKey(p)}, profileRoutes(p)...)}
+}
+
+func callingKey(p Ports) apix.Route {
+	return readRoute(p, "/v1/dev/key", keyPolicy(apix.DomainCredentials, "", bucket("key_read", 120)), empty, noArgs(p.Keys.CallingKey))
+}
+
 func credentialRoutes(p Ports) []apix.Route {
-	key := readRoute(p, "/v1/dev/key", keyPolicy(apix.DomainCredentials, "", bucket("key_read", 120)), empty, noArgs(p.Keys.CallingKey))
+	key := callingKey(p)
 	inventory := Inventory(p.Keys.ListKeys, []string{"memories.read", "conversations.read", "action_items.read", "goals.read"}, p.Fences)
 	return append([]apix.Route{key}, inventory.Routes...)
 }

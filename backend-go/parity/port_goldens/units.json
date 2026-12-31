@@ -789,6 +789,25 @@
         "GET /v1/entities/{entity_id}/page"
       ]
     },
+    "developer-reads": {
+      "python_sources": [
+        "backend/routers/developer_key.py",
+        "backend/routers/developer_read.py",
+        "backend/dependencies.py",
+        "backend/database/users.py",
+        "backend/database/screen_activity.py",
+        "backend/database/api_key_metadata.py",
+        "backend/utils/mcp_data.py",
+        "backend/utils/mcp_server/handlers/other.py",
+        "backend/utils/mcp_server/handlers/profile.py"
+      ],
+      "routes": [
+        "GET /v1/dev/key",
+        "GET /v1/dev/user/people",
+        "GET /v1/dev/user/profile",
+        "GET /v1/dev/user/screen-activity"
+      ]
+    },
     "developer-goals": {
       "python_sources": [
         "backend/routers/developer.py",
