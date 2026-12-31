@@ -2796,7 +2796,20 @@ class CaptureController extends ChangeNotifier
   void Function(HeldPendantFrame frame)? get _openSocketSender =>
       _socket?.state == SocketServiceState.connected ? _sendPendantToSocket : null;
 
+  // No production installer. Exercise the final boundary, including preview
+  // drains and reconnects, without letting a deferral fall through to send.
+  @visibleForTesting
+  void Function(MonoDeferral)? reviewMonoDeferral;
+
   void _sendPendantToSocket(HeldPendantFrame frame) {
+    final defer = reviewMonoDeferral;
+    if (defer != null) {
+      final phone = _wal.getSyncs().phone;
+      defer(phone is LocalWalSyncImpl
+          ? phone.reviewMonoSend(frame.positioned, accepted: frame.walAccepted)
+          : MonoDeferral.refused);
+      return;
+    }
     if (!_socketRouteCurrent) return;
     final socketPayload = frame.payload;
     final positionedFrame = frame.positioned;
