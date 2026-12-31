@@ -1,3 +1,8 @@
+// Owns per-account client chat location state, non-blocking GPS refresh, and
+// spatial-hysteresis native reverse geocoding. Constraint: sending a chat or
+// voice message never awaits GPS or geocoding, and disabling or revoking
+// location clears cached coordinates before the next turn.
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;

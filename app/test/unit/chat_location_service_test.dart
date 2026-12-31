@@ -1,3 +1,6 @@
+// Hermetic unit tests for ChatLocationService ownership, spatial hysteresis,
+// freshness window, toggle/revocation cleanup, and sign-out isolation.
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
 

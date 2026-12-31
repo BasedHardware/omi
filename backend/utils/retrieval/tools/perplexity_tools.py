@@ -13,7 +13,6 @@ from langchain_core.tools import tool  # type: ignore[reportUnknownVariableType]
 from utils.executors import db_executor, run_blocking
 from utils.http_client import get_webhook_client
 from utils.llm.gateway_client import feature_auto_lane_id, get_llm_gateway_base_url, llm_gateway_headers
-from utils.messaging.adapters.rendering import strip_citations
 from utils.model_text import UNTRUSTED_LEGEND, count_header, generated, truncation_note, untrusted_block
 
 logger = logging.getLogger(__name__)
@@ -183,13 +182,23 @@ def _model_text(result: dict[str, Any]) -> str:
     return content if isinstance(content, str) else ''
 
 
+_CITATION_LIST = r'\d++(?:\s*+[,;]\s*+\d++)*+'
+_WEB_CITATION_MARKER = re.compile(
+    rf'[ \t\u00a0]*+(?:\[\s*+{_CITATION_LIST}\s*+\](?!\()|【\s*+{_CITATION_LIST}\s*+】|\[\^\s*+{_CITATION_LIST}\s*+\])'
+)
+
+
+def _strip_web_citations(text: str) -> str:
+    return _WEB_CITATION_MARKER.sub('', text)
+
+
 def _format_perplexity_response(result: dict[str, Any]) -> str:
     if 'choices' in result and len(result['choices']) > 0:
         content: Any = result['choices'][0]['message']['content']
         # Strip Perplexity's raw numeric [1]/[2] citation markers so the chat model never
         # echoes them into the reply where resolve_conversation_citations would bind them
         # to unrelated conversation cards. Web URLs remain listed below as citations.
-        clean_content = strip_citations(str(content))
+        clean_content = _strip_web_citations(str(content))
         answer = untrusted_block('Perplexity answer', generated('Web search answer', clean_content))
         formatted_result = f"Web Search Results:\n\n{answer}\n\n"
 
