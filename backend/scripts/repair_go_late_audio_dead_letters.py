@@ -27,7 +27,8 @@ whose estimate would pass it; the estimate pays for every pass a card may take, 
 ``--apply`` needs it, and a private log outside any repository, written before each commit; ``--undo LOG`` puts back
 every field that nothing changed since, and nothing on a conversation deleted since. Create the ``--stop-file`` to stop
 a run before its next recording. A run also stops when it cannot tell whether a logged change was committed. Repaired
-rows no longer match, so a run can be repeated.
+rows no longer match. After an interrupted or failed handoff, use --resume LOG --stop-file PATH --apply to
+retry only unchanged pending cards from that batch. It writes no Firestore fields. Named tasks deduplicate retries.
 """
 
 import argparse
@@ -393,6 +394,22 @@ def check_summary_queues():
             raise ValueError('summary queue is not running')
 
 
+def dispatch_summaries(uid, committed, totals):
+    found = outside(committed, datetime.now(timezone.utc), True)
+    totals.update({'outside_' + reason: 1 for reason in found})
+    if not found:
+        for cid, card in committed.items():
+            if card.get('v3_process_pending') is not True or card.get('v3_quiet_repair') is not True:
+                continue
+            try:
+                created = triggers.enqueue_summary(uid, {**card, 'id': cid}, source='summary_handoff', user_ended=False)
+            except Exception:
+                # Finish this committed recording's siblings, then stop before the next write.
+                totals['summary_tasks_failed'] += 1
+            else:
+                totals['summary_tasks_created' if created else 'summary_tasks_deduped'] += 1
+
+
 def repair(client, job_snapshot, *, apply, proof=None, record=None, budget=None, plan=None, max_cards=None, released=0):
     job = job_snapshot.to_dict() or {}
 
@@ -416,21 +433,7 @@ def repair(client, job_snapshot, *, apply, proof=None, record=None, budget=None,
     if cards and apply:
         rows = user_conversations(client, job['uid'])
         committed = {cid: _data(rows.document(cid).get()) for cid in cards}
-        found = outside(committed, datetime.now(timezone.utc), True)
-        totals.update({'outside_' + reason: 1 for reason in found})
-        if not found:
-            for cid, card in committed.items():
-                if card.get('v3_process_pending') is not True or card.get('v3_quiet_repair') is not True:
-                    continue
-                try:
-                    created = triggers.enqueue_summary(
-                        job['uid'], {**card, 'id': cid}, source='summary_handoff', user_ended=False
-                    )
-                except Exception:
-                    # Finish this committed recording's siblings, then stop before the next write.
-                    totals['summary_tasks_failed'] += 1
-                else:
-                    totals['summary_tasks_created' if created else 'summary_tasks_deduped'] += 1
+        dispatch_summaries(job['uid'], committed, totals)
     return outcome, totals
 
 
@@ -550,6 +553,7 @@ def recorder(log):
         docs = [
             {
                 'path': path,
+                'revision': before.get('sync_content_revision'),
                 'before': {field: _stored(before[field]) if field in before else None for field in patch},
                 'after': {field: _stored(value) for field, value in patch.items()},
             }
@@ -566,6 +570,65 @@ def logged_conversations(uid, docs):
     """The recording and its cards by document path; the attention item is the recording's."""
     prefix = f'users/{uid}/conversations/'
     return {doc['path']: doc['path'].removeprefix(prefix) for doc in docs if doc['path'].startswith(prefix)}
+
+
+@firestore.transactional
+def resumable_cards(tx, client, uid, docs):
+    """The write log precedes commit. Never dispatch a plan that did not land or was since replaced."""
+    ids = logged_conversations(uid, docs)
+    rid = next(ids[d['path']] for d in docs if d['after'].get('finalization_status') == _stored('completed'))
+    hold = client.collection(legal_holds.LEGAL_HOLDS_COLLECTION).document(uid).get(transaction=tx)
+    if (legal_holds.validate_legal_hold_snapshot(hold) or {}).get('active'):
+        raise ValueError('legal hold')
+    rows = user_conversations(client, uid)
+    cards = {}
+    for doc in docs:
+        if doc['after'].get('v3_process_pending') != _stored(True):
+            continue
+        cid = ids[doc['path']]
+        card = _data(rows.document(cid).get(transaction=tx))
+        if not card.get('v3_process_pending'):
+            continue
+        sources = card.get('v3_recording_ids') or []
+        if (
+            protected(card)
+            or rid not in sources
+            or card.get('sync_content_revision') != doc['revision']
+            or any(card.get(k) != _loaded(v) for k, v in doc['after'].items())
+            or privacy_refusal(tx, client, uid, [cid, *sources])
+        ):
+            raise ValueError('card changed or blocked')
+        recordings = [_data(rows.document(rid).get(transaction=tx)) for rid in sources]
+        if (
+            recordings[sources.index(rid)].get('finalization_status') != 'completed'
+            or any(protected(r) or policy.transcription_failed(r) for r in recordings)
+            or deleted_part_inside(card, recordings)
+        ):
+            raise ValueError('recording changed or blocked')
+        cards[cid] = card
+    return cards
+
+
+def resume(client, lines, *, apply, stop_file):
+    totals = Counter()
+    try:
+        if apply:
+            check_summary_queues()
+        for line in lines:
+            if stop_file and Path(stop_file).exists():
+                totals['error_stop_file'] += 1
+                break
+            entry = json.loads(line)
+            cards = resumable_cards(client.transaction(read_only=True), client, entry['uid'], entry['docs'])
+            totals['pending_cards'] += len(cards)
+            if apply:
+                dispatch_summaries(entry['uid'], cards, totals)
+                if totals['summary_tasks_failed'] or any(totals['outside_' + reason] for reason in OUTSIDE):
+                    totals['error_summary_resume'] += 1
+                    break
+    except Exception:
+        totals['error_summary_resume'] += 1
+    return {'resume': True, 'apply': apply, **totals}
 
 
 def undo_in_transaction(tx, client, uid, docs):
@@ -632,19 +695,32 @@ def main(argv=None):
     parser.add_argument('--max-usd', type=float, help='stop before the estimate passes this; required with --apply')
     parser.add_argument('--log', help='new private file for the write log; required with --apply')
     parser.add_argument('--stop-file', help='stop while this file exists; required with --apply')
-    parser.add_argument('--undo', metavar='LOG', help='put back what this log recorded')
+    recovery = parser.add_mutually_exclusive_group()
+    recovery.add_argument('--resume', metavar='LOG', help='retry pending summary tasks from a private write log')
+    recovery.add_argument('--undo', metavar='LOG', help='put back what this log recorded')
     parser.add_argument('--apply', action='store_true')
     args = parser.parse_args(argv)
-    if not args.undo and (args.since is None or args.limit is None or args.limit < 1):
+    if not (args.undo or args.resume) and (args.since is None or args.limit is None or args.limit < 1):
         parser.error('--since and a positive --limit are required')
     if args.max_cards is not None and args.max_cards < 1:
         parser.error('--max-cards must be positive')
     if args.max_usd is not None and not 0 < args.max_usd < float('inf'):
         parser.error('--max-usd must be a positive amount')
-    if args.apply and not args.undo and not (args.go_done and args.log and args.stop_file and args.max_usd):
+    if args.apply and args.resume and not args.stop_file:
+        parser.error('--resume --apply needs --stop-file')
+    if (
+        args.apply
+        and not (args.undo or args.resume)
+        and not (args.go_done and args.log and args.stop_file and args.max_usd)
+    ):
         parser.error('--apply needs --go-done, --max-usd, --log and --stop-file')
     logging.disable(logging.CRITICAL)  # Library logs can carry identifiers; only totals are printed.
     client = get_firestore_client()
+    if args.resume:
+        with open(args.resume) as log:
+            report = resume(client, log, apply=args.apply, stop_file=args.stop_file)
+        print(json.dumps(report, sort_keys=True))
+        return int('error_' in json.dumps(report))
     if args.undo:
         report = undo(client, Path(args.undo).read_text().splitlines(), apply=args.apply)
         print(json.dumps(report, sort_keys=True))

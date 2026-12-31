@@ -849,3 +849,40 @@ def test_summary_preflight_stops_before_writes(settings, monkeypatch, missing):
     assert report['stopped_by'] == 'summary_preflight'
     assert client.rows == before
     settings.enqueue.assert_not_called()
+
+
+def test_resume_retries_failed_handoff_from_private_log(settings, monkeypatch, tmp_path, capsys):
+    client = store()
+    log = tmp_path / 'writes'
+    settings.enqueue.side_effect = RuntimeError('private')
+    with repair.open_log(log) as output:
+        assert go(client, record=repair.recorder(output))['summary_tasks_failed'] == 1
+    after = {key: dict(value) for key, value in client.rows.items()}
+    settings.enqueue.reset_mock(side_effect=True)
+    settings.tasks.reset_mock()
+    monkeypatch.setattr(repair, 'get_firestore_client', lambda: client)
+    monkeypatch.setattr(repair.logging, 'disable', lambda *_: None)
+    args = ['--resume', str(log), '--stop-file', str(tmp_path / 'stop')]
+    assert repair.main(args) == 0
+    settings.tasks.assert_not_called()
+    settings.enqueue.assert_not_called()
+    assert repair.main([*args, '--apply']) == 0
+    settings.enqueue.assert_called_once_with('u', after[CARD], source='summary_handoff', user_ended=False)
+    assert client.rows == after
+    assert 'private' not in capsys.readouterr().out
+    client.rows[CARD]['v3_process_pending'] = False
+    assert repair.main([*args, '--apply']) == 0
+    assert settings.enqueue.call_count == 1
+
+
+@pytest.mark.parametrize('change', [{'v3_quiet_repair': False}, {'sync_content_revision': 2}, {'is_locked': True}])
+def test_resume_refuses_changed_pending_cards(settings, tmp_path, change):
+    client = store()
+    log = tmp_path / 'writes'
+    with repair.open_log(log) as output:
+        go(client, record=repair.recorder(output))
+    settings.enqueue.reset_mock()
+    client.rows[CARD].update(change)
+    report = repair.resume(client, log.read_text().splitlines(), apply=True, stop_file=None)
+    assert report['error_summary_resume'] == 1
+    settings.enqueue.assert_not_called()
