@@ -80,7 +80,7 @@ func registeredUnits() registry {
 		full((*batch).acceptCandidate), full((*batch).createCandidate),
 		mixed((*batch).chatData, "/v2/messages"),
 		mixed((*batch).chats, "/v2/desktop/messages", "/v2/desktop/messages/reconcile"),
-		reads((*batch).conversationEntities),
+		mixed((*batch).compat), reads((*batch).conversationEntities),
 		mixed((*batch).conversations), mixed((*batch).convwrite),
 		readUnit(desktop.Declaration(), (*batch).desktop),
 		full((*batch).desktopChat), full((*batch).desktopPublishers),

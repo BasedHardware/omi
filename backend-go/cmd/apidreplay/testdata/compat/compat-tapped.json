@@ -1,0 +1,89 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "compat-tapped",
+  "normalize": [],
+  "python": {
+    "commit": "3ac4cda9d6b76aabd5da225dbcc73a449b4d25a3",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "compat.tapped"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": [
+        {
+          "ctx": {
+            "error": {}
+          },
+          "input": {
+            "selections": [
+              {
+                "conversation_id": "c",
+                "segment_ids": [
+                  "s"
+                ]
+              }
+            ],
+            "tapped_line": {
+              "conversation_id": "c",
+              "segment_id": "other"
+            }
+          },
+          "loc": [
+            "body"
+          ],
+          "msg": "Value error, The tapped line must be one of the selected lines",
+          "type": "value_error"
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 422
+  },
+  "unit": "compat",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "json": {
+      "selections": [
+        {
+          "conversation_id": "c",
+          "segment_ids": [
+            "s"
+          ]
+        }
+      ],
+      "tapped_line": {
+        "conversation_id": "c",
+        "segment_id": "other"
+      }
+    },
+    "method": "PATCH",
+    "path": "/v1/episodes/e/assign-speaker",
+    "query": []
+  }
+}

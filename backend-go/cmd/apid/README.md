@@ -132,6 +132,7 @@ allowlist before any client opens.
 | candidate-create | 2 | 0 | 0 | 0 | 0 |
 | chat-data | 10 | 6 | 2 | 6 | 2 |
 | chat-sessions | 9 | 5 | 5 | 5 | 5 |
+| compat | 10 | 5 | 5 | 1 | 1 |
 | conversation-entities | 1 | 1 | 1 | 1 | 1 |
 | conversations | 8 | 4 | 4 | 4 | 4 |
 | convwrite | 8 | 1 | 1 | 1 | 1 |
