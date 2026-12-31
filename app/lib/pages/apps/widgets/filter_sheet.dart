@@ -108,6 +108,7 @@ class _FilterBottomSheetState extends State<FilterBottomSheet> {
                         key: const ValueKey('filter_sheet_reset_button'),
                         label: AppLocalizations.of(context).resetFilters,
                         expand: true,
+                        maxLines: 2,
                         onPressed: () {
                           provider.filters = {};
                           PlatformManager.instance.analytics.appsClearFilters();
@@ -122,6 +123,7 @@ class _FilterBottomSheetState extends State<FilterBottomSheet> {
                         key: const ValueKey('filter_sheet_apply_button'),
                         label: AppLocalizations.of(context).applyFilters,
                         expand: true,
+                        maxLines: 2,
                         onPressed: () {
                           provider.filters = Map.of(_draft);
                           Navigator.of(context).pop();
@@ -292,11 +294,13 @@ class _FilterBottomSheetState extends State<FilterBottomSheet> {
                     child: isSelected ? Icon(Icons.check, size: 12, color: OmiColors.onAccent) : null,
                   ),
                   const SizedBox(width: OmiSpacing.sm),
-                  Text(
-                    option['label']!,
-                    style: OmiType.callout.copyWith(
-                      color: isSelected ? OmiColors.textPrimary : OmiColors.textSecondary,
-                      fontWeight: isSelected ? FontWeight.w500 : FontWeight.normal,
+                  Expanded(
+                    child: Text(
+                      option['label']!,
+                      style: OmiType.callout.copyWith(
+                        color: isSelected ? OmiColors.textPrimary : OmiColors.textSecondary,
+                        fontWeight: isSelected ? FontWeight.w500 : FontWeight.normal,
+                      ),
                     ),
                   ),
                 ],

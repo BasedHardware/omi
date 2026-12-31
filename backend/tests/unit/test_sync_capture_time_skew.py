@@ -17,11 +17,13 @@ from pathlib import Path
 from unittest.mock import MagicMock, Mock, patch
 from prometheus_client import REGISTRY
 
+import fakeredis
 import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from fastapi.responses import JSONResponse
 
+from database import waiting_uploads
 from routers import sync as router
 from utils.observability.reasons import SyncCaptureTimeReason
 from utils.request_validation import parse_sync_filename_timestamp
@@ -203,6 +205,7 @@ def test_retrieve_file_paths_v2_counts_malformed_timestamps_separately(tmp_path,
 def client(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
+    monkeypatch.setattr(waiting_uploads, '_client', fakeredis.FakeRedis())
     monkeypatch.setattr(router, 'get_sync_ledger_fence_mode', lambda: router.SyncLedgerFenceMode.ACTIVE)
     monkeypatch.setattr(router, 'get_hard_restriction_status', lambda _: (False, None))
     monkeypatch.setattr(router, 'is_daily_audio_ceiling_exceeded', lambda _: False)
@@ -237,6 +240,7 @@ def client(monkeypatch, tmp_path):
     # Recovery admission overrides this with the real owner/content lookup.
     monkeypatch.setattr(router, 'retained_source_offsets', lambda *a, **k: {})
     monkeypatch.setattr(router, 'recovery_source_conversation', lambda *a, **k: None)
+    monkeypatch.setattr(router.pre_connection_gate.sync_capture_clock, 'account_created_at', lambda uid: 0.0)
     monkeypatch.setattr(router, 'create_sync_job', Mock())
     monkeypatch.setattr(router, 'claim_sync_content', lambda *_a: {'outcome': 'held', 'result': {}})
     monkeypatch.setattr(router, 'mark_job_completed', Mock())
@@ -1148,7 +1152,7 @@ def test_skewed_private_cloud_chunk_persist_normalized_playback_start(
 def test_v2_empty_or_torn_header_is_noop_even_with_invalid_clock(client, payload):
     response = client.post('/v2/sync-local-files', files=[('files', (_filename(5 * 365 * 86400), payload))])
     assert response.status_code == 200
-    assert response.json() == {'new_memories': [], 'updated_memories': []}
+    assert response.json() == {'new_memories': [], 'updated_memories': [], 'audio_disposition': 'silence_proved'}
     router.create_sync_job.assert_not_called()
 
 

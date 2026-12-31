@@ -13,6 +13,7 @@ import os
 from google.api_core.exceptions import Aborted, DeadlineExceeded, InvalidArgument, ResourceExhausted, ServiceUnavailable
 from google.cloud import firestore
 
+from config.firestore_size_limit import firestore_size_limit
 from database.people_generation import bump_people_generation
 from database.document_ids import document_id_from_seed
 from database.firestore_transaction_retry import (
@@ -39,11 +40,13 @@ __all__ = [
     "get_customer_firestore_client",
     "get_data_plane_firestore_client",
     "get_firestore_client",
+    "get_mcp_auth_firestore_client",
     "get_pinned_data_plane_firestore_client",
     "get_users_uid",
     "is_document_size_limit_error",
     "is_expired_transaction_error",
     "is_retryable_firestore_transaction_error",
+    "recycle_mcp_auth_firestore_client",
     "run_in_transaction",
     "run_transactional",
 ]
@@ -105,6 +108,18 @@ def _install_query_stream_retry_compat() -> None:
 
 
 _install_query_stream_retry_compat()
+
+
+def _install_grpc_stream_cleanup() -> None:
+    """Keep a garbage collection from freezing a Firestore channel (SCA-11400)."""
+    try:
+        from database.grpc_stream_cleanup import install_stream_cleanup
+    except ImportError:
+        return
+    install_stream_cleanup()
+
+
+_install_grpc_stream_cleanup()
 
 
 def _install_document_read_probe() -> None:
@@ -422,6 +437,61 @@ def get_data_plane_firestore_client() -> Any:
     return _data_plane_firestore_client
 
 
+# One entry per process singleton (default and, only when pinned, data plane).
+_mcp_auth_clients: dict[Any, Any] = {}
+
+
+def _build_mcp_auth_firestore_client(source: Any) -> Any:
+    """Mirror Firestore 2.20's _firestore_api_helper with a channel-local subchannel pool.
+
+    A new Client alone can reuse the stalled HTTP/2 connection via gRPC's global
+    pool. Keep the SDK's endpoint, identity and keepalive on every generation.
+    """
+    import grpc
+    from google.cloud.firestore_v1.services.firestore import FirestoreClient
+    from google.cloud.firestore_v1.services.firestore.transports.grpc import FirestoreGrpcTransport
+
+    client: Any = firestore.Client(
+        project=source.project,
+        database=source._database,
+        credentials=source._credentials,
+        client_options=source._client_options,
+    )
+    options = [('grpc.use_local_subchannel_pool', 1)]
+    if client._emulator_host is not None:
+        token = getattr(client._credentials, 'id_token', None) or 'owner'
+        channel = grpc.insecure_channel(client._target, options=[*options, ('Authorization', f'Bearer {token}')])
+    else:
+        channel = FirestoreGrpcTransport.create_channel(
+            client._target, credentials=client._credentials, options=[*options, ('grpc.keepalive_time_ms', 30000)]
+        )
+    client._transport = FirestoreGrpcTransport(host=client._target, channel=channel)
+    client._firestore_api_internal = FirestoreClient(transport=client._transport, client_options=client._client_options)
+    return client
+
+
+def get_mcp_auth_firestore_client(*, data_plane: bool = True) -> Any:
+    """Use the existing project resolvers without borrowing their transports."""
+    source = get_data_plane_firestore_client() if data_plane else get_firestore_client()
+    client = _mcp_auth_clients.get(source)
+    if client is None:
+        with _firestore_client_lock:
+            client = _mcp_auth_clients.get(source)
+            if client is None:
+                client = _build_mcp_auth_firestore_client(source)
+                _mcp_auth_clients[source] = client
+    return client
+
+
+def recycle_mcp_auth_firestore_client(failed: Any) -> None:
+    """Retire only the failed generation. In-flight users keep their channel."""
+    with _firestore_client_lock:
+        for source, client in _mcp_auth_clients.items():
+            if client is failed:
+                del _mcp_auth_clients[source]
+                return
+
+
 _EXPIRED_TRANSACTION_MARKER = "transaction has expired"
 
 
@@ -437,13 +507,10 @@ def is_expired_transaction_error(error: BaseException) -> bool:
     return isinstance(error, (InvalidArgument, Aborted)) and _EXPIRED_TRANSACTION_MARKER in str(error).lower()
 
 
-_DOCUMENT_SIZE_LIMIT_MARKER = "exceeds the maximum allowed size"
-
 # Google RPC codes whose rejections do not change when the same write is
 # retried: the row's size, its ACL, or the database's policy refuses the
 # operation itself, not this attempt at it.
 _PERMANENT_WRITE_CODE_MARKERS = (
-    _DOCUMENT_SIZE_LIMIT_MARKER,
     "the request must be modified",  # failed_precondition envelope
     "permission denied",  # permission_denied on the row or database
     "caller does not have permission",
@@ -458,7 +525,7 @@ def is_document_size_limit_error(error: BaseException) -> bool:
     same growing write can never succeed, so callers must take a different path
     rather than loop.
     """
-    return isinstance(error, InvalidArgument) and _DOCUMENT_SIZE_LIMIT_MARKER in str(error).lower()
+    return isinstance(error, InvalidArgument) and firestore_size_limit(error) == 'document'
 
 
 def is_permanent_firestore_write_rejection(error: BaseException) -> bool:
@@ -474,7 +541,7 @@ def is_permanent_firestore_write_rejection(error: BaseException) -> bool:
     if is_document_size_limit_error(error):
         return True
     message = str(error).lower()
-    return any(marker in message for marker in _PERMANENT_WRITE_CODE_MARKERS[1:])
+    return any(marker in message for marker in _PERMANENT_WRITE_CODE_MARKERS)
 
 
 # The SDK's ``_Transactional`` raises a bare ValueError once its own attempts are spent.

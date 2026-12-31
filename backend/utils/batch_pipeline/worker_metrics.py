@@ -11,7 +11,7 @@ from utils.observability.firestore_request_reads import (
 )
 
 # Keep the existing maintenance origin intact for before/after comparisons.
-MAINTENANCE_LEAVES = ('shadow', 'coordination', 'recover', 'ready_cursor', 'ready_fallback', 'markers', 'held')
+MAINTENANCE_LEAVES = ('coordination', 'recover', 'ready_cursor', 'ready_fallback', 'markers', 'held')
 MAINTENANCE_READS = Counter(
     'omi_batch_pipeline_maintenance_reads_total',
     'SDK billed-equivalent reads inside each GPU pump maintenance operation, including its drains',
@@ -105,7 +105,11 @@ RETAINED_OPUS_DIGEST_ACCEPTED = Counter(
 )
 for _source_kind in RETAINED_OPUS_DIGEST_ACCEPTED_SOURCES:
     RETAINED_OPUS_DIGEST_ACCEPTED.labels(_source_kind)
+VOCABULARY_REQUESTS = Counter(
+    'omi_batch_pipeline_phrase_boost_requests_total', 'Authorization calls requesting a vocabulary'
+)
 COLLECTORS = (
+    VOCABULARY_REQUESTS,
     MAINTENANCE_READS,
     ADMISSION,
     STRICT_VAD,

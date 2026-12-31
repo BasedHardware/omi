@@ -34,6 +34,7 @@ from database.batch_pipeline_store import (
     timeliness_all_time_counts,
     timeliness_sample,
     allowance_held_count,
+    held_replay_sample,
 )
 from utils.batch_pipeline.leader import TIMELINESS_LEASE_GRACE_SECONDS, TIMELINESS_METRICS, LeaderLease
 from utils.batch_pipeline.contracts import Priority, WORK_OUTCOMES
@@ -514,6 +515,13 @@ class QueueMetrics:
             ['blocker', 'token_kind'],
             registry=registry,
         )
+        # Closed vocabularies: utils/batch_pipeline/record_tail_refusal.py.
+        self.record_tail_refusals = Counter(
+            'omi_batch_record_tail_refusals_total',
+            'Record admission attempts refused because retained audio ends before Finish',
+            ['source', 'close_reason', 'shortfall', 'finish_clock'],
+            registry=registry,
+        )
         self.record_dead_letter_stock = Gauge(
             'omi_batch_record_dead_letter_units',
             'Retained record_barrier_aged and record_admission_refused job stock',
@@ -581,6 +589,30 @@ class QueueMetrics:
             'Policy parked stock, separate from lateness; hourly leader-only aggregate, no job reads',
             registry=registry,
             fresh=lambda: self._timeliness_sample_visible() and time.monotonic() < self._allowance_expires,
+        )
+        self._replay_due = self._replay_expires = 0.0
+
+        def replay_gauge(name: str, help_text: str):
+            return _FreshQueueGauge(
+                name,
+                help_text + ' Excludes held units after their 24-hour mark expires.',
+                registry=registry,
+                fresh=lambda: self._timeliness_sample_visible() and time.monotonic() < self._replay_expires,
+            )
+
+        self.replay_units = replay_gauge(
+            'omi_batch_timeliness_held_replay_units', 'Held units temporarily deferred from local replay.'
+        )
+        self.replay_age = replay_gauge(
+            'omi_batch_timeliness_held_replay_oldest_age_seconds', 'Oldest deferred capture age at sampling.'
+        )
+        self.replay_observed = replay_gauge(
+            'omi_batch_timeliness_held_replay_observed_at_seconds', 'Unix time of the last complete sample.'
+        )
+        self.replay_capped = Counter(
+            'omi_batch_timeliness_held_replay_sample_capped_total',
+            'Deferred replay samples over the row limit',
+            registry=registry,
         )
         self.timeliness_all_time = _FreshQueueGauge(
             'omi_batch_timeliness_all_time_units',
@@ -1260,12 +1292,33 @@ class QueueMetrics:
                 logging.getLogger(__name__).warning(
                     'event=batch_allowance_count outcome=unavailable exception_type=%s', type(error).__name__
                 )
+        if elected and now >= self._replay_due:
+            self._refresh_deferred_replay(store, now, interval)
         # Companion counts run only after the epoch gauges above are published,
         # so a slow or failed COUNT can never delay or stale the epoch series.
         if all_time_counts:
             self._refresh_all_time(store)
         else:
             self._timeliness_all_time_visible = False
+
+    def _refresh_deferred_replay(self, store: FirestoreStore, now: float, interval: float) -> None:
+        self._replay_due = now + 3600
+        self._replay_expires = 0.0
+        try:
+            sample = held_replay_sample(store.client, store.namespace, now)
+        except Exception as error:
+            logging.getLogger(__name__).warning(
+                'event=held_replay_sample outcome=unavailable exception_type=%s', type(error).__name__
+            )
+            return
+        if sample is None:
+            self.replay_capped.inc()
+            return
+        count, oldest = sample
+        self.replay_units.set(count)
+        self.replay_age.set(oldest)
+        self.replay_observed.set(now)
+        self._replay_expires = time.monotonic() + 3600 + interval
 
     def _refresh_all_time(self, store: FirestoreStore) -> None:
         try:

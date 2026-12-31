@@ -89,3 +89,20 @@ func ReadSummaryCohort(ctx context.Context, conn *pgx.Conn, start time.Time) (re
 	report.DeletedObligations = &deleted
 	return report, nil
 }
+
+const unpublishedLimit = 10000
+
+// UnpublishedSessions counts sessions whose finished text has waited over an
+// hour to reach a conversation, split by whether that conversation exists yet.
+// Refused and deleted work is not owed. The scan stops at unpublishedLimit.
+func (s *Store) UnpublishedSessions(ctx context.Context, now time.Time) (create, update int64, err error) {
+	err = s.pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE conversation_id IS NULL), count(*) FILTER (WHERE conversation_id IS NOT NULL)
+		FROM (SELECT s.conversation_id FROM sessions s
+			WHERE s.deleted_at IS NULL AND s.empty_at IS NULL AND s.dirty_since < $1::timestamptz-interval '1 hour'
+			  AND NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid=s.uid AND p.refused)
+			  AND NOT EXISTS (SELECT FROM session_privacy_purges p WHERE p.uid=s.uid
+			    AND (p.conversation_id IN (s.session_id,s.conversation_id,NULLIF(s.target_conversation_id,''))
+			      OR (p.conversation_id='' AND p.finished_at IS NULL)))
+			LIMIT $2) owed`, now, unpublishedLimit).Scan(&create, &update)
+	return create, update, err
+}

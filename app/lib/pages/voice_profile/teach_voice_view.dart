@@ -146,13 +146,16 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
     });
   }
 
-  bool _canContinue(String text) {
+  /// With no voice sample to learn, the words on screen count, the phone's own too: the server may
+  /// send none. Once there were enough it stays so; the phone's words can go when its recogniser restarts.
+  bool _enoughShown = false;
+
+  bool _canContinue() {
     if (_phase != _Phase.listening) return false;
-    final words = _wordCount(text);
     final goal = _voiceGoal;
-    if (goal == null) return words >= TeachVoiceView.minWords;
+    if (goal == null) return _enoughShown |= _wordCount(_capture.liveText.value) >= TeachVoiceView.minWords;
     // A full bar keeps the sample from its audio even when no live words came back (#27519).
-    return goal.value >= 1 || words >= TeachVoiceView.voiceFallbackWords;
+    return goal.value >= 1 || _wordCount(_capture.heardText.value) >= TeachVoiceView.voiceFallbackWords;
   }
 
   void _track(String event, Map<String, Object> properties) {
@@ -167,7 +170,6 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
       !widget.deviceConnected && !_connectedHere && widget.capture == null && !DemoActivationCapture.enabled;
 
   Future<void> _connectDevice() async {
-    OmiHaptics.selection();
     final connected = await Navigator.of(context).push<bool>(omiPageRoute(
       builder: (routeContext) => ConnectDevicePage(onConnected: () => Navigator.of(routeContext).pop(true)),
     ));
@@ -217,7 +219,6 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
   Future<void> _endAndTeach() async {
     final endable = _endable;
     if (_ending || _left || endable == null) return;
-    OmiHaptics.selection();
     setState(() => _ending = true);
     final ended = await endable.endRecordingInProgress();
     if (!mounted || _left) return;
@@ -242,7 +243,6 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
   Future<void> _resumeRecording() async {
     final resumable = _resumable;
     if (_resuming || _left || _phase != _Phase.paused || resumable == null) return;
-    OmiHaptics.medium();
     setState(() => _resuming = true);
     var resumed = false;
     try {
@@ -260,10 +260,10 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
   }
 
   Future<void> _allowMicrophone() async {
-    OmiHaptics.selection();
     final status = await Permission.microphone.request();
     if (!mounted) return;
     if (status.isGranted) {
+      unawaited(OmiHaptics.success());
       await _start();
     } else {
       await openAppSettings();
@@ -274,7 +274,6 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
     if (_left) return;
     _left = true;
     _autoAdvance?.cancel();
-    if (!auto) OmiHaptics.selection();
     _track(widget.events.completed, {
       'words': _wordCount(_capture.heardText.value),
       'source': _capture.usesDevice ? 'device' : 'phone',
@@ -330,13 +329,22 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
         });
       }
     }
+    final fresh = OmiFreshScope.of(context);
+    // While another recording runs or the Omi is paused, the talk instructions would contradict the notice below.
+    final talk = _phase != _Phase.busy && _phase != _Phase.paused && _phase != _Phase.needsDevice;
     return widget.frame(
       context,
       [
         // One instruction and a few example topics, never questions to read out: the reader just talks.
-        Semantics(header: true, child: Text(l10n.firstMemoryFreeTalkTitle, style: OmiType.title1)),
-        // While another recording runs or the Omi is paused, the talk instructions would contradict the notice below.
-        if (_phase != _Phase.busy && _phase != _Phase.paused && _phase != _Phase.needsDevice) ...[
+        if (fresh)
+          OmiFreshHead(
+            kicker: l10n.freshKickerFirstRecording,
+            title: l10n.firstMemoryFreeTalkTitle,
+            body: talk ? l10n.firstMemoryFreeTalkDevice : null,
+          )
+        else
+          Semantics(header: true, child: Text(l10n.firstMemoryFreeTalkTitle, style: OmiType.title1)),
+        if (talk && !fresh) ...[
           const SizedBox(height: OmiSpacing.xs),
           Text(
             l10n.firstMemoryFreeTalkDevice,
@@ -385,6 +393,7 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
             key: const Key('first_memory_allow_microphone'),
             label: l10n.firstMemoryAllowMicrophone,
             expand: true,
+            haptic: OmiHaptic.medium,
             onPressed: _allowMicrophone,
           )
         else if (_phase == _Phase.needsDevice)
@@ -392,6 +401,7 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
             key: const Key('voice_profile_connect_device'),
             label: l10n.connectDevice,
             expand: true,
+            haptic: OmiHaptic.medium,
             onPressed: _connectDevice,
           )
         else if (_phase == _Phase.paused)
@@ -400,6 +410,7 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
             label: l10n.resumeRecording,
             expand: true,
             maxLines: null,
+            haptic: OmiHaptic.medium,
             isLoading: _resuming,
             onPressed: _resumable == null ? null : _resumeRecording,
           )
@@ -411,19 +422,21 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
                   key: const Key('voice_profile_end_and_teach'),
                   label: l10n.voiceProfileEndAndTeach,
                   expand: true,
+                  haptic: OmiHaptic.medium,
                   isLoading: _ending,
                   onPressed: _endAndTeach,
                 )
         else
           ListenableBuilder(
-            // The server's words count, not the phone's own (display only): they are the sample's words.
-            listenable: Listenable.merge([_capture.heardText, if (_voiceGoal != null) _voiceGoal!]),
+            // For a voice sample the server's words count, not the phone's own: they are the sample's words.
+            listenable: _voiceGoal == null ? _capture.liveText : Listenable.merge([_capture.heardText, _voiceGoal!]),
             builder: (context, _) => OmiButton(
               key: const Key('first_memory_continue'),
               label: l10n.continueButton,
               expand: true,
               maxLines: null,
-              onPressed: _canContinue(_capture.heardText.value) ? _continue : null,
+              haptic: OmiHaptic.medium,
+              onPressed: _canContinue() ? _continue : null,
             ),
           ),
         const SizedBox(height: OmiSpacing.xxs),
@@ -451,8 +464,75 @@ class _LiveTranscript extends StatelessWidget {
   /// "Listening through your Omi" or "... phone": where the words come from.
   final String source;
 
+  Widget _freshCard(BuildContext context) => OmiFreshCard(
+        selected: true,
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 8,
+                  height: 8,
+                  margin: const EdgeInsets.all(5),
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: listening ? OmiFresh.blue : OmiFresh.faint,
+                    boxShadow: [if (listening) const BoxShadow(color: OmiFresh.blueHalo, spreadRadius: 5)],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    source,
+                    style: OmiFresh.label.copyWith(color: listening ? OmiFresh.blue : OmiFresh.muted),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 18),
+            ValueListenableBuilder<double>(
+              valueListenable: level,
+              builder: (context, value, _) => TweenAnimationBuilder<double>(
+                tween: Tween(end: listening ? 0.12 + 0.88 * value.clamp(0.0, 1.0) : 0.0),
+                duration: OmiMotion.of(context).quick,
+                builder: (context, value, _) =>
+                    OmiFreshWave(color: listening ? OmiFresh.blue : OmiFresh.faint, level: value, height: 44),
+              ),
+            ),
+            const SizedBox(height: 18),
+            SizedBox(
+              height: 140,
+              child: ValueListenableBuilder<String>(
+                valueListenable: text,
+                builder: (context, value, _) {
+                  const style = OmiFresh.speech;
+                  final empty = value.trim().isEmpty;
+                  return Align(
+                    alignment: empty ? AlignmentDirectional.topStart : AlignmentDirectional.bottomStart,
+                    child: SingleChildScrollView(
+                      reverse: !empty,
+                      physics: const NeverScrollableScrollPhysics(),
+                      child: Semantics(
+                        liveRegion: !empty,
+                        child: Text(
+                          empty ? context.l10n.firstMemoryTranscriptPlaceholder : value,
+                          style: empty ? style.copyWith(color: OmiFresh.faint) : style,
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
+    if (OmiFreshScope.of(context)) return _freshCard(context);
     final light = Theme.of(context).brightness == Brightness.light;
     return Container(
       width: double.infinity,

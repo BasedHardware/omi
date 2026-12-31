@@ -92,6 +92,8 @@ def racer(*, own='no_recoverable_speech', canonical='no_recoverable_speech', can
         patch_document(store, store.ref(reuse.TABLE, reuse.receipt_id(KEY)), {'source_conversation_ids': ['input']})
     patch_document(store, store.ref('jobs', SOURCE), {'result': result})
     patch_document(store, store.ref('results', SOURCE), {'result': result, 'projection': receipt})
+    if canonical_state != 'ready':
+        patch_document(store, store.ref('results', SOURCE), {'projection_state': canonical_state})
     copy, binding = prepare_copy(store, original, accepted=False)
     own_result = {'segment_id': COPY, 'result_uri': 'gs://synthetic/copy-result#1', 'outcome': own}
     patch_document(
@@ -182,12 +184,16 @@ def test_racer_behind_settled_unaliasable_canonical_parks_once_after_the_bound(c
 
 
 def test_racer_whose_canonical_becomes_aliasable_is_not_parked():
-    store, copy, binding = racer(own='success', canonical='success', canonical_state='persisted')
+    store, copy, binding = racer(own='success', canonical='success', canonical_state='pending')
     error = refusal(store, copy, binding, NOW)
     later = NOW + PARK_AGE_SECONDS
     # The canonical settled after the refusal: the in-transaction recheck finds it aliasable.
     source = store.ref('results', SOURCE).get().to_dict()
-    patch_document(store, store.ref('results', SOURCE), {'projection': {**source['projection'], 'state': 'ready'}})
+    patch_document(
+        store,
+        store.ref('results', SOURCE),
+        {'projection_state': 'completed', 'projection': {**source['projection'], 'state': 'ready'}},
+    )
     expires = datetime.fromtimestamp(later, timezone.utc) + timedelta(days=1)
     patch_document(store, store.ref(reuse.TABLE, reuse.receipt_id(KEY)), {'expires_at': expires})
     job, entry = read(store, COPY)
@@ -200,13 +206,10 @@ def test_racer_whose_canonical_becomes_aliasable_is_not_parked():
     assert store.ref('results', COPY).get().to_dict()['projection']['disposition'] == 'source_alias'
 
 
-@pytest.mark.parametrize('flight', ['receipt_persisted', 'projection_pending', 'upload_incomplete', 'job_running'])
+@pytest.mark.parametrize('flight', ['projection_pending', 'upload_incomplete', 'job_running'])
 def test_racer_behind_in_flight_canonical_is_never_parked(flight):
     # Review of #28383: an old racer refused while its canonical was still finishing parked at once.
-    store, copy, binding = racer(own='success', canonical='success', canonical_state='persisted')
-    if flight != 'receipt_persisted':
-        source = store.ref('results', SOURCE).get().to_dict()
-        patch_document(store, store.ref('results', SOURCE), {'projection': {**source['projection'], 'state': 'ready'}})
+    store, copy, binding = racer(own='success', canonical='success')
     if flight == 'projection_pending':
         patch_document(store, store.ref('results', SOURCE), {'projection_state': 'pending', 'projection': {}})
     elif flight == 'upload_incomplete':

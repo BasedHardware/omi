@@ -44,9 +44,12 @@ GRANT UPDATE (upload_ids, upload_details, ready_at, allowance_deadline, metadata
     ON TABLE :"schema".session_chunks TO :"role";
 
 -- Sessions (sessionstore.bindSession, admit.go): inserts the session or widens its capture
--- range. apid never sets deleted_at, so the session_privacy_deleted trigger does not fire.
+-- range and reopens one closed as empty (reopenEmptySQL). Postgres checks every column the
+-- upsert names, so a missing one refuses every upload, not only a re-bind. apid never sets
+-- deleted_at, so the session_privacy_deleted trigger does not fire.
 GRANT INSERT ON TABLE :"schema".sessions TO :"role";
-GRANT UPDATE (capture_start_s, capture_end_s, last_chunk_at) ON TABLE :"schema".sessions TO :"role";
+GRANT UPDATE (capture_start_s, capture_end_s, last_chunk_at, empty_at, initialize_started_at)
+    ON TABLE :"schema".sessions TO :"role";
 
 -- Free allowance (sessionstore.available and reserve, allowance.go): reads the owner's
 -- reservations and records the introductory grant spent.

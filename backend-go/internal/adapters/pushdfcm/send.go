@@ -18,6 +18,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 // Tokens is the owner's FCM token store.
@@ -25,8 +26,9 @@ type Tokens interface {
 	// Tokens returns get_all_tokens(uid) in Python's order. It returns
 	// docstore.ErrOwnerDeleting when the owner's deletion marker forbids user work.
 	Tokens(ctx context.Context, uid string) ([]string, error)
-	// Remove deletes the owner's token documents holding any of tokens.
-	Remove(ctx context.Context, uid string, tokens []string) error
+	// Remove deletes the owner's token documents holding a refused token, given with its
+	// platform code. One created after freshSince survives "not registered".
+	Remove(ctx context.Context, uid string, refused map[string]string, freshSince time.Time) error
 }
 
 // Outcome is the closed result of one Notify call.
@@ -66,7 +68,7 @@ type Config struct {
 	Project string
 	// Endpoint is the FCM origin, https://fcm.googleapis.com by default.
 	Endpoint string
-	// RequestTimeout bounds each HTTP attempt; 30 s by default.
+	// RequestTimeout bounds each HTTP attempt; 120 s by default.
 	RequestTimeout time.Duration
 }
 
@@ -97,7 +99,7 @@ func New(client *http.Client, tokens Tokens, clk clock.Clock, obs Observer, cfg 
 		cfg.Endpoint = "https://fcm.googleapis.com"
 	}
 	if cfg.RequestTimeout <= 0 {
-		cfg.RequestTimeout = 30 * time.Second
+		cfg.RequestTimeout = 120 * time.Second
 	}
 	return &Sender{
 		client: client, tokens: tokens, clock: clk, obs: obs, timeout: cfg.RequestTimeout,
@@ -109,13 +111,14 @@ func New(client *http.Client, tokens Tokens, clk clock.Clock, obs Observer, cfg 
 // a token read failure: a deleting owner, a failed send or a failed token cleanup is counted
 // and swallowed.
 func (s *Sender) Notify(ctx context.Context, uid, title, body string) error {
-	outcome, err := s.notify(ctx, uid, title, body)
+	body = PlainText(body)
+	key := tag(uid, title, body)
+	outcome, err := s.notify(ctx, uid, func(token string) any { return newMessage(token, key, title, body) })
 	s.obs.Notification(outcome)
 	return err
 }
 
-func (s *Sender) notify(ctx context.Context, uid, title, body string) (Outcome, error) {
-	body = PlainText(body)
+func (s *Sender) notify(ctx context.Context, uid string, messageFor func(string) any) (Outcome, error) {
 	tokens, err := s.tokens.Tokens(ctx, uid)
 	switch {
 	case ctx.Err() != nil:
@@ -129,11 +132,11 @@ func (s *Sender) notify(ctx context.Context, uid, title, body string) (Outcome, 
 	case len(tokens) > maxTokens:
 		return Aborted, nil
 	}
-	results, err := s.sendEach(ctx, uid, title, body, tokens)
+	results, err := s.sendEach(ctx, messageFor, tokens)
 	if err != nil {
 		return Cancelled, err
 	}
-	var invalid []string
+	invalid := map[string]string{}
 	succeeded, aborted := 0, false
 	for i, r := range results {
 		s.obs.Device(r.code)
@@ -143,7 +146,7 @@ func (s *Sender) notify(ctx context.Context, uid, title, body string) (Outcome, 
 		case r.code == codeOK:
 			succeeded++
 		case permanentFailure(r.code):
-			invalid = append(invalid, tokens[i])
+			invalid[tokens[i]] = r.code
 		}
 	}
 	if aborted {
@@ -161,18 +164,17 @@ func (s *Sender) notify(ctx context.Context, uid, title, body string) (Outcome, 
 
 // removed reports whether the invalid tokens were deleted. Python's failure is logged, not
 // raised, so it becomes an outcome rather than an error.
-func (s *Sender) removed(ctx context.Context, uid string, invalid []string) bool {
-	return s.tokens.Remove(ctx, uid, invalid) == nil
+func (s *Sender) removed(ctx context.Context, uid string, invalid map[string]string) bool {
+	return s.tokens.Remove(ctx, uid, invalid, s.clock.Now().Add(-freshTokenGrace)) == nil
 }
 
 // sendEach posts every message concurrently, as send_each's thread pool does.
-func (s *Sender) sendEach(ctx context.Context, uid, title, body string, tokens []string) ([]result, error) {
-	key := tag(uid, title, body)
+func (s *Sender) sendEach(ctx context.Context, messageFor func(string) any, tokens []string) ([]result, error) {
 	results := make([]result, len(tokens))
 	var wg sync.WaitGroup
 	payloads := make([][]byte, len(tokens))
 	for i, token := range tokens {
-		payload, err := json.Marshal(newMessage(token, key, title, body))
+		payload, err := json.Marshal(messageFor(token))
 		if err != nil {
 			return nil, err
 		}
@@ -185,19 +187,12 @@ func (s *Sender) sendEach(ctx context.Context, uid, title, body string, tokens [
 	return results, ctx.Err()
 }
 
-// result is one device send: firebase_admin's exception code, or "OK". abort marks a
-// response firebase_admin's error parser raises on, which fails the whole send_each; its
-// code is "ABORTED_PARSE" for the device metric.
-type result struct {
-	code  string
-	abort bool
-}
-
 // sendOne is one firebase_admin HTTP call under its urllib3 Retry: four retries of a 500 or
-// 503 (or a 413, 429 or 503 carrying Retry-After), one retry of a transport failure, and a
+// 503 (or a 413, 429 or 503 carrying Retry-After), one dial retry, one header read retry and a
 // backoff of 0, 1, 2 then 4 s unless Retry-After names a positive delay.
 func (s *Sender) sendOne(ctx context.Context, payload []byte) result {
-	statusRetries, transportRetried, consecutive := 0, false, 0
+	statusRetries, consecutive := 0, 0
+	var dialRetried, readRetried bool
 	for {
 		status, header, body, err := s.post(ctx, payload)
 		if ctx.Err() != nil {
@@ -205,13 +200,22 @@ func (s *Sender) sendOne(ctx context.Context, payload []byte) result {
 		}
 		var delay time.Duration
 		switch {
-		case err != nil && !transportRetried:
-			transportRetried = true
+		case err != nil && status != 0:
+			// requests consumes the body after urllib3 has returned the response.
+			return result{code: "UNKNOWN"}
+		case err != nil && !dialRetried && dialFailure(err):
+			dialRetried = true
+		case err != nil && !readRetried && !dialFailure(err):
+			readRetried = true
 		case err != nil:
 			return result{code: transportCode(err)}
 		case statusRetries < 4 && retryable(status, header):
 			statusRetries++
-			delay = retryAfter(header.Get("Retry-After"), s.clock.Now())
+			var valid bool
+			delay, valid = retryAfter(header.Get("Retry-After"), s.clock.Now())
+			if !valid {
+				return result{code: "UNKNOWN"}
+			}
 		default:
 			return classify(status, body)
 		}
@@ -238,67 +242,20 @@ func (s *Sender) post(ctx context.Context, payload []byte) (int, http.Header, []
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-GOOG-API-FORMAT-VERSION", "2")
-	req.Header.Set("X-FIREBASE-CLIENT", "omi-pushd")
+	req.Header.Set("X-FIREBASE-CLIENT", "fire-admin-python/6.5.0")
 	resp, err := s.client.Do(req)
 	if err != nil {
 		return 0, nil, nil, err
 	}
-	// requests reads the whole body before returning; a failed read is a transport failure.
 	body, readErr := io.ReadAll(io.LimitReader(resp.Body, responseLimit+1))
 	closeErr := resp.Body.Close()
 	if readErr != nil {
-		return 0, nil, nil, readErr
+		return resp.StatusCode, nil, nil, readErr
 	}
 	if closeErr != nil && len(body) <= responseLimit {
-		return 0, nil, nil, closeErr
+		return resp.StatusCode, nil, nil, closeErr
 	}
 	return resp.StatusCode, resp.Header, body, nil
-}
-
-// retryable is urllib3's Retry.is_retry for firebase_admin's status_forcelist [500, 503].
-func retryable(status int, header http.Header) bool {
-	if status == http.StatusInternalServerError || status == http.StatusServiceUnavailable {
-		return true
-	}
-	_, has := header["Retry-After"]
-	return has && (status == http.StatusRequestEntityTooLarge || status == http.StatusTooManyRequests)
-}
-
-// backoff is urllib3's get_backoff_time with backoff_factor 0.5: nothing after the first
-// error, then 0.5·2^(n−1) s, at most 120 s.
-func backoff(consecutive int) time.Duration {
-	if consecutive <= 1 {
-		return 0
-	}
-	return min(time.Duration(500<<(consecutive-1))*time.Millisecond, 120*time.Second)
-}
-
-// retryAfter is urllib3's parse_retry_after: whole seconds or an HTTP date, never negative,
-// at most six hours. An unparseable value falls back to the backoff.
-func retryAfter(value string, now time.Time) time.Duration {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return 0
-	}
-	var delay time.Duration
-	if strings.Trim(value, "0123456789") == "" {
-		seconds := 0
-		for _, r := range value {
-			seconds = min(seconds*10+int(r-'0'), 21600)
-		}
-		delay = time.Duration(seconds) * time.Second
-	} else if at, err := http.ParseTime(value); err == nil {
-		delay = at.Sub(now)
-	}
-	return min(max(delay, 0), 6*time.Hour)
-}
-
-// transportCode is firebase_admin's handle_requests_error for a request with no response.
-func transportCode(err error) string {
-	if errors.Is(err, context.DeadlineExceeded) {
-		return "DEADLINE_EXCEEDED"
-	}
-	return "UNAVAILABLE"
 }
 
 const (
@@ -310,7 +267,11 @@ const (
 // permanentFailure is Python's PERMANENT_FAILURE_CODES. Only NOT_FOUND can occur:
 // firebase_admin reports UNREGISTERED as an UnregisteredError, whose code is NOT_FOUND.
 func permanentFailure(code string) bool {
-	return code == "UNREGISTERED" || code == "INVALID_REGISTRATION_TOKEN" || code == "NOT_FOUND"
+	return notRegistered(code) || code == "INVALID_REGISTRATION_TOKEN"
+}
+
+func notRegistered(code string) bool {
+	return code == "UNREGISTERED" || code == "NOT_FOUND"
 }
 
 // canonical is firebase_admin's _ERROR_CODE_TO_EXCEPTION_TYPE: any other code is UNKNOWN.
@@ -366,18 +327,15 @@ func fcmBase(errorCode string) string {
 
 const fcmErrorType = "type.googleapis.com/google.firebase.fcm.v1.FcmError"
 
-// classify is what firebase_admin makes of a final response: success when requests does
-// not raise and the body is JSON, else the exception handle_platform_error_from_requests
+// classify is what firebase_admin makes of a final response: success when the response
+// carries a message ID, else the exception handle_platform_error_from_requests
 // builds. A body over the read limit is treated as unparseable.
 func classify(status int, body []byte) result {
 	if len(body) > responseLimit {
 		return result{code: "UNKNOWN"}
 	}
 	if status < http.StatusBadRequest {
-		if json.Valid(body) {
-			return result{code: codeOK}
-		}
-		return result{code: "UNKNOWN"}
+		return sendResponse(body)
 	}
 	if !utf8.Valid(body) {
 		return result{code: codeAbortedParse, abort: true}
@@ -406,7 +364,7 @@ func classify(status int, body []byte) result {
 			return result{code: codeAbortedParse, abort: true}
 		}
 	default:
-		if truthy(v) {
+		if pyvalue.FloatOrBool(v) {
 			code = "UNKNOWN"
 		}
 	}
@@ -481,14 +439,17 @@ func fcmCode(errorDict map[string]any) (string, bool) {
 	return "", false
 }
 
-func truthy(v any) bool {
-	switch v := v.(type) {
-	case nil:
-		return false
-	case bool:
-		return v
-	case float64:
-		return v != 0
+// Reminder sends the task's new deadline, or cancels the alarm for an empty
+// deadline. The collapse key stays the same across changes to the due time.
+func (s *Sender) Reminder(ctx context.Context, uid, id, description, due string) error {
+	data := map[string]string{"type": "action_item_delete", "action_item_id": id}
+	if due != "" {
+		data["type"] = "action_item_update"
+		data["description"] = description
+		data["due_at"] = due
 	}
-	return true
+	key := tag(uid, data["type"], id)
+	outcome, err := s.notify(ctx, uid, func(token string) any { return reminderMessage(token, key, data) })
+	s.obs.Notification(outcome)
+	return err
 }

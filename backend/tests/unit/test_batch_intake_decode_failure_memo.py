@@ -15,11 +15,13 @@ import struct
 import pytest
 from prometheus_client import REGISTRY
 
+from config import go_batch
 from config.policy import BatchUnitPolicy
 from database import sync_record_wait_cache as cache
+from database.batch_engine_pin import EnginePin
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore
 from utils.batch_pipeline import intake_support
-from utils.batch_pipeline import capture_decode, intake
+from utils.batch_pipeline import capture_decode, go_session_intake, intake
 from utils.sync import files as sync_files
 from utils.sync.legacy_dark import LegacySyncMode
 
@@ -98,7 +100,28 @@ def sampled_world(monkeypatch, tmp_path):
     )
 
 
-def _memo_world(monkeypatch, tmp_path, *, user_row, mode):
+@pytest.fixture
+def go_world(monkeypatch, tmp_path):
+    # An owner already on Go Batch: the same decoder runs inside Go admission, under phase `go_session_admit`.
+    monkeypatch.setattr(intake, 'session_log_configured', lambda: True)
+    monkeypatch.setattr(intake, 'requires_python_byok', lambda user: False)
+    monkeypatch.setattr(go_session_intake, 'session_log_configured', lambda: True)
+    monkeypatch.setattr(go_session_intake, 'session_cohort_contains', lambda uid, **_: True)
+    monkeypatch.setattr(go_batch, 'go_intake_open', lambda: True)
+    monkeypatch.setattr(go_session_intake, 'session_receipt_lookup_enabled', lambda: False)
+    monkeypatch.setattr(
+        go_session_intake.go_session, '_call', lambda *a, **k: pytest.fail('undecodable audio reached the Go wire')
+    )
+    return _memo_world(
+        monkeypatch,
+        tmp_path,
+        user_row={'language': 'en', 'transcription_preferences': {'single_language_mode': True}},
+        mode=LegacySyncMode.DARK,
+        routing_pin=EnginePin('go', 1),
+    )
+
+
+def _memo_world(monkeypatch, tmp_path, *, user_row, mode, routing_pin=None):
     monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
     monkeypatch.delenv('SYNC_RECORD_DECODE_FAILURE_MEMO', raising=False)
     monkeypatch.delenv('SYNC_DECODE_FAILURE_TERMINAL_REFUSAL', raising=False)
@@ -153,6 +176,7 @@ def _memo_world(monkeypatch, tmp_path, *, user_row, mode):
             client_device_id='synthetic-device',
             client_platform='ios',
             policy=BatchUnitPolicy(batch_enabled=True, live_record_enabled=False),
+            routing_pin=routing_pin,
         )
 
     return SimpleNamespace(redis=redis, store=store, counts=counts, failure=failure, upload=upload, tmp_path=tmp_path)
@@ -327,6 +351,32 @@ async def test_sampled_upload_memoizes_a_deterministic_decode_failure(sampled_wo
     assert sampled_world.counts['sample'] == 1
     assert sampled_world.counts['decode'] == 1
     assert sampled_world.redis.reads == 2
+
+
+@pytest.mark.parametrize('error', DETERMINISTIC + [Synthetic400('Audio decode failed')])
+async def test_go_owner_gets_the_same_terminal_refusal_and_no_second_decode(go_world, error):
+    go_world.failure['error'] = error
+    first = await go_world.upload()
+    _assert_terminal(first)
+    assert (go_world.counts['decode'], go_world.redis.writes) == (1, 1)
+
+    repeat = await go_world.upload()
+    _assert_terminal(repeat)
+    assert repeat.body == first.body and dict(repeat.headers) == dict(first.headers)
+    assert go_world.counts['decode'] == 1
+
+
+@pytest.mark.parametrize('error', [ValueError('missing workerd identity token'), RuntimeError('synthetic outage')])
+async def test_go_admission_failures_that_are_not_the_audio_stay_retryable(go_world, error):
+    go_world.failure['error'] = error
+    _assert_retryable(await go_world.upload())
+    _assert_retryable(await go_world.upload())
+    assert (go_world.counts['decode'], go_world.redis.writes) == (2, 0)
+
+
+async def test_go_owner_terminal_refusal_follows_the_kill_switch(go_world, monkeypatch):
+    monkeypatch.setenv('SYNC_DECODE_FAILURE_TERMINAL_REFUSAL', 'false')
+    _assert_retryable(await go_world.upload())
 
 
 async def test_sampled_upload_kill_switch_off_still_repeats_the_sample_decode(sampled_world, monkeypatch):

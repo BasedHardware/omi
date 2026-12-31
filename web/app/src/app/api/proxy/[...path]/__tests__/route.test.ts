@@ -1,11 +1,34 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { GET, POST } from '@/app/api/proxy/[...path]/route';
+import { GET, POST, PUT } from '@/app/api/proxy/[...path]/route';
 
 afterEach(() => {
   vi.unstubAllGlobals();
 });
 
 describe('authenticated proxy handler', () => {
+  it('keeps the no-store policy on separate phone audio downloads', async () => {
+    const bytes = new Uint8Array([82, 73, 70, 70, 255, 0]);
+    const upstream = new Response(bytes, {
+      headers: {
+        'Content-Disposition':
+          'attachment; filename=conversation_phone_audio_original.wav',
+        'Content-Type': 'audio/wav',
+        'Cache-Control': 'private, no-store',
+      },
+    });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(upstream));
+    const response = await GET(
+      new Request(
+        'https://app.example.com/api/proxy/v1/sync/audio/c/bp_wh_original?format=wav',
+        {
+          headers: { Authorization: 'Bearer test-token' },
+        },
+      ),
+    );
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes);
+  });
+
   it.each([
     ['GET', 'conversations/c', '1', '1'],
     ['GET', 'conversations/c', '', null],
@@ -31,6 +54,21 @@ describe('authenticated proxy handler', () => {
       expect(forwarded.get('X-Omi-Recording-Detail')).toBe(expected);
     },
   );
+
+  it('forwards a PUT with its body', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const body = JSON.stringify({ url: 'https://a.test/new' });
+    await PUT(
+      new Request('https://app.example.com/api/proxy/v1/users/developer/webhook/w', {
+        method: 'PUT',
+        headers: { Authorization: 'Bearer test-token' },
+        body,
+      }),
+    );
+    expect(fetchMock.mock.calls[0][0]).toMatch(/\/v1\/users\/developer\/webhook\/w$/);
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: 'PUT', body });
+  });
 
   it('forwards the export stream and its download headers before upstream EOF', async () => {
     let upstream!: ReadableStreamDefaultController<Uint8Array>;

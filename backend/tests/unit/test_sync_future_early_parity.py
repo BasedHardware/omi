@@ -207,6 +207,9 @@ def test_early_upload_job_and_context_documents_equal_main(
     # Preserve exact parity for every old field and assert the additive upload
     # measurements and owner-cancel receipt fields explicitly.
     expected = deepcopy(records[0])
+    for job in expected['jobs'].values():
+        # The 1995 file gets its arrival time, which ends now. The second file keeps its own clock.
+        job['capture_clock_reset'] = job['capture_at'] == NOW - 1
     for context in expected['contexts']:
         context.update(upload_arrived_at=NOW, upload_entitlement='unknown', upload_app_platform='ios')
     for receipt in expected['intakes'].values():
@@ -266,6 +269,9 @@ def test_early_placement_and_coverage_implementations_are_main_bytes():
                 'decode_files_to_wav, get_timestamp_from_path\n',
             ).replace('{sync_wav_path(path): _frame_count(path)', "{path.replace('.bin', '.wav'): _frame_count(path)")
         if path.endswith('/batch_coverage.py'):
+            # Only the response now reports custody. Keep all coverage computation pinned.
+            actual = actual.replace("def covered_response(*, disposition='covered'):", 'def covered_response():')
+            actual = actual.replace("            'audio_disposition': disposition,\n", '')
             # Plan C C11 moved the frame-map builder to utils/capture/frame_maps.py.
             actual = actual.replace(
                 'from utils.capture.frame_maps import build_sync_source_frame_maps',
@@ -278,9 +284,10 @@ def test_early_placement_and_coverage_implementations_are_main_bytes():
     ('baseline_path', 'moved_paths', 'excluded'),
     [
         # Plan C C11 deleted pipeline.py; its early-placement helpers moved verbatim.
-        # process_segment lost the backfill day cap (#25677); the reprocess callbacks run
-        # after placement (test_enrichment_callback_parity); _retrieve_file_paths_v2 is
-        # exercised against main's body directly below.
+        # process_segment lost the backfill day cap (#25677); the reprocess callbacks and
+        # _finalize_sync_audio_files (fenced audio_files save in test_playback_list_save.py)
+        # run after placement; _retrieve_file_paths_v2 is exercised against main's body
+        # directly below.
         (
             'backend/utils/sync/pipeline.py',
             (
@@ -293,6 +300,7 @@ def test_early_placement_and_coverage_implementations_are_main_bytes():
                 'process_segment',
                 '_reprocess_conversation_after_update',
                 '_reprocess_merged_conversations',
+                '_finalize_sync_audio_files',
             },
         ),
         (

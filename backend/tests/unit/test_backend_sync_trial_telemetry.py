@@ -2,7 +2,6 @@
 
 import inspect
 import json
-import logging
 import os
 import re
 from datetime import datetime, timedelta, timezone
@@ -93,9 +92,9 @@ def test_batch_vendor_audio_by_bucket_is_declared_and_kept_on_sync(name):
     assert _kept(name, _relabels(SYNC_PROFILE))
 
 
-def test_the_other_sync_services_keep_the_unchanged_profile():
+def test_backfill_has_revision_attribution_without_trial_rss():
     config = yaml.safe_load(SYNC_PROFILE.read_text(encoding='utf-8'))
-    assert config['spec']['targetLabels']['metadata'] == ['service']
+    assert config['spec']['targetLabels']['metadata'] == ['service', 'revision']
     assert not _kept('process_resident_memory_bytes', _relabels(SYNC_PROFILE))
 
 
@@ -103,33 +102,59 @@ def test_trial_profile_stays_within_the_sync_sample_budget():
     trial = _trial_config()
     sync = yaml.safe_load(SYNC_PROFILE.read_text(encoding='utf-8'))
     assert trial['spec']['limits'] == sync['spec']['limits']
-    # Only backend-sync consumes C1 telemetry. Its two counters, two wake histograms
-    # and four finish histograms add 2 + 2*23 + 4*24 = 144 samples under the same cap.
+    # Only backend-sync consumes C1 telemetry. Conversation counts, wake and age histograms,
+    # and three finish events plus seconds per arm/class add 2 + 2*23 + 4*24 + 4*4 = 160 samples.
     # The shared Sync profile also keeps long Finish telemetry as a fallback.
     trial_regex = trial['spec']['endpoints'][0]['metricRelabeling'][0]['regex']
     sync_regex = sync['spec']['endpoints'][0]['metricRelabeling'][0]['regex']
     assert (
         trial_regex
-        == '(process_resident_memory_bytes|'
+        == '(process_resident_memory_bytes|list_read_(requests_total|documents_total|seconds_(bucket|sum|count))|'
         + sync_regex.replace('|pending_age_seconds|', '|pending_age_seconds|live_pending_age_seconds|', 1)
         .replace(
             '|late_follow_up_presence)_total|',
-            '|late_follow_up_presence|c1_conversations)_total|c1_(wake|finish)_seconds_(bucket|sum|count)|',
+            '|late_follow_up_presence|c1_conversations|c1_finish_events|c1_finish_delay_seconds)_total|'
+            'c1_(wake|finish)_seconds_(bucket|sum|count)|',
             1,
         )
         .replace('|batch_pipeline_.*|', '|batch_pipeline_.*|batch_realtime_webhook_dispatch_total|', 1)
         .replace(
             'conversations_v3_fast_finish_(scrape_ready|provider_audio_seconds_total|provider_requests_total)|', '', 1
         )
+        # The audio resend paths run only on backend-sync.
+        .replace(
+            'omi_(batch_orphaned_receipts_total|',
+            'omi_(batch_orphaned_receipts_total|audio_resend_(pieces|windows)_total|',
+            1,
+        )
         + ')'
     )
 
 
 @pytest.mark.parametrize('profile', [SYNC_PROFILE, TRIAL_PROFILE])
-@pytest.mark.parametrize('name', ['omi_conversations_v3_blocked_total', 'omi_conversations_v3_set_aside_total'])
+@pytest.mark.parametrize(
+    'name',
+    [
+        'omi_conversations_v3_park_decisions_total',
+        'omi_conversations_v3_backoff_owners_total',
+        'omi_conversations_v3_recent_speech_blocked_total',
+        'omi_conversations_v3_blocked_total',
+        'omi_conversations_v3_set_aside_total',
+    ],
+)
 def test_v3_park_and_set_aside_counters_fit_the_scrape_allowlist(profile, name):
     # The builder runs on the sync services: a counter outside the keep rule never reaches Prometheus (#27655).
     assert _kept(name, _relabels(profile))
+
+
+@pytest.mark.parametrize('profile', [SYNC_PROFILE, TRIAL_PROFILE])
+def test_v3_final_refusals_export_only_the_declared_counter(profile):
+    relabels = _relabels(profile)
+    name = 'omi_conversations_v3_reconcile_final_refusals'
+    assert _kept(f'{name}_total', relabels)
+    assert not _kept(f'{name}_created', relabels)
+    inventory = json.loads((BACKEND / 'charts/monitoring/metric-inventory.prod.json').read_text(encoding='utf-8'))
+    assert f'{name}_total' in inventory['datasource_metrics']['gmp-cloud-run']['declared_metrics']
 
 
 @pytest.mark.parametrize('profile', [SYNC_PROFILE, TRIAL_PROFILE])
@@ -312,44 +337,6 @@ async def test_refresh_loop_offloads_walk_and_scrape_stays_available(monkeypatch
     assert _family(collector, 'omi_sync_staging_local_bytes').samples[0].value == 18
 
 
-def _scraped_gauges(monkeypatch, tmp_path, worker_values):
-    from prometheus_client.metrics_core import GaugeMetricFamily
-
-    from utils.sync import worker_metrics
-
-    families = [
-        [
-            GaugeMetricFamily('process_resident_memory_bytes', 'synthetic', value=rss),
-            GaugeMetricFamily('omi_sync_staging_local_bytes', 'synthetic', value=bytes_),
-        ]
-        for rss, bytes_ in worker_values
-    ]
-    paths = []
-    for index in range(len(families)):
-        path = tmp_path / f'worker_{index}.sock'
-        path.touch()
-        paths.append(path)
-    by_stem = {path.stem: family for path, family in zip(paths, families)}
-    monkeypatch.setattr(worker_metrics, '_scrape', lambda address: by_stem[address.stem])
-    merged = {}
-    for family in worker_metrics.WorkerGroupCollector(str(tmp_path)).collect():
-        for sample in family.samples:
-            merged[sample.name] = sample.value
-    return merged
-
-
-def test_one_worker_output_reports_the_single_process_and_tree(monkeypatch, tmp_path):
-    merged = _scraped_gauges(monkeypatch, tmp_path, [(100.0, 500.0)])
-    assert merged['process_resident_memory_bytes'] == 100
-    assert merged['omi_sync_staging_local_bytes'] == 500
-
-
-def test_two_workers_sum_rss_but_count_the_shared_tree_once(monkeypatch, tmp_path):
-    merged = _scraped_gauges(monkeypatch, tmp_path, [(100.0, 500.0), (200.0, 500.0)])
-    assert merged['process_resident_memory_bytes'] == 300
-    assert merged['omi_sync_staging_local_bytes'] == 500
-
-
 def test_sampler_registers_once_per_process(monkeypatch, tree):
     from prometheus_client import CollectorRegistry
     from utils import executors
@@ -508,32 +495,33 @@ def test_completion_is_recorded_once_at_the_first_terminal_acknowledgment():
 
 
 @pytest.mark.asyncio
-async def test_designed_wait_record_has_bounded_reason_trace_and_no_uid(caplog):
+async def test_designed_wait_record_has_bounded_reason_trace_and_no_uid(capsys):
     @designed_refusal.designed_refusal_outcome
     async def handler():
         designed_refusal.bind_request(f'{TRACE}/1;o=1')
         return live_upload._pending(live_upload.RecordUploadWait.AUDIO_COVERAGE_UNPROVEN, 'synthetic')
 
-    with caplog.at_level(logging.INFO, logger=designed_refusal.__name__):
-        response = await designed_refusal.records_designed_refusals(handler)()
+    response = await designed_refusal.records_designed_refusals(handler)()
     assert response.status_code == 503
-    assert caplog.records[-1].getMessage() == (
-        f'sync_upload_refused status=503 class=designed reason=record_wait_audio_coverage_unproven trace={TRACE}'
-    )
-    assert 'uid=' not in caplog.records[-1].getMessage()
+    assert json.loads(capsys.readouterr().out) == {
+        'event': 'sync_upload_refused',
+        'status': 503,
+        'class': 'designed',
+        'reason': 'record_wait_audio_coverage_unproven',
+        'trace': TRACE,
+    }
 
 
 @pytest.mark.asyncio
-async def test_a_failed_wait_shares_the_code_but_stays_unmarked(caplog):
+async def test_a_failed_wait_shares_the_code_but_stays_unmarked(capsys):
     @designed_refusal.designed_refusal_outcome
     async def handler():
         designed_refusal.bind_request(f'{TRACE}/1;o=1')
         return live_upload._pending(live_upload.RecordUploadWait.COVERAGE_CHECK_FAILED, 'synthetic')
 
-    with caplog.at_level(logging.INFO, logger=designed_refusal.__name__):
-        response = await designed_refusal.records_designed_refusals(handler)()
+    response = await designed_refusal.records_designed_refusals(handler)()
     assert response.status_code == 503
-    assert not [r for r in caplog.records if r.getMessage().startswith('sync_upload_refused ')]
+    assert 'sync_upload_refused' not in capsys.readouterr().out
 
 
 def test_bounded_reason_folds_free_text():
@@ -547,17 +535,35 @@ def test_coalescing_wait_is_marked_as_a_designed_refusal():
     assert "mark_designed_refusal('coalescing_wait')" in source
 
 
-def test_guard_parser_accepts_the_structured_and_legacy_records():
-    source = (BACKEND / 'scripts/guard_eval.py').read_text(encoding='utf-8')
-    assert "(?: uid=\\S+)? status=(\\d{{3}})" in source
-    assert "(?:class=designed )?reason=" in source
-
-
-def test_main_starts_the_sampler_only_in_the_maintenance_leader_path():
+def test_main_starts_the_sampler_from_the_maintenance_path():
     source = (BACKEND / 'main.py').read_text(encoding='utf-8')
     maintenance = source[source.index('def _start_maintenance()') :]
     assert 'staging_telemetry_enabled()' in maintenance[:400]
     assert 'start_staging_sampler()' in maintenance[:400]
-    # Both worker shapes reach _start_maintenance: the leader-duty thread and the single process.
-    assert 'start_background_task(run_instance_maintenance(directory, start_leader_duties)' in source
-    assert '        _start_maintenance()' in source
+    assert '\n    _start_maintenance()\n' in source
+
+
+@pytest.mark.parametrize('profile', ['sidecar', 'backend_sync', 'backend_integration'])
+def test_conversation_list_metrics_are_scraped(profile):
+    rules = _relabels(BACKEND / 'deploy' / f'cloud_run_gmp_{profile}.yaml')
+    for suffix in ('requests_total', 'documents_total', 'seconds_bucket', 'seconds_count', 'seconds_sum'):
+        assert _kept('list_read_' + suffix, rules)
+    assert not _kept('list_read_seconds_created', rules)
+    assert _kept('omi_mcp_get_conversations_read_failures_total', rules) == (profile != 'backend_sync')
+    if profile == 'backend_integration':
+        assert not _kept('omi_mcp_get_conversations_read_failures_created', rules)
+    if profile != 'backend_sync':
+        assert _kept('omi_external_list_http_requests_total', rules)
+        assert _kept('omi_external_list_conversation_503_total', rules)
+    if profile == 'backend_integration':
+        assert _kept('omi_mcp_tool_calls_total', rules)
+        assert _kept('omi_mcp_get_conversations_results_total', rules)
+        assert not _kept('omi_mcp_get_conversations_results_created', rules)
+
+
+def test_playback_list_saves_are_declared_and_scraped():
+    name = 'omi_playback_list_saves_total'
+    inventory = json.loads((BACKEND / 'charts/monitoring/metric-inventory.prod.json').read_text())
+    assert name in inventory['declared_metrics']
+    for profile in (TRIAL_PROFILE, SYNC_PROFILE, BACKEND / 'deploy/cloud_run_gmp_backend_integration.yaml'):
+        assert _kept(name, _relabels(profile))

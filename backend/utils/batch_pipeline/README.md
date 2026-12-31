@@ -19,7 +19,6 @@ operator settings, RPCs and index readiness are in
 | Enrichment | `enrichment.py` | Privacy-aware adapter to the existing coalesced sync reprocess outbox. |
 | Quarantine recovery | `quarantine_recovery.py`, `recovery_recognizers.py`, `recovery_steps.py` | Owner-gated per-unit STT, bounded independent language recovery, single dispatch and encrypted result reconciliation; async provider waits release the shared executor and retain the original batch claim. |
 | Cleanup | `retention.py` | Durable erasure outboxes and bounded object/metadata cleanup. |
-| Real-upload shadow | `shadow_intake.py`, `shadow_worker.py`, `shadow_recovery.py`, `shadow_metrics.py` | Idle-only isolated GPU handoff, capped recovery and hashed outcomes; [contract](../../docs/batch-pipeline-shadow.md). |
 | Backend supervisor | `serving.py`, `metrics.py` | Recovery, ordered projection, retention and queue-age export independent of upload admission. |
 
 Firestore transaction/query adapters live in `database/batch_pipeline_*.py`.
@@ -36,6 +35,8 @@ the minimal upload/status hooks. GPU runtime/model implementations live under
   multipart receipts. D owns privacy/deletion fences and retention.
 - Existing content follows its recorded protocol; batch admission failures never
   start a legacy twin. Admission rollback leaves accepted work draining.
+- A recording drainer may defer only its own claim. A newer claim keeps its
+  retry time and refusal evidence even after that worker has finished.
 - Late captures keep original clocks and append after the committed log tail;
   the capture high watermark never regresses. Historical dead heads are redriven.
 - Privacy-fenced recovery is isolated by `database/batch_pipeline_recovery.py`;

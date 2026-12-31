@@ -30,6 +30,23 @@ Provider grants are unchanged.
 - The direct task-create route leaves Apple export to the phone. Native
   push-driven sync for other task sources and changes to linked reminders
   keep their existing paths.
+- A linked to-do app is the source of truth, so a reminder the person removed
+  removes its task. A linked reminder that this phone can't find is not a removal
+  by itself. The foreground sync deletes a task only when an earlier pass found
+  that exact reminder in the default list here, nothing in the list has its
+  title, another reminder from the previous pass is still there, access and
+  account are unchanged, and it has stayed missing for a day, or for three days
+  while more than five are missing. Otherwise the task and its link stay as they
+  are.
+- The foreground sync compares each linked task and reminder with the title, due
+  date and done state they last agreed on, kept in the caches folder on this
+  phone. A field changed in Reminders, or on both sides, takes the Reminders
+  value. A field changed only in Omi goes out to the reminder. New values are
+  recorded only after the write to the server or to the reminder is confirmed.
+- With nothing recorded yet (the first sync after the update, a new link or a
+  cleared cache), a different title or due date comes from Reminders. A task that
+  is done or has a due date in Omi keeps it when the reminder is un-ticked or has
+  no date, and the reminder gets it.
 
 ## Registration ownership
 

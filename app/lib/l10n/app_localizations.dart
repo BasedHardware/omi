@@ -237,10 +237,16 @@ abstract class AppLocalizations {
   /// **'Delete Conversation?'**
   String get deleteConversationTitle;
 
+  /// Warn before deleting a conversation from the cloud, after the list of related items. Undo is temporary.
+  ///
+  /// In en, this message translates to:
+  /// **'Cloud copies are deleted from your account and all synced devices. Deletion is permanent once Undo expires.'**
+  String get conversationDeleteCloudWarning;
+
   /// Message for delete confirmation dialog
   ///
   /// In en, this message translates to:
-  /// **'This also deletes its memories, tasks, and audio files.'**
+  /// **'Its tasks, audio and memories are deleted too, except memories you wrote or edited.'**
   String get deleteConversationMessage;
 
   /// Confirm button label
@@ -1298,6 +1304,54 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'This will unpair the device so it can be connected to another phone. You will need to go to Settings > Bluetooth and forget the device to complete the process.'**
   String get unpairDialogMessage;
+
+  /// Heading under a small map on the page of a disconnected Omi device: the place the phone was when it last had a link to the device. Helps find a misplaced device.
+  ///
+  /// In en, this message translates to:
+  /// **'Last known location'**
+  String get deviceLastKnownLocation;
+
+  /// Replaces 'Last known location' when the phone only knew its position roughly (hundreds of metres or more).
+  ///
+  /// In en, this message translates to:
+  /// **'Approximate last location'**
+  String get deviceApproximateLocation;
+
+  /// When the phone last had a link to the disconnected Omi device. {when} is an elapsed time such as '18m ago' or a date and time such as 'Dec 21, 2026 10:43 AM'.
+  ///
+  /// In en, this message translates to:
+  /// **'Last seen {when}'**
+  String deviceLastSeenWhen(String when);
+
+  /// The phone lost its link to the Omi device less than a minute ago.
+  ///
+  /// In en, this message translates to:
+  /// **'Last seen just now'**
+  String get deviceLastSeenJustNow;
+
+  /// Shown under the map only when the saved location is noticeably older than the moment the device disconnected, so the device may have moved since. {when} is an elapsed time such as '2h ago' or a date and time.
+  ///
+  /// In en, this message translates to:
+  /// **'Location saved {when}, before it disconnected'**
+  String deviceLocationSavedWhen(String when);
+
+  /// Button under the last known location of a disconnected Omi device. Opens the phone's map app at that place.
+  ///
+  /// In en, this message translates to:
+  /// **'Open in Maps'**
+  String get openInMaps;
+
+  /// Row on the page of a disconnected Omi device, shown when Omi has no location access. Tapping it asks for location access.
+  ///
+  /// In en, this message translates to:
+  /// **'Save Last Location'**
+  String get deviceSaveLastLocation;
+
+  /// Explanation under the 'Save Last Location' row.
+  ///
+  /// In en, this message translates to:
+  /// **'Allow location access to see where your device disconnects next time.'**
+  String get deviceSaveLastLocationDesc;
 
   /// Device not connected header
   ///
@@ -3033,10 +3087,10 @@ abstract class AppLocalizations {
   /// **'Enter your API key'**
   String get enterApiKey;
 
-  /// No description provided for @storedLocallyNeverShared.
+  /// Where the transcription API key is stored and sent.
   ///
   /// In en, this message translates to:
-  /// **'Saved on this phone. Only sent to your transcription provider.'**
+  /// **'Your API key is stored on this phone and sent to your transcription provider.'**
   String get storedLocallyNeverShared;
 
   /// No description provided for @host.
@@ -6260,6 +6314,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Public'**
   String get public;
+
+  /// Error shown when an edit of a transcript is refused because the transcript already has the maximum number of edits. Saving again does not help.
+  ///
+  /// In en, this message translates to:
+  /// **'This transcript has reached its edit limit. Your change was not saved.'**
+  String get transcriptEditLimitReached;
 
   /// Error message when saving memory fails
   ///
@@ -16890,7 +16950,7 @@ abstract class AppLocalizations {
   /// No description provided for @syncStatusFailed.
   ///
   /// In en, this message translates to:
-  /// **'Failed — tap Retry'**
+  /// **'Upload failed'**
   String get syncStatusFailed;
 
   /// No description provided for @syncStatusFileUnavailable.
@@ -16956,7 +17016,7 @@ abstract class AppLocalizations {
   /// Status card: items that need user attention
   ///
   /// In en, this message translates to:
-  /// **'{count} recording{count, plural, =1{} other{s}} need attention'**
+  /// **'{count, plural, =1{1 recording needs attention} other{{count} recordings need attention}}'**
   String syncCardNeedsAttention(int count);
 
   /// No description provided for @syncFlowIntro.
@@ -17102,6 +17162,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Apply to Current Plan'**
   String get applyCodeToCurrentPlan;
+
+  /// A code for monthly Omi Pro was entered on another plan. The code is still unused.
+  ///
+  /// In en, this message translates to:
+  /// **'This code is for the monthly Omi Pro plan.'**
+  String get monthlyProCodeOnly;
 
   /// Existing-subscription code application result; never promises payment or entitlement. result: applied, refused, conflict, rateLimited, other.
   ///
@@ -17372,6 +17438,48 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Turning off…'**
   String get deviceOnboardingStatusTurningOff;
+
+  /// Manual recording summary. The physical button works after leaving the tutorial.
+  ///
+  /// In en, this message translates to:
+  /// **'After setup, double tap Omi to start recording.'**
+  String get deviceRecordingAfterSetup;
+
+  /// Omi pendant tutorial, recording choice. Double tap means two presses of the physical button.
+  ///
+  /// In en, this message translates to:
+  /// **'Always on'**
+  String get deviceRecordingAutomatic;
+
+  /// Omi pendant tutorial, recording choice. Double tap means two presses of the physical button.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi records automatically.'**
+  String get deviceRecordingAutomaticHint;
+
+  /// Omi pendant tutorial, recording choice. Double tap means two presses of the physical button.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn’t confirm the recording state. Check your connection and try again.'**
+  String get deviceRecordingChoiceFailed;
+
+  /// Omi pendant tutorial, recording choice. Double tap means two presses of the physical button.
+  ///
+  /// In en, this message translates to:
+  /// **'When should Omi record?'**
+  String get deviceRecordingChoiceTitle;
+
+  /// Omi pendant tutorial, recording choice. Double tap means two presses of the physical button.
+  ///
+  /// In en, this message translates to:
+  /// **'On demand'**
+  String get deviceRecordingOnDemand;
+
+  /// Omi pendant tutorial, recording choice. Double tap means two presses of the physical button.
+  ///
+  /// In en, this message translates to:
+  /// **'With your phone connected, double tap Omi to start or pause.'**
+  String get deviceRecordingOnDemandHint;
 
   /// Tutorial step 4 title — configure the device double-tap action
   ///
@@ -18138,7 +18246,7 @@ abstract class AppLocalizations {
   /// Explains that disabling raw audio forwarding preserves transcript-based cloud features
   ///
   /// In en, this message translates to:
-  /// **'Turn off to prevent raw audio from being sent to Omi. Transcripts and data needed by cloud features may still be sent to Omi.'**
+  /// **'Turning this off stops the live audio copy sent alongside your provider\'s transcript. Voice questions and other features can still send audio to Omi.'**
   String get sendRawAudioToOmiDescription;
 
   /// Action that makes a nearby connected Omi pendant vibrate so the user can locate it
@@ -18510,7 +18618,7 @@ abstract class AppLocalizations {
   /// Message of the confirm dialog for deleting several selected conversations
   ///
   /// In en, this message translates to:
-  /// **'This also deletes their memories, tasks, and audio files.'**
+  /// **'Their tasks, audio and memories are deleted too, except memories you wrote or edited.'**
   String get deleteConversationsMessage;
 
   /// Undo toast after deleting several conversations
@@ -23421,7 +23529,7 @@ abstract class AppLocalizations {
   /// **'Choose how you want to capture your first conversation.'**
   String get firstCaptureDescription;
 
-  /// No description provided for @firstCaptureOmi.
+  /// Onboarding waiting room: button for a reader who has an Omi after all; goes on to connecting it
   ///
   /// In en, this message translates to:
   /// **'I Have an Omi'**
@@ -23679,6 +23787,12 @@ abstract class AppLocalizations {
   /// **'Omi Pro'**
   String get paywallTrialBrand;
 
+  /// Headline of the trial paywall opened from the phone-call screens. Free accounts have no calls, so it never says 'keep recording'.
+  ///
+  /// In en, this message translates to:
+  /// **'Record your phone calls with Omi'**
+  String get paywallPhoneCallsHeadline;
+
   /// Paywall headline
   ///
   /// In en, this message translates to:
@@ -23688,7 +23802,7 @@ abstract class AppLocalizations {
   /// Paywall carousel caption
   ///
   /// In en, this message translates to:
-  /// **'Unlimited summaries, kept forever'**
+  /// **'Unlimited summaries, always open on Pro'**
   String get paywallTrialSlideSummariesTitle;
 
   /// Paywall carousel card body
@@ -23742,7 +23856,7 @@ abstract class AppLocalizations {
   /// Paywall carousel caption
   ///
   /// In en, this message translates to:
-  /// **'Unlimited questions, across every conversation'**
+  /// **'1,000 questions a month, across every conversation'**
   String get paywallTrialSlideAskTitle;
 
   /// Paywall example question
@@ -23820,7 +23934,7 @@ abstract class AppLocalizations {
   /// Paywall feature row
   ///
   /// In en, this message translates to:
-  /// **'Unlimited Ask Omi'**
+  /// **'1,000 questions to Omi a month'**
   String get paywallTrialFeatureAsk;
 
   /// Paywall plan card footnote
@@ -24177,22 +24291,70 @@ abstract class AppLocalizations {
   /// **'Tap your Omi to connect.'**
   String get onboardingConnectTapToConnect;
 
+  /// Onboarding waiting room, for a reader without an Omi: title. An Omi is the pendant.
+  ///
+  /// In en, this message translates to:
+  /// **'You\'ll need an Omi'**
+  String get waitingRoomTitle;
+
+  /// Onboarding waiting room: one line on what an Omi is, for a reader who has none
+  ///
+  /// In en, this message translates to:
+  /// **'It\'s a small pendant you wear. It turns your conversations into summaries and tasks.'**
+  String get waitingRoomBody;
+
+  /// Onboarding waiting room after the reader ordered an Omi: title
+  ///
+  /// In en, this message translates to:
+  /// **'Your Omi is on its way'**
+  String get waitingRoomOrderedTitle;
+
+  /// Onboarding waiting room after the reader ordered an Omi: what happens next
+  ///
+  /// In en, this message translates to:
+  /// **'When it arrives, come back here and connect it. It takes about a minute.'**
+  String get waitingRoomOrderedBody;
+
+  /// Onboarding waiting room after an order: button that goes on to connecting the Omi
+  ///
+  /// In en, this message translates to:
+  /// **'My Omi Arrived'**
+  String get waitingRoomArrived;
+
+  /// Onboarding waiting room: first of the three order steps, already done
+  ///
+  /// In en, this message translates to:
+  /// **'Ordered'**
+  String get waitingRoomStepOrdered;
+
+  /// Onboarding waiting room: second order step; opens the reader's orders on the website
+  ///
+  /// In en, this message translates to:
+  /// **'Track Order'**
+  String get waitingRoomTrackOrder;
+
+  /// Onboarding waiting room: line under Track Order; the page asks for the order's email
+  ///
+  /// In en, this message translates to:
+  /// **'Sign in with the email you used to order'**
+  String get waitingRoomTrackOrderDetail;
+
   /// Onboarding connect step: small prompt for people without their Omi device
   ///
   /// In en, this message translates to:
   /// **'Don\'t have your Omi yet?'**
   String get onboardingNoOmiYet;
 
-  /// Onboarding connect step: choice for people who have not ordered an Omi device
+  /// Onboarding waiting room after an order was marked: takes the mark back
   ///
   /// In en, this message translates to:
-  /// **'Not ordered yet'**
+  /// **'Not Ordered Yet'**
   String get onboardingOmiNotOrdered;
 
-  /// Onboarding connect step: choice for people whose Omi device is on its way
+  /// Onboarding waiting room: button for a reader whose Omi is on its way
   ///
   /// In en, this message translates to:
-  /// **'I\'ve ordered mine'**
+  /// **'I\'ve Ordered Mine'**
   String get onboardingOmiOrdered;
 
   /// Onboarding permissions: shown on a denied permission card; tapping opens Settings
@@ -24327,23 +24489,17 @@ abstract class AppLocalizations {
   /// **'Connect ChatGPT'**
   String get connectChatGptTitle;
 
-  /// Step 1 title in the Connect ChatGPT sheet
-  ///
-  /// In en, this message translates to:
-  /// **'We open Omi in ChatGPT'**
-  String get connectChatGptStepOpen;
-
   /// Step 2 title in the Connect ChatGPT sheet
   ///
   /// In en, this message translates to:
   /// **'Tap Connect, then sign in to Omi'**
   String get connectChatGptStepApprove;
 
-  /// Step 3 title in the Connect ChatGPT sheet
+  /// Second step of connecting ChatGPT: a chat opens with a message already typed.
   ///
   /// In en, this message translates to:
-  /// **'Come back to Omi'**
-  String get connectChatGptStepReturn;
+  /// **'Send the message we typed for you'**
+  String get connectChatGptStepSend;
 
   /// Button that opens ChatGPT
   ///
@@ -24429,12 +24585,6 @@ abstract class AppLocalizations {
   /// **'Copy Prompt'**
   String get copyPrompt;
 
-  /// Sheet title for an agent that holds an Omi key; name is the agent's product name
-  ///
-  /// In en, this message translates to:
-  /// **'{name} Is Connected'**
-  String connectAgentActiveTitle(String name);
-
   /// Confirm dialog title before deleting an agent's Omi key
   ///
   /// In en, this message translates to:
@@ -24458,12 +24608,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Needs more access. Reconnect to fix.'**
   String get chatGptNeedsReconnect;
-
-  /// Sheet title for an agent whose Omi key has never been used; name is the agent's product name such as Muse
-  ///
-  /// In en, this message translates to:
-  /// **'{name} Hasn\'t Connected Yet'**
-  String connectAgentWaitingTitle(String name);
 
   /// Title of the card shown on a conversation that has no summary yet.
   ///
@@ -24993,10 +25137,10 @@ abstract class AppLocalizations {
   /// **'The summary was written on this iPhone too.'**
   String get onDeviceWhySummaryOnPhone;
 
-  /// Explanation: no summary because the user keeps everything local
+  /// Why an on-device transcript has no summary.
   ///
   /// In en, this message translates to:
-  /// **'You keep everything on this phone, so there\'s no summary.'**
+  /// **'Summaries are off for on-device transcripts, so there’s no summary.'**
   String get onDeviceWhyNoSummary;
 
   /// Heading of an explanation box
@@ -25029,16 +25173,16 @@ abstract class AppLocalizations {
   /// **'Upgrade to Omi Pro for speaker separation and higher accuracy'**
   String get onDeviceRedoHint;
 
-  /// Setting: never send anything to the cloud
+  /// Switch to skip summaries for transcripts made on this device.
   ///
   /// In en, this message translates to:
-  /// **'Keep everything on this phone'**
+  /// **'Skip summaries for on-device transcripts'**
   String get onDeviceKeepEverything;
 
-  /// Subtitle of the keep-everything setting
+  /// What the setting does and when audio or text can still reach Omi. Turning the setting off can send text.
   ///
   /// In en, this message translates to:
-  /// **'Transcripts only, no summaries'**
+  /// **'On-device transcripts get no automatic summary. Omi can still get audio from live transcription and cloud sync, and text when you chat, edit or turn this off.'**
   String get onDeviceKeepEverythingSubtitle;
 
   /// Settings section header for what happens when the usage limit is reached
@@ -25233,35 +25377,23 @@ abstract class AppLocalizations {
   /// **'Processing paused. You\'ve reached this month\'s limit.'**
   String get processingPaused;
 
-  /// No description provided for @processingStored.
+  /// Message of the dialog titled 'Monthly limit reached': the waiting recordings are kept and can be processed later. Keep it short enough for one line.
   ///
   /// In en, this message translates to:
-  /// **'Your recordings and transcripts are saved. Waiting recordings stay waiting until you choose to process them.'**
+  /// **'Your recordings are saved for later.'**
   String get processingStored;
 
-  /// No description provided for @processingWaiting.
+  /// Message of the dialog that asks whether to process the waiting recordings. {duration} is 'About 20 minutes', 'About 1.5 hours' or 'Less than a minute'; {percent} is the share of the plan's transcription time for this month that it uses.
   ///
   /// In en, this message translates to:
-  /// **'{duration} waiting · Process now uses about {percent}% of this month'**
-  String processingWaiting(String duration, String percent);
-
-  /// No description provided for @processingEstimate.
-  ///
-  /// In en, this message translates to:
-  /// **'About {hours} hours of processing · {percent}% of this month\'s allowance.'**
-  String processingEstimate(String hours, String percent);
+  /// **'{duration}, {percent}% of this month\'s time.'**
+  String processingEstimate(String duration, String percent);
 
   /// No description provided for @processingNewestFirst.
   ///
   /// In en, this message translates to:
   /// **'We\'ll process the newest recordings first, up to what fits. The rest will stay waiting.'**
   String get processingNewestFirst;
-
-  /// No description provided for @processingAction.
-  ///
-  /// In en, this message translates to:
-  /// **'Process waiting recordings'**
-  String get processingAction;
 
   /// No description provided for @processingProgress.
   ///
@@ -25644,7 +25776,7 @@ abstract class AppLocalizations {
   /// Upload cooldown copy for a per-account dispatch hold, not server capacity
   ///
   /// In en, this message translates to:
-  /// **'Uploads paused for a moment — they\'ll resume automatically'**
+  /// **'Uploads paused for a moment. They will resume automatically.'**
   String get syncCardUploadsPaused;
 
   /// Pill under the live duration: this capture continues the previous episode.
@@ -26859,6 +26991,12 @@ abstract class AppLocalizations {
   /// **'Your Omi plan did not start. Update your card to turn it on.'**
   String get trialChargeDeclinedMessage;
 
+  /// Home row under 'Your card was declined' while the user still has access. It refers to the card. The plan is a product name such as Omi Pro.
+  ///
+  /// In en, this message translates to:
+  /// **'Update it to keep {plan}'**
+  String paymentDeclinedKeepPlanMessage(String plan);
+
   /// Home row line under 'Your card was declined'. it = the card; plan = a product name such as Omi Pro
   ///
   /// In en, this message translates to:
@@ -26973,10 +27111,10 @@ abstract class AppLocalizations {
   /// **'Resets {date}'**
   String freeMinutesResets(String date);
 
-  /// Body of the free-plan cap sheet
+  /// Explain that free cloud transcription has paused. Do not imply recording is active.
   ///
   /// In en, this message translates to:
-  /// **'Omi is still recording.'**
+  /// **'Your free cloud transcription has paused.'**
   String get freeCapBody;
 
   /// Product name of the paid plan; keep the brand name
@@ -27003,16 +27141,16 @@ abstract class AppLocalizations {
   /// **'Transcribes your waiting recordings'**
   String get freeCapProWaiting;
 
-  /// Title of the Home row and sheet shown when cloud transcription is not available on the account and the owner has not chosen Omi Pro or this phone. No full stop.
-  ///
-  /// In en, this message translates to:
-  /// **'Omi is still recording'**
-  String get planChoiceRowTitle;
-
-  /// Second line of Home's row for a free account that used up its monthly cloud minutes and has not chosen Omi Pro or transcribing on this phone. No full stop.
+  /// Home row and sheet title asking how to continue transcribing after the free cloud allowance runs out. No full stop.
   ///
   /// In en, this message translates to:
   /// **'Choose how to keep transcribing'**
+  String get planChoiceRowTitle;
+
+  /// Home row subtitle naming the two choices: Omi Pro or transcription on this phone. No full stop.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi Pro or on this phone'**
   String get planChoiceRowSubtitle;
 
   /// Subtitle of the 'Transcribe on this phone' option at the cap; the choice is permanent until switched back
@@ -27888,7 +28026,7 @@ abstract class AppLocalizations {
   /// Button on the first-run location screen that opens the system permission prompt.
   ///
   /// In en, this message translates to:
-  /// **'Allow location'**
+  /// **'Allow Location'**
   String get permissionPrimingLocationCta;
 
   /// Example label in an illustration: a conversation title and the place it happened. Sam is a sample first name.
@@ -28245,11 +28383,53 @@ abstract class AppLocalizations {
   /// **'Kept safe · unlock to read'**
   String get homeLockedSubtitle;
 
-  /// Subtitle on the Home row for recordings held over the plan limit, in builds that sell no plan in the app. The recordings are kept (never deleted) and are processed only after the owner upgrades their plan; they are not released when the monthly allowance resets. Keep it short: it shares a 2-line row with the title. The middle dot separates two short phrases, as in 'Kept safe · unlock to read'.
+  /// Read-only Home row in builds without billing. Recordings are kept safe and processing is paused. Separate the phrases with a middle dot. Do not suggest upgrading.
   ///
   /// In en, this message translates to:
-  /// **'Kept safe · upgrade to process'**
+  /// **'Kept safe · processing paused'**
   String get homeLockedSubtitleNoPlans;
+
+  /// Title of the one Home row that stands for a day of notes older than the free plan shows. {count} is how many.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 older note} other{{count} older notes}}'**
+  String homeOlderNotesTitle(int count);
+
+  /// Second line of that Home row. The notes are hidden, not deleted. Separate the phrases with a middle dot.
+  ///
+  /// In en, this message translates to:
+  /// **'Over 30 days old · not deleted'**
+  String get homeOlderNotesSubtitle;
+
+  /// Title of the dialog shown when a hidden older note is tapped.
+  ///
+  /// In en, this message translates to:
+  /// **'Older than 30 days'**
+  String get olderNotesTitle;
+
+  /// Dialog text about the plans, shown only where the app sells plans.
+  ///
+  /// In en, this message translates to:
+  /// **'The free plan shows notes from the last 30 days. Pro shows the older ones again.'**
+  String get olderNotesPlan;
+
+  /// Title of the notice a free account gets at least 7 days before its older notes are hidden.
+  ///
+  /// In en, this message translates to:
+  /// **'Older notes will need Pro'**
+  String get freeHistoryNoticeTitle;
+
+  /// Notice text. date is a month and day; page is the Data & Privacy settings group.
+  ///
+  /// In en, this message translates to:
+  /// **'Starting {date}, the free plan shows notes from the last {days} days. Older notes are hidden, not deleted. Pro shows all of them again. You can export everything at any time in Settings, under {page}.'**
+  String freeHistoryNoticeBody(String date, int days, String page);
+
+  /// Dialog text: the older notes still exist and can be exported. {page} is the name of the Data & Privacy settings page.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing is deleted. You can export everything in Settings, under {page}.'**
+  String olderNotesSafe(String page);
 
   /// Status line on a Home row whose transcription or summary has been running much longer than normal. Shown instead of 'Transcribing…' or 'Writing summary…'.
   ///
@@ -28268,6 +28448,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'On this phone'**
   String get activityOnThisPhone;
+
+  /// Count only. Older recordings without a verified account stay on the phone.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, one{We couldn\'t tell which account made {count} recording on this phone. It stays on this phone.} few{We couldn\'t tell which account made {count} recordings on this phone. They stay on this phone.} many{We couldn\'t tell which account made {count} recordings on this phone. They stay on this phone.} other{We couldn\'t tell which account made {count} recordings on this phone. They stay on this phone.}}'**
+  String activityUnlinkedRecordings(int count);
 
   /// Line under the 'On this phone' header in Activity: how many recordings exist only on this phone (the audio has not reached Omi's servers yet). {count} is how many.
   ///
@@ -28461,12 +28647,6 @@ abstract class AppLocalizations {
   /// **'Using another device? See all supported devices'**
   String get pairingHelpOtherDevices;
 
-  /// Settings › Connect an Agent: section header over the ChatGPT and Claude rows.
-  ///
-  /// In en, this message translates to:
-  /// **'Chat Apps'**
-  String get connectAgentChatApps;
-
   /// Title of the sheet that walks the user through adding Omi to Claude (the AI assistant).
   ///
   /// In en, this message translates to:
@@ -28490,6 +28670,54 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Tap Add, then Connect, and sign in to Omi'**
   String get connectClaudeStepApprove;
+
+  /// First step of the Claude routine: the form's Name and Instructions fields.
+  ///
+  /// In en, this message translates to:
+  /// **'Name it Omi and paste what we copied'**
+  String get connectClaudeStepRoutine;
+
+  /// Second step of the Claude routine: the trigger and the form's button.
+  ///
+  /// In en, this message translates to:
+  /// **'Tap API, then Create'**
+  String get connectClaudeStepApi;
+
+  /// Third step of the Claude routine.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy the token, come back and paste it'**
+  String get connectClaudeStepToken;
+
+  /// No description provided for @connectClaudePasteEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing to paste yet. Copy it in Claude first.'**
+  String get connectClaudePasteEmpty;
+
+  /// No description provided for @connectClaudeTokenMissing.
+  ///
+  /// In en, this message translates to:
+  /// **'That isn\'t the token. Copy it in Claude, then paste it here.'**
+  String get connectClaudeTokenMissing;
+
+  /// No description provided for @connectClaudeRejected.
+  ///
+  /// In en, this message translates to:
+  /// **'Claude didn\'t accept that token. Make a new one in Claude and paste it.'**
+  String get connectClaudeRejected;
+
+  /// Last step of the Claude routine. "Done" closes Claude's token window. Its page then has a copy button next to "API".
+  ///
+  /// In en, this message translates to:
+  /// **'Tap Done, copy the API link, come back and paste it'**
+  String get connectClaudeStepLink;
+
+  /// No description provided for @connectClaudeLinkMissing.
+  ///
+  /// In en, this message translates to:
+  /// **'That isn\'t the API link. Copy it in Claude, then paste it here.'**
+  String get connectClaudeLinkMissing;
 
   /// Primary button in the Claude setup sheet: copies the server link and opens Claude.
   ///
@@ -28887,10 +29115,10 @@ abstract class AppLocalizations {
   /// **'{duration} on your phone'**
   String phoneKeptAudioTitle(String duration);
 
-  /// Body of the 'on your phone' card: why the audio stayed on the phone and that the phone transcribes it automatically while charging, at no cost.
+  /// Body of the 'on your phone' card: the audio stayed on the phone (cloud would not take it) and the phone transcribes it automatically while charging, at no cost. True for every plan.
   ///
   /// In en, this message translates to:
-  /// **'Over this month\'s cloud minutes. Your phone transcribes it for free while it charges.'**
+  /// **'Omi kept this on your phone. Your phone transcribes it for free while it charges.'**
   String get phoneKeptAudioSubtitle;
 
   /// Body of the 'on your phone' card while the phone is transcribing the recordings right now.
@@ -28911,16 +29139,16 @@ abstract class AppLocalizations {
   /// **'Connect to Wi-Fi to set up on-phone transcription'**
   String get phoneKeptAudioWaitingForWifi;
 
-  /// Body of the 'on your phone' card when this phone cannot run on-device transcription.
+  /// Said wherever audio waits on a phone that cannot run on-device transcription and the free plan has no cloud transcription: the 'on your phone' card, the paused-uploads card, Offline Sync, and Home's cloud-window card. 'Omi Pro' is a product name.
   ///
   /// In en, this message translates to:
-  /// **'This phone can\'t transcribe it. Use this month\'s minutes or upgrade.'**
+  /// **'This phone can\'t transcribe on-device. Upgrade to Omi Pro for cloud transcription.'**
   String get phoneKeptAudioUnsupported;
 
   /// Button on the 'on your phone' card: transcribe the waiting recordings on this phone right away instead of waiting for the charger.
   ///
   /// In en, this message translates to:
-  /// **'Process on Phone Now'**
+  /// **'Transcribe on This Phone'**
   String get processOnPhoneNow;
 
   /// Button: send recordings to the cloud for processing, spending this month's remaining cloud transcription minutes.
@@ -29283,12 +29511,6 @@ abstract class AppLocalizations {
   /// **'Key'**
   String get connectAgentKeyWhat;
 
-  /// Header of the Connect an Agent group for agents the person added by name.
-  ///
-  /// In en, this message translates to:
-  /// **'Other Agents'**
-  String get connectAgentYourAgents;
-
   /// Title of a confirmation before disconnecting an agent. {name} is the agent's name.
   ///
   /// In en, this message translates to:
@@ -29342,6 +29564,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Other'**
   String get onboardingAiToolsOther;
+
+  /// Integrations row that opens the rest of the agents.
+  ///
+  /// In en, this message translates to:
+  /// **'More Agents'**
+  String get moreAgents;
+
+  /// Integrations row that opens the rest of the apps.
+  ///
+  /// In en, this message translates to:
+  /// **'More Apps'**
+  String get moreApps;
 
   /// Connect an Agent: header of the group listing agents such as Muse, Grok Bot, Instinct, Hermes, OpenClaw
   ///
@@ -30189,6 +30423,198 @@ abstract class AppLocalizations {
   /// **'Keep My Plan'**
   String get cancelOfferConfirmKeep;
 
+  /// Cancel flow, longer free trial offer: title, a 7-day trial becomes 30 days
+  ///
+  /// In en, this message translates to:
+  /// **'Take 30 days, free'**
+  String get cancelTrialTitle30;
+
+  /// Cancel flow, longer free trial offer: title, a 30-day trial becomes 45 days
+  ///
+  /// In en, this message translates to:
+  /// **'Take 15 more days, free'**
+  String get cancelTrialTitle45;
+
+  /// Cancel flow, longer free trial offer: line under the title for the 30-day trial
+  ///
+  /// In en, this message translates to:
+  /// **'A week goes by fast. Have the whole month on us.'**
+  String get cancelTrialSub30;
+
+  /// Cancel flow, longer free trial offer: line under the title for the 45-day trial
+  ///
+  /// In en, this message translates to:
+  /// **'Not sure yet? Take your time, it\'s on us.'**
+  String get cancelTrialSub45;
+
+  /// Cancel flow, longer free trial offer: badge on the offer card
+  ///
+  /// In en, this message translates to:
+  /// **'One-time offer'**
+  String get cancelTrialBadge;
+
+  /// Cancel flow, longer free trial offer: the old trial length, struck through
+  ///
+  /// In en, this message translates to:
+  /// **'7 days'**
+  String get cancelTrialWas7;
+
+  /// Cancel flow, longer free trial offer: the old trial length, struck through
+  ///
+  /// In en, this message translates to:
+  /// **'30 days'**
+  String get cancelTrialWas30;
+
+  /// Cancel flow, longer free trial offer: the new trial length in very large type; keep the line break
+  ///
+  /// In en, this message translates to:
+  /// **'30 days\nfree'**
+  String get cancelTrialFree30;
+
+  /// Cancel flow, longer free trial offer: the new trial length in very large type; keep the line break
+  ///
+  /// In en, this message translates to:
+  /// **'45 days\nfree'**
+  String get cancelTrialFree45;
+
+  /// Cancel flow, longer free trial offer: under the large days: what the days are of
+  ///
+  /// In en, this message translates to:
+  /// **'of Omi Pro'**
+  String get cancelTrialUnit;
+
+  /// Cancel flow, longer free trial offer: row title: nothing is charged today
+  ///
+  /// In en, this message translates to:
+  /// **'\$0 today'**
+  String get cancelTrialToday;
+
+  /// Cancel flow, longer free trial offer: row text under $0 today
+  ///
+  /// In en, this message translates to:
+  /// **'Everything in Pro stays unlocked.'**
+  String get cancelTrialTodayBody;
+
+  /// Cancel flow, longer free trial offer: row title about the reminder
+  ///
+  /// In en, this message translates to:
+  /// **'No surprises'**
+  String get cancelTrialReminder;
+
+  /// Cancel flow, longer free trial offer: row text: a reminder is sent 3 days before the trial ends
+  ///
+  /// In en, this message translates to:
+  /// **'We\'ll remind you 3 days before it ends.'**
+  String get cancelTrialReminderBody;
+
+  /// Cancel flow, longer free trial offer: full price and date above the button, yearly plan
+  ///
+  /// In en, this message translates to:
+  /// **'Free until {date}, then {price}/year. Cancel anytime before.'**
+  String cancelTrialTermsYear(String date, String price);
+
+  /// Cancel flow, longer free trial offer: full price and date above the button, monthly plan
+  ///
+  /// In en, this message translates to:
+  /// **'Free until {date}, then {price}/month. Cancel anytime before.'**
+  String cancelTrialTermsMonth(String date, String price);
+
+  /// Cancel flow, longer free trial offer: button: take the 30-day trial
+  ///
+  /// In en, this message translates to:
+  /// **'Claim 30 Free Days'**
+  String get cancelTrialAccept30;
+
+  /// Cancel flow, longer free trial offer: button: take 15 more free days
+  ///
+  /// In en, this message translates to:
+  /// **'Claim 15 More Free Days'**
+  String get cancelTrialAccept45;
+
+  /// Cancellation for paid subscribers. Headline offering the next monthly period at the one-time price.
+  ///
+  /// In en, this message translates to:
+  /// **'Your next month for {price}'**
+  String cancelPaidTitleMonth(String price);
+
+  /// Cancellation for paid subscribers. Headline for half off one annual renewal.
+  ///
+  /// In en, this message translates to:
+  /// **'Half of next year is on us'**
+  String get cancelPaidTitleYear;
+
+  /// Cancellation for paid subscribers. Introduction to keeping all Pro features.
+  ///
+  /// In en, this message translates to:
+  /// **'Stay with Omi Pro and keep everything you have.'**
+  String get cancelPaidSubtitle;
+
+  /// Cancellation for paid subscribers. Button accepting a single discounted month.
+  ///
+  /// In en, this message translates to:
+  /// **'Claim My {price} Month'**
+  String cancelPaidAcceptMonth(String price);
+
+  /// Cancellation for paid subscribers. Button accepting half off a year, equivalent to six months free.
+  ///
+  /// In en, this message translates to:
+  /// **'Claim 6 Months Free'**
+  String get cancelPaidAcceptYear;
+
+  /// Cancellation for paid subscribers. Two-line headline of the annual discount card.
+  ///
+  /// In en, this message translates to:
+  /// **'6 months\nfree'**
+  String get cancelPaidFreeYear;
+
+  /// Cancellation for paid subscribers. Annual offer caption after the six months free headline.
+  ///
+  /// In en, this message translates to:
+  /// **'on your next year'**
+  String get cancelPaidUnitYear;
+
+  /// Cancellation for paid subscribers. Monthly offer caption under the one-time price.
+  ///
+  /// In en, this message translates to:
+  /// **'for a full month of Omi Pro'**
+  String get cancelPaidUnitMonth;
+
+  /// Cancellation for paid subscribers. Access is already paid through the date shown.
+  ///
+  /// In en, this message translates to:
+  /// **'You\'re covered until {date}.'**
+  String cancelPaidTodayYear(String date);
+
+  /// Cancellation for paid subscribers. Start date of the one-time discounted month.
+  ///
+  /// In en, this message translates to:
+  /// **'Your {price} month starts {date}.'**
+  String cancelPaidTodayMonth(String price, String date);
+
+  /// Cancellation for paid subscribers. Heading confirming continued access.
+  ///
+  /// In en, this message translates to:
+  /// **'Everything stays unlocked'**
+  String get cancelPaidFact;
+
+  /// Cancellation for paid subscribers. The subscriber retains all Omi Pro features.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep all of Omi Pro.'**
+  String get cancelPaidFactBody;
+
+  /// Cancellation for paid subscribers. Monthly billing terms above acceptance. The price is for the first month, then renewal is the regular amount. Both dates and amounts are formatted.
+  ///
+  /// In en, this message translates to:
+  /// **'{price} on {date}, then {renewal}/month from {renewalDate}. Cancel anytime.'**
+  String cancelPaidTermsMonth(String price, String date, String renewal, String renewalDate);
+
+  /// Cancellation for paid subscribers. Annual billing terms above acceptance. The price is for the first year, then renewal is the regular amount. Both dates and amounts are formatted.
+  ///
+  /// In en, this message translates to:
+  /// **'{price} for the year on {date}, then {renewal}/year from {renewalDate}. Cancel anytime.'**
+  String cancelPaidTermsYear(String price, String date, String renewal, String renewalDate);
+
   /// Name of the integration that reads calendars stored on this Android phone. Title on its settings page.
   ///
   /// In en, this message translates to:
@@ -30603,6 +31029,318 @@ abstract class AppLocalizations {
   /// **'Connection history unavailable'**
   String get diagnosticsHistoryUnavailable;
 
+  /// Title of the settings row and page where the user manages the audio decryption key for a Bee bracelet (a wearable recorder).
+  ///
+  /// In en, this message translates to:
+  /// **'Bee audio key'**
+  String get beeAudioKeyTitle;
+
+  /// Explanation at the top of the Bee audio key page.
+  ///
+  /// In en, this message translates to:
+  /// **'Bee firmware 0.6.1 and later encrypts audio. Omi decrypts it on this phone with your bracelet\'s key. A bracelet that already has a key won\'t accept a new one, so Omi needs the key it already uses. Fetch it with your Bee login, or paste it if you have it. A key only needs to be fetched once and is reused after that.'**
+  String get beeAudioKeyIntro;
+
+  /// Status line when no audio key is saved for the connected Bee bracelet.
+  ///
+  /// In en, this message translates to:
+  /// **'No key stored for this bracelet'**
+  String get beeAudioKeyStoredNone;
+
+  /// Status line when the full 108-byte signed key token from Bee is saved.
+  ///
+  /// In en, this message translates to:
+  /// **'Stored: full Bee key token'**
+  String get beeAudioKeyStoredToken;
+
+  /// Status line when only the bare 16-byte AES audio key is saved.
+  ///
+  /// In en, this message translates to:
+  /// **'Stored: 16-byte audio key'**
+  String get beeAudioKeyStoredBareKey;
+
+  /// Shows the result of the last encrypted-audio setup with the bracelet. {status} is one of the beeEncryption... messages.
+  ///
+  /// In en, this message translates to:
+  /// **'Last connection: {status}'**
+  String beeAudioKeyLastConnection(String status);
+
+  /// Section title for fetching the key from Bee's servers with the user's Bee account.
+  ///
+  /// In en, this message translates to:
+  /// **'Fetch key with your Bee login'**
+  String get beeAudioKeyFetchTitle;
+
+  /// Explains the fetch section. Keep x-bee-token, x-bee-proof and x-bee-secret untranslated (they are HTTP header names).
+  ///
+  /// In en, this message translates to:
+  /// **'Omi makes the same requests the Bee app does. Paste your session token (the x-bee-token header from a Bee app request) and your recovery passphrase, or the x-bee-proof and x-bee-secret values from the same request. They go only to Bee\'s servers and are not saved. Only the fetched key is kept, in this phone\'s secure storage.'**
+  String get beeAudioKeyFetchBody;
+
+  /// Shown when the Bee bracelet must be connected before fetching its key.
+  ///
+  /// In en, this message translates to:
+  /// **'Connect the bracelet first so Omi can read its device ID.'**
+  String get beeAudioKeyConnectFirst;
+
+  /// Text field label. Keep x-bee-token untranslated.
+  ///
+  /// In en, this message translates to:
+  /// **'Session token (x-bee-token)'**
+  String get beeAudioKeySessionTokenLabel;
+
+  /// Text field label for the Bee account recovery passphrase (a list of words).
+  ///
+  /// In en, this message translates to:
+  /// **'Recovery passphrase'**
+  String get beeAudioKeyPassphraseLabel;
+
+  /// Line above the proof and secret fields, an alternative to the recovery passphrase.
+  ///
+  /// In en, this message translates to:
+  /// **'Or, instead of the passphrase:'**
+  String get beeAudioKeyOrProofSecret;
+
+  /// Text field label. Keep x-bee-proof untranslated.
+  ///
+  /// In en, this message translates to:
+  /// **'Proof (x-bee-proof)'**
+  String get beeAudioKeyProofLabel;
+
+  /// Text field label. Keep x-bee-secret untranslated.
+  ///
+  /// In en, this message translates to:
+  /// **'Secret (x-bee-secret)'**
+  String get beeAudioKeySecretLabel;
+
+  /// Button that fetches the audio key from Bee's servers.
+  ///
+  /// In en, this message translates to:
+  /// **'Fetch key'**
+  String get beeAudioKeyFetchButton;
+
+  /// Button label while the key is being fetched.
+  ///
+  /// In en, this message translates to:
+  /// **'Fetching...'**
+  String get beeAudioKeyFetching;
+
+  /// Section title for pasting an existing key.
+  ///
+  /// In en, this message translates to:
+  /// **'Paste a key you already have'**
+  String get beeAudioKeyPasteTitle;
+
+  /// Explains what can be pasted. Keep 18 C0, hex and base64 as is.
+  ///
+  /// In en, this message translates to:
+  /// **'Paste the 16-byte audio key or the full 108-byte Bee key token, as hex or base64. A whole key install frame works too; the leading 18 C0 is removed for you.'**
+  String get beeAudioKeyPasteBody;
+
+  /// Text field label for pasting the key.
+  ///
+  /// In en, this message translates to:
+  /// **'Key or key token'**
+  String get beeAudioKeyPasteLabel;
+
+  /// Error under the paste field when the input is not a valid key.
+  ///
+  /// In en, this message translates to:
+  /// **'Expected a 16-byte key or a 108-byte Bee key token, as hex or base64.'**
+  String get beeAudioKeyInvalid;
+
+  /// Error when the key token belongs to another Bee bracelet.
+  ///
+  /// In en, this message translates to:
+  /// **'This key token was issued for a different bracelet.'**
+  String get beeAudioKeyWrongBracelet;
+
+  /// Button to save the pasted key.
+  ///
+  /// In en, this message translates to:
+  /// **'Save key'**
+  String get beeAudioKeySave;
+
+  /// Button to replace the stored key with the pasted one.
+  ///
+  /// In en, this message translates to:
+  /// **'Replace key'**
+  String get beeAudioKeyReplace;
+
+  /// Button to copy the stored key to the clipboard.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy key'**
+  String get beeAudioKeyCopy;
+
+  /// Button to delete the stored key from this phone.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove key'**
+  String get beeAudioKeyRemove;
+
+  /// Confirmation dialog title.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove the Bee audio key?'**
+  String get beeAudioKeyRemoveTitle;
+
+  /// Confirmation dialog message.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi won\'t be able to decrypt audio from this bracelet until you add the key again. The key on the bracelet doesn\'t change. Copy the key first if you want to keep it.'**
+  String get beeAudioKeyRemoveBody;
+
+  /// Confirmation after a key is saved or fetched.
+  ///
+  /// In en, this message translates to:
+  /// **'Key saved. Disconnect and reconnect the bracelet to use it.'**
+  String get beeAudioKeySaved;
+
+  /// Confirmation after the key is copied.
+  ///
+  /// In en, this message translates to:
+  /// **'Key copied. Keep it somewhere private.'**
+  String get beeAudioKeyCopied;
+
+  /// Error when saving the key to secure storage fails.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t save the key.'**
+  String get beeAudioKeySaveFailed;
+
+  /// Generic error when fetching the key fails.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t fetch the key. Try again.'**
+  String get beeAudioKeyFetchFailed;
+
+  /// Key fetch error.
+  ///
+  /// In en, this message translates to:
+  /// **'Bee didn\'t accept the session token. Copy a fresh one and try again.'**
+  String get beeFetchSessionRejected;
+
+  /// Key fetch error.
+  ///
+  /// In en, this message translates to:
+  /// **'Bee didn\'t return a recovery key for this account.'**
+  String get beeFetchRecoveryNotFound;
+
+  /// Key fetch error.
+  ///
+  /// In en, this message translates to:
+  /// **'The recovery passphrase didn\'t match. Check the words and try again.'**
+  String get beeFetchWrongPassphrase;
+
+  /// Key fetch error.
+  ///
+  /// In en, this message translates to:
+  /// **'Bee didn\'t accept the proof and secret.'**
+  String get beeFetchCredentialsRejected;
+
+  /// Key fetch error.
+  ///
+  /// In en, this message translates to:
+  /// **'Bee\'s reply didn\'t contain a key token for this bracelet.'**
+  String get beeFetchUnreadableResponse;
+
+  /// Key fetch error on network failure or timeout.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t reach Bee\'s servers. Check your connection and try again.'**
+  String get beeFetchNetwork;
+
+  /// Key fetch error.
+  ///
+  /// In en, this message translates to:
+  /// **'Bee\'s server returned an error. Try again later.'**
+  String get beeFetchServerError;
+
+  /// Encrypted-audio setup result.
+  ///
+  /// In en, this message translates to:
+  /// **'Encrypted audio is working.'**
+  String get beeEncryptionReady;
+
+  /// Encrypted-audio setup result: the key and session are set, but no decrypted audio has been checked yet.
+  ///
+  /// In en, this message translates to:
+  /// **'Key set. Waiting for audio from the bracelet to confirm it.'**
+  String get beeEncryptionAwaitingAudio;
+
+  /// Encrypted-audio setup result. Opus is an audio codec name.
+  ///
+  /// In en, this message translates to:
+  /// **'The bracelet sends Opus audio, which Omi doesn\'t decode from Bee yet.'**
+  String get beeEncryptionOpus;
+
+  /// Encrypted-audio setup result.
+  ///
+  /// In en, this message translates to:
+  /// **'The bracelet didn\'t answer the secure ID request.'**
+  String get beeEncryptionNoSecureIds;
+
+  /// Encrypted-audio setup result.
+  ///
+  /// In en, this message translates to:
+  /// **'The bracelet already has a key. Fetch or paste it here, then reconnect.'**
+  String get beeEncryptionSealedNoKey;
+
+  /// Encrypted-audio setup result.
+  ///
+  /// In en, this message translates to:
+  /// **'The bracelet has no key yet and needs the full 108-byte Bee key token. Fetch it with your Bee login.'**
+  String get beeEncryptionNeedsFullToken;
+
+  /// Encrypted-audio setup result.
+  ///
+  /// In en, this message translates to:
+  /// **'The bracelet didn\'t answer the key install.'**
+  String get beeEncryptionInstallNoReply;
+
+  /// Encrypted-audio setup result.
+  ///
+  /// In en, this message translates to:
+  /// **'The bracelet refused the key token.'**
+  String get beeEncryptionInstallRejected;
+
+  /// Encrypted-audio setup result. A nonce is a one-time cryptographic number.
+  ///
+  /// In en, this message translates to:
+  /// **'The bracelet didn\'t send a session nonce.'**
+  String get beeEncryptionNoSessionNonce;
+
+  /// Encrypted-audio setup result.
+  ///
+  /// In en, this message translates to:
+  /// **'This key is invalid for this bracelet, so no audio is coming through. Enter the right key and audio starts again on its own.'**
+  String get beeEncryptionKeyDoesNotDecrypt;
+
+  /// Encrypted-audio setup result.
+  ///
+  /// In en, this message translates to:
+  /// **'Encrypted audio setup failed. Reconnect to try again.'**
+  String get beeEncryptionSetupFailed;
+
+  /// Pairing warning for a Bee bracelet on encrypted firmware without a key. {name} is the device name, {version} the firmware version. 'Bee audio key' is the settings row title.
+  ///
+  /// In en, this message translates to:
+  /// **'Your {name} is running firmware v{version}, which encrypts its audio.\n\nOmi can decode it once it has the bracelet\'s audio key: open Device settings, tap Bee audio key, fetch the key with your Bee login or paste one you already have, then reconnect.\n\nUntil a key is added, audio capture won\'t work with this firmware.'**
+  String beeFirmwareNeedsKey(String name, String version);
+
+  /// Confirmation dialog title before copying the Bee bracelet's audio key to the clipboard.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy the key?'**
+  String get beeAudioKeyCopyTitle;
+
+  /// Confirmation dialog message before copying the audio key. 'Omi' is the app name.
+  ///
+  /// In en, this message translates to:
+  /// **'Anyone with this key can decrypt your bracelet\'s audio, and other apps can read the clipboard. Paste it somewhere private right away. Omi clears the clipboard after 1 minute.'**
+  String get beeAudioKeyCopyBody;
+
   /// Restore Purchases empty result on the paywall.
   ///
   /// In en, this message translates to:
@@ -30662,6 +31400,1062 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Restore didn’t finish'**
   String get playRestoreUnavailableTitle;
+
+  /// Status line on a conversation's Summary tab while Omi reads the transcript, before it starts writing the summary.
+  ///
+  /// In en, this message translates to:
+  /// **'Reading transcript…'**
+  String get summaryReadingTranscript;
+
+  /// Placeholder drawn where the conversation's title goes while Omi is still writing the summary and has not named the conversation yet.
+  ///
+  /// In en, this message translates to:
+  /// **'Generating title…'**
+  String get summaryGeneratingTitle;
+
+  /// Quiet note under the 'Writing summary…' status: the summary is written on the server, so the reader may leave the page.
+  ///
+  /// In en, this message translates to:
+  /// **'Runs in background · safe to leave'**
+  String get summarySafeToLeave;
+
+  /// First, finished step of the three-step progress card shown while a summary is generated.
+  ///
+  /// In en, this message translates to:
+  /// **'Transcript ready'**
+  String get summaryStageTranscriptReady;
+
+  /// Third, last step of the three-step progress card shown while a summary is generated: Omi names the conversation and lists its action items.
+  ///
+  /// In en, this message translates to:
+  /// **'Title & action items'**
+  String get summaryStageTitleAndActionItems;
+
+  /// Paywall body for a free-plan user who has no monthly cloud minutes. Replaces 'Your plan includes N free minutes per month'.
+  ///
+  /// In en, this message translates to:
+  /// **'Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.'**
+  String get freePlanPhoneOnlyDesc;
+
+  /// Body of the 'waiting in the cloud' card for a free-plan user: Process Now makes a transcript of one conversation per press and no summary. Paid plans keep cloudHeldAudioBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Each press turns one recording into a transcript, with no summary, using this month\'s minutes.'**
+  String get cloudHeldAudioBodyFree;
+
+  /// Body of the 'on your phone' card when all of the audio belongs to conversations already saved in Omi. Transcribing it on the phone would create duplicate conversations, so only the cloud can. 'Omi Pro' is a product name.
+  ///
+  /// In en, this message translates to:
+  /// **'This audio belongs to saved conversations, so your phone can\'t transcribe it. Upgrade to Omi Pro for cloud transcription.'**
+  String get phoneKeptAudioLinkedSubtitle;
+
+  /// Body of the 'on your phone' card when the phone can transcribe only part of the audio. The card title shows the total. {freeAmount} and {linkedAmount} are compact lengths like '50m' or '1h 20m' that add up to it. 'Omi Pro' is a product name.
+  ///
+  /// In en, this message translates to:
+  /// **'Your phone transcribes {freeAmount} for free while it charges. The other {linkedAmount} belongs to saved conversations and needs Omi Pro.'**
+  String phoneKeptAudioMixedSubtitle(String freeAmount, String linkedAmount);
+
+  /// Second button on the full-screen page 'Cloud transcription ends Dec 30': keep the free plan, with transcription on this phone. It closes the page.
+  ///
+  /// In en, this message translates to:
+  /// **'Continue on This Phone'**
+  String get continueOnThisPhone;
+
+  /// Home row, and the headline of the full-screen page it opens, on the last day of the 7 days of cloud transcription that come with a new Omi. {date} is a short date like 'Dec 30'.
+  ///
+  /// In en, this message translates to:
+  /// **'Cloud transcription ends {date}'**
+  String cloudTranscriptionEndsOn(String date);
+
+  /// Quiet status line under the plan name (Plan & Usage) and under 'Omi cloud' (Settings, Transcription) while the 7 days of cloud transcription that come with a new Omi are running. It works up to and including {date}, a short date like 'Dec 30'.
+  ///
+  /// In en, this message translates to:
+  /// **'Cloud transcription through {date}'**
+  String cloudTranscriptionThrough(String date);
+
+  /// Body of the full-screen page 'Cloud transcription ends Dec 30', for a phone that can transcribe by itself: what the paid plan keeps, and what the free plan does afterwards.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep instant cloud transcripts with Omi Pro. Otherwise Omi switches to unlimited free on-device transcription—automatically overnight while your phone charges, or on demand anytime (uses battery).'**
+  String get cloudWindowPaywallBody;
+
+  /// Body of the full-screen page 'Cloud transcription ends Dec 30', for a phone that cannot transcribe by itself. {date} is the same short date.
+  ///
+  /// In en, this message translates to:
+  /// **'This phone can\'t transcribe on-device. Upgrade to Omi Pro to keep transcribing after {date}.'**
+  String cloudWindowPaywallUnsupportedBody(String date);
+
+  /// Title of the sheet opened by 'Why?' next to 'This phone can't transcribe on-device'.
+  ///
+  /// In en, this message translates to:
+  /// **'Why this phone can\'t transcribe'**
+  String get phoneHelpUnsupportedTitle;
+
+  /// Sheet opened by 'Why?' next to 'This phone can't transcribe on-device', on a phone running Android 17.
+  ///
+  /// In en, this message translates to:
+  /// **'Offline transcription is temporarily paused on Android 17 to prevent crashes. Your recordings stay safely on your phone—or upgrade to Omi Pro for instant cloud transcription.'**
+  String get phoneHelpAndroid17Body;
+
+  /// Sheet opened by 'Why?' next to 'This phone can't transcribe on-device', on a phone whose processor cannot run it.
+  ///
+  /// In en, this message translates to:
+  /// **'On-device transcription requires a supported 64-bit phone processor. Your recordings stay safely on your phone—or upgrade to Omi Pro for instant cloud transcription.'**
+  String get phoneHelpProcessorBody;
+
+  /// Sheet opened by 'Why?' next to 'This phone can't transcribe on-device', for any other reason.
+  ///
+  /// In en, this message translates to:
+  /// **'On-device transcription isn\'t available for this phone or language yet. Your recordings stay safely on your phone—or upgrade to Omi Pro for instant cloud transcription.'**
+  String get phoneHelpUnavailableBody;
+
+  /// Title of the sheet opened by 'Why?' on kept recordings that belong to saved conversations.
+  ///
+  /// In en, this message translates to:
+  /// **'Why your phone can\'t transcribe this'**
+  String get phoneHelpLinkedTitle;
+
+  /// Body of the sheet 'Why your phone can't transcribe this'.
+  ///
+  /// In en, this message translates to:
+  /// **'This audio is extra speech for conversations already saved in the cloud. Transcribing it on your phone would create duplicate conversations. Upgrade to Omi Pro to merge it into your saved conversations automatically.'**
+  String get phoneHelpLinkedBody;
+
+  /// Title of the sheet opened by the (i) on the '1h 35m on your phone' card, and that button's screen-reader label.
+  ///
+  /// In en, this message translates to:
+  /// **'How phone transcription works'**
+  String get phoneHelpHowTitle;
+
+  /// First point of the 'How phone transcription works' sheet, in bold.
+  ///
+  /// In en, this message translates to:
+  /// **'Free overnight while charging'**
+  String get phoneHelpChargingTitle;
+
+  /// Text under 'Free overnight while charging'.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi transcribes kept recordings automatically while plugged in (needs Wi-Fi once to download the speech model).'**
+  String get phoneHelpChargingBody;
+
+  /// Second point of the 'How phone transcription works' sheet, in bold.
+  ///
+  /// In en, this message translates to:
+  /// **'On demand anytime'**
+  String get phoneHelpOnDemandTitle;
+
+  /// Text under 'On demand anytime'. {button} is the label of the button on the card, 'Transcribe on This Phone'.
+  ///
+  /// In en, this message translates to:
+  /// **'Tap {button} to process immediately (uses battery).'**
+  String phoneHelpOnDemandBody(String button);
+
+  /// Third point of the 'How phone transcription works' sheet, in bold. Omi Pro is the paid plan's name.
+  ///
+  /// In en, this message translates to:
+  /// **'Instant with Omi Pro'**
+  String get phoneHelpProTitle;
+
+  /// Text under 'Instant with Omi Pro'.
+  ///
+  /// In en, this message translates to:
+  /// **'Upgrade for real-time cloud transcripts and speaker labels with no waiting for a charger.'**
+  String get phoneHelpProBody;
+
+  /// Shown on a connected agent's sheet above the Copy Voice Setup Prompt button. {name} is the AI agent's name.
+  ///
+  /// In en, this message translates to:
+  /// **'{name} hasn\'t set up voice yet. Copy this prompt and paste it to {name} so it can answer your pendant button.'**
+  String leadAgentNeedsSetup(String name);
+
+  /// Button that copies a prompt the person pastes to their AI agent so it can receive pendant voice messages. Title Case.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy Voice Setup Prompt'**
+  String get leadAgentCopySetupPrompt;
+
+  /// Small label under a voice message in chat: which AI agent received it. {name} is the agent's product name, such as OpenClaw.
+  ///
+  /// In en, this message translates to:
+  /// **'Sent to {name}'**
+  String leadAgentSentTo(String name);
+
+  /// Small label under a voice message in chat: the AI agent has received it. {name} is the agent's product name. Keep the middle dot.
+  ///
+  /// In en, this message translates to:
+  /// **'Sent to {name} · Delivered'**
+  String leadAgentSentDelivered(String name);
+
+  /// Small label under a voice message in chat: it is waiting until the AI agent comes online. {name} is the agent's product name. Keep the middle dot.
+  ///
+  /// In en, this message translates to:
+  /// **'Sent to {name} · Queued'**
+  String leadAgentSentQueued(String name);
+
+  /// Title of a sheet asking the owner of a public AI persona (a chat version of themselves) whether it may use their private memories and recent conversations. Title Case.
+  ///
+  /// In en, this message translates to:
+  /// **'Let Your Persona Use Private Data?'**
+  String get personaSourcesTitle;
+
+  /// Title of the same sheet when the owner is about to make their AI persona public. Title Case.
+  ///
+  /// In en, this message translates to:
+  /// **'Make Your Persona Public?'**
+  String get personaSourcesPublishTitle;
+
+  /// First sentences of the sheet for a persona that is already public. {name} is the persona's name.
+  ///
+  /// In en, this message translates to:
+  /// **'“{name}” is public. People who chat with it can learn from anything it uses.'**
+  String personaSourcesPublicBody(String name);
+
+  /// Follows personaSourcesPublicBody. 'That' is anything the persona uses.
+  ///
+  /// In en, this message translates to:
+  /// **'Right now that can include your private memories and recent conversations.'**
+  String get personaSourcesNow;
+
+  /// Body of the sheet shown before a persona is made public. {name} is the persona's name.
+  ///
+  /// In en, this message translates to:
+  /// **'Once “{name}” is public, people who chat with it can learn from anything it uses. Choose what that is.'**
+  String personaSourcesPublishBody(String name);
+
+  /// Button: the persona may use only public data. Title Case.
+  ///
+  /// In en, this message translates to:
+  /// **'Use Public Data Only'**
+  String get personaSourcesPublicOnly;
+
+  /// Explains the Use Public Data Only choice. X is the social network.
+  ///
+  /// In en, this message translates to:
+  /// **'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.'**
+  String get personaSourcesPublicOnlyDetail;
+
+  /// Button: the persona may also use private memories and conversations. Title Case.
+  ///
+  /// In en, this message translates to:
+  /// **'Allow Private Data'**
+  String get personaSourcesAllow;
+
+  /// Explains the Allow Private Data choice.
+  ///
+  /// In en, this message translates to:
+  /// **'Also your private memories and recent conversations. Other people may find out what\'s in them.'**
+  String get personaSourcesAllowDetail;
+
+  /// Small text under the choices for a persona that is already public. Data & Privacy is a Settings page; use that page's translated name.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.'**
+  String get personaSourcesLater;
+
+  /// Small text under the choices when publishing a persona or changing the setting. Data & Privacy is a Settings page; use that page's translated name.
+  ///
+  /// In en, this message translates to:
+  /// **'You can change this later in Settings, under Data & Privacy.'**
+  String get personaSourcesChangeLater;
+
+  /// Short message after choosing public data only.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved. Omi is rewriting your persona.'**
+  String get personaSourcesSavedPublicOnly;
+
+  /// Short message after allowing private data.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved. Your persona can use private data.'**
+  String get personaSourcesSavedAllowed;
+
+  /// Section title in Settings, Data & Privacy, above the owner's public AI personas. Title Case.
+  ///
+  /// In en, this message translates to:
+  /// **'Public Persona'**
+  String get personaSourcesSetting;
+
+  /// Line under the Public Persona section title. No full stop.
+  ///
+  /// In en, this message translates to:
+  /// **'What people can learn from your persona'**
+  String get personaSourcesSettingDetail;
+
+  /// State of one persona in the settings list.
+  ///
+  /// In en, this message translates to:
+  /// **'Uses public memories and X posts only'**
+  String get personaSourcesStatePublicOnly;
+
+  /// State of one persona in the settings list.
+  ///
+  /// In en, this message translates to:
+  /// **'Can use private memories and conversations'**
+  String get personaSourcesStateAllowed;
+
+  /// State of one persona in the settings list when its owner has not answered.
+  ///
+  /// In en, this message translates to:
+  /// **'Not chosen yet. Can use recent conversations'**
+  String get personaSourcesStateUnanswered;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Don\'t have an Omi? Get one'**
+  String get freshNoOmiGetOne;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Privacy'**
+  String get freshKickerPrivacy;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Encrypted'**
+  String get freshDataEncrypted;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'In transit and at rest'**
+  String get freshDataEncryptedDetail;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Open source'**
+  String get freshDataOpenSource;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Anyone can check what it does'**
+  String get freshDataOpenSourceDetail;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Delete anytime'**
+  String get freshDataDelete;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Any conversation, or all your data'**
+  String get freshDataDeleteDetail;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Important'**
+  String get freshKickerImportant;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Turn on notifications and location'**
+  String get freshPermissionsTitle;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Your iPhone will ask about each one.'**
+  String get freshPermissionsNoteIphone;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Your phone will ask about each one.'**
+  String get freshPermissionsNotePhone;
+
+  /// sample notification: a chat with a person named Sam produced 3 follow-up tasks
+  ///
+  /// In en, this message translates to:
+  /// **'Chat with Sam: 3 follow-ups'**
+  String get freshSampleNotification;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Coffee with Sam'**
+  String get freshSamplePlace;
+
+  /// part of town and a time (use the locale's clock format)
+  ///
+  /// In en, this message translates to:
+  /// **'Downtown · 10:30 AM'**
+  String get freshSamplePlaceDetail;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Notifications are off'**
+  String get freshNotificationsOffTitle;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'You won\'t know when a summary or a task is ready.'**
+  String get freshNotificationsOffBody;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Location is off'**
+  String get freshLocationOffTitle;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Your conversations won\'t show where they happened.'**
+  String get freshLocationOffBody;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Turn on in Settings'**
+  String get freshTurnOnInSettings;
+
+  /// button: go on without the permission (Title Case in English)
+  ///
+  /// In en, this message translates to:
+  /// **'Continue Without'**
+  String get freshContinueWithout;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'More languages'**
+  String get freshMoreLanguages;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Red light means it\'s ready to connect.'**
+  String get freshRedLightReady;
+
+  /// small label: a tour of the device
+  ///
+  /// In en, this message translates to:
+  /// **'Tour'**
+  String get freshKickerTour;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'A quick hands-on tour. About 2 minutes.'**
+  String get freshTourBody;
+
+  /// small label above the lesson where the reader asks Omi a question (verb/noun)
+  ///
+  /// In en, this message translates to:
+  /// **'Ask'**
+  String get freshKickerAsk;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Omi can answer your questions'**
+  String get freshAskTitle;
+
+  /// how to press the button
+  ///
+  /// In en, this message translates to:
+  /// **'One short press'**
+  String get freshOneShortPress;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Ask anything out loud'**
+  String get freshAskOutLoud;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Press the button again when you\'re done'**
+  String get freshPressAgain;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Answers stay on screen'**
+  String get freshVoiceOffDetail;
+
+  /// answers are read only in headphones
+  ///
+  /// In en, this message translates to:
+  /// **'Private, only in your ears'**
+  String get freshVoiceHeadphonesDetail;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Phone speaker when there are no headphones'**
+  String get freshVoiceAlwaysDetail;
+
+  /// small label: turning the device on and off
+  ///
+  /// In en, this message translates to:
+  /// **'Power'**
+  String get freshKickerPower;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Let\'s teach you how to turn off your Omi'**
+  String get freshTurnOffTitle;
+
+  /// the pendant's light
+  ///
+  /// In en, this message translates to:
+  /// **'The light goes off and Omi turns off'**
+  String get freshTurnOffDetail;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Let\'s teach you how to turn on your Omi'**
+  String get freshTurnOnTitle;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Press the button once'**
+  String get freshTurnOnPress;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Omi vibrates and starts recording again'**
+  String get freshTurnOnDetail;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Blue'**
+  String get freshLightBlue;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Red'**
+  String get freshLightRed;
+
+  /// the device's LED is not lit
+  ///
+  /// In en, this message translates to:
+  /// **'No light'**
+  String get freshLightNone;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Ready to connect'**
+  String get freshLightReady;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Choose what a double tap does'**
+  String get freshDoubleTapTitle;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Pause recording when you want privacy'**
+  String get freshMuteDetail;
+
+  /// it = the conversation
+  ///
+  /// In en, this message translates to:
+  /// **'Save it and start a new one'**
+  String get freshEndDetail;
+
+  /// it = the conversation
+  ///
+  /// In en, this message translates to:
+  /// **'Mark it as important'**
+  String get freshStarDetail;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Press, speak, press again'**
+  String get freshAskSummary;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Voice answers'**
+  String get freshVoiceAnswers;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Hold the button'**
+  String get freshHoldButton;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Replay this tour anytime in Settings.'**
+  String get freshReplay;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'First recording'**
+  String get freshKickerFirstRecording;
+
+  /// asks for the reader's occupation
+  ///
+  /// In en, this message translates to:
+  /// **'What do you do?'**
+  String get freshWorkTitle;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Founder'**
+  String get freshWorkFounder;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Manager'**
+  String get freshWorkManager;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Engineer'**
+  String get freshWorkEngineer;
+
+  /// why did you get Omi; answers: meetings, memory, tasks, studying
+  ///
+  /// In en, this message translates to:
+  /// **'Why Omi?'**
+  String get freshWhyTitle;
+
+  /// several answers allowed
+  ///
+  /// In en, this message translates to:
+  /// **'Choose any'**
+  String get freshChooseAny;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Meetings'**
+  String get freshWhyMeetings;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Studying'**
+  String get freshWhyStudying;
+
+  /// small label above the question How did you find us?
+  ///
+  /// In en, this message translates to:
+  /// **'One question'**
+  String get freshKickerOneQuestion;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'AI tools'**
+  String get freshKickerAiTools;
+
+  /// playful: connect Omi so your AI assistant can hear what you hear
+  ///
+  /// In en, this message translates to:
+  /// **'Give your AI ears'**
+  String get freshAiToolsTitle;
+
+  /// button; {app} is an app name such as Claude
+  ///
+  /// In en, this message translates to:
+  /// **'Connect {app}'**
+  String freshAiToolsConnect(String app);
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Almost there'**
+  String get freshKickerAlmostThere;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Use Omi on Your Mac'**
+  String get freshUseOnMac;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'While you wait'**
+  String get freshWhileYouWait;
+
+  /// Connect-first onboarding, notifications page, for a reader who just started a free trial
+  ///
+  /// In en, this message translates to:
+  /// **'We\'ll remind you before your trial ends.'**
+  String get freshTrialReminder;
+
+  /// Double tap action in device settings and setup summary. Double tapping starts or stops a voice question and single taps are disabled.
+  ///
+  /// In en, this message translates to:
+  /// **'Ask Omi (single tap off)'**
+  String get doubleTapAskOmi;
+
+  /// Shown with a small lock under a memory that is returned to its owner and to nobody else.
+  ///
+  /// In en, this message translates to:
+  /// **'Only you can see this'**
+  String get memoryOnlyYouCanSee;
+
+  /// Snackbar on a conversation: the user's rewritten summary was not saved because the summary was changed by something else meanwhile. Their text is kept and comes back in the editor, which opens with a double tap on the summary.
+  ///
+  /// In en, this message translates to:
+  /// **'The summary changed, so your edit wasn\'t saved. Double-tap the summary to see your text.'**
+  String get summaryEditChanged;
+
+  /// Error after choosing the list or workspace for a task app (ClickUp, Asana): the choice was saved, but making the app the one that receives tasks failed. Shown with a Try Again button.
+  ///
+  /// In en, this message translates to:
+  /// **'Your choice is saved, but {appName} isn\'t getting your tasks yet.'**
+  String taskAppNotDefault(String appName);
+
+  /// Button on a connected task app that cannot receive tasks until the person picks where they go
+  ///
+  /// In en, this message translates to:
+  /// **'Choose a list'**
+  String get chooseAList;
+
+  /// OmiGlass OTA went silent near the end; Try Again reads its state and firmware version
+  ///
+  /// In en, this message translates to:
+  /// **'{deviceName} didn\'t confirm that the update finished. Wait a moment, then try again to check its version.'**
+  String otaUnconfirmed(Object deviceName);
+
+  /// Title of the one phone notification sent when a connected pendant has been paused for 12 hours.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi is still paused'**
+  String get omiStillPaused;
+
+  /// Error on the phone calls page when the number the person picked or typed cannot be a real phone number, so no call is placed.
+  ///
+  /// In en, this message translates to:
+  /// **'This phone number doesn’t look right. Check it, or add the country code.'**
+  String get phoneCallNumberInvalid;
+
+  /// Success message after a plan change that took effect and was charged immediately.
+  ///
+  /// In en, this message translates to:
+  /// **'Your new plan is active now.'**
+  String get planChangedNowMessage;
+
+  /// Success message after changing the plan during a free trial: the trial keeps its end date.
+  ///
+  /// In en, this message translates to:
+  /// **'Your free trial continues. Your new plan starts when it ends.'**
+  String get planChangedAfterTrialMessage;
+
+  /// Success message when a change from the annual to the monthly price is scheduled for the end of the billing period. Sibling of planUpgradeScheduledMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Change scheduled! Your annual plan continues until the end of your billing period, then automatically switches to monthly.'**
+  String get planChangeScheduledMonthlyMessage;
+
+  /// Error when saving a corrected transcript line that no longer exists because the transcript was updated while the edit sheet was open.
+  ///
+  /// In en, this message translates to:
+  /// **'This line changed while you were editing. Open it again to correct it.'**
+  String get transcriptLineChanged;
+
+  /// Error on the AI app generator's prompt page when the app text was generated but its icon was not. Sending the unchanged prompt again retries only the icon.
+  ///
+  /// In en, this message translates to:
+  /// **'Your app is ready, but its icon failed. Send your prompt again to retry only the icon.'**
+  String get aiGenIconFailedSendAgain;
+
+  /// Status in place of a title or summary when Omi gave up on turning a recording into text. There is no transcript or summary to wait for. Sibling of summaryTranscriptionPendingTitle, which is for a recording that is only late.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t transcribe'**
+  String get summaryTranscriptionFailedTitle;
+
+  /// The one line in the middle of the Tasks page when the task list could not be loaded and there is nothing to show. A Try Again button is under it.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t load your tasks.'**
+  String get tasksLoadFailed;
+
+  /// One quiet line on a task card inside a chat, shown when the task could not be read from the server. The whole card is a button that tries again. No trailing period.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t load this task'**
+  String get couldNotLoadTask;
+
+  /// Second line of the Home row '2 recordings waiting' for a reader on a paid plan: tapping the row asks whether to process (transcribe and summarize) the waiting recordings now.
+  ///
+  /// In en, this message translates to:
+  /// **'Tap to process'**
+  String get homeLockedProcess;
+
+  /// Second line of the Home row '2 recordings waiting', and title of the dialog it opens, when the plan's transcription time for this month is used up. Keep it short enough for one line.
+  ///
+  /// In en, this message translates to:
+  /// **'Monthly limit reached'**
+  String get processingLimitReached;
+
+  /// Title of the dialog that asks whether to process (transcribe and summarize) the waiting recordings now. {count} is how many wait.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Process {count} recording?} other{Process {count} recordings?}}'**
+  String processingConfirmTitle(int count);
+
+  /// Estimated amount of recorded time to process, under an hour. Shown on its own, or as {duration} in 'About 20 minutes, 5% of this month's time.'
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{About {count} minute} other{About {count} minutes}}'**
+  String processingAboutMinutes(int count);
+
+  /// Estimated amount of recorded time to process, an hour or more. {count} is the number and only picks singular or plural; {hours} is the same number formatted for the language, such as '1.5' or '2'.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{About {hours} hour} other{About {hours} hours}}'**
+  String processingAboutHours(num count, String hours);
+
+  /// Title of the live row on Home when the pendant is connected again but has not sent any sound yet, as in a quiet room. The line under it says Connected. It must not say that Omi is listening. No full stop.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting for sound'**
+  String get waitingForSound;
+
+  /// Status on a chat card: the AI agent did not get the request. Try Again is beside it.
+  ///
+  /// In en, this message translates to:
+  /// **'Not delivered'**
+  String get agentHandoffNotDelivered;
+
+  /// Title of the card of a request that the agent may have received, although no answer came back
+  ///
+  /// In en, this message translates to:
+  /// **'Not confirmed'**
+  String get agentHandoffUnconfirmedTitle;
+
+  /// Text on a chat card, under the title 'Not confirmed'. Omi sent the request to {name} (an AI agent such as Claude) but got no answer, so the agent may be working on it. Asking again could do it twice.
+  ///
+  /// In en, this message translates to:
+  /// **'{name} may already have this. Check {name} before you ask again.'**
+  String agentHandoffUnconfirmed(String name);
+
+  /// Status on a chat card: the AI agent {name} refused the request because its own usage limit is used up.
+  ///
+  /// In en, this message translates to:
+  /// **'{name} is at its limit'**
+  String agentHandoffAtLimit(String name);
+
+  /// Status on a chat card: the AI agent {name} did not get the request because its connection to Omi ended.
+  ///
+  /// In en, this message translates to:
+  /// **'{name} is not connected'**
+  String agentHandoffNotConnected(String name);
+
+  /// On a chat card, after the person said no to passing the request on to an AI agent. Omi is the app; it has no way to do this request itself.
+  ///
+  /// In en, this message translates to:
+  /// **'Not sent. Omi can\'t do this itself.'**
+  String get agentHandoffDeclined;
+
+  /// On a chat card with the buttons Not Now and Send, above the buttons. The request goes to another company's AI agent such as ChatGPT, and recent messages from this chat are sent with it.
+  ///
+  /// In en, this message translates to:
+  /// **'Recent chat messages are sent too.'**
+  String get agentHandoffEarlierMessages;
+
+  /// On a chat card without buttons. The person did not answer whether to send this request to an AI agent, and then its words went to the agent as part of a later request.
+  ///
+  /// In en, this message translates to:
+  /// **'Included in a later request.'**
+  String get agentHandoffIncluded;
+
+  /// On the same chat card, above the buttons. After a tap on Send, Omi passes later requests on to this agent without asking again, together with recent chat messages when the request refers to them.
+  ///
+  /// In en, this message translates to:
+  /// **'Next time Omi sends right away, with recent messages if needed.'**
+  String get agentHandoffAsksOnce;
+
+  /// On the same chat card, above the buttons, for a person who chose Omi to answer the button on their Omi pendant. After a tap on Send, {name} (an AI agent such as ChatGPT) answers that button from then on, not Omi. Integrations is the screen with that choice.
+  ///
+  /// In en, this message translates to:
+  /// **'{name} will also answer your pendant button instead of Omi. You can change that in Integrations.'**
+  String agentHandoffTakesButton(String name);
+
+  /// Title of a settings card and of the sheet it opens, where the person chooses which AI agent answers when they press the button on their Omi pendant. Title Case.
+  ///
+  /// In en, this message translates to:
+  /// **'Pendant Button'**
+  String get pendantButtonTitle;
+
+  /// Line under 'Omi (Default)': Omi answers when the person presses the button on their pendant.
+  ///
+  /// In en, this message translates to:
+  /// **'Answers your pendant button'**
+  String get pendantButtonOmiDetail;
+
+  /// What one press of the pendant button does. {name} is an agent.
+  ///
+  /// In en, this message translates to:
+  /// **'Press once to talk to {name}'**
+  String pendantButtonPressOnce(String name);
+
+  /// Short warning status under an agent's name: it was chosen for the pendant button but cannot receive voice yet.
+  ///
+  /// In en, this message translates to:
+  /// **'Needs voice setup'**
+  String get pendantButtonNeedsSetup;
+
+  /// Row that sends one test message to the agent chosen for the pendant button. Title Case.
+  ///
+  /// In en, this message translates to:
+  /// **'Send Test'**
+  String get pendantButtonSendTest;
+
+  /// Result of Send Test: the agent received the test message.
+  ///
+  /// In en, this message translates to:
+  /// **'Delivered'**
+  String get pendantButtonTestDelivered;
+
+  /// Result of Send Test: the agent received the test message. {latencyMs} is a whole number of milliseconds, like 143.
+  ///
+  /// In en, this message translates to:
+  /// **'Delivered in {latencyMs} ms'**
+  String pendantButtonTestDeliveredIn(int latencyMs);
+
+  /// Result of Send Test: the agent has not set up a way to receive pendant voice messages (its voice inbox).
+  ///
+  /// In en, this message translates to:
+  /// **'Voice inbox not configured yet'**
+  String get pendantButtonTestNotConfigured;
+
+  /// Result of Send Test: the AI agent is not connected at the moment.
+  ///
+  /// In en, this message translates to:
+  /// **'Agent not listening right now'**
+  String get pendantButtonTestNotListening;
+
+  /// Result of Send Test: Omi's service that wakes the agent did not work.
+  ///
+  /// In en, this message translates to:
+  /// **'Wake service unavailable — try again'**
+  String get pendantButtonTestWakeUnavailable;
+
+  /// Result of Send Test: the agent's webhook did not answer in time. Keep the word webhook.
+  ///
+  /// In en, this message translates to:
+  /// **'Timed out waiting for webhook'**
+  String get pendantButtonTestTimeout;
+
+  /// Result of Send Test: the agent's webhook address is not allowed. Keep the words Webhook URL.
+  ///
+  /// In en, this message translates to:
+  /// **'Webhook URL rejected'**
+  String get pendantButtonTestUrlRejected;
+
+  /// Result of Send Test: the agent's webhook answered with an error. {code} is an HTTP status code like 500. Keep the word Webhook.
+  ///
+  /// In en, this message translates to:
+  /// **'Webhook returned {code}'**
+  String pendantButtonTestStatus(String code);
+
+  /// Result of Send Test: the person sent too many tests in a minute.
+  ///
+  /// In en, this message translates to:
+  /// **'Too many tests. Wait a minute and try again.'**
+  String get pendantButtonTestRateLimited;
+
+  /// Result of Send Test: it failed for another reason.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t send the test. Try again.'**
+  String get pendantButtonTestFailed;
+
+  /// Main button on the Plan & Usage card after the charge for the user's plan failed. It opens the Stripe billing page, where the card is changed and the open invoice is paid.
+  ///
+  /// In en, this message translates to:
+  /// **'Update payment method'**
+  String get updatePaymentMethod;
+
+  /// Warning before deleting all phone recordings. Duration is a compact time such as 2h.
+  ///
+  /// In en, this message translates to:
+  /// **'Audio without a confirmed backup ({duration}) may be lost permanently.'**
+  String storageDeleteAllUnconfirmedNote(String duration);
+
+  /// A data export was incomplete and cannot be shared.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi couldn’t include all your data. No file was shared.'**
+  String get exportIncomplete;
+
+  /// Saving an exported file failed on the device.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn’t save the export on this device. Check available storage and try again.'**
+  String get exportSaveFailed;
+
+  /// Offline recording sync encountered an invalid local file. Trying again cannot change the format.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi couldn’t upload a file in this format. Contact support for help.'**
+  String get syncInvalidFile;
+
+  /// Shown with Try Again when the saved transcript cannot be read.
+  ///
+  /// In en, this message translates to:
+  /// **'We can\'t load this transcript right now.'**
+  String get transcriptReadUnavailable;
+
+  /// Second step of connecting OpenAI Dot: Omi copies the subscribe message and opens Dots so the user pastes it into their Dot.
+  ///
+  /// In en, this message translates to:
+  /// **'Paste the copied message into your Dot'**
+  String get connectDotStepPaste;
+
+  /// Secondary button on the Dot page to open the Dot setup sheet again (for example, to move the pendant button from a ChatGPT chat to a Dot). Title Case.
+  ///
+  /// In en, this message translates to:
+  /// **'Set Up in Dot'**
+  String get connectDotSetUp;
+
+  /// Tiny neutral status line under the Home title when cached conversations are shown while the phone has no internet connection. {time} is a localized timestamp such as 'Yesterday at 10:28 PM' or '10:28 AM'.
+  ///
+  /// In en, this message translates to:
+  /// **'Offline · Updated {time}'**
+  String homeOfflineUpdated(String time);
+
+  /// Tiny neutral status line under the Home title when refreshing conversations failed while the phone appears online and cached conversations remain visible. {time} is a localized timestamp such as 'Yesterday at 10:28 PM' or '10:28 AM'.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t refresh · Updated {time}'**
+  String homeCouldNotRefreshUpdated(String time);
+
+  /// Tiny neutral status line under the Home title when cached conversations are older than two hours and have not yet refreshed. {time} is a localized timestamp such as 'Yesterday at 10:28 PM' or '10:28 AM'.
+  ///
+  /// In en, this message translates to:
+  /// **'Last updated {time}'**
+  String homeLastUpdated(String time);
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

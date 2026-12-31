@@ -45,6 +45,11 @@ from config import reliability_experiments
 from database import redis_db
 from utils.executors import batch_vocabulary_executor
 from utils.llm.known_spellings import user_vocabulary
+from utils.observability.firestore_request_reads import (
+    RequestReadTrace,
+    bind_request_read_trace,
+    reset_request_read_trace,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -61,12 +66,19 @@ WAIT_SECONDS = 0.25
 MAX_INFLIGHT = 4
 _SHARED_PREFIX = 'batch_phrase_vocabulary:v1:'
 
+VOCABULARY_READS = Counter(
+    'omi_batch_pipeline_admission_vocabulary_reads_total', 'Firestore SDK reads for vocabulary loads including failures'
+)
 VOCABULARY = Counter(
     'omi_batch_pipeline_admission_vocabulary_total',
     'Phrase-boost vocabularies on /authorize-compute: outside_cohort (empty, no read), served, pending, skipped; '
     'loads: shared (Redis), loaded (Firestore), failed',
     ['outcome'],
 )
+
+
+for _outcome in ('loaded', 'failed'):
+    VOCABULARY.labels(_outcome)
 
 
 def entry(phrases: Iterable[object]) -> dict[str, Any]:
@@ -101,9 +113,17 @@ def load(uid: str) -> dict[str, Any]:
         VOCABULARY.labels('shared').inc()
         return cached
     # Strict: a failed source raises into the 60 s failure path; only a complete read is cached as truth.
-    vocabulary = user_vocabulary(
-        uid, None, component='firestore_read', shared_seed=True, include_memory=False, strict=True
-    )
+    trace = RequestReadTrace()
+    token = bind_request_read_trace(trace)
+    try:
+        vocabulary = user_vocabulary(
+            uid, None, component='firestore_read', shared_seed=True, include_memory=False, strict=True
+        )
+    finally:
+        reset_request_read_trace(token)
+        with trace.lock:
+            trace.closed = True
+            VOCABULARY_READS.inc(trace.reads)
     value = entry(vocabulary.terms())
     redis_db.set_generic_cache(path, value, SHARED_TTL_SECONDS)
     VOCABULARY.labels('loaded').inc()

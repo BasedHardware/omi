@@ -1,3 +1,4 @@
+import '../support/wal_audio_proof.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -26,6 +27,7 @@ class _Listener implements IWalSyncListener {
 /// separately built WALs differ only in the field a mutation touches.
 final _conversation = {'id': 'conversation'};
 final _preparedUpload = {'phase': 1};
+final _transcript = {'segments': <Object>[]};
 final _geolocation = Geolocation(latitude: 1, longitude: 2, accuracy: 3);
 
 Wal _fullyPopulated() => Wal(
@@ -69,6 +71,7 @@ Wal _fullyPopulated() => Wal(
       syncedAt: 4,
       allowanceHeldUntil: 5,
       allowanceHeld: true,
+      custodyDigest: confirmedDigest(),
       audioEvidence: WalAudioEvidence.serverAudio,
       keptForTranscriptRecovery: true,
       clockRun: 'run',
@@ -77,7 +80,7 @@ Wal _fullyPopulated() => Wal(
       recordWaitUntil: 6,
       clockRecoveryValidBatches: 11,
       uploadRejectionReason: WalUploadRejection.serverRefused,
-    );
+    )..onDeviceTranscript = _transcript;
 
 /// One mutation per key [Wal.toJson] writes. The key set is asserted against
 /// toJson itself, so a new persisted field fails here until its fingerprint
@@ -94,6 +97,7 @@ final _mutations = <String, void Function(Wal)>{
   'device_type': (w) => w.deviceType = DeviceType.appleWatch,
   'on_device_conversation': (w) => w.onDeviceConversation = {'id': 'other'},
   'on_device_prepared_upload': (w) => w.onDevicePreparedUpload = {'phase': 2},
+  'on_device_transcript': (w) => w.onDeviceTranscript = {'segments': []},
   'on_device_upload_failure': (w) => w.onDeviceUploadFailure = 'other',
   'captured_on_device_only': (w) => w.capturedOnDeviceOnly = false,
   'file_path': (w) => w.filePath = 'audio_two.bin',
@@ -130,6 +134,7 @@ final _mutations = <String, void Function(Wal)>{
   'synced_at': (w) => w.syncedAt = 8,
   'allowance_held_until': (w) => w.allowanceHeldUntil = 9,
   'allowance_held': (w) => w.allowanceHeld = false,
+  'custody_sha256': (w) => w.custodyDigest = confirmedDigest([9]),
   'audio_evidence': (w) => w.audioEvidence = WalAudioEvidence.transcriptOnly,
   'kept_for_transcript_recovery': (w) => w.keptForTranscriptRecovery = false,
   'clock_run': (w) => w.clockRun = 'run-2',

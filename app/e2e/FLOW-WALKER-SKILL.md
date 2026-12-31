@@ -275,7 +275,7 @@ node $(which flow-walker) walk --dry-run --json
 | Flow | Steps | What it tests |
 |------|-------|---------------|
 | `login.yaml` | 5 | Google Sign-In, auth state, home screen |
-| `onboarding.yaml` | 9 | First-launch permissions, language, setup |
+| `onboarding.yaml` | 7 | First launch: connect Omi, training, language, permissions |
 | `logout.yaml` | 5 | Sign out, auth clear, return to login |
 | `ask-omi-chat.yaml` | 9 | Chat with Omi AI, send/receive messages |
 | `conversations.yaml` | 9 | Conversation list, filters, detail view |

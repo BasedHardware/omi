@@ -102,8 +102,9 @@ so the app does not silently revoke unrelated Google permissions.
    `/v1/auth/authorize`. Keep basic sign-in unchanged. The Calendar action uses
    `/v1/integrations/google_calendar_read/oauth-url` and the existing
    `/v2/integrations/google-calendar/callback`. Test approval, refusal,
-   a selected-calendar read and revocation with a test account. Obtain
-   approval for the Mac screen and copy before the automatic Beta train.
+   a selected-calendar read and revocation with a live Google test account.
+   Require passing CI and successful live OAuth checks before the automatic
+   Beta train. The Mac consent screen is exempt from human UI review.
 2. Deploy the additive API and desktop-backend changes before the Mac release.
    Leave `DESKTOP_CALENDAR_KEY_RETIRED` unset. Updated clients send
    `legacy_calendar=false` on config reads. Requests from released clients

@@ -51,6 +51,8 @@ class FlagRule:
     deny_uids: frozenset[str] = frozenset()
     surfaces: tuple[str, ...] = ()
     platforms: tuple[str, ...] = ()
+    # Payload served to one account in place of ``payload``. It never admits the account.
+    uid_payloads: Mapping[str, str] = field(default_factory=dict)
 
     @classmethod
     def from_doc(cls, key: str, doc: Mapping[str, Any]) -> 'FlagRule':
@@ -58,6 +60,7 @@ class FlagRule:
         pct = float(doc.get('rollout_percentage') or 0)
         variant = doc.get('variant')
         payload = doc.get('payload')
+        uid_payloads = doc.get('uid_payloads')
         return cls(
             key=key,
             active=doc.get('active') is True,
@@ -68,6 +71,11 @@ class FlagRule:
             deny_uids=frozenset(str(u) for u in doc.get('deny_uids') or ()),
             surfaces=tuple(str(s) for s in doc.get('surfaces') or ()),
             platforms=platforms,
+            uid_payloads=(
+                {str(uid): text for uid, text in uid_payloads.items() if isinstance(text, str) and text}
+                if isinstance(uid_payloads, dict)
+                else {}
+            ),
         )
 
 
@@ -113,7 +121,7 @@ def _evaluate(rule: FlagRule, uid: str, platform: str | None) -> Resolved:
             return Resolved(False)
         if rule.rollout_percentage < 100 and rollout_hash(rule.key, uid) >= rule.rollout_percentage / 100:
             return Resolved(False)
-    return Resolved(True, rule.variant, rule.payload)
+    return Resolved(True, rule.variant, rule.uid_payloads.get(uid, rule.payload))
 
 
 def admits_everyone(rule: FlagRule) -> bool:
@@ -128,11 +136,15 @@ class _SnapshotCache:
         self._snapshot = EMPTY
         self._redis_checked_at = float('-inf')
         self._store_checked_at = float('-inf')
+        self._refreshed_ok_at = float('-inf')
 
     def reset(self) -> None:
         with self._lock:
             self._snapshot = EMPTY
-            self._redis_checked_at = self._store_checked_at = float('-inf')
+            self._redis_checked_at = self._store_checked_at = self._refreshed_ok_at = float('-inf')
+
+    def age_seconds(self) -> float:
+        return time.monotonic() - self._refreshed_ok_at
 
     def get(self) -> Snapshot:
         now = time.monotonic()
@@ -167,7 +179,9 @@ class _SnapshotCache:
                     version, docs = store.read_all(client)
                 if docs is not None:
                     self._snapshot = Snapshot(version, {key: _rule_from_store(key, doc) for key, doc in docs.items()})
+                self._refreshed_ok_at = now
         except Exception as exc:
+            self._refreshed_ok_at = float('-inf')
             record_fallback(
                 component='feature_flags',
                 from_mode='store',
@@ -200,6 +214,13 @@ _cache = _SnapshotCache()
 
 def snapshot() -> Snapshot:
     return _cache.get()
+
+
+def snapshot_age_seconds() -> float:
+    """Seconds since the flag store itself was last read; inf if never, or if the latest read failed. Redis
+    only hints when to read, and can lag an "off". Other flags keep serving the last good snapshot; a policy
+    that must not outlive an "off" checks this."""
+    return _cache.age_seconds()
 
 
 def resolve(key: str, uid: str) -> Resolved | None:

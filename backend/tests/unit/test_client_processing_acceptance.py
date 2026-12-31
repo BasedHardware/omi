@@ -220,6 +220,7 @@ def _build_fakes() -> dict[str, ModuleType]:
     byok = ModuleType('utils.byok')
     byok.get_byok_key = lambda _provider: None
     byok.get_byok_uid = lambda: None
+    byok.has_byok_keys = lambda: False
     byok.has_validated_byok_keys = lambda: False
     add('utils.byok', byok)
 
@@ -291,6 +292,7 @@ def _add_developer_fakes(fakes: dict[str, ModuleType]) -> None:
         return mod
 
     add('dependencies', AutoMockModule('dependencies'))
+    add('utils.batch_pipeline.realtime_webhooks', AutoMockModule('utils.batch_pipeline.realtime_webhooks'))
     endpoints = add('utils.other.endpoints', AutoMockModule('utils.other.endpoints'))
     endpoints.with_rate_limit = lambda dependency, _policy: dependency
     search = add('utils.conversations.search', AutoMockModule('utils.conversations.search'))

@@ -16,7 +16,7 @@ func Unit(reader Reader, clk clock.Clock) (apix.Unit, error) {
 	}
 	// The retired POSTs return fixed receipts and migrate-staged only inventories IDs.
 	u := unit{reader: reader, clock: clk}
-	return apix.Unit{Name: "staged-tasks", Reasons: []apix.Reason{"candidate_missing", "task_scan_limit"}, Routes: []apix.Route{
+	return apix.Unit{Name: "staged-tasks", Reasons: []apix.Reason{"candidate_missing", "invalid_staged_score", "task_scan_limit", "deletion_check_failed"}, Routes: []apix.Route{
 		route(apix.EffectReadWithCache, "GET", "/v1/staged-tasks", apix.BodyNone, u.staged),
 		route(apix.EffectPureRead, "POST", "/v1/staged-tasks/migrate", apix.BodyNone, retiredMigration),
 		route(apix.EffectPureRead, "POST", "/v1/staged-tasks/migrate-conversation-items", apix.BodyNone, retiredConversationMigration),
@@ -56,7 +56,19 @@ func (u unit) staged(ctx context.Context, call apix.Call, in apix.Input) (apix.O
 	items := projection(legacy, candidates)
 	start := min(offset, len(items))
 	length := min(limit, len(items)-start)
-	return apix.Output{Body: Document{"items": items[start : start+length], "has_more": len(items)-start > length}}, nil
+	page := items[start : start+length]
+	// Python sorts the stored values and slices the page before StagedTask
+	// validates its integer score. A fractional score outside the page is harmless.
+	for _, item := range page {
+		if score, ok := item["relevance_score"].(float64); ok {
+			if score >= 0x1p63 || float64(int64(score)) != score {
+				return apix.Output{}, &apix.Error{Status: 500, Reason: "invalid_staged_score",
+					Raw: []byte("Internal Server Error"), Header: map[string]string{"Content-Type": "text/plain; charset=utf-8"}}
+			}
+			item["relevance_score"] = int64(score)
+		}
+	}
+	return apix.Output{Body: Document{"items": page, "has_more": len(items)-start > length}}, nil
 }
 
 func retiredMigration(context.Context, apix.Call, apix.Input) (apix.Output, error) {

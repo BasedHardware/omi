@@ -168,7 +168,7 @@ Future<void> openDeviceOfflineSync(
 }) async {
   while (true) {
     if (!context.mounted) return;
-    if (ModalRoute.isCurrentOf(context) == false) return;
+    if (!OmiPanes.isVisible(context)) return;
     if (device.connectedDevice == null) {
       OmiFeedback.info(context, context.l10n.connectDeviceForOfflineSync);
       return;

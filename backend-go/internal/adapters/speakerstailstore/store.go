@@ -1,4 +1,4 @@
-// Package speakerstailstore implements the dark speaker and journal ports.
+// Package speakerstailstore implements the dark speaker ports.
 package speakerstailstore
 
 import (
@@ -9,33 +9,44 @@ import (
 	"time"
 
 	api "github.com/BasedHardware/omi/backend-go/internal/api/speakerstail"
+	"github.com/BasedHardware/omi/backend-go/internal/finalization"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/audiospans"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 type row = map[string]any
 
 // Store binds tenant transactions to explicitly supplied external services.
 type Store struct {
-	Docs          *docstore.Store
-	Redis         *redisx.Client
-	Clock         clock.Clock
-	Evidence      Evidence
-	Audio         Audio
-	Effects       Effects
-	Archive       Archive
-	Stage, Bucket string
-	CacheFailure  func()
+	PickerRows        func(docstore.TenantReadTx, string, api.PickerQuery, string) PickerRows
+	HistoryRule       func(context.Context, apix.Call) string
+	RenameDisabled    bool
+	RepeatsDisabled   bool
+	Reveal            func(crypt.Codec, string, any, bool) (any, error)
+	StageConversation func(*docstore.Tx, finalization.Ref, docstore.Ref, map[string]any, time.Time) error
+	Codec             crypt.Codec
+	Docs              *docstore.Store
+	Redis             *redisx.Client
+	Clock             clock.Clock
+	CheckGate         func(row, string, time.Time) error
+	Scrub             func(*docstore.Tx, string, string, row) error
+	History           func(context.Context, apix.Call, string) ([]api.Match, error)
+	Evidence          Evidence
+	Audio             Audio
+	Effects           Effects
+	CacheFailure      func()
+	ObserveDamage     func()
 }
 
 var _ api.Speakers = (*Store)(nil)
-var _ api.Journal = (*Store)(nil)
 
 // Evidence owns entitlement-aware ranking and binding of issued owner excerpts.
 type Evidence interface {
-	Matches(context.Context, apix.Call, string) ([]api.Match, error)
 	Select(context.Context, apix.Call, bool, []api.Conversation, State) ([]api.Prompt, error)
 	OwnerAnswer(context.Context, apix.Call, api.Answer) (api.AnswerResult, error)
 }
@@ -118,13 +129,6 @@ func integer(v any) int64 {
 	return n
 }
 
-func seconds(v any) float64 {
-	if f, ok := v.(float64); ok {
-		return f
-	}
-	return float64(integer(v))
-}
-
 func stamp(v any) time.Time {
 	if t, ok := v.(time.Time); ok {
 		return t
@@ -152,13 +156,29 @@ func get(tx *docstore.Tx, uid string, path ...string) (docstore.Ref, row, error)
 	return ref, m, nil
 }
 
+// conversation refuses what the owner cannot see. A raw recording can still hold deleted words.
+// Python admits one while it is live and trims the answer (speaker_assignment_access.py); port
+// that before these routes serve a phone.
 func conversation(tx *docstore.Tx, uid, id string) (docstore.Ref, row, error) {
 	ref, m, err := get(tx, uid, "conversations", id)
 	if err != nil {
 		return ref, nil, err
 	}
-	if len(m) == 0 || m["deleted"] == true {
+	if len(m) == 0 || m["deleted"] == true || m["recording"] == true || playback.Quarantined(m) {
 		return ref, nil, api.ErrMissing
+	}
+	for _, key := range markerIDs(id, m) {
+		marker, err := docstore.Doc("users", uid, "deleted_conversations", key)
+		if err != nil {
+			return ref, nil, errors.Join(docstore.ErrDeletionsUnread, err)
+		}
+		gone, err := tx.Get(marker, &struct{}{})
+		if err != nil {
+			return ref, nil, errors.Join(docstore.ErrDeletionsUnread, err)
+		}
+		if gone {
+			return ref, nil, api.ErrMissing
+		}
 	}
 	if m["is_locked"] == true {
 		return ref, nil, api.ErrLocked
@@ -168,6 +188,9 @@ func conversation(tx *docstore.Tx, uid, id string) (docstore.Ref, row, error) {
 }
 
 func fence(err error) error {
+	if errors.Is(err, docstore.ErrDeletionsUnread) {
+		return &apix.Error{Status: 503, Reason: "speaker_refused", Detail: "Transcript unavailable", Header: map[string]string{"Retry-After": "2"}}
+	}
 	if errors.Is(err, docstore.ErrOwnerDeleting) {
 		return api.ErrBusy
 	}
@@ -190,27 +213,13 @@ func (s *Store) invalidate(ctx context.Context, c apix.Call, err error) error {
 
 // Matches bounds historical voice evidence by time and result count.
 func (s *Store) Matches(ctx context.Context, c apix.Call, id string) ([]api.Match, error) {
-	uid := c.Tenant()
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	err := s.Docs.FencedRead(ctx, c, uid, func(tx *docstore.Tx) error {
-		_, m, e := get(tx, uid, "people", id)
-		if e != nil {
-			return e
-		}
-		if len(m) == 0 || m["deleted"] == true {
-			return api.ErrMissing
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, fence(err)
-	}
-	matches, err := s.Evidence.Matches(ctx, c, id)
+	matches, err := s.History(ctx, c, id)
 	if errors.Is(err, context.DeadlineExceeded) {
 		err = nil
 	}
-	return matches[:min(len(matches), 5)], err
+	return matches[:min(len(matches), 5)], fence(err)
 }
 
 // Clip checks owner access before fetching verified audio.
@@ -218,7 +227,7 @@ func (s *Store) Clip(ctx context.Context, c apix.Call, w api.Window) ([]byte, er
 	uid := c.Tenant()
 	src := ClipSource{Window: w}
 	err := s.Docs.FencedRead(ctx, c, uid, func(tx *docstore.Tx) error {
-		ref, e := docstore.Doc("users", uid, "conversations", w.ConversationID)
+		ref, _, e := conversation(tx, uid, w.ConversationID)
 		if e != nil {
 			return e
 		}
@@ -227,14 +236,11 @@ func (s *Store) Clip(ctx context.Context, c apix.Call, w api.Window) ([]byte, er
 		if e != nil {
 			return e
 		}
-		if version.IsZero() || m["deleted"] == true {
-			return api.ErrMissing
-		}
-		if m["is_locked"] == true {
-			return api.ErrLocked
-		}
 		if (w.PromptID == nil) != (w.EvidenceID == nil) {
 			return api.ErrStale
+		}
+		if err := audiospans.Expand(m, s.ObserveDamage); err != nil {
+			return api.ErrNoAudio
 		}
 		src.Files = array(m["audio_files"])
 		src.Version = version

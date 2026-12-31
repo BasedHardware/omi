@@ -80,14 +80,14 @@ func TestSessionRetryAfterLostPublicationResponse(t *testing.T) {
 }
 
 func TestInitializeRefusalAfterTransactionRetry(t *testing.T) {
-	if err := initializationError(session.ExternalUpload, 1, docstore.ErrOwnerDeleting); !errors.Is(err, docstore.ErrOwnerDeleting) || errors.Is(err, session.ErrInitializeRefused) {
+	if err := initializationError(1, docstore.ErrOwnerDeleting); !errors.Is(err, docstore.ErrOwnerDeleting) || errors.Is(err, session.ErrInitializeRefused) {
 		t.Fatalf("owner fence after possible commit must keep the attempt: %v", err)
 	}
 	refused := errors.Join(ErrPrivacy, session.ErrInitializeRefused)
-	if err := initializationError(session.ExternalUpload, 1, refused); !errors.Is(err, session.ErrInitializeRefused) || !errors.Is(err, ErrPrivacy) {
+	if err := initializationError(1, refused); !errors.Is(err, session.ErrInitializeRefused) || !errors.Is(err, ErrPrivacy) {
 		t.Fatalf("single precommit refusal: %v", err)
 	}
-	if err := initializationError(session.ExternalUpload, 2, refused); !errors.Is(err, session.ErrMissingBinding) || errors.Is(err, session.ErrInitializeRefused) {
+	if err := initializationError(2, refused); !errors.Is(err, session.ErrMissingBinding) || errors.Is(err, session.ErrInitializeRefused) {
 		t.Fatalf("second callback cleared an ambiguous attempt: %v", err)
 	}
 }
@@ -100,11 +100,7 @@ func TestAccountFenceOnEmptySession(t *testing.T) {
 	row := session.Session{UID: testSessionOwner, ID: "session", ConversationID: "session"}
 	for _, kind := range []session.Kind{"", session.ExternalUpload, session.WAL} {
 		row.Kind = kind
-		want := docstore.ErrOwnerDeleting
-		if kind == session.WAL {
-			want = session.ErrDeleted
-		}
-		if err := writer.DiscardEmpty(t.Context(), a, row); !errors.Is(err, want) {
+		if err := writer.DiscardEmpty(t.Context(), a, row); !errors.Is(err, docstore.ErrOwnerDeleting) || errors.Is(err, session.ErrDeleted) {
 			t.Fatalf("discard %q: %v", kind, err)
 		}
 	}

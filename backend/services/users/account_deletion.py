@@ -17,10 +17,11 @@ from typing import Any, Callable, Literal, NotRequired, TypedDict, cast
 
 from firebase_admin import auth as firebase_auth
 
-from database import redis_db, speaker_evidence_verification, vector_db
+from database import account_redis_keys, redis_db, speaker_evidence_verification, vector_db
 from database.sync_jobs import renew_job_run_lock
 from database import _client as database_client
 from database.legal_holds import (
+    LegalHoldActive,
     account_wipe_gate,
     acquire_destructive_operation,
     assert_account_deletion_permitted,
@@ -35,6 +36,12 @@ from database import account_deletion_grace as deletion_grace_db
 from database import account_deletion_marker as deletion_marker_db
 from database import account_deletion_policy
 from database.account_deletion_operational_holds import OperationalStorageHoldBlocked
+from database.account_deletion_plugin_holdback import (
+    PluginHoldbackMarkerMissingError,
+    PluginHoldbackReadError,
+    log_plugin_holdback_unavailable,
+    resolve_preserved_plugin_app_ids_for_account,
+)
 from database import go_queue_erase as go_erase_db
 from database.guarded_scan import GuardedScan
 from database import users as users_db
@@ -63,6 +70,7 @@ from utils.other import endpoints as auth
 from utils.memory.canonical_memory_adapter import purge_canonical_derived_user_data
 from utils.memory.memory_service import MemoryService
 from utils.memory.memory_system import delete_canonical_memory_maintenance_registry_entry
+from utils.other.chat_file import delete_all_chat_files
 from utils.other.lake_wipe import destroy_owner_lake_keys, purge_owner_lake_content
 from utils.other.storage import delete_all_conversation_recordings, delete_all_user_storage_objects
 from utils.retrieval.frame_request_storage import (
@@ -100,7 +108,7 @@ class PurgeResult(TypedDict):
 ACCOUNT_DELETION_WIPE_COMPLETED = 'Account Deletion Wipe Completed'
 ACCOUNT_DELETION_WIPE_FAILED = 'Account Deletion Wipe Failed'
 ACCOUNT_DELETION_WIPE_BLOCKED = 'Account Deletion Wipe Blocked'
-WipeOutcome = Literal[True, False, 'blocked_operational_hold']
+WipeOutcome = Literal[True, False, 'blocked_operational_hold', 'blocked_legal_hold']
 
 
 def _historical_memory_ids(uid: str) -> list[str]:
@@ -124,8 +132,11 @@ def delete_account_credentials(uid: str) -> None:
     delete_user_oauth_credentials(uid)
 
 
-def purge_derived_user_data(uid: str) -> PurgeResult:
+def purge_derived_user_data(uid: str, *, before_storage_page: Callable[[], None]) -> PurgeResult:
     """Purge a user's derived data outside Firestore.
+
+    ``before_storage_page`` proves the wipe may continue. What it raises ends the
+    whole purge instead of becoming one failed step among others.
 
     Required failures must block the Firestore wipe because those IDs are
     stored in Firestore and may become unrecoverable after ``delete_user_data``.
@@ -141,6 +152,9 @@ def purge_derived_user_data(uid: str) -> PurgeResult:
     def record_failure(
         kind: Literal['required_failures', 'best_effort_failures'], operation: str, error: Exception
     ) -> None:
+        # An active hold stops the entire wipe, including the remaining purge steps.
+        if type(error) is LegalHoldActive:
+            raise error
         result[kind].append({'operation': operation, 'error': sanitize(str(error))})
 
     def require_deleted_count(operation: str, expected: int, deleted: int | None):
@@ -231,13 +245,23 @@ def purge_derived_user_data(uid: str) -> PurgeResult:
         record_failure('required_failures', 'conversation_recordings', e)
         logger.error(f'delete_account purge recordings failed for {uid}: {sanitize(str(e))}')
 
+    may_continue = True
+
+    def before_page() -> None:
+        nonlocal may_continue
+        may_continue = False
+        before_storage_page()
+        may_continue = True
+
     try:
         # The recordings helper covers the historical recordings bucket. The
         # owner-prefix sweep covers private-cloud chunks/audio/merged/playback,
         # speech-profile objects, and chat uploads that are not represented by
         # the Firestore ID inventories below.
-        delete_all_user_storage_objects(uid)
+        delete_all_user_storage_objects(uid, before_page=before_page)
     except Exception as e:
+        if not may_continue:
+            raise
         record_failure('required_failures', account_deletion_policy.ACCOUNT_DELETION_HOLD_BLOCK_OPERATION, e)
         if account_deletion_policy.PARK_OPERATIONAL_STORAGE_HOLD_WIPES and isinstance(e, OperationalStorageHoldBlocked):
             result['operational_hold_blocked'] = True
@@ -245,10 +269,31 @@ def purge_derived_user_data(uid: str) -> PurgeResult:
             logger.error(f'delete_account purge owner storage failed for {uid}: {sanitize(str(e))}')
 
     try:
+        # Chat attachments also live in OpenAI's file store. The recursive user wipe removes the
+        # rows that name them; whatever is still there is kept on the deletion record, which
+        # holds back completion but nothing else. Only failing to keep that list stops the wipe.
+        files_left = delete_all_chat_files(uid, keep_claim=before_page)
+        before_page()  # a slow last delete can outlive the claim, and the steps below delete too
+        if files_left:
+            record_failure('best_effort_failures', 'chat_provider_files', RuntimeError(f'{files_left} files left'))
+            logger.error(f'delete_account left {files_left} chat files at the provider for {uid}')
+    except Exception as e:
+        if not may_continue:
+            raise
+        record_failure('required_failures', 'chat_provider_files', e)
+        logger.error(f'delete_account purge chat provider files failed for {uid}: {sanitize(str(e))}')
+
+    try:
         redis_db.delete_speech_profile_duration(uid)
     except Exception as e:
         record_failure('required_failures', 'speech_profile_duration', e)
         logger.error(f'delete_account purge speech profile duration failed for {uid}: {sanitize(str(e))}')
+
+    try:
+        account_redis_keys.delete_account_keys(uid, bought_app_ids=stripe_utils.find_bought_app_ids(uid))
+    except Exception as e:
+        record_failure('required_failures', 'account_redis_keys', e)
+        logger.error(f'delete_account purge account Redis keys failed for {uid}: {sanitize(str(e))}')
 
     try:
         # Firestore metadata is removed by the recursive user wipe below, but
@@ -454,11 +499,20 @@ def background_wipe_user_data(
         if users_db.heartbeat_user_deletion_wipe(uid, *marker_args) is False:
             raise _ProtectedWipeRequired
 
+    def before_storage_page() -> None:
+        if erase_claim is not None and not renew_job_run_lock(
+            deletion_gate_token, erase_claim[1], go_erase_db.ERASE_LEASE_SECONDS
+        ):
+            raise RuntimeError('account deletion wipe claim lost')
+        heartbeat()
+        assert_destructive_gate_still_ours(uid, 'account_deletion', token=deletion_gate_token)
+        assert_account_deletion_permitted(uid)
+
     try:
         # Acquire the same transaction gate used by the server-owned legal-hold
         # writer before any irreversible provider, Auth, storage, or Firestore
         # mutation. A hold and this acquisition therefore have one winner.
-        current_operation = 'legal_hold_authority'
+        current_operation = account_deletion_policy.LEGAL_HOLD_BLOCK_OPERATION
         acquire_destructive_operation(
             uid,
             kind='account_deletion',
@@ -467,10 +521,29 @@ def background_wipe_user_data(
         deletion_gate_acquired = True
         # Journal erasure inside the wipe reuses this gate instead of colliding with it.
         wipe_gate_scope.enter_context(account_wipe_gate(uid, deletion_gate_token))
+        # Fail closed before transitioning the deletion marker, cancelling billing,
+        # removing Auth, or erasing any data if the creator-app holdback lists
+        # (per-account marker or global restricted store) cannot be read or validated.
+        current_operation = 'plugin_holdback_read'
+        raw_preserved: Any = resolve_preserved_plugin_app_ids_for_account(
+            uid,
+            require_marker=True,
+            log_on_error=True,
+        )
+        if type(raw_preserved) is not frozenset:
+            log_plugin_holdback_unavailable(
+                reason='holdback_unavailable',
+                source='wipe',
+                uid=uid,
+                error_type='TypeError',
+            )
+            raise PluginHoldbackReadError('plugin holdback reader returned unexpected type')
+        preserved_plugin_app_ids: frozenset[str] = cast(frozenset[str], raw_preserved)
         # Transition to ``running`` so the reconciler can distinguish a
         # genuinely orphaned ``pending`` marker (queued but never started)
         # from a wipe that is actively executing. Without this, a slow wipe
         # could be duplicate-claimed after the short ``pending`` stale window.
+        current_operation = 'wipe_running_marker'
         if erase_claim is None:
             users_db.mark_user_deletion_wipe_running(uid)
         else:
@@ -545,7 +618,7 @@ def background_wipe_user_data(
         delete_user_caller_ids(uid)
         current_operation = 'derived_data'
         heartbeat()
-        purge_result = purge_derived_user_data(uid)
+        purge_result = purge_derived_user_data(uid, before_storage_page=before_storage_page)
         hold_blocked = purge_result.get('operational_hold_blocked') is True
         required_failures = _required_failures_from_purge_result(purge_result)
         if required_failures:
@@ -566,7 +639,10 @@ def background_wipe_user_data(
         play_publisher.purge_account_records(uid, play_cancel_confirmed_since)
         current_operation = 'firestore_user_data'
         heartbeat()
-        wipe_result = users_db.delete_user_data(uid)
+        wipe_result = users_db.delete_user_data(
+            uid,
+            preserved_plugin_app_ids=preserved_plugin_app_ids,
+        )
         if wipe_result.get('status') != 'ok':
             raise RuntimeError('authoritative Firestore user-data wipe did not complete')
         # Typesense is a serving surface, so its owner purge is part of
@@ -609,26 +685,32 @@ def background_wipe_user_data(
                 # never pretend a hold can be placed while deletion outcome is
                 # unknown.
                 logger.error(f'delete_account legal-hold gate finalization failed for {uid}: {sanitize(str(gate_err))}')
-        if hold_blocked and gate_finished:
+        legal_hold = type(e) is LegalHoldActive
+        if legal_hold or (hold_blocked and gate_finished):
             try:
-                if not users_db.mark_user_deletion_wipe_hold_blocked(uid):
+                if not users_db.mark_user_deletion_wipe_hold_blocked(uid, legal_hold=legal_hold):
                     return False
             except Exception as persist_err:
                 logger.error(
                     f'delete_account blocked wipe status persist failed for {uid}: {sanitize(str(persist_err))}'
                 )
                 return False
+            policy = account_deletion_policy
+            operation = (
+                policy.LEGAL_HOLD_BLOCK_OPERATION if legal_hold else policy.ACCOUNT_DELETION_HOLD_BLOCK_OPERATION
+            )
+            blocked_class = policy.LEGAL_HOLD_BLOCK_CLASS if legal_hold else policy.ACCOUNT_DELETION_HOLD_BLOCK_CLASS
             _emit_deletion_telemetry(
                 uid,
                 ACCOUNT_DELETION_WIPE_BLOCKED,
                 {
-                    'failed_operations': [account_deletion_policy.ACCOUNT_DELETION_HOLD_BLOCK_OPERATION],
-                    'blocked_class': account_deletion_policy.ACCOUNT_DELETION_HOLD_BLOCK_CLASS,
+                    'failed_operations': [operation],
+                    'blocked_class': blocked_class,
                     'retry_count': max(0, retry_count),
                     'terminal': True,
                 },
             )
-            return account_deletion_policy.ACCOUNT_DELETION_HOLD_BLOCKED_STATUS
+            return policy.LEGAL_HOLD_BLOCKED_OUTCOME if legal_hold else policy.ACCOUNT_DELETION_HOLD_BLOCKED_STATUS
 
         logger.error(f'delete_account background wipe failed for {uid}: {sanitize(str(e))}')
         # Billing can restore access only while Auth is confirmed present.
@@ -650,7 +732,7 @@ def background_wipe_user_data(
                 pass
             except Exception as persist_err:
                 logger.error(f'delete_account billing status persist failed for {uid}: {sanitize(str(persist_err))}')
-        if not billing_parked:
+        if not billing_parked and not isinstance(e, PluginHoldbackMarkerMissingError):
             try:
                 users_db.mark_user_deletion_wipe_failed(uid)
             except Exception as persist_err:
@@ -677,6 +759,16 @@ def background_wipe_user_data(
             heartbeat()
             if users_db.mark_user_deletion_wipe_completed(uid) is False:
                 logger.warning('delete_account completion deferred for outstanding provider cleanup')
+                _emit_deletion_telemetry(
+                    uid,
+                    ACCOUNT_DELETION_WIPE_FAILED,
+                    {
+                        'failed_operations': [f['operation'] for f in _purge_failures(purge_result)[1]]
+                        or ['provider_cleanup'],
+                        'retry_count': max(0, retry_count),
+                        'terminal': terminal,
+                    },
+                )
                 return False
         except Exception as e:
             logger.error(f'delete_account wipe status persist failed for {uid}: {sanitize(str(e))}')
@@ -1114,7 +1206,7 @@ def reconcile_pending_deletion_wipes(limit: int = 100) -> dict[str, int]:
     """Retry incomplete grace admission actions and re-enqueue due wipes.
 
     Called by a periodic worker (cron, Cloud Scheduler, or startup hook) to drain
-    incomplete grace actions, retryable wipes, and blocked owner-storage wipes
+    incomplete grace actions, retryable wipes, released legal holds, and blocked owner-storage wipes
     with a new approval or an explicit operator retry.
 
     Also recovers stale legacy ``'deleting_auth'`` records. The worker owns

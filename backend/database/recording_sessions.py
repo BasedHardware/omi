@@ -18,9 +18,19 @@ from config.server_batch import owned as server_batch_owned
 from config import listen_reconnect
 from config.batch_pipeline_projection_rebuild import enabled as projection_debt_enabled
 
-from database import conversations as conversations_db, record_projection_rebuild, transcript_pointer
+from database import recording_facts
+from database import (
+    conversations as conversations_db,
+    mobile_batch_guard,
+    mobile_late_marker,
+    mobile_late_metrics,
+    record_projection_rebuild,
+    transcript_pointer,
+)
+from database.go_conversation_purge import GO_SESSION_BINDING
 from database.live_producer import LiveProducer, TOKEN, VERSION
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch
+from database.conversation_tombstones import COLLECTION as TOMBSTONES
 from database.quiet_check_retirement import stop_quiet_check_for_conversation
 from database._client import get_firestore_client, run_in_transaction
 from database.people_stats_cache import invalidate_people_stats_cache
@@ -61,10 +71,23 @@ class RecordingSessionEvent(TypedDict):
     discard_reason: str | None
 
 
+def _made_by(conversation: Mapping[str, Any], recording_session_id: str | None) -> bool:
+    external = conversation.get('external_data') or {}
+    return bool(recording_session_id) and external.get('recording_session_id') == recording_session_id
+
+
 def _preserve_registered_audio(conversation: Mapping[str, Any]) -> bool:
-    """An empty-row cleanup never authorizes deleting a registered recording."""
+    """An empty-row cleanup never authorizes deleting a registered recording.
+
+    Go binds a live row before its first words land, and drops the audio when the bound row is
+    missing. A silent upload clears the binding, so the row can be deleted again.
+    """
     return bool(
         conversation.get('audio_files')
+        or conversation.get(GO_SESSION_BINDING)
+        or conversation.get('mobile_batch_archived')
+        or any(str(k).startswith('custody:') for k in conversation.get('record_upload_sessions') or {})
+        or mobile_batch_guard.waiting(conversation, _now())
         or conversation.get('server_batch_audio_received') is True
         or conversation.get('server_batch_audio_start') is not None
         or conversation.get('server_batch_audio_end') is not None
@@ -102,7 +125,7 @@ def _binding(data: dict[str, Any], recording_session_id: str, *, mapping_conflic
 def _create_or_get_recording_session_txn(
     transaction: Any,
     session_ref: Any,
-    conversations_collection: Any,
+    user_ref: Any,
     uid: str,
     recording_session_id: str,
     proposed_conversation_id: str,
@@ -140,9 +163,14 @@ def _create_or_get_recording_session_txn(
     # before either write, then commit marker + session binding atomically so a
     # sweep can never observe a durable live session whose conversation is
     # still unfenced.
-    conversation_ref = conversations_collection.document(binding['conversation_id'])
+    conversation_ref = user_ref.collection(CONVERSATIONS_COLLECTION).document(binding['conversation_id'])
     conversation_snapshot = conversation_ref.get(transaction=transaction)
     conversation = conversation_snapshot.to_dict() or {} if getattr(conversation_snapshot, 'exists', False) else None
+    if conversation is not None and not conversation.get('deleted'):
+        # A delete writes its marker before the row says so. A reconnect must not record into that row.
+        marker_ref = user_ref.collection(TOMBSTONES).document(binding['conversation_id'])
+        if getattr(marker_ref.get(transaction=transaction), 'exists', False):
+            conversation['deleted'] = True
 
     if live_producer is not None:
         if not live_producer.matches(
@@ -158,6 +186,7 @@ def _create_or_get_recording_session_txn(
             current.get('conversation_id') == proposed_conversation_id
             and str(current.get('lifecycle_phase') or 'in_progress') == 'in_progress'
             and not listen_reconnect.producer(conversation or {})
+            and not (conversation or {}).get('deleted')
         ):
             renewal: dict[str, Any] = {'lease_expires_at': now + RECORDING_SESSION_LEASE_DURATION, 'updated_at': now}
             if live_producer is not None:
@@ -165,8 +194,12 @@ def _create_or_get_recording_session_txn(
             transaction.update(session_ref, renewal)
     else:
         transaction.create(session_ref, current)
+        if not (conversation or {}).get('deleted'):
+            recording_facts.emit_for_owner(
+                transaction, user_ref, binding['conversation_id'], 'open', origin_id=recording_session_id
+            )
 
-    if conversation is not None and not listen_reconnect.producer(conversation):
+    if conversation is not None and not conversation.get('deleted') and not listen_reconnect.producer(conversation):
         external_data = conversation.get('external_data')
         marker = dict(external_data) if isinstance(external_data, Mapping) else {}
         if marker.get('recording_session_id') != recording_session_id:
@@ -197,7 +230,7 @@ def create_or_get_recording_session(
         client,
         _create_or_get_recording_session_txn,
         _session_ref(client, uid, recording_session_id),
-        client.collection('users').document(uid).collection(CONVERSATIONS_COLLECTION),
+        client.collection('users').document(uid),
         uid,
         recording_session_id,
         proposed_conversation_id,
@@ -291,8 +324,12 @@ def tombstone_and_delete_empty_conversation(
     require_expired_recording_lease: bool = False,
     allow_empty_server_batch: bool = False,
     transaction_guard: Any = None,
+    creator_only: bool = False,
 ) -> bool:
     """Atomically delete an empty live row and terminalize its bound session.
+
+    ``creator_only`` keeps a row that no longer names ``recording_session_id``: another socket
+    stamps its own session when it takes a recording over.
 
     Segment/photo writes set the conversation's durable ``has_content`` marker
     in transactions on this same parent document. Firestore therefore retries
@@ -317,8 +354,12 @@ def tombstone_and_delete_empty_conversation(
     observed_marker = marker.get() if marker is not None else None
     marker_version = observed_marker.update_time if observed_marker is not None and observed_marker.exists else None
 
+    marked_empty = False
+
     @firestore.transactional
     def _delete_empty(transaction: Any) -> bool:
+        nonlocal marked_empty
+        marked_empty = False
         # The guard authorizes the owner before even reading the row. It may
         # enroll its own row/job reads in the same transaction conflict set.
         if transaction_guard is not None:
@@ -327,7 +368,7 @@ def tombstone_and_delete_empty_conversation(
         if not getattr(snapshot, 'exists', False):
             return False
         conversation = snapshot.to_dict() or {}
-        if RETAINED_AT in conversation:
+        if RETAINED_AT in conversation or (creator_only and not _made_by(conversation, recording_session_id)):
             return False
         closed_empty_batch = bool(
             server_batch_owned(conversation)
@@ -390,14 +431,37 @@ def tombstone_and_delete_empty_conversation(
                     and session.get('recording_session_id') == recording_session_id
                     and session.get('conversation_id') == conversation_id
                 ):
+                    if mobile_batch_guard.pending(session):
+                        return False
                     phase = str(session.get('lifecycle_phase') or 'in_progress')
                     if phase not in _TERMINAL_PHASES:
+                        updated_at = _now()
+                        late = {}
+                        # Only the quiet worker supplies both proofs without the orphan-repair override.
+                        if (
+                            require_expired_recording_lease
+                            and transaction_guard is not None
+                            and closed_empty_batch
+                            and not allow_empty_server_batch
+                        ):
+                            late = mobile_late_marker.empty_patch(
+                                client,
+                                transaction,
+                                conversation_ref,
+                                conversation,
+                                recording_session_id,
+                                session,
+                                updated_at,
+                            )
+                            marked_empty = bool(late)
                         transaction.update(
                             session_ref,
                             {
+                                **late,
                                 'lifecycle_phase': 'discarded',
                                 'lifecycle_sequence': int(session.get('lifecycle_sequence') or 0) + 1,
-                                'updated_at': _now(),
+                                'updated_at': updated_at,
+                                'empty_row_removed_at': updated_at,
                             },
                         )
         if deleted_conversation is not None:
@@ -413,6 +477,8 @@ def tombstone_and_delete_empty_conversation(
     with bump_conversation_epoch(uid, conversation_id, writer=EpochWriter.EMPTY_DELETE):
         deleted = transcript_pointer.run_preloaded_transactional(client, _delete_empty)
     if deleted:
+        if marked_empty:
+            mobile_late_metrics.observe('empty_marked')
         stop_quiet_check_for_conversation(uid, conversation_id, firestore_client=client)
         invalidate_people_stats_cache(uid)
     return deleted

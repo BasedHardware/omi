@@ -2,7 +2,8 @@
 
 `apid` registers `MetadataUnit` and `HostedReads`. The latter serves GET, HEAD
 and stateless DELETE on `/v1/mcp` and `/v1/mcp/sse`, plus the API-key-only
-`GET /v1/mcp/chat/wait`. Its two POST handlers support JSON-RPC and SSE for 18 scope-filtered reads.
+`GET /v1/mcp/chat/wait`. Its two POST handlers support JSON-RPC and SSE for 18 scope-filtered reads,
+of which routed mode sends two searches to Python.
 
 * `get_conversations`, `get_conversation_by_id` and `get_conversations_by_ids` support
   bounded transcript pages. Detail also exposes section outlines. Multipart continuations bind the manifest and
@@ -22,10 +23,13 @@ and stateless DELETE on `/v1/mcp` and `/v1/mcp/sse`, plus the API-key-only
   `get_daily_summaries` preserves calendar gaps and removes learned memories, counts
   and coverage without both the memory scope and persisted grant.
 
-The full `Unit` stays unmounted. The independent `mcp-read-post` wave starts
+The independent `mcp-read-post` wave starts
 at zero. In routed mode Go advertises all scope-visible, ungated tools.
-The router sends all 11 non-native tools, unknown methods and tools, and
-vector-enabled searches to backend-integration before Go admission. It sends
+The router sends all 11 non-native tools, unknown methods and tools,
+vector-enabled searches, `search_conversations` and `search_memories` to
+backend-integration before Go admission. Go's copies of those two searches sort
+newest first; only Python ranks by relevance (`backend/utils/retrieval/lexical_recall.py`).
+`OMI_GO_MCP_SEARCH_FORWARD=false` serves them from Go. It sends
 the original request once, including every message of a mixed batch.
 Read-only mode advertises and executes only the native reads. Interactive
 OAuth, token issuance and trailing-slash aliases remain on Python.
@@ -51,10 +55,6 @@ for the route inventory, required verifier contracts and storage bindings.
 |---|---|
 | JSON-RPC, SSE, scope and grant checks, cursor binding and owner projections | `cmd/apid.TestMCPRPC*` |
 | Hosted admission, voice stream lease, post-wake scope, deletion and revocation | `cmd/apid.TestMCPHostedHTTP`, `cmd/apid.TestMCPAuthBudget` |
-| Explicit effects and mountable paths | `TestRoutes`, `TestDiscovery`, `TestTransport` |
-| Owner isolation, redaction and scope checks | `TestKeys`, `TestProductRoutes` |
-| Provider state expires and has one winner | `TestStateRace`, `TestIntegration` |
-| CSRF, PKCE, token rotation and revocation | `TestApp`, `TestToken` |
 | Tools, instructions and scopes are generated from Python; read-only scopes reach every read tool; lifecycle keys are declared in every output schema | `TestRegistry`, `TestOutputSchemaGuidance`, `TestLifecycle`, `rules.TestScopeTable`, `backend/tests/unit/test_mcp_go_registry_gen.py` |
 
 `registry_gen.json` and `rules/scopes_gen.go` are generated from

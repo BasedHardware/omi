@@ -32,8 +32,27 @@ class _OnboardingIntroScreenState extends State<OnboardingIntroScreen> with Sing
 
   @override
   Widget build(BuildContext context) {
+    if (OmiFreshScope.of(context)) {
+      return OmiFreshPage(
+        aura: OmiAura.bottom,
+        hero: const OmiFreshPendant(light: OmiLight.blue, size: 276),
+        content: [
+          OmiFreshHead(
+            kicker: context.l10n.freshKickerTour,
+            title: context.l10n.deviceOnboardingIntroTitle,
+            body: context.l10n.freshTourBody,
+          ),
+          const SizedBox(height: 28),
+        ],
+        footer: [OnboardingContinueButton(label: context.l10n.getStarted, onPressed: widget.onStart)],
+      );
+    }
     final pixelRatio = MediaQuery.of(context).devicePixelRatio;
-    const imageSize = 190.0;
+    // Smaller on a short window, so the title and Get Started stay in view.
+    final short = MediaQuery.sizeOf(context).height < 640;
+    final imageSize = short ? 120.0 : 190.0;
+    final glowSize = short ? 160.0 : 240.0;
+    final heroSize = short ? 170.0 : 280.0;
 
     return Stack(
       children: [
@@ -55,14 +74,14 @@ class _OnboardingIntroScreenState extends State<OnboardingIntroScreen> with Sing
               ),
               const Spacer(flex: 2),
               SizedBox(
-                width: 280,
-                height: 280,
+                width: heroSize,
+                height: heroSize,
                 child: Stack(
                   alignment: Alignment.center,
                   children: [
                     Container(
-                      width: 240,
-                      height: 240,
+                      width: glowSize,
+                      height: glowSize,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
                         gradient: RadialGradient(colors: [Colors.white.withValues(alpha: 0.10), Colors.transparent]),

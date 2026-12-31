@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'package:omi/backend/schema/mcp_api_key.dart';
+import 'package:omi/pages/settings/connect_agent/agents_controller.dart';
 import 'package:omi/pages/settings/connect_agent/connect_agent_widgets.dart';
 import 'package:omi/services/agent_connect/agent_connections.dart';
 import 'package:omi/ui/ui.dart';
@@ -8,39 +10,47 @@ import 'package:omi/utils/analytics/registry/typed_events.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
 /// Connects an agent that runs on its own computer. The sheet previews the prompt; the key and its
-/// one-time link are made only on Copy Prompt, so opening and closing the sheet creates nothing.
+/// one-time link are made only on Copy Prompt, so opening and closing the sheet creates nothing. It
+/// closes with `true` once the agent works with that key.
 ///
 /// A key made here never revokes another: the agent's older key keeps working until the agent has
 /// used the new one, and the list then retires it ([AgentConnectService.load]).
-Future<void> showAgentKeySheet(
-  BuildContext context, {
-  required KeyAgent agent,
-  required AgentConnectService service,
-  VoidCallback? onDiscarded,
-}) {
-  return showOmiSheet<void>(
-    context: context,
-    builder: (context) => AgentKeySheet(agent: agent, service: service, onDiscarded: onDiscarded),
-  );
+///
+/// Muse reads Omi through a sign-in and needs its key for the pendant button only, so its sheet also
+/// lists the steps of that sign-in until it is done.
+Future<bool?> showAgentKeySheet(BuildContext context, AgentsController agents, KeyAgent agent) {
+  return showOmiSheet<bool>(context: context, builder: (context) => AgentKeySheet(agents: agents, agent: agent));
 }
 
 class AgentKeySheet extends StatefulWidget {
-  const AgentKeySheet({super.key, required this.agent, required this.service, this.onDiscarded});
+  const AgentKeySheet({super.key, required this.agents, required this.agent});
 
+  final AgentsController agents;
   final KeyAgent agent;
-  final AgentConnectService service;
-
-  /// Called after a key made for a sheet that has since closed is revoked, so the list catches up.
-  final VoidCallback? onDiscarded;
 
   @override
   State<AgentKeySheet> createState() => _AgentKeySheetState();
 }
 
-class _AgentKeySheetState extends State<AgentKeySheet> {
+class _AgentKeySheetState extends State<AgentKeySheet> with ClosesWhenSetUp {
   PreparedAgentPrompt? _prepared;
   bool _working = false;
   bool _keyCopied = false;
+
+  /// Keys made here, by id. Any of them may be the one the agent takes.
+  final _made = <String>{};
+
+  /// Whether Muse had signed in when the sheet opened. Its prompt does not change while it is on screen.
+  late final bool _signedIn = _isMuse && agents.connections?.linkOf(KeyAgent.muse) == AgentLink.connected;
+
+  @override
+  AgentsController get agents => widget.agents;
+
+  bool get _isMuse => widget.agent == KeyAgent.muse;
+
+  @override
+  bool isSetUp(AgentConnections connections) => connections.keys.any((key) =>
+      _made.contains(key.id) && key.lastUsedAt != null && (isVoiceReady(key) || !widget.agent.supportsLeadAgent));
 
   /// First tap makes the key and link and copies; later taps copy the same prompt again.
   Future<void> _copy() async {
@@ -74,15 +84,15 @@ class _AgentKeySheetState extends State<AgentKeySheet> {
     if (!confirmed || !mounted) return;
     setState(() => _working = true);
     try {
-      final created = await widget.service.createRawKey(widget.agent);
+      final created = await agents.service.createRawKey(widget.agent);
       if (!mounted) {
         // Closed before the key arrived: its secret was never copied, so the key must not linger.
-        final onDiscarded = widget.onDiscarded;
-        widget.service.revokeKey(created.id).then((_) => onDiscarded?.call(), onError: (_) {});
+        await _discard(created.id);
         return;
       }
       const TypedEvents().emit(AgentKeyCreated(agent: _eventAgent, method: AgentKeyCreatedMethod.key));
       await OmiClipboard.copy(context, created.key, what: l10n.connectAgentKeyWhat);
+      _expect(created.id);
       if (mounted) {
         setState(() {
           _working = false;
@@ -96,16 +106,29 @@ class _AgentKeySheetState extends State<AgentKeySheet> {
     }
   }
 
+  /// The agent runs the prompt on its own computer, so the list has to be asked whether it worked.
+  void _expect(String keyId) {
+    _made.add(keyId);
+    agents.expectChange();
+  }
+
+  /// Revokes a key nobody received, best effort, and lets the list behind the closed sheet catch up.
+  Future<void> _discard(String keyId) async {
+    try {
+      await agents.service.revokeKey(keyId);
+      await agents.load();
+    } catch (_) {} // omi-ux-allow: silent-catch -- the sheet is closed; the list still offers to disconnect it
+  }
+
   Future<void> _makeAndCopy() async {
     final l10n = context.l10n;
     setState(() => _working = true);
     try {
-      final prepared = await widget.service.preparePrompt(widget.agent);
+      final prepared = await agents.service.preparePrompt(widget.agent, signedIn: _signedIn);
       const TypedEvents().emit(AgentKeyCreated(agent: _eventAgent, method: AgentKeyCreatedMethod.prompt));
       if (!mounted) {
         // Closed while the link was being made: nobody received it, so its key must not linger.
-        final onDiscarded = widget.onDiscarded;
-        widget.service.revokeKey(prepared.keyId).then((_) => onDiscarded?.call(), onError: (_) {});
+        await _discard(prepared.keyId);
         return;
       }
       setState(() {
@@ -113,12 +136,13 @@ class _AgentKeySheetState extends State<AgentKeySheet> {
         _working = false;
       });
       await OmiClipboard.copy(context, prepared.prompt, what: l10n.prompt);
+      _expect(prepared.keyId);
     } catch (_) {
       if (!mounted) {
         // Closed while the link was being made and the link then failed: preparePrompt already
         // deleted the key it made, but the list behind the sheet reloaded while that key existed
         // and would keep showing it as waiting for the agent.
-        widget.onDiscarded?.call();
+        await agents.load();
         return;
       }
       setState(() => _working = false);
@@ -148,6 +172,14 @@ class _AgentKeySheetState extends State<AgentKeySheet> {
             ],
           ),
           const SizedBox(height: OmiSpacing.lg),
+          if (_isMuse && !_signedIn) ...[
+            AgentSetupStep(number: 1, title: l10n.connectMuseStepPrompt),
+            const SizedBox(height: OmiSpacing.md),
+            AgentSetupStep(number: 2, title: l10n.connectMuseStepClientId, detail: museClientId),
+            const SizedBox(height: OmiSpacing.md),
+            AgentSetupStep(number: 3, title: l10n.connectMuseStepApprove),
+            const SizedBox(height: OmiSpacing.lg),
+          ],
           if (prepared != null) ...[
             Container(
               padding: const EdgeInsets.all(OmiSpacing.md),
@@ -176,7 +208,10 @@ class _AgentKeySheetState extends State<AgentKeySheet> {
             const SizedBox(height: OmiSpacing.md),
           ],
           OmiSectionHeader(l10n.prompt),
-          AgentPromptPreview(prompt: prepared?.prompt ?? widget.service.previewPrompt()),
+          AgentPromptPreview(
+            prompt: prepared?.prompt ?? agents.service.previewPrompt(agent, signedIn: _signedIn),
+            maxHeight: _isMuse ? 160 : 220,
+          ),
           const SizedBox(height: OmiSpacing.lg),
           OmiButton(
             key: const ValueKey('agent_key_copy_prompt'),
@@ -196,12 +231,20 @@ class _AgentKeySheetState extends State<AgentKeySheet> {
             ),
           ],
           const SizedBox(height: OmiSpacing.xs),
-          OmiButton.tertiary(
-            key: const ValueKey('agent_key_copy_key'),
-            label: l10n.connectAgentCopyKey,
-            expand: true,
-            onPressed: _working ? null : _copyKeyInstead,
-          ),
+          if (_isMuse && !_signedIn)
+            OmiButton.secondary(
+              key: const ValueKey('connect_muse_copy_client_id'),
+              label: l10n.connectMuseCopyClientId,
+              expand: true,
+              onPressed: () => OmiClipboard.copy(context, museClientId, what: l10n.connectMuseClientIdWhat),
+            )
+          else
+            OmiButton.tertiary(
+              key: const ValueKey('agent_key_copy_key'),
+              label: l10n.connectAgentCopyKey,
+              expand: true,
+              onPressed: _working ? null : _copyKeyInstead,
+            ),
           if (_keyCopied)
             Text(
               l10n.connectAgentKeyCopiedNote,
@@ -216,115 +259,57 @@ class _AgentKeySheetState extends State<AgentKeySheet> {
   }
 }
 
-/// What the person chose on an agent's sheet.
-enum ActiveAgentAction { revoked, newLink }
-
-/// An agent that already holds a key: when it was last used, a new link, and Revoke.
-Future<ActiveAgentAction?> showActiveAgentSheet(
-  BuildContext context, {
-  required KeyAgent agent,
-  required String keyId,
-  required DateTime? lastUsedAt,
-  required AgentConnectService service,
-}) {
-  return showOmiSheet<ActiveAgentAction>(
-    context: context,
-    builder: (context) => ActiveAgentSheet(agent: agent, keyId: keyId, lastUsedAt: lastUsedAt, service: service),
-  );
+/// Lets an agent that is connected take the pendant button: the person pastes one more prompt to it. Closes with
+/// `true` once the agent takes it.
+Future<bool?> showVoiceSetupSheet(BuildContext context, AgentsController agents, KeyAgent agent) {
+  return showOmiSheet<bool>(context: context, builder: (context) => VoiceSetupSheet(agents: agents, agent: agent));
 }
 
-class ActiveAgentSheet extends StatefulWidget {
-  const ActiveAgentSheet({
-    super.key,
-    required this.agent,
-    required this.keyId,
-    required this.lastUsedAt,
-    required this.service,
-  });
+class VoiceSetupSheet extends StatefulWidget {
+  const VoiceSetupSheet({super.key, required this.agents, required this.agent});
 
+  final AgentsController agents;
   final KeyAgent agent;
-  final String keyId;
-  final DateTime? lastUsedAt;
-  final AgentConnectService service;
 
   @override
-  State<ActiveAgentSheet> createState() => _ActiveAgentSheetState();
+  State<VoiceSetupSheet> createState() => _VoiceSetupSheetState();
 }
 
-class _ActiveAgentSheetState extends State<ActiveAgentSheet> {
-  bool _revoking = false;
+class _VoiceSetupSheetState extends State<VoiceSetupSheet> with ClosesWhenSetUp {
+  @override
+  AgentsController get agents => widget.agents;
 
-  String get _name => widget.agent.name;
-
-  Future<void> _revoke() async {
-    final l10n = context.l10n;
-    final confirmed = await showOmiConfirm(
-      context,
-      title: l10n.revokeAgentKeyQuestion(_name),
-      message: l10n.revokeAgentKeyMessage(_name),
-      confirmLabel: l10n.revoke,
-      destructive: true,
-    );
-    if (!confirmed || !mounted) return;
-    setState(() => _revoking = true);
-    try {
-      await widget.service.revokeAgent(widget.agent, shownKeyId: widget.keyId);
-      if (mounted) Navigator.of(context).pop(ActiveAgentAction.revoked);
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => _revoking = false);
-      OmiFeedback.error(context, l10n.connectAgentActionFailed, actionLabel: l10n.tryAgain, onAction: _revoke);
-    }
-  }
+  @override
+  bool isSetUp(AgentConnections connections) => connections.takesButton(widget.agent);
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final lastUsed = widget.lastUsedAt;
+    final agent = widget.agent;
+    final McpApiKey? key = agents.connections?.keyFor(agent);
+    final prompt = agents.service.voiceSetupPrompt(agent, keyPrefix: key?.keyPrefix);
     return SingleChildScrollView(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const SizedBox(height: OmiSpacing.sm),
-          Row(
-            children: [
-              AgentLogo.forAgent(widget.agent, size: 48),
-              const SizedBox(width: OmiSpacing.md),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      lastUsed == null ? l10n.connectAgentWaitingTitle(_name) : l10n.connectAgentActiveTitle(_name),
-                      style: OmiType.title3,
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      lastUsed == null
-                          ? l10n.connectAgentWaitingToConnect
-                          : l10n.connectAgentLastUsed(OmiDateFormat.of(context).timestamp(lastUsed.toLocal())),
-                      style: OmiType.subhead.copyWith(color: OmiColors.textSecondary),
-                    ),
-                  ],
-                ),
-              ),
-            ],
+          AgentSetupHeader(agent: agent, title: l10n.pendantButtonPressOnce(agent.name)),
+          Text(
+            l10n.leadAgentNeedsSetup(agent.name),
+            style: OmiType.subhead.copyWith(color: OmiColors.textSecondary),
           ),
-          const SizedBox(height: OmiSpacing.xl),
-          OmiButton.secondary(
-            key: const ValueKey('agent_key_reconnect'),
-            label: l10n.connectAgentNewLinkShort,
+          const SizedBox(height: OmiSpacing.md),
+          AgentPromptPreview(prompt: prompt, maxHeight: 160),
+          const SizedBox(height: OmiSpacing.lg),
+          OmiButton(
+            key: const ValueKey('lead_agent_copy_setup'),
+            label: l10n.leadAgentCopySetupPrompt,
+            icon: Icons.copy,
             expand: true,
-            onPressed: _revoking ? null : () => Navigator.of(context).pop(ActiveAgentAction.newLink),
-          ),
-          const SizedBox(height: OmiSpacing.xs),
-          OmiButton.destructive(
-            key: const ValueKey('agent_key_revoke'),
-            label: l10n.revoke,
-            expand: true,
-            isLoading: _revoking,
-            onPressed: _revoking ? null : _revoke,
+            onPressed: () async {
+              await OmiClipboard.copy(context, prompt, what: l10n.prompt);
+              agents.expectChange();
+            },
           ),
           const SizedBox(height: OmiSpacing.md),
         ],

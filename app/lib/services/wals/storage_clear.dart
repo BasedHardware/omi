@@ -1,38 +1,15 @@
 // Manage Storage clear model: which recordings each clear removes, the hours
 // of audio per storage row, and the verified outcome of a clear. Pure and
 // synchronous; SyncProvider.clearStorage owns running a clear.
-import 'dart:math' show max;
-
-import 'package:omi/services/wals/recording_inventory.dart' show serverSyncLookbackSeconds;
 import 'package:omi/services/wals/wal.dart';
 
-/// Whether [wal] has a valid capture timestamp past the 60-day server cutoff.
-/// Unknown clocks (`timerStart <= 0`) and implausible clocks (`now <= cutoff`)
-/// fail closed; negative durations cannot pull the cutoff backward.
-bool walPastServerSyncLookback(Wal wal, int nowSeconds) =>
-    wal.timerStart > 0 &&
-    nowSeconds > serverSyncLookbackSeconds &&
-    wal.timerStart + max(0, wal.seconds) <= nowSeconds - serverSyncLookbackSeconds;
-
-/// Whether [wal] may be deleted by "Free up space" without risking unconfirmed
-/// local-only speech. Only playback copies, server-confirmed audio
-/// (`serverAudio`, or legacy rows with a completed upload), and non-local-result
-/// recordings past the 60-day server cutoff (`serverSyncLookbackSeconds`) are
-/// safe; `onDeviceConversation` audio is protected at any age, and `<60d`
-/// `onDeviceOnly`, `transcript_only`, transport-only (`syncedAt == 0`), and
-/// `uploadedAt == 0` rows stay on the phone until removed via "Delete everything".
-bool walSafeForFreeUpSpace(Wal wal, {int? nowSeconds}) {
-  if (wal.storage != WalStorage.disk || wal.status != WalStatus.synced) return false;
-  if (wal.playbackCopy) return true;
-  if (wal.onDeviceConversation != null) return false;
-  if (wal.audioEvidence == WalAudioEvidence.serverAudio) return true;
-  final now = nowSeconds ?? DateTime.now().millisecondsSinceEpoch ~/ 1000;
-  if (walPastServerSyncLookback(wal, now)) return true;
-  if (wal.onDeviceOnly) return false;
-  if (wal.audioEvidence == WalAudioEvidence.transcriptOnly) return false;
-  if (wal.releasedByTranscriptOnly) return false;
-  return wal.syncedAt > 0 && wal.uploadedAt > 0;
-}
+/// "Free up space" only removes playback copies or proven audio. The server
+/// upload window cannot establish whether the sound was actually saved.
+bool walSafeForFreeUpSpace(Wal wal) =>
+    wal.storage == WalStorage.disk &&
+    !wal.isRingMarker &&
+    wal.status == WalStatus.synced &&
+    (wal.playbackCopy || wal.onDeviceConversation == null && !wal.needsAudioProofForCleanup);
 
 /// What a Manage Storage clear removes.
 enum StorageClearScope {
@@ -67,7 +44,7 @@ enum StorageClearScope {
   /// uploaded yet are separate rows on the phone. Null removes them all.
   bool Function(Wal wal)? get phonePendingFilter => switch (this) {
         savedBackups => walIsSavedConversationBackup,
-        notUploadedPhone => (w) => !walIsSavedConversationBackup(w),
+        notUploadedPhone => (w) => !w.isRingMarker && !walIsSavedConversationBackup(w),
         _ => null,
       };
 }
@@ -78,6 +55,7 @@ enum StorageClearScope {
 bool walIsSavedConversationBackup(Wal wal) =>
     wal.storage == WalStorage.disk &&
     wal.status == WalStatus.miss &&
+    !wal.isRingMarker &&
     wal.conversationId != null &&
     !wal.keptForTranscriptRecovery &&
     !wal.recordWaitCopy &&
@@ -136,19 +114,28 @@ class StorageAmounts {
     this.otherUnuploadedCount = 0,
     this.savedBackupSeconds = 0,
     this.savedBackupCount = 0,
+    this.unconfirmedSeconds = 0,
+    this.unconfirmedCount = 0,
   });
 
-  factory StorageAmounts.of(Iterable<Wal> wals, {int? freshDeviceSeconds, int? nowSeconds}) {
+  factory StorageAmounts.of(Iterable<Wal> wals, {int? freshDeviceSeconds}) {
     var uploadedSeconds = 0, uploadedCount = 0;
     var phonePending = 0, devicePending = 0, phonePendingCount = 0, devicePendingCount = 0;
     var allCount = 0, allSeconds = 0, otherUnuploadedSeconds = 0, otherUnuploadedCount = 0;
     var backupSeconds = 0, backupCount = 0;
+    var unconfirmedSeconds = 0, unconfirmedCount = 0;
     for (final wal in wals) {
-      final scope = storageClearScopeOf(wal, nowSeconds: nowSeconds);
+      final scope = storageClearScopeOf(wal);
       if (scope == null) continue;
-      final seconds = wal.seconds > 0 ? wal.seconds : 0;
+      final seconds = _storageAudioSeconds(wal);
       allCount++;
       allSeconds += seconds;
+      if (wal.isRingMarker) {
+        // Only UUID receipts are known to contain no raw records. Content-addressed
+        // and unfamiliar legacy receipts may be the sole copy, with no known duration.
+        if (!_emptyReceipt.hasMatch(wal.fileBasename)) unconfirmedCount++;
+        continue;
+      }
       if (scope == StorageClearScope.uploaded) {
         uploadedCount++;
         uploadedSeconds += seconds;
@@ -166,6 +153,9 @@ class StorageAmounts {
         // everything removes it, and it was never uploaded.
         otherUnuploadedCount++;
         otherUnuploadedSeconds += seconds;
+      } else if (!wal.audioReclaimed) {
+        unconfirmedCount++;
+        unconfirmedSeconds += seconds;
       }
     }
     // Fresh INFO supplies the duration when the pendant inventory has none.
@@ -192,6 +182,8 @@ class StorageAmounts {
       otherUnuploadedCount: otherUnuploadedCount,
       savedBackupSeconds: backupSeconds,
       savedBackupCount: backupCount,
+      unconfirmedSeconds: unconfirmedSeconds,
+      unconfirmedCount: unconfirmedCount,
     );
   }
 
@@ -207,6 +199,10 @@ class StorageAmounts {
         allSeconds: allSeconds + other.allSeconds,
         otherUnuploadedSeconds: otherUnuploadedSeconds + other.otherUnuploadedSeconds,
         otherUnuploadedCount: otherUnuploadedCount + other.otherUnuploadedCount,
+        savedBackupSeconds: savedBackupSeconds + other.savedBackupSeconds,
+        savedBackupCount: savedBackupCount + other.savedBackupCount,
+        unconfirmedSeconds: unconfirmedSeconds + other.unconfirmedSeconds,
+        unconfirmedCount: unconfirmedCount + other.unconfirmedCount,
       );
 
   final int uploadedSeconds;
@@ -230,24 +226,36 @@ class StorageAmounts {
   int get pendingSeconds => phonePendingSeconds + devicePendingSeconds;
   int get pendingCount => phonePendingCount + devicePendingCount;
 
-  /// Everything Delete everything removes that is not already uploaded.
+  /// Pending and terminal audio that never uploaded.
   int get unuploadedSeconds => pendingSeconds + otherUnuploadedSeconds;
   int get unuploadedCount => pendingCount + otherUnuploadedCount;
+
+  /// Synced audio outside Free up space that only Delete everything removes.
+  /// A saved transcript alone cannot guarantee another copy of the sound exists.
+  final int unconfirmedCount;
+  final int unconfirmedSeconds;
 }
+
+final _emptyReceipt =
+    RegExp(r'^custody_empty_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.ring-empty$');
+
+// A receipt can carry the source interval even though it holds no playable audio.
+int _storageAudioSeconds(Wal wal) => !wal.isRingMarker && wal.seconds > 0 ? wal.seconds : 0;
 
 bool isDeviceStoredWal(Wal wal) => wal.storage == WalStorage.sdcard || wal.storage == WalStorage.flashPage;
 
 /// The narrowest clear that removes [wal], or null when no clear touches it:
 /// the live in-memory buffer, and audio the server accepted but has not
 /// settled (it is neither safe to drop nor still waiting on the user).
-StorageClearScope? storageClearScopeOf(Wal wal, {int? nowSeconds}) {
+StorageClearScope? storageClearScopeOf(Wal wal) {
   if (wal.storage == WalStorage.mem) return null;
+  if (wal.isRingMarker) return StorageClearScope.all;
   switch (wal.status) {
     case WalStatus.synced:
       // "Free up space" removes confirmed phone copies only; synced rows on a
-      // device store or unconfirmed phone copies (<60d) go with Delete everything.
+      // device store or unconfirmed phone copies go with Delete everything.
       if (isDeviceStoredWal(wal)) return StorageClearScope.all;
-      return walSafeForFreeUpSpace(wal, nowSeconds: nowSeconds) ? StorageClearScope.uploaded : StorageClearScope.all;
+      return walSafeForFreeUpSpace(wal) ? StorageClearScope.uploaded : StorageClearScope.all;
     case WalStatus.miss:
       if (isDeviceStoredWal(wal)) return StorageClearScope.notUploadedOmi;
       return walIsSavedConversationBackup(wal) ? StorageClearScope.savedBackups : StorageClearScope.notUploadedPhone;
@@ -262,8 +270,8 @@ StorageClearScope? storageClearScopeOf(Wal wal, {int? nowSeconds}) {
 }
 
 /// Rows [scope] removes.
-List<Wal> storageClearTargets(Iterable<Wal> wals, StorageClearScope scope, {int? nowSeconds}) => wals.where((wal) {
-      final own = storageClearScopeOf(wal, nowSeconds: nowSeconds);
+List<Wal> storageClearTargets(Iterable<Wal> wals, StorageClearScope scope) => wals.where((wal) {
+      final own = storageClearScopeOf(wal);
       if (own == null) return false;
       return scope == StorageClearScope.all || own == scope;
     }).toList();
@@ -286,17 +294,16 @@ StorageClearOutcome verifyStorageClear({
   required Iterable<Wal> current,
   required Duration elapsed,
   required bool failed,
-  int? nowSeconds,
 }) {
   final byIdentity = <(WalStorage, String), Wal>{};
   for (final wal in current) {
-    if (storageClearScopeOf(wal, nowSeconds: nowSeconds) == null) continue;
+    if (storageClearScopeOf(wal) == null) continue;
     byIdentity[storageClearIdentity(wal)] = wal;
   }
   final refillAllowance = elapsed.inSeconds + 30;
   var targetSeconds = 0, remainingSeconds = 0, remainingCount = 0, remainingDevice = 0;
   for (final target in targets) {
-    final seconds = target.seconds > 0 ? target.seconds : 0;
+    final seconds = _storageAudioSeconds(target);
     targetSeconds += seconds;
     final match = byIdentity[storageClearIdentity(target)];
     if (match == null) continue;

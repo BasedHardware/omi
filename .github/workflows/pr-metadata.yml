@@ -3,26 +3,65 @@ name: PR Metadata
 on:
   pull_request:
     branches: [main]
-    types: [edited, labeled, unlabeled]
+    # The duplicate-PR contract reads editable PR metadata, so it needs the same
+    # events as pull_request metadata plus every commit a reviewer would see.
+    types: [opened, synchronize, reopened, ready_for_review, edited, labeled, unlabeled]
 
 permissions:
   contents: read
   pull-requests: read
 
-concurrency:
-  group: pr-metadata-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
-
 env:
   GIT_HTTP_LOW_SPEED_LIMIT: "1000"
   GIT_HTTP_LOW_SPEED_TIME: "60"
+  # A blobless checkout asks for its whole tree in one request over git's 1 MiB
+  # default; keep it rewindable so a dropped connection is retried
+  # (backend-unit-tests.yml has the incident).
+  GIT_CONFIG_COUNT: "1"
+  GIT_CONFIG_KEY_0: http.postBuffer
+  GIT_CONFIG_VALUE_0: "524288000"
 
 jobs:
+  # SCA-8741: this verdict is a function of the PR body, so it belongs on the
+  # lane that re-runs when the body changes: appending `ISSUE_PR_SPLIT:` clears
+  # it by itself instead of leaving a red Repo Checks run for a manual re-run
+  # (PR #28188 and #28291 both needed one). It runs on every code action too, so
+  # a pushed head SHA always carries its own verdict. Closing an older duplicate
+  # sends no event to this PR, so a replacement still needs a push or body edit
+  # here after that close; the check's failure message says so explicitly.
+  duplicate-pr:
+    name: Duplicate PR check
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    concurrency:
+      group: pr-metadata-duplicates-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          # The check reads the API and the event payload, not history.
+          fetch-depth: 1
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version-file: backend/.python-version
+
+      - name: Check one open PR per issue
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/check_issue_pr_duplicates.py
+
   metadata-preflight:
     name: PR Metadata Preflight
+    if: contains(fromJSON('["edited", "labeled", "unlabeled"]'), github.event.action)
     runs-on: ubuntu-latest
     # Admits the 10-minute checkout, its 10-minute recovery and the preflight work.
     timeout-minutes: 30
+    concurrency:
+      group: pr-metadata-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
     steps:
       - name: Checkout code
         id: checkout
@@ -32,10 +71,15 @@ jobs:
         continue-on-error: true
         timeout-minutes: 10
         with:
-          fetch-depth: 0
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          # History without file contents, then the checked-out tree in one batch.
+          # The unfiltered fetch was about 2.5 of this job's 2.8 minutes (SCA-9202).
+          # A read of an older revision fetches just that file.
+          filter: blob:none
 
       - name: Recover checkout after a truncated fetch
-        # A full-history checkout has no recovery inside actions/checkout, so a
+        # A shallow checkout has no recovery inside actions/checkout, so a
         # runner egress outage that outlasts its ~40s built-in retry reds a
         # clean commit unless this step waits it out
         # (FC-checkout-retry-window-shorter-than-outage).
@@ -52,12 +96,11 @@ jobs:
           while :; do
             attempt=$(( attempt + 1 ))
             echo "::notice::checkout attempt ${attempt}"
-            # A failed checkout can leave its index lock behind; no git process
-            # holds it once the checkout step has ended.
-            rm -f "$(git rev-parse --absolute-git-dir)/index.lock"
+            # A failed or timed-out checkout can leave its index lock or shallow
+            # fetch lock behind, blocking every retry until it is removed.
+            rm -f "$(git rev-parse --absolute-git-dir)/index.lock" "$(git rev-parse --absolute-git-dir)/shallow.lock"
             if git -c protocol.version=2 fetch --no-tags --prune \
-                 --no-recurse-submodules origin \
-                 '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*' \
+                 --no-recurse-submodules --filter=blob:none --depth=2 origin \
                  "$TARGET_SHA" \
                && git checkout --progress --force "$TARGET_SHA" \
                && git diff --quiet HEAD --; then
@@ -86,6 +129,25 @@ jobs:
           echo "::error::checkout still fails after ${attempt} attempts in $(( SECONDS ))s; see the git error above"
           exit 1
 
+      - name: Resolve live base for the metadata diff
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          # Keep the three-dot preflight intact. A shallow git merge-base
+          # needs a reachable ancestor, so deepen on stale merge refs.
+          if base=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$BASE_REF" --jq .object.sha) &&
+             [[ "$base" =~ ^[a-f0-9]{40}$ ]] &&
+             git merge-base --is-ancestor "$base" HEAD; then
+            git update-ref "refs/remotes/origin/$BASE_REF" "$base"
+          else
+            args=()
+            if [[ $(git rev-parse --is-shallow-repository) == true ]]; then args+=(--unshallow); fi
+            git fetch --no-tags --filter=blob:none "${args[@]}" origin \
+              "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF" "$GITHUB_SHA"
+          fi
+
       - name: Set up Python
         uses: actions/setup-python@v6
         with:
@@ -98,7 +160,6 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           # The event payload's base SHA can be stale after a long-lived PR.
-          # Checkout fetched the live base branch with fetch-depth 0.
           scripts/pr-preflight --metadata-only \
             --base "origin/${{ github.base_ref }}" \
             --repository "${{ github.repository }}" \

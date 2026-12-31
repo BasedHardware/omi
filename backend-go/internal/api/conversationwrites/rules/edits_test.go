@@ -43,9 +43,10 @@ func TestEditRules(t *testing.T) {
 		{"shared", Visibility("shared"), true},
 		{"unknown visibility", Visibility("other"), false},
 		{"blank overview clears native projection", Overview(row, " \t", now), map[string]any{
-			"structured.overview": " \t", "updated_at": now, "v3_native_manual_notes_visibility": nil,
+			"structured.overview": " \t", "updated_at": now, "user_overview": nil, "v3_native_manual_notes_visibility": nil,
 			"v3_notes_written": false, "summary_covers_through": nil}},
-		{"nonblank overview keeps native projection", Overview(row, "note", now), map[string]any{"structured.overview": "note", "updated_at": now}},
+		{"nonblank overview keeps native projection", Overview(row, "note", now), map[string]any{
+			"structured.overview": "note", "updated_at": now, "user_overview": "note", "summary_due_at": nil}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if !sameJSON(t, tc.got, tc.want) {

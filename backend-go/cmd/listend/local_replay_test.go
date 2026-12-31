@@ -103,6 +103,11 @@ func (f *replayRig) set(t *testing.T, path string, data map[string]any) {
 
 func newReplayRig(t *testing.T) *replayRig {
 	t.Helper()
+	return replayRigFor(t, "en")
+}
+
+func replayRigFor(t *testing.T, language string) *replayRig {
+	t.Helper()
 	f := &replayRig{Bench: docstoretest.Open(t), mock: make(chan *websocket.Conn, 8), wallTime: &replayClock{base: time.Now().UTC().Truncate(time.Microsecond), tick: make(chan time.Time, 1)}}
 	project := strings.Split(f.Raw.Doc("a/b").Path, "/")[1]
 	uid := redistest.Unique(t, "mobile")
@@ -156,7 +161,8 @@ func newReplayRig(t *testing.T) *replayRig {
 	t.Setenv("OMI_DEPLOYMENT", "")
 	body := strings.NewReplacer("2026-12-21T00:00:00Z", s.wall.Now().Format(time.RFC3339),
 		"2026-12-21T01:00:00Z", s.wall.Now().Add(time.Hour).Format(time.RFC3339), "based-hardware", project, "omi-uc1", "(default)", `"prod"`, `"local"`).Replace(validPolicy)
-	pin, ok := loadPolicy(policyFixture(t, strings.Replace(body, "{", "{"+replaySection, 1)), project, "(default)", s.wall.Now())
+	section := strings.Replace(replaySection, `"en"`, `"`+language+`"`, 1)
+	pin, ok := loadPolicy(policyFixture(t, strings.Replace(body, "{", "{"+section, 1)), project, "(default)", s.wall.Now())
 	if !ok {
 		t.Fatal("fixture policy")
 	}
@@ -196,6 +202,9 @@ func (f *replayRig) connect(t *testing.T, path string) (*websocket.Conn, *websoc
 		cfg := readReplay(t, p, websocket.TextMessage)
 		if bytes.Contains(cfg, []byte("api_key")) || !bytes.Contains(cfg, []byte("pcm_s16le")) || bytes.Contains(cfg, []byte(f.localLive.binding.Owner)) {
 			t.Fatal("mock config")
+		}
+		if bytes.Contains(cfg, []byte("language_hints")) != (f.policy.policy.SonioxReplay.Language == "en") {
+			t.Fatal("unexpected provider hints")
 		}
 		return c, p
 	case <-time.After(3 * time.Second):
@@ -270,12 +279,13 @@ func TestLiveHandlerFinalDrain(t *testing.T) {
 				t.Fatal("not renewed")
 			}
 			pcm := bytes.Repeat([]byte{1, 0}, 16000)
-			send(t, c, websocket.BinaryMessage, pcm[:1])
+			send(t, c, websocket.BinaryMessage, pcm[:3])
 			send(t, c, websocket.TextMessage, state)
-			send(t, c, websocket.BinaryMessage, pcm[1:])
-			if !bytes.Equal(readReplay(t, p, websocket.BinaryMessage), pcm) {
+			send(t, c, websocket.BinaryMessage, pcm[3:])
+			if !bytes.Equal(readReplay(t, p, websocket.BinaryMessage), pcm[:2]) || !bytes.Equal(readReplay(t, p, websocket.BinaryMessage), pcm[2:]) {
 				t.Fatal("changed PCM")
 			}
+			send(t, p, websocket.TextMessage, []byte(`{"tokens":`))
 			send(t, p, websocket.TextMessage, []byte(firstWord))
 			projection(t, c, "Hello")
 			f.transcript(t, "Hello")
@@ -320,7 +330,7 @@ func TestLiveHandlerRejectsBeforeClaim(t *testing.T) {
 			t.Fatal("proxy after claim")
 		}
 	}
-	for _, path := range []string{batchPath + "&audio_custody=1", batchPath + "&capture_receipts=1", batchPath + "&uid=other",
+	for _, path := range []string{strings.Replace(batchPath, "language=en", "language=multi", 1), batchPath + "&audio_custody=1", batchPath + "&capture_receipts=1", batchPath + "&uid=other",
 		batchPath + "&stt_service=other", batchPath + "&source=omi", strings.Replace(batchPath, "/v4/listen", "/v4/web/listen", 1)} {
 		proxy(path, f.header)
 	}
@@ -367,7 +377,7 @@ func TestLiveHandlerRejectsBeforeClaim(t *testing.T) {
 }
 
 func TestLiveHandlerFencedAfterClaim(t *testing.T) {
-	for _, mode := range []string{"superseded", "privacy", "policy", "timeout", "provider"} {
+	for _, mode := range []string{"superseded", "deleting", "privacy", "policy", "timeout", "provider"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newReplayRig(t)
 			c, p := f.connect(t, batchPath)
@@ -389,6 +399,9 @@ func TestLiveHandlerFencedAfterClaim(t *testing.T) {
 				if err := next.Bind(t.Context()); err != nil {
 					t.Fatal(err)
 				}
+				send(t, p, websocket.TextMessage, []byte(firstWord))
+			case "deleting":
+				f.set(t, "account_deletions/"+f.localLive.binding.Owner, map[string]any{"wipe_status": "pending_deletion"})
 				send(t, p, websocket.TextMessage, []byte(firstWord))
 			case "privacy":
 				f.set(t, f.user, map[string]any{"data_protection_level": "enhanced", "private_cloud_sync_enabled": false})
@@ -413,5 +426,53 @@ func TestLiveHandlerFencedAfterClaim(t *testing.T) {
 				t.Fatal("crossed admission or persistence fence")
 			}
 		})
+	}
+}
+
+func TestLocalReplayContinuesAfterIgnoredPythonControls(t *testing.T) {
+	var trace struct {
+		Normal struct {
+			Controls []string `json:"controls"`
+		} `json:"normal"`
+	}
+	data, err := os.ReadFile("testdata/relay.json")
+	if err != nil || json.Unmarshal(data, &trace) != nil || len(trace.Normal.Controls) != 13 {
+		t.Fatal("missing recorded control sequence", err)
+	}
+	f := newReplayRig(t)
+	client, provider := f.connect(t, batchPath)
+	for _, text := range trace.Normal.Controls {
+		send(t, client, websocket.TextMessage, []byte(text))
+	}
+	pcm := bytes.Repeat([]byte{16, 0}, 16000)
+	send(t, client, websocket.BinaryMessage, pcm)
+	if !bytes.Equal(readReplay(t, provider, websocket.BinaryMessage), pcm) {
+		t.Fatal("provider did not receive the next audio unchanged")
+	}
+	closeQuietly(client)
+	if len(readReplay(t, provider, websocket.TextMessage)) != 0 {
+		t.Fatal("missing provider end marker")
+	}
+	send(t, provider, websocket.TextMessage, []byte(`{"finished":true}`))
+	expectClosed(t, provider, websocket.CloseNormalClosure)
+}
+
+func TestLocalReplayStillStopsAtValidCheckpoint(t *testing.T) {
+	t.Parallel()
+	for _, version := range []string{"1", "1.0", "true"} {
+		for _, id := range []string{"123e4567-e89b-42d3-a456-426614174000", "123E-4567E89B-42D3-A456-426614174000"} {
+			control := `{"extra":1e400,"type":"end_checkpoint","version":` + version + `,"end_id":"` + id + `"}`
+			if replayAdvisory([]byte(control)) {
+				t.Fatal("cannot skip a checkpoint that needs a receipt")
+			}
+		}
+	}
+	for _, control := range []string{
+		`{"type":"end_checkpoint","version":1,"end_id":"123e4567-e89b-42d3-a456-426614174000","through_s":NaN}`,
+		`{"type":"end_checkpoint","version":1,"end_id":"+23e4567-e89b-42d3-a456-426614174000"}`,
+	} {
+		if replayAdvisory([]byte(control)) {
+			t.Fatal("skipped a checkpoint that Python accepts", control)
+		}
 	}
 }

@@ -1,0 +1,8 @@
+{
+  "version": "0.12.605",
+  "date": "2026-12-26",
+  "changes": [
+    "Fixed deleting a conversation: a memory you reworded stays, and the others no longer come back",
+    "Fixed recordings that could not be saved when the server had them without words, or when you use your own AI key"
+  ]
+}

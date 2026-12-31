@@ -42,17 +42,17 @@ class _VoiceProfilePageState extends State<VoiceProfilePage> {
 
   void _done({required bool made}) {
     if (!mounted) return;
-    final navigator = Navigator.of(context);
     // The notes are written in the background; say where they will land, since Settings is not Home.
     if (made) OmiFeedback.info(context, context.l10n.voiceProfileNotesOnTheWay);
-    if (navigator.canPop()) navigator.pop(made);
+    if (Navigator.of(context).canPop()) omiPop(context, made);
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: OmiColors.surface0,
-      appBar: AppBar(leading: const OmiBackButton()),
+      // The microphone is on here, so nothing in the rail may leave it running behind another page.
+      appBar: const OmiPageBar(isStep: true, leading: OmiBackButton()),
       body: TeachVoiceView(
         deviceConnected: _deviceConnected,
         onDone: _done,

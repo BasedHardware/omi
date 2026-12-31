@@ -65,6 +65,8 @@ canary:
   # Extra env for the loaded units when enabled, only from fixed name sets:
   # secretEnv references an existing Secret key ({name, secret, key}); env is literal ({name, value}).
   secretEnv: []
-  env: []
+  env:
+    - {name: GO_RECORDING_STATE_READS, value: "false"}
+    - {name: GO_OWNER_RETRY, value: "false"}
 # Pod affinity, rendered as given (SCA-5987: values-prod.yaml excludes us-central1-f).
 affinity: {}

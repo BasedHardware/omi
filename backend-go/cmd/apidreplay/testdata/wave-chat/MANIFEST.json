@@ -1,0 +1,35 @@
+{
+  "cases": [
+    {
+      "id": "wave-chat-detail",
+      "sha256": "dd0a07b66f571db91e5235ad11f7ae8547a617e06393ab2c3be2460f06f8cfc8"
+    },
+    {
+      "id": "wave-chat-list",
+      "sha256": "e88ff2f890a53908848c109da0e6b4f54406c7a179c5816b090ecae1cdf5a5fc"
+    },
+    {
+      "id": "wave-chat-missing",
+      "sha256": "2d2cb37d16730604293a6f80fb73d730adbc00844389f7d6fa53cc42e4d5fa72"
+    },
+    {
+      "id": "wave-chat-star-middle",
+      "sha256": "b0d244e3dbf5be6f0823b2a3a0fb6bfe632062396e9567cd40d75768a29a69a2"
+    },
+    {
+      "id": "wave-chat-unauthorized",
+      "sha256": "66f137ee807ffa1c7dcbd237ff884a4075389022f2f6cf58a10eca3493fb7bdb"
+    }
+  ],
+  "python": {
+    "commit": "158e03969376d584123a7277101e6f974614f76c",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/chat.py": "d0059b4ba718e2b4d3fc79fe06a6540a1f80f3affc013cd2243967f8a4ca8f2e",
+    "backend/models/chat_session.py": "10f914090634621b3d945019b12ea48746e08748d5db46ece6132ad600e8b84a",
+    "backend/routers/chat_sessions.py": "d9710fc35dea2cc7edf90b96a3b3c1836bdf99163b67d579a1d02fa787809106"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave-chat"
+}

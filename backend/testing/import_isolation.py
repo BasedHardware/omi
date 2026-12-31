@@ -35,6 +35,8 @@ import sys
 import sysconfig
 from contextlib import contextmanager
 from importlib.machinery import ExtensionFileLoader
+from itertools import compress, repeat
+from operator import is_, is_not
 from pathlib import Path
 from types import ModuleType
 from typing import Any, Iterable, Iterator, Mapping
@@ -44,8 +46,8 @@ from unittest.mock import MagicMock
 _ZONEINFO_FAMILY = ("_zoneinfo", "zoneinfo", "zoneinfo._common", "zoneinfo._tzpath")
 _STDLIB_DIRS = tuple({Path(sysconfig.get_path(key)).resolve() for key in ("stdlib", "platstdlib")})
 _STUB_TYPE_NAMES = frozenset({"AutoMockModule", "MagicMock", "Mock", "AsyncMock", "NonCallableMagicMock"})
-# Production synthetic module caches that intentionally have no backing file on disk.
-_PRODUCTION_SYNTHETIC_MODULES = frozenset({"utils._async_tasks_metric_cache"})
+# Production synthetic modules with no backing file (incl. cryptography's _openssl/_openssl.lib).
+_PRODUCTION_SYNTHETIC_MODULES = frozenset({"utils._async_tasks_metric_cache", "_openssl", "_openssl.lib"})
 
 
 class AutoMockModule(ModuleType):
@@ -102,11 +104,11 @@ def _is_real_package(module: ModuleType) -> bool:
 
 def _is_fake_module_entry(name: str, module: object) -> bool:
     """True when a newly-added ``sys.modules`` entry looks like a test stub rather than a real import."""
+    if type(module).__name__ in _STUB_TYPE_NAMES:
+        return True
     if name in _PRODUCTION_SYNTHETIC_MODULES:
         return False
     if not isinstance(module, ModuleType):
-        return True
-    if type(module).__name__ in _STUB_TYPE_NAMES:
         return True
     if _has_existing_file_origin(module) or _is_real_stdlib_module(module) or _is_real_package(module):
         return False
@@ -115,6 +117,47 @@ def _is_fake_module_entry(name: str, module: object) -> bool:
     if getattr(module, "__spec__", None) is not None or getattr(module, "__loader__", None) is not None:
         return False
     return True
+
+
+_MISSING = object()
+
+
+def same_module_entries(left: Mapping[str, Any], right: Mapping[str, Any]) -> bool:
+    """True when two ``sys.modules`` copies hold the same names, in order, bound to the same objects."""
+    return len(left) == len(right) and list(left) == list(right) and all(map(is_, left.values(), right.values()))
+
+
+class _ParentAttrs:
+    """Where each ``pkg.child`` module of one ``sys.modules`` snapshot is bound on its package.
+
+    The bindings are read again for every test, so a rebinding is never missed; only the
+    list of places to look is reused while ``sys.modules`` is unchanged. A plain module's
+    attribute lives in its ``__dict__``, so ``map`` reads those without a Python-level loop.
+    """
+
+    def __init__(self, modules: dict[str, Any]) -> None:
+        self.modules = modules
+        self.plain: list[tuple[ModuleType, str]] = []
+        self.other: list[tuple[ModuleType, str]] = []
+        for name in modules:
+            parent_name, dot, child_name = name.rpartition(".")
+            parent = modules.get(parent_name) if dot else None
+            if isinstance(parent, ModuleType):
+                (self.plain if type(parent) is ModuleType else self.other).append((parent, child_name))
+        self._dicts = [vars(parent) for parent, _ in self.plain]
+        self._names = [child_name for _, child_name in self.plain]
+
+    def read_plain(self) -> list[Any]:
+        return list(map(dict.get, self._dicts, self._names, repeat(_MISSING)))
+
+    def read_other(self, plain: list[Any]) -> list[tuple[ModuleType, str, Any]]:
+        """Bindings only ``getattr`` can see: module subclasses and module ``__getattr__``."""
+        places = [*self.other, *compress(self.plain, map(is_, plain, repeat(_MISSING)))]
+        found = ((parent, child_name, getattr(parent, child_name, _MISSING)) for parent, child_name in places)
+        return [entry for entry in found if entry[2] is not _MISSING]
+
+
+_parent_attrs = _ParentAttrs({})
 
 
 @contextmanager
@@ -129,51 +172,53 @@ def restore_sys_modules_snapshot() -> Iterator[None]:
     ``email_validator`` where ``pkg.child`` intentionally shadows a submodule with a
     callable).
     """
-    missing = object()
+    global _parent_attrs
     saved_modules: dict[str, Any] = dict(sys.modules)
     saved_meta_path = list(sys.meta_path)
-    saved_parent_attrs: dict[tuple[str, str], Any] = {}
-    for name in saved_modules:
-        if "." not in name:
-            continue
-        parent_name, child_name = name.rsplit(".", 1)
-        parent = saved_modules.get(parent_name)
-        if isinstance(parent, ModuleType):
-            attr = getattr(parent, child_name, missing)
-            if attr is not missing:
-                saved_parent_attrs[(parent_name, child_name)] = attr
+    if not same_module_entries(_parent_attrs.modules, saved_modules):
+        _parent_attrs = _ParentAttrs(saved_modules)
+    parent_attrs = _parent_attrs
+    saved_plain = parent_attrs.read_plain()
+    saved_other = parent_attrs.read_other(saved_plain)
     try:
         yield
     finally:
         if sys.meta_path != saved_meta_path:
             sys.meta_path[:] = saved_meta_path
 
-        for extra in list(sys.modules.keys() - saved_modules.keys()):
-            current = sys.modules.get(extra)
-            if _is_fake_module_entry(extra, current):
-                if "." in extra:
-                    parent_name, child_name = extra.rsplit(".", 1)
-                    parent = sys.modules.get(parent_name)
-                    if isinstance(parent, ModuleType) and getattr(parent, child_name, None) is current:
-                        try:
-                            delattr(parent, child_name)
-                        except AttributeError:
-                            pass
-                sys.modules.pop(extra, None)
+        current_modules = dict(sys.modules)
+        if not same_module_entries(current_modules, saved_modules):
+            for extra in current_modules.keys() - saved_modules.keys():
+                current = sys.modules.get(extra)
+                if _is_fake_module_entry(extra, current):
+                    if "." in extra:
+                        parent_name, child_name = extra.rsplit(".", 1)
+                        parent = sys.modules.get(parent_name)
+                        if isinstance(parent, ModuleType) and getattr(parent, child_name, None) is current:
+                            try:
+                                delattr(parent, child_name)
+                            except AttributeError:
+                                pass
+                    sys.modules.pop(extra, None)
 
-        for name, original in saved_modules.items():
-            if sys.modules.get(name) is not original:
-                sys.modules[name] = original
+            for name, original in saved_modules.items():
+                if sys.modules.get(name) is not original:
+                    sys.modules[name] = original
 
         # Restore parent-package attributes to their exact pre-test bindings after
         # every module object is back in sys.modules (handles child-before-parent
         # swaps, tests whose own teardown restored sys.modules but left a fake on
         # the parent, and packages where parent.child intentionally shadows the
         # submodule with a callable).
-        for (parent_name, child_name), original_attr in saved_parent_attrs.items():
-            parent = sys.modules.get(parent_name)
-            if isinstance(parent, ModuleType) and getattr(parent, child_name, missing) is not original_attr:
-                setattr(parent, child_name, original_attr)
+        changed = map(is_not, parent_attrs.read_plain(), saved_plain)
+        saved_changed = [
+            (parent, child_name, original)
+            for (parent, child_name), original in compress(zip(parent_attrs.plain, saved_plain), changed)
+            if original is not _MISSING
+        ]
+        for parent, child_name, original in saved_changed + saved_other:
+            if getattr(parent, child_name, _MISSING) is not original:
+                setattr(parent, child_name, original)
 
 
 def install_auto_mock_modules(names: Iterable[str]) -> None:
@@ -371,6 +416,11 @@ def stub_modules(mapping: dict[str, ModuleType | None]) -> Iterator[None]:
             name
             for name in _ZONEINFO_FAMILY
             if name in extra_name_set and _is_real_stdlib_module(sys.modules.get(name))
+        )
+        preserve_for_import_safety.update(
+            name
+            for name in _PRODUCTION_SYNTHETIC_MODULES
+            if name in extra_name_set and type(sys.modules.get(name)).__name__ not in _STUB_TYPE_NAMES
         )
         prom_after = sys.modules.get("prometheus_client")
         registry_after = getattr(prom_after, "REGISTRY", None) if prom_after is not None else None

@@ -91,6 +91,17 @@ def test_dry_run_no_writes_and_apply_only_patches_seal(source, monkeypatch):
     assert not any(value in json.dumps(report) for value in ('synthetic', 'pending', 'record_content_id'))
 
 
+def test_scoped_hold_rechecks_inside_seal_transaction(source, monkeypatch):
+    from database import record_repair_hold
+
+    store, client, _ = source
+    result = plan(source)
+    monkeypatch.setattr(record_repair_hold, 'is_held', lambda uid, cid: (uid, cid) == ('synthetic', 'record'))
+    assert repair.apply_seals(store, result, result['plan_sha256']) == {'repair_hold': 1}
+    assert client.rows[PATH].get('record_audio_closed') is not True
+    assert all(not tx.updates and not tx.sets for tx in client.transactions)
+
+
 @pytest.mark.parametrize(
     'change,disposition',
     [
@@ -337,6 +348,7 @@ def test_cli_dry_run_accepts_read_or_operator_tier_without_applying(cli, monkeyp
         ('ro-prod', [], True, 'wrong identity'),
         ('prod-operator', [], True, 'wrong identity'),
         ('prod-operator', ['--apply', '--approve-plan-sha256', 'digest'], True, 'wrong identity'),
+        ('prod-operator', ['--diagnostics', '--apply', '--approve-plan-sha256', 'digest'], False, 'not allowed'),
     ],
 )
 def test_cli_refuses_unsafe_operation_before_cloud_access(cli, monkeypatch, capsys, tier, extra_args, emulator, error):
@@ -692,3 +704,12 @@ def test_paused_repair_seals_once_despite_metric_failure(source, monkeypatch):
     monkeypatch.setattr(custody.SEALS, 'inc', Mock(side_effect=TimeoutError))
     assert repair.apply_seals(store, result, result['plan_sha256']) == {'sealed': 1}
     assert client.rows[PATH][custody.SEALED]
+
+
+def test_go_ownership_fences_plan_and_commit(source):
+    store, client, _ = source
+    approved = plan(source)
+    client.rows[PATH]['record_seal_engine'] = 'go'
+    assert repair.plan_summary(plan(source))['dispositions'] == {'go_owned': 1}
+    assert repair.apply_seals(store, approved, approved['plan_sha256']) == {'go_owned': 1}
+    assert not client.rows[PATH].get('record_audio_closed')

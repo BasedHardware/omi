@@ -145,14 +145,21 @@ def test_direct_transcript_recall_finds_unindexed_history_and_new_recording_with
     assert not first.json()['sources']
     text = first.json()['result_text']
     assert 'Search incomplete' in text and 'Do not invent an answer' in text
-    args = json.loads(
-        next(line for line in text.splitlines() if line.startswith('Search incomplete')).split('with: ', 1)[1]
-    )
-    second = client.post('/v1/tools/conversations/search', headers=auth_headers, json=args)
-    assert second.status_code == 200, second.text
-    assert '47 dollars' in second.json()['result_text']
-    assert second.json()['sources'][0]['source_id'] == 'old-052'
-    assert '47 dollars' in second.json()['sources'][0]['preview']
+    cursors = set()
+    for _ in range(2):
+        args = json.loads(
+            next(line for line in text.splitlines() if line.startswith('Search incomplete')).split('with: ', 1)[1]
+        )
+        assert args['transcript_cursor'] not in cursors
+        cursors.add(args['transcript_cursor'])
+        response = client.post('/v1/tools/conversations/search', headers=auth_headers, json=args)
+        assert response.status_code == 200, response.text
+        text = response.json()['result_text']
+        if response.json()['sources']:
+            break
+    assert '47 dollars' in text
+    assert response.json()['sources'][0]['source_id'] == 'old-052'
+    assert '47 dollars' in response.json()['sources'][0]['preview']
 
     fresh = dict(
         data,
@@ -343,7 +350,9 @@ def test_memory_search_reindexes_updates_and_delete_removes_result(client, auth_
         headers=auth_headers,
     )
     assert old_search.status_code == 200, old_search.text
-    assert "No memories found" in old_search.json()["result_text"]
+    # This harness has no reachable keyword index, so an empty answer must not claim absence.
+    assert "canary deployments" not in old_search.json()["result_text"]
+    assert "Couldn't look at everything" in old_search.json()["result_text"]
 
     new_search = client.post(
         "/v1/tools/memories/search",
@@ -363,7 +372,8 @@ def test_memory_search_reindexes_updates_and_delete_removes_result(client, auth_
         headers=auth_headers,
     )
     assert after_delete.status_code == 200, after_delete.text
-    assert "No memories found" in after_delete.json()["result_text"]
+    assert "blue green releases" not in after_delete.json()["result_text"]
+    assert "Couldn't look at everything" in after_delete.json()["result_text"]
     assert fake_index.count(namespace=vector_db.MEMORIES_NAMESPACE) == 0
 
 

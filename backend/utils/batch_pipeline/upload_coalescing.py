@@ -23,17 +23,33 @@ from config.policy import BatchUnitPolicy
 from database import batch_pipeline_coalescing as rows
 from database.batch_pipeline_coalescing_identity import compatibility_key, digest
 from database.batch_pipeline_leader import LeaseLost
+from utils.batch_pipeline import go_session
 from utils.batch_pipeline.contracts import WorkItem
+from utils.batch_pipeline.go_transport import AdmissionFailure
 from config.request_clock import context_fields
 from utils.batch_pipeline.capture_decode import decode_units
 from utils.batch_pipeline.scheduler import owner_key
 from utils.executors import run_blocking, db_executor, storage_executor, sync_executor
+from utils.observability.fallback import record_fallback
 from utils.sync import capture_receipt_telemetry, designed_refusal
 
 EVENTS = Counter('omi_batch_upload_coalescing_total', 'Pre-unit custody outcomes; no identities', ['outcome'])
 SCAN_EVENTS = Counter('omi_batch_upload_coalescing_scan_total', 'Strict scan outcomes; no identities', ['outcome'])
 SCAN_SECONDS = Histogram('omi_batch_upload_coalescing_scan_seconds', 'Leader scan pass duration including group IO')
 SCAN_SUCCESS = Gauge('omi_batch_upload_coalescing_scan_last_success_seconds', 'Last completed healthy leader scan')
+
+_GO_STATUS_FALLBACK_REASONS = {
+    AdmissionFailure.PREFLIGHT: 'unconfigured',
+    AdmissionFailure.TIMEOUT: 'timeout',
+    AdmissionFailure.CONNECT: 'connection_error',
+    AdmissionFailure.TRANSPORT: 'connection_error',
+    AdmissionFailure.IDENTITY: 'auth_error',
+    AdmissionFailure.UNAUTHORIZED: 'auth_error',
+    AdmissionFailure.FORBIDDEN: 'auth_error',
+    AdmissionFailure.HTTP: 'http_error',
+    AdmissionFailure.RECEIPT_BODY: 'malformed',
+    AdmissionFailure.RECEIPT_MISMATCH: 'malformed',
+}
 
 
 def queued(member):
@@ -75,6 +91,20 @@ def member_status(store, uid, intake, read_status):
             'poll_after_ms': 0,
         }
     if not intake.get('coalesce_target'):
+        return queued(intake)
+    if go_session.is_handle(intake['coalesce_target']):
+        reason = 'input_missing'  # Go answered that it has no such job
+        try:
+            status = go_session.status(uid, intake['coalesce_target'])
+        except go_session.GoAdmissionUnavailable as error:
+            reason = _GO_STATUS_FALLBACK_REASONS.get(error.reason, 'unavailable')
+            status = None
+        if status is not None:
+            return {**status, 'job_id': intake['job_id']}
+        # The client keeps polling a queued answer, so a lost or unreadable status must show here.
+        record_fallback(
+            component='sync_dispatch', from_mode='go_status', to_mode='queued', reason=reason, outcome='degraded'
+        )
         return queued(intake)
     status = read_status(store, uid, intake['coalesce_target'])
     if status is None:
@@ -308,15 +338,20 @@ async def drain_group(store, artifacts, group_id, *, admit_upload=None, now=None
     # pinned originals. A crash leaves sources and the sealed membership intact.
     directory = tempfile.TemporaryDirectory(prefix='batch-coalesce-')
     try:
+        # A handback can put Go's receipt at a held upload's content id. Go transcribes that upload.
+        held_by_go = await run_blocking(db_executor, rows.go_receipts, store, group)
+        targets = [held_by_go.get(member['content_id']) for member in group['members']]
         uploads = []
         for index, member in enumerate(group['members']):
+            if targets[index]:
+                continue
             item = WorkItem.from_dict(member['item'])
             body = await run_blocking(storage_executor, artifacts.fetch_audio, item)
             destination = Path(directory.name) / str(index)
             await run_blocking(storage_executor, destination.mkdir)
             arguments, paths = await run_blocking(sync_executor, _unpack, body, destination)
             uploads.append((arguments, paths))
-        targets = []
+        admitted = []
         batches = [uploads] if group['mode'] == 'merged' else [[upload] for upload in uploads]
         for batch in batches:
             args = dict(batch[0][0])
@@ -346,8 +381,10 @@ async def drain_group(store, artifacts, group_id, *, admit_upload=None, now=None
             if response is None or response.status_code != 202:
                 raise ValueError('held upload admission remains uncommitted')
             target = json.loads(bytes(response.body))['job_id']
-            targets.extend([target] * len(batch))
-        await run_blocking(db_executor, rows.finish, store, group, targets, clock())
+            admitted.extend([target] * len(batch))
+        remaining = iter(admitted)
+        targets = [target or next(remaining) for target in targets]
+        await run_blocking(db_executor, rows.finish, store, group, targets, clock(), held_by_go=held_by_go)
         EVENTS.labels(outcome='drained_merged' if group['mode'] == 'merged' else 'drained_individual').inc()
         return True
     finally:

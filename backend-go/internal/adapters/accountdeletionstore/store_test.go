@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -64,12 +65,16 @@ func check(t *testing.T, err error) {
 func TestLifecycle(t *testing.T) {
 	b, s, c, now, f := setup(t)
 	ctx := t.Context()
-	paths := []string{"users/owner", "users/owner/new/a", "users/owner/conversations/missing/speaker_evidence/a", "rollout_cohorts/owner/children/a", "plugin_user_state/owner", "plugins_data/app", "plugins_data/app/reviews/a", "conversation_finalization_jobs/job", "sync_reprocess_outbox/a", "llm_gateway_attempts/a"}
+	// Transcript parts as the Go session writer leaves them: live, retired and the marker.
+	paths := []string{"users/owner", "users/owner/new/a", "users/owner/conversations/missing/speaker_evidence/a",
+		"users/owner/conversations/long", "users/owner/conversations/long/transcript_parts/" + strings.Repeat("a", 64),
+		"users/owner/conversations/long/transcript_parts/" + strings.Repeat("b", 64), "users/owner/conversations/long/transcript_parts/_retirement", "rollout_cohorts/owner/children/a", "plugin_user_state/owner", "plugins_data/app", "plugins_data/app/reviews/a", "conversation_finalization_jobs/job", "sync_reprocess_outbox/a", "llm_gateway_attempts/a"}
 	for _, p := range paths {
 		put(t, b, p, api.Record{"uid": "owner", "keyed_notes_owner": "owner"})
 	}
 	put(t, b, "users/other", api.Record{"uid": "other"})
 	put(t, b, "plugins_data/other", api.Record{"uid": "other"})
+	put(t, b, "session_audio_purge_jobs/a", api.Record{"uid": "owner"})
 	if !errors.Is(s.Wipe(ctx, c, "unknown"), api.ErrInactive) {
 		t.Fatal("missing request")
 	}
@@ -115,6 +120,9 @@ func TestLifecycle(t *testing.T) {
 	}
 	if !b.Exists(t, "users/other") || !b.Exists(t, "plugins_data/other") {
 		t.Fatal("cross-owner deletion")
+	}
+	if !b.Exists(t, "session_audio_purge_jobs/a") {
+		t.Fatal("the wipe removed a row that must outlive it")
 	}
 	n := len(f.calls)
 	if n == 0 || !errors.Is(s.Wipe(ctx, c, next.Job), api.ErrCompleted) || len(f.calls) != n || !errors.Is(write(), docstore.ErrOwnerDeleting) {
@@ -165,6 +173,39 @@ func TestPortableSnapshot(t *testing.T) {
 	}
 }
 
+// The file holds nothing of a recording that every route answers as missing.
+func TestPortableSnapshotLeavesEarlyRecordingsOut(t *testing.T) {
+	b, _, c, _, _ := setup(t)
+	put(t, b, "users/owner/conversations/later", api.Record{"title": "kept"})
+	put(t, b, "users/owner/conversations/later/photos/p", api.Record{"description": "kept"})
+	put(t, b, "users/owner/frame_vision_receipts/later", api.Record{"conversation_id": "later", "kept": true})
+	put(t, b, "users/owner/action_items/own", api.Record{"description": "harbor", "pre_pairing_quarantined": true})
+	put(t, b, "users/owner/action_items/hidden", api.Record{"description": "harbor", "hidden": true})
+	put(t, b, "users/owner/memory_items/fine", api.Record{"content": "kept", "promotion": api.Record{"category": "x"}})
+	for id, mark := range map[string]api.Record{
+		"flag": {"pre_pairing_quarantined": true}, "reason": {"home_hidden_reason": "pre_account_untrusted_capture"},
+		"hidden": {"hidden": true}, "suppressed": {"suppressed": true},
+	} {
+		put(t, b, "users/owner/memory_items/"+id, api.Record{"content": "harbor", "promotion": mark})
+	}
+	for id, mark := range map[string]api.Record{
+		"flag": {"pre_pairing_quarantined": true}, "reason": {"home_hidden_reason": "pre_account_untrusted_capture"}, "gone": {"deleted": true},
+	} {
+		mark["title"] = "harbor"
+		put(t, b, "users/owner/conversations/"+id, mark)
+		put(t, b, "users/owner/conversations/"+id+"/photos/p", api.Record{"description": "harbor"})
+		for _, collection := range []string{"frame_requests", "frame_vision_receipts", "conversation_keyframe_jobs", "action_items", "memories"} {
+			put(t, b, "users/owner/"+collection+"/"+id, api.Record{"conversation_id": id, "state": "expired", "cleanup_state": "deleted", "text": "harbor"})
+		}
+	}
+	src := Exporter{DB: b.Store}
+	data, err := api.Export(t.Context(), c, src, false)
+	check(t, err)
+	if bytes.Contains(data, []byte("harbor")) || bytes.Count(data, []byte("kept")) < 3 {
+		t.Fatalf("wrong export %s", data)
+	}
+}
+
 func TestRedis(t *testing.T) {
 	r := Redis{redistest.Open(t, os.Getenv)}
 	uid := redistest.Unique(t, "erase")
@@ -178,9 +219,19 @@ func TestRedis(t *testing.T) {
 	check(t, r.Client.SetEX(ctx, "notion_database_id:"+uid, "db", time.Minute))
 	_, err := r.Client.Do(ctx, "SADD", "zapier_subscribes:"+uid, "hook")
 	check(t, err)
+	_, err = r.Client.Do(ctx, "SADD", "notion_crm_refused:"+uid, "conversation")
+	check(t, err)
+	_, err = r.Client.Do(ctx, "SADD", "notion_crm_skipped:"+uid, "conversation")
+	check(t, err)
+	_, err = r.Client.Do(ctx, "ZADD", "notion_crm_deliveries:"+uid, "1", "saved:delivery")
+	check(t, err)
+	_, err = r.Client.Do(ctx, "ZADD", "zapier_delivered:"+uid, "1", "delivery:digest")
+	check(t, err)
 	check(t, r.Clear(ctx, uid, "a"))
 	check(t, r.Release(ctx, uid, "a"))
-	remaining, err := r.Client.Do(ctx, "EXISTS", "notion_database_id:"+uid, "zapier_subscribes:"+uid)
+	remaining, err := r.Client.Do(ctx, "EXISTS", "notion_database_id:"+uid, "zapier_subscribes:"+uid,
+		"notion_crm_refused:"+uid, "notion_crm_skipped:"+uid,
+		"notion_crm_deliveries:"+uid, "zapier_delivered:"+uid)
 	check(t, err)
 	if remaining.Int != 0 {
 		t.Fatal("mirror survived")
@@ -433,5 +484,17 @@ func TestDeadLetterAfterCrashedFinalAttempt(t *testing.T) {
 	}
 	if !b.Exists(t, "users/owner") {
 		t.Fatal("refused job erased data")
+	}
+}
+
+func TestAnEraseLockWhoseReplyWasLostIsHeldByItsWorker(t *testing.T) {
+	uid := redistest.Unique(t, "erase")
+	client, lost := redistest.Lossy(t, os.Getenv, uid)
+	r := Redis{client}
+	if err := r.Acquire(t.Context(), uid, "a"); err != nil || lost() != 1 {
+		t.Fatalf("acquire: %v after %d lost replies", err, lost())
+	}
+	if err := r.Acquire(t.Context(), uid, "b"); !errors.Is(err, api.ErrBusy) {
+		t.Fatal(err)
 	}
 }

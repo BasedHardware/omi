@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
@@ -15,6 +16,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/geolocation.dart';
 import 'package:omi/backend/schema/message_event.dart';
+import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/l10n/app_localizations.dart';
@@ -22,6 +24,8 @@ import 'package:omi/app_globals.dart';
 import 'package:omi/models/custom_stt_config.dart';
 import 'package:omi/models/stt_provider.dart';
 import 'package:omi/providers/capture_provider.dart';
+import 'package:omi/services/devices/connectors/bee_connection.dart';
+import 'package:omi/services/capture/capture_controller.dart';
 import 'package:omi/services/capture/capture_external_actions.dart';
 import 'package:omi/services/capture/capture_seams.dart';
 import 'package:omi/services/capture/conversation_location_capture.dart';
@@ -766,6 +770,209 @@ void main() {
     expect(provider.hasTranscripts, true);
   });
 
+  group('live transcript refresh ordering', () {
+    late CaptureProvider provider;
+    late List<Completer<List<ServerConversation>>> reads;
+
+    ServerConversation snapshot(String text, {String id = 'live', List<int>? excluded}) => ServerConversation(
+          excludedSpeakers: excluded,
+          id: id,
+          createdAt: DateTime.utc(2026),
+          structured: Structured('Live', 'Live'),
+          transcriptSegments: [_segment('a', text)],
+        );
+
+    setUp(() {
+      reads = [];
+      CaptureController.inProgressConversationFetchForTesting = () async {
+        final read = Completer<List<ServerConversation>>();
+        reads.add(read);
+        return (items: await read.future, ok: true, truncated: false);
+      };
+      provider = CaptureProvider(
+        externalActions: MockCaptureExternalActions(),
+        excludeSpeaker: (_, __) async => true,
+        conversationLocationCapture: _CountingConversationLocationCapture(),
+      );
+    });
+
+    tearDown(() {
+      CaptureController.inProgressConversationFetchForTesting = null;
+      provider.dispose();
+    });
+
+    test('first read keeps a later line even when the server still has no transcript', () async {
+      provider.onSegmentReceived([_segment('a', 'first')]);
+      provider.onSegmentReceived([_segment('b', 'second')..start = 2]);
+      reads.single.complete([]);
+      await _flushEventQueue();
+      expect(provider.segments.map((line) => line.text), ['first', 'second']);
+    });
+
+    test('a quiet start keeps both live lines when the empty conversation rolls over', () async {
+      provider.applyInProgressConversation(snapshot('', id: 'empty')..transcriptSegments.clear());
+      provider.onSegmentReceived([_segment('a', 'first')]);
+      provider.onSegmentReceived([_segment('b', 'second')..start = 2]);
+      reads.single.complete([snapshot('first')]);
+      await _flushEventQueue();
+      expect(provider.segments.map((line) => line.text), ['first', 'second']);
+    });
+
+    test('a read for a new conversation cannot carry over words from the previous one', () async {
+      provider.applyInProgressConversation(snapshot('previous'));
+      unawaited(provider.refreshInProgressConversations());
+      provider.onSegmentReceived([_segment('b', 'previous tail')]);
+      reads.single.complete([snapshot('next', id: 'next')]);
+      await _flushEventQueue();
+      expect(provider.segments.single.text, 'next');
+    });
+
+    test('live words already present at refresh keep an empty snapshot from crossing conversations', () async {
+      provider.onSegmentReceived([_segment('b', 'previous')]);
+      reads.single.complete([snapshot('')..transcriptSegments.clear()]);
+      await _flushEventQueue();
+      unawaited(provider.refreshInProgressConversations());
+      provider.onSegmentReceived([_segment('b', 'previous revised')]);
+      reads.last.complete([snapshot('next', id: 'next')]);
+      await _flushEventQueue();
+      expect(provider.segments.single.text, 'next');
+    });
+
+    test('first read keeps the latest revision and loads earlier history', () async {
+      provider.onSegmentReceived([_segment('b', 'part')..start = 2]);
+      provider.onSegmentReceived([_segment('b', 'partial sentence')..start = 2]);
+      final stale = snapshot('earlier');
+      stale.transcriptSegments.add(_segment('b', 'part')..start = 2);
+      reads.single.complete([stale]);
+      await _flushEventQueue();
+      expect(provider.segments.map((line) => line.text), ['earlier', 'partial sentence']);
+    });
+
+    test('a server correction wins over the initial live text, even with the same id', () async {
+      provider.onSegmentReceived([_segment('a', 'part')]);
+      provider.onSegmentReceived([_segment('a', 'draft')]);
+      reads.single.complete([snapshot('corrected')]);
+      await _flushEventQueue();
+      expect(provider.segments.single.text, 'corrected');
+    });
+
+    test('a translation and a deletion during a reconnect read survive its stale snapshot', () async {
+      final initial = snapshot('hello');
+      initial.transcriptSegments.add(_segment('b', 'removed'));
+      provider.applyInProgressConversation(initial);
+      provider.onConnectionStateChanged(false);
+      provider.onConnectionStateChanged(true);
+      unawaited(provider.refreshInProgressConversations());
+      provider.onMessageEventReceived(TranslationEvent(segments: [
+        _segment('a', 'hello')..translations = [const Translation(lang: 'es', text: 'hola')],
+      ]));
+      provider.onMessageEventReceived(SegmentsDeletedEvent(segmentIds: ['b']));
+      provider.onMessageEventReceived(TranslationEvent(segments: [_segment('b', 'removed')]));
+      reads.single.complete([initial]);
+      await _flushEventQueue();
+      expect(provider.segments.map((s) => s.id), ['a']);
+      expect(provider.segments.single.translations.single.text, 'hola');
+    });
+
+    test('a later read can remove a live line missing from the first snapshot', () async {
+      provider.onSegmentReceived([_segment('b', 'temporary')..start = 2]);
+      reads.single.complete([snapshot('history')]);
+      await _flushEventQueue();
+      expect(provider.segments.map((s) => s.id), ['a', 'b']);
+      unawaited(provider.refreshInProgressConversations());
+      reads.last.complete([snapshot('history')]);
+      await _flushEventQueue();
+      expect(provider.segments.single.id, 'a');
+    });
+
+    test('live recognition survives an older unnamed snapshot without overriding a manual name', () async {
+      provider.onSegmentReceived([
+        _segment('a', 'first')
+          ..personId = 'recognized'
+          ..speakerLabelSource = 'auto',
+        _segment('b', 'second')..isUser = true,
+        _segment('c', 'third')..isUser = true,
+      ]);
+      final stale = snapshot('first');
+      stale.transcriptSegments.addAll([
+        _segment('b', 'second'),
+        _segment('c', 'third')
+          ..personId = 'chosen'
+          ..speakerLabelSource = 'manual',
+      ]);
+      reads.single.complete([stale]);
+      await _flushEventQueue();
+      expect(provider.segments.first.personId, 'recognized');
+      expect(provider.segments.first.speakerLabelSource, 'auto');
+      expect(provider.segments[1].isUser, isTrue);
+      expect(provider.segments.last.isUser, isFalse);
+      expect(provider.segments.last.personId, 'chosen');
+    });
+
+    test('a speaker assignment during a read survives without a new text event', () async {
+      provider.applyInProgressConversation(snapshot('first'));
+      unawaited(provider.refreshInProgressConversations());
+      provider.onMessageEventReceived(
+        SpeakerLabelSuggestionEvent(speakerId: 0, personId: 'user', personName: 'You', segmentId: 'a'),
+      );
+      expect(provider.segments.single.isUser, isTrue);
+      reads.single.complete([snapshot('first')]);
+      await _flushEventQueue();
+      expect(provider.segments.single.isUser, isTrue);
+    });
+
+    test('a server exclusion blocks recognition on both matching and live-only lines', () async {
+      provider.onSegmentReceived([
+        _segment('a', 'first')..isUser = true,
+        _segment('b', 'second')..personId = 'recognized',
+      ]);
+      reads.single.complete([
+        snapshot('first', excluded: [0])
+      ]);
+      await _flushEventQueue();
+      expect(provider.segments.map((s) => s.text), ['first', 'second']);
+      expect(provider.segments.every((s) => !s.isUser && s.personId == null), isTrue);
+    });
+
+    test('a refresh cannot rename an excluded voice or lose its new line', () async {
+      provider.applyInProgressConversation(snapshot('first'));
+      unawaited(provider.refreshInProgressConversations());
+      expect(await provider.excludeSpeakerFromConversation(0, ['a']), isTrue);
+      provider.onSegmentReceived([_segment('b', 'second')..isUser = true]);
+      provider.onMessageEventReceived(TranslationEvent(segments: [_segment('b', 'second')..isUser = true]));
+      expect(provider.segments.last.isUser, isFalse);
+      final stale = snapshot('first');
+      stale.transcriptSegments.single
+        ..isUser = true
+        ..speakerLabelSource = 'manual';
+      reads.single.complete([stale]);
+      await _flushEventQueue();
+      expect(provider.segments.map((line) => line.isUser), [false, false]);
+    });
+
+    test('closing the window retires its first read before the next line arrives', () async {
+      provider.onSegmentReceived([_segment('a', 'old')]);
+      provider.onMessageEventReceived(ConversationProcessingStartedEvent(memory: snapshot('old')));
+      provider.onSegmentReceived([_segment('b', 'next')]);
+      reads.first.complete([snapshot('old')]);
+      await _flushEventQueue();
+      expect(provider.segments.single.text, 'next');
+      reads.last.complete([snapshot('next history', id: 'next')]);
+      await _flushEventQueue();
+      expect(provider.segments.map((s) => s.text), containsAll(['next history', 'next']));
+    });
+
+    test('a slower earlier refresh cannot replace a newer successful refresh', () async {
+      unawaited(provider.refreshInProgressConversations());
+      unawaited(provider.refreshInProgressConversations());
+      reads.last.complete([snapshot('new')]);
+      await _flushEventQueue();
+      reads.first.complete([snapshot('old')]);
+      await _flushEventQueue();
+      expect(provider.segments.single.text, 'new');
+    });
+  });
+
   test('first transcript refreshes conversation location without a foreground task', () async {
     final locationCapture = _CountingConversationLocationCapture();
     final provider = CaptureProvider(
@@ -777,6 +984,7 @@ void main() {
     await Future<void>.delayed(Duration.zero);
 
     expect(locationCapture.calls, 1);
+    expect(locationCapture.promptIfDeniedArgs, [false]);
     provider.dispose();
   });
 
@@ -808,6 +1016,32 @@ void main() {
     expect(events, isEmpty, reason: 'a no-device homepage entry must not emit Recording Start Failed');
     expect(telemetry.recordingId, isNull);
     provider.dispose();
+  });
+
+  test('a connected pendant checks denied location silently unless started by the user', () async {
+    SharedPreferencesUtil().batchModeEnabled = true;
+    addTearDown(() => SharedPreferencesUtil().batchModeEnabled = false);
+    var checks = 0;
+    var requests = 0;
+    final location = ConversationLocationCapture(
+      isLocationServiceEnabled: () async => true,
+      checkPermission: () async {
+        checks++;
+        return LocationPermission.denied;
+      },
+      requestPermission: () async {
+        requests++;
+        return LocationPermission.deniedForever;
+      },
+    );
+    final device = _device(id: 'omi-1', type: DeviceType.omi);
+    final provider = CaptureProvider(conversationLocationCapture: location);
+    addTearDown(provider.dispose);
+    await provider.streamDeviceRecording(device: device);
+    expect(checks, 1);
+    expect(requests, 0);
+    await provider.streamDeviceRecording(device: device, userInitiated: true);
+    expect(requests, 1);
   });
 
   test('failed device streamDeviceRecording emits capture_unavailable', () async {
@@ -1587,6 +1821,100 @@ void main() {
       final provider = CaptureProvider();
       provider.updateRecordingDevice(_device(id: 'AA:BB:CC:DD:EE:FF', type: DeviceType.plaud));
       expect(provider.hasNativeBleAudioRoute, isFalse);
+      provider.dispose();
+    });
+  });
+
+  // Reviewer item 1 (PR #27791): a wrong key during capture must put the
+  // capture controller itself into Omi's existing no-audio, action-required
+  // state, and recover once the right key decodes. The classifiers are unit
+  // tested in bee_encrypted_audio; these drive the live capture controller.
+  group('Bee capture state in the capture controller', () {
+    const beeId = 'AA:BB:CC:DD:EE:FF';
+
+    setUp(() => BeeDeviceConnection.encryptionStatus.value = const {});
+    tearDown(() => BeeDeviceConnection.encryptionStatus.value = const {});
+
+    test('a wrong key reads as no-audio and action-required, then the right key ends it', () {
+      final provider = CaptureProvider();
+      provider.updateRecordingDevice(_device(id: beeId, type: DeviceType.bee));
+
+      // A key that will not decrypt: capture must not read as listening, and the
+      // user is sent to the key page (Omi's no-audio, action-required state).
+      BeeDeviceConnection.encryptionStatus.value = {beeId: BeeEncryptionStatus.keyDoesNotDecrypt};
+      expect(provider.pendantCaptureVerified, isFalse);
+      expect(provider.pendantCaptureActionRequired, isTrue);
+
+      // No key at all is the same user action.
+      BeeDeviceConnection.encryptionStatus.value = {beeId: BeeEncryptionStatus.needsFullToken};
+      expect(provider.pendantCaptureVerified, isFalse);
+      expect(provider.pendantCaptureActionRequired, isTrue);
+
+      // The right key decodes: ready clears the action and reads as listening,
+      // with no reconnect.
+      BeeDeviceConnection.encryptionStatus.value = {beeId: BeeEncryptionStatus.ready};
+      expect(provider.pendantCaptureActionRequired, isFalse);
+      expect(provider.pendantCaptureVerified, isTrue);
+
+      provider.dispose();
+    });
+
+    test('awaiting the first decrypted audio is a wait, not a user action', () {
+      final provider = CaptureProvider();
+      provider.updateRecordingDevice(_device(id: beeId, type: DeviceType.bee));
+
+      BeeDeviceConnection.encryptionStatus.value = {beeId: BeeEncryptionStatus.awaitingAudio};
+      expect(provider.pendantCaptureActionRequired, isFalse);
+      expect(provider.pendantCaptureVerified, isFalse);
+
+      provider.dispose();
+    });
+
+    test('the handshake window (connected, no frames yet) is a wait, never listening', () {
+      final provider = CaptureProvider();
+      provider.updateRecordingDevice(_device(id: beeId, type: DeviceType.bee));
+
+      // Connected, the encrypted handshake running (no key, nonce or decoded
+      // audio yet): the window that used to read as live at zero audio. It must
+      // not read as verified, and it is a wait, not a user action.
+      BeeDeviceConnection.encryptionStatus.value = {beeId: BeeEncryptionStatus.connecting};
+      expect(provider.pendantCaptureVerified, isFalse);
+      expect(provider.pendantCaptureActionRequired, isFalse);
+
+      provider.dispose();
+    });
+
+    test('connected with no usable key (and a wrong key) is action-required, never listening', () {
+      final provider = CaptureProvider();
+      provider.updateRecordingDevice(_device(id: beeId, type: DeviceType.bee));
+
+      for (final status in [
+        BeeEncryptionStatus.sealedNoKey,
+        BeeEncryptionStatus.needsFullToken,
+        BeeEncryptionStatus.wrongDevice,
+        BeeEncryptionStatus.keyDoesNotDecrypt,
+        BeeEncryptionStatus.installRejected,
+        BeeEncryptionStatus.noSecureIds,
+      ]) {
+        BeeDeviceConnection.encryptionStatus.value = {beeId: status};
+        expect(provider.pendantCaptureVerified, isFalse, reason: '$status must not read as listening');
+        expect(provider.pendantCaptureActionRequired, isTrue, reason: '$status needs the user');
+      }
+
+      provider.dispose();
+    });
+
+    test('only a decrypting key reads as listening (recovery)', () {
+      final provider = CaptureProvider();
+      provider.updateRecordingDevice(_device(id: beeId, type: DeviceType.bee));
+
+      BeeDeviceConnection.encryptionStatus.value = {beeId: BeeEncryptionStatus.keyDoesNotDecrypt};
+      expect(provider.pendantCaptureVerified, isFalse);
+
+      BeeDeviceConnection.encryptionStatus.value = {beeId: BeeEncryptionStatus.ready};
+      expect(provider.pendantCaptureVerified, isTrue);
+      expect(provider.pendantCaptureActionRequired, isFalse);
+
       provider.dispose();
     });
   });

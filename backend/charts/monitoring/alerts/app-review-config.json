@@ -300,5 +300,158 @@
       "repeat_interval": "4h"
     },
     "record": null
+  },
+  {
+    "uid": "omi-app-review-hidden-live-version",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "App Review Config",
+    "title": "App review config - a released app version still hides the paywall",
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 10800,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "max(sum by (platform) (increase(omi_app_review_hidden_signups_total{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\"}[3h]))) >= bool 8",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "B",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "B"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "reducer": "last",
+          "refId": "B",
+          "type": "reduce"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  0
+                ],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "C"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "B",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "threshold"
+        }
+      }
+    ],
+    "updated": "2026-12-22T00:00:00Z",
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "5m",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "dashboard_url": "https://monitor.omi.me/d/omi-core-features",
+      "summary": "New users on a released app version see no paywall because the version is still in app_review_config hidden_versions",
+      "threshold": "max by platform of increase(omi_app_review_hidden_signups_total[3h]) >= 8 new accounts, for 5m",
+      "user_impact": "New users on the version cannot start a trial or subscribe. In December 2026 this cut sign-up to trial within a day from 25.9% to 3.0% for almost three days.",
+      "scope": "New iOS and Android accounts served by GET /v1/users/me/subscription on the backend Cloud Run service. A version in store review has almost no sign-ups, so it stays below the threshold.",
+      "verification": "Search backend logs for 'hidden paywall signup' to get the platform and version. Confirm that version is live in the App Store or Google Play.",
+      "evaluated_bad": "Replay of iOS sign-up times: 1.0.615 went live 2026-12-19 02:53Z and reached 8 sign-ups in 3h at 04:04Z.",
+      "evaluated_good": "2026-10-27 to 2026-12-22: no iOS version had more than 2 sign-ups in 3h before its release.",
+      "safe_next_action": "If the version is live, have a release owner remove it from hidden_versions in app_review_config/<platform> (database omi-uc1). If it is still in review, leave it hidden.",
+      "runbook": "backend/docs/runbooks/app-review-config.md"
+    },
+    "labels": {
+      "severity": "critical",
+      "instatus_component": "api",
+      "alert_identity": "omi-app-review-hidden-live-version",
+      "component": "api",
+      "impact": "user-experience",
+      "tier": "page",
+      "audience": "human",
+      "owner": "two-lane-lead"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "30s",
+      "group_interval": "5m",
+      "repeat_interval": "4h"
+    },
+    "record": null
   }
 ]

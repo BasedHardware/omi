@@ -112,10 +112,12 @@ route. The 1% cohort hashes a token subject across eligible users and has
 no staff restriction. Never use a dark rollback (uninstall), route inverse,
 or historical Helm rollback for this switch.
 
-1. Record the reviewed main SHA, deployed revision from `helm status
-   prod-omi-listend -n prod-omi-backend`, computed values, Deployment image
-   digest, its full OCI source revision, serving pod UIDs, and the URL map
-   fingerprint. Verify capacity, private upstream, Service/NEG and the
+1. Release records the reviewed main SHA, Deployment UID, generation,
+   pinned image and full OCI source SHA from the reviewed image build.
+   The observer reads only the named Deployment from Kubernetes. The
+   protected Actions job verifies OCI provenance, the deployed Helm release,
+   computed values, serving pod UIDs and URL map fingerprint under the prod
+   lock. It checks capacity, private upstream, Service/NEG and the
    dedicated unweighted `/v4/listen` rule. Stop on drift. Margin owns receiver
    configuration. Require explicit enabled trust and shadow env on all serving
    receiver pods, matching relay pod CIDRs, and fresh GMP bulk scrapes before
@@ -123,11 +125,22 @@ or historical Helm rollback for this switch.
 2. In **Upgrade Backend Listen Helm Chart**, use a new main dispatch with
    `environment=prod`, `branch=main`, `expected_sha` equal to that workflow
    SHA, `listend_source_sha` and `listend_image` from the running relay,
-   `helm_revision` equal to the current revision and all other overrides
-   at defaults. Leave break glass off. Select **listend-edge-one** for 0→1.
-   **Kill switch** uses **listend-edge-zero** for 1→0 with a fresh revision
-   read and the same pinned image and live values. Receiver and telemetry
-   failures do not gate the inverse. On a failed run inspect Helm status
+   and all unrelated inputs at defaults. Keep break glass off.
+   For **listend-edge-one** leave `helm_revision` blank and pass the
+   current `ARMED` value of `listend_guard` as described below. Actions
+   pins Helm revision N, checks it again in the final renderer, then
+   verifies N+1 after rollout and drain. Deployment generation is a
+   separate fence. Any rescale, replacement or unexpected generation
+   change needs Release reconciliation.
+   **Kill switch** uses **listend-edge-zero** with the original image and
+   source, fresh reviewed main, and the exact `OBSERVED` revision and
+   `listend_guard` (original arm plus forward run ID and forward SHA).
+   The current deployed revision and Helm description must still match
+   that operation. Never replace the receipt revision with a newer one.
+   An unready relay can roll back if its controller has observed the exact
+   pinned generation. Promotion and post-rollback verification still
+   require full readiness. Receiver and telemetry failures do not gate the inverse. On a failed
+   run have the protected writer owner reconcile the Helm operation
    and actual pods first, since atomic recovery can advance the revision.
 3. Confirm the next deployed revision, ready and updated replicas equal to
    desired, every serving pod at the target percent, previous UIDs drained
@@ -154,21 +167,17 @@ Release workspace. Keep the writer slot, existing GitHub dispatch custody,
 Python 3.11 with PyYAML, and a lingering systemd user manager for the
 whole run. This unit is separate from the m5 URL-map guard.
 
-Gatekeeper must expose an operator-only, no-argument executable at
-`/usr/local/libexec/omi-listend-readback`. It must use a trusted current
-Helm projection for prod-omi-backend/prod-omi-listend only. Each invocation
-returns exactly one JSON object keyed by `prod-omi-backend/prod-omi-listend`
-whose value contains only integer `revision`, string `status`, digest
-`image` and integer `edgePercent`. Fail on stale, ambiguous or unavailable
-state. The observer supplies only PATH. Never give it Helm credentials,
-namespace Secret list/watch or raw release data. Before use, verify the
-helper rejects an argument naming another release with nonzero exit and
-empty stdout, and the runner identity still cannot list namespace Secrets.
+Use the existing read-only prod context for `kubectl -n prod-omi-backend
+get deployment prod-omi-listend -o json`. Confirm the runner cannot list
+or watch Secrets. Do not provision a host Helm reader. Confirm Release's
+existing GitHub identity can read run and artifact metadata for this repo
+and dispatch the protected workflow. If either capability is unavailable,
+stop before arming and report to Release. No permission changes here.
 Bind only the existing read-only Grafana `OMI_PROMETHEUS_TOKEN` via the
 operator's protected systemd environment file (`GRAFANA_BINDING` below).
 Do not copy tokens into command arguments or the user manager environment.
 
-Set the four verified pins from step 1. In Bash, run this preflight first.
+Set the five verified pins from step 1. In Bash, run this preflight first.
 A missing binding or failed read blocks promotion. Preflight has no
 dispatch path. It checks the pinned zero, both scrape sources and baseline.
 
@@ -180,11 +189,11 @@ GUARD_STOP_FILE="$guard_dir/stop"
 printf 'Keep stop path %s\n' "$GUARD_STOP_FILE"
 service=(systemd-run --user --collect --same-dir -p Restart=no -p UMask=0077
   -p "EnvironmentFile=${GRAFANA_BINDING:?}" --setenv=CLOUDSDK_CONFIG
-  --setenv=CLOUDSDK_CORE_DISABLE_FILE_LOGGING --setenv=CLOUDSDK_PYTHON
+  --setenv=KUBECONFIG --setenv=CLOUDSDK_CORE_DISABLE_FILE_LOGGING --setenv=CLOUDSDK_PYTHON
   --setenv="PYTHONPATH=${RELEASE_WORKSPACE:?}/infra/rollout/bin")
 observer=("$(command -v python3.11)" .github/scripts/listend_edge_guard.py
   --image "${LIVE_IMAGE:?}" --source "${LIVE_SOURCE_SHA:?}" --control "${REVIEWED_MAIN_SHA:?}"
-  --revision "${LIVE_HELM_REVISION:?}" --kill-file "$GUARD_STOP_FILE")
+  --uid "${LIVE_UID:?}" --generation "${LIVE_GENERATION:?}" --kill-file "$GUARD_STOP_FILE")
 "${service[@]}" --unit=omi-lep1-preflight --wait --pipe -p RuntimeMaxSec=4min "${observer[@]}" --preflight
 ```
 
@@ -199,17 +208,37 @@ journalctl --user -u omi-lep1-guard --since "5 minutes ago" -f
 ```
 
 Check the current invocation's logs and pins. To revoke, `touch "$GUARD_STOP_FILE"`,
-reconcile queued runs and the live revision, then stop the unit with
+reconcile queued runs and protected readback, then stop the unit with
 `systemctl --user stop omi-lep1-guard`. Release owns the pinned
 `listend-edge-zero` inverse in step 2 and verification in steps 3–4. Retire this runner by reverting
 its change only after reconciliation. Never resume with the same stop path.
 
-Wait for `ARMED` before dispatching edge-one with those pins. Confirm
-`OBSERVED` for the next deployed revision within 20 minutes. An expired
-arm, drift, unexpected exit or unknown dispatch requires immediate
-Release reconciliation, including any queued forward run. Creating the
-stop file revokes automatic dispatch and transfers rollback to Release.
-It cannot recall a submitted run. Keep the production writer slot clear.
+Wait for this invocation's `ARMED`. Release alone dispatches step 2,
+once, after separate GO. Copy the full arm string into `listend_guard`.
+Capture the exact numeric run ID from that dispatch response
+(`return_run_details=true`). In the same private directory, hand it to
+the observer immediately. Never infer the ID from the latest run.
+
+```bash
+printf '%s\n' "${FORWARD_RUN_ID:?}" > "$guard_dir/id.tmp" &&
+  mv "$guard_dir/id.tmp" "$guard_dir/forward-run"
+```
+
+Require `OBSERVED` within 20 minutes of arm. The guard checks first-attempt
+success on the reviewed workflow SHA, the run's single unexpired artifact
+name (`lep1-<revision>-<run>-<arm hash>`, also the Helm description),
+and the ready Deployment at exactly the next generation. Retain that line
+for manual inverse. The arm deadline only gates promotion. It does not
+expire the inverse during verification.
+
+An expired arm, failed upload, ambiguous dispatch, missing receipt, drift
+or unexpected exit can leave live traffic changed. Stop, keep the writer
+slot clear and immediately escalate to Release to reconcile the run,
+including queued work. Without verified evidence there is no automatic
+recovery. Do not retry, guess pins or use a historical Helm rollback.
+The stop file transfers rollback to Release and cannot recall submitted
+runs. Keep this workflow available until zero is verified before reverting
+the control code.
 
 The guard samples 10-minute windows every two minutes for 90 minutes,
 with a 90-second limit per read. Local Listen Prometheus retains first-text
@@ -233,7 +262,7 @@ the first poll, so low traffic can trigger edge-zero.
 LEP1 batch sessions owe no live text. An internal batch close (1011) is a user fault.
 Allow at most two confirmation reads after the deadline if the final read
 is unhealthy. Three consecutive unhealthy reads dispatch
-one edge-zero with the same image and source at the newly verified revision.
+one edge-zero bound to the recorded forward receipt, image and source.
 The workflow requires fresh main. A change to the reviewed writer or chart
 stops the guard for Release intervention. Follow the printed run ID through
 step 4 above. Dispatch alone does not establish recovery. A healthy result

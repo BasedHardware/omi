@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import play_internal_publish as pub  # noqa: E402
@@ -22,6 +23,11 @@ AUTO_ERROR = (
     "Setting release for Google Play track internal failed. Changes are sent for review "
     "automatically. The query parameter changesNotSentForReview must not be set.\n"
 )
+PENDING = (
+    "Setting release for Google Play track internal failed.\n"
+    "Some of the Android App Bundle uploads are not completed yet.\n"
+)
+MASKED_PENDING = PENDING.replace("uploads", "***s")
 
 
 class FakeRunner:
@@ -81,11 +87,62 @@ class MainTests(unittest.TestCase):
                 (bundle_dir / name).write_bytes(b"aab")
             out_dir = Path(tmp, "out")
             stdout = io.StringIO()
-            with redirect_stdout(stdout), redirect_stderr(io.StringIO()):
+            self.waits = []
+            self.stderr = io.StringIO()
+            with redirect_stdout(stdout), redirect_stderr(self.stderr), patch("time.sleep", self.waits.append):
                 rc = pub.main(["--bundle-dir", str(bundle_dir), "--out-dir", str(out_dir)], runner)
             files = {p.name: json.loads(p.read_text()) for p in out_dir.glob("*.json")}
             names = sorted(p.name for p in out_dir.glob("*.json"))
             return rc, stdout.getvalue(), files, names
+
+    def test_pending_bundle_repeats_the_same_command_until_ready(self):
+        for attempts, message in ((2, PENDING), (4, MASKED_PENDING)):
+            with self.subTest(attempts=attempts):
+                runner = FakeRunner(*([(1, message)] * (attempts - 1)), (0, "ok"))
+                rc, _, _, names = self.run_main(runner)
+                self.assertEqual((rc, names), (0, ["play-internal-publish-normal.json"]))
+                self.assertEqual(runner.calls, [runner.calls[0]] * attempts)
+                self.assertEqual(self.waits, [60] * (attempts - 1))
+
+    def test_pending_and_held_in_either_order_keep_the_selected_mode(self):
+        for errors, flags in (((HELD_ERROR, PENDING), [False, True, True]),
+                              ((PENDING, HELD_ERROR), [False, False, True])):
+            with self.subTest(flags=flags):
+                runner = FakeRunner((1, errors[0]), (1, errors[1]), (0, "ok"))
+                rc, _, _, names = self.run_main(runner)
+                self.assertEqual((rc, names), (0, ["play-internal-publish-held.json"]))
+                held = [*runner.calls[0], "--changes-not-sent-for-review"]
+                self.assertEqual(runner.calls, [held if flag else runner.calls[0] for flag in flags])
+                self.assertEqual(self.waits, [60])
+
+    def test_rejected_or_uncertain_publish_stops_without_a_receipt(self):
+        for errors, waits in (
+            ([PENDING] * 4, 3),
+            ([PENDING, HELD_ERROR, PENDING, PENDING], 2),
+            ([PENDING, "Version code 2013 has already been used."], 1),
+            ([PENDING, "Timed out"], 1),
+            ([PENDING, ""], 1),
+            ([PENDING + "Connection lost"], 0),
+            (["Some of the Android App Bundle checks are not completed yet."], 0),
+            (["Permission denied"], 0),
+        ):
+            with self.subTest(errors=errors):
+                runner = FakeRunner(*[(1, error) for error in errors])
+                rc, out, _, names = self.run_main(runner)
+                self.assertEqual((rc, names), (1, []))
+                self.assertNotIn("PLAY_INTERNAL_PUBLISH_MODE=", out)
+                self.assertEqual(len(runner.calls), len(errors))
+                self.assertEqual(self.waits, [60] * waits)
+                self.assertIn(f"attempt {len(errors)}", self.stderr.getvalue())
+
+    def test_build_only_requires_bundle_and_never_publishes_or_records_delivery(self):
+        runner = FakeRunner()
+        with patch.dict(pub.os.environ, OMI_ANDROID_BUILD_ONLY="true"):
+            rc, out, _, names = self.run_main(runner)
+            self.assertEqual((rc, names), (0, []))
+            self.assertNotIn("PLAY_INTERNAL_PUBLISH_MODE=", out)
+            self.assertEqual(self.run_main(runner, bundles=())[0], 1)
+        self.assertEqual(runner.calls, [])
 
     def test_held_publish_writes_only_held_evidence(self):
         rc, out, files, names = self.run_main(FakeRunner((1, HELD_ERROR), (0, "ok")))

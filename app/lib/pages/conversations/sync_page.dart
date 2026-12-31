@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import 'package:clock/clock.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
+import 'package:omi/utils/audio_player_utils.dart' show RecordingShareSelection;
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:provider/provider.dart';
 
@@ -19,6 +20,7 @@ import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/synced_history_pager.dart';
+import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/pages/conversations/widgets/synced_history_footer.dart';
 import 'package:omi/services/wals.dart';
 import 'package:omi/services/wals/device_capture_clock.dart';
@@ -41,6 +43,8 @@ import 'package:omi/pages/conversations/widgets/status_action_pill.dart';
 import 'package:omi/pages/conversations/wal_delete_confirmation.dart';
 import 'package:omi/pages/conversations/wal_server_delete_copy.dart';
 import 'package:omi/pages/conversations/widgets/storage_clear_flow.dart';
+import 'package:omi/pages/held_audio/held_audio_cards.dart';
+import 'package:omi/pages/held_audio/held_audio_views.dart';
 
 Widget _buildFaIcon(FaIconData icon, {double size = 18, Color? color}) {
   color ??= OmiColors.textTertiary;
@@ -48,6 +52,58 @@ Widget _buildFaIcon(FaIconData icon, {double size = 18, Color? color}) {
     padding: const EdgeInsets.only(left: 2, top: 1),
     child: FaIcon(icon, size: size, color: color),
   );
+}
+
+/// Keep failure feedback inside the open sheet. A page SnackBar is covered by the modal.
+class _ShareRecordingRow extends StatefulWidget {
+  const _ShareRecordingRow({required this.canShare, required this.onShare});
+
+  final bool Function() canShare;
+  final Future<void> Function() onShare;
+
+  @override
+  State<_ShareRecordingRow> createState() => _ShareRecordingRowState();
+}
+
+class _ShareRecordingRowState extends State<_ShareRecordingRow> {
+  bool _sharing = false;
+  bool _failed = false;
+
+  Future<void> _share() async {
+    if (_sharing) return;
+    if (!widget.canShare()) {
+      setState(() => _failed = true);
+      return;
+    }
+    setState(() {
+      _sharing = true;
+      _failed = false;
+    });
+    var failed = false;
+    try {
+      await widget.onShare();
+    } catch (e) {
+      Logger.error('Sync: failed to share recording audio: ${e.runtimeType}');
+      failed = true;
+    }
+    if (!mounted) return;
+    setState(() {
+      _sharing = false;
+      _failed = failed;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+        liveRegion: _failed,
+        child: OmiSettingsRow(
+          leading: _sharing ? const OmiSpinner(size: OmiSpinnerSize.small) : const Icon(Icons.ios_share_rounded),
+          title: context.l10n.shareRecording,
+          subtitle: _failed ? context.l10n.wrappedFailedToShare : null,
+          showChevron: false,
+          onTap: _sharing ? null : _share,
+        ),
+      );
 }
 
 class WalListItem extends StatelessWidget {
@@ -98,6 +154,7 @@ class WalListItem extends StatelessWidget {
     }
     final start = members.last.timerStart;
     final selected = members.reversed.toList(growable: false);
+    final selection = RecordingShareSelection(selected);
     final ids = members.map((w) => w.id).toSet();
     final held = context.read<HeldOnPhone?>();
     showOmiSheet<void>(
@@ -112,21 +169,43 @@ class WalListItem extends StatelessWidget {
           selector: (_, provider) => (provider.allWals, provider.allWals.length),
           shouldRebuild: (previous, next) => previous != next,
           builder: (_, __, ___) {
-            final live = Set<Wal>.identity()..addAll(sync.derivedWals.rowsForIds(ids));
-            // Older history rows are not in the provider's views: keep them while their page is loaded.
-            final history = sync.syncedHistory;
-            final current = selected.where((w) => live.contains(w) || history?.holds(w) == true).toList();
+            List<Wal> currentMembers() {
+              final live = Set<Wal>.identity()..addAll(sync.derivedWals.rowsForIds(ids));
+              // Older history rows are not in the provider's views: keep them while their page is loaded.
+              final history = sync.syncedHistory;
+              return selected.where((w) => live.contains(w) || history?.holds(w) == true).toList();
+            }
+
+            bool canShareAll(List<Wal> rows) =>
+                selection.isCurrent &&
+                rows.length == selected.length &&
+                rows.every((w) => w.storage != WalStorage.sdcard && sync.canPlayOrShareWal(w));
+
+            final current = currentMembers();
             if (current.isEmpty) return const SizedBox.shrink();
             return ConstrainedBox(
               constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.7),
-              child: ListView.builder(
-                itemCount: current.length,
-                itemBuilder: (_, i) => WalListItem(
-                  key: ObjectKey(current[i]),
-                  wal: current[i],
-                  fileOffset: current[i].timerStart - start,
-                  recordingStart: recordingDisplayDate(current[i].timerStart),
-                ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (canShareAll(current))
+                    _ShareRecordingRow(
+                      // Rows can change in place while the sheet is open.
+                      canShare: () => canShareAll(currentMembers()),
+                      onShare: () => sync.shareRecordingAsWav(selected, requireAllParts: true),
+                    ),
+                  Flexible(
+                    child: ListView.builder(
+                      itemCount: current.length,
+                      itemBuilder: (_, i) => WalListItem(
+                        key: ObjectKey(current[i]),
+                        wal: current[i],
+                        fileOffset: current[i].timerStart - start,
+                        recordingStart: recordingDisplayDate(current[i].timerStart),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             );
           },
@@ -168,7 +247,7 @@ class WalListItem extends StatelessWidget {
     if (wal.status == WalStatus.uploaded && !wal.countsAsPendingWork()) {
       return (
         OmiColors.textSecondary,
-        walsAwaitServerConfirmation(_members) ? l.deviceUploadsWaitingOnServer : l.syncDetailsTranscribing
+        walsAwaitServerConfirmation(_members) ? l.deviceUploadsWaitingOnServer : l.syncSectionUploaded
       );
     }
     if (wal.processing.isPhonePending) return (OmiColors.textTertiary, l.storageOnThisPhone);
@@ -183,7 +262,7 @@ class WalListItem extends StatelessWidget {
       case WalSyncDisplayState.synced:
         return (OmiColors.textTertiary, l.statusProcessed);
       case WalSyncDisplayState.uploaded:
-        return (OmiColors.textSecondary, l.syncDetailsTranscribing);
+        return (OmiColors.textSecondary, l.syncSectionUploaded);
       case WalSyncDisplayState.retrying:
         // No retry starts by itself while automatic upload is off.
         if (uploadOff != null && walWaitsForManualSync(wal)) return (OmiColors.textTertiary, l.syncStatusAutoUploadOff);
@@ -379,7 +458,7 @@ class WalListItem extends StatelessWidget {
   }
 }
 
-enum _UploadedHeading { transcribing, waiting, held, mixed }
+enum _UploadedHeading { uploaded, waiting, held }
 
 class SyncPage extends StatefulWidget {
   const SyncPage({super.key});
@@ -434,17 +513,10 @@ class _SyncPageState extends State<SyncPage> {
   // Recomputed only when the uploaded rows or the stalled snapshot change, not on progress.
   final _uploadedHeading = StalledSnapshotMemo<_UploadedHeading, List<OfflineRecording>>((stalled, list) {
     // Held for the monthly allowance reads "Waiting to process" on its row, ahead of any other label.
-    final held = list.where(offlineRecordingAllowanceHeld).length;
-    if (held == list.length) return _UploadedHeading.held;
-    final waiting = stalled.isEmpty
-        ? 0
-        : list.where((row) => !offlineRecordingAllowanceHeld(row) && offlineRecordingAwaitsServer(row)).length;
-    if (held > 0) return _UploadedHeading.mixed;
-    return waiting == 0
-        ? _UploadedHeading.transcribing
-        : waiting == list.length
-            ? _UploadedHeading.waiting
-            : _UploadedHeading.mixed;
+    if (list.every(offlineRecordingAllowanceHeld)) return _UploadedHeading.held;
+    final allWaiting = stalled.isNotEmpty &&
+        list.every((row) => !offlineRecordingAllowanceHeld(row) && offlineRecordingAwaitsServer(row));
+    return allWaiting ? _UploadedHeading.waiting : _UploadedHeading.uploaded;
   });
   final _synced = _RecordingTab();
   final _failed = _RecordingTab();
@@ -470,6 +542,14 @@ class _SyncPageState extends State<SyncPage> {
   }
 
   Widget _buildSettingsItem({required FaIconData icon, required String title, String? status, VoidCallback? onTap}) {
+    if (MediaQuery.textScalerOf(context).scale(1) >= 1.6) {
+      return OmiSettingsRow(
+        leading: FaIcon(icon, color: OmiColors.textTertiary, size: 18),
+        title: title,
+        value: status,
+        onTap: onTap,
+      );
+    }
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
@@ -677,7 +757,13 @@ class _SyncPageState extends State<SyncPage> {
     String title;
     String? subtitle;
     Color titleColor = OmiColors.textPrimary;
+    String? actionLabel;
     Widget? action;
+    Widget pill(String label, Color color, VoidCallback onTap) {
+      actionLabel = label;
+      return statusActionPill(label, color, onTap);
+    }
+
     final pipeline =
         syncProvider.pipelineStatus(online: context.read<ConnectivityProvider?>()?.isConnected ?? true, rows: pending);
 
@@ -692,9 +778,9 @@ class _SyncPageState extends State<SyncPage> {
       title = l.deviceUploadsWaitingOnServer;
       subtitle = syncCooldownHint(RateLimitReason.backendBusy, l, pending: pending);
       if (isActive) {
-        action = statusActionPill(l.cancel, OmiColors.danger, () => _showCancelSyncDialog(context, syncProvider));
+        action = pill(l.cancel, OmiColors.danger, () => _showCancelSyncDialog(context, syncProvider));
       } else if (!paused) {
-        action = statusActionPill(l.sync, OmiColors.accent, () => _handleSyncWals(context, syncProvider));
+        action = pill(l.sync, OmiColors.accent, () => _handleSyncWals(context, syncProvider));
       }
     } else if (isActive) {
       final speed = syncProvider.syncSpeedKBps;
@@ -703,12 +789,12 @@ class _SyncPageState extends State<SyncPage> {
         case SyncPhase.downloadingFromDevice:
           title = l.syncCardDownloadingTitle;
           subtitle = _progressLine(step, speedStr);
-          action = statusActionPill(l.cancel, OmiColors.danger, () => _showCancelSyncDialog(context, syncProvider));
+          action = pill(l.cancel, OmiColors.danger, () => _showCancelSyncDialog(context, syncProvider));
           break;
         case SyncPhase.uploadingToCloud:
           title = l.syncCardUploadingTitle;
           subtitle = _progressLine(step, null);
-          action = statusActionPill(l.cancel, OmiColors.danger, () => _showCancelSyncDialog(context, syncProvider));
+          action = pill(l.cancel, OmiColors.danger, () => _showCancelSyncDialog(context, syncProvider));
           break;
         case SyncPhase.processingOnServer:
           title = l.syncCardProcessing;
@@ -721,7 +807,7 @@ class _SyncPageState extends State<SyncPage> {
           title = l.syncCardUploadingTitle;
           subtitle = _progressLine(step, speedStr);
           if (syncProvider.isSdCardSyncing) {
-            action = statusActionPill(l.cancel, OmiColors.danger, () => _showCancelSyncDialog(context, syncProvider));
+            action = pill(l.cancel, OmiColors.danger, () => _showCancelSyncDialog(context, syncProvider));
           }
           break;
       }
@@ -729,11 +815,15 @@ class _SyncPageState extends State<SyncPage> {
       // A pause, not a fault: primary text, which also reads at 4.5:1 on a light card.
       title = syncCooldownTitle(syncProvider.rateLimitReason, l);
       subtitle = syncCooldownHint(syncProvider.rateLimitReason, l, pending: pending);
+      if (syncProvider.rateLimitReason == RateLimitReason.planRefused &&
+          canUpgradePlan(context.read<UsageProvider?>())) {
+        action = pill(l.upgrade, OmiColors.accent, () => openHeldAudioPlans(context));
+      }
     } else if (audio.hasUploads && !heldOnly) {
       // Audio length, never server jobs: "Processing 0/5914" was one job per 75 s file.
       // Audio held for the monthly allowance is waiting, never counted as transcribing.
       title = audio.transcribingSeconds > 0
-          ? '${l.syncDetailsTranscribing} · ${dur(audio.transcribingSeconds)}'
+          ? '${l.syncSectionUploaded} · ${dur(audio.transcribingSeconds)}'
           : l.syncCardProcessing;
       subtitle = l.syncProcessingBackgroundHint;
     } else if (syncProvider.needsAttentionWalsCount > 0) {
@@ -743,7 +833,7 @@ class _SyncPageState extends State<SyncPage> {
       // A server or account error, named as one; Sync stays available for a deliberate retry.
       title = l.uploadsNotGoingThrough;
       subtitle = l.uploadsSafeOnPhone(_pending.phoneCount);
-      action = statusActionPill(l.sync, OmiColors.accent, () => _handleSyncWals(context, syncProvider));
+      action = pill(l.sync, OmiColors.accent, () => _handleSyncWals(context, syncProvider));
     } else if (audio.hasWaiting) {
       final seconds = audio.waitingSeconds;
       title = seconds > 0
@@ -752,7 +842,7 @@ class _SyncPageState extends State<SyncPage> {
       // Recordings kept for the owner are not in the ready amount; name them once, apart.
       final heldSeconds = _held.unresolved ? null : _held.availableSeconds;
       if (heldSeconds != null) subtitle = heldOnPhoneTitle(heldSeconds, l);
-      action = statusActionPill(l.sync, OmiColors.accent, () {
+      action = pill(l.sync, OmiColors.accent, () {
         if (context.read<ConnectivityProvider>().isConnected) {
           _handleSyncWals(context, syncProvider);
         } else {
@@ -767,39 +857,50 @@ class _SyncPageState extends State<SyncPage> {
       subtitle = l.heldAudioKeptNotice;
     } else if (syncProvider.derivedWals.stalledUploadsAt().isNotEmpty) {
       title = l.deviceUploadsWaitingOnServer;
-      titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : OmiColors.textSecondary;
+      titleColor = OmiColors.isLight ? OmiColors.textPrimary : OmiColors.textSecondary;
     } else {
       title = idleSyncTitle(syncProvider, l, held: _held);
-      titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : OmiColors.textSecondary;
+      titleColor = OmiColors.isLight ? OmiColors.textPrimary : OmiColors.textSecondary;
     }
 
+    final titleStyle = TextStyle(color: titleColor, fontSize: 15, fontWeight: FontWeight.w500, height: 1.25);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
       decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: BorderRadius.circular(16)),
-      child: Row(
-        children: [
-          if (showSpinner) ...[
-            const OmiSpinner(size: OmiSpinnerSize.small),
-            const SizedBox(width: 12),
-          ],
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  title,
-                  style: TextStyle(color: titleColor, fontSize: 15, fontWeight: FontWeight.w500, height: 1.25),
-                ),
-                if (subtitle != null) ...[
-                  const SizedBox(height: 3),
-                  Text(subtitle, style: TextStyle(color: OmiColors.textTertiary, fontSize: 13)),
-                ],
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final titleWidth = constraints.maxWidth - (showSpinner ? 32 : 0) - 10;
+          final stacked =
+              actionLabel != null && !titleFitsBesideAction(context, title, titleStyle, actionLabel!, titleWidth);
+          final row = Row(
+            children: [
+              if (showSpinner) ...[
+                const OmiSpinner(size: OmiSpinnerSize.small),
+                const SizedBox(width: 12),
               ],
-            ),
-          ),
-          if (action != null) ...[const SizedBox(width: 10), action],
-        ],
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(title, style: titleStyle),
+                    if (subtitle != null) ...[
+                      const SizedBox(height: 3),
+                      Text(subtitle, style: TextStyle(color: OmiColors.textTertiary, fontSize: 13)),
+                    ],
+                  ],
+                ),
+              ),
+              if (action != null && !stacked) ...[const SizedBox(width: 10), action],
+            ],
+          );
+          if (action == null || !stacked) return row;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [row, const SizedBox(height: OmiSpacing.xs), action],
+          );
+        },
       ),
     );
   }
@@ -819,9 +920,10 @@ class _SyncPageState extends State<SyncPage> {
   }
 
   Widget _buildSyncErrorCard(SyncProvider syncProvider) {
+    final invalid = syncProvider.syncError == SyncProvider.invalidSyncFileCode;
     return SyncErrorCard(
-      message: _formatErrorMessage(context, syncProvider.syncError!),
-      onRetry: () => syncProvider.retrySync(),
+      message: invalid ? context.l10n.syncInvalidFile : _formatErrorMessage(context, syncProvider.syncError!),
+      onRetry: invalid ? null : () => syncProvider.retrySync(),
     );
   }
 
@@ -904,13 +1006,11 @@ class _SyncPageState extends State<SyncPage> {
       final label = switch (section) {
         RecordingSection.phone => l.storageOnThisPhone,
         RecordingSection.device => l.syncStatusOnDevice,
-        // Agrees with its rows: all waiting on the server, all transcribing, all held for the
-        // allowance, or neutral for a mix.
+        // Agrees with its rows: all waiting on the server, all held for the allowance, or uploaded.
         RecordingSection.processing => switch (_uploadedHeading.of(context.read<SyncProvider>().derivedWals, rows)) {
             _UploadedHeading.waiting => l.deviceUploadsWaitingOnServer,
-            _UploadedHeading.transcribing => l.syncDetailsTranscribing,
             _UploadedHeading.held => l.heldAudioWaitingStatus,
-            _UploadedHeading.mixed => l.syncSectionUploaded,
+            _UploadedHeading.uploaded => l.syncSectionUploaded,
           },
         RecordingSection.backups => l.syncDetailsBeingChecked,
       };
@@ -954,7 +1054,7 @@ class _SyncPageState extends State<SyncPage> {
         _failed.update(history?.merge(views.attention, walListedFailed) ?? views.attention, now,
             visible: syncProvider.statusFilter == WalStatusFilter.corrupted);
         return Scaffold(
-          appBar: AppBar(
+          appBar: OmiPageBar(
             leading: const OmiBackButton(),
             title: Text(context.l10n.offlineSync),
             actions: [
@@ -1004,7 +1104,7 @@ class _SyncPageState extends State<SyncPage> {
                     value: _held, child: _recordingList(syncProvider.statusFilter)),
               if (syncProvider.statusFilter != WalStatusFilter.pending && history?.hasMore == true)
                 SyncedHistoryFooterSliver(pager: history!),
-              const SliverToBoxAdapter(child: SizedBox(height: 100)),
+              SliverToBoxAdapter(child: SizedBox(height: OmiPanes.scrollEnd(context, 100))),
             ],
           ),
         );

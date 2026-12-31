@@ -73,6 +73,7 @@ class OmiWebPage extends StatefulWidget {
     this.showClose = false,
     this.navigationPolicy,
     this.pageCheck,
+    this.onClosed,
   });
 
   final String title;
@@ -90,6 +91,9 @@ class OmiWebPage extends StatefulWidget {
 
   /// When set, a matching page is shown only after its check passes.
   final WebPageCheck? pageCheck;
+
+  /// The page the reader was on when they left, before the route's own result is delivered.
+  final void Function(Uri? page)? onClosed;
 
   @override
   State<OmiWebPage> createState() => _OmiWebPageState();
@@ -202,46 +206,49 @@ class _OmiWebPageState extends State<OmiWebPage> {
       // A sheet closes as a whole; a pushed page walks back through its web history first.
       canPop: widget.showClose || !_canGoBack || _failed || _unavailable,
       onPopInvokedWithResult: (didPop, _) async {
-        if (didPop) return;
+        if (didPop) return widget.onClosed?.call(_current);
         await _controller.goBack();
         final canGoBack = await _controller.canGoBack();
         if (mounted) setState(() => _canGoBack = canGoBack);
       },
-      child: Scaffold(
-        appBar: AppBar(
-          leading: widget.showClose
-              ? OmiIconButton(
-                  key: const Key('omi_web_page_close'),
-                  icon: const Icon(Icons.close),
-                  label: context.l10n.close,
-                  onPressed: () => Navigator.of(context).pop(),
-                )
-              : const OmiBackButton(),
-          title: Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-        ),
-        body: Stack(
-          children: [
-            WebViewWidget(controller: _controller),
-            if (_unavailable)
-              ColoredBox(
-                key: const Key('omi_web_page_unavailable'),
-                color: OmiColors.surface0,
-                child: OmiErrorState(
-                  message: context.l10n.pageNotAvailableInApp,
-                  retryLabel: context.l10n.close,
-                  onRetry: () => Navigator.of(context).pop(),
-                ),
-              )
-            else if (_failed)
-              ColoredBox(
-                color: OmiColors.surface0,
-                child: OmiErrorState(message: context.l10n.couldNotLoadPage, onRetry: _retry),
-              )
-            else if (_loading)
-              ColoredBox(color: OmiColors.surface0, child: const OmiLoadingState()),
-          ],
-        ),
-      ),
+      // Leaving for another page (a tab in the side rail) closes it, however deep its web history.
+      child: OmiPaneLeaveGuard(
+          confirm: () async => true,
+          child: Scaffold(
+            appBar: OmiPageBar(
+              leading: widget.showClose
+                  ? OmiIconButton(
+                      key: const Key('omi_web_page_close'),
+                      icon: const Icon(Icons.close),
+                      label: context.l10n.close,
+                      onPressed: () => Navigator.of(context).pop(),
+                    )
+                  : const OmiBackButton(),
+              title: Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+            ),
+            body: Stack(
+              children: [
+                WebViewWidget(controller: _controller),
+                if (_unavailable)
+                  ColoredBox(
+                    key: const Key('omi_web_page_unavailable'),
+                    color: OmiColors.surface0,
+                    child: OmiErrorState(
+                      message: context.l10n.pageNotAvailableInApp,
+                      retryLabel: context.l10n.close,
+                      onRetry: () => Navigator.of(context).pop(),
+                    ),
+                  )
+                else if (_failed)
+                  ColoredBox(
+                    color: OmiColors.surface0,
+                    child: OmiErrorState(message: context.l10n.couldNotLoadPage, onRetry: _retry),
+                  )
+                else if (_loading)
+                  ColoredBox(color: OmiColors.surface0, child: const OmiLoadingState()),
+              ],
+            ),
+          )),
     );
   }
 }

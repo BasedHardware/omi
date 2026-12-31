@@ -6,18 +6,36 @@ import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/http/shared.dart';
 import 'package:omi/env/env.dart';
 
+/// True only for an explicit yes. A refusal and an unusable reply both keep the hold.
+Future<bool> checkSyncPrivacy(String conversation, String session, bool Function() current, {ApiSend? send}) async =>
+    await _ask(conversation, session, current, noStoredReason: false, send: send) == SyncPrivacyAnswer.allowed;
+
+/// [none]: no usable reply, including from a server that does not know the question. Ask again later.
+enum SyncPrivacyAnswer { allowed, refused, none }
+
+/// Only for a file parked by a build that kept no reason. The server then reads a cloud sync setting the
+/// account never chose as on, like an ordinary upload. Never use it for a known privacy refusal.
+Future<SyncPrivacyAnswer> askUnexplainedPark(String conversation, String session, bool Function() current,
+        {ApiSend? send}) =>
+    _ask(conversation, session, current, noStoredReason: true, send: send);
+
 /// A permission check, never a receipt. Only the normal upload can transfer custody.
-Future<bool> checkSyncPrivacy(String conversation, String session, bool Function() current, {ApiSend? send}) async {
+Future<SyncPrivacyAnswer> _ask(String conversation, String session, bool Function() current,
+    {required bool noStoredReason, ApiSend? send}) async {
   const deadline = Duration(seconds: 5);
   final elapsed = Stopwatch()..start();
   bool valid() => elapsed.elapsed < deadline && current();
   var status = 0;
-  final result = await executeApi<bool>(
+  final result = await executeApi<SyncPrivacyAnswer>(
     request: ApiRequest(
       url: '${Env.apiBaseUrl}v2/sync-local-files/privacy-check',
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({'conversation_id': conversation, 'recording_session_id': session}),
+      body: jsonEncode({
+        'conversation_id': conversation,
+        'recording_session_id': session,
+        if (noStoredReason) 'no_stored_reason': true
+      }),
     ),
     canSend: valid,
     send: (request) async {
@@ -36,10 +54,16 @@ Future<bool> checkSyncPrivacy(String conversation, String session, bool Function
       status = response.statusCode;
       return response;
     },
-    // jsonDecode alone collapses duplicate keys. Accept only the unambiguous
-    // one-field response, including JSON whitespace.
-    decode: (body) =>
-        RegExp(r'^[ \t\n\r]*\{[ \t\n\r]*"allowed"[ \t\n\r]*:[ \t\n\r]*true[ \t\n\r]*\}[ \t\n\r]*$').hasMatch(body),
+    // jsonDecode alone collapses duplicate keys. Accept only the exact
+    // replies, including JSON whitespace.
+    decode: (body) => switch (_reply.firstMatch(body.replaceAll(_space, ''))?.group(1)) {
+      '"allowed":true' => SyncPrivacyAnswer.allowed,
+      '"allowed":false' => SyncPrivacyAnswer.refused,
+      _ => SyncPrivacyAnswer.none,
+    },
   ).timeout(deadline, onTimeout: () => const ApiFailure(ApiProblem(ApiProblemKind.transport)));
-  return valid() && status == 200 && result is ApiSuccess<bool> && result.data;
+  return valid() && status == 200 && result is ApiSuccess<SyncPrivacyAnswer> ? result.data : SyncPrivacyAnswer.none;
 }
+
+final _space = RegExp(r'[ \t\n\r]');
+final _reply = RegExp(r'^\{(.*)\}$');

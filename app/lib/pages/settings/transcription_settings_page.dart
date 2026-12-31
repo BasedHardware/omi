@@ -38,6 +38,7 @@ import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/capture/phone_transcription_choice.dart';
 import 'package:omi/services/capture/stt_mode_resolver.dart';
+import 'package:omi/services/on_device/complete_download.dart';
 import 'package:omi/services/on_device/on_device_model.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
 import 'package:omi/services/services.dart';
@@ -211,18 +212,17 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
       _omiParakeet = !_useCustomStt && SharedPreferencesUtil().transcriptionModel == 'parakeet';
       _selectedProvider = activeConfig.provider == SttProvider.omi ? SttProvider.openai : activeConfig.provider;
 
-      // Load all provider configs from preferences
       _loadAllProviderConfigs();
 
-      // If current provider has no saved config but active config matches, use it
-      if (_configsPerProvider[_selectedProvider] == null && activeConfig.provider == _selectedProvider) {
+      // Both OpenAI presets now share a slot. Keep the active credentials and
+      // audio-sharing choice even if a different OpenAI preset was saved.
+      if (activeConfig.provider == _selectedProvider &&
+          (_selectedProvider == SttProvider.openai || _configsPerProvider[_selectedProvider] == null)) {
         _configsPerProvider[_selectedProvider] = activeConfig;
       }
 
-      // Populate UI from current provider's config
       _populateUIFromConfig(_configsPerProvider[_selectedProvider]);
 
-      // Initialize JSON configs for all providers
       _initializeJsonConfigs();
 
       // Auto-expand advanced if current provider has modified configs
@@ -237,7 +237,7 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
       if (provider != SttProvider.omi) {
         final savedConfig = SharedPreferencesUtil().getConfigForProvider(provider);
         if (savedConfig != null) {
-          _configsPerProvider[provider] = savedConfig;
+          _configsPerProvider.putIfAbsent(savedConfig.provider, () => savedConfig);
         }
       }
     }
@@ -269,7 +269,8 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
 
     // Restore JSON configs if customized
     if (config != null) {
-      final hasCustomRequest = config.requestType != null ||
+      final hasCustomRequest = (config.provider == SttProvider.openaiDiarize && config.url != null) ||
+          config.requestType != null ||
           config.headers != null ||
           config.params != null ||
           config.audioFieldName != null;
@@ -335,14 +336,12 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
   }
 
   void _initializeJsonConfigs() {
-    // Initialize JSON configs for all providers
-    for (final config in SttProviderConfig.allProviders) {
+    for (final config in SttProviderConfig.forSelection(_selectedProvider)) {
       // Skip if already loaded as customized (from _populateUIFromConfig)
       if (_requestJsonCustomized[config.provider] != true) {
         _regenerateRequestJson(config.provider);
         _requestJsonCustomized[config.provider] = false;
       }
-      // Only set schema if not already set
       if (_schemaJsonPerProvider[config.provider] == null) {
         final template = CustomSttConfig.getFullTemplateJson(config.provider);
         _schemaJsonPerProvider[config.provider] = const JsonEncoder.withIndent(
@@ -444,10 +443,10 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
     if ((_showAdvanced || _currentProviderConfig?.schemaJson != null) && _currentSchemaJson.isNotEmpty) {
       try {
         schemaJson = jsonDecode(_currentSchemaJson);
+        if (schemaJson?.isEmpty == true) schemaJson = null;
       } catch (_) {}
     }
 
-    // Extract values from request JSON if customized
     String? url;
     String? requestType;
     Map<String, String>? headers;
@@ -664,7 +663,7 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
       }
 
       if (mounted) {
-        Navigator.of(context).pop();
+        omiPop(context);
       }
     } catch (e) {
       if (mounted) {
@@ -739,15 +738,16 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
         _languageOverridden[_selectedProvider] =
             language != null && language != SttLanguage.derived(_selectedProvider, _primaryLanguage);
 
-        // Update UI fields
         _apiKeyController.text = config.apiKey ?? '';
         _urlController.text = config.url ?? '';
         _hostController.text = config.host ?? '127.0.0.1';
         _portController.text = (config.port ?? 8080).toString();
         _sendRawAudioToOmi = config.sendRawAudioToOmi;
 
-        // Update JSON configs
-        if (config.requestType != null || config.headers != null || config.params != null) {
+        if (config.provider == SttProvider.openaiDiarize) {
+          _populateUIFromConfig(config);
+          _initializeJsonConfigs();
+        } else if (config.requestType != null || config.headers != null || config.params != null) {
           final requestConfig = <String, dynamic>{};
           if (config.url != null) requestConfig['url'] = config.url;
           if (config.requestType != null) requestConfig['request_type'] = config.requestType;
@@ -778,7 +778,9 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
+      appBar: OmiPageBar(
+        // With a Save bar this is a form: no tab that would leave it and drop the edits.
+        isStep: _currentMode == TranscriptionMode.cloudProvider,
         leading: const OmiBackButton(),
         title: Text(context.l10n.transcription),
         actions: [
@@ -835,7 +837,7 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
                       context.l10n.omiTranscriptionOptimized,
                       style: OmiType.subhead.copyWith(color: OmiColors.textSecondary, height: 1.5),
                     ),
-                  const SizedBox(height: 100),
+                  SizedBox(height: OmiPanes.scrollEnd(context, 100)),
                 ],
               ),
             ),
@@ -1056,7 +1058,7 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
         TranscriptionDropdown<SttProvider>(
           value: _selectedProvider,
           items: [
-            for (final config in SttProviderConfig.allProviders)
+            for (final config in SttProviderConfig.forSelection(_selectedProvider))
               if (config.provider != SttProvider.onDeviceWhisper)
                 DropdownMenuItem<SttProvider>(
                   value: config.provider,
@@ -1396,27 +1398,18 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
       final contentLength = response.contentLength ?? (estimatedSizeMB * 1024 * 1024).toInt();
       int received = 0;
 
-      final file = File(filePath);
-      final sink = file.openWrite();
-
-      try {
-        await response.stream.listen((chunk) {
-          sink.add(chunk);
-          received += chunk.length;
-          if (mounted) {
-            setState(() {
-              _downloadProgress = received / contentLength;
-              _modelDownloadStatus = context.l10n.downloadingModelProgress(
-                modelName,
-                (received / 1024 / 1024).toStringAsFixed(1),
-                (contentLength / 1024 / 1024).toStringAsFixed(1),
-              );
-            });
-          }
-        }, cancelOnError: true).asFuture();
-      } finally {
-        await sink.close();
-      }
+      await saveCompleteDownload(response.stream, File(filePath), onChunk: (length) {
+        received += length;
+        if (!mounted) return;
+        setState(() {
+          _downloadProgress = received / contentLength;
+          _modelDownloadStatus = context.l10n.downloadingModelProgress(
+            modelName,
+            (received / 1024 / 1024).toStringAsFixed(1),
+            (contentLength / 1024 / 1024).toStringAsFixed(1),
+          );
+        });
+      });
 
       if (mounted) {
         setState(() {
@@ -1601,7 +1594,7 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
             if (parsed['url'] != null) _urlController.text = parsed['url'].toString();
             if (parsed['params'] is Map) {
               final params = parsed['params'] as Map;
-              if (params['language'] != null) newLanguage = params['language'].toString();
+              newLanguage = (params['languages[]'] ?? params['language'])?.toString() ?? newLanguage;
               if (params['model'] != null) newModel = params['model'].toString();
             }
           } catch (_) {}

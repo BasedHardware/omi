@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/preferences.dart';
@@ -26,7 +27,7 @@ void main() {
   final multipartSizes = <int>[];
   late List<int> probeReplies;
   var pacedProbe = false;
-  late File file;
+  late File file, attempts;
   late RecordingAdapter analytics;
   late Future<void> Function() beforeProbeReply;
 
@@ -48,6 +49,10 @@ void main() {
     addTearDown(() => server.close(force: true));
     final dir = await Directory.systemTemp.createTemp('wal-receipt');
     addTearDown(() => dir.delete(recursive: true));
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/path_provider'), (_) async => dir.path);
+    attempts = File('${dir.path}/wal_upload_attempts_v1.json');
+    reloadWalUploadAttemptsForTesting();
     file = File('${dir.path}/audio_fixture_1790000000.bin');
     await file.writeAsBytes(bytes);
     Env.overrideApiBaseUrl('http://127.0.0.1:${server.port}/');
@@ -142,14 +147,52 @@ void main() {
     expect(requests, ['POST', 'PUT', 'PUT']);
   });
 
-  test('the name-only V1 hint still recovers an exact receipt after an app update', () async {
-    const key = 'recentWalUploadAttemptsV1';
+  List<String> stored() => [...jsonDecode(attempts.readAsStringSync()) as List];
+
+  test('attempts live in their own file, never in preferences, and survive a restart', () async {
     final prefs = await SharedPreferences.getInstance();
-    final originalKey = prefs.getStringList(key)!.single.split(':').first;
-    await prefs.setStringList(key, [originalKey]);
+    expect(prefs.containsKey('recentWalUploadAttemptsV1'), isFalse);
+    expect(stored(), hasLength(1), reason: 'on disk before the multipart that just failed was sent');
+    reloadWalUploadAttemptsForTesting();
     probeReplies = [202];
     expect((await uploadLocalFilesV2([file])).jobId, 'bp_original');
     expect(requests, ['POST', 'PUT']);
+  });
+
+  test('an unchanged attempt is not written again', () async {
+    final written = attempts.lastModifiedSync();
+    attempts.setLastModifiedSync(written.subtract(const Duration(hours: 1)));
+    final before = attempts.lastModifiedSync();
+    probeReplies = [204];
+    await uploadLocalFilesV2([file]);
+    expect(requests, ['POST', 'PUT', 'POST'], reason: 'remembered twice');
+    expect(attempts.lastModifiedSync(), before);
+  });
+
+  test('the name-only V1 preference still recovers a receipt after an app update, and moves once', () async {
+    const key = 'recentWalUploadAttemptsV1';
+    final originalKey = stored().single.split(':').first;
+    await attempts.delete();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(key, [originalKey]);
+    reloadWalUploadAttemptsForTesting();
+    probeReplies = [202];
+    expect((await uploadLocalFilesV2([file])).jobId, 'bp_original');
+    expect(requests, ['POST', 'PUT']);
+    expect(stored(), [originalKey]);
+    expect(prefs.containsKey(key), isFalse);
+  });
+
+  test('an unreadable file or directory never stops an upload', () async {
+    await attempts.writeAsString('{not json');
+    reloadWalUploadAttemptsForTesting();
+    expect((await uploadLocalFilesV2([file])).jobId, 'bp_original');
+    expect(stored(), hasLength(1), reason: 'replaced by the next attempt');
+
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/path_provider'), (_) async => null);
+    reloadWalUploadAttemptsForTesting();
+    expect((await uploadLocalFilesV2([file])).jobId, 'bp_original');
   });
 
   test('a paced lookup 503 preserves the cooldown without resending audio', () async {

@@ -26,7 +26,6 @@ from database import action_items as action_items_db, conversations as conversat
 from database import redis_db
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from models.users import PlanType, Subscription, SubscriptionStatus
-from utils.batch_pipeline import go_paid_release
 from utils.fair_use import clear_fair_use_on_upgrade
 from utils.play_publisher import GooglePublisher, PublisherClient, PurchaseNotFound, default_publisher
 from utils.observability.fallback import record_fallback
@@ -251,9 +250,7 @@ def _grant(uid: str, state: PlayState, token_hash: str) -> Subscription:
     )
     subscription_data = subscription.model_dump()
     subscription_data.update(_first_week_payment_context(state))
-    stored = go_paid_release.stored_plan(uid)
     users_db.update_user_subscription(uid, subscription_data)
-    go_paid_release.after_paid_save(uid, f'play:{token_hash}:{subscription.current_period_end}', stored, subscription)
     redis_db.set_credits_invalidation_signal(uid)
     conversations_db.unlock_all_conversations(uid)
     memories_db.unlock_all_memories(uid)

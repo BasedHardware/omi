@@ -14,6 +14,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 type row = map[string]any
@@ -53,6 +54,8 @@ type Store struct {
 	Jobs    convwrite.Lifecycle
 	Erase   Erasure
 	Effects convwrite.Effects
+
+	ObserveDamage func()
 }
 
 func unavailable() *apix.Error {
@@ -147,7 +150,7 @@ func read(tx *docstore.Tx, uid, id string) (record, error) {
 }
 
 func valid(d row) error {
-	if d["deleted"] == true || d["recording"] == true {
+	if d["deleted"] == true || d["recording"] == true || playback.Quarantined(d) {
 		return missing()
 	}
 	if d["is_locked"] == true {
@@ -309,8 +312,15 @@ func (e *edit) summary(m row) error {
 	if e.AppID == nil {
 		e.patch["structured.overview"] = e.Text
 		e.patch["structured.sections"] = docstore.DeleteField
+		// Later processing keeps the user's own words; clearing the text hands it back to Omi.
+		if strings.TrimSpace(e.Text) != "" {
+			e.patch["user_overview"] = e.Text
+			e.patch["summary_due_at"] = nil
+			return nil
+		}
+		e.patch["user_overview"] = nil
 		const native = "v3_native_manual_notes_visibility"
-		if strings.TrimSpace(e.Text) == "" && m[native] != nil && m[native] != false {
+		if m[native] != nil && m[native] != false {
 			e.patch[native] = nil
 			e.patch["v3_notes_written"] = false
 			e.patch["summary_covers_through"] = nil

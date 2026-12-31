@@ -10,6 +10,7 @@ import zlib
 
 import pytest
 
+from config.firestore_size_limit import firestore_size_limit
 from utils.conversations import home_step
 from utils.conversations.v3 import silent_finish
 from utils.conversations.v3 import late_absorb, outline, planner
@@ -1285,6 +1286,7 @@ async def test_matched_prior_with_a_large_retained_overview_stores(monkeypatch):
         'data_protection_level': 'standard',
         'structured': {'title': 'Dinner', 'overview': base64.b64encode(rng.randbytes(60000)).decode()[:70000]},
         'transcript_segments': [],
+        'v3_notes_written': True,  # an outline-only overview would go with its title
     }
     rows = await plan_rows(monkeypatch, groups, {'r': source}, {'prior': prior})
     assert rows[0]['id'] == 'prior' and rows[0]['structured']['overview'] == prior['structured']['overview']
@@ -1310,6 +1312,7 @@ async def test_sibling_that_inherits_a_large_prior_stores(monkeypatch, caplog):
         return {
             'id': cid,
             'v3_derived': True,
+            'v3_notes_written': True,
             'status': 'in_progress',
             'kind': 'conversation',
             'started_at': lines[first]['start'],
@@ -1463,7 +1466,7 @@ def test_staged_sizes_measure_field_values_exactly_and_name_the_rejected_row():
     over = {**near, 'transcript_segments': 'x' * HARD_FIELD_LIMIT}
     with pytest.raises(Exception) as rejected:
         guard_staged(over, path)
-    assert store.size_error(rejected.value) == 'document'
+    assert firestore_size_limit(rejected.value) == 'document'
     assert service.size_error_document(rejected.value) == 'rec-1'
 
 

@@ -15,6 +15,7 @@ from langchain_anthropic import ChatAnthropic
 from langchain_openai import ChatOpenAI
 
 from models.calendar_context import CalendarMeetingContext, MeetingParticipant
+from models.chat import Message
 from models.conversation import ExternalIntegrationCreateConversation
 from models.structured import Structured
 from models.structured_extraction import StructuredExtraction
@@ -29,7 +30,8 @@ from utils.llm import shaped_notes_transport
 from utils.llm.usage_tracker import LLMUsageCallback, set_usage_context, reset_usage_context
 from utils.llm.conversation_processing import notes_mount
 from utils.llm.conversation_prompt_context import ConversationPromptPrefix, build_conversation_prompt_prefix
-from utils.retrieval import agentic, graph
+from utils.observability import langsmith_prompts
+from utils.retrieval import agentic, chat_mount as chat_mount_module, graph
 from utils.retrieval.agentic import chat_mount
 
 
@@ -376,6 +378,7 @@ def test_execute_chat_stream_mount_wiring_and_off_bytes(monkeypatch, mode, opt_i
         monkeypatch.setenv(shaped.FLAG, mode)
     monkeypatch.setattr(agentic, '_get_agentic_qa_prompt', lambda *a, **k: 'Original prompt bytes')
     monkeypatch.setattr(agentic, 'load_app_tools', lambda *a: [])
+    monkeypatch.setattr(langsmith_prompts, 'get_prompt_metadata', lambda: ('legacy-prompt', 'abc123', 'langsmith'))
     captured = []
 
     async def runner(*args):
@@ -387,7 +390,7 @@ def test_execute_chat_stream_mount_wiring_and_off_bytes(monkeypatch, mode, opt_i
     forbidden = AsyncMock(side_effect=AssertionError('Wrong serving path'))
     monkeypatch.setattr(agentic, '_run_openai_agent_stream', forbidden if new_path else runner)
     monkeypatch.setattr(agentic, '_run_shaped_chat_stream', runner if new_path else forbidden)
-    history = [SimpleNamespace(text='Hello', sender='human', files_id=[])]
+    history = [Message(id='m1', text='Hello', created_at=datetime.now(timezone.utc), sender='human', type='text')]
     callback_data = {}
 
     async def run():
@@ -410,6 +413,17 @@ def test_execute_chat_stream_mount_wiring_and_off_bytes(monkeypatch, mode, opt_i
     assert captured[0][0].startswith('Original prompt bytes')
     assert captured[0][1] == [{'role': 'user', 'content': 'Today\n\nHello'}]
     forbidden.assert_not_awaited()
+    stamp = (callback_data['prompt_name'], callback_data['prompt_commit'])
+    assert stamp == (chat_mount_module.shaped_prompt_version() if new_path else ('legacy-prompt', 'abc123'))
+
+
+def test_shaped_prompt_version_changes_with_the_instructions(monkeypatch):
+    name, version = chat_mount_module.shaped_prompt_version()
+    assert name == 'omi-shaped-chat'
+    assert chat_mount_module.shaped_prompt_version() == (name, version)
+    assert chat_mount_module.shaped_prompt_version('Channel skill') != (name, version)
+    monkeypatch.setattr(chat_mount_module, 'EDIT_GUARDRAIL', 'Changed rule')
+    assert chat_mount_module.shaped_prompt_version() != (name, version)
 
 
 @pytest.mark.parametrize('mode', ['on', 'cohort', 'off', None, 'unknown'])

@@ -35,16 +35,20 @@ func UploadUnit(p Ports, intake UploadIntake, byokHeaders []string) (apix.Unit, 
 	// One live decode/encryption working set per pod, including generation verification.
 	processing := make(chan struct{}, 1)
 	for i, route := range u.Routes {
+		if route.Policy.StreamUpload {
+			u.Routes[i].Refused = p.settle
+		}
 		u.Routes[i].Handle = apix.Typed(func(in apix.Input) (apix.Input, *apix.Error) { return in, nil },
 			func(ctx context.Context, c apix.Call, in apix.Input) (output, error) {
 				for _, key := range byokHeaders {
 					if len(in.HeaderValues(key)) > 0 {
-						return workerError(ErrUnavailable), nil
+						return p.settleProbe(in, workerError(ErrUnavailable)), nil
 					}
 				}
 				switch {
 				case route.Method == probeMethod:
-					return p.uploadProbe(ctx, c, in, intake)
+					o, err := p.uploadProbe(ctx, c, in, intake)
+					return p.settleProbe(in, o), err
 				case route.Pattern == local:
 					return p.processUpload(ctx, c, in, intake, processing)
 				default:
@@ -101,7 +105,7 @@ func (p Ports) uploadProbe(ctx context.Context, c apix.Call, in apix.Input, inta
 			return detail(422, "Invalid receipt lookup"), nil
 		}
 	}
-	status, err := intake.LookupUpload(ctx, c, p.identity(c.Tenant(), q.Files))
+	status, err := intake.LookupUpload(ctx, c, p.receiptIdentity(c.Tenant(), q.Files))
 	if err != nil {
 		return workerError(err), nil
 	}
@@ -197,7 +201,7 @@ func (p Ports) ordinaryUpload(ctx context.Context, c apix.Call, in apix.Input, i
 	if len(files) != count {
 		return forward
 	}
-	b := Batch{Received: p.Clock.Now(), Device: device(in)}
+	b := Batch{Received: p.Clock.Now(), Device: device(in), Platform: platform(in)}
 	if o = validate(files, &b, float64(b.Received.UnixMicro())/1e6, false); o.Status != 0 {
 		return forward
 	}

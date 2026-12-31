@@ -1,5 +1,6 @@
 """Owner names resolve from explicit identity sources, never biography mining."""
 
+import time
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -12,6 +13,9 @@ from models.transcript_segment import TranscriptSegment
 from routers import developer
 from utils.conversations import render, transcript_for_llm
 from utils.llm import chat
+from utils.other.list_budget import ListReadBudget
+
+pytestmark = pytest.mark.usefixtures('nothing_deleted')
 
 
 @pytest.fixture
@@ -47,6 +51,48 @@ def test_firebase_wins_without_firestore_read(sources):
     assert auth.get_user_name('u') == 'Alice'
     sources.client.collection.assert_not_called()
     sources.cache.assert_called_once_with('u', 'Alice', ttl=3600)
+
+
+def test_budgeted_firebase_name_resolution_preserves_name_and_bounds_auth_call(sources):
+    sources.firebase.return_value.display_name = 'Alice Example'
+    budget = ListReadBudget(deadline_monotonic=time.monotonic() + 5)
+
+    assert auth.get_user_name('u', use_default=False, budget=budget) == 'Alice'
+
+    sources.firebase.assert_called_once()
+    timeout = sources.firebase.call_args.kwargs['timeout']
+    assert 0 < timeout <= 5
+    sources.client.collection.assert_not_called()
+
+
+def test_firebase_lookup_uses_an_app_with_the_remaining_http_timeout(monkeypatch):
+    default_app = SimpleNamespace(options={'projectId': 'omi-test', 'httpTimeout': 120}, credential=object())
+    bounded_app = object()
+    initialize = Mock(return_value=bounded_app)
+    delete = Mock()
+    get_user = Mock(return_value=SimpleNamespace(uid='u'))
+    monkeypatch.setattr(auth.firebase_admin, 'get_app', lambda: default_app)
+    monkeypatch.setattr(auth.firebase_admin, 'initialize_app', initialize)
+    monkeypatch.setattr(auth.firebase_admin, 'delete_app', delete)
+    monkeypatch.setattr(auth.auth, 'get_user', get_user)
+
+    user = auth._firebase_get_user('u', timeout=2.5)
+
+    assert user.uid == 'u'
+    assert initialize.call_args.kwargs['options'] == {'projectId': 'omi-test', 'httpTimeout': 2.5}
+    assert get_user.call_args.kwargs['app'] is bounded_app
+    delete.assert_called_once_with(bounded_app)
+
+
+def test_budgeted_firestore_name_fallback_preserves_name_and_bounds_document_get(sources):
+    sources.document.to_dict.return_value = {'name': 'Bob Smith'}
+    budget = ListReadBudget(deadline_monotonic=time.monotonic() + 5)
+
+    assert auth.get_user_name('u', use_default=False, budget=budget) == 'Bob'
+
+    get_call = sources.client.collection.return_value.document.return_value.get
+    timeout = get_call.call_args.kwargs['timeout']
+    assert 0 < timeout <= 5
 
 
 @pytest.mark.parametrize('firebase_state', ['missing', 'no_display_name', 'anonymous'])

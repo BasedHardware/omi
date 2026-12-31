@@ -12,7 +12,10 @@ final class ProcessingConversationWatcherTests: XCTestCase {
     id: String = "c1",
     status: ConversationStatus,
     deferred: Bool = false,
-    title: String = ""
+    isFromCache: Bool = false,
+    title: String = "",
+    homeStep: String? = nil,
+    wait: String? = nil
   ) -> ServerConversation {
     ServerConversation(
       id: id,
@@ -20,6 +23,7 @@ final class ProcessingConversationWatcherTests: XCTestCase {
       updatedAt: nil,
       startedAt: nil,
       finishedAt: base,
+      isFromCache: isFromCache,
       structured: Structured(title: title, overview: "", emoji: "", category: "", actionItems: [], events: []),
       transcriptSegments: [],
       transcriptSegmentsIncluded: false,
@@ -29,6 +33,8 @@ final class ProcessingConversationWatcherTests: XCTestCase {
       source: .desktop,
       language: nil,
       status: status,
+      homeStep: homeStep,
+      transcriptionWaitState: wait,
       discarded: false,
       deleted: false,
       isLocked: false,
@@ -147,6 +153,53 @@ final class ProcessingConversationWatcherTests: XCTestCase {
     }
   }
 
+  func test_transcribingRowIsFollowedButNeverReportedStuck() async {
+    let transcribing = Self.conversation(status: .processing, homeStep: "transcribing")
+    XCTAssertTrue(ProcessingConversationWatcher.shouldWatch(transcribing))
+    XCTAssertFalse(
+      ProcessingConversationWatcher.shouldWatch(Self.conversation(status: .completed, wait: "overdue")))
+    let clock = StepClock()
+    let script = FetchScript([.success(transcribing)])
+    var stalled = 0
+    let watcher = ProcessingConversationWatcher(
+      fetch: { _ in try await script.next() }, sleeper: { try await clock.sleep($0) },
+      now: { Self.base.addingTimeInterval(7200) },
+      onResolved: { _ in }, onCompleted: { _, _, _ in }, onStalled: { _, _ in stalled += 1 })
+    watcher.sync(with: [transcribing])
+    await clock.step()
+    await clock.step()
+    watcher.stopAll()
+    XCTAssertEqual(stalled, 0)
+  }
+
+  func test_unknownStatusIsAskedAboutOnceThroughTheBackoffAndNeverReportedStuck() async {
+    let unknown = Self.conversation(status: .unknown)
+    let clock = StepClock()
+    var fetches = 0
+    var stalled = 0
+    let watcher = ProcessingConversationWatcher(
+      fetch: { _ in
+        await MainActor.run { fetches += 1 }
+        return unknown
+      },
+      sleeper: { try await clock.sleep($0) }, now: { Self.base.addingTimeInterval(7200) },
+      onResolved: { _ in }, onCompleted: { _, _, _ in }, onStalled: { _, _ in stalled += 1 })
+    watcher.sync(with: [unknown])
+    let limit = ProcessingConversationWatcher.pollDelaysSeconds.count
+    for _ in 0..<limit {
+      await clock.step()
+      await settle()
+    }
+    XCTAssertEqual(fetches, limit)
+    XCTAssertTrue(watcher.watchedIDs.isEmpty)
+    watcher.sync(with: [unknown])
+    XCTAssertTrue(watcher.watchedIDs.isEmpty, "Another list refresh must not start the asking again")
+    XCTAssertEqual(stalled, 0)
+    watcher.sync(with: [Self.conversation(status: .processing)])
+    XCTAssertEqual(watcher.watchedIDs, ["c1"], "A status this version knows is followed as usual")
+    watcher.stopAll()
+  }
+
   func test_shouldWatch_onlyLivePipelineRows() {
     XCTAssertTrue(ProcessingConversationWatcher.shouldWatch(Self.conversation(status: .processing)))
     XCTAssertTrue(ProcessingConversationWatcher.shouldWatch(Self.conversation(status: .inProgress)))
@@ -251,6 +304,88 @@ final class ProcessingConversationWatcherTests: XCTestCase {
     XCTAssertEqual(completedCount, 0)
     XCTAssertEqual(watcher.watchedIDs, ["c1"], "The watcher never gives up while the row is visible")
     watcher.stopAll()
+  }
+
+  func test_aRowProcessedAgainIsTimedFromTheRestart() {
+    let dayLater = Self.base.addingTimeInterval(86_400)
+    var stalled = 0
+    let watcher = ProcessingConversationWatcher(
+      fetch: { _ in throw Boom() },
+      sleeper: { _ in throw CancellationError() },
+      now: { dayLater },
+      onResolved: { _ in },
+      onCompleted: { _, _, _ in },
+      onStalled: { _, _ in stalled += 1 }
+    )
+    defer { watcher.stopAll() }
+    let processing = Self.conversation(status: .processing)
+
+    watcher.sync(with: [processing])
+    XCTAssertNil(watcher.restartedAt("c1"), "A row first seen while processing keeps its own clock")
+
+    watcher.sync(with: [Self.conversation(status: .completed, title: "Notes")])
+    watcher.sync(with: [processing])
+    XCTAssertEqual(watcher.restartedAt("c1"), dayLater)
+  }
+
+  func test_openingAWaitingRowStartsItsWait_andACachedPaintDoesNot() async {
+    let clock = StepClock()
+    var time = Self.base.addingTimeInterval(86_400)
+    var stalled = 0
+    let watcher = ProcessingConversationWatcher(
+      fetch: { _ in throw Boom() },
+      sleeper: { try await clock.sleep($0) },
+      now: { time },
+      onResolved: { _ in },
+      onCompleted: { _, _, _ in },
+      onStalled: { _, _ in stalled += 1 }
+    )
+    defer { watcher.stopAll() }
+    watcher.sync(with: [Self.conversation(status: .processing, deferred: true)])
+    watcher.sync(with: [Self.conversation(status: .processing, isFromCache: true)])
+    await settle()
+    XCTAssertNil(watcher.restartedAt("c1"), "The cache drops the waiting flag; that is not a new run")
+    XCTAssertEqual(stalled, 0, "A cached row cannot tell that a run is stuck")
+
+    time = time.addingTimeInterval(3600)
+    watcher.sync(with: [Self.conversation(status: .processing)])
+    XCTAssertEqual(watcher.restartedAt("c1"), time)
+  }
+
+  func test_openingACachedRowBeforeTheFirstListIsNotStuckAtOnce() {
+    let opened = Self.base.addingTimeInterval(86_400)
+    let watcher = ProcessingConversationWatcher(
+      fetch: { _ in throw Boom() },
+      now: { opened },
+      onResolved: { _ in },
+      onCompleted: { _, _, _ in },
+      onStalled: { _, _ in }
+    )
+    watcher.opened(Self.conversation(status: .processing, isFromCache: true))
+
+    // The server started on it when it was opened, and its row carries yesterday's times.
+    func phase(after wait: TimeInterval) -> ConversationProcessingPhase {
+      ConversationProcessingProgress.phase(
+        for: Self.conversation(status: .processing), restartedAt: watcher.restartedAt("c1"),
+        now: opened.addingTimeInterval(wait))
+    }
+    XCTAssertEqual(phase(after: 5), .summarizing)
+    XCTAssertEqual(phase(after: 601), .stalled)
+  }
+
+  func test_reprocessRestartsTheWait_untilItFails() {
+    let watcher = ProcessingConversationWatcher(
+      fetch: { _ in throw Boom() },
+      now: { Self.base },
+      onResolved: { _ in },
+      onCompleted: { _, _, _ in },
+      onStalled: { _, _ in }
+    )
+    watcher.reprocessStarted("c1")
+    watcher.reprocessFailed("c1", error: URLError(.timedOut))
+    XCTAssertEqual(watcher.restartedAt("c1"), Self.base, "The server may still be working")
+    watcher.reprocessFailed("c1", error: Boom())
+    XCTAssertNil(watcher.restartedAt("c1"))
   }
 
   func test_syncStopsFollowingRowsThatLeftTheList() async {

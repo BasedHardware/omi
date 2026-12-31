@@ -4,8 +4,11 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pgtest"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
@@ -80,9 +83,53 @@ func TestSessionPollPlans(t *testing.T) {
 	pgtest.CheckPlan(t, s.pool, "receipt", replayReceiptSQL, session.Soniox)
 	pgtest.CheckPlan(t, s.pool, "recovery", replayReceiptSQL, "")
 	// Session 63 has an authorized Soniox reservation for owner 64.
-	pgtest.CheckPlan(t, s.pool, "settle", settleSQL, "64", "63-0", "1", session.Complete, []byte("{}"), 1.0, true, false)
-	pgtest.CheckPlan(t, s.pool, "expiry", expireAuthorizedSQL)
+	pgtest.CheckPlan(t, s.pool, "settle", settleSQL, "64", "63-0", "1", session.Complete, []byte("{}"), 1.0, true, false, "", false, false)
+	for _, tc := range []struct {
+		name, sql string
+		args      []any
+	}{
+		{"due", dueErrors, nil}, {"budget", budgetSQL, []any{10.0, secondErrorLimit}},
+		{"read", recoveryPiece, []any{"64", "63-0", true}}, {"reopen", recoverSQL, []any{"64", "63-0", true, int64(7), "gs://fixture/audio"}},
+		{"send", checkFinalSQL, []any{"64", "63-0"}},
+	} {
+		for mode, plan := range uploadPlans(t, s, tc.sql, tc.args...) {
+			var nodes []string
+			plan.walk(func(n uploadPlanNode) {
+				if n.Index != "" {
+					nodes = append(nodes, n.Index)
+				} else if n.Relation != "" {
+					nodes = append(nodes, n.Type+" "+n.Relation)
+				}
+				if n.Type == "Seq Scan" && (n.Relation == "session_chunks" || n.Relation == "sessions" || n.Relation == "queue_tenants") {
+					t.Errorf("%s %s full scan of %s", tc.name, mode, n.Relation)
+				}
+			})
+			t.Logf("second error %s %s: %s", tc.name, mode, strings.Join(nodes, ", "))
+			if tc.name == "due" && !strings.Contains(strings.Join(nodes, " "), "session_second_error_due") {
+				t.Fatal("missing due index")
+			}
+		}
+	}
+	pgtest.CheckPlan(t, s.pool, "expiry", expireAuthorizedSQL, DefaultMaxAttempts, true, true)
 	pgtest.CheckPlan(t, s.pool, "promotion", promotionTargetsSQL, 32)
 	pgtest.CheckPlan(t, s.pool, "summary", summaryTargetsSQL, now.Add(-rules.SummaryIdle), now, 32)
 	pgtest.CheckPlan(t, s.pool, "publication", publicationTargetsSQL, now, 32)
+
+	// Production shape: the oldest pending chunks are parked. The age probe must not walk them.
+	_, err = s.pool.Exec(ctx, `UPDATE session_chunks SET allowance_deadline=now()+interval '6 days'
+ WHERE state='pending' AND received_at<to_timestamp(3000); ANALYZE session_chunks`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.pool.Query(ctx, "EXPLAIN "+routeDepthSQL, 5, DefaultMaxAttempts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text := strings.Join(plan, "\n"); !strings.Contains(text, "session_claim_lane") || strings.Contains(text, "session_unprocessed_age") {
+		t.Fatalf("the age probe must read the claim lane:\n%s", text)
+	}
 }

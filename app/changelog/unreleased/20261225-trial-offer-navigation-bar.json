@@ -1,0 +1,4 @@
+{
+  "change": "The bar at the bottom of the screen now matches the free trial page instead of turning black",
+  "platforms": ["android"]
+}

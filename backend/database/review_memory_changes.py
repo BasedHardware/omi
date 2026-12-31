@@ -5,6 +5,7 @@ intent is written before it; a stable provenance action makes interrupted
 applications recoverable without ever writing legacy memory projections.
 """
 
+from database.review_change_sources import require_visible_change
 from datetime import datetime, timezone
 from uuid import NAMESPACE_URL, uuid5
 
@@ -13,6 +14,7 @@ from pydantic import BaseModel, Field
 
 from database import review_store as store
 from database.read_boundary import parse_payload_strict
+from models.pre_pairing_quarantine import is_withheld
 from models.review import ReviewChange
 
 
@@ -78,6 +80,7 @@ def record_memory_change(
         subject_entity_id=source.subject_entity_id,
         curation_weight=source.curation_weight,
         visibility=source.visibility,
+        sensitivity_labels=source.sensitivity_labels,
         db_client=store.client(),
         required_source_item=source,
     )
@@ -91,23 +94,23 @@ def set_memory_undone(uid: str, change_id: str, undone: bool, data: dict) -> Rev
     from utils.memory.knowledge_ledger import LedgerProvenance, amend_user_fact
 
     ref = store.user(uid).collection('review_changes').document(store.safe_id(change_id))
-    if data['change']['undone'] == undone and data.get('phase') == 'applied':
-        return parse_payload_strict(ReviewChange, data['change'], document_path=ref.path)
     desired = 'undo' if undone else 'redo'
     marker = store.user(uid).collection('review_do_not_redo').document(store.safe_id(data['edit_key']))
 
     @firestore.transactional
     def reserve(tx):
         current = store.require_doc(uid, ref.get(transaction=tx).to_dict())
+        require_visible_change(uid, current, tx)
         if current.get('phase') not in {'applied', desired}:
             raise store.ReviewConflict('Memory change is in progress')
         if current['phase'] == 'applied' and current['change']['undone'] == undone:
             return current, False
         active = store.user(uid).collection('memory_items').document(current['active_memory_id']).get(transaction=tx)
         if current['phase'] == 'applied':
-            if not active.exists or active.to_dict().get('status') != 'active':
+            row = active.to_dict() or {}
+            if row.get('status') != 'active' or is_withheld(row):
                 raise store.ReviewConflict('Memory has a newer edit')
-            current['source'] = active.to_dict()
+            current['source'] = row
         revision = current.get('revision', 0) + (1 if current.get('phase') == 'applied' else 0)
         current.update(phase=desired, revision=revision)
         tx.update(ref, store.encode_doc(uid, {'phase': desired, 'revision': revision, 'source': current['source']}))
@@ -137,6 +140,7 @@ def set_memory_undone(uid: str, change_id: str, undone: bool, data: dict) -> Rev
             subject_entity_id=source.subject_entity_id,
             curation_weight=source.curation_weight,
             visibility=source.visibility,
+            sensitivity_labels=source.sensitivity_labels,
             db_client=store.client(),
             required_source_item=source,
         )
@@ -150,6 +154,7 @@ def set_memory_undone(uid: str, change_id: str, undone: bool, data: dict) -> Rev
     @firestore.transactional
     def finish(tx):
         latest = store.require_doc(uid, ref.get(transaction=tx).to_dict())
+        # Reserve checked visibility. The memory is already written, so this always settles the change.
         if latest['revision'] != current['revision'] or latest['phase'] not in {desired, 'applied'}:
             raise store.ReviewConflict('Memory change is in progress')
         if latest['phase'] == 'applied':
@@ -158,4 +163,5 @@ def set_memory_undone(uid: str, change_id: str, undone: bool, data: dict) -> Rev
         return change
 
     result = finish(store.client().transaction())
+    require_visible_change(uid, data, None)
     return parse_payload_strict(ReviewChange, result, document_path=ref.path)

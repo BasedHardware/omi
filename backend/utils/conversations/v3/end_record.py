@@ -39,6 +39,7 @@ from datetime import datetime, timedelta, timezone
 from uuid import NAMESPACE_URL, uuid5
 
 from database import conversations_v3 as store
+from database.go_conversation_purge import stored_cloud_sync
 from database import conversations_v3_manual_cuts as cuts_db
 from utils.conversations.v3 import live_tail, manual_cuts, planner, policy
 from utils.observability.fallback import record_fallback
@@ -173,7 +174,7 @@ def rows(uid, ends, planned, existing, *, silence_gap=timedelta(minutes=5)) -> l
             'language': recording.get('language'),
             'data_protection_level': recording.get('data_protection_level') or 'standard',
             'uses_custom_stt': bool(recording.get('uses_custom_stt')),
-            'private_cloud_sync_enabled': bool(recording.get('private_cloud_sync_enabled')),
+            **stored_cloud_sync(recording),
             'is_locked': bool(recording.get('is_locked')),
             **(
                 {'capture_time_trust': 'untrusted', 'clock': 'imported'}

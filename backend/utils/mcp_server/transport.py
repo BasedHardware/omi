@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple, cast
 
 from fastapi import HTTPException, Request, Response
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse
 
 from database import mcp_auth_read
 from database.mcp_auth_read import mcp_auth_budget
@@ -45,6 +45,13 @@ from utils.mcp_server.auth import (
 )
 from utils.mcp_server.constants import MCP_MAX_BATCH_MESSAGES
 from utils.mcp_server.errors import ToolExecutionError, stable_error_code, tool_error_from_http
+from utils.mcp_server.events import (
+    EVENT_CAPABILITIES,
+    EVENT_METHODS,
+    NAMED_EVENT_METHODS,
+    event_agent,
+    handle_event_method,
+)
 from utils.mcp_server.metadata import protected_resource_metadata_url
 from utils.mcp_server.payloads import (
     compact_json as _compact_json,
@@ -83,6 +90,7 @@ from utils.mcp_server.versions import (
     unsupported_version_error,
 )
 from utils.other.endpoints import check_rate_limit_context, check_rate_limit_inline
+from utils.other.list_budget import dispatched_monotonic
 from utils.ladder_v1 import enforce_daily_cap
 from utils.observability.fallback import record_fallback
 
@@ -121,6 +129,15 @@ def _protocol_error_response(msg_id: Any, exc: JsonRpcProtocolError) -> Dict[str
     return create_mcp_error(msg_id, exc.code, exc.message, data=exc.data)
 
 
+def _capabilities(auth_context: MCPAuthContext) -> Dict[str, Any]:
+    return {**MCP_CAPABILITIES, **EVENT_CAPABILITIES} if event_agent(auth_context) else dict(MCP_CAPABILITIES)
+
+
+def _expected_name_header(method: Any, params: Dict[str, Any]) -> Any:
+    """What an ``Mcp-Name`` header must repeat for this message."""
+    return params.get("name") if method == "tools/call" or method in NAMED_EVENT_METHODS else None
+
+
 def _tools_for_scopes(scopes: List[str]) -> List[Dict[str, Any]]:
     scope_set = set(scopes)
     from config.demand_processing import tool_enabled
@@ -141,9 +158,6 @@ def require_tool_scope(auth_context: MCPAuthContext, tool_name: str) -> None:
     required_scope = TOOL_REQUIRED_SCOPE.get(tool_name)
     if required_scope and required_scope not in set(auth_context.scopes):
         raise ToolExecutionError(f"Insufficient scope: {required_scope}", code=-32003)
-
-
-_require_tool_scope = require_tool_scope
 
 
 def _tool_call_analytics(
@@ -238,11 +252,11 @@ def _handle_tool_call(
     result: Optional[Dict[str, Any]] = None
     daily: dict | None = None
     try:
-        require_tool_scope(auth_context, tool_name)
-        # Hosted tool calls share the daily request count. They do not draw
-        # the monthly usage budget.
-        daily = enforce_daily_cap(auth_context.uid)
-        result = execute_tool(auth_context.uid, tool_name, arguments, auth_context=auth_context.memory_context)
+        with tool_metrics.search_execution(tool_name, started_at) as admission:
+            with admission:
+                require_tool_scope(auth_context, tool_name)
+                daily = enforce_daily_cap(auth_context.uid)  # Daily requests only, no monthly usage charge.
+            result = execute_tool(auth_context.uid, tool_name, arguments, auth_context=auth_context.memory_context)
     except ToolExecutionError as e:
         tool_error = e
     except HTTPException as exc:
@@ -532,13 +546,12 @@ def _preflight(
             None,
         )
     if request.mcp_name is not None:
-        expected_name = params.get("name") if method == "tools/call" else None
-        if expected_name != request.mcp_name:
+        if _expected_name_header(method, params) != request.mcp_name:
             return (
                 create_mcp_error(
                     msg_id,
                     -32020,
-                    "Mcp-Name header does not match the tools/call params.name for this message.",
+                    "Mcp-Name header does not match the params.name for this message.",
                 ),
                 None,
             )
@@ -586,7 +599,7 @@ def _handle_control_message(
             _complete_result(
                 {
                     "protocolVersion": negotiate_protocol_version(params.get("protocolVersion")),
-                    "capabilities": dict(MCP_CAPABILITIES),
+                    "capabilities": _capabilities(auth_context),
                     "serverInfo": dict(SERVER_INFO),
                     "instructions": MCP_SERVER_INSTRUCTIONS,
                 },
@@ -616,7 +629,7 @@ def _handle_control_message(
             _complete_result(
                 {
                     "supportedVersions": list(SUPPORTED_PROTOCOL_VERSIONS),
-                    "capabilities": dict(MCP_CAPABILITIES),
+                    "capabilities": _capabilities(auth_context),
                     "serverInfo": dict(SERVER_INFO),
                     "instructions": MCP_SERVER_INSTRUCTIONS,
                     "ttlMs": TOOLS_LIST_TTL_MS,
@@ -724,14 +737,38 @@ def _write_rate_policy(
     return spec.rate_bucket
 
 
+async def _handle_event_message(
+    auth_context: MCPAuthContext,
+    agent: str,
+    message: Dict[str, Any],
+    request: McpRequestContext,
+) -> Optional[Dict[str, Any]]:
+    early, effective_version = _preflight(message, request)
+    if effective_version is None:
+        return early
+    msg_id = message.get("id")
+    params = cast(Dict[str, Any], message.get("params") or {})
+    try:
+        result = await handle_event_method(auth_context, agent, message["method"], params)
+    except JsonRpcProtocolError as exc:
+        return _protocol_error_response(msg_id, exc)
+    return create_mcp_response(msg_id, _complete_result(result, effective_version))
+
+
 async def dispatch_message(
     auth_context: MCPAuthContext,
     message: Dict[str, Any],
     request: McpRequestContext,
 ) -> Optional[Dict[str, Any]]:
     """Handle control messages inline and send tool calls to the DB executor."""
+    if message.get("method") in EVENT_METHODS:
+        agent = event_agent(auth_context)
+        if agent:
+            return await _handle_event_message(auth_context, agent, message, request)
     if message.get("method") != "tools/call":
         return _handle_control_message(auth_context, message, request)
+    # run_blocking copies this into the worker, so time queued there counts against read deadlines.
+    dispatched_monotonic.set(time.monotonic())
     policy = _write_rate_policy(auth_context, message, request)
     if policy is not None:
         try:
@@ -862,12 +899,11 @@ def header_violation_error(
             if mcp_name is not None:
                 raw_params = body.get("params")
                 params: Dict[str, Any] = raw_params if isinstance(raw_params, dict) else {}
-                expected_name = params.get("name") if body.get("method") == "tools/call" else None
-                if expected_name != mcp_name:
+                if _expected_name_header(body.get("method"), params) != mcp_name:
                     return create_mcp_error(
                         body.get("id"),
                         -32020,
-                        "Mcp-Name header does not match the tools/call params.name for this message.",
+                        "Mcp-Name header does not match the params.name for this message.",
                     )
     if header_version:
         declared_versions = (
@@ -1145,19 +1181,14 @@ async def handle_post_request(
         )
 
 
-def _sse_response(responses: List[Dict[str, Any]]) -> StreamingResponse:
-    """Wrap JSON-RPC payloads as ``event: message`` SSE frames."""
-
-    async def event_generator():
-        for resp in responses:
-            yield f"event: message\ndata: {json.dumps(resp, default=str)}\n\n"
-
-    return StreamingResponse(
-        event_generator(),
+def _sse_response(responses: List[Dict[str, Any]]) -> Response:
+    """Return buffered ``event: message`` SSE frames with an explicit Content-Length."""
+    body = "".join(f"event: message\ndata: {json.dumps(resp, default=str)}\n\n" for resp in responses).encode("utf-8")
+    return Response(
+        content=body,
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",
-            "Connection": "keep-alive",
             "X-Accel-Buffering": "no",
         },
     )

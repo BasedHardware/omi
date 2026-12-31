@@ -6,6 +6,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from database.conversation_markers import ConversationMarkersUnavailable
 from routers import users as users_router
 from services.users import data_export, data_export_response
 from utils.other.portability_read import (
@@ -242,15 +243,19 @@ def test_disconnect_during_blocked_read_cancels_context_and_closes_source(monkey
     read_errors = []
     captured_contexts = []
 
-    def _conversations(_uid, *, include_discarded=True, include_recordings=False):
+    def _conversations(_uid, *, include_discarded=True, include_recordings=False, on_read):
         try:
-            yield {'id': 'conv1'}
+            row = {'id': 'conv1'}
+            on_read(row)
+            yield row
             reads.append('read-1')
             read_started.set()
             assert release_read.wait(timeout=10), 'test gate never released'
             check_portability_read()
             reads.append('read-2')
-            yield {'id': 'conv2'}
+            row = {'id': 'conv2'}
+            on_read(row)
+            yield row
         except BaseException as exc:
             read_errors.append(exc)
             raise
@@ -268,6 +273,8 @@ def test_disconnect_during_blocked_read_cancels_context_and_closes_source(monkey
     )
     monkeypatch.setattr(data_export, '_iter_user_subcollection', MagicMock(return_value=iter([])))
     monkeypatch.setattr(data_export, '_iter_user_nested_subcollection', MagicMock(return_value=iter([])))
+    monkeypatch.setattr(data_export, '_list_user_collections', lambda _uid: [])
+    monkeypatch.setattr(data_export, '_iter_user_child_collections', lambda *_args, **_kwargs: iter(()))
     monkeypatch.setattr(data_export.conversations_db, 'iter_all_conversation_photos', MagicMock(return_value=iter([])))
     monkeypatch.setattr(data_export.chat_db, 'iter_all_messages', MagicMock(return_value=iter([])))
 
@@ -459,3 +466,29 @@ def test_source_error_closes_iterator_without_completion(monkeypatch):
     assert closes == [True]
     body = b''.join(m.get('body', b'') for m in sent if m['type'] == 'http.response.body')
     assert b'export_complete' not in body
+
+
+@pytest.mark.parametrize('stream', [False, True])
+def test_export_marker_failure_is_retryable(monkeypatch, stream):
+    monkeypatch.setattr(data_export, 'MemoryService', MagicMock())
+    monkeypatch.setattr(data_export, 'get_user_profile', lambda uid: {})
+
+    def rows(*args, **kwargs):
+        yield {'id': 'verified'}
+        raise ConversationMarkersUnavailable()
+
+    monkeypatch.setattr(data_export.conversations_db, 'iter_all_conversations', rows)
+    response = TestClient(_app_with_export_router()).get('/v1/users/export', params={'stream': stream})
+    error = {'code': 'conversation_markers_unavailable', 'retryable': True}
+    if stream:
+        assert response.status_code == 200
+        assert response.json() == {
+            'profile': {},
+            'conversations': [{'id': 'verified'}],
+            'export_complete': False,
+            'error': error,
+        }
+    else:
+        assert response.status_code == 503
+        assert response.headers['retry-after'] == '5'
+        assert response.json() == {'detail': error}

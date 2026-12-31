@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"maps"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -62,8 +63,12 @@ func TestServeRequiresLiveAdaptersAndSufficientMemory(t *testing.T) {
 		"PUSHD_SPEAKER_LEARNING":             "live",
 		"SPEAKER_LEARNING_TASKS_INVOKER_SA":  "learning@example.iam.gserviceaccount.com",
 		"SPEAKER_LEARNING_TASKS_HANDLER_URL": "https://backend-sync.example/v1/speaker-learning-jobs/run",
-		"PUSHD_SPEAKER_LEARNING_READBACK":    "approved",
 	})
+	_, err = readConfig(liveEnv(base))
+	if err == nil || !strings.Contains(err.Error(), "approved backend-sync learning readback") {
+		t.Fatalf("live speaker learning without readback: %v", err)
+	}
+	base["PUSHD_SPEAKER_LEARNING_READBACK"] = "approved"
 	// Every adapter live is 28 MiB a socket: the default 1000 sockets overrun a 512 MiB pod.
 	_, err = readConfig(liveEnv(base))
 	if err == nil || !strings.Contains(err.Error(), "pod memory limit") {
@@ -73,9 +78,9 @@ func TestServeRequiresLiveAdaptersAndSufficientMemory(t *testing.T) {
 	base["FIRESTORE_PROJECT"] = prodFirestoreProject
 	base["FIRESTORE_DATABASE_ID"] = "omi-uc1"
 	base["PUSHD_MAX_SESSIONS"] = "13"
-	cfg, err := readConfig(liveEnv(base))
-	if err != nil || cfg.mode != modeServe || cfg.adapters.custody != adapterLive {
-		t.Fatalf("valid live custody: mode %q, custody %q, error %v", cfg.mode, cfg.adapters.custody, err)
+	_, err = readConfig(liveEnv(base))
+	if err == nil || !strings.Contains(err.Error(), "PUSHD_DEV_WEBHOOKS=live requires delivery checks") {
+		t.Fatalf("serve with live developer webhooks: %v", err)
 	}
 	for _, key := range []string{"BUCKET_PRIVATE_CLOUD_SYNC", "ENCRYPTION_SECRET", producerProofCoverageKey, "FIRESTORE_DATABASE_ID"} {
 		missing := maps.Clone(base)
@@ -97,7 +102,7 @@ func TestServeMemoryBudgetRefusesSessionsThePodCannotHold(t *testing.T) {
 		t.Fatalf("16 custody sockets (320 MiB of 384 MiB): %v", err)
 	}
 	everything := adapterConfig{custody: adapterLive, appIntegrations: adapterLive, devWebhooks: adapterLive}
-	for sessions, ok := range map[int]bool{13: true, 14: false} {
+	for sessions, ok := range map[int]bool{13: true, 14: false, math.MaxInt: false} {
 		if err := checkServeMemory(everything, sessions, limit); (err == nil) != ok {
 			t.Errorf("%d sockets at 28 MiB: %v", sessions, err)
 		}
@@ -140,7 +145,7 @@ func TestServeMemoryBudgetReadsThePodLimitAndNeverRefusesShadow(t *testing.T) {
 	// 13 sockets fit the default 512 MiB limit but exceed 256 MiB.
 	for limit, refused := range map[string]bool{"": false, "536870912": false, "268435456": true} {
 		base["PUSHD_POD_MEMORY_LIMIT_BYTES"] = limit
-		_, err := readConfig(liveEnv(base))
+		_, err := readAdapterConfig(liveEnv(base), modeServe, 13)
 		if (err != nil) != refused || (err != nil && !strings.Contains(err.Error(), "pod memory limit")) {
 			t.Errorf("serve with pod limit %q: %v", limit, err)
 		}

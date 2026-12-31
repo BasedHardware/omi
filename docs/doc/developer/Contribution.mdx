@@ -26,7 +26,7 @@ When maintainers decline a PR for direction or taste, they cite an invariant ID 
   <Step title="Test Your Changes">
     Add focused tests. Record the commands or manual steps you used to verify the change.
 
-    Before you push, run `make preflight`. Then draft the PR body and run `scripts/pr-preflight --pr-body-file /path/to/draft-pr-body.md` to check invariant citations and any required failure-class declaration. Run `scripts/pr-preflight --suggest` before you draft the body to get the paste-ready invariant section and failure-class guidance. The manifest-backed checks are identical locally and in CI.
+    Before you push, run `make preflight`. Then draft the PR body and run `scripts/pr-preflight --pr-body-file /path/to/draft-pr-body.md` to check invariant citations. Run `scripts/pr-preflight --suggest` before you draft the body to get the paste-ready invariant section. The manifest-backed checks are identical locally and in CI.
   </Step>
   <Step title="Create a Pull Request">
     Submit a PR and specify which issue it relates to. Name any product invariants your change affects.
@@ -61,29 +61,7 @@ Good PRs are easy to review and come with evidence that the change works.
 The repository has more specific rules for some kinds of change. Your agent or `make preflight` will point you to the relevant one; the details are below.
 
 <AccordionGroup>
-  <Accordion title="Fix classification and new checks">
-
-**Classify reactive fixes.** A `fix:` commit responds to a triggering defect
-and must declare exactly one of `Failure-Class: FC-<slug>`, `Failure-Class: new`
-or `Failure-Class: none` in its PR body. Every class belongs to one contract family
-(`.github/failure-class-families.json`); reuse a class in the family before declaring
-`new`. A
-`harden:` commit strengthens a boundary or contract without a triggering
-incident; it may cite a class but needs no declaration. The validator is
-offline and required; its `report` command is advisory and only identifies
-classes eligible for a maintainer to mark `dormant`.
-
-**Keep instance fixes compact.** An existing-class declaration replaces the
-root-cause and durable-guard narrative. Provide that extended narrative only
-when declaring `new`, changing a class's canonical prevention primitive or
-owner, or making a registry-only lifecycle transition. An instance-fix PR never
-edits registry data. To mark a class dormant, a separate registry-only PR sets
-`status` to `dormant` with a UTC ISO-8601 `dormant_since`. When `report` flags a
-recurrence after that timestamp, merge a separate registry-only reopen PR that
-sets `status` to `open` and removes `dormant_since`, then classify the instance
-fix. IDs use stable semantic lower-kebab slugs such as `FC-malformed-doc-read`;
-use `scripts/failure-class prepare` or `explain` for the exact field and
-relevant context.
+  <Accordion title="Bug fixes and new checks">
 
 Temporary Git fixtures must clear the variables reported by
 `git rev-parse --local-env-vars`, plus `GIT_NAMESPACE`, before running Git or
@@ -99,9 +77,9 @@ means the check does not land.
   </Accordion>
   <Accordion title="CI on fork PRs and the backend gate">
 
-**CI on fork PRs**: fork PRs run the cheap checks (Hygiene, Formatting, metadata, affected backend/Python units, Static Contracts, and OpenAPI). App PRs also run `Dart Analyze & Tests` (the analyzer ratchet and regular Flutter tests), including forks without `ci:full`. `Mobile Release Eligibility` fails if selected Flutter coverage did not run and pass. Once maintainers require that status on main, app PRs cannot merge without passing Flutter coverage. Generated-file checks, iOS compile, Android compile and JVM tests, emulator acceptance, seeded journeys, slow backend guardrails, and the Windows Python ACL check still wait for full CI on fork PRs. When a contribution is ready for full review, ask a maintainer to add the `ci:full` label, then use **Re-run all jobs** on the PR's latest commit. CI reads the current labels on rerun; adding a label alone does not start new workflows or cancel an in-flight run. The label persists across new commits, which then get full CI automatically. Heavy aggregate checks name this flow when coverage is deferred.
+**CI on fork PRs**: fork PRs run the cheap checks (Hygiene, Formatting, metadata, affected backend/Python units, Static Contracts, and OpenAPI). App PRs also run `Dart Analyze & Tests` (the analyzer ratchet and regular Flutter tests), including forks without `ci:full`. `Mobile Release Eligibility` fails if selected Flutter coverage did not run and pass. Once maintainers require that status on main, app PRs cannot merge without passing Flutter coverage. Generated-file checks, iOS compile, Android compile and JVM tests, emulator acceptance, seeded journeys, and the Windows Python ACL check still wait for full CI on fork PRs. Slow backend guardrails run in the merge queue and nightly, not on PRs. When a contribution is ready for full review, ask a maintainer to add the `ci:full` label, then use **Re-run all jobs** on the PR's latest commit. CI reads the current labels on rerun; adding a label alone does not start new workflows or cancel an in-flight run. The label persists across new commits, which then get full CI automatically. Heavy aggregate checks name this flow when coverage is deferred.
 
-**Backend hermetic gate**: every PR reports `Backend Hermetic Merge Gate`. Affected full-tier PRs run the backend E2E harness; emulator gauntlets run for their integration inputs, main, and nightly. A cheap-tier fork reports deferral instead of a green heavy-check verdict.
+**Backend hermetic gate**: PRs that touch the backend report `Backend Hermetic Merge Gate`; it is not a required check. Affected full-tier PRs run the backend E2E harness; merge groups that touch the backend run that harness again inside the required `Backend unit suite`; the emulator gauntlets run on the daily schedule and nightly. A cheap-tier fork reports deferral instead of a green heavy-check verdict.
 
 **Behavioral tests execute production behavior.** Source-string assertions are
 static tripwires only; they do not prove lifecycle, concurrency, or integration

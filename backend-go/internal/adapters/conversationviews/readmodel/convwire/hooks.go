@@ -6,13 +6,16 @@ import (
 	"strconv"
 
 	"github.com/google/uuid"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/audiospans"
 )
 
 // ported lists every Python validator and serializer this package reproduces, as
 // "Model.function". schema_gen.go names each model's hooks; one missing here is unproven.
 func ported(hook string) bool {
 	switch hook {
-	case "Conversation._project_capture_coverage", // models/conversation.py
+	case "AudioFile.expand_stored_spans",
+		"Conversation._project_capture_coverage", // models/conversation.py
 		"Conversation._project_excluded_speakers",
 		"Conversation._collect_match_scores",       // writes only the excluded speaker_match_scores
 		"Conversation._validate_match_scores",      // ditto; swallows every error
@@ -46,10 +49,16 @@ func skipValidation(model, field string) bool {
 
 // beforeModel runs a model's custom __init__ preamble and its mode='before' model validators.
 // It copies the map before changing it, as Python's {**data} does.
-func beforeModel(name string, data map[string]any) (map[string]any, error) {
+func beforeModel(name string, data map[string]any, onDamage func()) (map[string]any, error) {
 	switch name {
+	case "AudioFile":
+		file, err := audiospans.File(data, onDamage)
+		if err != nil {
+			return nil, invalid("AudioFile: invalid stored spans")
+		}
+		return file, nil
 	case "Conversation":
-		withIDs, err := legacySegmentIDs(data)
+		withIDs, err := legacySegmentIDs(audiospans.ForDisplay(data, onDamage))
 		if err != nil {
 			return nil, err
 		}

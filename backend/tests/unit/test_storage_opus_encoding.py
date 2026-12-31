@@ -49,6 +49,12 @@ class TestOpusEncodeDecode:
         decoded = storage_mod.decode_opus_to_pcm(opus_data)
         assert len(decoded) == len(pcm_data)
 
+    def test_lower_effort_is_applied_and_decodes_to_the_same_length(self):
+        pcm_data = b''.join(struct.pack('<h', (i * i // 40) % 16000 - 8000) for i in range(16000))
+        fast = storage_mod.encode_pcm_to_opus(pcm_data, complexity=0)
+        assert fast != storage_mod.encode_pcm_to_opus(pcm_data)
+        assert len(storage_mod.decode_opus_to_pcm(fast)) == len(pcm_data)
+
     def test_compression_ratio(self):
         """Opus should achieve at least 5x compression on 5s PCM chunks."""
         # Silence compresses very well; real audio ~10-12x

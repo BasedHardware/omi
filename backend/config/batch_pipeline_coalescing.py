@@ -34,7 +34,7 @@ def window_seconds(entitlement_class: str, *, backlog: bool) -> float:
 
 def enabled() -> bool:
     # Refusing Python intake also stops new holds; accepted holds still drain individually.
-    return os.getenv('BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED', '').strip().lower() == 'true' and not (
+    return os.getenv('BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED', 'false').strip().lower() == 'true' and not (
         python_intake_refused()
     )
 

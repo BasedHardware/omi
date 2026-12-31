@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show AppLifecycleState;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -12,6 +13,9 @@ import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/utils/wal_file_manager.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../support/wait_for_condition.dart';
+import '../support/wal_audio_proof.dart';
 
 class _Listener implements IWalSyncListener {
   @override
@@ -100,6 +104,40 @@ void main() {
         reason: 'later deltas must retain files loaded at startup');
     expect(await File('${documents.path}/${old.filePath}').readAsBytes(), [1, 2, 3]);
   });
+  for (final race in [false, true]) {
+    test('resume retries a locked startup index without a new recording (race=$race)', () async {
+      final releaseRead = Completer<void>();
+      final old = await seedOldRow();
+      final failed = Completer<void>();
+      var loads = 0;
+      final sync = LocalWalSyncImpl(_Listener(), loadWals: () async {
+        if (++loads == 1) {
+          failed.complete();
+          await releaseRead.future;
+          throw const FileSystemException('locked');
+        }
+        return WalFileManager.loadWals();
+      });
+      addTearDown(() async {
+        await sync.stop();
+        (await sync.indexWorkerForTesting)?.close();
+      });
+      sync.start();
+      await failed.future;
+      if (!race) {
+        releaseRead.complete();
+        await pumpEventQueue();
+      }
+      expect(sync.fleetInventoryReady, isFalse);
+      sync.didChangeAppLifecycleState(AppLifecycleState.resumed);
+      sync.didChangeAppLifecycleState(AppLifecycleState.resumed);
+      if (race) releaseRead.complete();
+      await sync.walReady.timeout(const Duration(seconds: 5));
+      expect(loads, 2);
+      expect(sync.testWals.single.filePath, old.filePath);
+      expect(await File('${documents.path}/${old.filePath}').readAsBytes(), [1, 2, 3]);
+    });
+  }
   for (final deltaWriter in [true, false]) {
     test('failed admission persists capture and retries on flush (delta=$deltaWriter)', () async {
       final old = await seedOldRow();
@@ -125,7 +163,7 @@ void main() {
         (await sync.indexWorkerForTesting)?.close();
       });
       sync.start();
-      await pumpEventQueue(times: 30);
+      await waitForCondition(() => loads > 0, 'initial index load attempt');
       expect(loads, 1);
       // Real capture and sealing must run despite the failed startup gate.
       final frame = sync.onFrameCaptured(WalFrame(payload: [7, 8, 9], syncKey: FrameSyncKey.fromIndex(1)));
@@ -205,6 +243,8 @@ void main() {
     old.storage = WalStorage.flashPage;
     old.status = WalStatus.synced;
     old.syncedAt = 1;
+    old.audioEvidence = WalAudioEvidence.serverAudio;
+    old.custodyDigest = confirmedDigest();
     await WalFileManager.saveWals([old]);
     SharedPreferencesUtil().autoRemoveSyncedCopies = true;
     final timers = <_TestTimer>[];
@@ -279,9 +319,13 @@ void main() {
   test('transcript confirmation fails closed when admission prevents its index save', () async {
     await seedOldRow();
     final originalIndex = await File('${documents.path}/wals.json').readAsString();
-    final sync = LocalWalSyncImpl(_Listener(), loadWals: () async => throw StateError('load unavailable'));
+    var attempted = false;
+    final sync = LocalWalSyncImpl(_Listener(), loadWals: () async {
+      attempted = true;
+      throw StateError('load unavailable');
+    });
     sync.start();
-    await pumpEventQueue(times: 30);
+    await waitForCondition(() => attempted, 'initial index load attempt');
     final pending = Wal(
         timerStart: 470,
         codec: BleAudioCodec.opus,

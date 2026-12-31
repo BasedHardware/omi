@@ -13,7 +13,7 @@ UID = 'uid-delete-reminders'
 DUE = datetime(2026, 9, 20, 15, tzinfo=timezone.utc)
 
 
-def _delete_with_tasks(monkeypatch, tasks, vector_batch_fn=None, source_lookup=None):
+def _delete_with_tasks(monkeypatch, tasks, vector_batch_fn=None, source_lookup=None, cascade=True):
     cancelled = []
     monkeypatch.setattr(
         conversations_router.conversations_db, 'get_conversation_raw_snapshot', source_lookup or (lambda *a, **kw: {})
@@ -43,10 +43,11 @@ def _delete_with_tasks(monkeypatch, tasks, vector_batch_fn=None, source_lookup=N
     monkeypatch.setattr(
         conversations_router.action_items_db, 'delete_action_items_for_conversation', lambda uid, cid: len(tasks)
     )
+    monkeypatch.setattr(conversations_router.action_items_db, 'get_action_items', lambda *a, **k: [])
     notifications = ModuleType('utils.notifications')
     notifications.sync_action_item_reminder = lambda **kwargs: cancelled.append(kwargs)
     monkeypatch.setitem(sys.modules, 'utils.notifications', notifications)
-    conversations_router.delete_conversation('conv-1', BackgroundTasks(), cascade=True, uid=UID)
+    conversations_router.delete_conversation('conv-1', BackgroundTasks(), cascade=cascade, uid=UID)
     return cancelled, vectors
 
 
@@ -118,7 +119,17 @@ def test_donor_inventory_read_only_when_canonical_bucket_configured(monkeypatch,
         return {'sync_merged_from': ['donor']}
 
     _delete_with_tasks(monkeypatch, [], source_lookup=lookup)
-    expected = [(UID, 'conv-1', ['id', 'sync_merged_into'])]
+    expected = [(UID, 'conv-1', ['id', 'status', 'sync_merged_into', 'transcript_corrections_moved_to'])]
     if configured:
-        expected.append((UID, 'conv-1', ['sync_merged_from']))
+        expected.append((UID, 'conv-1', ['sync_merged_from', 'unresolved_source_ids']))
     assert reads == expected
+
+
+@pytest.mark.parametrize('cascade', [True, False])
+def test_every_delete_also_looks_at_tasks_linked_only_by_evidence(monkeypatch, cascade):
+    look = []
+    monkeypatch.setattr(conversations_router, 'cancel_unsourced_reminders', lambda *a: look.append(a))
+    monkeypatch.setattr(conversations_router, 'delete_privacy_conversation_audio', lambda *a, **k: None)
+    monkeypatch.setattr(conversations_router, 'settle_interrupted_delete', lambda *a, **k: None)
+    _delete_with_tasks(monkeypatch, [], cascade=cascade)
+    assert look == [(UID, 'conv-1')]

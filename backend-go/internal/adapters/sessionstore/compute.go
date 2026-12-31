@@ -49,6 +49,13 @@ const eligible = `c.route=$1 AND c.capture_end_s-c.capture_start_s <= $3
         AND c.ready_at <= statement_timestamp() AND c.allowance_deadline IS NULL AND c.authorized_at IS NULL
         AND c.attempts < $6 AND (c.state='pending' OR c.lease_until<=statement_timestamp())`
 
+// claimable is everything a claim requires of a seed chunk, over c (chunk), s (session) and t
+// (queue_tenants): $1 route, $3 longest chunk, $6 attempt cap. The claim and the oldest-ready-age
+// sample (AgeSample) share it, so a chunk nobody can claim is never reported as ready.
+const claimable = `s.deleted_at IS NULL AND ` + recordEligible + ` AND ` + eligible + `
+          AND NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid=c.uid AND p.refused)
+          AND (($1<>'gpu' AND NOT ` + failedOnce + `) OR t.entitlement_check_at IS NULL OR COALESCE(c.metadata->>'funding'='byok',false))`
+
 // The three disjoint updates use session_compute_reclaim, session_unfunded_expiry
 // and session_claim_attempts. Keep the same snapshot and clock as the claim.
 const expireClaims = `WITH expired_lease AS (
@@ -118,15 +125,13 @@ func claimSQL(disableAmbientIdleOnly bool, backfill int, aged int) string {
 	// The receipt-order seed can be later than the first capture in its class.
 	// Only a native recording with backfill capacity may pull earlier siblings.
 	const packable = `c.uid=seed.uid AND c.session_id=seed.session_id AND ` + eligible + `
-              AND (($1<>'gpu' AND NOT ` + handedOver + `) OR NOT seed.held OR COALESCE(c.metadata->>'funding'='byok',false))`
+              AND (($1<>'gpu' AND NOT ` + failedOnce + `) OR NOT seed.held OR COALESCE(c.metadata->>'funding'='byok',false))`
 	sameClass := fresh + `=seed.fresh AND ` + priority + `=seed.foreground`
 	return expireClaims + `seed AS (
         SELECT c.uid,c.session_id,c.kind, CASE WHEN s.kind='native_record' THEN (` + openRecording + ` FOR SHARE) END AS generation,` + fresh + ` AS fresh, ` + priority + ` AS foreground,
           t.entitlement_check_at IS NOT NULL AS held
         FROM session_chunks c JOIN sessions s USING(uid,session_id) JOIN queue_tenants t ON t.uid=c.uid COLLATE "default"
-        WHERE s.deleted_at IS NULL AND ` + recordEligible + ` AND ` + eligible + `
-          AND NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid=c.uid AND p.refused)
-          AND (($1<>'gpu' AND NOT ` + handedOver + `) OR t.entitlement_check_at IS NULL OR COALESCE(c.metadata->>'funding'='byok',false))` + onlyFresh + `
+        WHERE ` + claimable + onlyFresh + `
         ORDER BY foreground DESC,fresh DESC,c.received_at,c.chunk_key LIMIT 1
         FOR UPDATE OF c SKIP LOCKED
     ), candidates AS (
@@ -192,6 +197,14 @@ func (s *Store) claimWith(ctx context.Context, query string, route session.Route
 	return out, rows.Err()
 }
 
+// A grant can wait behind a writer until after the lease expires.
+// Lock the matching reservation before comparing its deadline to the database clock.
+const unexpiredLease = `(
+    SELECT lease_until FROM session_chunks
+    WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND state='reserved'
+    FOR NO KEY UPDATE
+) > clock_timestamp()`
+
 // Heartbeat extends a current compute lease.
 func (s *Store) Heartbeat(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, lease time.Duration) (time.Time, error) {
 	if err := a.Err(); err != nil {
@@ -214,15 +227,17 @@ const liveComputeReservation = `c.uid=$1 AND c.chunk_key=$2 AND c.reservation=$3
 		  AND NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid=c.uid AND p.refused)`
 
 // Admission and dispatch must check the same lease and current policy. A chunk
-// that failed on the GPU also waits out a deletion that is queued but not yet
-// applied, so its audio never leaves for a vendor after the owner deleted it.
+// that failed on the GPU or at its first vendor also waits out a deletion that is
+// queued but not yet applied, so its audio never leaves again after the owner deleted it.
 const activeComputeReservation = liveComputeReservation + `
           AND (s.kind<>'native_record' OR c.retention_generation=(` + openRecording + ` FOR SHARE))
-          AND ((c.route<>'gpu' AND NOT ` + handedOver + `) OR COALESCE(c.metadata->>'funding'='byok',false) OR EXISTS (SELECT FROM queue_tenants t WHERE t.uid=$1 AND t.entitlement_check_at IS NULL))
-          AND (NOT ` + handedOver + ` OR (` + visibleSession + `))`
+          AND ((c.route<>'gpu' AND NOT ` + failedOnce + `) OR COALESCE(c.metadata->>'funding'='byok',false) OR EXISTS (SELECT FROM queue_tenants t WHERE t.uid=$1 AND t.entitlement_check_at IS NULL))
+          AND (NOT ` + failedOnce + ` OR (` + visibleSession + `))`
 
-const authorizeSQL = `UPDATE session_chunks c SET authorized_at=statement_timestamp()
-		FROM sessions s WHERE c.authorized_at IS NULL AND ` + activeComputeReservation
+const authorizeSQL = `UPDATE session_chunks c SET authorized_at=clock_timestamp()
+		FROM sessions s WHERE c.authorized_at IS NULL AND ` + unexpiredLease + ` AND ` + activeComputeReservation + `
+ AND (NOT ` + finalTry + ` OR ($4 AND EXISTS (SELECT FROM queue_tenants t WHERE t.uid=$1
+ AND NOT ` + keepNoAudio + ` AND ` + recoveryFences + ` AND ` + addsNothingNew + `)))`
 
 // Authorize is a one-shot grant. A repeated call, including a retry after an
 // ambiguous response, cannot return another grant.
@@ -230,19 +245,15 @@ func (s *Store) Authorize(ctx context.Context, a queue.Admitting, key session.Id
 	if err := a.Err(); err != nil {
 		return false, err
 	}
-	// Do not burn the one-shot grant on an unavailable Firestore read.
-	// Ordinary sessions retain the single-statement path.
-	tag, err := s.pool.Exec(ctx, authorizeSQL+" AND s.journal_generation IS NULL", a.Tenant(), key, token)
-	if err != nil || tag.RowsAffected() == 1 {
-		return tag.RowsAffected() == 1, err
+	var extra bool
+	err := s.pool.QueryRow(ctx, authorizeSQL+" AND s.journal_generation IS NULL RETURNING "+finalTry, a.Tenant(), key, token, s.SecondError).Scan(&extra)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
 	}
-	const probe = `SELECT s.journal_generation FROM session_chunks c,sessions s WHERE
-        c.authorized_at IS NULL AND s.journal_generation IS NOT NULL AND ` + activeComputeReservation
-	if open, checkErr := s.checkedGrant(ctx, a, probe, key, token); !open || checkErr != nil {
-		return false, checkErr
+	if err == nil && extra {
+		s.finalOutcome("granted", 1)
 	}
-	tag, err = s.pool.Exec(ctx, authorizeSQL+" AND s.journal_generation IS NOT NULL", a.Tenant(), key, token)
-	return tag.RowsAffected() == 1, err
+	return err == nil, err
 }
 
 const recheckGPUSQL = `SELECT s.journal_generation FROM session_chunks c, sessions s
@@ -254,63 +265,40 @@ func (s *Store) RecheckGPU(ctx context.Context, a queue.Admitting, key session.I
 	if err := a.Err(); err != nil {
 		return false, err
 	}
-	return s.checkedGrant(ctx, a, recheckGPUSQL, key, token)
-}
-
-func (s *Store) checkedGrant(ctx context.Context, a queue.Admitting, query string, key session.IdempotencyKey, token string) (bool, error) {
 	var generation *int64
-	err := s.pool.QueryRow(ctx, query, a.Tenant(), key, token).Scan(&generation)
+	err := s.pool.QueryRow(ctx, recheckGPUSQL, a.Tenant(), key, token).Scan(&generation)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	if err = s.JournalOpen(ctx, a, generation); err != nil {
-		return false, err
-	}
-	return true, nil
-}
-
-const expireAuthorizedSQL = `WITH expired AS (
-		UPDATE session_chunks c SET state='failed',lease_until=NULL,settled_at=statement_timestamp(),paid=true,
-        retention_ambiguous=CASE WHEN c.kind='native_record' THEN true END
-		WHERE state='reserved' AND authorized_at IS NOT NULL AND lease_until<=statement_timestamp() AND result IS NULL
-		RETURNING uid,` + byokChunk + ` AS byok
-	)
-	INSERT INTO owner_usage(uid,paid_calls) SELECT uid,count(*) FROM expired WHERE NOT byok GROUP BY uid ORDER BY uid
-	ON CONFLICT(uid) DO UPDATE SET paid_calls=owner_usage.paid_calls+excluded.paid_calls`
-
-// ExpireAuthorized settles abandoned paid reservations once, even if no
-// compute workers are polling for their route. A BYOK chunk keeps its paid
-// mark as cost evidence but is not metered against the owner.
-func (s *Store) ExpireAuthorized(ctx context.Context) error {
-	_, err := s.pool.Exec(ctx, expireAuthorizedSQL)
-	if err != nil {
-		return err
-	}
-	for {
-		recovered, err := s.ReplayVendorReceipt(ctx, "")
-		if !recovered || err != nil {
-			return err
-		}
-	}
+	return generation == nil, nil
 }
 
 // Release can only reopen a reservation that never crossed the paid boundary.
 func (s *Store) Release(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, after time.Duration) (bool, error) {
+	return s.release(ctx, a, key, token, after, 0)
+}
+
+// Undeliver reopens a reservation that never reached a worker and gives its attempt back.
+func (s *Store) Undeliver(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, after time.Duration) (bool, error) {
+	return s.release(ctx, a, key, token, after, 1)
+}
+
+func (s *Store) release(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, after time.Duration, refund int) (bool, error) {
 	if err := a.Err(); err != nil {
 		return false, err
 	}
 	tag, err := s.pool.Exec(ctx, `UPDATE session_chunks c SET
 		state=CASE WHEN s.deleted_at IS NOT NULL THEN 'failed' ELSE 'pending' END,
-		reservation=NULL,reserved_at=NULL,lease_until=NULL,
+		reservation=NULL,reserved_at=NULL,lease_until=NULL,attempts=c.attempts-$5::int,
 		settled_at=CASE WHEN s.deleted_at IS NOT NULL THEN statement_timestamp() ELSE c.settled_at END,
 		ready_at=statement_timestamp()+$4::bigint*interval '1 microsecond'
 		FROM sessions s
 		WHERE c.uid=$1 AND c.chunk_key=$2 AND c.reservation=$3 AND c.state='reserved' AND c.authorized_at IS NULL
 		  AND s.uid=c.uid AND s.session_id=c.session_id`,
-		a.Tenant(), key, token, after.Microseconds())
+		a.Tenant(), key, token, after.Microseconds(), refund)
 	return tag.RowsAffected() == 1, err
 }
 
@@ -328,35 +316,40 @@ func (s *Store) DeferAuthorizedGPU(ctx context.Context, a queue.Admitting, key s
 	return tag.RowsAffected() == 1, err
 }
 
-// FailGPU records a definitive failed GPU report. A lease timeout or an
-// ambiguous provider response never reopens an authorized reservation.
+// FailGPU records a definitive failed GPU report. ExpireAuthorized retries a
+// grant whose worker never reported.
 func (s *Store) FailGPU(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, maxAttempts int, terminal bool) (session.State, error) {
 	if err := a.Err(); err != nil {
 		return "", err
 	}
 	var state session.State
+	var seconds float64
 	err := s.pool.QueryRow(ctx, `UPDATE session_chunks c SET
         state=CASE WHEN $5 OR attempts >= $4 THEN 'failed' ELSE 'pending' END,
         reservation=NULL,reserved_at=NULL,lease_until=NULL,authorized_at=NULL,
-        ready_at=statement_timestamp()+LEAST(600, 5 * (1 << LEAST(GREATEST(attempts-1,0),7))) * interval '1 second'
+        ready_at=statement_timestamp()+`+gpuBackoff+`
         FROM sessions s
         WHERE c.route='gpu' AND `+liveComputeReservation+`
-        RETURNING c.state`, a.Tenant(), key, token, maxAttempts, terminal).Scan(&state)
+        RETURNING c.state,c.capture_end_s-c.capture_start_s`, a.Tenant(), key, token, maxAttempts, terminal).Scan(&state, &seconds)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = session.ErrLease
+	}
+	if err == nil && state == session.Failed {
+		s.observeAudio(AudioEvent{Kind: "failed", Seconds: seconds})
 	}
 	return state, err
 }
 
 // SettlementState separates a successful prior commit from a stale token before
 // adapters read an object that a prior completion may already have deleted.
-func (s *Store) SettlementState(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string) (settled bool, err error) {
+func (s *Store) SettlementState(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, transcript bool) (settled bool, err error) {
 	if scopeErr := a.Err(); scopeErr != nil {
 		return false, scopeErr
 	}
 	err = s.pool.QueryRow(ctx, `SELECT settled_at IS NOT NULL FROM session_chunks
-		WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND authorized_at IS NOT NULL`,
-		a.Tenant(), key, token).Scan(&settled)
+		WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND authorized_at IS NOT NULL
+		  AND (settled_at IS NULL OR (`+matchingSettlement+`))`,
+		a.Tenant(), key, token, session.Complete, transcript).Scan(&settled)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = session.ErrLease
 	}

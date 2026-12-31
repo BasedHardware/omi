@@ -29,6 +29,7 @@ ROW = {
 @pytest.fixture
 def database(monkeypatch):
     client = StrictFirestore({CONV_PATH: ROW})
+    monkeypatch.setattr('database._client.db', client)
     monkeypatch.setattr(store, 'db', client)
     monkeypatch.setattr(store, 'get_firestore_client', lambda: client)
     monkeypatch.setattr(routes, 'db', client)
@@ -94,6 +95,7 @@ def test_concurrent_retry_one_paid_call(database, http_client, monkeypatch):
     assert operation['operation_id'] == responses[0].json()['operation_id']
 
 
+@pytest.mark.usefixtures('no_deletion_markers')
 def test_retry_all_replay_is_exact_and_read_before_write(database, http_client, monkeypatch):
     item_id = create_item(database)
     database.rows[('users', UID, 'conversations', 'c2')] = dict(ROW)
@@ -128,6 +130,20 @@ def test_reject_stale_generation_and_owner(database):
         store.claim(UID, 'c1', item_id)
     with pytest.raises(store.ClaimRejected, match='not_found'):
         store.claim('other-owner', 'c1', item_id)
+
+
+@pytest.mark.parametrize(
+    'mark', [{'pre_pairing_quarantined': True}, {'home_hidden_reason': 'pre_account_untrusted_capture'}]
+)
+def test_retry_answers_a_hidden_recording_as_missing(database, http_client, monkeypatch, mark):
+    item_id = create_item(database)
+    database.rows[CONV_PATH] = {**ROW, **mark}
+    before = dict(database.rows)
+    paid = Mock()
+    monkeypatch.setattr(routes, 'run_claimed_retry', paid)
+    assert http_client.post(f'/v1/attention-items/{item_id}/retry').status_code == 404
+    assert database.rows == before
+    paid.assert_not_called()
 
 
 def test_seen_dismiss_and_unknown(database, http_client, monkeypatch):
@@ -563,6 +579,7 @@ def test_dead_letter_and_attention_commit_in_same_strict_transaction(database):
     )
 
 
+@pytest.mark.usefixtures('no_deletion_markers')
 def test_enabled_http_get_shapes(monkeypatch, http_client):
     monkeypatch.delenv('HOME_STEP_PROJECTION', raising=False)
     from database import sync_jobs
@@ -689,6 +706,7 @@ def test_concurrent_reclaim_after_failure_starts_one_new_paid_attempt(database, 
     paid.assert_called_once()
 
 
+@pytest.mark.usefixtures('no_deletion_markers')
 def test_retry_all_failed_attempt_replay_and_new_batch_key(database, http_client, monkeypatch):
     item_id = create_item(database)
     monkeypatch.setattr(
@@ -818,6 +836,7 @@ def test_attention_success_key_replays_after_explicit_reprocess_starts(database)
     assert replay['state'] == 'succeeded'
 
 
+@pytest.mark.usefixtures('no_deletion_markers')
 def test_typed_pending_projection_serializes_rows(monkeypatch, http_client):
     from database import sync_jobs
 

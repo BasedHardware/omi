@@ -16,10 +16,13 @@ Covers the contract from SCA-452 (round 2):
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from datetime import datetime, timezone
-from unittest.mock import MagicMock, patch
+from unittest.mock import DEFAULT, MagicMock, patch
 import json
+import re
 
+from fastapi import BackgroundTasks
 import pytest
 
 import os
@@ -32,8 +35,11 @@ os.environ.setdefault(
 # other suites' account-deletion wipes into real Typesense network attempts
 # (round-2 regression). Each test sets the env it needs via `index_env`.
 
+from config import stt_cap_dispatch
 from database import conversations as conversations_db
+from database import go_conversation_purge, proactivity
 from database import helpers as database_helpers
+from routers import conversations as routes
 from utils.conversations import lifecycle as conversations_lifecycle
 from utils.conversations import typesense_index
 from utils.conversations.typesense_index import (
@@ -80,10 +86,12 @@ def _fake_typesense() -> tuple[MagicMock, dict]:
         return doc
 
     def _delete_filter(params):
-        filter_by = params.get("filter_by", "")
-        quoted = [value for value in filter_by.split("`") if value and ":" not in value and "[" not in value]
-        user_id = quoted[0] if quoted else None
-        to_delete = [doc_id for doc_id, doc in docs_store.items() if doc.get("userId") == user_id]
+        wanted = dict(
+            re.fullmatch(r"(\w+):=`([^`]*)`", clause).groups() for clause in params["filter_by"].split(" && ")
+        )
+        to_delete = [
+            doc_id for doc_id, doc in docs_store.items() if all(doc.get(key) == value for key, value in wanted.items())
+        ]
         for doc_id in to_delete:
             docs_store.pop(doc_id, None)
         return {"num_deleted": len(to_delete)}
@@ -274,6 +282,26 @@ class TestDocumentShape:
         json.dumps(document)
         assert document["structured"]["events"][0]["created_at"] == int(event_at.timestamp())
 
+    @pytest.mark.parametrize(
+        "structured", [None, {}, {"title": "Call"}, {"title": "Call", "category": None}, {"category": " "}]
+    )
+    def test_a_missing_category_is_sent_as_other(self, structured):
+        """The collection requires `structured.category`; without one Typesense refuses the document."""
+        row = {"id": "c7", "created_at": 1788609600, "structured": structured}
+
+        document = build_conversation_index_document(UID, row)
+
+        assert document is not None
+        assert document["structured"] == {**(structured or {}), "category": "other"}
+        assert row["structured"] == structured
+
+    def test_a_stored_category_is_kept(self):
+        row = {"id": "c8", "created_at": 1788609600, "structured": {"category": "work"}}
+
+        document = build_conversation_index_document(UID, row)
+
+        assert document is not None and document["structured"]["category"] == "work"
+
     def test_missing_created_at_is_unindexable(self):
         assert build_conversation_index_document(UID, {"id": "c6"}) is None
         assert build_conversation_index_document(UID, {"id": "", "created_at": 1788609600}) is None
@@ -361,6 +389,18 @@ class TestSync:
 
         assert docs_store == {}
         typesense_client.collections.__getitem__.return_value.documents.upsert.assert_not_called()
+
+    def test_a_conversation_that_became_a_recording_leaves_the_index(self, index_env, mock_typesense):
+        """Why recordings keep their delete call: the v3 backfill marks an indexed conversation as one."""
+        _, docs_store = mock_typesense
+        indexed = _conversation_data()
+        assert sync_conversation_index_after_write(UID, CONVERSATION_ID, firestore_client=_firestore_with_doc(indexed))
+        assert set(docs_store) == {CONVERSATION_ID}
+
+        converted = _firestore_with_doc({**indexed, "recording": True})
+        assert sync_conversation_index_after_write(UID, CONVERSATION_ID, firestore_client=converted) is True
+
+        assert docs_store == {}
 
     def test_missing_firestore_doc_converges_to_delete(self, index_env, mock_typesense):
         _, docs_store = mock_typesense
@@ -451,6 +491,70 @@ class TestDelete:
         assert delete_conversation_index_doc(UID, CONVERSATION_ID) is True
         assert docs_store == {}
 
+    def test_delete_matches_the_owner_as_well_as_the_id(self, mock_typesense):
+        _, docs_store = mock_typesense
+        docs_store[CONVERSATION_ID] = {"id": CONVERSATION_ID, "userId": "other-owner"}
+
+        # Nothing to remove for this owner is still a success: released clients retry.
+        assert delete_conversation_index_doc(UID, CONVERSATION_ID) is True
+        assert set(docs_store) == {CONVERSATION_ID}
+
+    def test_an_id_that_cannot_be_quoted_is_not_sent(self, mock_typesense):
+        typesense_client, docs_store = mock_typesense
+        docs_store[CONVERSATION_ID] = {"id": CONVERSATION_ID, "userId": UID}
+
+        assert delete_conversation_index_doc(UID, f"{CONVERSATION_ID}` || id:=") is False
+        typesense_client.collections.__getitem__.return_value.documents.delete.assert_not_called()
+        assert set(docs_store) == {CONVERSATION_ID}
+
+    def test_delete_route_keeps_204_for_an_unknown_id(self, monkeypatch, mock_typesense):
+        _, docs_store = mock_typesense
+        docs_store[CONVERSATION_ID] = {"id": CONVERSATION_ID, "userId": "other-owner"}
+        db = MagicMock()
+        db.collection.return_value.document.return_value.get.return_value = _Snapshot({})
+        db.collection.return_value.document.return_value.collection.return_value.document.return_value = _Ref(
+            _Snapshot(None)
+        )
+        db.transaction.return_value = _Transaction()
+        monkeypatch.setattr(conversations_db, "db", db)
+        for name in (
+            "delete_pipeline_ledger_row",
+            "invalidate_people_stats_cache",
+            "stop_quiet_check_for_conversation",
+        ):
+            monkeypatch.setattr(conversations_db, name, MagicMock())
+        monkeypatch.setattr(conversations_db, "bump_conversation_epoch", lambda *a, **k: nullcontext())
+        monkeypatch.setattr(conversations_db.speaker_auto_enroll, "retract_conversation", MagicMock())
+        monkeypatch.setattr(conversations_db, "leave_capture_group", MagicMock())
+        monkeypatch.setattr(go_conversation_purge, "delete_document", MagicMock())
+        monkeypatch.setattr(proactivity, "purge_source_items", MagicMock())
+        monkeypatch.setattr(stt_cap_dispatch, "any_execution_admission_enabled", lambda uid: False)
+        monkeypatch.setattr(routes.conversation_tombstones, "is_deleted", lambda uid, cid: False)
+        monkeypatch.setattr(routes.conversation_tombstones, "record_deletion", MagicMock())
+        monkeypatch.setattr(conversations_db, "get_conversation_raw_snapshot", lambda *a, **k: None)
+        monkeypatch.setattr(routes, "has_voice_samples_taught_from", lambda uid, cid: False)
+        monkeypatch.setattr(routes, "_legal_hold_defers_delete", lambda uid: False)
+        monkeypatch.setattr(routes, "destructive_operation_gate", lambda *a, **k: nullcontext())
+        monkeypatch.setattr(routes, "deferred_batch_purges", lambda uid: nullcontext())
+        monkeypatch.setattr(routes.action_items_db, "get_action_items", lambda *a, **k: [])
+        for name in (
+            "delete_owner_prompt_embedding_cache",
+            "delete_privacy_conversation_audio",
+            "delete_conversation_screen_frames",
+            "delete_vector",
+            "delete_transcript_chunk_vectors",
+            "record_product_event",
+        ):
+            monkeypatch.setattr(routes, name, MagicMock())
+        monkeypatch.setattr(routes, "delete_conversation_and_frame_evidence", conversations_db.delete_conversation)
+
+        response = routes.delete_conversation(
+            CONVERSATION_ID, BackgroundTasks(), cascade=False, http_request=None, uid=UID
+        )
+
+        assert response.status_code == 204
+        assert set(docs_store) == {CONVERSATION_ID}
+
     def test_delete_ignores_the_kill_switch(self, mock_typesense, monkeypatch):
         monkeypatch.setenv(typesense_index.CONVERSATION_INDEX_WRITES_ENV, "0")
         _, docs_store = mock_typesense
@@ -466,21 +570,13 @@ class TestDelete:
             pass
 
         ObjectNotFound.__module__ = "typesense.exceptions"
-        failing_doc = MagicMock()
-        failing_doc.delete.side_effect = ObjectNotFound("not found")
-        typesense_client.collections.__getitem__.return_value.documents.__getitem__.side_effect = (
-            lambda doc_id: failing_doc
-        )
+        typesense_client.collections.__getitem__.return_value.documents.delete.side_effect = ObjectNotFound("not found")
 
         assert delete_conversation_index_doc(UID, "missing-conv") is True
 
     def test_typesense_down_does_not_raise_on_delete(self, mock_typesense):
         typesense_client, _ = mock_typesense
-        failing_doc = MagicMock()
-        failing_doc.delete.side_effect = Exception("timeout")
-        typesense_client.collections.__getitem__.return_value.documents.__getitem__.side_effect = (
-            lambda doc_id: failing_doc
-        )
+        typesense_client.collections.__getitem__.return_value.documents.delete.side_effect = Exception("timeout")
 
         assert delete_conversation_index_doc(UID, CONVERSATION_ID) is False
 
@@ -561,9 +657,20 @@ class TestConversationWriteWiring:
         db.collection.return_value.document.return_value.collection.return_value.document.return_value = (
             conversation_ref
         )
+        # The conversation was not deleted: persisting reads an absent deletion marker.
+        absent = MagicMock()
+        absent.document.return_value.get.return_value = _Snapshot(None)
+        db.collection.return_value.document.return_value.collection.side_effect = lambda name: (
+            absent if name == "deleted_conversations" else DEFAULT
+        )
         db.transaction.return_value = _Transaction()
+        users, open_account = db.collection.return_value, MagicMock()
+        open_account.document.return_value.get.return_value = _Snapshot(None)
+        db.collection.side_effect = lambda name: open_account if name == "account_deletions" else users
         monkeypatch.setattr(conversations_db, "db", db)
         monkeypatch.setattr(conversations_db.firestore, "transactional", lambda fn: fn)
+        monkeypatch.setattr(conversations_db, "get_firestore_client", lambda: db)
+        conversation_ref._snapshot.update_time = None
         return sync, delete, conversation_ref
 
     def test_discard_marks_and_syncs(self, wired):
@@ -639,11 +746,119 @@ class TestConversationWriteWiring:
 
         sync.assert_called_once_with(UID, CONVERSATION_ID)
 
+    @pytest.mark.parametrize(
+        "exists,payload,expect_hooks",
+        [
+            pytest.param(False, {"status": "in_progress", "recording": True}, False, id="fresh-in-progress-recording"),
+            pytest.param(True, {"status": "in_progress", "recording": True}, True, id="existing-in-progress-recording"),
+            pytest.param(False, {"status": "in_progress", "recording": False}, True, id="fresh-non-recording"),
+            pytest.param(False, {"status": "completed", "recording": True}, True, id="fresh-completed-recording"),
+        ],
+    )
+    def test_upsert_with_lifecycle_fresh_recording_hook_guard(self, wired, monkeypatch, exists, payload, expect_hooks):
+        sync, _, ref = wired
+        ref._snapshot = _Snapshot({"data_protection_level": "standard"} if exists else None)
+        ref._snapshot.update_time = None
+        stop_quiet = MagicMock()
+        invalidate_stats = MagicMock()
+        emit = MagicMock()
+        monkeypatch.setattr(conversations_db, "stop_quiet_check_for_conversation", stop_quiet)
+        monkeypatch.setattr(conversations_db, "invalidate_people_stats_cache", invalidate_stats)
+        monkeypatch.setattr(conversations_db.summary_delivery, "emit_result", emit)
+
+        conversations_db.upsert_conversation_with_lifecycle(UID, {"id": CONVERSATION_ID, **payload})
+
+        emit.assert_called_once()
+        if expect_hooks:
+            stop_quiet.assert_called_once()
+            invalidate_stats.assert_called_once_with(UID)
+            sync.assert_called_once_with(UID, CONVERSATION_ID)
+        else:
+            stop_quiet.assert_not_called()
+            invalidate_stats.assert_not_called()
+            sync.assert_not_called()
+
+    def test_upsert_with_lifecycle_resets_fresh_recording_on_transaction_retry(self, wired, monkeypatch):
+        sync, _, ref = wired
+        stop_quiet = MagicMock()
+        invalidate_stats = MagicMock()
+        monkeypatch.setattr(conversations_db, "stop_quiet_check_for_conversation", stop_quiet)
+        monkeypatch.setattr(conversations_db, "invalidate_people_stats_cache", invalidate_stats)
+
+        attempts = {"count": 0}
+
+        def retry_once(fn):
+            def run(tx):
+                attempts["count"] += 1
+                ref._snapshot = _Snapshot(None)
+                ref._snapshot.update_time = None
+                fn(tx)
+                # Simulate a contention retry where the row now exists on attempt 2.
+                attempts["count"] += 1
+                ref._snapshot = _Snapshot({"data_protection_level": "standard"})
+                ref._snapshot.update_time = None
+                return fn(tx)
+
+            return run
+
+        monkeypatch.setattr(conversations_db.firestore, "transactional", retry_once)
+
+        conversations_db.upsert_conversation_with_lifecycle(
+            UID, {"id": CONVERSATION_ID, "status": "in_progress", "recording": True}
+        )
+
+        assert attempts["count"] == 2
+        stop_quiet.assert_called_once()
+        invalidate_stats.assert_called_once_with(UID)
+        sync.assert_called_once_with(UID, CONVERSATION_ID)
+
     def test_create_if_absent_syncs_on_create(self, wired):
         sync, _, ref = wired
         ref._snapshot = _Snapshot(None)
 
         assert conversations_db.create_conversation_if_absent_with_lifecycle(UID, {"id": CONVERSATION_ID}) is True
+
+        sync.assert_called_once_with(UID, CONVERSATION_ID)
+
+    @pytest.mark.parametrize(
+        "payload,expect_hooks",
+        [
+            pytest.param({"status": "in_progress", "recording": True}, False, id="fresh-in-progress-recording"),
+            pytest.param({"status": "in_progress", "recording": False}, True, id="fresh-non-recording"),
+            pytest.param({"status": "completed", "recording": True}, True, id="fresh-completed-recording"),
+        ],
+    )
+    def test_create_if_absent_fresh_recording_hook_guard(self, wired, monkeypatch, payload, expect_hooks):
+        sync, _, ref = wired
+        ref._snapshot = _Snapshot(None)
+        invalidate_stats = MagicMock()
+        emit = MagicMock()
+        monkeypatch.setattr(conversations_db, "invalidate_people_stats_cache", invalidate_stats)
+        monkeypatch.setattr(conversations_db.summary_delivery, "emit_result", emit)
+
+        assert (
+            conversations_db.create_conversation_if_absent_with_lifecycle(UID, {"id": CONVERSATION_ID, **payload})
+            is True
+        )
+
+        emit.assert_called_once()
+        if expect_hooks:
+            invalidate_stats.assert_called_once_with(UID)
+            sync.assert_called_once_with(UID, CONVERSATION_ID)
+        else:
+            invalidate_stats.assert_not_called()
+            sync.assert_not_called()
+
+    def test_create_if_absent_syncs_on_already_exists_even_for_recording(self, wired):
+        sync, _, ref = wired
+        ref.written = "EXISTS"
+
+        assert (
+            conversations_db.create_conversation_if_absent_with_lifecycle(
+                UID, {"id": CONVERSATION_ID, "status": "in_progress", "recording": True}
+            )
+            is False
+        )
 
         sync.assert_called_once_with(UID, CONVERSATION_ID)
 
@@ -662,14 +877,35 @@ class TestConversationWriteWiring:
 
         sync.assert_called_once_with(UID, CONVERSATION_ID)
 
-    def test_persist_processing_result_deletes_for_absent_owner(self, wired):
+    @pytest.mark.parametrize(
+        "row,reason",
+        [
+            pytest.param(None, "missing", id="missing"),
+            pytest.param({"deleted": True}, "deleted", id="deleted"),
+            pytest.param(
+                {"is_locked": True, "transcript_segments": {"format": conversations_db.transcript_multipart.FORMAT}},
+                "unknown",
+                id="locked",
+            ),
+            pytest.param({}, "unknown", id="fenced"),
+        ],
+    )
+    def test_persist_processing_result_delete_reason(self, wired, mock_typesense, monkeypatch, row, reason):
+        from database import conversations_v3_fence
+
         sync, delete, ref = wired
-        ref._snapshot = _Snapshot(None)
+        ref._snapshot = _Snapshot(row)
+        if row == {}:
+            monkeypatch.setattr(conversations_v3_fence, "permits", lambda *args, **kwargs: False)
+        delete.side_effect = delete_conversation_index_doc
+        counter = typesense_index.CONVERSATION_TYPESENSE_DELETE.labels(reason=reason, result="zero")
+        before = next(iter(counter.collect())).samples[0].value
 
         assert conversations_db.persist_processing_result_with_lifecycle(UID, {"id": CONVERSATION_ID}) is False
 
         sync.assert_not_called()
         delete.assert_called_once_with(UID, CONVERSATION_ID)
+        assert next(iter(counter.collect())).samples[0].value == before + 1
 
 
 class TestLifecycleWiring:
@@ -756,9 +992,7 @@ class TestFailOpenWiring:
 
         broken_client = MagicMock()
         broken_client.collections.__getitem__.return_value.documents.upsert.side_effect = Exception("typesense down")
-        broken_client.collections.__getitem__.return_value.documents.__getitem__.side_effect = Exception(
-            "typesense down"
-        )
+        broken_client.collections.__getitem__.return_value.documents.delete.side_effect = Exception("typesense down")
         monkeypatch.setattr(typesense_index, "_typesense_client", lambda: broken_client)
         monkeypatch.setattr(typesense_index, "_resolve_default_db_client", lambda: _policy_db())
         # The projection read must be faked like the other I/O seams: against

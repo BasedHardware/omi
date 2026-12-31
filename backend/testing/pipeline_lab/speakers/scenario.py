@@ -330,15 +330,10 @@ class SpeakerScoring:
                 }
             )
         card = score_conversation(self.words, self.truth, turns)
-        keys = (
-            'attribution', 'owner_precision', 'owner_recall', 'named_accuracy', 'named_coverage', 'wrong_name_rate',
-        )  # fmt: skip
         return {
-            **{key: card[key] for key in keys},
+            **card,
             'owner_words': card['owner_claimed'],
-            'words': card['words'],
             'voices': card['predicted_voices'],
-            'truth_voices': card['truth_voices'],
             # The last whole-pass outcome of the run: a scorecard the resolver alone satisfied must not hide a
             # failing final pass.
             'final_pass': self.final_pass[-1] if self.final_pass else None,

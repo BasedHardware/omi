@@ -31,8 +31,9 @@ class _Service extends Fake implements IWalService {
 }
 
 class _Monitor extends CaptureWedgeMonitor {
-  _Monitor()
+  _Monitor({DateTime Function()? now})
       : super(
+            now: now,
             featureGate: () async => true,
             track: (_, __) {},
             bleRetry: (_) async {},
@@ -129,6 +130,51 @@ Map<String, String> _phoneStates<T>(CaptureStallSnapshotBuilder<T> builder, [Lis
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('Settings and the Offline Sync pending chip count the same pending audio once', () async {
+    SharedPreferences.setMockInitialValues({});
+    await SharedPreferencesUtil.init();
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final waiting = _Row(0)..seconds = 16 * 60;
+    final processing = _Row(1)
+      ..status = WalStatus.uploaded
+      ..uploadedAt = now
+      ..seconds = 25 * 60;
+    final service = _Service()..rows.addAll([waiting, processing]);
+    final monitor = _Monitor();
+    final provider = _Uploading(service, monitor);
+    addTearDown(monitor.dispose);
+    addTearDown(provider.dispose);
+    await provider.initialized;
+
+    Future<void> check(int minutes) async {
+      await provider.refreshWals();
+      final pending = pendingWorkRows(service.rows).where((w) => !walIsConversationCopy(w));
+      expect(walSeconds(pending), minutes * 60);
+      expect(provider.missingWalsInSeconds, minutes * 60);
+    }
+
+    await check(41);
+    service.rows.addAll([
+      _Row(1)..storage = WalStorage.sdcard,
+      _Row(2)..conversationId = 'saved',
+      _Row(3)..noteRecordWait(nowSeconds: now, longestServerHint: false),
+      _Row(4)..status = WalStatus.synced,
+      _Row(5)..onDeviceOnly = true,
+    ]);
+    await check(41);
+    processing.serverHeld = true;
+    await check(16);
+    processing.serverHeld = false;
+    processing.uploadedAt = now - 90000;
+    await check(catchUpStaleHandleOff ? 41 : 16);
+    processing.jobPendingConfirmedAt = now;
+    await check(41);
+    processing.status = WalStatus.synced;
+    await check(16);
+    waiting.status = WalStatus.synced;
+    await check(0);
+  });
+
   for (final size in [20, 6800]) {
     testWidgets('$size WALs: Settings skips sorting and upload progress reuses the SyncPage snapshot', (tester) async {
       SharedPreferences.setMockInitialValues({'autoSyncOfflineRecordings': true});
@@ -214,8 +260,8 @@ void main() {
     expect(provider.derivedWals.missingMaterializedForTesting, isFalse);
     expect(provider.backlogChangesForTesting, 1);
     expect(provider.stallBuilderForTesting.entriesCopiedForTesting, lessThan(200));
-    expect(monitor.uploadStall!.pendingCount, 2);
-    expect(monitor.uploadStall!.pendingSeconds, 68010);
+    expect(monitor.backlog.count, 2);
+    expect(monitor.backlog.seconds, 68010);
     expect(before.length, 6800);
     final appended = monitor.latest.phoneWalStates;
     expect(appended.length, 6801);
@@ -262,7 +308,7 @@ void main() {
     Future<void> check() async {
       await provider.refreshWals();
       final newest = service.rows.toList()..sort((a, b) => b.timerStart.compareTo(a.timerStart));
-      expect(monitor.uploadStall?.pendingCount ?? 0, groupRecordingBlocks(newest).length);
+      expect(monitor.backlog.count, groupRecordingBlocks(newest).length);
     }
 
     final bridge = _Row(13);
@@ -290,8 +336,8 @@ void main() {
       views.sync(rows);
       final fold =
           rows.fold(0, (sum, w) => w.status != WalStatus.miss || walIsConversationCopy(w) ? sum : sum + w.seconds);
-      expect(views.missingNonConversationSeconds, fold);
-      expect(views.missingNonConversationSeconds,
+      expect(views.pendingNonConversationSeconds, fold);
+      expect(views.pendingNonConversationSeconds,
           views.missingMembers.fold(0, (sum, w) => walIsConversationCopy(w) ? sum : sum + w.seconds));
     }
 
@@ -333,7 +379,8 @@ void main() {
         if (i % 5 == 0) row.retryCount = i % 4;
         return row;
       }));
-    final monitor = _Monitor();
+    final observedAt = DateTime.utc(2026, 12, 27);
+    final monitor = _Monitor(now: () => observedAt);
     final provider = SyncProvider(walService: service, startBackgroundSync: false, captureWedgeMonitor: monitor);
     addTearDown(monitor.dispose);
     addTearDown(provider.dispose);
@@ -344,9 +391,8 @@ void main() {
           .where((w) => w.status == WalStatus.miss && w.processing == WalProcessing.cloud && w.movingToCloud)
           .toList();
       final newest = eligible.toList()..sort((a, b) => b.timerStart.compareTo(a.timerStart));
-      final oldest = eligible.isEmpty ? null : eligible.map((w) => w.timerStart).reduce((a, b) => a < b ? a : b);
       expect(monitor.backlog.count, groupRecordingBlocks(newest).length);
-      expect(monitor.backlog.oldest, oldest == null ? null : DateTime.fromMillisecondsSinceEpoch(oldest * 1000));
+      expect(monitor.backlog.oldest, eligible.isEmpty ? null : observedAt);
       expect(monitor.backlog.seconds, eligible.fold(0, (sum, w) => w.seconds > 0 ? sum + w.seconds : sum));
       expect(Map.of(monitor.latest.phoneWalStates), {for (final w in eligible) w.id: 'miss:${w.retryCount}'});
       expect(monitor.latest.phoneWalStates.length, eligible.length);

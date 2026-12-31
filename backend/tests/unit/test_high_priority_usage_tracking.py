@@ -3,7 +3,7 @@ Tests for HIGH priority LLM usage tracking (issue #4619).
 
 Verifies that track_usage context managers are properly placed around LLM calls in:
 - goals.py (suggest_goal, get_goal_advice, extract_and_update_goal_progress)
-- knowledge_graph.py (extract_knowledge_from_memory, rebuild_knowledge_graph.process_memory)
+- knowledge_graph.py (extract_kg_from_text, rebuild_knowledge_graph.process_memory)
 - external_integrations.py (generate_comprehensive_daily_summary)
 - notifications.py (generate_notification_message, generate_credit_limit_notification)
 """
@@ -209,7 +209,10 @@ sys.modules["database.action_items"].get_action_items = MagicMock(return_value=[
 sys.modules["database.daily_summaries"].create_daily_summary = MagicMock(return_value="summary-1")
 sys.modules["database.notifications"].get_user_time_zone = MagicMock(return_value="UTC")
 sys.modules["database.notifications"].get_token_only = MagicMock(return_value=None)
-sys.modules["database._client"].db = MagicMock()
+client_mod = sys.modules["database._client"]
+client_mod.db = MagicMock()
+client_mod.get_firestore_client = MagicMock(return_value=client_mod.db)
+client_mod.is_expired_transaction_error = MagicMock(return_value=False)
 
 # --- Don't stub models — it's a real package on disk ---
 # Only add missing attributes if the real modules can't be loaded
@@ -441,7 +444,7 @@ class TestKnowledgeGraphTracking:
         assert count == 2, f"Expected 2 track_usage(KNOWLEDGE_GRAPH) wrappers, found {count}"
 
     def test_extract_knowledge_sets_context(self):
-        """Verify extract_knowledge_from_memory sets context during LLM call."""
+        """Verify extract_kg_from_text sets context during LLM call."""
         captured_ctx = {}
         original_invoke = mock_llm_mini.invoke
 
@@ -454,9 +457,9 @@ class TestKnowledgeGraphTracking:
 
         mock_llm_mini.invoke = capturing_invoke
         try:
-            from utils.llm.knowledge_graph import extract_knowledge_from_memory
+            from utils.llm.knowledge_graph import extract_kg_from_text
 
-            extract_knowledge_from_memory("test-uid-kg", "User likes pizza", "mem-1", "TestUser")
+            extract_kg_from_text("test-uid-kg", "User likes pizza", user_name="TestUser")
             assert captured_ctx.get('feature') == Features.KNOWLEDGE_GRAPH
             assert captured_ctx.get('uid') == "test-uid-kg"
         finally:

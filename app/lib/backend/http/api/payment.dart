@@ -7,10 +7,12 @@ import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/schema/gen/payments_wire.g.dart' as wire;
 import 'package:omi/backend/schema/gen/subscription_usage_wire.g.dart' as subscription_wire;
 import 'package:omi/env/env.dart';
+import 'package:omi/services/billing/checkout_failure.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/storefront_region.dart';
 import 'package:omi/models/new_owner_offer.dart';
 import 'package:omi/models/paywall_decline_offer.dart';
+import 'package:omi/services/auth_service.dart';
 
 /// The body of `POST /v1/payments/checkout-session`. `superwall_paywall` says whether a Superwall
 /// paywall started this checkout; every build that knows the field sends it, true or false, so the
@@ -39,7 +41,18 @@ Future<Map<String, dynamic>?> createCheckoutSession({
   int? trialDays,
   String? currency,
   bool superwallPaywall = false,
+  ApiExecutionSeams? execution,
+  void Function(CheckoutFailure)? onFailure,
 }) async {
+  void fail(CheckoutFailureCode code, [int? status]) {
+    final failure = CheckoutFailure(code, superwall: superwallPaywall, status: status);
+    if (onFailure != null) {
+      onFailure(failure);
+    } else {
+      failure.report();
+    }
+  }
+
   final body = checkoutSessionBody(
     priceId: priceId,
     promotionCode: promotionCode,
@@ -47,36 +60,46 @@ Future<Map<String, dynamic>?> createCheckoutSession({
     currency: currency,
     superwallPaywall: superwallPaywall,
   );
-  var response = await makeApiCall(
+  final response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/payments/checkout-session',
     headers: {},
     method: 'POST',
     body: jsonEncode(body),
+    execution: execution,
+    onNoResponse: (cause) => fail(switch (cause) {
+      ApiNoResponse.authUnavailable => CheckoutFailureCode.authUnavailable,
+      ApiNoResponse.connection => CheckoutFailureCode.connection,
+      ApiNoResponse.timeout => CheckoutFailureCode.timeout,
+      ApiNoResponse.unexpected => CheckoutFailureCode.requestFailed,
+    }),
   );
   if (response == null) return null;
-  if (response.statusCode == 409 || response.statusCode == 400 || response.statusCode == 403) {
-    return _paymentError(response);
+  final status = response.statusCode;
+  if (status != 200) {
+    final refusal = _paymentError(response);
+    fail(CheckoutFailureCode.refusal(refusal['code']), status);
+    return status == 409 || status == 400 || status == 403 || refusal['code'] != null ? refusal : null;
   }
-  if (response.statusCode == 200) {
-    final jsonResponse = jsonDecode(response.body) as Map<String, dynamic>;
-    final generated = wire.GeneratedPaymentCheckoutSessionResponse.fromJson(jsonResponse);
-    Logger.debug('createCheckoutSession response: ${response.body}');
-
-    // Check if this is a reactivation response
-    if (generated.status == 'reactivated') {
-      if (generated.message == null || generated.nextBillingDate == null) {
-        return null;
-      }
-      return {'status': generated.status, 'message': generated.message, 'next_billing_date': generated.nextBillingDate};
-    }
-
-    // Otherwise, it's a checkout session
-    if (generated.url == null || generated.sessionId == null) {
+  final wire.GeneratedPaymentCheckoutSessionResponse generated;
+  try {
+    generated =
+        wire.GeneratedPaymentCheckoutSessionResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
+  } catch (_) {
+    fail(CheckoutFailureCode.invalidBody, status);
+    return null;
+  }
+  if (generated.status == 'reactivated') {
+    if (generated.message == null || generated.nextBillingDate == null) {
+      fail(CheckoutFailureCode.missingReactivation, status);
       return null;
     }
-    return {'url': generated.url, 'session_id': generated.sessionId};
+    return {'status': generated.status, 'message': generated.message, 'next_billing_date': generated.nextBillingDate};
   }
-  return _codedRefusal(response);
+  if (generated.url == null || generated.sessionId == null) {
+    fail(CheckoutFailureCode.missingSession, status);
+    return null;
+  }
+  return {'url': generated.url, 'session_id': generated.sessionId};
 }
 
 /// Any other status that still carries a coded refusal (e.g. a retryable Google Play check); else null.
@@ -113,6 +136,10 @@ Map<String, dynamic> paymentErrorFromBody(int statusCode, String body) {
     // Not JSON: the caller shows its own text.
   }
   message = message?.trim();
+  if (message == monthlyProCodeDetail) {
+    code = 'monthly_only';
+    message = null;
+  }
   if (message != null && _bareCode.hasMatch(message)) {
     code ??= message;
     message = null;
@@ -329,6 +356,37 @@ Future<bool> acceptCancelFlowOffer(String? reason) async {
   }
 }
 
+/// Only clients with the paid renewal step call this endpoint. No price is sent back.
+Future<wire.GeneratedPaidRenewalOfferResponse?> getPaidRenewalOffer() => _paidRenewal();
+
+Future<bool> acceptPaidRenewalOffer(String quoteId) async {
+  if (quoteId.trim().isEmpty) return false;
+  final applied = await _paidRenewal(quoteId: quoteId);
+  return applied != null &&
+      applied.experiment == 'cancel-paid-renewal' &&
+      applied.arm == 'offer' &&
+      applied.quoteId == quoteId;
+}
+
+Future<wire.GeneratedPaidRenewalOfferResponse?> _paidRenewal({String? quoteId}) async {
+  final request = quoteId == null ? null : wire.GeneratedPaidRenewalOfferRequest(quoteId: quoteId);
+  try {
+    final response = await makeApiCall(
+      url: '${Env.apiBaseUrl}v1/payments/paid-renewal-offer',
+      headers: {},
+      method: request == null ? 'GET' : 'POST',
+      body: request == null ? '' : jsonEncode(request.toJson()),
+      shareGet: false,
+      retries: 0,
+      timeout: Duration(seconds: request == null ? 8 : 30),
+    );
+    if (response == null || response.statusCode != 200) return null;
+    return wire.GeneratedPaidRenewalOfferResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
+  } catch (_) {
+    return null;
+  }
+}
+
 /// The monthly-to-yearly switch for this reader; with [preview], Stripe's charge today and renewal
 /// date. Null when it cannot be read: the offer is optional and never throws into its host screen.
 /// This build can show the switch price test's first-year price, so it always says so.
@@ -458,7 +516,6 @@ Future<Map<String, String>?> createCustomerPortalSession() async {
     final generated = wire.GeneratedCustomerPortalSessionResponse.fromJson(
       jsonDecode(response.body) as Map<String, dynamic>,
     );
-    Logger.debug('createCustomerPortalSession response: ${response.body}');
     return {'url': generated.url};
   }
   return null;
@@ -513,6 +570,13 @@ class PrepaidCodeRedemption {
   final int months;
 }
 
+/// A code is for the account that typed it: once another one signs the requests, nothing is sent, repeated or taken as
+/// an answer. The signing account changes before the app clears the state of the last one.
+bool Function() _sameSigner() {
+  final uid = AuthService.instance.signingUid;
+  return () => AuthService.instance.signingUid == uid;
+}
+
 /// Redeems a prepaid code for the signed-in user. Failures carry the server's reason code in
 /// `problem.detail` (invalid_code, code_used, code_expired, has_plan, not_prepaid, not_eligible, try_again).
 Future<ApiResult<PrepaidCodeRedemption>> redeemPrepaidCode(String code, {ApiSend? send}) async {
@@ -527,6 +591,7 @@ Future<ApiResult<PrepaidCodeRedemption>> redeemPrepaidCode(String code, {ApiSend
       body: jsonEncode({'code': trimmed}),
     ),
     send: send,
+    canSend: _sameSigner(),
     decode: (body) {
       final decoded = jsonDecode(body);
       if (decoded is! Map<String, dynamic>) throw const FormatException('prepaid code response');
@@ -554,6 +619,7 @@ Future<ApiResult<PrepaidCodeRedemption>> claimShopifyGrant(String token, {ApiSen
       body: jsonEncode({'token': trimmed}),
     ),
     send: send,
+    canSend: _sameSigner(),
     decode: (body) {
       final decoded = jsonDecode(body);
       if (decoded is! Map<String, dynamic>) throw const FormatException('shopify grant claim response');

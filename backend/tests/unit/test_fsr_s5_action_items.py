@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
+from database import conversation_markers
 from fastapi.encoders import jsonable_encoder
 from redis.exceptions import ConnectionError
 
@@ -76,6 +77,7 @@ class Query:
 
 @pytest.fixture
 def installed(monkeypatch):
+    monkeypatch.setattr(conversation_markers, 'deleted_ids', lambda uid, ids, **kw: set())
     fake = Redis()
     reads = [0]
     rows = [
@@ -99,6 +101,7 @@ def installed(monkeypatch):
             collection=lambda _: SimpleNamespace(document=lambda _: SimpleNamespace(collection=lambda _: query))
         ),
     )
+    monkeypatch.setattr(db, '_of_marked_recording', lambda *_: False)
     monkeypatch.setattr(cache, '_redis', lambda: fake)
     monkeypatch.setattr(router, 'enforce_stale_client_list_refusal', lambda *_: None)
     monkeypatch.setattr(router, 'enforce_hot_client_list_ceiling', lambda *_: None)

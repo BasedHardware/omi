@@ -170,7 +170,7 @@ void main() {
         expect(hold.isHeld(other), isTrue);
         expect(hold.isHeld(tail), isFalse);
         expect(hold.label(tail), header);
-        expect(refreshes, 1);
+        expect(refreshes, foreground ? 1 : 0);
         hold.dispose();
       });
     });
@@ -459,6 +459,28 @@ void main() {
     });
   }
 
+  test('in the background held files never fetch flags and still release at the cap', () {
+    fakeAsync((time) {
+      var wakes = 0;
+      var refreshes = 0;
+      final hold = MobileBatchUploadHold(
+        enabled: () => true,
+        wake: () => wakes++,
+        now: () => _start.add(time.elapsed),
+        refreshFlags: () async => refreshes++,
+      )..setPreview(true);
+      _publish(hold, _wal(1, 7));
+      expect(refreshes, 1);
+      hold.setForeground(false);
+      time.elapse(const Duration(seconds: 299));
+      _publish(hold, _wal(2, 7));
+      expect(refreshes, 1);
+      expect(wakes, 0);
+      time.elapse(const Duration(seconds: 1));
+      expect(wakes, 1);
+    });
+  });
+
   test('held files refresh the kill switch at most once a minute and release as soon as refresh completes', () {
     fakeAsync((time) {
       var enabled = true;
@@ -469,7 +491,6 @@ void main() {
         enabled: () => enabled,
         wake: () => wakes++,
         now: () => _start.add(time.elapsed),
-        foreground: false,
         refreshFlags: () async {
           refreshes.add(time.elapsed);
           if (refreshes.length == 2) {
@@ -477,7 +498,7 @@ void main() {
             enabled = false;
           }
         },
-      );
+      )..setPreview(true);
       final file = _wal(1, 7);
       _publish(hold, file);
       time.elapse(const Duration(seconds: 59));
@@ -735,6 +756,46 @@ void main() {
       final headers = UploadTrace(now: () => now).holdHeadersAtSend(traces.single, holdEnabled: false);
       expect(headers['X-Omi-Upload-Hold'], 'none');
       expect(headers['X-Omi-Upload-Wal-Seal-Age-Ms'], hasSeal ? '30000' : null);
+    });
+  }
+
+  for (final single in [true, false]) {
+    test('${single ? 'a single upload' : 'a drain'} names the files that had been lost from the list', () async {
+      final directory = await custodyDirectory();
+      addTearDown(() => directory.delete(recursive: true));
+      final traces = <String>[];
+      final now = _start.add(const Duration(days: 3));
+      final gate = SyncUploadGate(
+        limiter: SyncRateLimiter.instance,
+        fairUseStatusLoader: () async => {'stage': 'none'},
+        uploader: (files,
+            {onUploadProgress,
+            conversationId,
+            captureEvidence,
+            recordingSessionId,
+            audioStartSeconds,
+            audioEndSeconds,
+            claimLiveCapture = false,
+            geolocation}) async {
+          traces.add(UploadTrace.instance.take(files.first.path)!.trace);
+          return UploadFilesResult.queued('synthetic-job');
+        },
+      );
+      final ledger = await custodyLedger(gate: gate, now: () => now);
+      final wals = [
+        for (final (id, lost) in [
+          (1, true),
+          if (!single) ...[(31, true), (61, false)]
+        ])
+          Wal.fromJson({..._wal(id, 30).toJson(), if (lost) 'recovered_orphan': true}),
+      ];
+      for (final wal in wals) {
+        await File('${directory.path}/${wal.filePath}').writeAsBytes([1, 0, 0, 0, 1]);
+        await ledger.addExternalWal(wal, admittedGeneration: ledger.sessionGeneration);
+      }
+      single ? await ledger.syncWal(wal: (await ledger.getAllWals()).single) : await ledger.syncAll();
+      final returned = [for (final trace in traces) RegExp(r';returned=(\d+)$').firstMatch(trace)?.group(1)];
+      expect(returned.map((n) => int.parse(n!)).fold(0, (sum, n) => sum + n), single ? 1 : 2, reason: '$traces');
     });
   }
 

@@ -2835,6 +2835,42 @@
       ]
     },
     {
+      "collectionGroup": "recording_part_jobs",
+      "queryScope": "COLLECTION_GROUP",
+      "fields": [
+        {
+          "fieldPath": "state",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "review_at",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "session_audio_purge_jobs",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "last_outcome",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "original_owner",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
       "collectionGroup": "sync_backfill_pending",
       "queryScope": "COLLECTION",
       "fields": [
@@ -7201,6 +7237,29 @@
       ]
     },
     {
+      "collectionGroup": "conversations",
+      "fieldPath": "retained_without_transcription_at",
+      "ttl": false,
+      "indexes": [
+        {
+          "queryScope": "COLLECTION",
+          "order": "ASCENDING"
+        },
+        {
+          "queryScope": "COLLECTION",
+          "order": "DESCENDING"
+        },
+        {
+          "queryScope": "COLLECTION",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "queryScope": "COLLECTION_GROUP",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
       "collectionGroup": "fair_use_events",
       "fieldPath": "case_ref",
       "ttl": false,
@@ -7575,6 +7634,11 @@
           "order": "ASCENDING"
         }
       ]
+    },
+    {
+      "collectionGroup": "recording_facts",
+      "fieldPath": "expires_at",
+      "indexes": []
     },
     {
       "collectionGroup": "llm_gateway_attempts",

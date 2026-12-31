@@ -198,7 +198,9 @@ extension SettingsContentView {
     gmailMemoriesSaved = 0
   }
 
-  func readGmail() async {
+  func readGmail() async { await RecordingOwnerScope.forCurrentSession { await importGmail() } }
+
+  private func importGmail() async {
     let readGeneration = gmailReadGeneration
     isReadingGmail = true
     gmailReadError = nil

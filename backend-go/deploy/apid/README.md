@@ -178,14 +178,22 @@ marks update-policy. A route graduates in the PR that deletes its handler, after
 - There is no inverse to Python. `wave_plan.py plan` and `canary.py plan` refuse
   `--to-weight` below 100 for a graduated route and for a wave that holds one. Roll back apid
   (the previous image), or revert the deletion and deploy `backend` before moving the map.
-- A wave is one URL-map rule, so waves 2B, 2C and 2E also lose the planner inverse for
+- A wave is one URL-map rule, so waves 2A, 2B, 2C and 2E also lose the planner inverse for
   their other routes until the graduated ones have a rule of their own. A `gate` `ROLLBACK`
   on those waves cannot be planned.
 - `wave_plan.py restore` (back to the pre-conversion map) refuses a saved map that would send
   a graduated route to a Python that no longer serves it.
 - Their app-client contract lives in `backend/scripts/openapi_go_app_client.json`. A contract
   change is made there and in Go.
-- Dev runs no apid: these routes answer 404 or 405 there and on a local Python backend.
+- The dev project's own Python backend and local Python return 404 or 405 for these routes.
+  The public api.omiapi.com host forwards to the production load balancer.
+- Wave 2B `GET /v1/candidates/control` and `GET /v1/static-map` graduated on `2026-12-30`
+  (`SCA-10339` comment `01a2c867-16db-7574-a254-da002e67e9b9`): `6/6` ready `apid` pods serving
+  `1d988d65ba64` (`sha256:3368fcd9030b1df7a64cd9c35921ddef382a77c3e044364125e06df0257a47ed`,
+  including `#31632`) ran cleanly at 100% for over 4 hours (`2026-12-30T15:00Z`–`19:22Z`,
+  exceeding the 2 h Tier-1 window) with zero `5xx` responses (`p99 = 100 ms` on
+  `/v1/candidates/control`, `p99 = 900 ms` on `/v1/static-map`, well within Wave 2B's
+  `20000 ms` SLO) and zero matching `GET` requests on Cloud Run `backend`.
 
 ## Domain-unit waves
 
@@ -583,15 +591,17 @@ BigQuery sink, same window). Each URL goes through (i) the wave's rule, simulate
   (`X-App-Platform` `ios`/`android`, sent on every app request); no guard here covers that yet.
 - **P2's guards:** `GET /v1/conversations/count` and `/hidden-noise-counts` with `status_poll`
   present go to Python. P2's template also matches those literal segments, and apid serves its
-  own count handlers there, which differ from Python's.
+  own count handlers there, which differ from Python's. A request with `X-Omi-Apid-Fallback: 1`
+  goes to Python too: it is a poll Go handed over (`pairing_unknown`).
 - **Units and env:** P1 and P2 add no unit of their own. The cumulative allowlist contract,
   though, makes their install carry everything before them, including `synchttp-receipts-wait`
   and its Cloud SQL env. Their install therefore follows receipts-wait's own approved install. Their env pins apid's conversation settings to the serving backend's, read at `ro-prod` 2026-12-15T12:32-12:43Z (`test_wave_plan.py` `PROD_BACKEND`), and the `conversation-reads` precondition re-reads them at every stage. The chart now accepts those names.
 
-**D1, plain detail (SCA-9171).** Start at zero. Before applying D1, verify every
-serving apid runs the enrichment handoff in routes mode on the production Firestore
+**D1, plain detail (SCA-9171).** Start at zero. Before applying D1 or P2, verify every
+serving apid runs an image with #30751 (it hands over `enrichment_owed` and `pairing_unknown`,
+and serves a merge chain past a quarantined donor) in routes mode on the production Firestore
 plane with read-only activity recording off. Use the matching planner and check
-that priority 195 sends `X-Omi-Apid-Fallback: 1` to the Python backend.
+that priority 195 (D1) or 155 (P2) sends `X-Omi-Apid-Fallback: 1` to the Python backend.
 The first guard keeps translations (either parameter present), `/live`, `/count` and
 `/hidden-noise-counts` on Python. P2 then gets its exact `status_poll=1` at its existing
 weight. D1's second guard sends every remaining `status_poll` and explicit open
@@ -607,15 +617,17 @@ paid-lock repair and the deferred enrichment lease. Require sampled zero refusal
 both `detail paid_lock_heal` and `detail enrichment_owed`. Missing or positive
 counts hold D1.
 
-For a bare GET only, once a gated, read-only snapshot finds enrichment due, apid
-forwards once to the pinned HTTPS API host with the fallback header. Python checks
+Once a gated, read-only snapshot finds enrichment due, an account only Firebase Auth can
+date (`pairing_unknown`) or a device-sync copy beside live lines, and the query has only `source`,
+`include_discarded` or `status_poll`, apid forwards once with the same query to the pinned HTTPS API
+host with the fallback header. Python checks
 the original credential and deletion state again, reads the current row and owns
 all writes. This costs a second read path on those requests. The header grants
 no authority and never marks an explicit open. A marked request reaching Go
 fails closed. The handoff shares a 25 s budget from request start under the 30 s
 load balancer timeout. Watch `omi_apid_conversation_detail_fallback_total`
-alongside HTTP outcomes and refused reads. A handoff is an attempt and Python
-can still return an error. Roll D1 to zero before reverting the image or guard.
+alongside HTTP outcomes and refused reads. It counts decisions to hand over, not
+requests sent, and Python can still return an error. Roll D1 and P2 to zero before reverting the image or guard.
 
 ### Prerequisites per wave
 
@@ -709,6 +721,15 @@ projects N matching jobs and checks the deletion marker once for nonempty pages,
 versus Python's N query hits and N job rereads. Both incur the same empty-query minimum
 and share admission. The manifest writes no documents and never opens audio objects.
 
+A job's optional `local_replay_refused_at` is Unix seconds. Skip the job for 24 hours
+after that time, tolerating one minute of clock skew. Continue from the last owned
+job read, including a skipped tail. Released phones stop on empty pages, so a full
+deferred page can trigger up to seven further page reads per request. At the limit
+return the cursor and increment `omi_held_replay_scan_limit_total`. Each nonempty
+page costs at most 101 reads. `omi_held_replay_deferred_units_total` counts repeated
+observations and `omi_held_replay_deferred_oldest_age_seconds` reports the oldest
+skipped capture in the latest request. Roll out the reader before the writer.
+
 ### Developer conversation cards
 
 `wave_plan.py values --wave developer-cards` loads the exact GET under routed-write
@@ -756,9 +777,12 @@ one expected half-window sample at 10% after success sampling.
 The separate `mcp-read-post` wave matches POST on exactly `/v1/mcp` and
 `/v1/mcp/sse` at weight zero. Clients need no routing headers. The bounded
 JSON body selects the destination before admission. Go serves discovery and
-18 reads. Python handles any request containing another tool, an unknown
-method, or a search that needs vectors. A batch always has one owner for
-authentication, revocation, rate limits, activity and execution.
+16 reads. Python handles any request containing another tool, an unknown
+method, `search_conversations`, `search_memories`, or a search that needs vectors.
+`OMI_GO_MCP_SEARCH_FORWARD=false` returns those two searches to Go, which sorts
+newest first and loses Python's relevance ranking. Use it only when Python search
+is failing. A batch always has one owner for authentication, revocation, rate limits,
+activity and execution.
 
 The chart and binary require `APID_MCP_FALLBACK_ORIGIN` to match the pinned
 HTTPS origin of backend-integration. A fresh direct connection avoids the
@@ -806,7 +830,15 @@ Rollout order (Release; verify before queueing/merging this PR — do NOT set `D
    (applied 2026-12-20T16:12:53Z, SCA-4373; [prerequisites](#prerequisites-per-wave)). Verify direct origin reachability, staging bucket lifecycle/permissions,
    matching protected-owner/encryption secrets, and `wave_plan.py drift` clean, then run
    `gcp_backend.yml` `mode=apid-image-only` and `mode=apid-install` (weight 0, `--rollback-on-failure`).
-5. Ramp `wave_plan.py plan --wave sync-upload` `0 -> 10 -> 100` (15m gate per R-20261215-01).
+5. Before the first step, also to 10:
+   - On a test account, with the weight still at 0, call apid's direct origin. Upload audio of two conversations
+     in one request, delete one conversation and send the same request again: the committed job is answered.
+     Delete the other one and send it again: 409 once the purge is done. Then send new audio: it is accepted.
+   - Keep the share of 409 and of 503 on POST `/v2/sync-local-files` for the last 24 hours on backend-sync, so
+     both can be compared with apid's from the first step on.
+   - apid does not refuse an owner of the `no-server-text` cohort as Python's route does. Add that first, or their
+     uploads wait in `session-staging/`, which keeps them 14 days, instead of on the phone.
+6. Ramp `wave_plan.py plan --wave sync-upload` `0 -> 10 -> 100` (15m gate per R-20261215-01).
    Rollback: plan weight back to `0` (`inverseWeight: 0`) first; keep
    `GO_BATCH_SESSION_RECEIPT_LOOKUP='on'` until admitted upload retries drain, then set `'off'`.
 
@@ -1051,7 +1083,10 @@ write_map() {
      `OMI_LIST_LEAN_SKIP_ENABLED`, `HOME_NEUTRAL_MINIMUM_TITLES` and C4's four Home switches;
    - `DELETION_MARKER_FOUND_CACHE` not set to a false word (its unset default is on);
    - a `HomeConfig` key, `FSR_CONVERSATION_CURSOR_TTL_SECONDS`, `FSR_DELETION_NEGATIVE_TTL_SECONDS` or
-     `HTTP_GET_TIMEOUT` whose value differs verbatim from apid's (absent on both is equal);
+     `HTTP_GET_TIMEOUT` whose value differs verbatim from apid's (absent on both is equal).
+     `OMI_HOME_VISIBILITY_INDEX_ENABLED` and `OMI_HOME_VISIBILITY_INDEX_PERCENT` are only reported
+     for the capture poll and the detail reads, which never consult them. They still refuse a wave
+     that routes a broader `GET /v1/conversations`;
    - a mirrored `FIRESTORE_READ_LEVERS` entry (`conversation_list_cursor`,
      `conversation_list_bookmark`, `conversation_list_bookmark_shadow`, `deletion_marker_cache`)
      that is partial (1-99: Go has no per-uid cohort hash) or differs from apid's. apid without the
@@ -1154,3 +1189,61 @@ Only POST on `/v1/users/migration/batch-requests` splits between backend-sync an
 The original backend-sync rule remains below it for other methods and rollback. Observe
 against backend-sync at 10%, advance to 100% only after the gate passes, and plan to zero
 to remove just the POST rule.
+
+### Offline Go-default candidate (SCA-10339, R-20261230-02)
+
+Use the exact serving revisions. From the repo root, with a private scratch directory
+in `$D`, a fingerprinted Python-default URL map in `$D/saved.json`, and sanitized
+load balancer shapes in `$D/shapes.jsonl`. Active Go rules must already be method-scoped
+routeRules. A carried methodless Go path rule also takes OPTIONS, so re-plan those waves
+separately and take a fresh snapshot before attempting the inversion.
+
+```sh
+OMI_ROLE=all backend/.venv/bin/python backend-go/tools/routeburndown/python_routes.py > "$D/python.json"
+(cd backend-go && go run ./cmd/apid --dump-routes --mode=all) > "$D/go.json"
+cd backend-go/deploy/apid
+python3 wave_plan.py convert "$D/saved.json" --default-backend apid \
+  --apid "$D/go.json" --python "$D/python.json" > "$D/candidate.json"
+python3 wave_plan.py diff "$D/saved.json" "$D/candidate.json" --replay "$D/shapes.jsonl" \
+  --apid "$D/go.json" --python "$D/python.json"
+python3 graduate.py next --map "$D/saved.json" --apid "$D/go.json" --python "$D/python.json"
+```
+
+Each JSON line represents one distinct shape, e.g.
+`{"method":"GET","path":"/v1/conversations","query":"limit=1","headers":[["x-example","test"]]}`.
+Preserve routing-relevant query encoding, repeated fields and header presence. Use synthetic
+identifiers and no credentials. The replay compares weighted targets for the union of both dumps,
+rule boundaries, predicates and supplied shapes. Only an unknown path moving from the Python
+default to Go is exempt. Existing rules (including sync, integration, listen and Go slices)
+win first. One OPTIONS fallback protects preflights. Only dynamic siblings share a literal
+resource prefix, so unknown descendants of that prefix can still reach Python. Dark Go routes
+and other methods on known paths retain their old Python fallback. The generator refuses
+more than 90 templates, 900 rules or 900 predicates.
+
+This is an offline candidate only. Zero moves on samples cannot establish 24-hour coverage
+or HTTP 404 behavior. Release must verify complete 24-hour coverage, validate the map with
+Google, and retain the saved map for fingerprint-checked `restore`. Check the rendered release against the same inventories:
+
+```sh
+python3 wave_plan.py guard "$D/candidate.json" "$D/apid.yaml" --apid "$D/go.json" --python "$D/python.json"
+```
+
+For an apid default the guard regenerates the Python exceptions and checks routed units
+against the rendered allowlist. Missing dumps fail closed. The install workflow still needs
+to supply both dumps before the flip. Do not apply this candidate or bypass the guard.
+Python backfills remain open.
+
+`graduate.py list` shows every route. The weight is the highest observed slice, including
+wave query predicates. It does not prove whole-route graduation. Supply `--revision SHA`
+and `--evidence FILE` for traffic ranking and qualification. The private JSON input is
+`{"revision":"SHA","routes":{"GET /v3/memories":{"oracleGreen":true,"goRequests":10,"pythonRequests":0,"qualifiedAt":null}}}`.
+Use the merged oracle result for that revision. Registration in `parity/port_goldens/units.json`
+alone proves nothing. A UTC `qualifiedAt` attests **all** R-20261222-01 item 2 conditions,
+including the declared sample, time, safety and rollback checks. Null means checked and
+not yet qualified. Omission means unknown. At 24 hours after qualification, cleanup takes
+precedence over any new port. Set `cleanupVerified` only with evidence that both the switch
+and Python fallback are gone. The tool recommends work and grants no ramp or deletion authority.
+
+`test_prod_env.py` runs in the shared local and CI check manifest. It compares Helm output
+against the composed production overlay for backend, sync and integration, including Secret
+Manager references and versions. Live-only values still need serving-revision checks.

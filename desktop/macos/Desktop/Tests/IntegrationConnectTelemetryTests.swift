@@ -14,8 +14,11 @@ import XCTest
 final class IntegrationConnectTelemetryTests: XCTestCase {
   private typealias CapturedEvent = (name: String, properties: [String: Any])
   private var captured: [CapturedEvent] = []
+  private var owner: RuntimeOwnerAuthorityTestFixture?
 
   override func setUp() async throws {
+    owner = RuntimeOwnerAuthorityTestFixture()
+    await owner?.establish(authOwnerID: "integration-connect-owner")
     captured = []
     AnalyticsManager.shared.setIntegrationConnectTelemetryCaptureForTests { [weak self] name, properties in
       self?.captured.append((name, properties))
@@ -25,6 +28,7 @@ final class IntegrationConnectTelemetryTests: XCTestCase {
   override func tearDown() async throws {
     AnalyticsManager.shared.setIntegrationConnectTelemetryCaptureForTests(nil)
     captured = []
+    await owner?.restore()
   }
 
   // MARK: - Closed schema

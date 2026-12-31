@@ -73,6 +73,7 @@ def _setup_mock_db(monkeypatch):
     def mock_get_conversation(uid, conversation_id, **kwargs):
         return mock_conversations.get(conversation_id)
 
+    monkeypatch.setattr(routes, "deleted_ids", lambda uid, ids: set())
     updated_calls = []
 
     def mock_update_conversation_segment_text(uid, conversation_id, segment_id, text):
@@ -163,6 +164,11 @@ def edit_store(monkeypatch):
         CONV_VALID,
         {"transcript_segments": [{"id": "seg-3", "text": "Original text"}]},
     )
+
+    def deleted_ids(uid, ids):
+        return {cid for cid in ids if ("users", uid, "deleted_conversations", cid) in database.rows}
+
+    monkeypatch.setattr(routes, "deleted_ids", deleted_ids)
     monkeypatch.setattr(conversations_db, "get_conversation", lambda uid, cid, **kwargs: read(database, uid, cid))
     return database
 
@@ -199,6 +205,17 @@ def test_search_failure_after_commit_returns_vectors_pending(monkeypatch, edit_s
     _assert_one_edit(edit_store)
     assert type(error).__name__ in caplog.text
     assert str(error) not in caplog.text
+
+
+def test_segment_edit_rejects_deletion_marker_before_row_catches_up(edit_store, client):
+    edit_store.rows[("users", UID, "deleted_conversations", CONV_VALID)] = {"conversation_id": CONV_VALID}
+    before = deepcopy(edit_store.rows)
+
+    response = _patch_text(client)
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Conversation not found"}
+    assert edit_store.rows == before
 
 
 def test_commit_failure_propagates_without_repair(monkeypatch, edit_store, client):

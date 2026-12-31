@@ -73,7 +73,9 @@ func (p *mcpReads) findTasks(ctx context.Context, c apix.Call, q mcpoauth.ReadQu
 	seen := map[string]bool{}
 	for _, query := range []actionitemstore.ListQuery{{Limit: 100}, {Limit: 50, Completed: &done}} {
 		query.Start = &since
-		query.Budget = actionitemstore.Budget{MaxDocuments: 2500, Deadline: q.Now.Add(5 * time.Second)}
+		// One search can read a full open bucket, the scan for rows with no completed field and
+		// the completed rows: just under 3,000. The task list has the same limit.
+		query.Budget = actionitemstore.Budget{MaxDocuments: 5000, Deadline: q.Now.Add(5 * time.Second)}
 		page, e := p.itemStore().MCPList(ctx, c, query)
 		if e != nil {
 			return nil, e

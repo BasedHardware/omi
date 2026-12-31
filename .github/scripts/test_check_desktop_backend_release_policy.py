@@ -152,64 +152,58 @@ class DesktopBackendReleasePolicyTests(unittest.TestCase):
         errors = POLICY.validate_deploy_workflow(mutated, production=False)
         self.assertTrue(any("missing ordered release step" in error for error in errors), errors)
 
-    def test_rejects_missing_or_bypassed_development_probe_signer(self) -> None:
-        missing_signer = self.dev.replace(
-            '--signer-service-account "$FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT" \\\n',
+    def test_rejects_missing_or_bypassed_development_probe_credentials(self) -> None:
+        missing_flag = self.dev.replace(
+            '--probe-password-secret "$FIREBASE_PROBE_PASSWORD_SECRET" \\\n',
             "",
-            1,
         )
         missing_mapping = self.dev.replace(
-            "          FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT: ${{ vars.FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT }}\n",
+            "          FIREBASE_PROBE_PASSWORD_SECRET: FIREBASE_RELEASE_PROBE_PASSWORD_CREDENTIALS\n",
             "",
-            1,
         )
         missing_empty_check = self.dev.replace(
-            '          if [[ -z "${FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT:-}" ]]; then\n',
+            '          if [[ -z "${FIREBASE_PROBE_PASSWORD_SECRET:-}" ]]; then\n',
             "",
-            1,
         )
         missing_gate = self.dev.replace(
             "      - name: Mint candidate probe identity", "      - name: Probe identity omitted", 1
         )
 
-        signer_errors = POLICY.validate_deploy_workflow(missing_signer, production=False)
+        flag_errors = POLICY.validate_deploy_workflow(missing_flag, production=False)
         mapping_errors = POLICY.validate_deploy_workflow(missing_mapping, production=False)
         empty_check_errors = POLICY.validate_deploy_workflow(missing_empty_check, production=False)
         gate_errors = POLICY.validate_deploy_workflow(missing_gate, production=False)
 
         self.assertTrue(
             any(
-                '--signer-service-account "$FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT"' in error
-                for error in signer_errors
+                '--probe-password-secret "$FIREBASE_PROBE_PASSWORD_SECRET"' in error
+                for error in flag_errors
             ),
-            signer_errors,
+            flag_errors,
         )
         self.assertTrue(
-            any("FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT" in error for error in mapping_errors), mapping_errors
+            any("FIREBASE_PROBE_PASSWORD_SECRET" in error for error in mapping_errors), mapping_errors
         )
         self.assertTrue(
             any(
-                'if [[ -z "${FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT:-}" ]]; then' in error
+                'if [[ -z "${FIREBASE_PROBE_PASSWORD_SECRET:-}" ]]; then' in error
                 for error in empty_check_errors
             ),
             empty_check_errors,
         )
         self.assertTrue(any("Mint candidate probe identity" in error for error in gate_errors), gate_errors)
 
-    def test_development_probe_signer_is_json_free(self) -> None:
-        """Phase C credential rotation: no service-account key reaches the runner.
-
-        Mirrors the minter guard test
-        (backend/tests/unit/test_firebase_release_probe_token.py), which accepts
-        only vars.FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT as the
-        --signer-service-account source: pin the dev desktop workflow to that
-        shape and re-reject the retired key-staging path.
-        """
+    def test_development_probe_auth_is_json_free_and_signjwt_free(self) -> None:
+        """Development probes sign in strictly as the fixed synthetic user via
+        password credentials in dev Secret Manager: no service-account key and
+        no IAM signJwt right on production Firebase."""
         self.assertNotIn("secrets.GCP_SERVICE_ACCOUNT", self.dev)
         self.assertNotIn("FIREBASE_PROBE_SIGNER_B64", self.dev)
         self.assertNotIn("DESKTOP_BACKEND_PROBE_SIGNER_FILE", self.dev)
-        self.assertIn("FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT: ${{ vars.FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT }}", self.dev)
-        self.assertIn('--signer-service-account "$FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT"', self.dev)
+        self.assertNotIn("--signer-service-account", self.dev)
+        self.assertNotIn("FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT", self.dev)
+        self.assertIn("FIREBASE_PROBE_PASSWORD_SECRET: FIREBASE_RELEASE_PROBE_PASSWORD_CREDENTIALS", self.dev)
+        self.assertIn('--probe-password-secret "$FIREBASE_PROBE_PASSWORD_SECRET"', self.dev)
 
         restaged_key = self.dev.replace(
             "      - name: Mint candidate probe identity\n",
@@ -220,6 +214,14 @@ class DesktopBackendReleasePolicyTests(unittest.TestCase):
         )
         errors = POLICY.validate_deploy_workflow(restaged_key, production=False)
         self.assertTrue(any("GCP_SERVICE_ACCOUNT key secret" in error for error in errors), errors)
+
+        readded_signer = self.dev.replace(
+            '--probe-password-secret "$FIREBASE_PROBE_PASSWORD_SECRET"',
+            '--signer-service-account "$FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT"',
+            1,
+        )
+        signer_errors = POLICY.validate_deploy_workflow(readded_signer, production=False)
+        self.assertTrue(any("IAM signJwt" in error for error in signer_errors), signer_errors)
 
     def test_rejects_missing_or_conflicting_development_firestore_credentials(self) -> None:
         missing_mount = self.dev.replace(

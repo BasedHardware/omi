@@ -12,9 +12,11 @@ from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted
+from utils.observability.fallback import record_fallback
 from utils.conversation_page_cursor import BookmarkDict
 from database.released_memory_projection import projected_stream_iter
 
+from google.api_core.exceptions import DeadlineExceeded
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 from fastapi import HTTPException
@@ -22,6 +24,7 @@ from fastapi import HTTPException
 from config.firestore_read_levers import lever_enabled
 
 from ._client import get_firestore_client
+from .conversation_markers import BATCH_READ_SECONDS, MarkerReadUnavailable, PartialMarkerCheck, deleted_ids
 from .conversations import (
     document_data_with_revision,
     prepare_mcp_card_for_read,
@@ -49,6 +52,89 @@ MCP_INGEST_MAX_PIN_AGE = timedelta(hours=24)
 MCP_INGEST_PENDING_IDS_MAX = 20
 _IN_FLIGHT_STATUSES = ('in_progress', 'processing', 'merging')
 logger = logging.getLogger(__name__)
+
+
+def _developer_marker_timeout(budget, error):
+    return (
+        isinstance(budget, ListReadBudget)
+        and budget.route == 'developer-conversations'
+        and isinstance(error.__cause__, (DeadlineExceeded, TimeoutError))
+    )
+
+
+def _finish_verified_prefix(budget, error):
+    # The normal disclosure pass must still verify the returned cards.
+    budget.mark_partial()
+    record_fallback(
+        component='firestore_read',
+        from_mode=f'marker_{error.operation}',
+        to_mode='verified_prefix',
+        reason='timeout',
+        outcome='degraded',
+    )
+
+
+def _checked_cards(
+    uid, client, query, budget, window_size, *, offset_reads=0, batch_size=100, marker_timeout_limit=None
+):
+    """Check in batches while retaining every raw cursor position, even on a truncated read."""
+    # The projection materializes its entire query before yielding. Reserve a
+    # marker read for every candidate, including rows later hidden by policy.
+    capped = None
+    if budget is not None:
+        remaining = budget.remaining_documents
+        if budget.available_scan_rows is not None:
+            remaining = min(remaining, budget.available_scan_rows - 1)  # Optional marker probe.
+        capacity = (remaining - offset_reads) // 2
+        if capacity < 1:
+            budget.mark_exhausted('documents')
+            raise ListReadBudgetExhausted('documents')
+        if capacity < window_size:
+            capped = capacity
+            query = query.limit(capacity)
+        # One call lets deleted_ids account for its optional empty-collection
+        # probe once across all batches when the allowance is tight.
+        if remaining - offset_reads < 2 * window_size + (window_size - 1) // batch_size:
+            batch_size = window_size
+    stream = projected_stream_iter(query, budget, surface='mcp_cards', offset_reads=offset_reads)
+    pending = []
+
+    def checked():
+        marker_options: Dict[str, Any] = {'budget': budget} if budget is not None else {}
+        if marker_timeout_limit is not None:
+            marker_options['timeout_limit'] = marker_timeout_limit
+        elif isinstance(budget, ListReadBudget) and budget.route == 'mcp_conversations':
+            marker_options['query_retry_timeout_limit'] = 2 * BATCH_READ_SECONDS
+        try:
+            removed = deleted_ids(uid, [doc.id for doc in pending], client=client, **marker_options)
+        except PartialMarkerCheck as exc:
+            if _developer_marker_timeout(budget, exc):
+                # Stop at the first unchecked row. Only the page reader knows
+                # whether it can issue a cursor for the checked prefix.
+                for doc in pending:
+                    if doc.id not in exc.checked:
+                        break
+                    yield doc, doc.id in exc.deleted
+            raise
+        for doc in pending:
+            yield doc, doc.id in removed
+
+    fetched = 0
+    try:
+        for fetched, doc in enumerate(stream, 1):
+            pending.append(doc)
+            if len(pending) == batch_size:
+                yield from checked()
+                pending.clear()
+    except ListReadBudgetExhausted:
+        if pending:
+            yield from checked()
+        raise
+    if pending:
+        yield from checked()
+    if fetched == capped:
+        budget.mark_partial()
+        raise ListReadBudgetExhausted('documents')
 
 
 def _bounded_read_cap(uid: str) -> Optional[int]:
@@ -109,6 +195,7 @@ def get_mcp_conversation_cards(
     firestore_client: Any = None,
     extra_field_paths: Optional[Sequence[str]] = None,
     budget: Optional[ListReadBudget] = None,
+    marker_timeout_limit: Optional[float] = None,
     hide_home: bool = False,
     kind: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
@@ -155,17 +242,25 @@ def get_mcp_conversation_cards(
         while True:
             fetched = 0
             last_doc = None
-            for doc in projected_stream_iter(
-                window, budget, surface='mcp_cards', offset_reads=offset if scanned == 0 else 0
+            for doc, removed in _checked_cards(
+                uid,
+                client,
+                window,
+                budget,
+                window_size,
+                offset_reads=offset if scanned == 0 else 0,
+                marker_timeout_limit=marker_timeout_limit,
             ):
                 fetched += 1
                 last_doc = doc
+                if removed:
+                    continue
                 conversation = document_data_with_revision(doc)
                 if conversation is None:
                     continue
                 if not is_listed_card(conversation, hide_home=hide_home, kind=kind):
                     continue
-                conversation.setdefault('id', doc.id)
+                conversation['id'] = doc.id
                 conversations.append(conversation)
             scanned += fetched
             if (
@@ -199,6 +294,10 @@ def get_mcp_conversation_cards(
                 .limit(window_size)
                 .start_after({'created_at': last_created_at, '__name__': collection.document(last_doc.id)})
             )
+    except MarkerReadUnavailable as exc:
+        if not _developer_marker_timeout(budget, exc) or not conversations or not conversations[-1].get('created_at'):
+            raise
+        _finish_verified_prefix(budget, exc)
     except ListReadBudgetExhausted:
         pass
     return conversations[skip:want]
@@ -216,6 +315,7 @@ def get_mcp_conversation_cards_page(
     firestore_client: Any = None,
     extra_field_paths: Optional[Sequence[str]] = None,
     budget: Optional[ListReadBudget] = None,
+    marker_timeout_limit: Optional[float] = None,
     hide_home: bool = False,
     kind: Optional[str] = None,
 ) -> Tuple[List[Dict[str, Any]], Optional[Tuple[Any, str]]]:
@@ -274,7 +374,9 @@ def get_mcp_conversation_cards_page(
             query = query.start_after({'created_at': after_ts, '__name__': collection.document(after_id)})
         fetched = 0
         try:
-            for doc in projected_stream_iter(query, budget, surface='mcp_cards'):
+            for doc, removed in _checked_cards(
+                uid, client, query, budget, window_size, marker_timeout_limit=marker_timeout_limit
+            ):
                 fetched += 1
                 scanned += 1
                 raw = doc.to_dict() or {}
@@ -287,14 +389,21 @@ def get_mcp_conversation_cards_page(
                     exhausted = True
                     break
                 last_position = (doc_created_at, doc.id)
+                if removed:
+                    continue
                 conversation = document_data_with_revision(doc)
                 if conversation is None:
                     continue
                 if not is_listed_card(conversation, hide_home=hide_home, kind=kind):
                     continue
-                conversation.setdefault('id', doc.id)
+                conversation['id'] = doc.id
                 visible.append(conversation)
                 visible_positions.append(last_position)
+        except MarkerReadUnavailable as exc:
+            if not _developer_marker_timeout(budget, exc) or not visible or last_position == after:
+                raise
+            _finish_verified_prefix(budget, exc)
+            break
         except ListReadBudgetExhausted:
             break
         if exhausted:
@@ -354,13 +463,15 @@ def get_mcp_conversation_ingest_page(
     active_since = query_started - MCP_INGEST_ACTIVE_WINDOW
     scanned = 0
     try:
-        for doc in projected_stream_iter(query, budget, surface='mcp_cards'):
+        for doc, removed in _checked_cards(
+            uid, client, query, budget, MCP_CARD_PAGE_SCAN_BUDGET, batch_size=min(limit, 100)
+        ):
             scanned += 1
             row = document_data_with_revision(doc)
             arrival = row.get('arrival_at') if row is not None else None
             if row is None or not isinstance(arrival, datetime) or arrival.tzinfo is None:
                 continue
-            if not row.get('deleted') and not row.get('discarded'):
+            if not removed and not row.get('deleted') and not row.get('discarded'):
                 status = row.get('status')
                 if status in _IN_FLIGHT_STATUSES:
                     written = row.get('updated_at')

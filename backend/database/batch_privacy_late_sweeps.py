@@ -15,7 +15,6 @@ from google.cloud import firestore
 from google.cloud.firestore_v1.base_client import _parse_batch_get  # pyright: ignore[reportPrivateUsage]
 from google.cloud.firestore_v1.field_path import FieldPath
 
-from config.firestore_read_levers import lever_enabled, lever_percent
 from database import legal_holds, rpc_deadline
 from database._client import get_data_plane_firestore_client
 from database.batch_account_authority_schema import (
@@ -44,7 +43,12 @@ from database.privacy_check_metrics import (
     POST_WINDOW_UNRESOLVED_PROOFS,
     observe_post_window_pending,
 )
-from utils.batch_pipeline.retention import BATCH_OBJECT_BUCKET_ENV, batch_object_address, delete_batch_object
+from utils.batch_pipeline.retention import (
+    BATCH_OBJECT_BUCKET_ENV,
+    batch_object_address,
+    delete_batch_object,
+    purge_go_staging_owner,
+)
 from utils.other.local_storage import create_storage_client
 
 logger = logging.getLogger(__name__)
@@ -77,10 +81,16 @@ DEFAULT_EXECUTE_BUDGET_SECONDS = 25
 RESTRICTED_EXECUTE_SCAN = 500
 # Skipped rows keep their date, so a filtered scan pages past them, up to this many pages a tick.
 RESTRICTED_EXECUTE_PAGES = 4
-# Late-sweep execution admits owners by a stable uid share (0-100). The delayed
-# conversation purge that shares this lever stays closed below 100.
-EXECUTE_LEVER = 'bpp_late_erasure_execute'
 ACCOUNT_DELETED_SCAN = 500
+# David, 2026-12-17 (SCA-9622 comment 01a28603): erase the dead recording_policy batch_live_v1
+# heads, transcribe the capture spans behind them. While the reason restriction keeps
+# recording_policy out, this token in it runs recording_policy intents in dead-heads-only mode:
+# a receipt is erased only when its job is a head the scheduler retired as
+# recording_privacy_changed. Removing the token is the kill switch; Release owns rollout.
+DEAD_HEADS = 'recording_policy_dead_heads'
+# Recovery may requeue some of these (requeue_quarantined), so they are not erased outright: the
+# receipt gets its own retry intent and dead-letters as recording_job_parked for operator action.
+PARKED_JOB_STATES = frozenset({'dead', 'quarantined', 'quarantine_parked'})
 # Proof that history cannot settle parks the intent (no schedule, row kept)
 # instead of dead-lettering it; resolve_unresolved_proofs re-drives it.
 UNRESOLVED_CAUSES = frozenset({'scope_history_ambiguous', 'scope_history_unavailable'})
@@ -577,7 +587,35 @@ def _legacy_history_expiry(event, data, commit=None) -> datetime | None:
     return committed + LEGACY_HISTORY_RETENTION
 
 
-def _run(client, event, now, origin=None):
+def _head_state(client, namespace, uid, receipt) -> str:
+    """Classify a matching receipt for dead-heads-only execution; nothing owed is dropped.
+
+    ``erase``: the job is ``privacy_blocked`` (fenced, any reason: never transcribed), or there is no
+    job and nothing owns cleanup (an upload never admitted, which the unrestricted pass erases too).
+    ``finished``: committed (transcribed) or no job, and retention owns the object: the receipt
+    carries ``cleanup_after`` (set with the commit, ``stage_completion_expiry``) or is already
+    cleaned. Kept: the capture span stays transcribed.
+    ``parked``: dead, quarantined, or committed without a retention deadline. The scan moves on;
+    the receipt keeps a retry intent that dead-letters visibly if the job never settles.
+    ``live``: any other state; the intent waits 5 minutes.
+    """
+    retained = 'cleanup_after' in receipt or _already_cleaned(receipt, privacy_owner_key(uid))
+    segment_id = receipt.get('segment_id')
+    data = {}
+    if _document_id(segment_id):
+        job = client.document(f'{namespace}_jobs/{segment_id}').get(timeout=5, retry=None)
+        data = (job.to_dict() or {}) if job.exists else {}
+    if data.get('owner_id') != uid:
+        return 'finished' if retained else 'erase'
+    state = data.get('state')
+    if state == 'privacy_blocked':
+        return 'erase'
+    if state == 'committed':
+        return 'finished' if retained else 'parked'
+    return 'parked' if state in PARKED_JOB_STATES else 'live'
+
+
+def _run(client, event, now, origin=None, dead_heads_only=False):
     data = event.to_dict() or {}
     uid, reason, changed_at = data.get('uid'), data.get('reason'), data.get('changed_at')
     index, source, after = data.get('namespace_index', 0), data.get('conversation_id'), data.get('after')
@@ -634,10 +672,6 @@ def _run(client, event, now, origin=None):
     if origin is None and 'execute_at' not in data:
         _reschedule(event, {'due_at': firestore.DELETE_FIELD, 'execute_at': max(now, changed_at + DELAY)})
         return 'queued'
-    # The owner share admits only the live sweep; an operator re-drive (origin) stays 100-only,
-    # since it runs outside the reconciler's reason restriction.
-    if not lever_enabled(EXECUTE_LEVER, uid if origin is None else None):
-        return 'paused'
     if changed_at + DELAY > now:
         if origin is None:
             _reschedule(event, {'execute_at': changed_at + DELAY})
@@ -682,6 +716,22 @@ def _run(client, event, now, origin=None):
                 changes = park({'execute_at': pending + PAGE_RETRY})
                 _advance(client, event.reference, authority, event, uid, reason, changes)
                 return 'waiting_for_upload'
+            if dead_heads_only:
+                head = _head_state(client, namespace, uid, receipt)
+                if head == 'live':
+                    # Wait until it is fenced or committed; acknowledging now would drop the obligation.
+                    _advance(client, event.reference, authority, event, uid, reason, park({'execute_at': now + RETRY}))
+                    POST_WINDOW_OPERATIONS.labels(reason, 'waiting_live').inc()
+                    return 'waiting_for_head'
+                if head == 'parked':
+                    # Never park the owner's whole scan on one receipt, and never drop it.
+                    error = PermanentSweepError('recording_job_parked')
+                    return _receipt_failure(
+                        client, event, authority, uid, reason, now, snapshot, error, changed_at, origin
+                    )
+                if head == 'finished':
+                    POST_WINDOW_OPERATIONS.labels(reason, 'skipped_finished').inc()
+                    continue
             if (
                 reason == 'recording_policy'
                 and not source
@@ -742,6 +792,15 @@ def _run(client, event, now, origin=None):
         if page:
             changes = park({'after': page[-1].id, 'execute_at': now + PAGE_RETRY})
         else:
+            if reason == 'account_deleted':
+                # A worker that held a lease during the wipe could still write to its staging prefix.
+                # Artifacts are erased above, only through a receipt that names this owner.
+                staging = rpc_deadline.bind_storage_client(create_storage_client())
+                authority.remote(
+                    lambda: purge_go_staging_owner(uid, namespace, storage_client=staging),
+                    target=f'late-batch-storage:{namespace}',
+                )
+                POST_WINDOW_OPERATIONS.labels(reason, 'object_storage').inc()
             if data.get('needs_postgres') or reason == 'account_deleted':
                 rows = authority.remote(lambda: purge_owner(namespace, uid), target=f'late-batch:{namespace}')
                 POST_WINDOW_OPERATIONS.labels(reason, 'postgres').inc(rows)
@@ -812,10 +871,10 @@ def _intent_failure(event, now, error, field):
     return 'dead_lettered'
 
 
-def _step(client, event, now, counts) -> str:
+def _step(client, event, now, counts, dead_heads_only=False) -> str:
     field = 'execute_at' if 'execute_at' in (event.to_dict() or {}) else 'due_at'
     try:
-        outcome = _run(client, event, now)
+        outcome = _run(client, event, now, dead_heads_only=dead_heads_only)
     except legal_holds.LegalHoldActive:
         outcome = 'held' if _reschedule(event, {field: now + HOLD_RETRY}) else 'changed'
     except PermanentSweepError as error:
@@ -827,7 +886,7 @@ def _step(client, event, now, counts) -> str:
         except Exception:
             pass  # Another runner may already have moved or completed the row.
         outcome = 'retry'
-    if outcome in ('retry', 'held', 'paused', 'early', 'waiting_for_upload', 'changed'):
+    if outcome in ('retry', 'held', 'early', 'waiting_for_upload', 'waiting_for_head', 'changed'):
         record_queue_rows('privacy_late_erasure', 'noop')
     counts[outcome] = counts.get(outcome, 0) + 1
     POST_WINDOW_OUTCOMES.labels('execution' if field == 'execute_at' else 'proof', outcome).inc()
@@ -835,40 +894,42 @@ def _step(client, event, now, counts) -> str:
 
 
 def _execute_reasons() -> frozenset[str] | None:
-    """Release can restrict the first execution pass, e.g. to account_deleted."""
+    """Release can restrict the first execution pass, e.g. to account_deleted (plus DEAD_HEADS)."""
     configured = {
         item.strip() for item in os.getenv('BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS', '').split(',') if item.strip()
     }
-    return frozenset(configured & REASONS) if configured else None
+    return frozenset(configured & (REASONS | {DEAD_HEADS})) if configured else None
 
 
-def _admitted(event, reasons: frozenset[str] | None) -> bool:
-    data = event.to_dict() or {}
-    if reasons is not None and data.get('reason') not in reasons:
-        return False
-    uid = data.get('uid')
-    # At 100 every row runs, so a malformed one still reaches its dead letter.
-    return lever_enabled(EXECUTE_LEVER, uid if isinstance(uid, str) else None)
+def _dead_heads_only(data, reasons) -> bool:
+    """A restricted pass with the dead-heads token runs a recording_policy intent only for its dead heads."""
+    return (
+        reasons is not None
+        and DEAD_HEADS in reasons
+        and 'recording_policy' not in reasons
+        and data.get('reason') == 'recording_policy'
+    )
 
 
 def _execution_candidates(client, now, cap, reasons):
-    """Due execution rows the reason restriction and owner share admit, oldest first."""
-    filtered = reasons is not None or lever_percent(EXECUTE_LEVER) < 100
-    size = max(cap, RESTRICTED_EXECUTE_SCAN) if filtered else cap
+    """Due execution rows the reason restriction (or its dead-heads token) admits, oldest first."""
+    size = max(cap, RESTRICTED_EXECUTE_SCAN) if reasons is not None else cap
     after = None
-    for _ in range(RESTRICTED_EXECUTE_PAGES if filtered else 1):
+    for _ in range(RESTRICTED_EXECUTE_PAGES if reasons is not None else 1):
         page = due_jobs(now=now, limit=size, execution=True, firestore_client=client, after=after)
         for event in page:
-            if _admitted(event, reasons):
+            # Unrestricted, every row runs, so a malformed one still reaches its dead letter.
+            data = event.to_dict() or {}
+            if reasons is None or data.get('reason') in reasons or _dead_heads_only(data, reasons):
                 yield event
         if len(page) < size:
             return
         after = page[-1]
 
 
-def _execute(client, event, stop_at, steps, counts) -> None:
+def _execute(client, event, stop_at, steps, counts, dead_heads_only=False) -> None:
     steps[0] -= 1
-    outcome = _step(client, event, _now(), counts)
+    outcome = _step(client, event, _now(), counts, dead_heads_only)
     while outcome == 'progress' and steps[0] > 0 and _clock() < stop_at:
         # The intent re-schedules itself a few seconds out after each page;
         # continue it now, from its fresh snapshot, while the budget lasts.
@@ -876,7 +937,7 @@ def _execute(client, event, stop_at, steps, counts) -> None:
         if not event.exists or 'execute_at' not in (event.to_dict() or {}):
             return
         steps[0] -= 1
-        outcome = _step(client, event, _now(), counts)
+        outcome = _step(client, event, _now(), counts, dead_heads_only)
 
 
 def _count(query) -> int:
@@ -962,15 +1023,15 @@ def reconcile_batch_privacy_late_sweeps(
     # Execution erases. It runs first, on its own intent cap and time budget,
     # so a proof backlog cannot starve it and certified work finishes within
     # the hour; the legal-hold fence still gates every destructive unit.
-    if lever_percent(EXECUTE_LEVER) > 0:
-        stop_at = _clock() + execute_budget_seconds
-        taken = 0
-        # Rows outside the reason restriction or the owner share use no execution slot.
-        for event in _execution_candidates(client, now, cap, _execute_reasons()):
-            if taken >= cap or steps[0] <= 0 or _clock() >= stop_at:
-                break
-            taken += 1
-            _execute(client, event, stop_at, steps, counts)
+    stop_at = _clock() + execute_budget_seconds
+    taken = 0
+    # Rows outside the reason restriction use no execution slot.
+    reasons = _execute_reasons()
+    for event in _execution_candidates(client, now, cap, reasons):
+        if taken >= cap or steps[0] <= 0 or _clock() >= stop_at:
+            break
+        taken += 1
+        _execute(client, event, stop_at, steps, counts, _dead_heads_only(event.to_dict() or {}, reasons))
     # Proof is a few reads and one guarded write and erases nothing, so it
     # drains in volume: arrivals outpace a destructive-sized cap (SCA-6348).
     stop_at = _clock() + budget_seconds

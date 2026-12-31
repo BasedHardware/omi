@@ -2,7 +2,7 @@
 // Never reconnect, sync time, repair indexes, or mutate recording custody here.
 import 'dart:typed_data';
 
-import 'package:disk_space_2/disk_space_2.dart';
+import 'package:omi/utils/free_disk_space.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omi/services/devices.dart' show DeviceConnectionState;
@@ -42,8 +42,7 @@ Future<Map<String, Object?>> exportCurrentRingCustody(String deviceId, String? f
     final legacy = RecordingInventoryPreferences.capture(prefs.getKeys(), prefs.get);
     int? free;
     try {
-      final mb = await DiskSpace.getFreeDiskSpaceForPath(documents.path);
-      if (mb != null && mb.isFinite && mb >= 0) free = (mb * 1024 * 1024).floor();
+      free = await FreeDiskSpace.instance.bytes(documents.path);
     } catch (_) {}
     ring['local_recording_inventory'] = await captureRecordingInventory(
         documents: documents.path,

@@ -1,7 +1,7 @@
 """``search_transcripts``: literal words in saved transcripts, located to the segment.
 
 Reuses the bounded owner/query-bound scan that chat transcript recall uses
-(``database.transcript_search``): no derived index, fifty records per call,
+(``database.transcript_search``): no derived index, up to 25 conversations per call,
 newest first, and a signed cursor that resumes after the last record examined,
 including invisible ones. Hits carry ``segment_index`` so an agent can read
 around them with ``get_conversation_by_id`` ``offset``.
@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Optional
 
 import database.conversations as conversations_db
 from database.transcript_search import InvalidTranscriptCursor, read_transcript_search_page
-from utils.conversations import transcribing_hold
+from utils.conversations import history_gate, transcribing_hold
 from utils.conversations.mcp_transcript_search import build_transcript_match_snippets
 from utils.conversations.search import conversation_matches_date_range
 from utils.mcp_dates import local_date_window, localize_timestamps
@@ -66,6 +66,7 @@ def search_transcripts(
         uid, arguments.get('start_date'), arguments.get('end_date'), arguments.get('timezone')
     )
 
+    history_cutoff = None if conversation_id else history_gate.HistoryGate(uid).cutoff()
     if conversation_id:
         row = fetch_conversation_for_detail(uid, conversation_id, extra_field_paths=['processing_deferred'])
         if row is None:
@@ -76,6 +77,7 @@ def search_transcripts(
             raise ToolExecutionError('A paid plan is required to access this conversation.', code=-32002)
         require_available_transcript(row)
         entries: List[tuple] = [(row, None)]
+        row_unreadable: List[bool] = []
         exhausted, unreadable = True, 0
     else:
         budget = ListReadBudget.for_request(
@@ -83,10 +85,18 @@ def search_transcripts(
             route='mcp_transcript_search',
             seconds=search_views.TRANSCRIPT_SCAN_SECONDS,
             max_documents=search_views.TRANSCRIPT_SCAN_DOCUMENTS,
+            strict_documents=True,
         )
         try:
             page = read_transcript_search_page(
-                uid, query, cursor=cursor, start_date=start_dt, end_date=end_dt, budget=budget
+                uid,
+                query,
+                cursor=cursor,
+                start_date=start_dt,
+                end_date=end_dt,
+                not_before=history_cutoff,
+                budget=budget,
+                owner_view=True,
             )
         except InvalidTranscriptCursor as exc:
             raise ToolExecutionError(
@@ -113,8 +123,10 @@ def search_transcripts(
                 code=-32009,
                 http_status=503,
             )
+        # A hidden conversation still counts as examined: its cursor moves the scan on.
         entries = [(entry.conversation, entry.cursor) for entry in page.rows]
         exhausted, unreadable = page.exhausted, page.unreadable
+        row_unreadable = [entry.unreadable for entry in page.rows]
 
     matches: List[Dict[str, Any]] = []
     examined = 0
@@ -148,6 +160,9 @@ def search_transcripts(
         examined += 1
         next_cursor = row_cursor or next_cursor
 
+    if not conversation_id and stopped_early:
+        # A prefetched failure beyond the cursor belongs to the next call.
+        unreadable -= sum(row_unreadable[examined:])
     if unreadable:
         _record_partial('other')
     complete = exhausted and not stopped_early
@@ -169,6 +184,8 @@ def search_transcripts(
                 'conversations were not searched: continue with next_cursor before concluding the words '
                 'were never said.'
             )
+    if note := history_gate.search_note(history_cutoff):
+        result['warning'] = f"{result['warning']} {note}" if 'warning' in result else note
     return localize_timestamps(result, zone)
 
 

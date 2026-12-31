@@ -8,7 +8,7 @@ Speakers: `SpeakerNames`/`DiarizationLabel` (`lib/ui/format/`); `EpisodePresenta
 
 ### Flavors
 - **dev**: Android `com.friend.ios.dev`, iOS `com.friend-app-with-wearable.ios12.development` — uses `.dev.env`, Firebase project `based-hardware-dev`
-- **prod**: Android `com.friend.ios`, iOS `com.friend-app-with-wearable.ios12` — uses `.env`, Firebase project `based-hardware-prod`
+- **prod**: Android `com.friend.ios`, iOS `com.friend-app-with-wearable.ios12` — uses `.env`, Firebase project `based-hardware`
 - **raybanDat**: camera-capable iOS target with the same iOS development identity; `scripts/rayban_dat.sh` excludes mcumgr only for that transaction, then restores the default graph.
 
 ### Version string
@@ -18,7 +18,7 @@ Speakers: `SpeakerNames`/`DiarizationLabel` (`lib/ui/format/`); `EpisodePresenta
 Check active rollouts every 2h. Allow at least 6h for the iOS phase and 4h per Android step (10% → 50% → 100%). **Never withdraw an iOS version Apple has to ship a newer one.** Dart-only fixes ship OTA (Shorebird, hours, no store review). `.github/agent-docs/mobile-release-process.md`.
 
 ### Generated Files (never edit)
-envied, json_serializable, pigeon (`lib/pigeon_interfaces.dart` → `lib/gen/` + iOS/Android stubs), and flutter_gen: `flutter pub run build_runner build`. ARB → `flutter gen-l10n` (`lib/l10n/app_localizations*.dart`). Never edit `*.g.dart` / `*.gen.dart`.
+envied, json_serializable, and flutter_gen: `flutter pub run build_runner build`. ARB → `flutter gen-l10n` (`lib/l10n/app_localizations*.dart`). Never edit `*.g.dart` / `*.gen.dart`.
 
 For direct prod builds, run `bash scripts/verify_prod_env.sh` from `app/` after code generation and before native build steps, as Codemagic does.
 If the generated URL is null, set `API_BASE_URL` in `.env`, run `dart run build_runner clean`, then regenerate. Envied can reuse cached output after `.env` changes.
@@ -27,7 +27,7 @@ If the generated URL is null, set `API_BASE_URL` in `.env`, run `dart run build_
 ```bash
 bash setup.sh ios    # or: bash setup.sh android
 ```
-This handles: pub get, build_runner, gen-l10n, and flavor configuration.
+Handles pub get, build_runner, gen-l10n and flavors. `fvm install` gets the pinned Flutter (`.fvmrc`).
 
 For physical-device builds, use `setup.sh` (`dev + local_dev` or `prod + mobile_beta`). Never copy another lane's `.env` for a direct `prod` build: run `setup_app_env mobile_beta`, regenerate `*.g.dart` (`build_runner clean && build`), then `scripts/validate_mobile_build_config.sh --flavor prod --profile mobile_beta --check-generated` before `flutter build ios --flavor prod --dart-define=OMI_APP_PROFILE=mobile_beta`. `OMI_MOBILE_BUILD_MODE=profile` installs an untethered AOT build (debug needs `flutter run`).
 
@@ -45,7 +45,7 @@ Never run `flutterfire configure` — it overwrites prod credentials. Config fil
 - iOS side: `ios/Runner/PigeonCommunicator.g.swift`
 - Android side: `android/app/src/main/kotlin/com/friend/ios/PigeonCommunicator.g.kt`
 - Implementation: `ios/Runner/RecorderHostApiImpl.swift`
-- After editing the contract, regenerate: `flutter pub run build_runner build`
+- After editing the contract, run `dart run pigeon --input lib/pigeon_interfaces.dart` from `app/`.
 
 ### MethodChannel (Phone Calls)
 - Channel: `com.omi/phone_calls` + EventChannel `com.omi/phone_calls/events`

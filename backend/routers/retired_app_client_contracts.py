@@ -48,7 +48,11 @@ def retired_ledger_mirror_snapshot(
     return _retired_response()
 
 
-@router.get("/v1/jit/rollout-decision", status_code=410, deprecated=True)
+# desktop-backend still serves this retired contract independently of apid.
+desktop_only = APIRouter()
+
+
+@desktop_only.get("/v1/jit/rollout-decision", status_code=410, deprecated=True)
 def retired_jit_rollout_decision(
     request: Request,
     uid: str = Depends(get_current_user_uid),

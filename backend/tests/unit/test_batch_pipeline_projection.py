@@ -258,6 +258,36 @@ def test_projection_enrichment_and_receipt_share_transaction_on_unbound_host(bin
     )
 
 
+def test_late_follow_up_does_not_reopen_parked_notes_for_old_text(binding, monkeypatch):
+    """Week-old text leaves the age-gated row parked; new text still reopens it with a full window."""
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+    from utils.sync import reprocess
+
+    monkeypatch.setenv('ENRICHMENT_MAX_AGE_HOURS', '72')
+    written, now = 1_000_000.0, 1_000_000.0 + 7 * 86400
+    client = StrictFirestore()
+    store = ProjectionStore(Mock(client=client))
+    row_id = reprocess.key(binding.owner_id, 'c')
+    parked = {'uid': binding.owner_id, 'conversation_id': 'c', 'version': 1, 'dormant': True, 'age_gate_parked': True}
+    client.collection(reprocess.COLLECTION).document(row_id).create(parked)
+    session = Mock(job={'priority': 0}, ledger={})
+    monkeypatch.setattr(store, 'session', lambda *a, **k: session)
+    monkeypatch.setattr(store, 'run', lambda operation, **kwargs: operation(client.transaction()))
+    monkeypatch.setattr(reprocess, 'owns_runtime', lambda: True)
+    wake = Mock()
+    monkeypatch.setattr(reprocess, '_enqueue', wake)
+
+    def follow_up(persisted_at):
+        session.receipt.return_value = {'state': 'persisted', 'persisted_at': persisted_at}
+        store.mark_enrichment('segment', binding, now, 'c', 'en', policy=ProjectionPolicy())
+        return client.collection(reprocess.COLLECTION).document(row_id).get().to_dict()
+
+    assert follow_up(written) == parked
+    wake.assert_not_called()
+    row = follow_up(now - 3600)
+    assert row['version'] == 2 and not row['age_gate_parked'] and row['age_gate_reopened_at'] == now
+
+
 @pytest.mark.parametrize('invalid_field', ['audience', 'invoker_sa'])
 def test_projection_cannot_override_mark_with_poison_backfill_binding(binding, monkeypatch, invalid_field):
     from database.batch_pipeline_projection import ProjectionBlocked

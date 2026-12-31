@@ -32,7 +32,9 @@ WORKERS="${OMI_SWIFT_TEST_SUITE_WORKERS:-${SWIFT_TEST_SUITE_WORKERS:-4}}"
 # therefore listed explicitly: on a hosted runner their parallel execution
 # overlapped the auth cluster near 19:47:30Z and four assertions in
 # TasksStoreEmptyCloudReconcileTests failed (SCA-2064, SCA-2068).
-SERIAL_SUITES="${OMI_SWIFT_TEST_SERIAL_SUITES:-APIClientAuthRetryTests AuthRefreshResilienceTests AuthSessionAttemptFenceTests AuthTokenStorageTests ChatToolExecutorCreateMemoryTests FirebaseAuthAvailabilityTests KernelJournalOwnerBoundAuthTests RuntimeOwnerIdentityTests TasksStoreEmptyCloudReconcileTests TasksStoreOwnerBoundaryTests}"
+# AudioRecordingModeExternalChangeTests counts announcements of a standard-defaults
+# key, and another worker's write to that key reaches it through cfprefsd.
+SERIAL_SUITES="${OMI_SWIFT_TEST_SERIAL_SUITES:-APIClientAuthRetryTests AnalyticsIdentityTests AudioRecordingModeExternalChangeTests AuthRefreshResilienceTests AuthSessionAttemptFenceTests AuthTokenStorageTests ChatToolExecutorCreateMemoryTests FirebaseAuthAvailabilityTests KernelJournalOwnerBoundAuthTests RuntimeOwnerIdentityTests TasksStoreEmptyCloudReconcileTests TasksStoreOwnerBoundaryTests}"
 PREBUILD="${OMI_SWIFT_TEST_PREBUILD:-1}"
 # The per-suite budget must clear the slowest legitimate suite, not the median
 # one: MemoryAtlasPerformanceHarnessTests runs 19 tests whose XCTest `measure`
@@ -971,11 +973,15 @@ fi
 # A distinct runtime per suite prevents sequential residue as well as races.
 # These are never batched: batching would put two of them in one process, which
 # is precisely the sharing this cluster exists to prevent (#11511).
+# Like a parallel worker, the serial lane needs only one SwiftPM scratch.
+# Cloning and deleting the full build tree per suite adds minutes on CI.
+if [ "${#serial_suites[@]}" -gt 0 ]; then
+  serial_build_path="$suite_worker_dir/serial-worker.build"
+  copy_prebuilt_scratch "$package_root/.build" "$serial_build_path"
+fi
 for ((serial_index = 0; serial_index < ${#serial_suites[@]}; serial_index++)); do
   suite="${serial_suites[$serial_index]}"
-  serial_build_path="$suite_worker_dir/serial-$serial_index.build"
   serial_runtime_path="$suite_worker_dir/serial-$serial_index.runtime"
-  copy_prebuilt_scratch "$package_root/.build" "$serial_build_path"
   mkdir -p "$serial_runtime_path/home" "$serial_runtime_path/tmp"
   "$SCRIPT_PATH" __run_suite "$suite_log_dir" "$suite" "$serial_build_path" "$serial_runtime_path" || true
 done

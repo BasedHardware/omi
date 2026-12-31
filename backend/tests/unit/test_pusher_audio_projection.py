@@ -73,7 +73,7 @@ def world(monkeypatch):
         )
         return path
 
-    def update(uid, cid, payload, *, expected_audio_files=None, skip_unchanged=False):
+    def update(uid, cid, payload, *, expected_audio_files=None, skip_unchanged=False, guard=None):
         if gone[0]:
             return False
         if expected_audio_files is not None:
@@ -738,6 +738,7 @@ def test_socket_independent_rebuild_always_uses_full_discovery_and_privacy_write
     assert full_projection.rebuild('u', 'c') is True
     assert len(world.lists) == 1
     assert write.call_args.kwargs['expected_audio_files'] == []
+    assert callable(write.call_args.kwargs['guard'])
     projection.record_projection_rebuild.mark_due.assert_not_called()
 
 

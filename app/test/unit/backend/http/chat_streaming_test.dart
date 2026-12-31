@@ -299,6 +299,7 @@ void main() {
     ).toList();
 
     expect(sentHeaders?['X-Omi-Chat-Failure-Protocol'], '1');
+    expect(sentHeaders?['X-Omi-Agent-Question'], '1');
   });
 
   test('heartbeat comments reach the parser as no frames before done', () async {

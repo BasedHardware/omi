@@ -1,5 +1,6 @@
 from typing import Optional
 
+from google.api_core.datetime_helpers import DatetimeWithNanoseconds
 from pydantic import TypeAdapter
 
 from routers.apps import UnapprovedPublicAppResponse
@@ -11,6 +12,15 @@ def test_ai_profile_response_preserves_missing_profile_null():
     adapter = TypeAdapter(Optional[AIUserProfileResponse])
 
     assert adapter.validate_python(None) is None
+
+
+def test_ai_profile_response_serves_stored_timestamp_and_preserves_client_strings():
+    stamp = DatetimeWithNanoseconds.from_rfc3339('2026-05-01T12:30:15.123456Z')
+    client_time = '2026-05-01T12:30:15Z'
+    for stored, expected in [(stamp, '2026-05-01T12:30:15.123456+00:00'), (client_time, client_time), (None, None)]:
+        profile = AIUserProfileResponse.model_validate({'generated_at': stored, 'profile_text': 'example'})
+        assert profile.model_dump(mode='json')['generated_at'] == expected
+        assert profile.profile_text == 'example'
 
 
 def test_assistant_settings_response_keeps_forward_compatible_sections():
@@ -111,30 +121,20 @@ def test_versioned_moderation_refuses_stale_submissions_before_side_effects(monk
     assert 'resubmit' in notify.call_args.args[2]
 
 
-def test_review_write_uses_firestore_version_precondition(monkeypatch):
-    from types import SimpleNamespace
-    from unittest.mock import Mock
-
-    from google.api_core.datetime_helpers import DatetimeWithNanoseconds
-    from google.api_core.exceptions import FailedPrecondition
-
+def test_review_write_checks_parent_snapshot_in_transaction(monkeypatch):
     from database import apps
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreSnapshot
 
-    client = Mock()
-    ref = client.collection.return_value.document.return_value
+    key = ('plugins_data', 'app')
+    record = dict(id='app', status='under-review', approved=False, private=False, uid='owner', name='App')
+    db = StrictFirestore({key: record})
     version = '2026-12-15T00:00:00.123456789Z'
-    stamp = DatetimeWithNanoseconds.from_rfc3339(version)
-    record = {'status': 'under-review', 'approved': False, 'private': False, 'uid': 'owner', 'name': 'App'}
-    ref.get.return_value = SimpleNamespace(update_time=stamp, to_dict=lambda: record)
-    monkeypatch.setattr(apps, 'get_firestore_client', lambda: client)
-
-    assert apps.apply_versioned_app_review('app', 'other', True, version) is None
-    assert apps.apply_versioned_app_review('app', 'owner', True, '2026-12-15T00:00:01Z') is None
-    ref.update.assert_not_called()
-
-    ref.update.side_effect = FailedPrecondition('concurrent edit')
-    assert apps.apply_versioned_app_review('app', 'owner', True, version) is None
-    assert client.write_option.call_args.kwargs['last_update_time'].rfc3339() == version
-    ref.update.assert_called_once_with(
-        {'approved': True, 'status': 'approved'}, option=client.write_option.return_value
+    monkeypatch.setattr(
+        StrictFirestoreSnapshot, 'update_time', DatetimeWithNanoseconds.from_rfc3339(version), raising=False
     )
+    monkeypatch.setattr(apps, 'get_firestore_client', lambda: db)
+    assert apps.apply_versioned_app_review('app', 'other', True, version + ':0:0') is None
+    assert apps.apply_versioned_app_review('app', 'owner', True, '2026-12-15T00:00:01Z:0:0') is None
+    assert db.rows[key] == record
+    assert apps.apply_versioned_app_review('app', 'owner', True, version + ':0:0') == 'App'
+    assert db.rows[key]['approved'] is True

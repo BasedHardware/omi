@@ -37,19 +37,19 @@ import time
 import uuid
 from concurrent.futures import FIRST_COMPLETED, wait
 from contextlib import nullcontext
+from contextvars import copy_context
 from datetime import datetime, timezone
 from typing import Any, NamedTuple
 
 from prometheus_client import Counter, Histogram
 
-from config.backend_sync_workers import worker_budget
 from config.policy.batch import cohort_bucket
 from config.refactor_modes import default_on
 from config.rollout_cohorts import in_rollout_cohort
 from database import redis_db
 from utils.conversations.v3 import fast_finish_soniox
 from utils.executors import FAST_FINISH_CHUNK_WORKERS, get_fast_finish_chunk_executor, get_fast_finish_io_executor
-from utils.stt import long_finish_metrics, pre_recorded
+from utils.stt import long_finish_metrics, pre_recorded, server_text_send
 from utils.stt.batch_language import MAX_PROBE_SECONDS
 from utils.stt.prerecorded_deadline import verification_stt_deadline
 
@@ -166,6 +166,7 @@ for _outcome in (
     # A long pass's chunk retry skipped because the day's cap had no room for it (or Redis could not
     # answer): the chunk failed and the pass yields to batch, as after a failed retry.
     'retry_cap',
+    'admission_refused',
     'deadline',
     'superseded',
     'not_funded',
@@ -882,7 +883,7 @@ def pass_class(units: list) -> str:
 
 def _long_pass_window() -> int:
     # Leave room for a full short round on the same worker, including in the split pool.
-    return min(LONG_PASS_WINDOW, worker_budget(FAST_FINISH_CHUNK_WORKERS) - PASS_CHUNK_WINDOW)
+    return min(LONG_PASS_WINDOW, FAST_FINISH_CHUNK_WORKERS - PASS_CHUNK_WINDOW)
 
 
 def screen(uid: str, units: list) -> str | None:
@@ -955,22 +956,23 @@ def run(
     if deadline is None:
         deadline = time.monotonic() + PASS_DEADLINE_SECONDS
     try:
-        outcome = _run(
-            uid,
-            conversation_id,
-            row,
-            units,
-            read,
-            write=write,
-            transcribe=transcribe or _transcribe,
-            transcribe_words=transcribe_words,
-            refresh=refresh,
-            cut=cut,
-            authorize=authorize or funded,
-            privacy=privacy,
-            fence=fence,
-            deadline=deadline,
-        )
+        with server_text_send.sound_of(uid):
+            outcome = _run(
+                uid,
+                conversation_id,
+                row,
+                units,
+                read,
+                write=write,
+                transcribe=transcribe or _transcribe,
+                transcribe_words=transcribe_words,
+                refresh=refresh,
+                cut=cut,
+                authorize=authorize or funded,
+                privacy=privacy,
+                fence=fence,
+                deadline=deadline,
+            )
     except _Late:
         outcome = 'deadline'
     except Exception as error:
@@ -1180,6 +1182,8 @@ def _chunk_job(
             kind = ('initial' if attempt == 1 else 'retry') if path == 'long' else None
             with long_finish_metrics.attempt_scope(kind):
                 return call(pcm, language) or []
+        except fast_finish_soniox.AdmissionDeferred:
+            raise
         except Exception as error:
             if attempt == 2 or stop.is_set() or deadline - time.monotonic() < RETRY_MIN_SECONDS:
                 raise
@@ -1268,7 +1272,17 @@ def _chunked_segments(
             while batch:
                 holder = [batch.pop(0)]
                 future = pool.submit(
-                    _chunk_job, call, holder, language, privacy, deadline, time.monotonic(), path, sent, stop
+                    copy_context().run,
+                    _chunk_job,
+                    call,
+                    holder,
+                    language,
+                    privacy,
+                    deadline,
+                    time.monotonic(),
+                    path,
+                    sent,
+                    stop,
                 )
                 in_flight[future] = (position, holder)
                 del holder
@@ -1282,6 +1296,8 @@ def _chunked_segments(
                     raw[index] = future.result()
                 except _Refused as error:
                     raise _Stopped('privacy_blocked') from error
+                except fast_finish_soniox.AdmissionDeferred as error:
+                    raise _Stopped('admission_refused') from error
                 except _RetryCapped as error:
                     logger.warning('event=v3_fast_finish outcome=retry_cap')
                     raise _Stopped('retry_cap') from error

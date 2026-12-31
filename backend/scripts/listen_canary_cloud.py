@@ -37,7 +37,7 @@ ERRORS = 'omi_listen_rollout_accounting_errors_total'
 SETTLED_SECONDS = 150
 MAX_SOCKETS_PER_POD = 35
 # Active drain: scaling a retired slot to zero runs each pod's preStop
-# /__internal/drain, which closes its sockets with 1012 over 20 s + 240 s. The
+# /__internal/drain, allowing 20 s removal + 180 s jitter + 10 s for 1012. The
 # load balancer must keep a removed endpoint's sockets for that long, or it cuts
 # them at once; below this the adapter keeps the passive zero-socket wait.
 MIN_LB_DRAINING_SECONDS = 300

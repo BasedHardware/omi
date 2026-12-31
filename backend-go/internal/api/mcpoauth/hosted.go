@@ -40,7 +40,7 @@ func (r *routes) hostedRPC(product HostedProduct, issuer string, fallback bool) 
 		reg.Tools = slices.DeleteFunc(reg.Tools, func(t ToolSpec) bool { return !nativeRead(t.Name) })
 		reg.Instructions = "Use only the read tools listed for this credential. Follow next_cursor with the same filters. Search results describe their coverage. A partial scan does not establish absence."
 	}
-	p := Ports{Issuer: issuer, registry: reg, Product: product, hosted: product}
+	p := Ports{Issuer: issuer, registry: reg, hosted: product}
 	for _, path := range []string{"/v1/mcp", "/v1/mcp/sse"} {
 		r.add("POST", path, mcp(), apix.SurfaceMCP, apix.DomainAuth, read, p.rpc(path))
 	}
@@ -71,12 +71,8 @@ func (p Ports) admitBatch(ctx context.Context, c apix.Call, n int) error {
 }
 
 func (p Ports) memoryAccess(ctx context.Context, c apix.Call, write bool) (bool, error) {
-	if p.hosted != nil {
-		if write {
-			return false, nil
-		}
-		return p.hosted.CanReadMemory(ctx, c)
+	if write || p.hosted == nil {
+		return false, nil
 	}
-	principal := c.Principal()
-	return p.Store(ctx, c, c.Tenant()).MemoryAccess(principal.RateKey, principal.Class == apix.AuthMCPOAuth, write)
+	return p.hosted.CanReadMemory(ctx, c)
 }

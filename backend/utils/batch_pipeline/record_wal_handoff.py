@@ -7,6 +7,7 @@ from pathlib import Path
 import logging
 
 from config.batch_pipeline_record_wal_handoff import handoff_enabled
+from config.record_wal_identity import MAX_FILES
 from database import record_wal_handoff as receipts
 from database.record_wal_capacity import CapacityExceeded
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
@@ -22,7 +23,6 @@ from utils.sync.content_id import compute_sync_content_id, sync_content_id_from_
 logger = logging.getLogger(__name__)
 SETTLEMENT_METHOD = 'record_envelope_v2'
 
-MAX_FILES = 20
 MAX_FILE_BYTES = 16 * 1024 * 1024
 MAX_BUNDLE_BYTES = 160 * 1024 * 1024
 MAX_FRAMES = 200000
@@ -250,3 +250,33 @@ async def settle(*, store, uid, held, outcome, speech_seconds) -> bool:
     metrics.settled_speech_seconds.inc(speech_seconds)
     logger.info('event=record_wal_settle outcome=settled')
     return True
+
+
+def recording_frames(uid, content_id, paths):
+    """Keep original length headers. The PCM view is only for local speech detection."""
+    from utils.other.audio_opus import opus_decoder
+
+    files = inspect_files(paths)
+    if not files or len(files) != 1:
+        raise ValueError('expected one bounded WAL')
+    _check_replay_identity(uid, content_id, paths, files)
+    entry = files[0]
+    raw = Path(paths[0]).read_bytes()
+    if hashlib.sha256(raw).hexdigest() != entry['sha256'] or entry['sample_rate'] != 16000:
+        raise ValueError('changed or unsupported WAL')
+    if entry['codec'] not in ('opus', 'pcm16'):
+        raise ValueError('unsupported codec')
+    decoder = opus_decoder(16000, 1) if entry['codec'] == 'opus' else None
+    edges, offsets, decoded = [entry['capture_start']], [0], []
+    samples = 0
+    for packet in wal_packets(raw):
+        pcm = decoder.decode(packet, entry['frame_size']) if decoder else packet
+        if len(pcm) != 2 * entry['frame_size']:
+            raise ValueError('partial frame')
+        decoded.append(pcm)
+        samples += len(pcm) // 2
+        offsets.append(offsets[-1] + 4 + len(packet))
+        edges.append(edges[0] + samples / 16000)
+    if offsets[-1] != len(raw) or samples != entry['sample_count']:
+        raise ValueError('incomplete WAL')
+    return entry, raw, offsets, edges, decoded

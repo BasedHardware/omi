@@ -73,7 +73,9 @@ def _early_conversation(doc_id: str, fields: Dict[str, Any]) -> Optional[EarlyCo
         source=source if isinstance(source, str) else None,
         status=status if isinstance(status, str) else None,
         summary_completed_at=completed_at,
-        summary_stored=completed_at is not None or bool(fields.get('v3_first_summary_stored')),
+        # Keep its slot so an unrelated fourth conversation never becomes push-eligible.
+        summary_stored=not (fields.get('v3_quiet_repair') or fields.get('go_late_quiet'))
+        and (completed_at is not None or bool(fields.get('v3_first_summary_stored'))),
         title=title.strip() if isinstance(title, str) else '',
         topics=len(sections) if isinstance(sections, list) else 0,
         tasks=len(action_items) if isinstance(action_items, list) else 0,
@@ -135,7 +137,11 @@ def get_first_conversations(uid: str, limit: int, *, firestore_client: Any = Non
 def get_early_conversation(
     uid: str, conversation_id: str, *, firestore_client: Any = None
 ) -> Optional[EarlyConversation]:
-    """One conversation as ``get_first_conversations`` reads it, fresh; None when it is gone."""
+    """One conversation as ``get_first_conversations`` reads it, fresh; None when it is gone or marked deleted."""
+    from .conversation_markers import deleted_ids
+
     client = _client(firestore_client)
     doc = client.collection('users').document(uid).collection('conversations').document(conversation_id).get()
-    return _early_conversation(conversation_id, _fields(doc)) if doc.exists else None
+    if not doc.exists or deleted_ids(uid, [conversation_id], client=client):
+        return None
+    return _early_conversation(conversation_id, _fields(doc))

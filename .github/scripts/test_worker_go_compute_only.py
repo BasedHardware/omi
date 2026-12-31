@@ -100,6 +100,15 @@ class FakeCluster:
 
 
 class WorkerGoComputeOnlyTest(unittest.TestCase):
+    def test_every_direction_refuses_an_active_phrase_boost_canary(self):
+        # SCA-9157: Helm copies the primary's live env onto <target>-pb; this writer never moves it.
+        canary = {"metadata": {"name": mod.PB_TARGET}, "spec": {"replicas": 1}}
+        with self.assertRaisesRegex(ValueError, "active phrase-boost canary"):
+            mod.require_no_active_canary(lambda name, verb, *args: canary)
+        canary["spec"]["replicas"] = 0
+        mod.require_no_active_canary(lambda name, verb, *args: canary)
+        mod.require_no_active_canary(lambda name, verb, *args: None)  # absent canary
+
     def test_forward_from_absent_and_inverse_removes_added_keys(self):
         base_env = [
             {"name": "BATCH_PIPELINE_UID_ALLOWLIST", "valueFrom": {"secretKeyRef": {"name": "s", "key": "k"}}},

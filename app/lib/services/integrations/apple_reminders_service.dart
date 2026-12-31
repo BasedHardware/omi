@@ -167,12 +167,14 @@ class AppleRemindersService {
     }
   }
 
-  /// Update a reminder by calendarItemIdentifier.
+  /// Update a reminder by calendarItemIdentifier. A missing [dueDate] keeps the reminder's date;
+  /// [clearDueDate] removes it.
   Future<bool> updateReminderById(
     String calendarItemIdentifier, {
     String? title,
     bool? completed,
     DateTime? dueDate,
+    bool clearDueDate = false,
   }) async {
     if (!isAvailable) return false;
 
@@ -181,6 +183,7 @@ class AppleRemindersService {
       if (title != null) args['title'] = title;
       if (completed != null) args['completed'] = completed;
       if (dueDate != null) args['dueDate'] = dueDate.millisecondsSinceEpoch;
+      if (clearDueDate) args['clearDueDate'] = true;
 
       final result = await _channel.invokeMethod('updateReminder', args);
       return (result as Map?)?['success'] == true;

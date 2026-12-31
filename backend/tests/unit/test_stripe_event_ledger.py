@@ -733,3 +733,26 @@ def test_attribution_failures_never_block_legacy_entitlement_reconciliation(
         assert effect in call_names
     assert ('notification' in call_names) is (not created_first)
     assert receipt(db)['outcome'] == 'acknowledged'
+
+
+def test_paid_checkout_observation_counts_confirmed_event_once_and_splits_free_trial(dispatch):
+    checkout = event(kind='checkout.session.completed')
+    session = checkout['data']['object']
+    session.update(
+        mode='subscription',
+        subscription='sub_fixture',
+        metadata={'omi_guard_lane': 'canary'},
+        payment_status='paid',
+        amount_total=2999,
+    )
+    counter = delivery.checkout_metrics.PAYMENTS
+    paid = counter.labels('canary', 'paid', 'ledger')
+    free = counter.labels('canary', 'no_charge', 'ledger')
+    before = paid._value.get(), free._value.get()
+    dispatch.run(checkout)
+    dispatch.claim = 'duplicate'
+    dispatch.run(checkout)
+    dispatch.claim = 'claimed'
+    session.update(payment_status='no_payment_required', amount_total=0)
+    dispatch.run(checkout)
+    assert (paid._value.get() - before[0], free._value.get() - before[1]) == (1, 1)

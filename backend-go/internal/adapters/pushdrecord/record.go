@@ -10,6 +10,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 const (
@@ -39,6 +40,7 @@ type SealOutcome string
 // Seal outcomes use the shared Python refusal vocabulary.
 const (
 	Sealed          SealOutcome = ""
+	RepairHold      SealOutcome = "repair_hold"
 	ProducerPending SealOutcome = "producer_pending"
 	UploadFailed    SealOutcome = "upload_failed"
 	NotBatchOwner   SealOutcome = "not_batch_owner"
@@ -56,7 +58,10 @@ type Store struct {
 
 // Config contains the existing seal flags and shared batch stage policy.
 type Config struct {
+	RecordingShadow      bool
+	WorkerSeal           bool
 	Stage                string // Shared sync stage, either prod or dev.
+	Held                 RepairMembership
 	RefusedStamp         bool
 	NativeWake           bool
 	LedgerTTL            time.Duration // Zero when PIPELINE_LEDGER is disabled.
@@ -178,26 +183,7 @@ func nextRevision(fields row) int64 {
 	return int64(number(fields[revisionField])) + 1
 }
 
-func truthy(value any) bool {
-	switch v := value.(type) {
-	case nil:
-		return false
-	case bool:
-		return v
-	case string:
-		return v != ""
-	case int64:
-		return v != 0
-	case float64:
-		return v != 0
-	case map[string]any:
-		return len(v) != 0
-	case []any:
-		return len(v) != 0
-	default:
-		return true
-	}
-}
+func truthy(value any) bool { return pyvalue.Truthy(value) }
 
 // Begin persists custody before any linked frame can be buffered.
 func (s Store) Begin(ctx context.Context, uid, cid, token string) (registered, late bool, err error) {
@@ -226,7 +212,8 @@ func (s Store) Begin(ctx context.Context, uid, cid, token string) (registered, l
 		producer, observed := s.newToken(fields, sessions, lease, now)
 		late = observed
 		revision := nextRevision(fields)
-		patch := row{closedField: false, revisionField: revision}
+		patch := row{revisionField: revision}
+		s.Config.Held.reopenUnlessHeld(uid, cid, patch)
 		if lease.Serving {
 			recovered, recoveryErr := s.prepareRecovery(tx, uid, cid, fields, patch, revision, now)
 			if recoveryErr != nil {
@@ -240,9 +227,18 @@ func (s Store) Begin(ctx context.Context, uid, cid, token string) (registered, l
 		sessions[token] = producer
 		updateSessions(fields, patch, sessions)
 		registered = true
-		return tx.Update(ref, patch)
+		return s.persistBegin(tx, ref, uid, cid, fields, patch)
 	})
 	return registered && err == nil, late && err == nil, err
+}
+
+func (s Store) persistBegin(tx *docstore.Tx, ref docstore.Ref, uid, cid string, fields, patch row) error {
+	if fields["record_seal_engine"] == "go" && patch[closedField] == false {
+		if err := s.observeState(tx, uid, cid, "open"); err != nil {
+			return err
+		}
+	}
+	return updateRecording(tx, ref, uid, cid, patch)
 }
 
 func (s Store) replayBegin(value any) (registered, late bool, err error) {
@@ -331,11 +327,11 @@ func (s Store) renewToken(tx *docstore.Tx, ref docstore.Ref, uid, cid, token str
 			if _, err := s.prepareRecovery(tx, uid, cid, fields, patch, revision, now); err != nil {
 				return false, err
 			}
-			patch[closedField] = false
+			s.Config.Held.reopenUnlessHeld(uid, cid, patch)
 		}
 	}
 	updateSessions(fields, patch, sessions)
-	return closed || partial || elapsed || !exists, tx.Update(ref, patch)
+	return closed || partial || elapsed || !exists, updateRecording(tx, ref, uid, cid, patch)
 }
 
 // Clear releases this producer after a successful drain. A missing exact
@@ -387,7 +383,7 @@ func (s Store) finishToken(ctx context.Context, uid, cid, token string, abandon 
 		patch := row{}
 		updateSessions(fields, patch, sessions)
 		changed = true
-		return tx.Update(ref, patch)
+		return updateRecording(tx, ref, uid, cid, patch)
 	})
 	return changed && err == nil, err
 }
@@ -398,9 +394,8 @@ func (s Store) MarkFailed(ctx context.Context, uid, cid string) error {
 		if !mayRegister(fields) {
 			return ErrRecord
 		}
-		return tx.Update(ref, row{
-			"record_upload_failed": true, "record_upload_failed_at": epoch(s.Clock.Now()),
-			closedField: false, revisionField: nextRevision(fields),
-		})
+		patch := row{"record_upload_failed": true, "record_upload_failed_at": epoch(s.Clock.Now()), revisionField: nextRevision(fields)}
+		s.Config.Held.reopenUnlessHeld(uid, cid, patch)
+		return updateRecording(tx, ref, uid, cid, patch)
 	})
 }
