@@ -90,6 +90,7 @@ func (a unexpectedAuthCall) Mint(context.Context, apix.Call, string) (string, er
 }
 
 func wave9Auth(t *testing.T, e env) apix.Unit {
+	t.Helper()
 	schemes := rules.DefaultSchemes()
 	store, err := authsessionstore.New(e.Redis, schemes)
 	if err != nil {
