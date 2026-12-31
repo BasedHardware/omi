@@ -32,9 +32,9 @@ intake:
   # ran 64) and 14 Soniox. A roll can overlap four pods: 28 Soniox plus Python's bound of 20 stays under the documented
   # limit of 50. A shared 6 fell behind at 100% Go. Each call pins one Postgres connection. "6" returns to six shared slots.
   vendorConcurrency: "24+7"
-  # SCA-10393: matches the running Deployment. "count" logs totals and sends nothing. A value that differs from the one set
-  # on the Deployment by another field manager makes Helm's server-side apply refuse the whole release.
-  chunkRecovery: "count"
+  # SCA-10393: "retry" keeps the extra try after two errors active without running the startup full-table
+  # CollectRecovery scan on every restart. "count" logs totals and sends nothing; a number limits resends.
+  chunkRecovery: "retry"
   # SCA-10741: also matches the running Deployment. Playback saving stays paused.
   saveSessionAudio: "off"
   # The key alone opens four routes to the saver. Saving stays off.
