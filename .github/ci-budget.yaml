@@ -2538,14 +2538,14 @@
     "gcp_frame_request_retention_job.yml/deploy": {
       "budget_p50_minutes": 5,
       "display_name": "deploy",
-      "expected_runs_class": "non-pr-or-unsampled",
-      "expected_runs_per_day": 0,
+      "expected_runs_class": "non-pr-manual-planning-sentinel",
+      "expected_runs_per_day": 0.01,
       "if": null,
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Unobserved in one-day PR sample; conservative 5-minute placeholder",
+      "rationale": "Manual dispatch deploys the development retention worker only. The PR budget uses a 0.01/day planning sentinel for this manual-only job; no production target or PR execution path remains.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -6712,19 +6712,10 @@
     "gcp_frame_request_retention_job.yml": {
       "name": "Deploy Frame Request Retention Job to Cloud Run",
       "owner": "CI maintainers",
-      "rationale": "Initial workflow inventory",
+      "rationale": "Manual-only release dispatch now targets development and has no production deploy path. Its trigger surface is narrower; no PR runners are added.",
       "triggers": {
         "workflow_dispatch": {
           "inputs": {
-            "environment": {
-              "default": "development",
-              "options": [
-                "development",
-                "prod"
-              ],
-              "required": "true",
-              "type": "choice"
-            },
             "release_sha": {
               "default": "",
               "description": "Exact current main SHA with a successful first-attempt Release Eligibility proof",
