@@ -15,7 +15,11 @@ func TestRedirectURIRules(t *testing.T) {
 	}{
 		{"the mobile app scheme is accepted", "omi://auth/callback", 0},
 		{"a scheme is matched without regard to case", "OMI://auth/callback", 0},
-		{"the reverse-DNS scheme is accepted", "com.omi.app://auth/callback", 0},
+		{"the desktop scheme is accepted", "omi-computer://auth/callback", 0},
+		{"the beta scheme is accepted", "omi-beta://auth/callback", 0},
+		{"a named build's scheme is accepted", "omi-fix-rewind://auth/callback", 0},
+		{"a longer word that starts with omi is refused", "omi2://auth/callback", rules.CauseRedirectScheme},
+		{"a reverse-DNS scheme no app registers is refused", "com.omi.app://auth/callback", rules.CauseRedirectScheme},
 		{"http on localhost with a port is accepted", "http://localhost:51000/callback", 0},
 		{"http on 127.0.0.1 is accepted", "http://127.0.0.1:51000/callback", 0},
 		{"http on the IPv6 loopback is accepted", "http://[::1]:51000/callback", 0},

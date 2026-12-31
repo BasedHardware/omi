@@ -8,12 +8,13 @@ This module provides functions for merging multiple conversations into one.
 
 """
 
+from utils.conversations.index_delete_reason import delete_for
 from utils.conversations.layer import read_product as read_product_conversation
 import config.speaker_match_scores as match_scores
 from config import historical_tier
 from config.batch_pipeline import PLACEMENT_RUN_FIELD
+from config.conversations_v3 import released_audio_purge_paused
 from config.record_wal_storage import canonical_regional_bucket
-
 import copy
 import functools
 import json
@@ -29,10 +30,11 @@ from google.api_core import exceptions as google_exceptions
 
 import database.conversations as conversations_db
 from database.record_audio import fence_record_audio_removal
-from database import conversation_tombstones, conversations_v3_backfill_runs
-from database.conversation_merge_policy import UploadPending, source_has_merge_receipt
+from database import conversation_tombstones, conversations_v3_backfill_runs, merged_sources
+from database.conversation_merge_policy import TARGET_JOB, UploadPending, source_has_merge_receipt
 from database._client import db as firestore_db
 from database.go_conversation_purge import GO_SESSION_BINDING, merged_cloud_sync
+from database.kept_originals import merged_by_hand as _merged_by_hand, record_destination
 from database.vector_db import delete_action_item_vectors_batch, delete_vector
 from models.audio_file import AudioFile
 from models.conversation import Conversation
@@ -54,9 +56,10 @@ from utils.conversations.merge_skipped_audio import (
     stored_chunk_pcm,
 )
 from utils.conversations.projection_payload import omit_null_processing_state
-from utils.conversations import lifecycle as lifecycle_service
+from utils.conversations import lifecycle as lifecycle_service, merge_steps
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.smart_merge_audit import record_survivor_deleted
+from utils.speech_profile_deletion import delete_voice_samples_taught_from
 from utils.cloud_tasks import is_audio_merge_dispatch_enabled, is_conversation_batch_purge_dispatch_configured
 from utils.other.audio_framed_projection import upload_projection
 from utils.other.audio_outbox import AudioReceipt, copy_framed_capture
@@ -116,6 +119,7 @@ def _photo_created_at_sort_key(photo: Dict) -> datetime:
 # in _merge_transcript_segments) can assume a uniform tz-aware datetime
 # rather than re-checking the source type at each use site.
 _TIMESTAMP_FIELDS = ("started_at", "finished_at", "created_at")
+_MAX_JOINED_IDS = 500  # keeps a much-merged row small
 
 
 def _normalize_conversation_timestamps(conversations: List[Dict]) -> List[Dict]:
@@ -234,6 +238,15 @@ def _earlier_sources(conversations: List[Dict]) -> List[str]:
     return sorted({cid for merge in merges for key in keys for cid in merge.get(key) or []})
 
 
+def _joined_sources(conversations: List[Dict]) -> List[str]:
+    """What automatic merges had joined into the sources. A voice sample can name such a conversation too."""
+    ids: Dict[str, None] = {}
+    for conv in conversations:
+        merge = (conv.get('external_data') or {}).get('merge_metadata') or {}
+        ids.update(dict.fromkeys([*(conv.get('sync_merged_from') or []), *(merge.get('joined_source_ids') or [])]))
+    return list(ids)[:_MAX_JOINED_IDS]
+
+
 def perform_merge_async(
     uid: str,
     conversation_ids: List[str],
@@ -268,6 +281,7 @@ def perform_merge_async(
         if merge_job_id is not None:
             lifecycle_service.merge_jobs.checkpoint(merge_job_id, merge_lease_epoch, phase)
 
+    step = functools.partial(merge_steps.run_step, uid, checkpoint if merge_job_id else None)
     new_conversation_id: Optional[str] = None
     failure_phase = MergeFailurePhase.BEFORE_SOURCE_DELETION
     making_summary = False
@@ -341,7 +355,8 @@ def perform_merge_async(
             if enforce_audio
         }
         # Step 9 erases every source's own folder, even if it holds audio without a file record.
-        merged_audio_files = _copy_audio_chunks_for_merge(
+        merged_audio_files = step(
+            _copy_audio_chunks_for_merge,
             uid,
             sorted_convs,
             new_conversation_id,
@@ -351,6 +366,7 @@ def perform_merge_async(
         )
         # Pieces of a source's own audio are rebuilt below from the copied files.
         v3_pieces = [p for c in sorted_convs for p in c.get('recording_pieces') or [] if p['recording_id'] != c['id']]
+        v3_files = []
         if v3_merge:
             v3_files = [
                 af
@@ -359,13 +375,11 @@ def perform_merge_async(
                 for af in c.get('audio_files') or []
                 if not _owns_audio_file(c, af)
             ]
-            from models.audio_file import AudioFile
 
             v3_pieces.extend(
                 {'recording_id': new_conversation_id, 'audio_file_id': af.id, 'start': 0.0, 'end': af.duration}
                 for af in merged_audio_files
             )
-            merged_audio_files.extend(AudioFile(**af) for af in v3_files)
 
         # 4. Determine basic fields from source conversations
         # Use earliest conversation's dates. created_at fallback uses
@@ -410,6 +424,7 @@ def perform_merge_async(
             "merged_at": datetime.now(timezone.utc).isoformat(),
             "source_conversation_ids": conversation_ids,
             "earlier_source_ids": _earlier_sources(sorted_convs),
+            "joined_source_ids": _joined_sources(sorted_convs),
             "source_details": [
                 {
                     "id": c["id"],
@@ -433,7 +448,7 @@ def perform_merge_async(
             transcript_segments=merged_segments,
             speaker_match_scores=match_scores.aggregate(sorted_convs),
             photos=merged_photos,
-            audio_files=merged_audio_files,
+            audio_files=[*merged_audio_files, *v3_files],
             geolocation=geolocation,
             visibility=visibility,
             private_cloud_sync_enabled=private_cloud_sync_enabled,
@@ -466,9 +481,14 @@ def perform_merge_async(
         # dumped None would become an explicit Firestore key.
         checkpoint()
         merged_stub = omit_null_processing_state(new_conversation.model_dump())
+        if v3_files:
+            # The presentation model omits unreadable aliases and expands packed ones. Keep their storage bytes.
+            merged_stub['audio_files'] = [af.model_dump() for af in merged_audio_files] + v3_files
         if placement_run:
             merged_stub[PLACEMENT_RUN_FIELD] = placement_run
-        lifecycle_service.create_processing_conversation(uid, merged_stub)
+        if merge_job_id is not None:
+            merged_stub[TARGET_JOB] = merge_job_id
+        step(lifecycle_service.create_processing_conversation, uid, merged_stub)
 
         # Build the conversation-level playback artifact for the merged conversation.
         # Fingerprint-named task: dedups with the enqueue process_conversation may
@@ -484,7 +504,7 @@ def perform_merge_async(
 
         # Store photos in subcollection if any
         if merged_photos:
-            conversations_db.store_conversation_photos(uid, new_conversation_id, new_conversation.photos)
+            step(conversations_db.store_conversation_photos, uid, new_conversation_id, new_conversation.photos)
 
         # 8. Process conversation to generate title, summary, action items, memories, etc.
         # Its tasks, goal progress and created webhook are held until a failure can no longer roll the record back.
@@ -492,18 +512,28 @@ def perform_merge_async(
         if reprocess or new_conversation.manual_end:
             # A failure here raises: the rollback removes this record and gives the sources back.
             making_summary = True
-            with lifecycle_service.processing_admission_guard(uid, new_conversation_id, rollback_on_failure=False):
-                processed_conversation = process_conversation(
-                    uid,
-                    new_conversation.language or "en",
-                    new_conversation,
-                    trigger=ProcessingTrigger.MERGE,
-                    when_permanent=held_effects.append,
-                )
+
+            def summarize() -> Conversation:
+                # Processing mutates its input and registers callbacks. Publish only the successful attempt's effects.
+                held_effects.clear()
+                attempt = new_conversation.model_copy(deep=True) if merge_job_id else new_conversation
+                with lifecycle_service.processing_admission_guard(
+                    uid, new_conversation_id, rollback_on_failure=False, log_errors=merge_job_id is None
+                ):
+                    process_conversation(
+                        uid,
+                        attempt.language or "en",
+                        attempt,
+                        trigger=ProcessingTrigger.MERGE,
+                        when_permanent=held_effects.append,
+                    )
+                return attempt
+
+            new_conversation = step(summarize)
             making_summary = False
         else:
             # If not reprocessing, just mark as completed
-            lifecycle_service.complete(uid, new_conversation_id)
+            step(lifecycle_service.complete, uid, new_conversation_id)
 
         from database.review_overlay_merge import transfer
 
@@ -513,7 +543,8 @@ def perform_merge_async(
         ):
             raise RuntimeError('source audio arrived after the merge copied it')
         checkpoint('source_retraction')
-        if transfer(
+        if step(
+            transfer,
             uid,
             [c['id'] for c in sorted_convs],
             new_conversation_id,
@@ -553,7 +584,7 @@ def perform_merge_async(
         if v3_merge:
             from database.conversations_v3 import transfer_claims
 
-            transfer_claims(uid, sorted_convs, new_conversation.model_dump())
+            transfer_claims(uid, sorted_convs, merged_stub)
         for conv in sorted_convs:
 
             def mark_source_deletion_started() -> None:
@@ -596,7 +627,7 @@ def perform_merge_async(
                 raise
             # Recovery alone owns rollback of durable claims. A stale worker
             # must never complete sources belonging to a newer lease/job.
-            logger.warning('event=conversation_merge outcome=recovery_pending exception_type=%s', type(e).__name__)
+            merge_steps.report(e, 'recovery_pending')
             if making_summary or isinstance(e, SkippedAudioNotCovered):
                 _release_stopped_merge(merge_job_id, merge_lease_epoch)
             return False
@@ -922,9 +953,9 @@ def _copy_audio_chunks_for_merge(
         try:
             files = conversations_db.create_audio_files_from_chunks(uid, new_conversation_id)
         except Exception as e:
-            logger.error(f"Error creating audio files: {e}")
             if strict:
                 raise
+            logger.error(f"Error creating audio files: {e}")
         # Copied audio that yields no AudioFile is unplayable; a strict caller deletes the
         # sources next, so abort here instead of destroying the only playable copy.
         if strict and not files:
@@ -1180,6 +1211,16 @@ def _delete_conversation_tasks(uid: str, conversation_id: str, merged_into: Opti
     _forget_deleted_tasks(uid, conversation_id, items)
 
 
+def _cancel_kept_task_reminders(uid: str, conversation_id: str) -> None:
+    """No list shows the tasks of a deleted conversation, so the phone does not remind of them either."""
+    import database.action_items as action_items_db
+
+    try:
+        _cancel_open_dated_task_reminders(uid, action_items_db.get_action_items_by_conversation(uid, conversation_id))
+    except Exception as e:
+        logger.error(f"Error cancelling task reminders for {conversation_id}: {e}")
+
+
 def _forget_deleted_tasks(uid: str, conversation_id: str, items: List[Dict]) -> None:
     try:
         _cancel_open_dated_task_reminders(uid, items)
@@ -1258,6 +1299,16 @@ def _delete_document(uid: str, conversation_id: str, merged_into: Optional[str],
         conversations_db.delete_conversation(uid, conversation_id)
 
 
+def hide_held_voice_samples(uid: str, conversation_id: str) -> None:
+    """A delete accepted under a legal hold hides the voices taught from the conversation and erases nothing."""
+    if not conversation_tombstones.erases_voice_samples(uid, conversation_id):
+        return
+    fields = ['sync_merged_from', 'external_data', 'v3_recording_ids', 'recording_pieces']
+    row = conversations_db.get_conversation_raw_snapshot(uid, conversation_id, field_paths=fields) or {}
+    joined_ids = row.get('sync_merged_from') or []
+    delete_voice_samples_taught_from(uid, [conversation_id, *joined_ids], retain=True, **_merged_by_hand(row))
+
+
 def delete_conversation_with_sync_sources(
     uid: str,
     conversation_id: str,
@@ -1265,10 +1316,10 @@ def delete_conversation_with_sync_sources(
     merged_into: Optional[str] = None,
     merge_claim=None,
     conversation_row: Optional[Dict] = None,
+    claimed_sources: Optional[List[str]] = None,
 ) -> None:
     """User/source deletion owns retained bridge artifacts, unlike raw DB deletion."""
-    # An explicit lake purge may already have removed the transcript object.
-    # Reuse its raw inventory rather than losing donors through decoded reads.
+    # Reuse the lake purge's raw inventory and claims after it removes the transcript object.
     row = (
         conversation_row
         if conversation_row is not None
@@ -1280,24 +1331,30 @@ def delete_conversation_with_sync_sources(
         )
         or {}
     )
+    if claimed_sources is None:
+        listed = (
+            conversation_tombstones.source_list(row.get('sync_merged_from'))
+            if merged_into
+            else merged_sources.named_by(row)
+        )
+        claimed_sources = merged_sources.claim(uid, conversation_id, listed, merging=merged_into)
+    row = {**row, 'sync_merged_from': claimed_sources}
     # A stopped attempt can have a prior before the row is stamped. Use the requested ID even
     # on a retry without row metadata, and purge the known lineage before deleting its rows.
-    _purge_rederive_priors(uid, [conversation_id, *(row.get('sync_merged_from') or [])])
-    for source_id in row.get('sync_merged_from', []):
-        if source_id != conversation_id:
-            # Erasure must invalidate the donor's custody fence before any
-            # prefix is removed. Leave the cascade retryable on write failure.
-            # A merge keeps a Go-bound donor's words, and a tombstone would purge them.
-            if not (merged_into and _go_bound(uid, source_id)):
-                conversation_tombstones.record_deletion(
-                    uid, source_id, **({'kept_by_merge': True} if merged_into else {})
-                )
-            _delete_conversation_and_related_data(
-                uid,
-                source_id,
-                purge_sync_sources=False,
-                merged_into=merged_into,
-            )
+    _purge_rederive_priors(uid, [conversation_id, *claimed_sources])
+    # A merge keeps the words, so it keeps the voices taught from them. If the marker does not say, neither do theirs.
+    voice_samples_too = None if merged_into else conversation_tombstones.erases_voice_samples(uid, conversation_id)
+    sources = [source_id for source_id in claimed_sources if source_id != conversation_id]
+    # Read before the row goes: a repeat finds the same answer until the erasure is settled.
+    scope = None
+    if sources and not merged_into:
+        store = conversation_tombstones.db
+        scope = conversation_tombstones.owner_scope(uid, conversation_id, firestore_client=store)
+    for source_id in sources:
+        erase_claimed_source(uid, source_id, voice_samples_too, merged_into, scope=scope, source_of=conversation_id)
+    if voice_samples_too:
+        delete_voice_samples_taught_from(uid, [conversation_id, *claimed_sources], **_merged_by_hand(row))
+    record_destination(uid, conversation_id, row, merged_into, released_audio_purge_paused)
     _delete_document(uid, conversation_id, merged_into, merge_claim)
     record_survivor_deleted(uid, conversation_id, row)
 
@@ -1314,6 +1371,32 @@ def delete_conversation_with_sync_sources(
             logger.error(f"Error refreshing folder {folder_id} count after deleting {conversation_id}: {e}")
 
 
+def _kept_by(scope: Optional['conversation_tombstones.DeleteScope']) -> Dict[str, bool]:
+    """What the delete of a merged conversation leaves of its sources. If its scope is unknown, it leaves both."""
+    if scope is None:
+        logger.info('event=conversation_merge_source outcome=source_delete_scope_unknown')
+    if scope is conversation_tombstones.DeleteScope.EVERYTHING:
+        return {}
+    return {'keep_tasks': True, 'keep_memories': scope is not conversation_tombstones.DeleteScope.WITH_MEMORIES}
+
+
+def erase_claimed_source(uid, source_id, voice_samples_too, merged_into=None, *, scope=None, source_of):
+    # Erasure must invalidate the donor's custody fence before any
+    # prefix is removed. Leave the cascade retryable on write failure.
+    # A merge keeps a Go-bound donor's words, and a tombstone would purge them.
+    if not (merged_into and _go_bound(uid, source_id)):
+        conversation_tombstones.record_deletion(
+            uid,
+            source_id,
+            voice_samples_too=voice_samples_too,
+            **({'kept_by_merge': True} if merged_into else {}),
+        )
+    kept = {} if merged_into else _kept_by(scope)
+    _delete_conversation_and_related_data(
+        uid, source_id, purge_sync_sources=False, merged_into=merged_into, source_of=source_of, **kept
+    )
+
+
 def _delete_conversation_and_related_data(
     uid: str,
     conversation_id: str,
@@ -1324,13 +1407,16 @@ def _delete_conversation_and_related_data(
     purge_sync_sources: bool = True,
     merged_into: Optional[str] = None,
     merge_claim=None,
+    source_of: Optional[str] = None,
+    keep_memories: bool = False,
+    keep_tasks: bool = False,
 ) -> None:
     """
     Delete a conversation and all its generated/related data.
 
     Deletes:
-    - Memories linked to this conversation
-    - Action items linked to this conversation (standalone collection)
+    - Memories linked to this conversation, unless ``keep_memories``
+    - Action items linked to this conversation (standalone collection), unless ``keep_tasks``
     - Photos subcollection
     - Audio chunks in GCS
     - Vector embedding
@@ -1342,7 +1428,7 @@ def _delete_conversation_and_related_data(
         )
     try:
         memory_service = MemoryService(db_client=firestore_db)
-        skip_retraction = retraction_can_be_skipped(
+        skip_retraction = keep_memories or retraction_can_be_skipped(
             uid,
             conversation_id,
             memory_service=memory_service,
@@ -1376,11 +1462,15 @@ def _delete_conversation_and_related_data(
         # evidence that points at a deleted conversation.
         raise
 
+    owner_source = not purge_sync_sources and not merged_into and not retain_capture
     try:
-        _delete_conversation_tasks(uid, conversation_id, merged_into)
+        if keep_tasks:
+            _cancel_kept_task_reminders(uid, conversation_id)
+        else:
+            _delete_conversation_tasks(uid, conversation_id, merged_into)
     except Exception as e:
         logger.error(f"Error deleting action items for {conversation_id}: {e}")
-        if retain_capture or merged_into:
+        if retain_capture or merged_into or owner_source:
             raise
 
     if retain_capture:
@@ -1388,23 +1478,29 @@ def _delete_conversation_and_related_data(
         # in-flight worker may still be uploading to that immutable source ID.
         # Propagate errors so the durable ancestry can replay cleanup on retry.
         delete_vector(uid, conversation_id)
-        conversations_db._delete_conversation_search_index(uid, conversation_id)
+        delete_for("merge", conversations_db._delete_conversation_search_index, uid, conversation_id)
         return
 
     try:
         # Delete photos subcollection
         conversations_db.delete_conversation_photos(uid, conversation_id)
     except Exception as e:
+        if owner_source:
+            raise
         logger.error(f"Error deleting photos for {conversation_id}: {e}")
 
     try:
-        # Delete audio chunks from GCS
         if merged_into:
-            delete_conversation_audio_files(uid, conversation_id, merged_into=merged_into)
+            delete_conversation_audio_files(
+                uid, conversation_id, merged_into=merged_into, keep_shared_originals=released_audio_purge_paused()
+            )
         else:
-            delete_conversation_audio_files(uid, conversation_id)
+            # The owner's look at the conversation that had taken this one in passes over what names only this one.
+            asked = {'owner_delete': True, 'source_of': source_of} if source_of else {}
+            keep = bool(source_of) or released_audio_purge_paused()
+            delete_conversation_audio_files(uid, conversation_id, keep_shared_originals=keep, **asked)
     except Exception as e:
-        if merged_into:
+        if merged_into or owner_source:
             raise
         logger.error(f"Error deleting audio files for {conversation_id}: {e}")
 
@@ -1412,6 +1508,8 @@ def _delete_conversation_and_related_data(
         # Delete vector embedding
         delete_vector(uid, conversation_id)
     except Exception as e:
+        if owner_source:
+            raise
         logger.error(f"Error deleting vector for {conversation_id}: {e}")
 
     try:
@@ -1430,17 +1528,22 @@ def _delete_conversation_and_related_data(
         else:
             _delete_document(uid, conversation_id, merged_into)
     except Exception as e:
-        if merged_into:
+        if merged_into or owner_source:
             raise
         logger.error(f"Error deleting conversation {conversation_id}: {e}")
 
 
-def cleanup_failed_merge_target(uid: str, merged_conversation_id: str, source_ids: Sequence[str]) -> bool:
+def cleanup_failed_merge_target(
+    uid: str, merged_conversation_id: str, source_ids: Sequence[str], *, claim: Any = None
+) -> bool:
     """Retract merged-target memories and remove its tasks and artifacts. The sources' own tasks stay as they are.
 
     Returns True when cleanup completed. Canonical retraction failure aborts
     artifact deletion so live memories cannot be left dangling. Nor does it
     complete while a task or the row is left: the caller tries again.
+
+    With a ``claim``, the transaction that deletes the row checks it again, and the sound stays. The rolled-back
+    job then owes its removal (``merge_leftovers``), which deletes exact versions and only if nothing took this ID.
     """
     try:
         MemoryService(db_client=firestore_db).retract_conversation_memories(uid, merged_conversation_id)
@@ -1475,16 +1578,21 @@ def cleanup_failed_merge_target(uid: str, merged_conversation_id: str, source_id
         conversations_db.delete_conversation_photos(uid, merged_conversation_id)
     except Exception as e:
         logger.error(f"Error deleting merged conversation photos for {merged_conversation_id}: {e}")
-    try:
-        delete_conversation_audio_files(uid, merged_conversation_id)
-    except Exception as e:
-        logger.error(f"Error deleting merged conversation audio for {merged_conversation_id}: {e}")
+    if claim is None:
+        try:
+            delete_conversation_audio_files(
+                uid, merged_conversation_id, keep_shared_originals=released_audio_purge_paused()
+            )
+        except Exception as e:
+            logger.error(f"Error deleting merged conversation audio for {merged_conversation_id}: {e}")
     try:
         delete_vector(uid, merged_conversation_id)
     except Exception as e:
         logger.error(f"Error deleting merged conversation vector for {merged_conversation_id}: {e}")
     try:
-        conversations_db.delete_conversation(uid, merged_conversation_id, **_erase_later())
+        conversations_db.delete_conversation(
+            uid, merged_conversation_id, **({'merge_claim': claim} if claim else _erase_later())
+        )
     except Exception as e:
         logger.error(f"Error deleting merged conversation {merged_conversation_id}: {e}")
         return False
@@ -1540,6 +1648,5 @@ def _handle_merge_failure(
 def delete_merged_source(uid: str, conversation_id: str, target_id: str, *, merge_claim=None) -> None:
     """Replay the existing idempotent derived/source retraction for a sealed merge."""
     _delete_conversation_and_related_data(uid, conversation_id, merged_into=target_id, merge_claim=merge_claim)
-    # The merge-source delete path also owns the sibling ledger row; the
-    # conversation delete above normally removes it, and this is idempotent.
-    conversations_db.delete_pipeline_ledger_row(uid, conversation_id)
+    # Merge-source retirement also cleans the sibling ledger row (permitted under legal hold).
+    conversations_db.delete_pipeline_ledger_row(uid, conversation_id, enforce_legal_hold=False)

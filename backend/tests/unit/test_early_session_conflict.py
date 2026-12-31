@@ -15,6 +15,7 @@ from typing import Any
 from unittest.mock import AsyncMock, Mock
 import asyncio
 import hashlib
+import json
 import shutil
 import time
 import uuid
@@ -73,6 +74,7 @@ CONTENT_NAME = _name()
 
 @pytest.fixture(autouse=True)
 def secret(monkeypatch):
+    monkeypatch.setenv('SYNC_PART_CUSTODY', 'false')
     monkeypatch.setenv('SYNC_CONTENT_ID_SECRET', 'synthetic-test-key')
 
 
@@ -368,7 +370,7 @@ def send(client, monkeypatch, clock):
     retained_offsets = receipt_clock.retained_source_offsets
     stage = router._retrieve_file_paths_v2
 
-    def run(case: Case, *, switch: bool) -> Answer:
+    def run(case: Case, *, switch: bool, route='/v2/sync-local-files') -> Answer:
         with monkeypatch.context() as patch:
             serving(patch, clock, percent=100.0, intake={**OPEN, 'open': case.intake_open})
             rows = _rows()
@@ -462,7 +464,7 @@ def send(client, monkeypatch, clock):
             shutil.rmtree('syncing', ignore_errors=True)
             before = _outcomes()
             response = client.post(
-                '/v2/sync-local-files',
+                route,
                 params={'conversation_id': CID, 'recording_session_id': SESSION, **case.params},
                 headers={
                     'X-App-Platform': 'ios',
@@ -652,13 +654,6 @@ def test_a_changed_device_id_always_reaches_the_step_that_saves_its_audio(send, 
     assert len(step.call_args.kwargs['paths']) == 1
 
 
-def test_the_rollover_probe_keeps_its_uploads(send, monkeypatch):
-    monkeypatch.setenv('K_SERVICE', 'backend-sync')
-    monkeypatch.setenv('RECORD_WAL_ROLLOVER_SHADOW_PERMILLE', '1')
-    answer = send(CASES['session_mismatch'], switch=True)
-    assert (answer.outcome, answer.staged) == ('request', 1)
-
-
 @pytest.fixture
 def speech_count(monkeypatch):
     """Every account pinned to Go is in the refused-speech sample. Returns what that count is asked to measure."""
@@ -717,3 +712,115 @@ def test_a_failed_read_takes_the_full_route(send, monkeypatch):
     assert answer.outcome == 'error'
     assert answer.staged == 1
     assert (answer.status, answer.headers, answer.body) == (expected.status, expected.headers, expected.body)
+
+
+@pytest.mark.parametrize(
+    'name, expected',
+    [
+        ('session_mismatch', None),  # early hit
+        ('recent_upload', None),  # full-route 202
+        ('manifest_for_other_bytes', None),  # full-route 422
+        ('repair_bundle', ('repair', 'other')),
+        ('mixed_recordings', ('mixed_recordings', 'session_mismatch')),
+        ('go_intake_paused', ('go_intake_disabled', 'session_mismatch')),
+        ('recovery_grant', ('coverage_recovery', 'session_mismatch')),
+    ],
+)
+def test_only_full_route_conflicts_count_the_first_early_skip(send, monkeypatch, name, expected):
+    counter = Mock()
+    monkeypatch.setattr(early.upload_response_attribution, 'EARLY_MISSES', counter)
+    answer = send(CASES[name], switch=True)
+    assert answer.status == CASES[name].status
+    if expected is None:
+        counter.labels.assert_not_called()
+    else:
+        counter.labels.assert_called_once_with(*expected)
+        counter.labels.return_value.inc.assert_called_once_with()
+
+
+def test_early_skip_never_labels_unlisted_values(monkeypatch):
+    attribution = early.upload_response_attribution
+    counter = Mock()
+    monkeypatch.setattr(attribution, 'EARLY_MISSES', counter)
+    attribution.begin('/v2/sync-local-files').finish(JSONResponse({}, status_code=409), early_skip='synthetic_uid')
+    counter.labels.assert_not_called()
+
+
+def test_parts_custody_outside_go_speech_sample(send, monkeypatch):
+    from utils.batch_pipeline import recording_parts
+
+    monkeypatch.setattr(speech_config, 'GO_ACCOUNT_PERCENT', 0)
+    receipt = {'job_id': 'part_' + 'a' * 64, 'status': 'processing'}
+    offer = Mock(return_value=(receipt, False, [], {}))
+    monkeypatch.setattr(recording_parts, 'take', offer)
+    off = send(CASES['session_mismatch'], switch=True)
+    assert (off.status, off.outcome, off.staged, off.hashed) == (409, HIT, 0, 0)
+    offer.assert_not_called()
+    monkeypatch.setenv('SYNC_PART_CUSTODY', 'true')
+    on = send(CASES['session_mismatch'], switch=True)
+    assert (on.status, on.outcome, on.staged) == (202, 'late_session', 1)
+    offer.assert_called_once()
+    assert offer.call_args.args[1:4] == (UID, CID, SESSION)
+    offer.side_effect = ValueError('recording changed')
+    refused = send(CASES['session_mismatch'], switch=True)
+    assert (refused.status, refused.body) == (409, off.body)
+    assert offer.call_count == 2
+
+
+@pytest.mark.parametrize('route', ['/v2/sync-local-files', '/v2/capture-receipts/upload'])
+@pytest.mark.parametrize('early_enabled', [True, False])
+@pytest.mark.parametrize('platform,build', [('ios', '1874'), ('android', '1851')])
+def test_legacy_conflict_paces_only_the_recording(send, client, monkeypatch, route, early_enabled, platform, build):
+    # Exclude asynchronous device-shadow reads from the admission read count.
+    monkeypatch.setattr(record_wal_device_shadow, 'launch', Mock())
+    # Start with expanded multipart files on the sparse route.
+    monkeypatch.setitem(client.app.dependency_overrides, router.shared_receipt_http.expand_upload, lambda: None)
+    case = Case(409, HIT, headers={'X-App-Platform': platform, 'X-App-Build': build})
+    monkeypatch.delenv('SYNC_LEGACY_CONFLICT_WAIT_ENABLED', raising=False)
+    answer = send(case, switch=early_enabled, route=route)
+    assert answer.status == 503
+    assert json.loads(answer.body) == {
+        'code': 'record_capture_pending',
+        'detail': 'Retain local audio',
+        'retry_after_seconds': 1800,
+    }
+    assert int(answer.headers['content-length']) == len(answer.body)
+    assert answer.headers['retry-after'] == 'fixed'
+    assert answer.headers['x-omi-record-retry'] == 'missing-jobs-v1'
+    # The stored device is iOS, so Android fails the owner check before session lookup.
+    branch = 'session_mismatch' if platform == 'ios' else 'owner_context_mismatch'
+    assert answer.attribution[:3] == ('503', 'record_capture_conflict', branch)
+
+    monkeypatch.setenv('SYNC_LEGACY_CONFLICT_WAIT_ENABLED', 'off')
+    original = send(case, switch=early_enabled, route=route)
+    assert original.status == 409 and json.loads(original.body) == CONFLICT
+    assert 'retry-after' not in original.headers
+    assert (answer.reads, answer.staged, answer.hashed) == (original.reads, original.staged, original.hashed)
+
+
+@pytest.mark.parametrize('platform,build', [('android', '1877'), ('ios', '1898'), ('ios', ''), ('web', '1874')])
+def test_daily_retry_and_unknown_clients_keep_conflict(send, platform, build):
+    answer = send(Case(409, HIT, headers={'X-App-Platform': platform, 'X-App-Build': build}), switch=True)
+    assert answer.status == 409 and json.loads(answer.body) == CONFLICT
+
+
+def test_legacy_pacing_does_not_change_privacy_refusal():
+    refusal = JSONResponse(status_code=409, content={'code': 'record_capture_privacy_blocked'})
+    assert live_upload.pace_legacy_conflict(refusal, 'ios', '1874', enabled=True) is refusal
+    assert refusal.status_code == 409
+
+
+@pytest.mark.parametrize('early_enabled', [True, False])
+def test_legacy_conflict_uses_admission_switch_until_next_request(send, monkeypatch, early_enabled):
+    key = 'SYNC_LEGACY_CONFLICT_WAIT_ENABLED'
+    monkeypatch.delenv(key, raising=False)
+    original = early.refusal
+
+    async def rollback_during_admission(**kwargs):
+        monkeypatch.setenv(key, 'false')
+        return await original(**kwargs)
+
+    monkeypatch.setattr(early, 'refusal', rollback_during_admission)
+    case = Case(409, HIT, headers={'X-App-Build': '1874'})
+    assert send(case, switch=early_enabled).status == 503
+    assert send(case, switch=early_enabled).status == 409

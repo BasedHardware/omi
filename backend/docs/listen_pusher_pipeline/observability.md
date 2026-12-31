@@ -109,7 +109,7 @@ budget and 8 seconds (8 when absent); a malformed, non-finite, or non-positive b
 cancel or expiry; owned uploads are unlinked only while still pending. Expiry answers a bounded 503 with `error: 'queue_timeout'` and an
 `X-Omi-STT-Error: queue_timeout` header. Listen classifies only that exact signal as a `capacity_full` window death with the `queue_timeout`
 subtype, without a serve circuit strike; an unmarked 503 keeps the `provider_5xx` behavior. Deploy listen before the Parakeet image
-(`gcp_parakeet.yml`). `testing/bench_live_leg_send.py` benchmarks the send path (`--ring-memory` for retained ring objects).
+(`gcp_parakeet.yml`).
 
 In `stt_live_session` logs, a failed replacement hop emits `degraded` when another candidate is being tried; `outcome=exhausted` is reserved
 for no remaining replacement path. Budget/auth deaths map to `quota`/`auth`; other typed deaths (and untyped closes) map to `other`, with a
@@ -361,3 +361,26 @@ omi_listend_reconnect_failed_tries_total adds n. Every hundredth valid report
 per process emits one listen_reconnect log with the fields together and no IDs.
 Compare source and server ages with interface history in that sample. An
 interface change alone does not establish the cause of a drop.
+
+## Go Batch first-summary cohorts
+
+Intake enables [cohort measurement](changes/2026-12-19-go-summary-cohort.md) by default.
+Release verifies migrations 015 and 020 and the serving Python receiver before enabling workerd.
+Only enabled intake pods mount the read-only Downward API file for `omi_image_revision`
+(40 image-digest characters). Workerd reads it once at startup. Missing or invalid revisions disable measurement.
+
+Before enqueue or a racing reopen, workerd freezes the revision and first eligible close.
+The clock starts at the earlier of published Finish and last chunk plus ten minutes.
+Eligibility requires a live conversation, a positive fully flushed revision and no pending or reserved chunks.
+Use the [readback procedure](../../../backend-go/internal/adapters/sessionstore/README.md#summary-readback)
+to reconcile all five outcomes from that close, independently of capture-end latency.
+
+Workerd adds `go_summary_cohort=true` to the outbox write. Both Python consumers use the claim’s
+private `go_session_summary` binding. Only the first usable summary write reports its Firestore commit
+to `POST /internal/batch/session-summary-delivery` with session owner proof, `session_id`,
+`conversation_id` and RFC3339 `committed_at`. Workerd records a matching live obligation once
+under owner and deletion fences and returns only `recorded`. This adds no polling, Firestore reads or provider retries.
+
+A crash or failed callback can leave an accepted dispatch unobserved. Track recorded, unmatched and error
+counts by serving revision in `omi_go_summary_callback_total`. Keep identifiers out of logs and metrics.
+Set `intake.summaryCohort=false` to stop new markers and receipt writes. Marked work can still report once while draining.

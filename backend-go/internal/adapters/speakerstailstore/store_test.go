@@ -29,8 +29,11 @@ func TestRejectRestore(t *testing.T) {
 	}
 	b.request(t, 5, "", "", 204, "")
 	b.request(t, 5, "", "", 404, "Voice not found")
-	receipt = object(b.read(t, path)["manual_speaker_assignments"])
-	if integer(receipt["generation"]) != 2 || len(object(receipt["speakers"])) != 0 {
+	receipt, err := b.store.readReceipt(b.uid, b.read(t, path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if receipt["generation"] != float64(2) || len(object(receipt["speakers"])) != 0 {
 		t.Fatal(receipt)
 	}
 }
@@ -42,7 +45,10 @@ func TestRestorePreservesLaterDecisions(t *testing.T) {
 	b.put(t, path+"/speaker_tag_prompts/state", row{"ignored_voices": row{"old-key": row{"conversation_id": "c", "speaker_id": 2, "assignment_generation": 4}}, "answered": row{api.PromptID("c", 2, "identify"): b.store.Clock.Now(), "other": b.store.Clock.Now()}})
 	b.put(t, path+"/conversations/c", row{"manual_speaker_assignments": row{"generation": 5, "speakers": row{"2": row{"generation": 5, "person_id": "p"}}, "segments": row{"s": row{"generation": 3, "speaker_id": 2, "rejection": row{"kind": "not_a_person"}}}}})
 	b.request(t, 5, "", "", 204, "")
-	receipt := object(b.read(t, path+"/conversations/c")["manual_speaker_assignments"])
+	receipt, err := b.store.readReceipt(b.uid, b.read(t, path+"/conversations/c"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(object(receipt["speakers"])) != 1 || receipt["segments"] != nil {
 		t.Fatal(receipt)
 	}
@@ -115,7 +121,7 @@ func TestRecordingScope(t *testing.T) {
 	b := open(t)
 	b.seed(t)
 	for _, id := range []string{"c", "d"} {
-		b.put(t, "users/"+b.uid+"/conversations/"+id, row{"id": id, "recording_speaker_scopes": []string{"run"}, "recording_speaker_scopes_at_creation": true, "transcript_segments": []row{{"id": id, "speaker_id_scope": "run", "speaker": "SPEAKER_02", "speaker_id": 2}}})
+		b.put(t, "users/"+b.uid+"/conversations/"+id, row{"id": id, "recording_speaker_scopes": []string{"run"}, "recording_speaker_scopes_at_creation": true, "transcript_segments": []row{{"id": id, "speaker_id_scope": "run", "speaker": "SPEAKER_02", "speaker_id": 2, "start": 0, "end": 1, "text": "line"}}})
 	}
 	b.request(t, 7, "", "", 200, `"coverage":"complete"`)
 	b.request(t, 8, `{"is_user":true,"voice":{"speaker_id_scope":"run","stream_speaker":"SPEAKER_2"}}`, "", 200, `"applied_count":2`)
@@ -164,5 +170,18 @@ func TestRollback(t *testing.T) {
 	b.request(t, 0, rejectBody, "", 409, "account_gate_busy")
 	if b.svc.deleted != 0 || b.read(t, "users/"+b.uid+"/conversations/c")["manual_speaker_assignments"] != nil {
 		t.Fatal("leaked failed assignment")
+	}
+}
+
+func TestDamagedClip(t *testing.T) {
+	b := open(t)
+	b.seed(t)
+	key := "users/" + b.uid + "/conversations/c"
+	m := b.read(t, key)
+	m["audio_files"] = []any{row{"chunk_spans": "z1:bad", "chunk_timestamps": []any{1.0}}}
+	b.put(t, key, m)
+	b.request(t, 4, "", clipQuery, 404, "No audio")
+	if b.svc.clips != 0 {
+		t.Fatal("cut a damaged clip")
 	}
 }

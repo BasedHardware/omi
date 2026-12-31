@@ -230,8 +230,14 @@ def set_event_created(strict, monkeypatch):
         tx.update(ref, patch)
 
     monkeypatch.setattr(
-        StrictFirestoreDocument, 'update', lambda ref, patch: write(strict.transaction(), ref, patch), raising=False
+        StrictFirestoreDocument,
+        'update',
+        lambda ref, patch, option=None: write(strict.transaction(), ref, patch),
+        raising=False,
     )
+    monkeypatch.setattr(StrictFirestoreSnapshot, 'update_time', None, raising=False)
+    monkeypatch.setattr(strict, 'write_option', lambda *, last_update_time: last_update_time, raising=False)
+    monkeypatch.setattr(conversations_db, 'get_firestore_client', lambda: strict)
     monkeypatch.setattr(conversations_db, 'db', strict)
     monkeypatch.setattr(conversations_db, 'invalidate_people_stats_cache', lambda uid: None)
     monkeypatch.setattr(conversations_db, '_sync_conversation_search_index', lambda uid, cid: None)
@@ -580,12 +586,14 @@ async def test_a_recording_its_owner_deleted_does_not_block_the_rebuild(owner, s
 @pytest.mark.asyncio
 async def test_undo_restores_every_row_and_claim_exactly(owner, strict, ledger):
     sources, rows = lunch()
+    rows[0]['action_item_refresh'] = {'generation': 0, 'removed': {'old': {'at': 1}}}
     rows[3]['user_title'] = 'Kept'
     extra = source('r9', AT + timedelta(minutes=30), words=400)
     owner(*sources, *rows, extra)
     before = conversations(strict)
     await rederive()
     changed = conversations(strict)
+    assert changed['c0']['action_item_refresh'] == before['c0']['action_item_refresh']
     assert changed != before and any(row.get('sync_merged_into') for row in changed.values())
     assert not any('r9' in (row.get('v3_recording_ids') or []) for row in before.values())
     assert any(row.get('v3_recording_ids') == ['r9'] for row in changed.values())
@@ -620,7 +628,15 @@ async def test_undo_refuses_after_the_owner_deleted_a_rebuilt_row(owner, strict,
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('edit', [{'user_title': 'Renamed'}, {'starred': True}, {'has_photos': True}])
+@pytest.mark.parametrize(
+    'edit',
+    [
+        {'user_title': 'Renamed'},
+        {'starred': True},
+        {'has_photos': True},
+        {'action_item_refresh': {'removed': {'t': {'at': 1}}}},
+    ],
+)
 async def test_undo_refuses_after_the_owner_edited_a_rebuilt_or_created_row(owner, strict, ledger, edit):
     sources, rows = lunch(count=3)
     extra = source('r9', AT + timedelta(minutes=30), words=400)
@@ -1254,6 +1270,8 @@ async def test_app_delete_purges_a_stopped_attempt_prior(
     ):
         monkeypatch.setattr(conversation_frame_evidence.frame_requests_db, method, MagicMock(return_value=[]))
     monkeypatch.setattr(lake_wipe, 'purge_conversation_lake_objects', MagicMock())
+    monkeypatch.setattr(merge_conversations, 'delete_voice_samples_taught_from', MagicMock())
+    monkeypatch.setattr(merge_conversations.conversation_tombstones, 'erases_voice_samples', lambda *_a: True)
     monkeypatch.setattr(merge_conversations, 'record_survivor_deleted', MagicMock())
 
     conversation_frame_evidence.delete_conversation_and_frame_evidence(UID, 'c1')

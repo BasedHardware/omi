@@ -292,3 +292,70 @@ func OriginalKey(content string, epoch int64) IdempotencyKey {
 	digest := sha256.Sum256([]byte("sync-wal-v1:" + strconv.FormatInt(epoch, 10) + ":" + content))
 	return IdempotencyKey(hex.EncodeToString(digest[:]))
 }
+
+// AdmitRecord streams the exact manifest under the upload lock. Staged objects
+// are reusable on retry. Only the complete transaction can schedule compute.
+func (s Intake) AdmitRecord(ctx context.Context, uid string, d UploadDetails, read func(func(Audio, error) bool)) (UploadReceipt, error) {
+	if d.Kind != NativeRecord || !d.ValidManifest() || len(d.Keys) == 0 || len(d.Keys) > 128 || len(d.Keys) != len(d.RecordRanges) {
+		return UploadReceipt{}, ErrIngestManifest
+	}
+	receipt := UploadReceipt{Handle: UploadHandle(d.Keys)}
+	err := s.Queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
+		return sc.Subject(ctx, "session.upload", receipt.Handle, func() error {
+			a := sc.Admitting()
+			chunks, stageErr := s.stageRecord(ctx, a, d, read)
+			if stageErr != nil {
+				return stageErr
+			}
+			var admitErr error
+			receipt.Chunks, receipt.Inserted, admitErr = s.Store.AdmitUpload(ctx, a, receipt.Handle, chunks, d)
+			return admitErr
+		})
+	})
+	return receipt, err
+}
+
+func (s Intake) stageRecordPart(ctx context.Context, a queue.Admitting, d UploadDetails, i int, audio Audio) (Chunk, error) {
+	if i >= len(d.Keys) {
+		return Chunk{}, ErrRecordManifestKey
+	}
+	var meta Metadata
+	if json.Unmarshal(audio.Metadata, &meta) != nil {
+		return Chunk{}, ErrInvalid
+	}
+	meta.RetainedRecord = true
+	encoded, err := json.Marshal(meta)
+	if err != nil {
+		return Chunk{}, ErrInvalid
+	}
+	audio.Metadata = encoded
+	part, _, err := prepareUpload(a.Tenant(), []Audio{audio}, nil)
+	if err != nil {
+		return Chunk{}, err
+	}
+	if part[0].Key != d.Keys[i] || part[0].CaptureStart != d.RecordRanges[i].Start {
+		return Chunk{}, ErrRecordManifestKey
+	}
+	if err = s.stage(ctx, a, &part[0], audio.Bytes); err != nil {
+		return Chunk{}, errors.Join(ErrInvalid, err)
+	}
+	return part[0], nil
+}
+
+func (s Intake) stageRecord(ctx context.Context, a queue.Admitting, d UploadDetails, read func(func(Audio, error) bool)) ([]Chunk, error) {
+	var chunks []Chunk
+	for audio, readErr := range read {
+		if readErr != nil {
+			return nil, errors.Join(ErrInvalid, readErr)
+		}
+		part, stageErr := s.stageRecordPart(ctx, a, d, len(chunks), audio)
+		if stageErr != nil {
+			return nil, stageErr
+		}
+		chunks = append(chunks, part)
+	}
+	if len(chunks) != len(d.Keys) {
+		return nil, ErrRecordManifestKey
+	}
+	return chunks, nil
+}

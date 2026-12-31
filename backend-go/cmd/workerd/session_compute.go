@@ -22,6 +22,9 @@ import (
 )
 
 type sessionGPU struct {
+	observeQuiet func(session.Route)
+	observeEmpty func(session.Route, float64, bool)
+
 	logger      *slog.Logger
 	queue       *queue.Store
 	store       *sessionstore.Store
@@ -36,20 +39,57 @@ type sessionGPU struct {
 	shutdownCall time.Duration
 }
 
+const serverTextCheckTimeout = 5 * time.Second
+
 func (s sessionGPU) Pull(ctx context.Context, request batch.PullRequest) ([]batchLeaseWire, error) {
 	packed, err := s.store.ClaimGPU(ctx, request.Limit, request.BackfillSlots, request.MaxItemSeconds+0.5/16000, s.lease, s.attemptCap())
-	if err != nil {
+	if err != nil || len(packed) == 0 {
 		return nil, err
 	}
-	leases := make([]batchLeaseWire, 0, len(packed))
+	if waiting, checkErr := s.waitsForServerText(ctx, packed); waiting || checkErr != nil {
+		return nil, checkErr
+	}
+	leases, unreadable, err := deliverSessionLeases(packed)
+	if err != nil {
+		return nil, errors.Join(err, s.undeliver(ctx, packed, unreadable))
+	}
+	return leases, nil
+}
+
+// undeliverDelay lets other owners' work go first when a chunk is invalid.
+const undeliverDelay = 5 * time.Second
+
+// undeliver gives a failed pull's reservations back with their attempts. Only the unreadable
+// one stays charged: it never heals, so the attempt cap must end it. The request may be over.
+func (s sessionGPU) undeliver(ctx context.Context, packed []sessionstore.Lease, unreadable session.IdempotencyKey) error {
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 4*time.Second)
+	defer cancel()
+	var failed error
+	for _, held := range packed {
+		give := s.store.Undeliver
+		if held.Chunk.Key == unreadable {
+			give = s.store.Release
+		}
+		failed = errors.Join(failed, s.queue.Tenant(cleanup, held.Chunk.UID, func(sc *queue.Scope) error {
+			_, err := give(cleanup, sc.Admitting(), held.Chunk.Key, held.Reservation(), undeliverDelay)
+			return err
+		}))
+	}
+	return failed
+}
+
+// deliverSessionLeases checks each reservation and builds its lease. unreadable names the chunk whose own
+// stored fields stopped the pull.
+func deliverSessionLeases(packed []sessionstore.Lease) (leases []batchLeaseWire, unreadable session.IdempotencyKey, err error) {
+	leases = make([]batchLeaseWire, 0, len(packed))
 	for _, held := range packed {
 		chunk := held.Chunk
 		var meta session.Metadata
 		if err := json.Unmarshal(chunk.Metadata, &meta); err != nil {
-			return nil, err
+			return nil, chunk.Key, err
 		}
 		if meta.JournalGeneration != nil {
-			return nil, session.ErrInvalid
+			return nil, chunk.Key, session.ErrInvalid
 		}
 		if meta.EngineEpoch < 1 {
 			meta.EngineEpoch = 1
@@ -57,13 +97,13 @@ func (s sessionGPU) Pull(ctx context.Context, request batch.PullRequest) ([]batc
 		key := batch.UnitKey{OwnerID: chunk.UID, Epoch: meta.EngineEpoch, SegmentID: string(chunk.Key)}
 		job, err := batch.NewJob(batch.Job{Kind: batch.KindComputeFresh, OwnerID: key.OwnerID, Epoch: key.Epoch, SegmentID: key.SegmentID})
 		if err != nil {
-			return nil, err
+			return nil, chunk.Key, err
 		}
 		lease := batch.ExternalLease{Key: key, JobKey: job.Key, Token: held.Token, Attempt: held.Attempt, LeasedUntil: held.Until}
 		leases = append(leases, wireBatchLease(batch.ComputeLease{Lease: lease, Unit: sessionUnit(chunk, key, meta),
 			Operation: queue.OperationID(job.Key, "session-transcribe")}))
 	}
-	return leases, nil
+	return leases, "", nil
 }
 
 func sessionUnit(c session.Chunk, key batch.UnitKey, m session.Metadata) batch.Unit {
@@ -387,7 +427,7 @@ func speechResult(raw []byte, duration float64, receipt *batch.ResultReceipt) (s
 		}
 	case rules.Silence:
 		if speech == 0 && len(payload.Words) == 0 {
-			return session.Result{}, nil
+			return session.Result{SilenceProved: true}, nil
 		}
 	case rules.NoRecoverableSpeech:
 		// Keep the acoustic observation in receipt validation. Empty recognition
@@ -405,4 +445,22 @@ func (s sessionGPU) attemptCap() int {
 		return s.maxAttempts
 	}
 	return sessionstore.DefaultMaxAttempts
+}
+
+// waitsForServerText puts a claim back when its owner's sound may not be recognised.
+// A claim holds one session, so all of its leases have one owner. The claim is already saved, so the
+// worker giving up on this pull must not end the check: the chunks would stay reserved with nobody on them.
+func (s sessionGPU) waitsForServerText(ctx context.Context, packed []sessionstore.Lease) (waits bool, err error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), serverTextCheckTimeout)
+	defer cancel()
+	err = s.queue.Tenant(ctx, packed[0].Chunk.UID, func(sc *queue.Scope) error {
+		a := sc.Admitting()
+		cause := s.store.CheckServerText(ctx, a, "gpu")
+		if cause == nil {
+			return nil
+		}
+		waits = true
+		return s.store.HoldGPU(ctx, a, packed, cause)
+	})
+	return waits, err
 }

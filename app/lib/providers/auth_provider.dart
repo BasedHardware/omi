@@ -22,6 +22,7 @@ import 'package:omi/services/account_cutover/account_cutover_runtime.dart';
 import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/siri_integration.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
+import 'package:omi/services/auth/put_off_deletion.dart';
 import 'package:omi/services/notifications.dart';
 import 'package:omi/services/quiet_repeat.dart';
 import 'package:omi/services/wals/deleted_account_uids.dart';
@@ -212,7 +213,13 @@ class AuthenticationProvider extends BaseProvider {
 
   /// For the server's answer, at the start or later. Without one, nothing about the account's recordings changes.
   Future<void> _useDeletionAnswer(String uid, AccountDeletionStatus answer) async {
-    await _rememberDeletion(uid, answer.pendingDeletion);
+    final wasDeleting = SharedPreferencesUtil().getStringList(_pendingDeletionUidsKey).contains(uid);
+    await _rememberDeletion(uid, !opensAccount(answer));
+    if (const {AccountStanding.active, AccountStanding.billingFailed}.contains(answer.standing)) {
+      // No longer being deleted, so it was restored: an answer to an earlier request to delete it is out of date.
+      if (wasDeleting) AuthService.instance.accountReturned(uid);
+      await dropPutOffDeletion(uid);
+    }
     await settleDeletedAccount(uid, answer.standing);
   }
 
@@ -227,7 +234,7 @@ class AuthenticationProvider extends BaseProvider {
       if (ended()) return;
       if (result is! ApiSuccess<AccountDeletionStatus>) return _askDeletionStatusLater(uid, check);
       await _useDeletionAnswer(uid, result.data);
-      if (!result.data.pendingDeletion || ended()) return;
+      if (opensAccount(result.data) || ended()) return;
       _deletionStatus = Future.value(result);
       // A new tree, so that no page of the account stays open on top.
       _accountGeneration++;
@@ -590,7 +597,7 @@ class AuthenticationProvider extends BaseProvider {
       }
       final deletion = await checkAccountDeletion(refresh: true);
       if (_auth.currentUser?.uid != newUid) return;
-      if (deletion case ApiSuccess<AccountDeletionStatus>(data: final status) when !status.pendingDeletion) {
+      if (deletion case ApiSuccess<AccountDeletionStatus>(data: final status) when opensAccount(status)) {
         NotificationService.instance.saveNotificationToken();
         try {
           final timeZone = (await FlutterTimezone.getLocalTimezone()).identifier;

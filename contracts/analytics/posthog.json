@@ -300,6 +300,7 @@
     "Onboarding Permission Result",
     "Onboarding Second Paywall Answered",
     "Onboarding Second Paywall Shown",
+    "Onboarding Accessory Picker",
     "Onboarding Setup Rating Prompt Answered",
     "Onboarding Setup Rating Prompt Shown",
     "Onboarding Step AI Consent Completed",
@@ -353,6 +354,10 @@
     "Paywall Trial Terms Checkout",
     "Paywall Variant Fallback",
     "Paywall Variant Shown",
+    "Pendant Reconnect Nudge Dismissed",
+    "Pendant Reconnect Nudge Eligible",
+    "Pendant Reconnect Nudge Shown",
+    "Pendant Reconnect Nudge Tapped",
     "Pendant Stop Question Answered",
     "Pendant Stop Question Dismissed",
     "Pendant Stop Question Shown",
@@ -2397,6 +2402,15 @@
    "identified": true,
    "purpose": "debug"
   },
+  "Mobile CV1 Charging Health Daily": {
+   "est_events_per_day": 7750,
+   "identified": true,
+   "purpose": "ops",
+   "reader": [
+    "contracts/analytics/consumers/cv1-charging-health.sql"
+   ],
+   "note": "Use the existing device health daily estimate as an upper bound for observed CV1 days. Default 2% sample."
+  },
   "Mobile Device Health Daily": {
    "est_events_per_day": 7750,
    "identified": true,
@@ -3168,14 +3182,14 @@
    "purpose": "debug"
   },
   "Recording Upload Failed": {
-   "est_events_per_day": 208686,
+   "est_events_per_day": 33971,
    "identified": true,
    "purpose": "debug",
    "reader": [
     "grafana:device-signals",
     "aU3qFtY1"
    ],
-   "note": "Refreshed from 2026-12-05 posthog-spend/current.md: 4,848 stored/day at 2.0% = 242,400 raw/day."
+   "note": "SCA-5516 full-adoption estimate. Replay Dec 24-30 UTC at 2%, scaled to raw daily volume, using SDK sessions as a proxy for process restarts. PostHog retains up to five reports per failure class and server code per account per UTC day in each process. Counts are capped diagnostics. The uploader and collector are unchanged."
   },
   "Recording Upload Started": {
    "est_events_per_day": 3646571,
@@ -4131,6 +4145,15 @@
    ],
    "note": "Pre-release sizing estimate. At most one event per phone and UTC day, only when a failed recording file is still on the phone."
   },
+  "WAL Refusal Recovery Daily": {
+   "est_events_per_day": 2000,
+   "identified": true,
+   "purpose": "debug",
+   "reader": [
+    "contracts/analytics/consumers/wal-refusal-recovery.sql"
+   ],
+   "note": "Pre-release sizing estimate. At most one event per phone and UTC day, only when the server refused one of its recording files with a 503. Only 2% of people send it, so the number of accounts is an estimate (times 50), and rare cases can be missing entirely."
+  },
   "WAL Reconcile Poll Summary": {
    "est_events_per_day": 177871,
    "identified": true,
@@ -4229,14 +4252,15 @@
    "identified": true
   },
   "desktop_health_event": {
-   "est_events_per_day": 176400,
+   "est_events_per_day": 66829,
    "identified": true,
    "purpose": "debug",
    "reader": [
     "x8kWRnFm",
     "web/admin/lib/response-reliability.ts",
     "web/admin/lib/telemetry/fallback-triage.ts"
-   ]
+   ],
+   "note": "SCA-5516 full-adoption estimate. Replay Dec 24-30 UTC at 2%, scaled to raw daily volume, using SDK sessions as a proxy for process restarts. Count repeated silent_mic recovered/degraded transitions once per account, UTC hour, from, to, reason and outcome in each process. Exhausted fallback and voice rows are unchanged."
   },
   "fallback_triggered": {
    "est_events_per_day": 6985,
@@ -4419,41 +4443,66 @@
    ],
    "note": "SCA-3665 Package A (2026-12-16): off the keep list, 2% default sample; zero insights and zero query_log reads. Readers weight by omi_sample_pct."
   },
+  "Battery Reading Revealed": {
+   "est_events_per_day": 150,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/battery-reading-revealed.sql"
+   ],
+   "note": "Measures elapsed seconds from a withheld Omi battery reading until the first believable reading appears, segmented by first_charge, initial hide reason, and firmware family."
+  },
   "Pendant Reconnect Nudge Eligible": {
-   "est_events_per_day": 500,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/pendant-reconnect-nudge-presence.sql"
    ],
-   "note": "EXP-005 is off. Pre-release sizing bound assuming 500 eligible/day and half treated. Default sample supports presence checks only. Full coverage required before enrollment."
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-28",
+    "reason": "SCA-4816: approved EXP-005 tracking under $10/month for full enrollment and reminder lifecycle coverage."
+   }
   },
   "Pendant Reconnect Nudge Shown": {
-   "est_events_per_day": 250,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/pendant-reconnect-nudge-presence.sql"
    ],
-   "note": "EXP-005 is off. Pre-release sizing bound assuming 500 eligible/day and half treated. Default sample supports presence checks only. Full coverage required before enrollment."
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-28",
+    "reason": "SCA-4816: approved EXP-005 tracking under $10/month for full enrollment and reminder lifecycle coverage."
+   }
   },
   "Pendant Reconnect Nudge Tapped": {
-   "est_events_per_day": 250,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/pendant-reconnect-nudge-presence.sql"
    ],
-   "note": "EXP-005 is off. Pre-release sizing bound assuming 500 eligible/day and half treated. Default sample supports presence checks only. Full coverage required before enrollment."
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-28",
+    "reason": "SCA-4816: approved EXP-005 tracking under $10/month for full enrollment and reminder lifecycle coverage."
+   }
   },
   "Pendant Reconnect Nudge Dismissed": {
-   "est_events_per_day": 250,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/pendant-reconnect-nudge-presence.sql"
    ],
-   "note": "EXP-005 is off. Pre-release sizing bound assuming 500 eligible/day and half treated. Default sample supports presence checks only. Full coverage required before enrollment."
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-28",
+    "reason": "SCA-4816: approved EXP-005 tracking under $10/month for full enrollment and reminder lifecycle coverage."
+   }
   },
   "Pendant Stop Question Shown": {
    "est_events_per_day": 170,
@@ -4566,6 +4615,19 @@
     "contracts/analytics/consumers/agent-connect.sql"
    ],
    "note": "Mobile: an agent key made from Connect an Agent, by agent label and method (prompt or copied key). Kept in full (waiver raised to 685 on 2026-12-05)."
+  },
+  "Onboarding Accessory Picker": {
+   "est_events_per_day": 170,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/ios-accessory-picker-discovery.sql"
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-30",
+    "reason": "Keep all picker outcomes to measure iOS onboarding pairing recovery (T3 thread 873cab08-98ca-4f1b-9c2f-f8e2073621d0)."
+   }
   },
   "Onboarding AI Tools Answered": {
    "est_events_per_day": 170,

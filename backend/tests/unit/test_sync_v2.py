@@ -35,6 +35,7 @@ from utils.stt import sync_speaker_evidence  # noqa: F401 - retain pure evidence
 from utils.stt import voiceprints  # noqa: F401 - retain pure voiceprint policy across legacy package stubs
 from utils.stt import transcript_admission  # noqa: F401 - retain shared admission policy across legacy package stubs
 from utils.stt import batch_language  # noqa: F401 - retain detector/metric owner across legacy package stubs
+from utils.stt import server_text  # noqa: F401 - retain the owner list across legacy package stubs
 from utils.stt import allowance_session  # noqa: F401 - retain operation scopes across legacy package stubs
 from utils.stt import allowance_watch  # noqa: F401 - retain observer metrics across legacy package stubs
 from utils.observability import speaker_identification  # noqa: F401 - retain telemetry across legacy package stubs
@@ -1222,18 +1223,18 @@ class TestAsyncCoordinatorBehavioral:
         )
         pipeline.logger.error.assert_not_called()
 
-        audio_file = MagicMock()
-        audio_file.model_dump.return_value = {'path': 'current.opus'}
         pipeline.conversations_db = MagicMock()
-        pipeline.conversations_db.create_audio_files_from_chunks.return_value = [audio_file]
+        pipeline.conversations_db.rebuild_playback_list.return_value = [{'path': 'current.opus'}]
         pipeline.precache_conversation_audio = MagicMock()
         pipeline.is_audio_merge_dispatch_enabled = MagicMock(return_value=False)
 
         pipeline._finalize_sync_audio_files('uid', response)
 
-        pipeline.conversations_db.create_audio_files_from_chunks.assert_called_once_with('uid', 'current-conversation')
-        pipeline.conversations_db.update_conversation.assert_called_once_with(
-            'uid', 'current-conversation', {'audio_files': [{'path': 'current.opus'}]}
+        pipeline.conversations_db.rebuild_playback_list.assert_called_once_with(
+            'uid', 'current-conversation', caller='sync_finalize'
+        )
+        pipeline.precache_conversation_audio.assert_called_once_with(
+            'uid', 'current-conversation', [{'path': 'current.opus'}]
         )
 
     def test_merged_reprocess_destructive_op_fence_is_not_swallowed(self, fenced_worker_module):

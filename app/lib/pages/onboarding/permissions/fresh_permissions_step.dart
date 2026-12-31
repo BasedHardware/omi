@@ -63,7 +63,9 @@ class _FreshPermissionsStepState extends State<FreshPermissionsStep> with Widget
   /// Back from Settings.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && _answered && !_asking) unawaited(_read(leaveWhenAllowed: true));
+    if (state == AppLifecycleState.resumed && _answered && !_asking) {
+      unawaited(_read(leaveWhenAllowed: true, celebrateOnGrant: true));
+    }
   }
 
   Future<void> _open() async {
@@ -73,7 +75,7 @@ class _FreshPermissionsStepState extends State<FreshPermissionsStep> with Widget
     if (!_status!.values.contains(OmiPermissionStatus.askable)) setState(() => _answered = true);
   }
 
-  Future<void> _read({required bool leaveWhenAllowed}) async {
+  Future<void> _read({required bool leaveWhenAllowed, bool celebrateOnGrant = false}) async {
     final status = <OnboardingPermission, OmiPermissionStatus>{};
     for (final permission in _asked) {
       try {
@@ -83,7 +85,10 @@ class _FreshPermissionsStepState extends State<FreshPermissionsStep> with Widget
       }
     }
     if (!mounted) return;
-    if (leaveWhenAllowed && status.values.every((status) => status == OmiPermissionStatus.granted)) return _next();
+    if (leaveWhenAllowed && status.values.every((status) => status == OmiPermissionStatus.granted)) {
+      if (celebrateOnGrant) unawaited(OmiHaptics.success());
+      return _next();
+    }
     setState(() => _status = status);
   }
 
@@ -95,7 +100,6 @@ class _FreshPermissionsStepState extends State<FreshPermissionsStep> with Widget
 
   Future<void> _continue() async {
     if (_asking) return;
-    OmiHaptics.selection();
     setState(() => _asking = true);
     for (final permission in _asked) {
       if (_status?[permission] != OmiPermissionStatus.askable) continue;
@@ -104,7 +108,7 @@ class _FreshPermissionsStepState extends State<FreshPermissionsStep> with Widget
       } catch (_) {} // omi-ux-allow: silent-catch -- the status read below shows it as off
     }
     if (!mounted) return;
-    await _read(leaveWhenAllowed: true);
+    await _read(leaveWhenAllowed: true, celebrateOnGrant: true);
     if (!mounted || _left) return;
     setState(() {
       _asking = false;
@@ -168,6 +172,7 @@ class _FreshPermissionsStepState extends State<FreshPermissionsStep> with Widget
           label: l10n.continueButton,
           expand: true,
           maxLines: null,
+          haptic: OmiHaptic.medium,
           isLoading: _asking,
           onPressed: _continue,
         ),

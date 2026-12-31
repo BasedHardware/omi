@@ -12,6 +12,8 @@ from typing import List, Tuple, Dict, Any, Optional, Set, cast
 import httpx
 from fastapi import HTTPException
 from pydantic import ValidationError
+from database import redis_db as app_state
+from models.app_access import permitted_app
 from database.cache import get_memory_cache, get_pubsub_manager
 from database.redis_db import delete_generic_cache
 from database.apps import (
@@ -50,6 +52,7 @@ from database.persona_sources import save_persona_build
 from models.persona_sources import omi_writes_prompt, short_persona_description, short_persona_prompt
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from config.pusher_creator_filter import creator_filter_first_enabled
+from database.conversation_markers import ConversationMarkersUnavailable
 from database.conversations import get_conversations
 from database._client import db as firestore_db
 from utils.memory.memory_service import MemoryService
@@ -89,6 +92,8 @@ from models.app import (
     redact_app_credentials,
 )
 from utils.conversations.factory import deserialize_conversations
+from utils.conversations.media_disclosure import visible_cards
+from utils.conversations.outgoing import ask_again_if_unread, read_budget
 from utils.conversations.render import conversations_to_string
 from utils import stripe
 from utils.llm.persona import condense_conversations, condense_memories, generate_persona_description, condense_tweets
@@ -488,7 +493,7 @@ def get_popular_apps() -> List[App]:
 def get_available_apps(uid: str, include_reviews: bool = False, *, enabled_only: bool = False) -> List[App]:
     """Apps this user may see. ``enabled_only`` returns only the apps the user enabled.
 
-    With ``enabled_only`` the result equals ``[app for app in get_available_apps(uid) if app.enabled]``.
+    Execution reads (enabled_only) intersect the current catalog with this account's install grant.
     Under the ``PUSHER_CREATOR_FILTER_FIRST`` kill switch the enabled filter runs before the creator
     deletion check, so a realtime frame checks only the creators of its enabled apps (SCA-3508).
     """
@@ -537,6 +542,7 @@ def get_available_apps(uid: str, include_reviews: bool = False, *, enabled_only:
     apps: List[App] = []
 
     app_ids = [app['id'] for app in all_apps]
+    grants = app_state.get_app_grants(uid, app_ids) if enabled_only else {}
     apps_install = get_apps_installs_count(app_ids)
     apps_review = get_apps_reviews(app_ids) if include_reviews else {}
 
@@ -546,6 +552,8 @@ def get_available_apps(uid: str, include_reviews: bool = False, *, enabled_only:
         app_dict = resolve_marketplace_app(app, tester or app.get('uid') == uid)
         if not app_dict:
             continue
+        if enabled_only:
+            app_dict = permitted_app(app_dict, grants.get(app['id']))
         app_dict['enabled'] = app['id'] in user_enabled
         app_dict['rejected'] = app.get('approved') is False
         app_dict['installs'] = apps_install.get(app['id'], 0)
@@ -569,6 +577,13 @@ def get_available_apps(uid: str, include_reviews: bool = False, *, enabled_only:
     return apps
 
 
+def get_app_for_execution(app_id: str, uid: str) -> dict[str, Any] | None:
+    app = get_available_app_by_id(app_id, uid, fresh=True)
+    if not app:
+        return None
+    return permitted_app(app, app_state.get_app_grants(uid, [app_id]).get(app_id))
+
+
 def get_available_app_model_by_id(app_id: str, uid: str | None) -> Optional[App]:
     """`get_available_app_by_id` as a validated App model.
 
@@ -576,7 +591,11 @@ def get_available_app_model_by_id(app_id: str, uid: str | None) -> Optional[App]
     (routers/users.py), for readers that must honor what that route admitted
     rather than re-deciding availability with a different check (#10074).
     """
-    raw_app = get_available_app_by_id(app_id, uid)
+    raw_app = (
+        get_app_for_execution(app_id, uid)
+        if uid and is_user_app_enabled(uid, app_id)
+        else get_available_app_by_id(app_id, uid)
+    )
     return _safe_build_app(dict(raw_app)) if raw_app else None
 
 
@@ -1008,7 +1027,11 @@ def find_app_subscription(app_id: str, uid: str, status_filter: str = 'all') -> 
 
 
 def is_audio_bytes_app_enabled(uid: str):
-    enabled_apps = get_enabled_apps(uid)
+    ids = get_enabled_apps(uid)
+    grants = app_state.get_app_grants(uid, ids)
+    # Startup selects candidates only. Delivery applies the published legacy access limit.
+    audio = {'trigger:audio_bytes', 'capability:external_integration'}
+    enabled_apps = [key for key in ids if key not in grants or audio <= grants[key]]
     # https://firebase.google.com/docs/firestore/query-data/queries#in_and_array-contains-any
     limit = 30
     enabled_apps = list(set(enabled_apps))
@@ -1029,13 +1052,27 @@ def get_persona_by_uid(uid: str):
 _NOTHING_SHARED = 'None shared. Never guess or make any up.'
 
 
+async def _recent_conversations(uid: str) -> List[Dict[str, Any]]:
+    """The last conversations as an app could read them: whoever talks to a persona hears no more from them.
+
+    Raises ConversationMarkersUnavailable when they cannot be read now.
+    """
+    with ask_again_if_unread():
+        rows = [row for row in await run_blocking(db_executor, get_conversations, uid, limit=10) if row.get('id')]
+        # The rule leaves a locked row to its caller, so it is asked about each one as if it were not.
+        asked = [{**row, 'is_locked': False} for row in rows]
+        cards = await run_blocking(db_executor, visible_cards, uid, asked, budget=read_budget())
+    locked = {row['id'] for row in rows if row.get('is_locked')}
+    return [{**card, 'is_locked': card['id'] in locked} for card in cards]
+
+
 async def _persona_sources(
-    uid: str, persona: Dict[str, Any], *, refresh: bool = False
+    uid: str, persona: Dict[str, Any], *, refresh: bool = False, recent: Optional[List[Dict[str, Any]]] = None
 ) -> Tuple[List[Dict[str, Any]], str]:
     """The memories and condensed recent conversations this persona may be built from.
 
     Use the stored source choice. When no choice or default is recorded, the daily refresh
-    selects public memories and all recent conversations.
+    selects public memories and all recent conversations. ``recent`` are those, already read.
     """
     choice = persona.get('private_sources')
     universal_memories = await run_blocking(
@@ -1054,10 +1091,9 @@ async def _persona_sources(
         memories = [m.dict() for m in universal_memories if not m.is_locked]
 
     # Get and condense recent conversations
-    all_conversations = await run_blocking(db_executor, get_conversations, uid, limit=10)
-    conversations = deserialize_conversations(
-        [c for c in all_conversations if unanswered_refresh or not c.get('is_locked')]
-    )
+    if recent is None:
+        recent = await _recent_conversations(uid)
+    conversations = deserialize_conversations([c for c in recent if unanswered_refresh or not c['is_locked']])
     conversation_history = conversations_to_string(conversations)
     with track_usage(uid, Features.PERSONA):
         conversation_history = await run_blocking(llm_executor, condense_conversations, [conversation_history])
@@ -1174,6 +1210,11 @@ def _persona_gate_zone(uid: str):
         return None
 
 
+def _prompt_is_refreshed(persona: Dict[str, Any]) -> bool:
+    """Only the description waits when the owner typed the prompt or it came from posts."""
+    return omi_writes_prompt(persona) or 'description' not in (persona.get('persona_rebuild') or [])
+
+
 def update_personas_async(uid: str):
     if not generated_compute_allowed(uid, 'persona_clone', allow_byok=False):
         return
@@ -1184,10 +1225,24 @@ def update_personas_async(uid: str):
     logger.info(f"[PERSONAS] Starting persona updates in background thread for uid={uid}")
     personas = get_omi_personas_by_uid_db(uid)
     if personas:
-        set_persona_update_timestamp(uid, _persona_gate_zone(uid))
+        mark = set_persona_update_timestamp(uid, _persona_gate_zone(uid))
+        if mark is None:
+            logger.info(f"[PERSONAS] Another update has started for uid={uid}")
+            return
 
         async def _batch():
-            await asyncio.gather(*[update_persona_prompt(persona) for persona in personas])
+            # Read once, before anything is generated: a failed read then costs no generation and not the day.
+            private = any(
+                persona.get('private_sources') != 'public_only' and _prompt_is_refreshed(persona)
+                for persona in personas
+            )
+            try:
+                recent = await _recent_conversations(uid) if private else None
+            except ConversationMarkersUnavailable:
+                await run_blocking(db_executor, clear_persona_update_timestamp, uid, mark)
+                logger.warning(f"[PERSONAS] Conversations could not be read for uid={uid}")
+                return
+            await asyncio.gather(*[update_persona_prompt(persona, recent=recent) for persona in personas])
 
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
@@ -1202,10 +1257,10 @@ def update_personas_async(uid: str):
         logger.info(f"[PERSONAS] No personas found for uid={uid}")
 
 
-async def _refreshed_prompt(persona: Dict[str, Any]) -> Tuple[str, bool]:
+async def _refreshed_prompt(persona: Dict[str, Any], recent: Optional[List[Dict[str, Any]]] = None) -> Tuple[str, bool]:
     """The persona's new prompt, and whether it was built without the posts it should have."""
     uid = persona['uid']
-    memories, conversation_history = await _persona_sources(uid, persona, refresh=True)
+    memories, conversation_history = await _persona_sources(uid, persona, refresh=True, recent=recent)
     user_name = await run_blocking(db_executor, get_user_name, uid)
 
     condensed_tweets = None
@@ -1288,11 +1343,11 @@ Use these facts, conversations and tweets to shape your personality. Responses s
     return persona_prompt, posts_missing
 
 
-async def update_persona_prompt(persona: Dict[str, Any]) -> bool:
+async def update_persona_prompt(persona: Dict[str, Any], *, recent: Optional[List[Dict[str, Any]]] = None) -> bool:
     """Rebuild a persona's prompt, and any generated field still waiting, from its allowed sources.
 
     Returns whether it was saved: False without compute allowance, or when the owner's answer changed
-    meanwhile (the newer answer starts its own rebuild).
+    meanwhile (the newer answer starts its own rebuild). ``recent`` are the last conversations, already read.
     """
     uid = persona['uid']
     if generated_compute_configured() and not await run_blocking(
@@ -1302,9 +1357,8 @@ async def update_persona_prompt(persona: Dict[str, Any]) -> bool:
     describe = 'description' in (persona.get('persona_rebuild') or [])
     fields: Dict[str, Any] = {'updated_at': datetime.now(timezone.utc)}
     posts_missing = False
-    # Only the description waits when the owner typed the prompt or it came from posts.
-    if omi_writes_prompt(persona) or not describe:
-        fields['persona_prompt'], posts_missing = await _refreshed_prompt(persona)
+    if _prompt_is_refreshed(persona):
+        fields['persona_prompt'], posts_missing = await _refreshed_prompt(persona, recent)
     if describe:
         fields['description'] = await run_blocking(
             llm_executor, generate_persona_desc, uid, persona['name'], persona.get('private_sources')

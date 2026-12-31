@@ -254,7 +254,7 @@ class TestGmailToolsSanitization(unittest.IsolatedAsyncioTestCase):
             patch.object(
                 gt,
                 "prepare_access",
-                return_value=("user-1", GRANT_WITH_GMAIL, "test-access-token", None),
+                return_value=("user-1", {**GRANT_WITH_GMAIL, "reauth_required": True}, "test-access-token", None),
             ),
             patch.object(gt, "retry_on_auth_async", fake_retry_on_auth_async),
         ):

@@ -14,6 +14,7 @@ from database._client import get_firestore_client
 from database.read_boundary import MalformedDocError, parse_payload_strict
 from models.action_item import EvidenceKind, EvidenceRef, EvidenceScope, TaskCreatePayload, TaskOwner
 from models.candidate import CandidateCreate, SummaryTaskReference
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from models.structured import ActionItem
 from models.task_intelligence import StableId
 from models.task_due import TaskDue
@@ -100,7 +101,7 @@ def read_summary_task_row(
     ref = client.collection('users').document(uid).collection('conversations').document(selected.conversation_id)
     snapshot = ref.get(transaction=transaction)
     data = snapshot.to_dict() if snapshot.exists else None
-    if not data or data.get('deleted'):
+    if not data or data.get('deleted') or is_pre_pairing_quarantined(data):
         raise SummaryTaskNotFoundError('Conversation not found')
     if data.get('is_locked'):
         raise SummaryTaskConflictError('Conversation is locked')

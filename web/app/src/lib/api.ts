@@ -270,6 +270,14 @@ function isTruncated(response: Response): boolean {
   return response.headers.get('X-Omi-List-Truncated')?.toLowerCase() === 'true';
 }
 
+// /live records capture capability. Gallery reads must use the read-only route.
+export async function getLiveRecordingPreview(signal: AbortSignal) {
+  return fetchWithAuth<import('./omiApi.generated').ConversationsLiveResponse>(
+    '/v1/conversations/live/preview',
+    { signal, cache: 'no-store' },
+  );
+}
+
 export async function getConversations(
   params: GetConversationsParams = {},
 ): Promise<Conversation[]> {
@@ -548,9 +556,14 @@ export interface GetActionItemsParams {
   completed?: boolean;
 }
 
+export interface ListPage<T> {
+  items: T[];
+  status: 'complete' | 'more' | 'unavailable';
+}
+
 export async function getActionItems(
   params: GetActionItemsParams = {},
-): Promise<{ items: ActionItem[]; hasMore: boolean }> {
+): Promise<ListPage<ActionItem>> {
   const { limit = 100, offset = 0, completed } = params;
 
   const queryParams = new URLSearchParams({
@@ -562,13 +575,19 @@ export async function getActionItems(
     queryParams.set('completed', completed.toString());
   }
 
-  const response = await fetchWithAuth<ActionItemsResponse>(
+  const { data, response } = await fetchWithAuthResponse<ActionItemsResponse>(
     `/v1/action-items?${queryParams}`,
   );
 
   return {
-    items: response.action_items || [],
-    hasMore: response.has_more || false,
+    items: Array.isArray(data?.action_items) ? data.action_items : [],
+    // A truncated page need not be a prefix. Never advance its offset.
+    status:
+      !Array.isArray(data?.action_items) || data.truncated || isTruncated(response)
+        ? 'unavailable'
+        : data.has_more
+        ? 'more'
+        : 'complete',
   };
 }
 
@@ -1179,8 +1198,15 @@ export function parseStreamLine(line: string): MessageChunk | null {
 export async function getMessages(
   appId?: string,
   chatSessionId?: string | null,
-): Promise<ServerMessage[]> {
-  const queryParams = new URLSearchParams();
+  offset = 0,
+): Promise<ListPage<ServerMessage>> {
+  // This endpoint has no continuation flag. Allow for one malformed row
+  // skipped by the server after paging, plus one visible lookahead row.
+  const limit = 100;
+  const queryParams = new URLSearchParams({
+    limit: String(limit + 2),
+    offset: String(offset),
+  });
   if (appId) {
     queryParams.set('app_id', appId);
   }
@@ -1190,8 +1216,15 @@ export async function getMessages(
     queryParams.set('chat_session_id', chatSessionId);
   }
 
-  const endpoint = `/v2/messages${queryParams.toString() ? `?${queryParams}` : ''}`;
-  return fetchWithAuth<ServerMessage[]>(endpoint);
+  const { data, response } = await fetchWithAuthResponse<ServerMessage[]>(
+    `/v2/messages?${queryParams}`,
+  );
+  if (!Array.isArray(data) || isTruncated(response))
+    return { items: [], status: 'unavailable' };
+  return {
+    items: data.slice(0, limit),
+    status: data.length > limit ? 'more' : 'complete',
+  };
 }
 
 /**

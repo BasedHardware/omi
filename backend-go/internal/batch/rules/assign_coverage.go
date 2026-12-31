@@ -367,3 +367,88 @@ func assignFramesCover(want assignmentFrames, ranges []assignmentFrames) bool {
 	}
 	return false
 }
+
+// RecordingWindow is half open. Never round a conversation boundary into a frame.
+type RecordingWindow struct {
+	ID    string  `json:"id"`
+	Start float64 `json:"start"`
+	End   float64 `json:"end"`
+}
+
+// RecordingCuts returns one continuous frame range per conversation, in capture order.
+// Ambiguous ownership, holes and incomplete tombstones refuse the entire file.
+func RecordingCuts(edges []float64, rows, deleted []RecordingWindow, trusted bool) ([]RecordingCut, bool) {
+	if !trusted || len(edges) < 2 || len(edges) > 200001 || len(rows) == 0 || len(rows) > 16 || len(deleted) > 64 {
+		return nil, false
+	}
+	if !recordingWindowsAllowed(edges, rows, deleted) {
+		return nil, false
+	}
+	// A frame may straddle a shared boundary, but never bridge a real
+	// gap or overlap. Only the outermost frames may overhang the file's windows.
+	rows = slices.Clone(rows)
+	slices.SortFunc(rows, func(a, b RecordingWindow) int { return cmp.Compare(a.Start, b.Start) })
+	for i := 1; i < len(rows); i++ {
+		if rows[i-1].End != rows[i].Start {
+			return nil, false
+		}
+	}
+	return cutRecordingFrames(edges, rows)
+}
+
+func recordingWindowsAllowed(edges []float64, rows, deleted []RecordingWindow) bool {
+	for _, r := range append(slices.Clone(rows), deleted...) {
+		if r.ID == "" || !(r.Start > 0 && r.Start < r.End && r.End < math.MaxFloat64) {
+			return false
+		}
+	}
+	for _, d := range deleted {
+		if d.Start < edges[len(edges)-1] && d.End > edges[0] {
+			return false
+		}
+		for _, r := range rows {
+			if r.ID == d.ID {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func cutRecordingFrames(edges []float64, rows []RecordingWindow) ([]RecordingCut, bool) {
+	var cuts []RecordingCut
+	seen := map[string]bool{}
+	for i, a := range edges[:len(edges)-1] {
+		b := edges[i+1]
+		if !(a > 0 && a < b && b-a <= 0.121) {
+			return nil, false
+		}
+		// Greatest overlap wins. At an exact tie the earlier window wins.
+		id, best := "", 0.0
+		for _, r := range rows {
+			overlap := min(b, r.End) - max(a, r.Start)
+			if overlap > best {
+				id, best = r.ID, overlap
+			}
+		}
+		if id == "" {
+			return nil, false
+		}
+		if len(cuts) == 0 || cuts[len(cuts)-1].ID != id {
+			if seen[id] {
+				return nil, false
+			}
+			seen[id] = true
+			cuts = append(cuts, RecordingCut{ID: id, First: i})
+		}
+		cuts[len(cuts)-1].Limit = i + 1
+	}
+	return cuts, true
+}
+
+// RecordingCut indexes the original framed upload, never decoded samples.
+type RecordingCut struct {
+	ID    string `json:"id"`
+	First int    `json:"first"`
+	Limit int    `json:"limit"`
+}

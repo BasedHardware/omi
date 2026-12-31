@@ -62,7 +62,7 @@ jobs:
     # This job reads only .github/ (the local ci-tier action) and Git object
     # metadata, never a product file, so its checkout materializes .github/
     # alone in a cone-mode sparse tree. See the step comment for the incident.
-    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && github.event_name != 'merge_group' }}
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     timeout-minutes: 15
     outputs:
       applies: ${{ steps.scope.outputs.applies }}
@@ -110,8 +110,8 @@ jobs:
           TARGET_SHA: ${{ inputs.nightly_main_sha || github.sha }}
           SPARSE_PATTERNS: .github
         run: &recover_checkout_script |
-          # A failed checkout can leave its index lock behind; no git process
-          # holds it once the checkout step has ended.
+          # A failed or timed-out checkout can leave its index lock or shallow
+          # fetch lock behind, blocking every retry until it is removed.
           read -r -a sparse_paths <<< "$SPARSE_PATTERNS"
           # Ride out a transient github.com outage inside the step ceiling
           # (FC-checkout-retry-window-shorter-than-outage).
@@ -121,7 +121,9 @@ jobs:
           while :; do
             attempt=$(( attempt + 1 ))
             echo "::notice::checkout hydration attempt ${attempt}"
-            rm -f .git/index.lock
+            # A failed or timed-out checkout can leave its index lock or shallow
+            # fetch lock behind, blocking every retry until it is removed.
+            rm -f .git/index.lock .git/shallow.lock
             # The failed action may have stopped before configuring the cone, so
             # re-apply it here; the checkout below then hydrates only these paths.
             if git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules \
@@ -192,7 +194,7 @@ jobs:
     if: >-
       ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
           !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/')) &&
-          (github.event_name != 'merge_group' && (needs.scope.outputs.applies == 'true' && needs.scope.outputs.full_ci == 'true'))
+          (needs.scope.outputs.applies == 'true' && needs.scope.outputs.full_ci == 'true')
       }}
 
     steps:
@@ -272,7 +274,7 @@ jobs:
     needs: scope
     if: >-
       ${{ github.event_name != 'pull_request' &&
-          (github.event_name != 'merge_group' && (needs.scope.outputs.applies == 'true' && needs.scope.outputs.full_ci == 'true' && needs.scope.outputs.run_listen == 'true'))
+          (needs.scope.outputs.applies == 'true' && needs.scope.outputs.full_ci == 'true' && needs.scope.outputs.run_listen == 'true')
       }}
 
     steps:
@@ -431,7 +433,7 @@ jobs:
     needs: [scope, listen-pusher-stack-gauntlet]
     if: >-
       ${{ github.event_name != 'pull_request' && !cancelled() && needs.scope.result == 'success' &&
-          (github.event_name != 'merge_group' && (needs.scope.outputs.applies == 'true' && needs.scope.outputs.full_ci == 'true' && needs.scope.outputs.run_sync == 'true'))
+          (needs.scope.outputs.applies == 'true' && needs.scope.outputs.full_ci == 'true' && needs.scope.outputs.run_sync == 'true')
       }}
 
     steps:

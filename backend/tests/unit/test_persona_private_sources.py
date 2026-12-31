@@ -1141,7 +1141,10 @@ def test_the_phone_app_can_save_a_persona(world):
 def test_the_write_itself_keeps_the_capability_and_refuses_to_add_it(world):
     row = _seed(world)
     save_persona_edit('p', 'owner', {'capabilities': ['chat']})
-    assert row['capabilities'] == ['chat', 'persona']
+    assert row['capabilities'] == ['persona']
+    draft = world.rows[('marketplace_drafts', 'p')]
+    assert draft['status'] == 'under-review'
+    assert draft['fields']['capabilities'] == ['chat', 'persona']
     row = _seed(world, **_kind(CATEGORY_ONLY))
     with pytest.raises(persona_sources.EditRefused, match=NOT_A_PERSONA_YET):
         save_persona_edit('p', 'owner', {'capabilities': ['chat', 'persona']})
@@ -1211,7 +1214,9 @@ def test_a_persona_keeps_its_answer_when_its_category_changes(world, save):
 def test_other_capabilities_and_categories_can_still_change(world):
     row = _seed(world, **_kind(CAPABILITY_ONLY))
     _app_edit(capabilities=['chat', 'persona'], category='health-and-wellness')
-    assert set(row['capabilities']) == {'chat', 'persona'} and row['category'] == 'health-and-wellness'
+    assert row['category'] == 'health-and-wellness'
+    assert row['capabilities'] == ['persona']
+    assert set(world.rows[('marketplace_drafts', 'p')]['fields']['capabilities']) == {'chat', 'persona'}
 
 
 @pytest.mark.parametrize('capabilities', ['persona', 'nonpersona', {'persona': True}, 1, True, [['persona']], [], None])
@@ -1497,7 +1502,7 @@ def test_a_prompt_omi_does_not_write_can_still_be_edited(world):
 
 @pytest.mark.parametrize('build', ['generate_persona_prompt', '_refreshed_prompt'])
 def test_the_posts_guideline_names_the_person(monkeypatch, build):
-    async def sources(uid, persona, refresh=False):
+    async def sources(uid, persona, **_):
         return [], 'talk'
 
     async def condensed(*args):

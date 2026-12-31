@@ -127,6 +127,9 @@ class _Page implements OmiPanePage {
 
   @override
   final Object? paneKey;
+
+  @override
+  bool get sideRail => false;
 }
 
 /// The context of a widget inside the page called [name].

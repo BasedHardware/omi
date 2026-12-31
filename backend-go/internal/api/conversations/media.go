@@ -58,6 +58,10 @@ func media[T any](read func(context.Context, apix.Call, string) (T, error), rend
 		return in.Path("conversation_id"), nil
 	}, func(ctx context.Context, call apix.Call, id string) (T, error) {
 		result, err := read(ctx, call, id)
+		if call.Principal().Class == apix.AuthNone && errors.Is(err, ErrUnsupported) {
+			return result, &apix.Error{Status: 503, Reason: unavailable, Header: map[string]string{"Retry-After": "2"},
+				Detail: map[string]string{"code": "conversation_processing_retryable", "message": "Conversation processing is temporarily unavailable. Please retry."}}
+		}
 		return result, responseError(err)
 	}, render)
 }
@@ -66,17 +70,29 @@ func renderShared(row Detail) apix.Output {
 	full := Render(row)
 	body := make(map[string]any)
 	for _, key := range []string{"id", "created_at", "started_at", "finished_at", "language", "source",
-		"status", "visibility", "structured", "apps_results", "plugins_results"} {
+		"status", "visibility", "structured", "apps_results"} {
 		body[key] = full[key]
+	}
+	plugins := make([]map[string]any, 0, len(row.AppResults))
+	for _, app := range row.AppResults {
+		plugins = append(plugins, map[string]any{"plugin_id": app.AppID, "content": app.Content})
+	}
+	body["plugins_results"] = plugins
+	if note, ok := body["structured"].(map[string]any); ok {
+		sharedNote(row, note)
 	}
 	segments := make([]map[string]any, 0, len(row.Segments))
 	for _, segment := range row.Segments {
-		segments = append(segments, map[string]any{
+		line := map[string]any{
 			"id": segment.ID, "text": segment.Text, "speaker": segment.Speaker, "speaker_id": segment.SpeakerID,
 			"is_user": segment.IsUser, "person_id": segment.PersonID, "start": segment.Start, "end": segment.End,
-		})
+		}
+		if segment.OriginalText != nil {
+			line["original_text"] = *segment.OriginalText
+		}
+		segments = append(segments, line)
 	}
 	body["transcript_segments"] = segments
-	body["people"] = []any{}
-	return jsonOutput(body)
+	body["people"] = append([]SharedPerson{}, row.SharedPeople...)
+	return apix.Output{Body: body, Header: map[string]string{"Cache-Control": "no-store, private", "Vary": "Authorization"}}
 }

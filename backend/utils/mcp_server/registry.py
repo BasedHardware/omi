@@ -545,6 +545,7 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
             "deletions listed by get_deleted_conversations. Conversations are listed only once complete, ordered by "
             "created_at, so a long or late-synced one can appear behind cards you hold: each pass, re-read a few days "
             "back from your newest card and dedupe by id. A page may hold fewer cards than limit. Follow next_cursor. "
+            "If partial=true, retry the same page before advancing. "
             "For new cards, pass ingested_since and follow next_cursor with the same ingested_since until "
             "next_ingested_since appears. Pass that UTC watermark as the next ingested_since, and dedupe by id "
             "because the feed overlaps. It lists new cards rather than edits (compare revision to catch rewrites). "
@@ -608,6 +609,8 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
                 has_more={"type": "boolean"},
                 next_cursor=_NEXT_CURSOR_OUTPUT,
                 next_ingested_since={"type": "string", "format": "date-time"},
+                partial={"type": "boolean"},
+                warning={"type": "string"},
                 **search_views.LIST_BUDGET_OUTPUT,
             )
         ),
@@ -1531,6 +1534,11 @@ def execute_tool(
         # REST pages this shared handler by offset and must keep whole pages;
         # only the hosted tool response is capped (its cursor resumes exactly).
         return other.get_daily_summaries(
+            user_id, arguments, auth_context, max_response_chars=MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS
+        )
+    if spec.name == "get_chat_messages":
+        # Same split: REST clients page chat by offset.
+        return other.get_chat_messages(
             user_id, arguments, auth_context, max_response_chars=MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS
         )
     return spec.handler(user_id, arguments, auth_context)

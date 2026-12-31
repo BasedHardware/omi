@@ -39,7 +39,6 @@ func route(method, path string, maxBytes int64, name string, maxRequests int, h 
 	}
 	policy := apix.FirstPartyReadPolicy(apix.DomainChat, []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID}, rate)
 	if name == "chat:device_tool_result" {
-		policy.Auth = []apix.AuthClass{apix.AuthFirebaseUser}
 		policy.RateLimit.Outage = apix.OutageRefuse
 	}
 	policy.MaxBodyBytes = maxBytes

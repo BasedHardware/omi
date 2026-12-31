@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
+import json
+from pathlib import Path
 from typing import Any
 from unittest.mock import Mock
 
@@ -834,3 +836,113 @@ def test_invalid_explicit_target_never_falls_through_to_create(monkeypatch, targ
     assert client.post('/v2/sync-local-files/held-audio/commit', json=payload).status_code == 400
     assert store.tables['jobs']['one']['state'] == 'allowance_held'
     assert not store.conversations.upsert_calls
+
+
+_DEFERRED_PAGES = Path(__file__).resolve().parents[3] / 'backend-go/cmd/apid/testdata/held/deferred.json'
+
+
+@pytest.mark.parametrize('case', json.loads(_DEFERRED_PAGES.read_text()), ids=lambda case: case['name'])
+def test_deferred_manifest_matches_go(monkeypatch, case):
+    now = 1800000000.0
+    monkeypatch.setattr(replay, 'time', Mock(time=lambda: now))
+    store = _FakeBatchStore()
+    for i, age in enumerate([0] * case.get('marked', 0) + case.get('ages', [])):
+        key = f'{i:03d}'
+        job = _sync_job('owner', capture_at=100.0)
+        if age is not None:
+            job['local_replay_refused_at'] = now - age if type(age) is int else age
+        store.seed_job(key, job)
+        if age == 'foreign':
+            store.tables['jobs'][key]['owner_id'] = 'other'
+    before = deepcopy(store.tables)
+    skipped = replay._DEFERRED._value.get()
+    capped = replay._SCAN_LIMIT._value.get()
+    cursor = None
+    ids = []
+    for _ in range(20):
+        page = replay.list_held_units('owner', store=store, cursor=cursor, limit=case['limit'])
+        ids.extend(row['segment_id'] for row in page['units'])
+        cursor = page['next_cursor']
+        if case['name'] != 'phone' or not page['units'] or cursor is None:
+            break
+    assert ids == case['ids'] and cursor == case['next']
+    assert replay._DEFERRED._value.get() == skipped + case['skipped']
+    assert replay._OLDEST._value.get() == now - 100
+    assert replay._SCAN_LIMIT._value.get() == capped + case.get('capped', 0)
+    assert store.tables == before
+
+
+def test_deferred_pages_read_each_job_once(monkeypatch):
+    now = 1800000000.0
+    monkeypatch.setattr(replay, 'time', Mock(time=lambda: now))
+    store = _FakeBatchStore()
+    read = []
+    original = store.allowance_page
+
+    def counted(*args):
+        page = original(*args)
+        read.extend(page)
+        return page
+
+    monkeypatch.setattr(store, 'allowance_page', counted)
+    for i in range(160):
+        job = _sync_job('owner', capture_at=100.0)
+        if i % 16 != 14:
+            job['local_replay_refused_at'] = now
+        store.seed_job(f'{i:03d}', job)
+    cursor = None
+    for _ in range(20):
+        page = replay.list_held_units('owner', store=store, cursor=cursor, limit=2)
+        cursor = page['next_cursor']
+        if not page['units'] or not cursor:
+            break
+    assert read == list(store.tables['jobs'])
+
+
+@pytest.mark.parametrize(
+    'claim',
+    [
+        None,
+        {},
+        'bad',
+        [None],
+        [{}],
+        [{'conversation_id': 'target'}],
+        [{'conversation_id': 'target', 'start': 0, 'end': 1}],
+    ],
+)
+def test_rejoin_refuses_malformed_claims(claim):
+    assert replay._refusal_reason('target', {'claims': claim}) == 'claim'
+
+
+def test_rejoin_accepts_only_well_formed_self_claims():
+    start = datetime(2026, 12, 20, tzinfo=timezone.utc)
+    own = {'conversation_id': 'target', 'start': start, 'end': start}
+    assert replay._refusal_reason('target', {'claims': [own]}) is None
+    assert replay._refusal_reason('target', {'claims': [own, {**own, 'conversation_id': 'another'}]}) == 'claim'
+    assert replay._refusal_reason('target', {'claims': [{**own, 'end': start - timedelta(seconds=1)}]}) == 'claim'
+
+
+def test_replay_metrics_survive_every_sync_scrape_profile():
+    from prometheus_client import CollectorRegistry
+    from scripts.check_prometheus_gmp_keep import REPO_ROOT, kept, load_profiles
+    from utils.batch_pipeline.metrics import QueueMetrics
+
+    queue = QueueMetrics(CollectorRegistry())
+    metrics = (
+        replay._DEFERRED,
+        replay._OLDEST,
+        replay._SCAN_LIMIT,
+        replay._REFUSALS,
+        queue.replay_units,
+        queue.replay_age,
+        queue.replay_observed,
+        queue.replay_capped,
+    )
+    profiles = load_profiles(REPO_ROOT)
+    assert len(profiles) == 3
+    for metric in metrics:
+        (family,) = metric.describe()
+        name = family.name + ('_total' if family.type == 'counter' else '')
+        for profile, rules in profiles.items():
+            assert kept(rules, name), (profile, name)

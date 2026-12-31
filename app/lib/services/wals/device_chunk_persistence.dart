@@ -132,8 +132,6 @@ extension _AudioDecodeFailedLookup on LocalWalSyncImpl {
   }
 }
 
-bool isRingMarkerName(String name) => name.startsWith('custody_empty_') && name.endsWith('.ring-empty');
-
 /// Whether a ring marker file belongs to one of [owners]. Matches the encoded field, not
 /// parsed JSON: the owner is written before the raw bytes, so a file cut short by a crash
 /// still names the owner of any bytes it holds. Quotes in other values are escaped, so

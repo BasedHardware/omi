@@ -256,7 +256,14 @@ func TestAdmissionStalledPastItsDeadlineCommitsNothing(t *testing.T) {
 func TestPostFenceStallHoldsOnlyAnAdmissionThatPassedTheFence(t *testing.T) {
 	s, q := testStore(t)
 	const stall = 400 * time.Millisecond
-	s.AfterFence = func(_ context.Context, _ string) { time.Sleep(stall) }
+	reached, release := make(chan struct{}), make(chan struct{})
+	s.AfterFence = func(_ context.Context, _ string) {
+		close(reached)
+		select {
+		case <-release:
+		case <-t.Context().Done():
+		}
+	}
 	const uid = "stalled-owner"
 	chunk := func(n int64) session.Chunk {
 		return session.Chunk{UID: uid, Key: session.Key(uid, float64(100+n), sha256.Sum256([]byte{byte(n)})),
@@ -279,33 +286,43 @@ func TestPostFenceStallHoldsOnlyAnAdmissionThatPassedTheFence(t *testing.T) {
 		}
 		return n
 	}
-	// Past the fence 200 ms before its deadline, then stalled: with a live context the
+	// Past the fence before its deadline, then held until after it: with a live context the
 	// store commits after the deadline (a process that stalls without its context).
-	deadline := time.Now().Add(200 * time.Millisecond)
+	deadline := time.Now().Add(2 * time.Second)
 	type result struct {
 		took time.Duration
 		err  error
 	}
 	done := make(chan result, 1)
 	go func() { took, err := admit(chunk(1), deadline); done <- result{took, err} }()
-	time.Sleep(250 * time.Millisecond)
-	if n := committed(); n != 0 {
+	select {
+	case <-reached:
+	case r := <-done:
+		t.Fatalf("admission ended before the fence hook: %v after %v", r.err, r.took)
+	}
+	n := committed()
+	time.Sleep(time.Until(deadline) + time.Millisecond)
+	close(release)
+	if n != 0 {
 		t.Fatalf("an admission stalled before COMMIT is already visible (%d rows)", n)
 	}
 	r := <-done
-	if r.err != nil || r.took < stall || !time.Now().After(deadline) {
+	if r.err != nil {
 		t.Fatalf("stalled admission = %v after %v, want a commit after the deadline", r.err, r.took)
 	}
 	if n := committed(); n != 1 {
 		t.Fatalf("committed rows = %d, want 1", n)
 	}
-	// Refused at the fence: no stall, nothing written.
-	if took, err := admit(chunk(2), time.Now().Add(-time.Second)); !errors.Is(err, session.ErrExpired) || took >= stall {
-		t.Fatalf("refused admission = %v after %v, want ErrExpired with no stall", err, took)
+	s.AfterFence = func(_ context.Context, _ string) {
+		t.Error("the hook ran for an admission that never passed the fence")
 	}
-	// No acceptance deadline, no fence: no stall.
-	if took, err := admit(chunk(3), time.Time{}); err != nil || took >= stall {
-		t.Fatalf("admission without a deadline = %v after %v, want no stall", err, took)
+	// Refused at the fence: no hook, nothing written.
+	if took, err := admit(chunk(2), time.Now().Add(-time.Second)); !errors.Is(err, session.ErrExpired) {
+		t.Fatalf("refused admission = %v after %v, want ErrExpired", err, took)
+	}
+	// No acceptance deadline, no fence: no hook.
+	if took, err := admit(chunk(3), time.Time{}); err != nil {
+		t.Fatalf("admission without a deadline = %v after %v", err, took)
 	}
 	// The HTTP path bounds the admission context by the proof's expiry, and workerd's
 	// hook returns when it ends: a stall that outlives the proof rolls back.

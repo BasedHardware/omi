@@ -16,6 +16,7 @@ import 'package:omi/pages/onboarding/find_device/pairing_failure_card.dart';
 import 'package:omi/providers/onboarding_provider.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/devices/bluetooth_readiness.dart';
+import 'package:omi/services/devices/discovery/native_bluetooth_discoverer.dart';
 import 'package:omi/services/devices/models.dart' show omiServiceUuid;
 import 'package:omi/services/devices/pairing_failure.dart';
 import 'package:omi/services/services.dart';
@@ -337,8 +338,10 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('real empty-scan timer retains No Omi Found and never shows or emits a connection failure',
+  testWidgets('a skipped Android scan retries once and retains manual help without counting an empty scan',
       (tester) async {
+    final discovery = SearchingDeviceProvider();
+    provider.deviceProvider = discovery;
     await pumpConnect(tester);
     expect(provider.enableInstructions, isFalse);
     await tester.pump(const Duration(seconds: deviceScanEmptyAfterSeconds));
@@ -352,7 +355,8 @@ void main() {
     expect(find.byKey(const Key('find_devices_scan_again')), findsOneWidget);
     expect(find.byType(PairingFailureCard), findsNothing);
     await AnalyticsManager.flushPending(force: true);
-    expect(adapter.names, contains('Device Scan Empty'));
+    expect(discovery.sources, ['Onboarding', 'Onboarding']);
+    expect(adapter.names, isNot(contains('Device Scan Empty')));
     // No BLE scan started in the window, so the diagnosis must say so rather than reuse an old count.
     expect(adapter.props['Device Scan Empty Diagnosis'], containsPair('scan_outcome', 'not_started'));
     expect(adapter.props['Device Scan Empty Diagnosis'], containsPair('peripherals_seen', 0));
@@ -362,6 +366,105 @@ void main() {
     expect(find.text(l10n.findDeviceNoneTitle), findsNothing);
     expect(find.text('Omi Appeared'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
+  });
+
+  group('Android discovery', () {
+    const scan = BasicMessageChannel<Object?>(
+      'dev.flutter.pigeon.omi_pigeon.BleHostApi.startScan',
+      BleHostApi.pigeonChannelCodec,
+    );
+    const stop = BasicMessageChannel<Object?>(
+      'dev.flutter.pigeon.omi_pigeon.BleHostApi.stopScan',
+      BleHostApi.pigeonChannelCodec,
+    );
+    setUp(() {
+      binding.defaultBinaryMessenger.setMockDecodedMessageHandler<Object?>(stop, (_) async => [null]);
+      binding.defaultBinaryMessenger.setMockDecodedMessageHandler<Object?>(scan, (_) async => [null]);
+    });
+    tearDown(() {
+      binding.defaultBinaryMessenger.setMockDecodedMessageHandler<Object?>(stop, null);
+      binding.defaultBinaryMessenger.setMockDecodedMessageHandler<Object?>(scan, null);
+    });
+
+    testWidgets('empty countdown starts on native acknowledgement and keeps the completed advertiser count',
+        (tester) async {
+      final accepted = Completer<List<Object?>>();
+      binding.defaultBinaryMessenger.setMockDecodedMessageHandler<Object?>(scan, (_) => accepted.future);
+      await provider.scanDevices(onShowDialog: () {});
+      final result = NativeBluetoothDiscoverer().discover();
+      await tester.pump(const Duration(seconds: 4));
+      accepted.complete([null]);
+      await tester.pump();
+      BleBridge.instance.onPeripheralDiscovered(BlePeripheral(uuid: 'other', name: 'TV', rssi: -50, serviceUuids: []));
+      await tester.pump(const Duration(seconds: 6));
+      expect((await result).devices, isEmpty);
+      expect(provider.enableInstructions, isFalse);
+      final next = NativeBluetoothDiscoverer().discover();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 4));
+      expect(provider.enableInstructions, isTrue);
+      await AnalyticsManager.flushPending(force: true);
+      expect(adapter.names.where((name) => name == 'Device Scan Empty'), hasLength(1));
+      expect(adapter.props['Device Scan Empty Diagnosis'],
+          allOf(containsPair('scan_outcome', 'completed'), containsPair('peripherals_seen', 1)));
+      await tester.pump(const Duration(seconds: 1));
+      await next;
+    });
+
+    testWidgets('onScanFailed immediately exposes manual help and never counts an empty scan', (tester) async {
+      await provider.scanDevices(onShowDialog: () {});
+      final failure = expectLater(NativeBluetoothDiscoverer().discover(), throwsA(isA<PlatformException>()));
+      await tester.pump();
+      BleBridge.instance.onScanFailed(2);
+      await tester.pump();
+      await failure;
+      expect(provider.enableInstructions, isTrue);
+      await tester.pump(const Duration(seconds: 12));
+      await AnalyticsManager.flushPending(force: true);
+      expect(adapter.names, isNot(contains('Device Scan Empty')));
+      expect(adapter.names.where((name) => name == 'Device Scan Empty Diagnosis'), hasLength(1));
+      expect(adapter.props['Device Scan Empty Diagnosis'], containsPair('scan_outcome', 'scan_failed'));
+    });
+
+    testWidgets('a deferred start gets a full scan window after its one foreground retry', (tester) async {
+      final discovery = SearchingDeviceProvider();
+      provider.deviceProvider = discovery;
+      await provider.scanDevices(onShowDialog: () {});
+      await tester.pump(const Duration(seconds: 2));
+      expect(discovery.sources, ['Onboarding', 'Onboarding']);
+      final result = NativeBluetoothDiscoverer().discover();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 8));
+      expect((await result).devices, isEmpty);
+      expect(provider.enableInstructions, isFalse);
+      await tester.pump(const Duration(seconds: 2));
+      await AnalyticsManager.flushPending(force: true);
+      expect(provider.enableInstructions, isTrue);
+      expect(adapter.props['Device Scan Empty Diagnosis'],
+          allOf(containsPair('scan_outcome', 'completed'), containsPair('peripherals_seen', 0)));
+      expect(discovery.sources, hasLength(2));
+    });
+
+    testWidgets('the retry never starts discovery in the background', (tester) async {
+      final discovery = SearchingDeviceProvider();
+      provider.deviceProvider = discovery;
+      await provider.scanDevices(onShowDialog: () {});
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pump(const Duration(seconds: 3));
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      expect(discovery.sources, ['Onboarding']);
+      provider.cancelActiveScan();
+    });
+
+    testWidgets('leaving the picker cancels the deferred retry and help', (tester) async {
+      final discovery = SearchingDeviceProvider();
+      provider.deviceProvider = discovery;
+      await provider.scanDevices(onShowDialog: () {});
+      provider.cancelActiveScan();
+      await tester.pump(const Duration(seconds: 12));
+      expect(discovery.sources, ['Onboarding']);
+      expect(provider.enableInstructions, isFalse);
+    });
   });
 
   testWidgets('onDevices removes reachability card when a discovered device becomes visible', (tester) async {

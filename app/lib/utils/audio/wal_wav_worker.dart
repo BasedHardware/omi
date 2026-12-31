@@ -75,7 +75,9 @@ class RecordingWavJob {
   final List<WalWavWorkItem> items;
   final String outputPath;
   final String tempDirectory;
-  const RecordingWavJob({required this.items, required this.outputPath, required this.tempDirectory});
+  final bool requireAllParts;
+  const RecordingWavJob(
+      {required this.items, required this.outputPath, required this.tempDirectory, this.requireAllParts = false});
 }
 
 class IsolateWavResult {
@@ -104,10 +106,11 @@ Future<IsolateWavResult> buildRecordingWavInIsolate(RecordingWavJob job) async {
     final parts = <File>[];
     for (var i = 0; i < job.items.length; i++) {
       final path = await _decodeToWav(job.items[i], '${scratch.path}/$i.wav');
+      if (job.requireAllParts && path == null) return IsolateWavResult(null);
       if (path != null) parts.add(File(path));
     }
     if (parts.isEmpty) return IsolateWavResult(null);
-    final result = await WavCombiner.combineWavFiles(parts, job.outputPath);
+    final result = await WavCombiner.combineWavFiles(parts, job.outputPath, requireAllParts: job.requireAllParts);
     return IsolateWavResult(result.path);
   } finally {
     // Inputs and playback-cache files live outside this directory and are never deleted.

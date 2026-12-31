@@ -41,6 +41,24 @@ python scripts/support/ops.py --ticket 215476871538429 --actor "Aryan Gupta" \
   --reason "DSAR litigation hold" --agent support-vm hold status <uid>
 ```
 
+## Upload status
+
+`uploads status <uid>` is read-only and rejects `--apply`. Use the ticket, actor, reason and agent flags above
+and set `OMI_ENV_STAGE` for the deployment. It counts stored sync upload receipts for one account, excluding
+owner cancellations. Dates are UTC creation times of the receipts. A receipt can span many pieces.
+
+- Finished means the ledger marked the upload completed. It says nothing about visibility on Home.
+- Waiting at the gate means all remaining pieces have results and at least one is provider backlog.
+  This reports the queue, without checking whether the live release gate is open.
+- Held includes partial receipts, allowance and vendor holds, privacy blocks and parked or quarantined work.
+- Failed includes failed receipts, missing artifacts and dead jobs except retained holds.
+- Other work is processing. Unresolved or foreign piece references show as unknown.
+
+`truncated` means the scan reached its limit of 10,000 receipts in document order.
+Then `newest` is null, and group dates and counts cover only the scanned receipts. At most 20,000 distinct job documents
+are read, newest uploads first. When `pieces_capped` is true, unexamined jobs also count as unknown.
+The command never polls or retries an upload.
+
 ## Legal holds
 
 A legal hold blocks Omi's destructive paths for one account (the app delete route only; the developer API conversation delete does not check holds yet): account wipe,
@@ -278,3 +296,31 @@ uses a separate flow with proof tied to the anonymous source account.
    account change, record explicit consent in the private ticket for the
    affected accounts, the specific action, and its expected effects. Then use
    an approved operator procedure for that action.
+
+## Early recordings
+
+A recording without a trusted date that seems older than the account's first pairing is closed, because it may be from
+someone who used the pendant before. When the owner misses their own recordings, find out which ones are theirs. Write
+the ids of exactly those into a file, one per line, and open them:
+
+```bash
+python scripts/support/ops.py --ticket T --actor A --reason R early-recordings status UID
+python scripts/support/ops.py --ticket T --actor A --reason R early-recordings open UID --recordings FILE
+python scripts/support/ops.py --ticket T --actor A --reason R early-recordings open UID --recordings FILE --sha256 SUM --apply
+python scripts/support/ops.py --ticket T --actor A --reason R early-recordings undo UID --apply
+```
+
+- There is no way to open a whole account. Everything that is not on the list stays closed, and later recordings are
+  judged by their date as before.
+- List recordings, not the cards made from them. A card opens only when all of its recordings are open; the dry run
+  counts the cards that would open and those that stay closed.
+- `open --apply` is always refused for now: the rule for proving that a recording is the owner's own is not approved
+  yet. The change that brings the approved rule opens the command. The dry run, `status` and `undo` work.
+- The dry run prints the checksum of the list. `--apply` needs the same one, so an approval holds for one list only.
+- One entry that is deleted, on hold, a card, or not closed as early refuses the whole list.
+- Opened recordings appear as they are stored: nothing is summarized, sent or indexed for search.
+- `undo` closes everything that is open on the account. Neither command erases
+  anything, sets an expiry date or prints an id. A card that is rebuilt while it is closed gets the usual expiry date.
+- A stopped `open` or `undo` can be run again; it goes on with what is left.
+
+How the servers treat these recordings: `backend/docs/listen_pusher_pipeline/changes/2026-12-26-recordings-before-pairing.md`.

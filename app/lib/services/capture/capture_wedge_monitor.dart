@@ -522,7 +522,6 @@ class CaptureWedgeMonitor extends ChangeNotifier {
 
   final Map<int, _OpenCaptureSession> _openSessions = {};
   final Set<String> _retryInFlightDevices = {};
-  DateTime? _lastUploadAt;
   Timer? _connectedWatchdog;
   String? _lastRetentionRiskFingerprint;
   int _nextSessionHandle = 0;
@@ -666,10 +665,11 @@ class CaptureWedgeMonitor extends ChangeNotifier {
     }
   }
 
-  /// Surfaces durable recordings that have made no upload progress for long
-  /// enough to require user attention. Callers pass the oldest retryable local
-  /// WAL timestamp after every inventory refresh; [pendingSeconds] is the
-  /// kept-audio length across the backlog, when the caller knows it.
+  /// Use one clock for recording a fragment's arrival and measuring its wait.
+  DateTime get backlogObservationTime => _now();
+
+  /// [oldestPendingAt] is when the longest-waiting eligible fragment entered
+  /// this backlog. A historical capture time is not evidence of a stalled upload.
   void observeWalBacklog({required int pendingCount, required DateTime? oldestPendingAt, int pendingSeconds = 0}) {
     final state = _stateFor(localWalDeviceId);
     if (pendingCount <= 0 || oldestPendingAt == null) {
@@ -679,11 +679,9 @@ class CaptureWedgeMonitor extends ChangeNotifier {
     final now = _now();
     if (now.difference(oldestPendingAt) < uploadSilenceThreshold) {
       // The stalled recordings left the backlog (deleted, or out of retries) and what waits now is young.
-      _endUploadStall();
+      if (_uploadStall != null) _resolveIfActive(localWalDeviceId, state);
       return;
     }
-    final lastUploadAt = _lastUploadAt;
-    if (lastUploadAt != null && now.difference(lastUploadAt) < uploadSilenceThreshold) return;
     _updateUploadStall(since: _uploadStall?.since ?? now, pendingCount: pendingCount, pendingSeconds: pendingSeconds);
     unawaited(
       _maybeDeclare(
@@ -849,10 +847,9 @@ class CaptureWedgeMonitor extends ChangeNotifier {
   }
 
   void onUploadCompleted() {
-    _lastUploadAt = _now();
+    // A different recording may have completed. Only the refreshed inventory
+    // can establish that the long-waiting fragments left the backlog.
     _updateStallClocks(_stallDetector.markPhoneProgress);
-    final state = _devices[localWalDeviceId];
-    if (state != null) _resolveIfActive(localWalDeviceId, state);
   }
 
   void onBleSessionEnded({
@@ -962,7 +959,6 @@ class CaptureWedgeMonitor extends ChangeNotifier {
     _nativeIngressDevices.clear();
     _openSessions.clear();
     _retryInFlightDevices.clear();
-    _lastUploadAt = null;
     _lastRetentionRiskFingerprint = null;
     _storageAtRisk = null;
     _uploadStall = null;
@@ -1142,7 +1138,8 @@ class CaptureWedgeMonitor extends ChangeNotifier {
       return;
     }
     if (state.episode == null && state.telemetryEpisode == null) return;
-    for (final episode in [state.episode, if (!bleIngressOnly) state.telemetryEpisode]) {
+    final keepStorage = deviceId == localWalDeviceId && state.episode?.trigger == triggerStorageAtRisk;
+    for (final episode in [if (!keepStorage) state.episode, if (!bleIngressOnly) state.telemetryEpisode]) {
       if (episode != null && _now().difference(episode.declaredAt) <= resolveWindow) {
         _safeTrack('Capture Recovery Resolved', {'source': episode.source, 'trigger': episode.trigger});
         final operationId = episode.telemetryOperationId;
@@ -1159,7 +1156,7 @@ class CaptureWedgeMonitor extends ChangeNotifier {
         }
       }
     }
-    state.episode = null;
+    if (!keepStorage) state.episode = null;
     if (bleIngressOnly) {
       state.zeroByteSessionEnds.clear();
       state.rapidDropEnds.clear();

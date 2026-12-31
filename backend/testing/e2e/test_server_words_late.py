@@ -12,7 +12,7 @@ from fakes.firestore import read_action_items, read_conversation, seed_conversat
 from models.conversation import Conversation
 from models.structured import Structured
 from models.transcript_segment import TranscriptSegment
-from test_conversation_processing import _patch_process_conversation_boundaries
+from test_conversation_processing import _patch_process_conversation_boundaries, recording_of
 from utils import notifications, webhooks
 import utils.conversations.process_conversation as process_module
 from utils.conversations.v3 import created, quiet_server, service
@@ -142,7 +142,9 @@ def test_a_finished_old_card_that_gets_more_words_sends_nothing(sent):
 
 def test_a_fresh_talk_after_a_short_outage_is_announced_once(sent):
     now = datetime.now(timezone.utc).replace(microsecond=0)
-    seed_conversation('123', card('fresh', now, timedelta(hours=3)))
+    row = card('fresh', now, timedelta(hours=3))
+    seed_conversation('123', row)
+    seed_conversation('123', recording_of(row))
     write_notes_and_deliver('fresh')
     first, tasks = sent(), read_action_items('123')
     assert first['apps on creation'] == 1 and first['apps on the summary'] == 1 and tasks

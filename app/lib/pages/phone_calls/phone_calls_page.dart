@@ -160,7 +160,7 @@ class _PhoneCallsPageState extends State<PhoneCallsPage> with SingleTickerProvid
       builder: (context, provider, _) {
         if (!provider.numbersLoaded) {
           return Scaffold(
-            appBar: AppBar(leading: const OmiBackButton()),
+            appBar: const OmiPageBar(leading: OmiBackButton()),
             body: provider.numbersLoadFailed
                 ? OmiErrorState(message: context.l10n.couldNotLoadPage, onRetry: provider.loadVerifiedNumbers)
                 : const OmiLoadingState(),
@@ -176,7 +176,7 @@ class _PhoneCallsPageState extends State<PhoneCallsPage> with SingleTickerProvid
 
   Widget _buildMainPage(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
+      appBar: OmiPageBar(
         leading: const OmiBackButton(),
         title: Text(context.l10n.phonePageTitle),
         actions: [

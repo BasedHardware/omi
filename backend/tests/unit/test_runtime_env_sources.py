@@ -23,11 +23,9 @@ def test_live_stt_background_pause_on_listen(name, percent):
     environment = COMPOSER['compose_manifest']()['environments'][name]
     env = environment['gke']['backend-listen']['env']
     assert env[key] == {'value': percent, 'category': 'rollout'}
-    assert env['STT_LIVE_DEMAND_PERCENT']['value'] == '0'
     chart = ROOT / f'backend/charts/backend-listen/{name}_omi_backend_listen_values.yaml'
     values = yaml.load(chart.read_text(), Loader=SAFE_LOADER)
     assert [item for item in values['env'] if item['name'] == key] == [{'name': key, 'value': percent}]
-    assert [item['value'] for item in values['env'] if item['name'] == 'STT_LIVE_DEMAND_PERCENT'] == ['0']
 
 
 def test_derived_service_forbidden_env_removes_inherited_values_and_keeps_inherited_forbidden():
@@ -248,3 +246,52 @@ def test_record_repair_hold_requires_matching_serving_and_producer_pins(monkeypa
         check('')
     with pytest.raises(ValueError, match='Cloud Run'):
         check('8')
+
+
+def test_request_tracing_is_off_in_production():
+    names = {'LANGCHAIN_TRACING', 'LANGCHAIN_TRACING_V2', 'LANGSMITH_TRACING', 'LANGSMITH_TRACING_V2'}
+
+    def settings(node):
+        if isinstance(node, dict):
+            if node.get('name') in names:
+                yield node['name'], node.get('value')
+            for key, value in node.items():
+                if key in names:
+                    yield key, value.get('value') if isinstance(value, dict) else value
+                yield from settings(value)
+        elif isinstance(node, list):
+            for value in node:
+                yield from settings(value)
+
+    sources = [
+        yaml.load((ROOT / 'backend/deploy/runtime_env.yaml').read_text(), Loader=SAFE_LOADER)['environments']['prod']
+    ]
+    sources += [yaml.load((ROOT / 'backend/deploy/ops/prod.yaml').read_text(), Loader=SAFE_LOADER)]
+    charts = sorted((ROOT / 'backend/charts').glob('*/prod_*values.yaml'))
+    sources += [yaml.load(path.read_text(), Loader=SAFE_LOADER) for path in charts]
+    found = [setting for source in sources for setting in settings(source)]
+    assert len(found) >= 7
+    assert {value for _, value in found} == {'false'}
+
+
+@pytest.mark.parametrize('key', ['GO_RECORDING_SHADOW', 'SYNC_PART_CUSTODY', 'SYNC_PART_TRANSCRIBE'])
+def test_recording_shadow_is_dark_until_reader_and_retention_are_live(key):
+    for stage, env in COMPOSER['compose_manifest']()['environments'].items():
+        cloud = env['cloud_run']
+        for service in (env['desktop_backend'], *cloud['services'].values(), *cloud['jobs'].values()):
+            assert service['env'][key] == {'value': 'false', 'category': 'ops_kill'}
+        for chart in ('backend-listen', 'pusher'):
+            assert env['gke'][chart]['env'][key] == {'value': 'false', 'category': 'ops_kill'}
+            folder = ROOT / 'backend/charts' / chart
+            for filename in ('values.yaml', f"{stage}_omi_{chart.replace('-', '_')}_values.yaml"):
+                values = yaml.load((folder / filename).read_text(), Loader=SAFE_LOADER)
+                assert [item['value'] for item in values['env'] if item['name'] == key] == ['false']
+
+    prod_workerd = ROOT / 'backend-go/deploy/workerd/values-prod.yaml'
+    for folder in ('backend-go/deploy/pushd', 'backend-go/deploy/workerd', 'backend/charts/batch-pipeline-worker'):
+        directory = ROOT / folder
+        for manifest in (directory / 'values.yaml', *directory.glob('*prod*.yaml')):
+            expected = 'true' if (key == 'GO_RECORDING_SHADOW' and manifest == prod_workerd) else 'false'
+            assert yaml.load(manifest.read_text(), Loader=SAFE_LOADER)[key] == expected, manifest
+    slot = ROOT / 'backend/deploy/listen-canary-slot-b.values.yaml'
+    assert yaml.load(slot.read_text(), Loader=SAFE_LOADER)[key] == 'false'

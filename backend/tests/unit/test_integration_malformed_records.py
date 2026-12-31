@@ -11,7 +11,7 @@ import importlib.machinery
 import os
 import sys
 import types
-from unittest.mock import MagicMock, patch
+from unittest.mock import ANY, MagicMock, patch
 
 import pytest
 
@@ -367,4 +367,4 @@ def test_get_tasks_hides_marked_conversations_before_truncating_locked_descripti
         access.app_can_read_tasks.return_value = True
         result = _call_tasks()
     assert [task['id'] for task in result['tasks']] == ['own']
-    markers.assert_called_once_with('test-uid', ['removed'], budget=None)
+    markers.assert_called_once_with('test-uid', ['removed'], budget=None, client=None, compact=False, merged=ANY)

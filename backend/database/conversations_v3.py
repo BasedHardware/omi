@@ -16,20 +16,20 @@ from itertools import islice
 from typing import Any
 
 from google.api_core.exceptions import DeadlineExceeded, InvalidArgument
-from database.conversation_tombstones import deletion_metadata
+from database.conversation_tombstones import DELETE_SCOPE, NOT_BY_PERSON, deletion_metadata, scope_fields
 from database.conversation_queue_flow import stage_conversation_flow
 from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
-from database import home_visibility_index
-from database import capture_end as capture_end_store
+from database import capture_end as capture_end_store, home_visibility_index, recording_facts
 from database.conversations_v3_projection_budget import (
     encoded_bytes as _encoded_bytes,
     log_largest_write,
     partition_rows,
 )
 from database import conversations_v3_outline_cache as outline_cache_storage
+from config.firestore_size_limit import firestore_size_limit
 from database._client import firestore_failure_reason, get_firestore_client
 from database.firestore_retry import FIRESTORE_NO_RETRY
 from database import conversation_headroom, transcript_multipart, transcript_part_retirement, transcript_pointer
@@ -47,6 +47,7 @@ from models.pre_pairing_quarantine import (
     QUARANTINE_FIELD,
     QUARANTINE_HOLD_FIELD,
     QUARANTINE_REASON,
+    is_opened,
     is_pre_pairing_quarantine_held,
     is_pre_pairing_quarantined,
     utc_datetime,
@@ -104,6 +105,7 @@ from config.conversations_v3 import (
     commit_lease_renewal_enabled,
     head_set_aside_enabled,
     head_set_aside_filters,
+    live_title_enabled,
     multipart_backfill_bound,
     multipart_transcript_write_enabled,
     new_row_photo_marker_enabled,
@@ -136,7 +138,8 @@ from database.conversations_v3_source_fence import (
     sync_landing_changed,
 )
 from config.firestore_read_levers import lever_enabled
-from utils.conversations import terminal_settled
+from utils.conversations import recording_intervals, terminal_settled
+from utils.conversations.home_step import PROCESS_STARTED_FIELD
 from utils.conversations.v3.budget_group import extend_budget_group, stable_budget_member
 from utils.conversations.v3 import (
     Conflict,
@@ -271,28 +274,26 @@ def _decode_builder_candidate(uid, snapshot, *, defer_multipart, raw=None):
     return decode_row(uid, snapshot)
 
 
-def hydrate_multipart_candidates(uid, existing, groups):
-    """Resolve deferred rows only when the planner can match or retain their speech."""
+def hydrate_multipart_candidates(uid, existing, groups, *, claimed=()):
+    """Resolve deferred rows for overlapping groups or claims that need exact line membership."""
     intervals = [
         (group['lines'][0]['start'], max(line['end'] for line in group['lines'])) for group in groups if group['lines']
     ]
-    if not intervals:
-        return
     for cid, row in existing.items():
         deferred = row.get(_DEFERRED_PARTS)
-        if deferred is None:
+        if deferred is None or (not intervals and cid not in claimed):
             continue
         start, end = row.get('started_at'), row.get('finished_at')
         cut = row.get('v3_manual_cut_at')
         if end and row.get('manual_end') and isinstance(cut, datetime):
             # A locked End can own held audio after the row's stored speech.
             end = max(end, cut)
-        if not start or not end or any(start <= right and left <= end for left, right in intervals):
+        if cid in claimed or not start or not end or any(start <= right and left <= end for left, right in intervals):
             snapshot, deadline = deferred
             if deadline is None:
                 raise Conflict('multipart_parent_read_deadline_missing')
             with transcript_multipart.use_read_deadline(deadline):
-                replay = _replay_multipart_candidate(uid, row, groups) if start and end else None
+                replay = _replay_multipart_candidate(uid, row, groups) if groups and start and end else None
                 full = decode_row(uid, snapshot, replay=replay)
                 deadline.remaining()
             if full is None:
@@ -641,6 +642,18 @@ def freeze_size_held(row):
     return owed
 
 
+def _observe_backoff_owner(row, since, finish, now):
+    if now - since <= timedelta(hours=2) or not isinstance(finish, datetime) or finish.tzinfo is None:
+        return False
+    if not timedelta(0) <= now - finish <= timedelta(days=7):
+        return False
+    # Persist across reason changes and commits. Two workers must share the same alert window.
+    last = row.get('v3_backoff_owner_observed_at')
+    return not (
+        isinstance(last, datetime) and last.tzinfo is not None and timedelta(0) <= now - last < timedelta(minutes=75)
+    )
+
+
 def record_blocked(
     uid,
     token,
@@ -651,6 +664,8 @@ def record_blocked(
     full_card=False,
     head=None,
     size_head=None,
+    rejected_kind=None,
+    speech_finish=None,
     pulled=(),
     firestore_client=None,
 ):
@@ -673,13 +688,16 @@ def record_blocked(
     if reason == 'document_too_large':
         head = size_head if not (on_open or quarantine) else None
     heading = head is not None and reason in HEAD_SET_ASIDE_REASONS and head_set_aside_filters()
-    heading = heading and not (reason in HEAD_BUDGET_REASONS and locked_closure_owner(uid))
+    exempt = heading and reason in HEAD_BUDGET_REASONS and locked_closure_owner(uid)
+    heading = heading and not exempt
     # Pruning only runs while live seeding skips held ids (the switch and bounded pending on): otherwise
     # the park is today's exactly, with no extra read and no list change.
     pulling = bool(pulled) and reason in HEAD_SET_ASIDE_REASONS and head_set_aside_filters()
     pruning = heading or pulling or (reason == 'document_too_large' and size_quarantine_filters())
     settled, before, owed = _settled_quarantine(client, uid, ref) if pruning else (frozenset(), {}, {})
     stopped_since = None
+    observed_owner = False
+    observation: dict[str, str] = {}
     # The head's own time is read only on a park that could set it aside (the lease as just read says so).
     due = heading and _head_due(before, head, reason, datetime.now(timezone.utc))
     extend = due and reason in HEAD_BUDGET_REASONS and extend_budget_group(uid)
@@ -693,7 +711,9 @@ def record_blocked(
 
     @firestore.transactional
     def park(tx):
-        nonlocal stopped_since
+        nonlocal stopped_since, observed_owner
+        observed_owner = False
+        observation.clear()
         row = ref.get(transaction=tx).to_dict() or {}
         now = datetime.now(timezone.utc)
         if row.get('token') != token or row.get('until', datetime.min.replace(tzinfo=timezone.utc)) <= now:
@@ -737,6 +757,7 @@ def record_blocked(
         lapsed = [rid for rid in stored if rid in listable and rid not in gone and rid not in live]
         lapsed = lapsed if pruning and head_set_aside_enabled() else []
         outcome, added = None, [rid for rid in dict.fromkeys(quarantine) if rid not in held]
+        ripe = False
         # Heads this park's load pulled back in (held then, perhaps lapsed since): released, and kept on the list
         # as not to be set aside again.
         release = {'document_too_large'} if reason == 'document_too_large' else {*HEAD_SET_ASIDE_REASONS, FULL_CARD}
@@ -781,6 +802,35 @@ def record_blocked(
             update[BLOCKED_HEAD_FIELD] = None if outcome == 'set_aside' else run
         elif added and pruning:  # Only set aside what live seeding will actually skip.
             outcome = 'set_aside' if len({*held, *lapsed, *added}) <= SIZE_QUARANTINE_MAX else 'full'
+        if not on_open:
+            if reason != 'account_deletion' and _observe_backoff_owner(row, stopped_since, speech_finish, now):
+                update['v3_backoff_owner_observed_at'] = now
+                observed_owner = True
+            decision = outcome
+            if not decision:
+                if head and reasons.get(head) == PULLED_BACK:
+                    decision = PULLED_BACK
+                elif quarantine and not added:
+                    decision = 'already_held'
+                elif quarantine and not pruning:
+                    decision = 'filter_disabled'
+                elif exempt:
+                    decision = 'locked_closure_exemption'
+                elif heading:
+                    decision = 'unproven' if ripe else 'immature'
+                else:
+                    decision = 'no_attribution'
+            update['v3_park_decision'] = decision
+            update['v3_park_decided_at'] = now
+            kind = None
+            if reason == 'request_too_large':
+                kind = 'request_too_large'
+            elif reason == 'document_too_large':
+                kind = (
+                    rejected_kind if rejected_kind in ('source', 'derived_card', 'indirect_dependency') else 'unknown'
+                )
+            update['v3_park_rejected_kind'] = kind
+            observation.update(decision=decision, rejected_kind=kind or 'none')
         added = added if outcome == 'set_aside' else []
         listed = [*(rid for rid in stored if rid in (*held, *lapsed) and rid not in added), *added]
         if added:
@@ -810,6 +860,10 @@ def record_blocked(
         return outcome or True
 
     result = run_preloaded_transaction_with_contention_retry(client, park)
+    if result and observed_owner:
+        metrics.safe_metric(lambda: metrics.BACKOFF_OWNERS.labels(reason).inc())
+    if result and observation:
+        metrics.safe_metric(lambda: metrics.PARK_DECISIONS.labels(**observation).inc())
     if isinstance(result, str):
         # Count indirect holds separately. Only direct size quarantine proves the recording itself is full.
         kind = 'oversize_dependency' if reason == 'document_too_large' and (heading or pulling) else reason
@@ -1559,6 +1613,7 @@ def load(
     lease_token=None,
     lease_state: dict[str, Any] | None = None,
     pending_page: PendingPage | None = None,
+    interval_page: UnlockedPage | None = None,
     batch_gets=False,
     firestore_client=None,
     sibling_reads: SiblingReads | None = None,
@@ -1591,13 +1646,11 @@ def load(
     else:
         state = leases.lease_ref(client, uid, 'builder').get().to_dict() or {}
     state = _without_full_card(uid, state)
-    # Both holds skip bounded seeding. Only size-held sources are frozen to claimed lines; a head
-    # pulled back into the closure needs all its lines for the overlap and deleted-target checks.
+    # Only size-held sources freeze to claimed lines when the closure pulls them back in.
     held = _held_ids(state, datetime.now(timezone.utc)) if size_quarantine_filters() else frozenset()
     size_held = held.difference(state.get(SET_ASIDE_REASON_FIELD) or ())
     quarantined = held if unlocked_page is not None and not conversation_id else frozenset()
-    # The terminal scan already loaded these full snapshots under this pass's lease.
-    # Never extend the pending query just to speculate about a linked source.
+    quarantined |= recording_intervals.deferred_sources(state, unlocked_page or interval_page)
     scanned_sources = {}
     if pending_page and not conversation_id and _reuse_reconcile_snapshots(uid):
         scanned_sources = {doc.id: doc for doc in pending_page.snapshots if doc.id not in quarantined}
@@ -1613,8 +1666,7 @@ def load(
                 raise Conflict('v3_source_closure_budget')
         pending = [coll.document(rid).get() for rid in ids]
     else:
-        # A zero limit seeds only unlocked windows (the bounded retry's one-lane fallback).
-        # Over-fetch by the set-aside ids so a quarantined head never hides the backlog behind it.
+        # A zero limit seeds only unlocked windows. Otherwise read past the set-aside ids.
         seeded = pending_page.first(pending_limit + len(quarantined)) if pending_page and pending_limit else None
         if seeded is not None:
             pending = list(seeded)
@@ -2193,17 +2245,11 @@ def unique_claims(claims):
     return list({(c.get('conversation_id'), c.get('start'), c.get('end')): c for c in claims}.values())
 
 
-# Firestore's per-document limit is 1 MiB ("... exceeds the maximum allowed size"); a commit request is
-# separately capped ("Request payload size exceeds the limit: N bytes").
-DOCUMENT_TOO_LARGE = 'exceeds the maximum allowed size'
-PROPERTY_TOO_LARGE = ('The value of property', 'is longer than')  # one field over 1 MiB: parks like a document
-REQUEST_TOO_LARGE = 'Request payload size exceeds the limit'
 # Derived-row bytes per transaction, and every write in it (rows, source claim updates, lease): batches
 # split on whichever fills first, so the source rewrites each batch repeats count against the request.
 BATCH_ROW_BYTES = 2 * 1024 * 1024
 BATCH_WRITE_BYTES = 8 * 1024 * 1024
-# Documents one transaction writes: its rows, every loaded source's claim update and the lease. Kept under
-# Firestore's 500-write commit cap now that a closure can hold hundreds of short windows.
+# Primary writes include rows, claims and the lease. The outbox shares Firestore's 500-write commit limit.
 BATCH_MAX_WRITES = 450
 
 
@@ -2284,16 +2330,6 @@ def _existing_targets(taken, rows, recordings):
             sum(near(doc) for _, doc in docs),
         )
     )
-
-
-def size_error(error):
-    """'document' or 'request' when a Firestore InvalidArgument is a size limit, else None."""
-    text = str(error)
-    if DOCUMENT_TOO_LARGE in text or all(marker in text for marker in PROPERTY_TOO_LARGE):
-        return 'document'
-    if REQUEST_TOO_LARGE in text:
-        return 'request'
-    return None
 
 
 def fixed_write_bytes(recordings, rows, encrypted_cache):
@@ -2487,9 +2523,10 @@ def _unlocked_lease_update(lease, batch_rows, planned, page, key, clear_pending,
     unlocked = {row['id'] for row in batch_rows if row.get('v3_unlocked') and not row.get('deleted')}
     update = {}
     if key == 'builder' and clear_pending and final:
-        # A partial pass can retire visited obligations only. Intermediate batches may already
-        # have updated the index for newly written previews, which are also in the full plan.
-        remaining = indexed & page.remaining if page is not None else set()
+        # A partial pass retires only visited obligations, including across intermediate batches.
+        remaining = indexed & (page.remaining | page.interval_cards) if page is not None else set()
+        if page is not None and page.interval_retries != (lease.get(recording_intervals.RETRIES) or {}):
+            update[recording_intervals.RETRIES] = page.interval_retries
         if indexed or planned:
             update['unlocked_ids'] = sorted(planned | remaining)
         if page is not None and lease.get('v3_unlocked_cursor') != page.cursor:
@@ -2507,7 +2544,7 @@ def _source_quarantine_patch(
     existing: dict[str, dict[str, Any]],
 ) -> dict[str, Any]:
     """Mirror pre-pairing quarantine + 30d TTL onto source recordings whose claims all target quarantined rows."""
-    if recording.get('capture_time_trust') == 'untrusted' and claims:
+    if recording.get('capture_time_trust') == 'untrusted' and claims and not is_opened(observed_recording or recording):
         claim_targets: list[dict[str, Any]] = []
         all_quarantined = True
         for claim in claims:
@@ -2535,8 +2572,7 @@ def _source_quarantine_patch(
                     for target in claim_targets
                     if (exp := utc_datetime(target.get(QUARANTINE_EXPIRES_FIELD))) is not None
                 ]
-                expires_at = prior_expires or (min(target_expires) if target_expires else None)
-                if expires_at is not None:
+                if (expires_at := prior_expires or (min(target_expires) if target_expires else None)) is not None:
                     patch[QUARANTINE_EXPIRES_FIELD] = expires_at
             return patch
     if (observed_recording or {}).get(QUARANTINE_FIELD) or (observed_recording or {}).get(QUARANTINE_HOLD_FIELD):
@@ -2678,6 +2714,8 @@ def commit_projection(
         checked = row.get(CHECKED_ENCODING)
         if checked is not None:
             encoded = copy.deepcopy(checked)
+            if transcript_pointer.count_reference_mismatch(uid, encoded['id'], encoded, 'builder'):
+                raise Conflict('recording_decode_unavailable')
         elif admit_parts or stored_multipart is not None:
             encoded = encode_row(uid, row, prior, allow_offload=False)
         else:
@@ -2716,6 +2754,15 @@ def commit_projection(
             ) != prior.get('data_protection_level', 'standard'):
                 # Rollback leaves changed speech pending and the stored manifest readable.
                 raise Conflict('v3_multipart_writer_disabled')
+            if prior.get('_v3_multipart_parent_id') != row['id']:
+                raise Conflict('source_changed')  # Read from one document, written to another.
+            # The revision fence retains the same manifest on the same document. Observe only.
+            transcript_pointer.count_reference_mismatch(
+                uid,
+                prior.get('_v3_multipart_parent_id'),
+                {'transcript_segments': stored_multipart},
+                'builder',
+            )
             encoded[transcript_multipart.STAGED_FIELD] = {'manifest': stored_multipart, 'writes': {}}
         return encoded
 
@@ -2748,9 +2795,8 @@ def commit_projection(
         observed = {}
         batch_moved = set()
         staged.clear()
-        staged.update(
-            rows=[row for raw, row in zip(batch_rows, batch_prepared) if not raw.get('deleted')], recordings={}
-        )
+        staged['rows'] = [row for raw, row in zip(batch_rows, batch_prepared) if not raw.get('deleted')]
+        staged['recordings'] = {}
         now = datetime.now(timezone.utc)
         lease_snapshot = held.get(transaction=tx)
         lease = lease_snapshot.to_dict() or {}
@@ -2761,9 +2807,9 @@ def commit_projection(
             marker_exists=deletion.exists, raw_status=(deletion.to_dict() or {}).get('wipe_status')
         ):
             raise Conflict('account_deletion')
-        if lease.get('token') != token or not lease.get('until') or lease['until'] <= now:
-            raise Conflict('lease_lost')
-        # Firestore requires every read before every write, including tombstones.
+        leases.require_current_row(lease, token, now)
+        watch.phase('intervals')
+        recording_intervals.check_builder_evidence(uid, recordings, client, tx)
         inputs = {**recordings, **existing}
         watch.phase('documents')
         for rid, snapshot in _projection_snapshots(client, coll, tx, list(inputs), batch_reads=batch_reads):
@@ -2780,6 +2826,7 @@ def commit_projection(
                 batch_moved.add(rid)
             observed[rid] = current or {}
             note_stored_conversation(tx, coll.document(rid), current)
+        leases.check_go_recovery(lease, observed.values())
         watch.reads_done()
         watch.phase('guards')
         absorbed = {cid: row['id'] for row in batch_rows for cid in row.get('_v3_absorbed', ())}
@@ -2922,10 +2969,15 @@ def commit_projection(
             if photo_marker and row['id'] in created:
                 # This transaction proved the document absent (target_exists above), so it has no photos yet.
                 row.setdefault('has_photos', False)
-            row.pop(PROJECTED_ORIGINAL_IDS_FIELD, None)
-            projected = (observed.get(row['id']) or {}).get(PROJECTED_ORIGINAL_IDS_FIELD)
-            if projected:
-                row[PROJECTED_ORIGINAL_IDS_FIELD] = projected
+            for field in (PROJECTED_ORIGINAL_IDS_FIELD, session_audio_purge_jobs.UNRESOLVED_SOURCES):
+                row.pop(field, None)
+                if stored := (observed.get(row['id']) or {}).get(field):
+                    row[field] = stored
+            # Planner reads omit the task receipt. Only the transaction knows its current value.
+            row.pop('action_item_refresh', None)
+            current = observed.get(row['id']) or {}
+            if 'action_item_refresh' in current:
+                row['action_item_refresh'] = current['action_item_refresh']
             row.pop(transcript_part_retirement.PLANNED_FIELD, None)
             candidate = row.pop(transcript_multipart.STAGED_FIELD, None)
             if candidate is not None:
@@ -3000,8 +3052,9 @@ def commit_projection(
                 retirement_updates[cid].stage(tx)
                 prepared_row.pop(transcript_part_retirement.PLANNED_FIELD, None)
             guard_staged(row, f'users/{uid}/conversations/{cid}')
-            stage_conversation_flow(tx, observed.get(cid) or {}, row)
+            stage_conversation_flow(tx, (prior := observed.get(cid)) or {}, row)
             tx.set(coll.document(cid), row)
+            recording_facts.project(tx, coll.document(cid), row, key, len(batch_rows), BATCH_MAX_WRITES, previous=prior)
             written.add(cid)
         for cid, survivor in absorbed.items():
             stage_conversation_flow(tx, observed.get(cid) or {}, {'summary_due_at': None})
@@ -3282,8 +3335,11 @@ def commit_projection(
                 _set_aside_deleted(client, uid, conflict.deleted_sources)
             raise
         except Exception as error:
+            # Contention has already gone through the transaction wrapper. Reschedule other interval read failures.
+            if watch.at == 'intervals' and isinstance(error, recording_intervals.READ_ERRORS):
+                raise Conflict('source_changed') from error
             watch.failed(error, client, coll, held)
-            if isinstance(error, InvalidArgument) and size_error(error):
+            if isinstance(error, InvalidArgument) and firestore_size_limit(error):
                 metrics.safe_metric(lambda: log_largest_write(staged, batch=index, batches=len(batches)))
             metrics.safe_metric(
                 lambda: logger.warning(
@@ -3306,9 +3362,8 @@ def commit_projection(
                 metrics.safe_metric(lambda row=row: metrics.terminal_failure(row.get('v3_process_failure_reason')))
                 summary_auto_retry_arm.arm_after_commit(uid, row, firestore_client=client)
         if index != len(batches) - 1:
-            # Read back only after our commit; any external race is checked
-            # again by the next transaction's revision fence. Pending stays
-            # set until the final batch, so an interrupted prefix self-heals.
+            # Read back after our commit. The next transaction fences external changes.
+            # Pending stays set until the final batch, so an interrupted prefix self-heals.
             for rid in recordings:
                 snapshot = coll.document(rid).get()
                 current = snapshot.to_dict() or {}
@@ -3329,9 +3384,8 @@ def commit_projection(
                 if recordings[rid].get('_v3_derive'):
                     # Our own committed conversion, not an external change.
                     owned |= {'recording', home_visibility_index.FIELD, 'v3_backfill_run', 'v3_backfill_prior'}
-                changed = conversation_headroom.unexpected_changes(
-                    observed[rid], current, owned, staged['recordings'].get(rid, ({}, {}))[1]
-                )
+                patch = staged['recordings'].get(rid, ({}, {}))[1]
+                changed = conversation_headroom.unexpected_changes(observed[rid], current, owned, patch)
                 if changed:
                     # Claims are ours between batches; any other protected change still conflicts.
                     fence = recordings[rid].get('_v3_fence')
@@ -3355,6 +3409,8 @@ def commit_projection(
                         )
                         raise Conflict('source_changed')
                     moved.add(rid)
+                else:
+                    recording_intervals.advance_evidence(recordings, rid, patch)
                 recordings[rid] = {
                     **recordings[rid],
                     'claims': current.get('claims') or [],
@@ -3475,6 +3531,7 @@ def _rederive_prior(row):
         'v3_rewrites': 0,
         'v3_process_attempts': 0,
         'v3_process_fingerprint': None,
+        PROCESS_STARTED_FIELD: None,
         'v3_process_failed': False,
         'v3_process_failure_reason': None,
         'v3_notes_written': False,
@@ -3981,18 +4038,20 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset
                 deleted_cards = [span.get('conversation_id') for span in row.get('deleted_spans') or []]
                 cards = session_audio_purge_jobs.replaceable_cards(tx, client, uid, deleted_cards, rid)
         now = datetime.now(timezone.utc)
+        # A donor goes with the recording, so its record says the same.
+        scope = (intent.to_dict() or {}).get(DELETE_SCOPE) if intent.exists else NOT_BY_PERSON
         if not intent.exists:
-            tx.set(tombstones.document(rid), deletion_metadata(rid, row, now))
+            tx.set(tombstones.document(rid), {**deletion_metadata(rid, row, now), **scope_fields(scope)})
         for donor in donors:
             snapshot = donor_rows[donor]
             donor_row = (snapshot.to_dict() or {}) if snapshot.exists else {}
             if not donor_intents[donor]:
                 # The donor's own deletion intent: its batch purge requires it, and handoff,
                 # live upload and merge publication refuse a tombstoned donor.
-                tx.set(tombstones.document(donor), deletion_metadata(donor, donor_row, now))
+                tx.set(tombstones.document(donor), {**deletion_metadata(donor, donor_row, now), **scope_fields(scope)})
             stale = _custody_clear(donor_row)
-            if snapshot.exists and (stale or not donor_row.get('v3_audio_erased')):
-                tx.update(conversations_ref.document(donor), {**stale, 'v3_audio_erased': True})
+            if snapshot.exists and (stale or not (donor_row.get('deleted') and donor_row.get('v3_audio_erased'))):
+                tx.update(conversations_ref.document(donor), {**stale, 'deleted': True, 'v3_audio_erased': True})
         lineage = {}
         retained_lineage = successor.get(RETAINED_DONORS_FIELD) or []
         if rid in retained_lineage:
@@ -4147,43 +4206,107 @@ def outline_attempt(uid, token, fingerprint, source_ids=(), *, key='builder', pr
     return run_preloaded_transaction_with_contention_retry(client, begin)
 
 
-def write_live_title_preview(uid, token, cid, revision, *, title=None, firestore_client=None):
-    """Claim one provider attempt or publish its result, conditional on the same live row."""
+def update_early_name(
+    uid, cid, wake, *, attempt=None, result=None, refund=False, retry=False, rewrites=True, firestore_client=None
+):
+    """Only the waiting task may claim. Only its exact input may publish or refund."""
     client = firestore_client or get_firestore_client()
-    ref = user_conversations(client, uid).document(cid)
-    held = leases.lease_ref(client, uid, 'builder')
+    coll = user_conversations(client, uid)
+    ref = coll.document(cid)
     deletion_ref = account_deletion_document(uid, firestore_client=client)
 
     @firestore.transactional
     def write(tx):
-        lease = held.get(transaction=tx).to_dict() or {}
-        if lease.get('token') != token or not lease.get('until') or lease['until'] <= datetime.now(timezone.utc):
-            return False
+        snapshot = ref.get(transaction=tx)
+        row = snapshot.to_dict() or {}
+        state = dict(row.get(policy.EARLY_NAME) or {})
+        revision = row.get('sync_content_revision')
+        if not (
+            live_title_enabled()
+            and revision
+            and isinstance(row.get('finished_at'), datetime)
+            and policy.live_title_candidate(row)
+            and state.get('covered') != revision
+        ):
+            return {}
+        if attempt is None:
+            if state.get('wake') != wake:
+                # A prior delivery may have moved the wake but failed to enqueue its successor.
+                return {'wake': state['wake']} if retry and state.get('wake') else {}
+            if (state.get('attempt') or [None])[0] == revision:
+                return {}
+        elif state.get('attempt') != attempt or revision != attempt[0]:
+            return {}
         deletion = deletion_ref.get(transaction=tx)
         if account_deletion_marker_blocks_access(
             marker_exists=deletion.exists, raw_status=(deletion.to_dict() or {}).get('wipe_status')
         ):
-            return False
-        row = ref.get(transaction=tx).to_dict() or {}
-        if row.get('sync_content_revision') != revision or not policy.live_title_candidate(row):
-            return False
-        state = policy.LIVE_TITLE_STATE
-        if title is None and row.get(state) is None:
-            tx.update(ref, {state: 'attempted'})
-            return True
-        if title and row.get(state) == 'attempted':
-            first = metrics.first_title_stamp(row, {'structured': {'title': title}}, datetime.now(timezone.utc))
-            row['structured'] = {**(row.get('structured') or {}), 'title': title}
-            tx.update(
-                ref,
-                {
-                    'structured': row['structured'],
-                    state: 'published',
-                    **stamp_home_display(uid, row, 'conversation'),
-                    **first,
-                },
-            )
-            return True
-        return False
+            return {}
+        now = datetime.now(timezone.utc)
+        due = policy.quiet_deadline(row)
+        if due > now.timestamp():
+            if attempt is not None:
+                return {}
+            state['wake'] = [revision, due]
+            tx.update(ref, {policy.EARLY_NAME: state})
+            return {'wake': state['wake']}
+
+        # Both writers mark their recording pending before its words reach the derived card.
+        sources = state.get('sources') or []
+        for i, rid in enumerate(row.get('v3_recording_ids') or ()):
+            source = coll.document(rid).get(transaction=tx, field_paths=policy.NAME_SOURCE_FIELDS).to_dict() or {}
+            if (
+                not source
+                or not policy.name_allowed(source)
+                or source.get('v3_manual_end')
+                or source.get('v3_manual_end_requested')
+            ):
+                return {}
+            planned = sources[i] if i < len(sources) else None
+            moved = sync_landing_changed(planned, source) if planned else source.get('v3_pending')
+            if moved:
+                if attempt is None:
+                    # These words are owed a builder pass. It plans the next wake, always under a new task name.
+                    state['after'] = state.pop('wake')[1]
+                    tx.update(ref, {policy.EARLY_NAME: state})
+                return {}
+
+        if attempt is None:
+            decoded = decode_row(uid, snapshot)
+            transcript, words = policy.name_input((decoded or {}).get('transcript_segments') or [])
+            if words < policy.MIN_TASK_WORDS:
+                return {}
+            state.pop('wake')
+            if not policy.name_due(words, state.get('words', 0), rewrites):
+                # Count from the last saved name, even across several additions.
+                state['covered'] = revision
+                tx.update(ref, {policy.EARLY_NAME: state})
+                return {'held': policy.name_due(words, state.get('words', 0))}
+            state['attempt'] = [revision, words]
+            state.setdefault('first_due', due)
+            tx.update(ref, {policy.EARLY_NAME: state})
+            return {'attempt': state['attempt'], 'transcript': transcript}
+        if refund:
+            state.pop('attempt')
+            state['wake'] = wake
+            tx.update(ref, {policy.EARLY_NAME: state})
+            return {}
+        if not result:
+            return {}
+        title, gist = result
+        state.update(covered=revision, words=attempt[1], ciphertext=encrypt(gist, uid))
+        first = 'first_at' not in state
+        state.setdefault('first_at', now)
+        row['structured'] = {**(row.get('structured') or {}), 'title': title}
+        tx.update(
+            ref,
+            {
+                'structured': row['structured'],
+                policy.LIVE_TITLE_STATE: 'published',
+                policy.EARLY_NAME: state,
+                **stamp_home_display(uid, row, 'conversation'),
+            },
+        )
+        return {'delay': now.timestamp() - due, 'first': first}
 
     return run_preloaded_transaction_with_contention_retry(client, write)

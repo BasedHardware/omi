@@ -174,6 +174,7 @@ def _desktop_transcribe_isolation():
             'announcements',
             'apps',
             'auth',
+            'button_agents',
             'cache',
             'cache_manager',
             'calendar_meetings',
@@ -364,6 +365,7 @@ def _desktop_transcribe_isolation():
         _api_core_exceptions = _install_module('google.api_core.exceptions')
         _api_core_exceptions.AlreadyExists = type('AlreadyExists', (Exception,), {})
         _api_core_exceptions.Conflict = type('Conflict', (Exception,), {})
+        _api_core_exceptions.FailedPrecondition = type('FailedPrecondition', (Exception,), {})
         _api_core_exceptions.NotFound = type('NotFound', (Exception,), {})
         _gcs = _install_module('google.cloud.storage')
         _gcs.Client = MagicMock
@@ -717,6 +719,9 @@ def _install_sync_router_stub():
     sync_router_stub.retrieve_file_paths = MagicMock(return_value=[])
     sync_router_stub.decode_files_to_wav = MagicMock(return_value=[])
     sys.modules['routers.sync'] = sync_router_stub
+    playback_demand_stub = ModuleType('utils.sync.playback_index_demand')
+    playback_demand_stub.derive_on_open = MagicMock(return_value=None)
+    sys.modules['utils.sync.playback_index_demand'] = playback_demand_stub
 
 
 def _make_chat_client():
@@ -1083,6 +1088,37 @@ class TestTranscribeStreamWebSocket:
                         journey_factory.assert_called_once_with('realtime_voice', 'desktop_macos')
                         attempt.succeed.assert_called_once_with()
                         attempt.fail.assert_not_called()
+        finally:
+            _cleanup_chat_client(saved)
+
+    def test_ws_stops_when_the_owner_is_put_on_the_no_server_text_list(self):
+        """What was not sent yet stays unsent; the peer is told why."""
+        client, module, saved = _make_chat_client()
+        try:
+            provider = MagicMock(is_connection_dead=False, death_reason=None)
+            provider.send = MagicMock(return_value=True)
+            listed = MagicMock(side_effect=[False, True])
+
+            async def connect(_stream_transcript, **_kwargs):
+                return provider
+
+            with patch.object(
+                module, 'try_reserve_session_budget', return_value=(True, 120000, 120000, 7080000)
+            ), patch.object(
+                module, 'get_stt_service_for_language', return_value=(module.STTService.parakeet, 'en', 'parakeet')
+            ), patch.object(
+                module, 'process_audio_parakeet', side_effect=connect
+            ), patch.object(
+                module.server_text, 'refused', listed
+            ):
+                with client.websocket_connect(
+                    '/v2/voice-message/transcribe-stream?language=en&sample_rate=16000'
+                ) as ws:
+                    ws.send_bytes(b'\x01' * 1000)
+                    ws.send_bytes(b'\x02' * 960)
+                    closed = ws.receive()
+            assert (closed['code'], closed['reason']) == (1008, module.server_text.OFF_MESSAGE)
+            assert b''.join(call.args[0] for call in provider.send.call_args_list) == b'\x01' * 960
         finally:
             _cleanup_chat_client(saved)
 

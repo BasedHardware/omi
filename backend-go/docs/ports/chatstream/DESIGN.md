@@ -1,5 +1,7 @@
 # Streaming chat
 
+> Historical design. SCA-10981 removed the mobile handler. Only the desktop stream and the reply types used by the session store remain.
+
 This unmounted slice implements the two streaming POST responses in [chat core](../chat-core/DESIGN.md). No production gateway or tool bindings are provided.
 
 ## Implicit state

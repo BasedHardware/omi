@@ -279,8 +279,6 @@ def _deployed_operations():
 def test_read_and_hosted_mcp_deletion_holds():
     """SCA-10339: release each operation explicitly, independent of the Go traffic percentage."""
     held = {
-        ('GET', '/v1/static-map'),
-        ('GET', '/v1/candidates/control'),
         ('GET', '/v1/daily-summaries/{summary_id}/shared'),
         ('GET', '/v1/action-items/shared/{token}'),
         ('GET', '/v1/trends'),

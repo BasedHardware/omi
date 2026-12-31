@@ -431,6 +431,15 @@ playback_metadata_executor = MonitoredThreadPoolExecutor(
     wait_on_saturation=True,
     thread_name_prefix="playback-metadata",
 )
+# Read-time index derivation has its own admission so shadow cannot consume
+# the legacy on-open repair pool.
+playback_index_executor = MonitoredThreadPoolExecutor(
+    name="playback_index",
+    max_workers=2,
+    max_queue_size=0,
+    wait_on_saturation=True,
+    thread_name_prefix="playback-index",
+)
 playback_debt_executor = MonitoredThreadPoolExecutor(
     name="playback_debt",
     max_workers=2,
@@ -504,6 +513,7 @@ _ALL_EXECUTORS = [
     batch_identity_revalidation_executor,
     batch_identity_lookup_executor,
     playback_metadata_executor,
+    playback_index_executor,
     playback_debt_executor,
     speaker_tag_verify_executor,
     cimd_executor,
@@ -705,6 +715,8 @@ def track_executor_future(executor, future):
 async def run_blocking(executor: ThreadPoolExecutor, fn: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:
     """Offload *fn* to *executor*, propagating ContextVars."""
     loop = asyncio.get_running_loop()
+    # Retain the submission time in the traceback for failed sync intake diagnostics.
+    blocking_started = loop.time()  # pyright: ignore[reportUnusedVariable]
     callbacks: list[Callable[[], Coroutine[Any, Any, Any]]] = []
     token = _after_db.set(callbacks) if executor is db_executor else None
     ctx = contextvars.copy_context()
@@ -930,10 +942,17 @@ async def log_executor_health(
 
 
 _background_tasks: set[asyncio.Task[Any]] = set()
+# Tasks that may end by themselves at shutdown before the rest is cancelled, and how long they get.
+_finishing_tasks: set[asyncio.Task[Any]] = set()
+FINISH_ON_SHUTDOWN_SECONDS = 4.0
 
 
 def start_background_task(
-    coro: Coroutine[Any, Any, Any], *, name: str, bounded_provider_failure: bool = False
+    coro: Coroutine[Any, Any, Any],
+    *,
+    name: str,
+    bounded_provider_failure: bool = False,
+    finish_on_shutdown: bool = False,
 ) -> asyncio.Task[Any]:
     """Schedule *coro* as a tracked background task with exception logging.
 
@@ -946,6 +965,9 @@ def start_background_task(
     WARNING with its class instead of the provider body at ERROR. Only tasks
     whose caller owns a queue retry or replay may opt in; every other task
     keeps the loud ERROR so Error Reporting still sees it.
+
+    ``finish_on_shutdown`` is for a short task that nothing repeats, such as one
+    delivery: ``drain_background_tasks`` lets it end before it cancels the rest.
     """
     from database.firestore_read_origin import background_task_read_origin
 
@@ -953,9 +975,12 @@ def start_background_task(
     with background_task_read_origin(name):
         task = asyncio.create_task(coro, name=name)
     _background_tasks.add(task)
+    if finish_on_shutdown:
+        _finishing_tasks.add(task)
 
     def _done(t: asyncio.Task[Any]) -> None:
         _background_tasks.discard(t)
+        _finishing_tasks.discard(t)
         if t.cancelled():
             logger.info('background_task cancelled: %s', t.get_name())
             return
@@ -998,7 +1023,12 @@ def get_background_task_count() -> int:
 
 
 async def drain_background_tasks(timeout: float = 10.0) -> int:
-    """Cancel and await all tracked background tasks at shutdown. Returns count cancelled."""
+    """Cancel and await all tracked background tasks at shutdown. Returns count cancelled.
+
+    Tasks started with ``finish_on_shutdown`` get ``FINISH_ON_SHUTDOWN_SECONDS`` to end by themselves first.
+    """
+    if _finishing_tasks:
+        await asyncio.wait(list(_finishing_tasks), timeout=FINISH_ON_SHUTDOWN_SECONDS)
     tasks = list(_background_tasks)
     if not tasks:
         return 0

@@ -29,7 +29,7 @@ class ChannelSettingsPage extends StatelessWidget {
     final name = channel?.displayName ?? link?.channelId ?? '';
 
     return Scaffold(
-      appBar: AppBar(leading: const OmiBackButton(), title: Text(name)),
+      appBar: OmiPageBar(leading: const OmiBackButton(), title: Text(name)),
       body: link == null || channel == null
           ? OmiEmptyState(
               icon: Icons.link_off_rounded,

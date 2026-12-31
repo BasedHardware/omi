@@ -60,6 +60,8 @@ _LOST_E = re.compile(r'[^aeiou]*[aeiouy][^aeiouwxy]')
 class LexicalRecallError(Exception):
     """The search was rejected."""
 
+    status_code: int | str | None = None
+
 
 class LexicalRecallTimeout(LexicalRecallError):
     """The index stopped at the search's time limit; what it found so far says nothing about the rest."""
@@ -392,7 +394,10 @@ def recall_documents(
         if result.get('search_cutoff'):  # Partial hits; with none at all the engine answers 408, which raises.
             raise LexicalRecallTimeout('search timed out in the index')
         if not isinstance(result.get('hits'), list):
-            raise LexicalRecallError(f'search rejected code={result.get("code")}')
+            code = result.get('code')
+            error = LexicalRecallError(f'search rejected code={code}')
+            error.status_code = code
+            raise error
         documents = [hit.get('document') for hit in result['hits'] if isinstance(hit, Mapping)]
         found = [document for document in documents if isinstance(document, dict) and document.get('id')]
         if found:

@@ -305,6 +305,12 @@ setattr(
 mcp_mod = _stub_module("utils.mcp_client")
 mcp_mod.call_mcp_tool = MagicMock()
 
+# --- Hand-off to a connected agent stub (the real module reads chat rows) ---
+handoff_mod = _stub_module("utils.agent_handoff")
+handoff_mod.TOOL_NAME = "send_to_agent"
+handoff_mod.build_handoff_tools = MagicMock(return_value=[])
+handoff_mod.is_handoff_line = MagicMock(return_value=False)
+
 
 # ---------------------------------------------------------------------------
 # Import real production modules (with stubs in place)
@@ -492,6 +498,7 @@ def _get_agentic_module():
 
     # Stub sub-modules
     _stub_module("utils.retrieval.tools.preference_tools")
+    _stub_module("utils.retrieval.tools.conversation_tools")
 
     # Stub app_tools
     app_tools_mod = _stub_module("utils.retrieval.tools.app_tools")

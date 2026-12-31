@@ -43,3 +43,4 @@ def test_profile_keeps_the_caller_counter_wherever_it_keeps_the_get_counter(prof
     assert keeping_gets, f'{profile} no longer keeps the GET counter; update this test'
     for regex in keeping_gets:
         assert re.fullmatch(regex, 'omi_private_sync_call_total'), profile
+        assert re.fullmatch(regex, 'omi_regional_audio_metadata_total'), profile

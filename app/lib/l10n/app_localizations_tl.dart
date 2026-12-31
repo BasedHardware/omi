@@ -589,6 +589,35 @@ class AppLocalizationsTl extends AppLocalizations {
       'Ito ay ire-unpair ang device upang maaaring ikonekta sa iba pang telepono. Kailangan mong pumunta sa Settings > Bluetooth at kalimutan ang device upang makumpleto ang proseso.';
 
   @override
+  String get deviceLastKnownLocation => 'Huling kilalang lokasyon';
+
+  @override
+  String get deviceApproximateLocation => 'Tinatayang huling lokasyon';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'Huling nakita $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'Huling nakita ngayon lang';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'Nai-save ang lokasyon $when, bago ito nawalan ng koneksyon';
+  }
+
+  @override
+  String get openInMaps => 'Buksan sa Maps';
+
+  @override
+  String get deviceSaveLastLocation => 'I-save ang Huling Lokasyon';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'Payagan ang access sa lokasyon para makita kung saan madidisconnect ang iyong device sa susunod.';
+
+  @override
   String get deviceNotConnected => 'Device ay Hindi Konektado';
 
   @override
@@ -1548,7 +1577,7 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get storedLocallyNeverShared =>
-      'Naka-save sa telepono na ito. Ipinapadala lang sa iyong transcription provider.';
+      'Naka-save sa teleponong ito ang API key at ipinapadala ito sa provider mo ng transkripsyon.';
 
   @override
   String get host => 'Host';
@@ -9288,6 +9317,9 @@ class AppLocalizationsTl extends AppLocalizations {
   String get applyCodeToCurrentPlan => 'Ilapat sa Kasalukuyang Plan';
 
   @override
+  String get monthlyProCodeOnly => 'Para sa buwanang plan ng Omi Pro ang code na ito.';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,
@@ -9891,7 +9923,7 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'I-off para hindi maipadala ang raw na audio sa Omi. Maaari pa ring ipadala sa Omi ang mga transcript at data na kailangan ng mga cloud feature.';
+      'Kapag in-off mo ito, hindi na ipapadala ang kopya ng live na audio kasama ng transcript ng provider mo. Maaari pa ring magpadala ng audio sa Omi ang mga tanong na binibigkas at iba pang feature.';
 
   @override
   String get findDevice => 'Hanapin';
@@ -13783,13 +13815,10 @@ class AppLocalizationsTl extends AppLocalizations {
   String get connectChatGptTitle => 'Ikonekta ang ChatGPT';
 
   @override
-  String get connectChatGptStepOpen => 'Bubuksan namin ang Omi sa ChatGPT';
-
-  @override
   String get connectChatGptStepApprove => 'I-tap ang \"Ikonekta\", pagkatapos ay mag-sign in sa Omi';
 
   @override
-  String get connectChatGptStepReturn => 'Bumalik sa Omi';
+  String get connectChatGptStepSend => 'Ipadala ang mensaheng na-type namin para sa iyo';
 
   @override
   String get openChatGpt => 'Buksan ang ChatGPT';
@@ -13838,11 +13867,6 @@ class AppLocalizationsTl extends AppLocalizations {
   String get copyPrompt => 'Kopyahin ang Prompt';
 
   @override
-  String connectAgentActiveTitle(String name) {
-    return 'Nakakonekta ang $name';
-  }
-
-  @override
   String revokeAgentKeyQuestion(String name) {
     return 'I-revoke ang Key ng $name?';
   }
@@ -13857,11 +13881,6 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get chatGptNeedsReconnect => 'Kailangan ng mas maraming access. Muling ikonekta para ayusin.';
-
-  @override
-  String connectAgentWaitingTitle(String name) {
-    return 'Hindi pa nakakonekta ang $name';
-  }
 
   @override
   String get summaryNotSummarizedYet => 'Hindi pa naibubuod';
@@ -14165,7 +14184,8 @@ class AppLocalizationsTl extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'Sa iPhone na ito rin isinulat ang buod.';
 
   @override
-  String get onDeviceWhyNoSummary => 'Itinatago mo ang lahat sa phone na ito, kaya walang buod.';
+  String get onDeviceWhyNoSummary =>
+      'Walang buod dahil naka-off ang mga buod para sa mga transcript na ginawa sa device.';
 
   @override
   String get onDeviceWhyCloudTitle => 'Bakit Omi Cloud ang sumulat ng buod na ito';
@@ -14186,10 +14206,11 @@ class AppLocalizationsTl extends AppLocalizations {
       'Mag-upgrade sa Omi Pro para sa paghihiwalay ng mga nagsasalita at mas mataas na katumpakan';
 
   @override
-  String get onDeviceKeepEverything => 'Itago ang lahat sa phone na ito';
+  String get onDeviceKeepEverything => 'Laktawan ang mga buod ng mga transcript na ginawa sa device';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'Mga transcript lang, walang buod';
+  String get onDeviceKeepEverythingSubtitle =>
+      'Walang awtomatikong buod ang mga transcript na ginawa sa device. Makakatanggap pa rin ang Omi ng audio mula sa live na transkripsyon at pag-sync sa cloud, at ng teksto kapag nakikipag-chat ka, nag-e-edit o pinapatay ang setting na ito.';
 
   @override
   String get onDeviceAfterLiveHours => 'Kapag naabot mo ang limitasyon';
@@ -15400,6 +15421,11 @@ class AppLocalizationsTl extends AppLocalizations {
   String get trialChargeDeclinedMessage => 'Hindi nagsimula ang iyong Omi plan. I-update ang iyong card para i-on ito.';
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return 'I-update ang card para mapanatili ang $plan';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'I-update ang card para maibalik ang $plan';
   }
@@ -16278,6 +16304,23 @@ class AppLocalizationsTl extends AppLocalizations {
   String get activityOnThisPhone => 'Sa teleponong ito';
 
   @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          'Hindi matukoy kung aling account ang gumawa ng $count recording sa teleponong ito. Mananatili ang mga ito sa telepono.',
+      many:
+          'Hindi matukoy kung aling account ang gumawa ng $count recording sa teleponong ito. Mananatili ang mga ito sa telepono.',
+      few:
+          'Hindi matukoy kung aling account ang gumawa ng $count recording sa teleponong ito. Mananatili ang mga ito sa telepono.',
+      one:
+          'Hindi matukoy kung aling account ang gumawa ng $count recording sa teleponong ito. Mananatili ito sa telepono.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String activityOnThisPhoneSummary(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -16392,9 +16435,6 @@ class AppLocalizationsTl extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Ibang device ang gamit mo? Tingnan ang lahat ng suportadong device';
 
   @override
-  String get connectAgentChatApps => 'Mga Chat App';
-
-  @override
   String get connectClaudeTitle => 'Ikonekta ang Claude';
 
   @override
@@ -16405,6 +16445,31 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get connectClaudeStepApprove => 'I-tap ang Add, pagkatapos ang Connect, at mag-sign in sa Omi';
+
+  @override
+  String get connectClaudeStepRoutine => 'Pangalanan itong Omi at i-paste ang kinopya namin';
+
+  @override
+  String get connectClaudeStepApi => 'I-tap ang API, pagkatapos ang Create';
+
+  @override
+  String get connectClaudeStepToken => 'Kopyahin ang token, bumalik dito at i-paste';
+
+  @override
+  String get connectClaudePasteEmpty => 'Walang mape-paste. Kopyahin muna ito sa Claude.';
+
+  @override
+  String get connectClaudeTokenMissing => 'Hindi iyan ang token. Kopyahin ito sa Claude at i-paste dito.';
+
+  @override
+  String get connectClaudeRejected =>
+      'Hindi tinanggap ng Claude ang token na iyan. Gumawa ng bago sa Claude at i-paste ito.';
+
+  @override
+  String get connectClaudeStepLink => 'I-tap ang Done, kopyahin ang API link, bumalik dito at i-paste';
+
+  @override
+  String get connectClaudeLinkMissing => 'Hindi iyan ang API link. Kopyahin ito sa Claude at i-paste dito.';
 
   @override
   String get connectClaudeOpen => 'Kopyahin ang Link at Buksan ang Claude';
@@ -16884,9 +16949,6 @@ class AppLocalizationsTl extends AppLocalizations {
   String get connectAgentKeyWhat => 'Key';
 
   @override
-  String get connectAgentYourAgents => 'Iba Pang Mga Agent';
-
-  @override
   String disconnectAgentQuestion(String name) {
     return 'Ididiskonekta ang $name?';
   }
@@ -16914,6 +16976,12 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get onboardingAiToolsOther => 'Iba pa';
+
+  @override
+  String get moreAgents => 'Higit Pang Agent';
+
+  @override
+  String get moreApps => 'Higit Pang App';
 
   @override
   String get connectAgentAgents => 'Mga Agent';
@@ -17525,6 +17593,118 @@ class AppLocalizationsTl extends AppLocalizations {
   String get cancelOfferConfirmKeep => 'Panatilihin ang Plan Ko';
 
   @override
+  String get cancelTrialTitle30 => 'Kumuha ng 30 araw, libre';
+
+  @override
+  String get cancelTrialTitle45 => 'Kumuha ng 15 pang araw, libre';
+
+  @override
+  String get cancelTrialSub30 => 'Mabilis lumipas ang isang linggo. Sagot namin ang buong buwan.';
+
+  @override
+  String get cancelTrialSub45 => 'Hindi pa sigurado? Huwag magmadali, sagot namin ito.';
+
+  @override
+  String get cancelTrialBadge => 'Isang beses na alok';
+
+  @override
+  String get cancelTrialWas7 => '7 araw';
+
+  @override
+  String get cancelTrialWas30 => '30 araw';
+
+  @override
+  String get cancelTrialFree30 => '30 araw\nlibre';
+
+  @override
+  String get cancelTrialFree45 => '45 araw\nlibre';
+
+  @override
+  String get cancelTrialUnit => 'ng Omi Pro';
+
+  @override
+  String get cancelTrialToday => '\$0 ngayon';
+
+  @override
+  String get cancelTrialTodayBody => 'Mananatiling bukas ang lahat sa Pro.';
+
+  @override
+  String get cancelTrialReminder => 'Walang sorpresa';
+
+  @override
+  String get cancelTrialReminderBody => 'Ipapaalala namin sa iyo 3 araw bago ito matapos.';
+
+  @override
+  String cancelTrialTermsYear(String date, String price) {
+    return 'Libre hanggang $date, pagkatapos ay $price bawat taon. Magkansela anumang oras bago noon.';
+  }
+
+  @override
+  String cancelTrialTermsMonth(String date, String price) {
+    return 'Libre hanggang $date, pagkatapos ay $price bawat buwan. Magkansela anumang oras bago noon.';
+  }
+
+  @override
+  String get cancelTrialAccept30 => 'Kunin ang 30 Libreng Araw';
+
+  @override
+  String get cancelTrialAccept45 => 'Kunin ang 15 Pang Libreng Araw';
+
+  @override
+  String cancelPaidTitleMonth(String price) {
+    return '$price lang ang susunod mong buwan';
+  }
+
+  @override
+  String get cancelPaidTitleYear => 'Sagot namin ang kalahati ng susunod na taon';
+
+  @override
+  String get cancelPaidSubtitle => 'Magpatuloy sa Omi Pro at panatilihin ang lahat ng benepisyo mo.';
+
+  @override
+  String cancelPaidAcceptMonth(String price) {
+    return 'Kunin ang isang buwan sa halagang $price';
+  }
+
+  @override
+  String get cancelPaidAcceptYear => 'Kumuha ng 6 na libreng buwan';
+
+  @override
+  String get cancelPaidFreeYear => '6 na buwan\nna libre';
+
+  @override
+  String get cancelPaidUnitYear => 'sa susunod na taon ng subscription mo';
+
+  @override
+  String get cancelPaidUnitMonth => 'para sa isang buong buwan ng Omi Pro';
+
+  @override
+  String cancelPaidTodayYear(String date) {
+    return 'Bayad na ang subscription mo hanggang $date.';
+  }
+
+  @override
+  String cancelPaidTodayMonth(String price, String date) {
+    return 'Ang buwan mo sa halagang $price ay magsisimula sa $date.';
+  }
+
+  @override
+  String get cancelPaidFact => 'Magagamit mo pa rin ang lahat';
+
+  @override
+  String get cancelPaidFactBody => 'Panatilihin ang lahat ng feature ng Omi Pro.';
+
+  @override
+  String cancelPaidTermsMonth(String price, String date, String renewal, String renewalDate) {
+    return '$price sa $date, pagkatapos ay $renewal bawat buwan simula $renewalDate. Puwedeng magkansela anumang oras.';
+  }
+
+  @override
+  String cancelPaidTermsYear(String price, String date, String renewal, String renewalDate) {
+    return '$price para sa isang taon sa $date, pagkatapos ay $renewal bawat taon simula $renewalDate. Puwedeng magkansela anumang oras.';
+  }
+
+  @override
   String get deviceCalendarTitle => 'Calendar sa Device';
 
   @override
@@ -18095,18 +18275,6 @@ class AppLocalizationsTl extends AppLocalizations {
   String get leadAgentCopySetupPrompt => 'Kopyahin ang Voice Setup Prompt';
 
   @override
-  String get leadAgentStatusListening => 'Pangunahing · Nakikinig';
-
-  @override
-  String get leadAgentStatusWebhook => 'Pangunahing · Webhook';
-
-  @override
-  String get leadAgentStatusQueuing => 'Pangunahing · Nagpapila habang offline';
-
-  @override
-  String get leadAgentStatusVoiceReady => 'Handa na ang voice';
-
-  @override
   String leadAgentSentTo(String name) {
     return 'Naipadala kay $name';
   }
@@ -18490,32 +18658,57 @@ class AppLocalizationsTl extends AppLocalizations {
   String get waitingForSound => 'Naghihintay ng tunog';
 
   @override
-  String get pendantButtonTitle => 'Button ng Pendant';
+  String get agentHandoffNotDelivered => 'Hindi naihatid';
 
   @override
-  String get pendantButtonOmi => 'Omi (Default)';
+  String get agentHandoffUnconfirmedTitle => 'Hindi pa kumpirmado';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return 'Maaaring natanggap na ito ng $name. Tingnan muna ang $name bago humiling ulit.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return 'Naabot na ng $name ang limitasyon nito';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return 'Hindi nakakonekta ang $name';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Hindi ipinadala. Hindi ito kayang gawin ni Omi nang mag-isa.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'Kasamang ipapadala ang mga kamakailang mensahe sa chat.';
+
+  @override
+  String get agentHandoffIncluded => 'Isinama sa mas huling kahilingan.';
+
+  @override
+  String get agentHandoffAsksOnce =>
+      'Sa susunod, ipapadala agad ito ni Omi, kasama ang mga kamakailang mensahe kung kailangan.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return 'Si $name na rin ang sasagot sa button ng iyong pendant sa halip na si Omi. Mababago mo ito sa Mga Integration.';
+  }
+
+  @override
+  String get pendantButtonTitle => 'Button ng Pendant';
 
   @override
   String get pendantButtonOmiDetail => 'Sumasagot sa button ng iyong pendant';
 
   @override
-  String get pendantButtonLiveWebhook => 'Live · Webhook';
-
-  @override
-  String get pendantButtonLiveListening => 'Live · Nakikinig';
-
-  @override
-  String get pendantButtonQueuing => 'Handa · Nakapila offline';
+  String pendantButtonPressOnce(String name) {
+    return 'Pindutin nang isang beses para makausap ang $name';
+  }
 
   @override
   String get pendantButtonNeedsSetup => 'Kailangan ng voice setup';
-
-  @override
-  String get pendantButtonSetUpAgent => 'Mag-set up ng agent para sa voice…';
-
-  @override
-  String get pendantButtonSetUpHint =>
-      'I-tap ang isang agent sa listahang ito para ikonekta ito o kopyahin ang voice setup prompt nito.';
 
   @override
   String get pendantButtonSendTest => 'Magpadala ng Test';
@@ -18553,4 +18746,76 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'Hindi naipadala ang test. Subukan ulit.';
+
+  @override
+  String get updatePaymentMethod => 'I-update ang payment method';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'Ang audio na walang nakumpirmang backup ($duration) ay maaaring tuluyang mawala.';
+  }
+
+  @override
+  String get exportIncomplete => 'Hindi nailakip ng Omi ang lahat ng iyong data. Walang na-share na file.';
+
+  @override
+  String get exportSaveFailed =>
+      'Hindi ma-save ang export sa device na ito. Tingnan ang available na storage at subukan ulit.';
+
+  @override
+  String get syncInvalidFile =>
+      'Hindi ma-upload ng Omi ang file sa ganitong format. Makipag-ugnayan sa support para sa tulong.';
+
+  @override
+  String get transcriptReadUnavailable => 'Hindi namin ma-load ang transcript na ito sa ngayon.';
+
+  @override
+  String get connectDotStepPaste => 'I-paste ang nakopyang mensahe sa iyong Dot';
+
+  @override
+  String get connectDotSetUp => 'I-set up sa Dot';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'Offline · Na-update $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'Hindi na-refresh · Na-update $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'Huling na-update $time';
+  }
+
+  @override
+  String get batteryAfterFirstCharge => 'Magpapakita ang battery pagkatapos ng unang charge (~20–30 min)';
+
+  @override
+  String get batteryChargingFirstReading => 'Nagcha-charge ang battery · may reading sa loob ng ~20–30 min';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Reading ng battery';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'Magiging maaasahan ang porsyento ng battery ng iyong Omi pagkatapos ng unang charge nito. Bago pa iyon, itinatago namin ito para hindi mo makita ang numerong hindi tama.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'Maaasahang reading';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Humigit-kumulang 20–30 minuto sa charger';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'Buong charge';
+
+  @override
+  String get batteryFirstChargeFullValue => 'Humigit-kumulang 45–60 minuto';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'Habang nagcha-charge, maaaring manatiling nakatago ang reading hanggang saglit mong alisin ang Omi sa charger.';
 }

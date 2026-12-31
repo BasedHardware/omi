@@ -227,7 +227,11 @@ type resolutionHarness struct {
 
 func openResolutionHarness(t *testing.T) *resolutionHarness {
 	t.Helper()
-	bench := docstoretest.Open(t)
+	return resolutionBench(t, docstoretest.Open(t))
+}
+
+func resolutionBench(t *testing.T, bench docstoretest.Bench) *resolutionHarness {
+	t.Helper()
 	redis := redistest.Open(t, os.Getenv)
 	uid := redistest.Unique(t, "candidate-owner-")
 	now := time.Unix(1000, 123456000).UTC()
@@ -293,5 +297,30 @@ func (h *resolutionHarness) assertPublishedVersion() {
 	}
 	if reply, err := h.store.redis.Do(h.t.Context(), "EXISTS", key+":writers"); err != nil || reply.Int != 0 {
 		h.t.Fatalf("writer ticket remains: %v, %v", reply, err)
+	}
+}
+
+// TaskWorkflowControl defaults an absent generation to zero but rejects explicit null.
+func TestStoredGenerationParity(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		raw   any
+		want  int64
+		valid bool
+	}{
+		{"12.0", 12, true}, {12.0, 12, true}, {"12", 12, true}, {12, 12, true}, {int64(12), 12, true},
+		{" +1_2.00 ", 12, true}, {"9007199254740993.0", 9007199254740993, true},
+		{"12.", 0, false}, {"12.1", 0, false}, {12.1, 0, false}, {"12e0", 0, false}, {"bad", 0, false}, {nil, 0, false}, {"9223372036854775808.0", 0, false},
+	} {
+		if n, ok := storedInt(tc.raw); ok != tc.valid || n != tc.want {
+			t.Errorf("storedInt(%#v) = %d, %t", tc.raw, n, ok)
+		}
+		control, err := parseWorkflowControl(map[string]any{"account_generation": tc.raw})
+		if (err == nil) != tc.valid || control.generation != tc.want {
+			t.Errorf("control(%#v) = %+v, %v", tc.raw, control, err)
+		}
+	}
+	if _, err := parseWorkflowControl(map[string]any{"account_generation": "-1.0"}); !errors.Is(err, errMalformedControl) {
+		t.Errorf("negative generation: %v", err)
 	}
 }

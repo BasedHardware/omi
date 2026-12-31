@@ -11,12 +11,61 @@ import org.junit.Test
 class GattSetupTimeoutTest {
     @Test
     fun missingDiscoveryCallbackRetiresGattAndAllowsReplacementToSubscribe() {
-        assertSetupTimeout(Operation.DISCOVER_SERVICES)
+        val fixture = Fixture()
+        val gatt = fixture.connect()
+        val command = fixture.startSetup(gatt, Operation.DISCOVER_SERVICES)
+        fixture.advance(7_999)
+        assertSame(command, fixture.queue.first())
+        assertSame(gatt, fixture.connected)
+
+        fixture.advance(1)
+        assertEquals(listOf(command), fixture.completed)
+        assertTrue(fixture.queue.isEmpty())
+        assertEquals(0, gatt.setupResults)
+        assertNull(fixture.connected)
+        assertTrue(gatt.disconnected && gatt.closed)
+        assertEquals(listOf(gatt.hashCode() to OmiBleManager.DISCOVERY_TIMEOUT_STATUS), fixture.disconnects)
+
+        val replacement = fixture.connect()
+        val replacementCommand = fixture.startSetup(replacement, Operation.DISCOVER_SERVICES)
+        // A callback from the retired link cannot complete the replacement's setup.
+        replacementCommand.onCallback(gatt, Operation.DISCOVER_SERVICES, 0)
+        assertSame(replacementCommand, fixture.queue.first())
+        assertEquals(0, replacement.setupResults)
+        replacementCommand.onCallback(replacement, Operation.DISCOVER_SERVICES, 0)
+        assertEquals(1, replacement.setupResults)
+
+        fixture.subscribe(replacement)
+        assertTrue(replacement.audioSubscribed)
+        assertFalse(gatt.audioSubscribed)
+        assertTrue(fixture.queue.isEmpty())
     }
 
     @Test
-    fun missingMtuCallbackRetiresGattAndAllowsReplacementToSubscribe() {
-        assertSetupTimeout(Operation.REQUEST_MTU)
+    fun missingMtuCallbackReleasesQueueAndProceedsAtAvailableMtu() {
+        val fixture = Fixture()
+        val gatt = fixture.connect()
+        val command = fixture.startSetup(gatt, Operation.REQUEST_MTU)
+        fixture.advance(7_999)
+        assertSame(command, fixture.queue.first())
+        assertEquals(0, gatt.setupResults)
+
+        fixture.advance(1)
+        assertEquals(listOf(command), fixture.completed)
+        assertTrue(fixture.queue.isEmpty())
+        assertEquals(1, gatt.setupResults)
+        assertSame(gatt, fixture.connected)
+        assertFalse(gatt.disconnected || gatt.closed)
+        assertTrue(fixture.disconnects.isEmpty())
+
+        // A late onMtuChanged after fallback cannot invoke readiness a second time.
+        command.onCallback(gatt, Operation.REQUEST_MTU, 0)
+        assertEquals(1, gatt.setupResults)
+
+        // The live link proceeds directly to audio CCCD subscription.
+        fixture.subscribe(gatt)
+        assertTrue(gatt.audioSubscribed)
+        assertTrue(fixture.queue.isEmpty())
     }
 
     @Test
@@ -55,37 +104,6 @@ class GattSetupTimeoutTest {
         assertSame(gatt, fixture.connected)
     }
 
-    private fun assertSetupTimeout(operation: Operation) {
-        val fixture = Fixture()
-        val gatt = fixture.connect()
-        val command = fixture.startSetup(gatt, operation)
-        fixture.advance(7_999)
-        assertSame(command, fixture.queue.first())
-        assertSame(gatt, fixture.connected)
-
-        fixture.advance(1)
-        assertEquals(listOf(command), fixture.completed)
-        assertTrue(fixture.queue.isEmpty())
-        assertEquals(0, gatt.setupResults)
-        assertNull(fixture.connected)
-        assertTrue(gatt.disconnected && gatt.closed)
-        assertEquals(listOf(gatt.hashCode()), fixture.disconnects)
-
-        val replacement = fixture.connect()
-        val replacementCommand = fixture.startSetup(replacement, operation)
-        // A callback from the retired link cannot complete the replacement's setup.
-        replacementCommand.onCallback(gatt, operation, 0)
-        assertSame(replacementCommand, fixture.queue.first())
-        assertEquals(0, replacement.setupResults)
-        replacementCommand.onCallback(replacement, operation, 0)
-        assertEquals(1, replacement.setupResults)
-
-        fixture.subscribe(replacement)
-        assertTrue(replacement.audioSubscribed)
-        assertFalse(gatt.audioSubscribed)
-        assertTrue(fixture.queue.isEmpty())
-    }
-
     private class FakeGatt {
         var setupResults = 0
         var disconnected = false
@@ -99,7 +117,7 @@ class GattSetupTimeoutTest {
         var connected: FakeGatt? = null
         val queue = ArrayDeque<Runnable>()
         val completed = mutableListOf<Runnable>()
-        val disconnects = mutableListOf<Int>()
+        val disconnects = mutableListOf<Pair<Int, Int>>()
         val scheduled = mutableListOf<Scheduled>()
         private var now = 0L
 
@@ -113,7 +131,7 @@ class GattSetupTimeoutTest {
             cleanupPeripheral = { queue.clear() },
             disconnectLink = { it.disconnected = true },
             closeLink = { it.closed = true },
-            notifyDisconnected = { _, hash, _ -> disconnects.add(hash) },
+            notifyDisconnected = { _, hash, status -> disconnects.add(hash to status) },
         )
 
         fun connect() = FakeGatt().also { connected = it }
@@ -129,7 +147,13 @@ class GattSetupTimeoutTest {
                 cancel = ::cancel,
                 start = { accepted },
                 onResult = { gatt.setupResults++ },
-                onTimeout = { retire.onDiscoveryFailed(gatt, "AA", gatt.hashCode(), 257) },
+                onTimeout = {
+                    if (operation == Operation.REQUEST_MTU) {
+                        gatt.setupResults++
+                    } else {
+                        retire.onDiscoveryFailed(gatt, "AA", gatt.hashCode(), OmiBleManager.DISCOVERY_TIMEOUT_STATUS)
+                    }
+                },
             ).also {
                 queue.add(it)
                 queue.first().run()

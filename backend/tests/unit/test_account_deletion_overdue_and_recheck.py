@@ -328,6 +328,12 @@ def test_batch_owners_checked_at_t0_and_session_staging_checked_a_week_later(sto
     stores.objects['batch'] = [f'batch-pipeline/batch_pipeline_prod/owners/{key}/audio/a']
     assert recheck.verify_account_deletion(UID, firestore_client=db)['gcs_nonempty_buckets'] == ['batch']
 
+    stores.objects['batch'] = [f'batch-pipeline/batch_pipeline_prod/session-held/owners/{key}/seg-1/audio']
+    for include_expiring in (False, True):
+        result = recheck.verify_account_deletion(UID, include_expiring=include_expiring, firestore_client=db)
+        assert result['gcs_nonempty_buckets'] == ['batch']
+        assert result['residual'] is True
+
     stores.objects['batch'] = [f'batch-pipeline/batch_pipeline_prod/session-staging/owners/{key}/seg-1/a']
     assert recheck.verify_account_deletion(UID, firestore_client=db)['clean'] is True
     week_later = recheck.verify_account_deletion(UID, include_expiring=True, firestore_client=db)
@@ -610,7 +616,84 @@ def test_raising_t7_row_is_deferred_so_it_cannot_starve_newer_rows(monkeypatch, 
     with caplog.at_level('ERROR', logger=recheck.logger.name):
         recheck.run_due_t7_checks(firestore_client=db, now=NOW)
     assert 'stage=t7 error_type=RuntimeError' in caplog.text
+    assert 'post_delete_t7_pending_residual_since' not in db.rows[('account_deletions', UID)]
     assert db.rows[('account_deletions', UID)]['post_delete_t7_due_at'] == NOW + recheck_db.RECHECK_SKIP_DELAY
+
+
+def test_auth_outage_keeps_first_residual_time_until_a_definitive_result(monkeypatch, caplog):
+    ref = ('account_deletions', UID)
+    db = StrictFirestore({ref: _due_row()})
+    monkeypatch.setattr(recheck_db, 'list_due_t7_rechecks', lambda **_kw: [dict(db.rows[ref], uid=UID)])
+    monkeypatch.setattr(
+        recheck, 'verify_account_deletion', lambda *_a, **_kw: CLEAN | {'clean': False, 'residual': True}
+    )
+    monkeypatch.setattr(recheck, 'reopen_user_deletion_wipe', lambda *_: pytest.fail('unexpected repeat wipe'))
+
+    def unavailable(_uid):
+        raise ConnectionError('private error')
+
+    monkeypatch.setattr(recheck, 'sign_in_exists', unavailable)
+    for elapsed in (timedelta(), timedelta(hours=24), timedelta(hours=24, minutes=15)):
+        caplog.clear()
+        now = NOW + elapsed
+        with caplog.at_level('INFO', logger=recheck.logger.name):
+            summary = recheck.run_due_t7_checks(firestore_client=db, now=now)
+        assert summary['pending_with_residual'] == 1
+        assert summary['oldest_pending_with_residual_seconds'] == int(elapsed.total_seconds())
+        assert summary['clean'] == summary['residual_found'] == 0
+        assert db.rows[ref]['post_delete_t7_pending_residual_since'] == NOW
+        assert db.rows[ref]['post_delete_t7_due_at'] == now + timedelta(minutes=15)
+        assert db.rows[ref]['post_delete_t7_attempts'] == 0
+        assert db.rows[ref]['wipe_status'] == 'completed'
+        assert ('event=account_deletion_recheck_failed stage=t7_pending_with_residual' in caplog.text) == (
+            elapsed > timedelta(hours=24)
+        )
+        assert 'pending_with_residual=1' in caplog.text
+        assert UID not in caplog.text and 'private error' not in caplog.text
+
+    monkeypatch.setattr(recheck, 'sign_in_exists', lambda _uid: True)
+    summary = recheck.run_due_t7_checks(firestore_client=db, now=NOW + timedelta(hours=25))
+    assert summary['residual_found'] == 1
+    assert not summary.get('pending_with_residual')
+    assert db.rows[ref]['post_delete_t7_pending_residual_since'] is firestore.DELETE_FIELD
+
+
+def test_pending_residual_age_survives_an_unreadable_probe_and_a_short_pass(monkeypatch, caplog):
+    first = NOW - timedelta(hours=25)
+    db = StrictFirestore({('account_deletions', UID): _due_row(post_delete_t7_pending_residual_since=first)})
+    rows = [
+        _due_row(uid=UID, post_delete_t7_pending_residual_since=first),
+        _due_row(uid='second', post_delete_t7_pending_residual_since=NOW),
+        _due_row(uid='unverified'),
+    ]
+    monkeypatch.setattr(recheck_db, 'list_due_t7_rechecks', lambda **_kw: rows)
+    failed = CLEAN | {'clean': False, 'probe_errors': ['store:unreadable']}
+    monkeypatch.setattr(recheck, 'verify_account_deletion', lambda *_a, **_kw: failed)
+    clock = iter([0.0, 0.0, 61.0])
+    with caplog.at_level('ERROR', logger=recheck.logger.name):
+        summary = recheck.run_due_t7_checks(
+            firestore_client=db, now=NOW, budget_seconds=60.0, monotonic=lambda: next(clock)
+        )
+    assert summary['pending'] == 1
+    assert summary['pending_with_residual'] == 2
+    assert summary['oldest_pending_with_residual_seconds'] == 90000
+    assert 'stage=t7_pending_with_residual pending_with_residual=2 oldest_seconds=90000' in caplog.text
+    assert db.rows[('account_deletions', UID)]['post_delete_t7_pending_residual_since'] == first
+    assert recheck_db.record_t7_recheck(UID, CLEAN, firestore_client=db, now=NOW) == 'clean'
+    assert db.rows[('account_deletions', UID)]['post_delete_t7_pending_residual_since'] is firestore.DELETE_FIELD
+
+
+def test_saving_a_residual_does_not_advance_a_later_retry_or_taint_a_new_wipe():
+    ref = ('account_deletions', UID)
+    later = NOW + timedelta(hours=3)
+    db = StrictFirestore({ref: _due_row(post_delete_t7_due_at=later)})
+    kwargs = dict(retry_at=NOW + timedelta(minutes=15), residual_seen_at=NOW, firestore_client=db)
+    assert recheck_db.defer_t7_recheck(UID, **kwargs)
+    assert db.rows[ref]['post_delete_t7_due_at'] == later
+    assert db.rows[ref]['post_delete_t7_pending_residual_since'] == NOW
+    db.rows[ref] = _due_row(wipe_completed_at=NOW + timedelta(minutes=1), post_delete_t7_due_at=later)
+    assert not recheck_db.defer_t7_recheck(UID, **kwargs)
+    assert 'post_delete_t7_pending_residual_since' not in db.rows[ref]
 
 
 def test_reopened_deletion_drops_due_date_on_record_or_defer():

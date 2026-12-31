@@ -124,7 +124,6 @@ class WalFileManager {
   static final _mirrorTokens = <String, int>{};
   static var _mirrorNextToken = 0;
   static int? _mirrorGeneration;
-  static final _sqliteLoadGenerations = Expando<int>('walSqliteLoadGeneration');
   // The last load's generation, for a ledger whose load held no row to carry it (a fresh install).
   static int? _sqliteLastLoadGeneration;
 
@@ -153,10 +152,23 @@ class WalFileManager {
   @visibleForTesting
   static PersistentIsolate get sqliteReaderForTesting => _sqliteReader;
 
+  // Scope the final clock check to this ledger's asynchronous sweep. A purge
+  // from another caller, even on the same writer, has no retention deadline.
+  static final _retentionClock = Object();
+
+  static Future<int> duringRetention(Future<int> Function() sweep, {required bool Function() clockValid}) =>
+      runZoned(sweep, zoneValues: {_retentionClock: clockValid});
+
   /// The single entry point to the SQLite workers: [op] on [path] with plain-data
   /// [arguments] (see [WalSqliteOp]).
-  static Future<T> _sqliteIsolate<T>(WalSqliteOp op, String path, [List<Object?> arguments = const []]) =>
-      (op.readOnly ? _sqliteReader : _sqliteWorker).request<T>([op.index, path, ...arguments]);
+  static Future<T> _sqliteIsolate<T>(WalSqliteOp op, String path, [List<Object?> arguments = const []]) {
+    final message = [op.index, path, ...arguments];
+    final valid = op == WalSqliteOp.cleanupBatch ? Zone.current[_retentionClock] : null;
+    if (valid is bool Function()) {
+      return _sqliteWorker.request<T>(message, guard: (allowed: valid, otherwise: null as T));
+    }
+    return (op.readOnly ? _sqliteReader : _sqliteWorker).request<T>(message);
+  }
 
   static Future<bool> _projectFromWorkerLocked() async {
     final worker = _projectionSource;
@@ -713,6 +725,18 @@ class WalFileManager {
     return stamp;
   }
 
+  /// Inspect the authoritative index, including cold rows. Never fall back to
+  /// a backup or silently repair a damaged snapshot for an ownership decision.
+  static Future<bool> hasOnlyRecordingOwner(String uid) => _withIndex(() async {
+        if (_ownerStampFailed || uid.isEmpty || uid == 'legacy') return false;
+        final sqlite = _sqlitePath;
+        if (sqlite != null) return _sqliteIsolate<bool>(WalSqliteOp.singleOwner, sqlite, [uid]);
+        final result = await _readIndexFile(
+            _walFile!.path, (rows) => rows.isNotEmpty && rows.every((row) => row.ownerUid == uid),
+            includeBindings: false, strict: true);
+        return result.repair == null && result.value;
+      });
+
   /// Whether a stored row of any owner, cold history included, names [fileName].
   static Future<bool> fileIndexed(String fileName) {
     final sqlite = _sqlitePath;
@@ -878,7 +902,7 @@ class WalFileManager {
         ];
         if (changes.isEmpty && removals.isEmpty) return previous;
         final expected =
-            previous?.generation ?? (seed == null ? _sqliteLastLoadGeneration : _sqliteLoadGenerations[seed]);
+            previous?.generation ?? (seed == null ? _sqliteLastLoadGeneration : seed.loadStamp?.generation);
         final rebased = previous?.rebased ?? false;
         _invalidateIndex();
         final revision = _indexRevision;
@@ -978,11 +1002,12 @@ class WalFileManager {
   // Capture only sendable inputs in the isolate closure.
   static Future<({T value, List<Wal>? repair, RetirementBindings? bindings, String stamp})> _readIndexFile<T>(
       String path, T Function(List<Wal>) project,
-      {required bool includeBindings}) {
+      {required bool includeBindings, bool strict = false}) {
     indexReadsForTesting++;
     return offUiIsolate(() {
       // Journal first, snapshot second: see readWalJournalSync.
       final journal = readWalJournalSync(walIndexJournalPath(path));
+      if (strict && journal?.torn == true) throw const FormatException('Incomplete recording index');
       // The raw bytes are dropped before the text is decoded: the length and fingerprint bind the journal to the same bytes.
       final (text, byteLength, fingerprint) = (() {
         // omi-perf-allow: sync-file-io -- runs inside wal_index_decode with a zero threshold.
@@ -1027,17 +1052,17 @@ class WalFileManager {
     // this file reads cross back.
     final custody = identical(project, CustodyIndex.new);
     assert(custody || identical(project, _identity), 'SQLite reads project to List<Wal> or CustodyIndex only');
-    final read = await _sqliteIsolate<({int generation, Object value, int skipped, int? coldBefore})>(
-        WalSqliteOp.read, path, [custody, warmTerminal]);
+    final read = warmTerminal != null && !custody
+        ? await compute(loadWalSnapshot, (path, warmTerminal), debugLabel: 'wal_launch_snapshot')
+        : await _sqliteIsolate<WalSqliteRead>(WalSqliteOp.read, path, [custody, warmTerminal]);
     if (warmTerminal != null) _coldBefore = read.coldBefore;
     if (read.skipped > 0) Logger.debug('WalFileManager: ${read.skipped} undecodable SQLite index rows left in place');
     final value = read.value as T;
     if (value is List<Wal>) {
       _sqliteLastLoadGeneration = read.generation;
-      final source = (stamp: 'sqlite:${read.generation}', version: _observedVersion);
+      final source = (stamp: 'sqlite:${read.generation}', version: _observedVersion, generation: read.generation);
       for (final wal in value) {
-        _loadStamps[wal] = source;
-        _sqliteLoadGenerations[wal] = read.generation;
+        wal.loadStamp = source;
       }
     }
     return value;
@@ -1059,9 +1084,9 @@ class WalFileManager {
       if (bindings != null && revision == _indexRevision) _retirementBindings[file.path] = bindings;
       final value = result.value;
       if (value is List<Wal>) {
-        final source = (stamp: result.stamp, version: _observedVersion);
+        final source = (stamp: result.stamp, version: _observedVersion, generation: null);
         for (final wal in value) {
-          _loadStamps[wal] = source;
+          wal.loadStamp = source;
         }
       }
       final loaded = result.repair;
@@ -1092,9 +1117,6 @@ class WalFileManager {
     }
   }
 
-  // Per loaded row: what the read that gave it its token saw (see walIndexImageStamp).
-  static final _loadStamps = Expando<({String stamp, String? version})>('walIndexLoadStamp');
-
   /// [seedRow] is any row of the load the caller's tokens come from; the worker checks it seeds from that state.
   static Future<WalIndexWorker> createIndexWorker({
     bool seedFromDisk = false,
@@ -1113,8 +1135,8 @@ class WalFileManager {
               publishProjections: _publishIndexProjections,
               seedFromDisk: seedFromDisk,
               seedPath: seedPath,
-              seedStamp: seedRow == null ? null : _loadStamps[seedRow]?.stamp,
-              seedVersion: seedRow == null ? null : _loadStamps[seedRow]?.version,
+              seedStamp: seedRow?.loadStamp?.stamp,
+              seedVersion: seedRow?.loadStamp?.version,
               journalMaxRecords: journalMaxRecordsForTesting ?? WalIndexWorker.defaultJournalMaxRecords,
               journalMaxBytes: journalMaxBytesForTesting ?? WalIndexWorker.defaultJournalMaxBytes,
               faultForTesting: indexWorkerFaultForTesting,
@@ -1249,8 +1271,8 @@ class WalFileManager {
   static Future<({String version, bool rebased})> saveLedgerSnapshot(
           List<Wal> wals, WalIndexDelta delta, Wal? seed, ({String version, bool rebased})? previous) =>
       _withIndex(() async {
-        final diverged = previous?.rebased == true ||
-            (previous?.version ?? (seed == null ? null : _loadStamps[seed]?.version)) != _observedVersion;
+        final diverged =
+            previous?.rebased == true || (previous?.version ?? seed?.loadStamp?.version) != _observedVersion;
         if (diverged) {
           final loaded = await _loadIndexedWals();
           final changed = delta.changed, removed = delta.removed, original = delta.original;

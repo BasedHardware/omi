@@ -4,7 +4,10 @@ import 'dart:typed_data';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/capture/stt_mode_resolver.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
@@ -619,10 +622,12 @@ void main() {
             if (message is String) jsonDecode(message),
         ];
 
-    setUp(() {
+    setUp(() async {
+      SharedPreferences.setMockInitialValues({'uid': 'owner'});
+      await SharedPreferencesUtil.init();
       cascade = true;
       clock = t0;
-      capture = FakeCapture();
+      capture = FakeCapture()..resolve(SttResolvedPath.managed);
       engine = FakeLivePreviewEngine();
       sockets = [];
       logged = [];
@@ -698,6 +703,44 @@ void main() {
       final entry = logged.lastWhere((entry) => entry.$1 == 'end_cut').$2;
       expect(entry, {'tail_words': 4, 'tail_lines': 1, 'vendor_connected': true});
     });
+
+    for (final deferred in [false, true]) {
+      for (final route in ['reconnecting', 'local', 'custom']) {
+        test('End cuts locally without sending while $route (deferred: $deferred)', () async {
+          ExperimentalDesign.debugOverride = deferred;
+          addTearDown(() => ExperimentalDesign.debugOverride = null);
+          capture.set(state: RecordingState.deviceRecord);
+          await pumpEventQueue();
+          speak(50);
+          await pumpEventQueue();
+          final socket = sockets.single;
+          preview.onVendorLines([line('old', 'old words', 0, 1)]);
+          final endedAt = clock;
+          if (route == 'reconnecting') {
+            capture.liveWordsRoute.begin();
+          } else if (route == 'local') {
+            capture.resolve(SttResolvedPath.onDevice);
+          } else {
+            // End can observe a changed setting before the socket closes.
+            capture.liveWordsUseCustomStt = true;
+          }
+          expect(coordinator.onEnd(endedAt), isNull);
+          expect(texts(socket), isEmpty);
+          if (deferred) {
+            expect(preview.cutAt, isNull);
+            coordinator.onEndAccepted(endedAt);
+          }
+          expect(preview.cutAt, endedAt);
+          capture.liveWordsUseCustomStt = false;
+          capture.resolve(SttResolvedPath.managed);
+          await pumpEventQueue();
+          speak(100);
+          preview.onVendorLines([line('new', 'new words', 2, 3)]);
+          expect(textsOf(preview.lines), ['new words']);
+          expect(LiveTail.wordCount(coordinator.onEnd(clock)), 2);
+        });
+      }
+    }
 
     test('experimental design: an End hides nothing until the server accepts it, and a closing page holds it',
         () async {

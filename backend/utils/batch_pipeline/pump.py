@@ -159,7 +159,6 @@ class Pump:
         leader: LeaderLease | None = None,
         inline_metrics: bool = True,
         flights: int = 1,
-        shadow=None,
         timings: StageTimings | None = None,
     ):
         if publish_concurrency is None:
@@ -218,7 +217,6 @@ class Pump:
         # so a shutdown deadline can refund work it will not finish.
         self._held: dict[str, tuple[Any, LeasedWork]] = {}
         self._maintenance = asyncio.Lock()
-        self.shadow = shadow
         self._normal_flights = 0
         self.timings = timings or StageTimings()
 
@@ -372,12 +370,6 @@ class Pump:
             return await self._flight(stop_event, borrow_when_fresh_busy=borrow_when_fresh_busy)
 
     async def _maintain(self) -> None:
-        if self.shadow is not None:
-            with worker_metrics.maintenance_reads('shadow'):
-                try:
-                    await self.shadow.maintain()
-                except Exception:
-                    pass
         sampled_at = time.monotonic()
         if sampled_at - self._last_recovery >= 5:
             # Advisory leader election fails open. Local completion drains and
@@ -802,13 +794,6 @@ class Pump:
 
         leases = await self._run_blocking('pull', db_executor, claim)
         if not leases:
-            if self.shadow is not None:
-                try:
-                    return await self.shadow.run_once(self, capacity=snapshot)
-                except FatalGpuError:
-                    raise
-                except Exception as error:
-                    logger.info('event=batch_shadow_worker outcome=error exception_type=%s', type(error).__name__)
             return 0
         self._normal_flights += 1
         cycle = _CYCLE_CLAIMED.get()
@@ -823,11 +808,6 @@ class Pump:
         prepared = None
         watching = None
         try:
-            if self.shadow is not None:
-                try:
-                    await self.shadow.close()
-                except Exception:
-                    pass  # Shadow control failure cannot interrupt ordinary work.
             required = [
                 v for v in leases if v.item.requires_compute_admission or cap_dispatch_enabled(v.item.owner_id, 'batch')
             ]

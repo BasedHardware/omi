@@ -452,20 +452,20 @@ class AnalyticsManager {
         } catch (_) {}
       });
 
-  setPeopleValues() {
-    _setUserPropertiesBatch({
-      'Notifications Enabled': _preferences.notificationsEnabled,
-      'Location Enabled': _preferences.locationEnabled,
-      'Apps Enabled Count': _preferences.enabledAppsCount,
-      'Apps Integrations Enabled Count': _preferences.enabledAppsIntegrationsCount,
-      'Speaker Profile': _preferences.hasSpeakerProfile,
-      'Calendar Enabled': _preferences.calendarEnabled,
-      'Primary Language': _preferences.userPrimaryLanguage,
-      'Authorized Storing Recordings': _preferences.permissionStoreRecordingsEnabled,
-      if (PlatformService.isIOS || PlatformService.isAndroid)
-        'auto_sync_offline_recordings': _preferences.autoSyncOfflineRecordings,
-    });
-  }
+  void setPeopleValues() => _setUserPropertiesBatch(_peopleValues());
+
+  Map<String, dynamic> _peopleValues() => {
+        'Notifications Enabled': _preferences.notificationsEnabled,
+        'Location Enabled': _preferences.locationEnabled,
+        'Apps Enabled Count': _preferences.enabledAppsCount,
+        'Apps Integrations Enabled Count': _preferences.enabledAppsIntegrationsCount,
+        'Speaker Profile': _preferences.hasSpeakerProfile,
+        'Calendar Enabled': _preferences.calendarEnabled,
+        'Primary Language': _preferences.userPrimaryLanguage,
+        'Authorized Storing Recordings': _preferences.permissionStoreRecordingsEnabled,
+        if (PlatformService.isIOS || PlatformService.isAndroid)
+          'auto_sync_offline_recordings': _preferences.autoSyncOfflineRecordings,
+      };
 
   void setSubscriptionTier(String tier) => setUserProperty('Subscription Tier', tier);
 
@@ -627,13 +627,13 @@ class AnalyticsManager {
       } catch (_) {
         return;
       }
-      _instance.setPeopleValues();
       _setUserPropertiesBatch({
+        ..._peopleValues(),
+        ..._nameAndEmail(),
         if (authMethod != null) 'auth_method': authMethod,
         if (userCreatedAt != null) 'user_created_at': userCreatedAt.toUtc().toIso8601String(),
         'user_role': userRole,
       });
-      setNameAndEmail();
     });
   }
 
@@ -650,9 +650,9 @@ class AnalyticsManager {
     unawaited(_clearPersonPropertyCache());
   }
 
-  void setNameAndEmail() {
-    _setUserPropertiesBatch({'\$name': _preferences.fullName, '\$email': _preferences.email});
-  }
+  void setNameAndEmail() => _setUserPropertiesBatch(_nameAndEmail());
+
+  Map<String, dynamic> _nameAndEmail() => {'\$name': _preferences.fullName, '\$email': _preferences.email};
 
   /// Off-path refresh updates the account's Omi flag snapshot.
   /// Set [requireSuccessfulReload] when a cached answer cannot authorize the operation.
@@ -1265,9 +1265,7 @@ class AnalyticsManager {
     );
   }
 
-  /// Maps native disconnect reason strings onto the closed registry enum.
-  /// `gatt_error_<code>` collapses to [DeviceDisconnectedDetailedReason.gattError];
-  /// the code itself travels in `reason_code`.
+  /// Maps native reasons to the registry, grouping `gatt_error_<code>` as `gatt_error` with a separate `reason_code`.
   @visibleForTesting
   static DeviceDisconnectedDetailedReason disconnectReasonFromNative(String? reason) {
     switch (reason) {
@@ -1275,6 +1273,8 @@ class AnalyticsManager {
         return DeviceDisconnectedDetailedReason.cleanDisconnect;
       case 'connection_timeout':
         return DeviceDisconnectedDetailedReason.connectionTimeout;
+      case 'discovery_timeout':
+        return DeviceDisconnectedDetailedReason.discoveryTimeout;
       case 'remote_device_terminated':
         return DeviceDisconnectedDetailedReason.remoteDeviceTerminated;
       case 'connection_failed_instant_passed':

@@ -247,3 +247,31 @@ func setDefault(fields row, name string, value any) {
 		fields[name] = value
 	}
 }
+
+// registerDue uses the canonical segment identity. Never replace another job or
+// manufacture a routing decision for a reservation with no admission policy.
+func (s Store) registerDue(tx *docstore.Tx, uid, cid string, f row, generation int64, now float64) error {
+	content, id := recordIdentity(uid, cid)
+	ref, job, e := readRow(tx, s.jobs(), id)
+	if e != nil {
+		return e
+	}
+	if job != nil {
+		if job["owner_id"] != uid || job["conversation_id"] != cid || job["privacy_generation"] != generation {
+			return ErrRecord
+		}
+		if job["state"] == "record_pending" && number(job["available_at"]) <= now {
+			return tx.Update(ref, row{"available_at": 0})
+		}
+		return nil
+	}
+	// The immutable live owner is the admission receipt (live.register_recording).
+	// Never take policy, funding or external provider claims from the recording.
+	if f["record_lane_owner"] != "batch_live_v1" || f["private_cloud_sync_enabled"] != true || truthy(f["uses_custom_stt"]) {
+		return ErrRecord
+	}
+	policy := row{"schema_version": 1, "source_role": "admission", "batch_enabled": true, "live_admission_enabled": true, "live_record_enabled": true, "stt_route": "parakeet", "provider_reason": "none", "provider_service": "none"}
+	snapshot := recoverySnapshot(f)
+	snapshot["id"] = cid
+	return tx.Create(ref, row{"segment_id": id, "owner_id": uid, "owner_key": digest(uid), "conversation_id": cid, "privacy_generation": generation, "priority": 0, "state": "record_pending", "available_at": now, "enqueued_at": now, "record_content_id": content, "record_snapshot": snapshot, "policy": policy, "policy_source": "admission", "merge_pending": false})
+}

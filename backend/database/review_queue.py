@@ -1,5 +1,8 @@
+from database import conversation_markers
+from database.conversation_sources import memory_conversation_ids
 import copy
 import hashlib
+import json
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Set, cast
 
@@ -23,7 +26,8 @@ from database.memory_non_active_routes import (
     persist_non_active_route_outcome,
 )
 from database.read_boundary import parse_snapshot_or_none, parse_snapshot_strict
-from models.product_memory import MemoryItem, MemoryItemStatus
+from models.memory_review import is_review_target
+from models.product_memory import MAX_MEMORY_ARGUMENTS_JSON_BYTES, MemoryItem, MemoryItemStatus
 from ._client import db, get_firestore_client
 
 users_collection = 'users'
@@ -424,8 +428,24 @@ def _authoritative_canonical_review_page(uid: str, items: List[Dict[str, Any]]) 
             if source_id in source_snapshots:
                 source_snapshots[source_id] = snapshot
 
-    projected: List[Dict[str, Any]] = []
+    sources = []
     for item in items:
+        snapshot = source_snapshots.get(str(item.get('fact_id') or '').strip())
+        source = snapshot.to_dict() if snapshot is not None and snapshot.exists else {}
+        sources.append([key for row in (item, source) for key in memory_conversation_ids(row) if key])
+    invalid = {key for group in sources for key in group if '/' in key}
+    removed = invalid | (
+        conversation_markers.deleted_ids(
+            uid, (key for group in sources for key in group if key not in invalid), client=db, compact=True
+        )
+        if any(sources)
+        else set()
+    )
+    projected: List[Dict[str, Any]] = []
+    for item, keys in zip(items, sources):
+        if not removed.isdisjoint(keys):
+            projected.append({})
+            continue
         if _is_canonical_review_item(item):
             memory_id = str(item.get('fact_id') or '').strip()
             projected.append(
@@ -592,6 +612,8 @@ def list_review_conflicts(uid: str, status: str = 'pending', limit: int = 100) -
             stale_original_items.extend(page_items)
             stale_projected_items.extend(projected_page)
         for item in projected_page:
+            if not item:
+                continue
             if status and item.get('status') != status:
                 continue
             review_id = str(item.get('review_id') or '').strip()
@@ -655,6 +677,8 @@ def list_review_conflicts(uid: str, status: str = 'pending', limit: int = 100) -
         documents=legacy_documents,
     )
     for item in projected_legacy_items:
+        if not item:
+            continue
         if status and item.get('status') != status:
             continue
         review_id = str(item.get('review_id') or '').strip()
@@ -681,7 +705,7 @@ def get_review_conflict(uid: str, review_id: str) -> Optional[Dict[str, Any]]:
     raw: object = doc.to_dict()
     item: Dict[str, Any] = cast(Dict[str, Any], raw) if isinstance(raw, dict) else {}
     item.setdefault('review_id', review_id)
-    return _authoritative_canonical_review_projection(uid, item)
+    return _authoritative_canonical_review_page(uid, [item])[0] or None
 
 
 def timeout_decision(item: Dict[str, Any], current_veracity: float) -> str:
@@ -823,6 +847,48 @@ def record_correction(
     return record
 
 
+def _validate_correction_value(value: object, depth: int = 0) -> None:
+    if isinstance(value, str):
+        if len(value) > 2048 or len(value.encode("utf-8")) > 2048:
+            raise ValueError
+    elif isinstance(value, dict):
+        fields = cast(Dict[str, Any], value)
+        if depth >= 4 or len(fields) > 16:
+            raise ValueError
+        for key, child in fields.items():
+            _validate_correction_value(key)
+            _validate_correction_value(child, depth + 1)
+    elif isinstance(value, list):
+        elements = cast(List[Any], value)
+        if depth >= 4 or len(elements) > 32768:
+            raise ValueError
+        for element in elements:
+            _validate_correction_value(element, depth + 1)
+
+
+def _validated_correction(item: Dict[str, Any], correction: Dict[str, Any]) -> Dict[str, Any]:
+    # Check the entire audit payload, including extension fields. Match the
+    # compact ASCII encoding used by the canonical arguments read projection.
+    try:
+        _validate_correction_value(correction)
+        target = correction.get("target_fact_id", item.get("fact_id"))
+        changes = correction.get("arg_changes", {})
+        if not is_review_target(item, target) or not isinstance(changes, dict):
+            raise ValueError
+        encoder = json.JSONEncoder(separators=(",", ":"), allow_nan=False)
+        for payload, remaining in (
+            (cast(Dict[str, Any], changes), MAX_MEMORY_ARGUMENTS_JSON_BYTES),
+            (correction, 32 * 1024),
+        ):
+            for part in encoder.iterencode(payload):
+                remaining -= len(part)
+                if remaining < 0:
+                    raise ValueError
+    except (ValueError, TypeError, OverflowError) as exc:
+        raise HTTPException(status_code=400, detail="Invalid review correction") from exc
+    return copy.deepcopy(correction)
+
+
 def resolve_review_conflict(
     uid: str,
     review_id: str,
@@ -851,6 +917,9 @@ def resolve_review_conflict(
         effective_decision = timeout_decision(
             item, current_veracity if current_veracity is not None else item.get('veracity') or 0.0
         )
+
+    if correction is not None:
+        correction = _validated_correction(item, correction)
 
     canonical_review = _is_canonical_review_item(item)
     mutations: List[Dict[str, Any]] = []

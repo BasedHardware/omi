@@ -85,6 +85,9 @@ func resultView(segment string, snap docstore.Snapshot) (shadow.PythonResult, er
 	result.PreviousSegmentID = field[string](fields, "previous_segment_id")
 	result.ConversationID = field[string](fields, "conversation_id")
 	result.LogSequence = field[int64](fields, "log_sequence")
+	if result.LogSequence > 1 && result.PreviousSegmentID == "" {
+		return shadow.PythonResult{}, errUnreadable
+	}
 	result.LateCapture = field[bool](fields, "late_capture")
 	result.CommittedAt = number(fields["committed_at"])
 	return result, nil

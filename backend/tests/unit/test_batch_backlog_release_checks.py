@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from prometheus_client import REGISTRY
 
 from database.batch_engine_pin import EXTERNAL_PIN
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
@@ -218,6 +219,68 @@ def test_an_unreadable_check_refuses_and_passes_nothing_over(world, monkeypatch,
     assert release(world) is None and world.store.rows == before
     world.refused.labels.assert_called_with('unavailable')
     monkeypatch.undo()
+
+
+class DeletedMeanwhile(Facts):
+    """The owner deletes the conversation that holds the first piece while one of the checks runs."""
+
+    def __init__(self, during):
+        super().__init__(rows=[recording(1000, 1010)])
+        self.during = during
+
+    def delete(self, check):
+        if check == self.during:  # The marker is written before the recording goes, in the same commit.
+            self.rows, self.markers = [], [marker(1000)]
+
+    def deleted_time(self, job):
+        self.delete('deleted_time')
+        return super().deleted_time(job)
+
+    def input_refusal(self, uri):
+        self.delete('input_refusal')
+        return super().input_refusal(uri)
+
+    def deletions(self, uid, limit):
+        found = super().deletions(uid, limit)
+        self.delete('deletions')
+        return found
+
+    def recordings(self, uid, start, end, limit):
+        self.delete('recordings')
+        return super().recordings(uid, start, end, limit)
+
+
+@pytest.mark.parametrize('during', ['deletions', 'deleted_time', 'input_refusal', 'recordings'])
+def test_a_deletion_that_lands_during_the_checks_is_seen(world, during):
+    del world.store.rows['jobs', 'second']
+    world.facts = DeletedMeanwhile(during)
+    assert released(world) == [] and world.store.rows['jobs', 'first']['merge_pending'] is True
+    world.passed.labels.assert_called_once_with('deletion')
+
+
+def test_a_known_deletion_costs_no_further_reads(world):
+    del world.store.rows['jobs', 'second']
+    world.facts.markers.append(marker(1000))
+    world.facts.recordings = Mock()
+    assert released(world) == []
+    world.facts.recordings.assert_not_called()
+
+
+def test_a_deletion_during_the_check_of_an_earlier_piece_is_seen(world):
+    """The markers read for the first piece serve the whole page."""
+    job(world, projection_binding={'client_device_id': PHONE, 'private_cloud_sync_enabled': True})
+    world.facts = DeletedMeanwhile('input_refusal')
+    world.facts.rows, world.facts.refusals = [], {world.store.rows['jobs', 'first']['audio_uri']: 'no_input'}
+    assert released(world) == []
+    assert [call.args[0] for call in world.passed.labels.call_args_list] == ['no_input', 'deletion']
+
+
+def test_a_piece_whose_result_already_exists_is_passed_over(world):
+    before = {'segment_id': 'first', 'log_sequence': 7}
+    put(world.store, 'results', 'first', before)
+    assert released(world) == ['second']
+    assert world.store.rows['results', 'first'] == before
+    world.passed.labels.assert_called_once_with('not_ready')
 
 
 def test_a_long_run_of_refused_pieces_does_not_block_the_account(world):
@@ -625,11 +688,12 @@ def test_the_exclusion_list_has_a_size_limit():
 @pytest.mark.parametrize(
     'fields,waits',
     [
-        ({'enqueued_at': NOW - 1}, True),
+        ({'enqueued_at': NOW - checks.MIN_WAIT_SECONDS}, True),
+        ({'enqueued_at': NOW - checks.MIN_WAIT_SECONDS + 1}, False),  # Not backlog yet: today's path.
         ({'enqueued_at': NOW}, False),
         ({}, True),  # No upload time: it cannot be shown to be later.
-        ({'enqueued_at': NOW - 1, 'fresh_capture': True}, False),
-        ({'enqueued_at': NOW - 1, 'idle_backlog': {'period': '2026-11'}}, False),
+        ({'enqueued_at': LONG_AGO, 'fresh_capture': True}, False),
+        ({'enqueued_at': LONG_AGO, 'idle_backlog': {'period': '2026-11'}}, False),
     ],
 )
 def test_what_a_release_keeps_out_of_plain_order(fields, waits):
@@ -703,6 +767,16 @@ def test_a_later_upload_passes_a_piece_the_release_left_held(world, gate_state, 
     entry = release(world)
     assert entry['segment_id'] == 'later' and 'backlog_release' not in entry
     assert world.store.rows['jobs', 'refused']['merge_pending'] is True
+
+
+@pytest.mark.parametrize('gate_state', ['open', 'closed'])
+def test_an_upload_from_just_before_the_release_keeps_its_normal_way(world, gate_state):
+    del world.store.rows['jobs', 'second']
+    gpu(world, 'yesterday', capture=2000, enqueued_at=NOW - 86400)
+    assert release(world)['segment_id'] == 'first'
+    world.store.rows['backlog_release', 'gate']['state'] = gate_state
+    entry = release(world)
+    assert entry['segment_id'] == 'yesterday' and 'backlog_release' not in entry
 
 
 def test_a_later_upload_passes_a_part_whose_earlier_part_stays_held(world):
@@ -857,3 +931,42 @@ def test_a_refused_account_of_the_front_piece_is_still_reported(world, monkeypat
         release(world)
     world.store.rows['backlog_release', 'gate']['state'] = 'open'
     assert release(world)['segment_id'] == 'second'
+
+
+def test_damaged_recording_waits_only_for_its_own_window(world):
+    row = recording(900, 1100, audio_files=[{'chunk_spans': 'z1:bad'}])
+    world.facts.rows.append(row)
+    assert released(world) == ['second']
+    world.passed.labels.assert_called_once_with('damaged')
+    assert world.store.rows['owners', KEY][checks.FIELD]['again'] is not None
+
+
+def test_deleted_damage_does_not_hold_other_audio(world):
+    world.facts.rows.append(recording(900, 1100, deleted=True, audio_files=[{'chunk_spans': 'z1:bad'}]))
+    metric = 'omi_go_batch_session_audio_damaged_total'
+    before = REGISTRY.get_sample_value(metric)
+    assert released(world) == ['second']
+    world.passed.labels.assert_called_once_with('damaged')
+    assert REGISTRY.get_sample_value(metric) == before
+
+
+def test_deleted_healthy_recording_still_counts_as_recorded(world):
+    world.facts.rows.append(recording(900, 1100, deleted=True))
+    assert released(world) == ['second']
+    world.passed.labels.assert_called_once_with('recorded')
+
+
+@pytest.mark.parametrize('keys', [[900, 1050], [900, 1020], ['bad']])
+def test_damage_past_finished_at_is_not_released(keys):
+    job = {
+        'capture_at': 1050,
+        'duration_seconds': 10,
+        'conversation_id': 'own',
+        'projection_binding': {'client_device_id': PHONE, 'target_conversation_id': 't'},
+    }
+    bad = {'started_at': 900, 'chunk_timestamps': keys, 'duration': 'bad', 'chunk_spans': 'z1:bad'}
+    facts = Facts(rows=[recording(900, 1040, audio_files=[bad])])
+    assert checks.already_recorded(facts, UID, job) is None
+    assert checks.already_recorded(facts, UID, dict(job, capture_at=4600)) is False
+    if keys == ['bad']:
+        assert checks.already_recorded(facts, UID, dict(job, capture_at=1100)) is False

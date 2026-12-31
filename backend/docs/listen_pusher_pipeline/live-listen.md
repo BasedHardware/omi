@@ -62,16 +62,9 @@ attempt and while its family circuit remains closed; later windows cannot use th
 service-VIP/no-retry/family-breaker behavior for new sockets. Attempt outcomes appear in `omi_stt_window_replica_attempts_total{outcome}`
 without IP labels.
 
-Parakeet packing is independently gated by `PARAKEET_PACKING_ENABLED=false`
-on the GPU service. When enabled, `/v1` and `/v2` historical uploads enter the
-same scheduler as live windows, one at-most-120-second GPU quantum at a time.
-Queued live windows always win the next dispatch; a running kernel cannot be
-preempted. Whole-file `/v2` speaker clustering retains the original audio and
-absolute segment times. This changes neither window session admission nor the
-2 requests / 35% capacity decision. The independent `PARAKEET_EXPLICIT_CUDA_GRAPHS`
-flag persists the existing CUDA graph selection across NeMo timestamp setup.
-The [packing runbook](../runbooks/parakeet-packing.md) owns the demand-scaler train,
-warm floor, mixed-load gates and rollback.
+Parakeet schedules whole historical uploads as backfill. Live windows have priority,
+with a starvation guard for aged backfill. Multilingual sessions follow the configured
+provider order without a separate Soniox preference.
 
 Startup continuous speech selects its first POST after
 `min(PARAKEET_WINDOW_PACE_SECONDS, PARAKEET_WINDOW_FIRST_POST_SECONDS)`
@@ -138,8 +131,7 @@ identity. Hidden state remains valid while the socket heartbeats. Stale/missing
 presence and dependency failures require a vendor. Deploy presence globally at
 zero allocation and drain older pods/sockets before admitting a canary.
 
-`STT_LIVE_DEMAND_PERCENT` and the private Firestore `stt-live-demand` cohort
-select routing membership. The old UID env list is a migration fallback only. `STT_LIVE_DEMAND_MIN_DWELL_SECONDS` defaults to 15: stable
+The private Firestore `stt-live-demand` cohort selects routing membership. The old UID env list is a migration fallback only. `STT_LIVE_DEMAND_MIN_DWELL_SECONDS` defaults to 15: stable
 hidden demand admits the existing Parakeet window leg, while visible/unknown
 or consumer demand returns to vendors immediately. Existing window allocation,
 capacity, pressure and recovery controls remain authoritative. Non-English,
@@ -587,15 +579,21 @@ no durable job, not discarded/deleted/deferred, untouched for an hour (`update_t
 refusal leaves the row as it was and logs `close=<outcome>`. The closed row has no generated summary, memories or action items.
 
 The CURRENT session's legacy live persist loop (`TranscriptProcessor.process_loop`: flag-off, resumed, custom-STT and multi-channel drains)
-classifies each Firestore write failure (`_handle_oversized_legacy_persist`, `is_permanent_firestore_write_rejection`):
+takes one batch from the buffers and keeps it apart (`unsaved_segments`) until the store confirms it, also when the conversation cannot be
+read or its row is missing. It classifies each Firestore write failure (`is_permanent_firestore_write_rejection`):
 
-- **Transient** rejections keep the whole-batch retry and the generic `Live transcript persist failed; retained ...` error.
-- **Permanent** rejections (the document-size 400, `FAILED_PRECONDITION` or `PERMISSION_DENIED`) shrink the retried batch: above
-  `LEGACY_PERSIST_SHRINK_FLOOR` (4) segments the newest tail is dropped each attempt; at or below it the batch is kept whole.
-  `omi_fallback_total{component="other",from_mode="live_transcript_persist",reason="document_size_limit"}` counts each rejection.
-- The mid-session rollover (`create_new_in_progress_conversation(rollover=True)`) is probed at most once per 60 seconds when the batch is at
-  or below the floor, or when a full-cap backlog has survived a hundred rejections (`LEGACY_PERSIST_STALL_REJECTS`). The probe keeps the
-  speech queued so it lands on the fresh generation; a failed probe is absorbed, never fatal.
+- **Transient** rejections retry it and log the generic `Live transcript persist failed; retained ...` error.
+- **Permanent** rejections (a full row or field, `FAILED_PRECONDITION` or `PERMISSION_DENIED`) leave the row for a fresh one
+  (`rollover_unwritable_conversation`) on the first refusal, then at most once per 60 seconds; the batch lands there. The recording's live
+  pointer moves with it, the displaced row is finalized, and a failed rollover is absorbed, never fatal.
+  `omi_fallback_total{component="other",from_mode="live_transcript_persist",reason="document_size_limit"}` counts each size rejection.
+- `firestore_size_limit` in `config/firestore_size_limit.py` owns every Firestore size wording (document, property, entity, request). Add new ones there.
+- The segment buffer holds 1000 lines. When it fills while a batch is unsaved, the batch stays whole and the buffer gives up its oldest
+  line. Lines given up, or still unsaved when the session ends, are logged with a count.
+- **Usage** is owed in fixed intervals (`usage_intervals.py`): numbers, hour and key are set before the first write, so a repeated write
+  counts once. A failed one is tried again on the next flush, and for about a minute after close. When the balance cannot be read, a known one
+  is counted down locally; an unknown one is not used up. Failed allowance reads back off with jitter from one minute to the normal
+  refresh time; a plan change or purchase is read at once.
 - In pusher, when the account-deletion write fence (`DestructiveOperationInProgress`) refuses a private-cloud batch upload, the session
   latches on the first refusal: the backlog and later chunks drop, one
   `Private cloud sync stopped: account writes are fenced by a destructive operation` warning is logged,
@@ -630,7 +628,7 @@ always paired in `try`/`finally`.
 ### Rolling-update socket drain
 
 The loopback-only preStop request `POST /__internal/drain?wait=true` fails readiness immediately (Listen `/v1/ready`, Pusher `/ready`). Liveness stays healthy. Both allow 20 s for endpoint removal and have 360 s pod grace.
-Listen schedules independent `1012 server restart` closes on a monotonic clock. `LISTEN_DRAIN_JITTER_SECONDS` defaults to 180 s and is capped there. Each handshake gets up to 10 s in parallel. The hook allows 220 s. Zero jitter defers closes to SIGTERM. A single writer serializes the close with session sends and ordinary teardown. The session still drains its received audio. `listen_rollout` counts these as planned. The STT and local BYOK marker changes only on TERM.
+Listen schedules independent `1012 server restart` closes on a monotonic clock. `LISTEN_DRAIN_JITTER_SECONDS` defaults to 180 s and is capped there. Each handshake gets up to 10 s in parallel. Production Listen sets 80 s, so removal, jitter and handshakes take at most 110 s before scheduling overhead. The HTTP middleware returns 504 at 120 s even though curl allows 220 s. Zero jitter defers closes to SIGTERM. A single writer serializes the close with session sends and ordinary teardown. The session still drains its received audio. `listen_rollout` counts these as planned. The STT and local BYOK marker changes only on TERM.
 If preStop fails or is skipped, TERM starts or joins the same drain. It allows up to 20 s for removal, compresses pending jitter to at most 5 s and allows up to 10 s for closes before handing off to Uvicorn. Keep Listen LB connection draining at least 300 s. The Go relay echoes Python's 1012 and waits up to 2 s for the client close before releasing TCP. Clients reconnect to a ready endpoint. A close echo acknowledges framing only.
 Pusher closes between frames with `PUSHER_DRAIN_JITTER_SECONDS` (default 180, zero defers to Uvicorn), waits up to 25 s for acknowledgments and retains its 240 s BackendConfig drain. Listen replays buffered runs on a Pusher 1012. See the [Listen restart change note](changes/2026-12-22-listen-restart.md).
 

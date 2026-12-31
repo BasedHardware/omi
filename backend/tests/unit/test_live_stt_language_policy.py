@@ -5,7 +5,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from config.stt_provider_policy import SONIOX_PROVIDER
 from tests.unit.fixtures.live_stt_registry import enabled_live_targets
 from utils.stt import language_policy
 from utils.stt import streaming as st
@@ -15,14 +14,12 @@ from utils.stt.language_policy import (
     LiveLanguageObservations,
     LiveLanguageProfile,
     classify_output,
-    hintable_allocation,
     learned_expected,
     observe_live_segments,
     record_live_connection,
     soniox_hints,
 )
 from utils.stt.live_metrics import LANGUAGE_CONSTRAINT, OUTPUT_LANGUAGE_SEGMENTS
-from utils.stt.live_rollout import window_allocation
 from utils.stt.provider_resilience import ProviderCircuitBreaker
 
 
@@ -37,10 +34,9 @@ from utils.stt.provider_resilience import ProviderCircuitBreaker
     ],
 )
 def test_session_profile(monkeypatch, language, multi, expected, group):
-    monkeypatch.setenv('STT_NON_EN_MULTI_PREFER_HINTABLE_PERCENT', '100')
     profile = LiveLanguageProfile.create(language, multi=multi, uid='stable-user')
     assert (profile.expected, profile.primary_group) == (expected, group)
-    assert profile.arm == ('hintable' if multi and group == 'non_en' else 'na')
+    assert profile.arm == ('control' if multi and group == 'non_en' else 'na')
 
 
 def test_english_only_learned_sessions_remain_english_only(monkeypatch):
@@ -55,29 +51,11 @@ def test_english_only_learned_sessions_remain_english_only(monkeypatch):
     )
     assert classify_output('hello', profile, 'en') == ('in_profile', 'en')
     assert classify_output('hola', profile, 'es') == ('out_of_profile', 'es')
-    assert soniox_hints('multi', profile) == []
-
-
-def test_hash_allocation_is_stable_and_dark_by_default(monkeypatch):
-    monkeypatch.delenv('STT_NON_EN_MULTI_PREFER_HINTABLE_PERCENT', raising=False)
-    assert not hintable_allocation('u')
-    monkeypatch.setenv('STT_NON_EN_MULTI_PREFER_HINTABLE_PERCENT', '25')
-    allocation = [hintable_allocation(str(i)) for i in range(1000)]
-    assert allocation == [hintable_allocation(str(i)) for i in range(1000)]
-    assert 200 < sum(allocation) < 300
-    assert not hintable_allocation(None)
-
-
-def test_hintable_bucket_has_an_independent_salt(monkeypatch):
-    monkeypatch.setenv('STT_CONNECT_ORDER_FROM_CONFIG', 'true')
-    monkeypatch.setenv('STT_NON_EN_MULTI_PREFER_HINTABLE_PERCENT', '50')
-    monkeypatch.setenv('PARAKEET_WINDOW_ALLOCATION_PERCENT', '50')
-    assert any(hintable_allocation(str(uid)) != window_allocation(str(uid)) for uid in range(100))
+    assert soniox_hints('multi', profile) == ['en']
 
 
 @pytest.mark.parametrize('surface', ['multi_channel', 'custom_stt', 'byok'])
 def test_out_of_scope_sessions_keep_the_existing_selection_and_hints(monkeypatch, surface):
-    monkeypatch.setenv('STT_NON_EN_MULTI_PREFER_HINTABLE_PERCENT', '100')
     monkeypatch.setenv('SONIOX_API_KEY', 'local-test-key')
     monkeypatch.setattr(st, 'stt_service_models', ['modulate-velma-2', 'soniox'])
     profile = LiveLanguageProfile.create('pt', multi=True, uid=surface, in_scope=False)
@@ -145,13 +123,12 @@ def test_learned_language_equivalents_share_one_profile_slot():
 
 def test_english_primary_uses_learned_non_en_arm_and_flag_off(monkeypatch):
     sessions = [{'pt': 7, 'en': 3}] * 3
-    monkeypatch.setenv('STT_NON_EN_MULTI_PREFER_HINTABLE_PERCENT', '100')
     monkeypatch.setenv('STT_LEARNED_LANGUAGE_PROFILE', 'true')
     learned = LiveLanguageProfile.create('en', multi=True, uid='u', learned_sessions=sessions)
     assert (learned.expected, learned.primary_group, learned.arm, learned.source) == (
         ('pt', 'en'),
         'non_en',
-        'hintable',
+        'control',
         'learned',
     )
     assert soniox_hints('multi', learned) == ['pt', 'en']
@@ -163,47 +140,20 @@ def test_english_primary_uses_learned_non_en_arm_and_flag_off(monkeypatch):
         'na',
         'declared',
     )
-    assert soniox_hints('multi', declared) == []
+    assert soniox_hints('multi', declared) == ['en']
 
 
 @pytest.mark.parametrize('configured_order', ['true', 'false'])
-def test_hintable_arm_prefers_soniox_but_respects_exclude_key_and_breaker(monkeypatch, configured_order):
+def test_non_en_multi_keeps_configured_provider_order(monkeypatch, configured_order):
     monkeypatch.setenv('STT_CONNECT_ORDER_FROM_CONFIG', configured_order)
-    monkeypatch.setenv('STT_NON_EN_MULTI_PREFER_HINTABLE_PERCENT', '100')
     monkeypatch.setenv('SONIOX_API_KEY', 'local-test-key')
     monkeypatch.setattr(st, 'stt_service_models', ['modulate-velma-2', 'soniox'])
-    circuit = ProviderCircuitBreaker(failure_threshold=1, cooldown_seconds=30)
-    monkeypatch.setattr(st, '_soniox_circuit', circuit)
-    profile = LiveLanguageProfile.create('pt', multi=True, uid='u')
-    selected = lambda **kwargs: st.get_stt_service_for_language('pt', language_profile=profile, **kwargs)[0]
-    assert selected() == st.STTService.soniox
-    assert selected(exclude=frozenset({SONIOX_PROVIDER})) == st.STTService.modulate
-    monkeypatch.setenv('SONIOX_API_KEY', '')
-    assert selected() == st.STTService.modulate
-    monkeypatch.setenv('SONIOX_API_KEY', 'local-test-key')
-    circuit.record_failure()
-    assert selected() == st.STTService.modulate
-    account_circuit = ProviderCircuitBreaker(failure_threshold=1, cooldown_seconds=30)
-    monkeypatch.setattr(st, '_soniox_circuit', account_circuit)
-    account_circuit.record_account_rejection()
-    assert selected() == st.STTService.modulate
-    monkeypatch.setenv('STT_NON_EN_MULTI_PREFER_HINTABLE_PERCENT', '0')
     control = LiveLanguageProfile.create('pt', multi=True, uid='u')
     assert control.arm == 'control'
     assert st.get_stt_service_for_language('pt', language_profile=control)[0] == st.STTService.modulate
 
 
-def test_hintable_arm_respects_provider_enablement(monkeypatch):
-    monkeypatch.setenv('STT_NON_EN_MULTI_PREFER_HINTABLE_PERCENT', '100')
-    monkeypatch.setenv('SONIOX_API_KEY', 'local-test-key')
-    monkeypatch.setattr(st, 'stt_service_models', ['modulate-velma-2', 'soniox'])
-    monkeypatch.setattr(language_policy, 'provider_is_enabled', lambda provider, _surface: provider != SONIOX_PROVIDER)
-    profile = LiveLanguageProfile.create('pt', multi=True, uid='u')
-    assert st.get_stt_service_for_language('pt', language_profile=profile)[0] == st.STTService.modulate
-
-
 def test_explicit_parakeet_preference_keeps_existing_fallback_order(monkeypatch):
-    monkeypatch.setenv('STT_NON_EN_MULTI_PREFER_HINTABLE_PERCENT', '100')
     monkeypatch.setenv('SONIOX_API_KEY', 'local-test-key')
     monkeypatch.setenv('HOSTED_PARAKEET_API_URL', 'http://local-test.invalid')
     monkeypatch.setattr(st, 'stt_service_models', ['modulate-velma-2', 'soniox', 'parakeet'])
@@ -432,3 +382,63 @@ def test_provider_metadata_reports_conformance_but_only_long_text_votes():
         observations.observe({'text': text, '_provider_language': 'ja'}, 'soniox', None)
     assert observations.out_codes == {'ja': 3}
     assert observations.language_counts == {'ja': 1}
+
+
+def test_conversation_majority_keeps_primary_and_changes_only_on_sustained_speech():
+    state = SimpleNamespace(current='first')
+    profile = LiveLanguageProfile.create('en-US', multi=True, uid='u', current_conversation_id=lambda: state.current)
+    observations = LiveLanguageObservations(profile)
+
+    def final(code, text='sample', owner='first'):
+        segment = {'text': text, '_provider_language': code, '_conversation_id': owner}
+        observations.observe(segment, 'soniox', None)
+        assert segment == {'text': text, '_conversation_id': owner}
+
+    for _ in range(4):
+        final('ru-RU')
+    final('ja', 'はい')
+    assert soniox_hints('multi', profile) == ['en']
+    final('ru')
+    assert soniox_hints('multi', profile) == ['en', 'ru']
+    for _ in range(3):
+        final('es')
+    assert soniox_hints('multi', profile) == ['en', 'ru', 'es']
+    for _ in range(6):
+        final('es')
+    assert soniox_hints('multi', profile) == ['en', 'es']
+    assert profile.expected == ('en',)
+    assert not observations.language_counts  # short words never enter the learned account profile
+    state.current = 'second'
+    assert soniox_hints('multi', profile) == ['en']
+    for _ in range(9):
+        final('es')  # delayed from first
+        final('es', owner=None)  # no capture proof
+    final('es', owner='second')
+    assert soniox_hints('multi', profile) == ['en']
+
+
+def test_undetermined_words_age_the_vote_without_promoting_noise():
+    profile = LiveLanguageProfile.create('multi', multi=True, uid='u', current_conversation_id=lambda: 'active')
+    observations = LiveLanguageObservations(profile)
+    for _ in range(9):
+        observations.observe({'text': 'a', '_provider_language': 'es', '_conversation_id': 'active'}, 'soniox', None)
+    assert soniox_hints('multi', profile) == []
+    for code in ('ur', 'hi', 'ur', 'hi', 'ur', 'hi', 'ur'):
+        observations.observe(
+            {'text': 'sample', '_provider_language': code, '_conversation_id': 'active'}, 'soniox', None
+        )
+    assert soniox_hints('multi', profile) == ['hi', 'ur']
+    for code in ('xx', 'multi', None, {}, 'und', None, None, None, None):
+        observations.observe(
+            {'text': 'sample', '_provider_language': code, '_conversation_id': 'active'}, 'soniox', None
+        )
+    assert soniox_hints('multi', profile) == []
+
+
+@pytest.mark.parametrize('multi,in_scope', [(False, True), (True, False)])
+def test_language_votes_exclude_single_and_unmanaged_sessions(multi, in_scope):
+    profile = LiveLanguageProfile.create(
+        'en', multi=multi, uid='u', in_scope=in_scope, current_conversation_id=lambda: 'a'
+    )
+    assert profile.conversation is None
+    assert soniox_hints('multi' if multi else 'en', profile) == ([] if multi else ['en'])

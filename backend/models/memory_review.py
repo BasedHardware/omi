@@ -6,6 +6,18 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 
+def is_review_target(item: Dict[str, Any], target: object) -> bool:
+    # A canonical review owns only its revision-pinned source. Legacy
+    # reviews can instead refine one of the explicitly conflicting facts.
+    conflicts: object = item.get("conflict_with") if item.get("authority") != "canonical_memory" else None
+    return (
+        isinstance(target, str)
+        and bool(target.strip())
+        and "/" not in target
+        and (target == item.get("fact_id") or (isinstance(conflicts, list) and target in conflicts))
+    )
+
+
 def build_memory_review_conflict(
     *,
     fact: Dict[str, Any],
@@ -58,4 +70,4 @@ def build_memory_review_conflict(
     return item
 
 
-__all__ = ["build_memory_review_conflict"]
+__all__ = ["build_memory_review_conflict", "is_review_target"]

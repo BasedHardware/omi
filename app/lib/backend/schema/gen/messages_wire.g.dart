@@ -427,6 +427,7 @@ class GeneratedMessage {
   final DateTime createdAt;
   final String? dataProtectionLevel;
   final DateTime? deliveredAt;
+  final String? deliveryError;
   final String? deliveryStatus;
   final GeneratedChatEvidenceEnvelope? evidence;
   final List<GeneratedFileChat> files;
@@ -461,6 +462,7 @@ class GeneratedMessage {
     required this.createdAt,
     this.dataProtectionLevel,
     this.deliveredAt,
+    this.deliveryError,
     this.deliveryStatus,
     this.evidence,
     this.files = const [],
@@ -497,6 +499,7 @@ class GeneratedMessage {
       createdAt: _required(_readFieldValue<DateTime>(_readField(json, const ["created_at"]), "created_at", _readDateTime, requiredField: true, nullable: false), "created_at"),
       dataProtectionLevel: _readFieldValue<String>(_readField(json, const ["data_protection_level"]), "data_protection_level", _readString, requiredField: false, nullable: true),
       deliveredAt: _readFieldValue<DateTime>(_readField(json, const ["delivered_at"]), "delivered_at", _readDateTime, requiredField: false, nullable: true),
+      deliveryError: _readFieldValue<String>(_readField(json, const ["delivery_error"]), "delivery_error", _readString, requiredField: false, nullable: true),
       deliveryStatus: _readFieldValue<String>(_readField(json, const ["delivery_status"]), "delivery_status", _readString, requiredField: false, nullable: true),
       evidence: _readFieldValue<GeneratedChatEvidenceEnvelope>(_readField(json, const ["evidence"]), "evidence", (value) => _readObject(value, GeneratedChatEvidenceEnvelope.fromJson), requiredField: false, nullable: true),
       files: _required(_readFieldValue<List<GeneratedFileChat>>(_readField(json, const ["files"]), "files", (value) => _readObjectList(value, GeneratedFileChat.fromJson), requiredField: false, nullable: false, defaultValue: const []), "files"),
@@ -534,6 +537,7 @@ class GeneratedMessage {
       'created_at': createdAt.toUtc().toIso8601String(),
       'data_protection_level': dataProtectionLevel,
       'delivered_at': deliveredAt?.toUtc().toIso8601String(),
+      'delivery_error': deliveryError,
       'delivery_status': deliveryStatus,
       'evidence': evidence?.toJson(),
       'files': files.map((value) => value.toJson()).toList(),
@@ -572,6 +576,7 @@ class GeneratedResponseMessage {
   final DateTime createdAt;
   final String? dataProtectionLevel;
   final DateTime? deliveredAt;
+  final String? deliveryError;
   final String? deliveryStatus;
   final GeneratedChatEvidenceEnvelope? evidence;
   final List<GeneratedFileChat> files;
@@ -607,6 +612,7 @@ class GeneratedResponseMessage {
     required this.createdAt,
     this.dataProtectionLevel,
     this.deliveredAt,
+    this.deliveryError,
     this.deliveryStatus,
     this.evidence,
     this.files = const [],
@@ -644,6 +650,7 @@ class GeneratedResponseMessage {
       createdAt: _required(_readFieldValue<DateTime>(_readField(json, const ["created_at"]), "created_at", _readDateTime, requiredField: true, nullable: false), "created_at"),
       dataProtectionLevel: _readFieldValue<String>(_readField(json, const ["data_protection_level"]), "data_protection_level", _readString, requiredField: false, nullable: true),
       deliveredAt: _readFieldValue<DateTime>(_readField(json, const ["delivered_at"]), "delivered_at", _readDateTime, requiredField: false, nullable: true),
+      deliveryError: _readFieldValue<String>(_readField(json, const ["delivery_error"]), "delivery_error", _readString, requiredField: false, nullable: true),
       deliveryStatus: _readFieldValue<String>(_readField(json, const ["delivery_status"]), "delivery_status", _readString, requiredField: false, nullable: true),
       evidence: _readFieldValue<GeneratedChatEvidenceEnvelope>(_readField(json, const ["evidence"]), "evidence", (value) => _readObject(value, GeneratedChatEvidenceEnvelope.fromJson), requiredField: false, nullable: true),
       files: _required(_readFieldValue<List<GeneratedFileChat>>(_readField(json, const ["files"]), "files", (value) => _readObjectList(value, GeneratedFileChat.fromJson), requiredField: false, nullable: false, defaultValue: const []), "files"),
@@ -682,6 +689,7 @@ class GeneratedResponseMessage {
       'created_at': createdAt.toUtc().toIso8601String(),
       'data_protection_level': dataProtectionLevel,
       'delivered_at': deliveredAt?.toUtc().toIso8601String(),
+      'delivery_error': deliveryError,
       'delivery_status': deliveryStatus,
       'evidence': evidence?.toJson(),
       'files': files.map((value) => value.toJson()).toList(),

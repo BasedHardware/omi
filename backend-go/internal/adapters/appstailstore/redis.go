@@ -2,6 +2,7 @@ package appstailstore
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"time"
@@ -152,5 +153,5 @@ func (s Store) Claim(ctx context.Context, c apix.Call, digest string, ttl time.D
 	if err := c.Err(); err != nil {
 		return false, err
 	}
-	return s.Redis.SetNX(ctx, s.Prefix+"omi-plugin-transport:nonce:"+digest, "1", ttl)
+	return s.Redis.Claim(ctx, s.Prefix+"omi-plugin-transport:nonce:"+digest, rand.Text(), ttl)
 }

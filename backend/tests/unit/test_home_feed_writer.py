@@ -54,6 +54,17 @@ def test_source_preconditions_positions_and_fields_are_preserved():
     assert control.update.fields['ready'].boolean_value is False
 
 
+def test_player_only_commit_keeps_home_and_list_versions():
+    files = Value(array_value={'values': []})
+    sound = dict(audio_files=files, recording_pieces=files)
+    writes = [update(cid='recording', audio_files=files), update(**sound)]
+    request = {'database': 'projects/p/databases/(default)', 'writes': writes}
+    prepared, count = augment_commit(request)
+    assert count == 2 and prepared is request
+    mixed = update(**sound, user_title=Value(string_value='New title'))
+    assert 'home_source_version' in writer.augment_home_writes([mixed])[0].update.fields
+
+
 def test_parking_a_recording_does_not_stamp_it_but_mixed_content_still_does():
     fields = dict(v3_pending=Value(boolean_value=False), v3_owner_deleted=Value(boolean_value=True))
     source = update(**fields)

@@ -144,7 +144,10 @@ async def execute_chat_completion(
     if single_dispatch_flex:
         max_provider_attempts = 1
     # The builder durably claims only one paid attempt for a live title.
-    if current_attempt() is not None or resolved_route.active_route.lane_id == 'omi:auto:conversation-v3-live-title':
+    if current_attempt() is not None or resolved_route.active_route.lane_id in {
+        'omi:auto:conversation-v3-live-title',
+        'omi:auto:conversation-v3-early-name',
+    }:
         max_provider_attempts = 1
     serving_route = _select_serving_route(resolved_route)
     if serving_route.lane_id in DREAM_LANES:
@@ -977,6 +980,7 @@ async def _attempt_provider(
                     route_artifact_id=route.route_artifact_id,
                     fallback_reason=fallback_reason.value if fallback_reason is not None else None,
                     retry_ordinal=retry_ordinal,
+                    flex_fallback=not flex_attempt and flex_attempts > 0,
                     outcome='success',
                     error_class='none',
                     metadata=response.accounting,
@@ -1002,6 +1006,7 @@ async def _attempt_provider(
                     route_artifact_id=route.route_artifact_id,
                     fallback_reason=fallback_reason.value if fallback_reason is not None else None,
                     retry_ordinal=retry_ordinal,
+                    flex_fallback=not flex_attempt and flex_attempts > 0,
                     outcome='error',
                     error_class=exc.failure_class.value,
                     metadata=exc.accounting,
@@ -1013,6 +1018,13 @@ async def _attempt_provider(
                 # when it occurs, even if a subsequent Flex retry succeeds.
                 if rejected:
                     flex_admission.gate.fallbacks += 1
+                    if route.lane_id in (OUTLINE_LANE, V3_SUMMARY_LANE) and exc.flex_429_diagnostics:
+                        logger.info(
+                            'llm_gateway_flex_429 lane=%s attempt=%d %s',
+                            route.lane_id,
+                            flex_attempts,
+                            exc.flex_429_diagnostics,
+                        )
                 if single_dispatch_flex:
                     FLEX_FIRST_TOTAL.labels(
                         lane_id=route.lane_id, outcome=FlexFirstOutcome.STOPPED_AFTER_ERROR.value
@@ -1075,6 +1087,7 @@ async def _attempt_provider(
                     route_artifact_id=route.route_artifact_id,
                     fallback_reason=fallback_reason.value if fallback_reason is not None else None,
                     retry_ordinal=retry_ordinal,
+                    flex_fallback=not flex_attempt and flex_attempts > 0,
                     outcome='cancelled',
                     error_class='client_cancelled',
                     usage_status=UsageStatus.INDETERMINATE,
@@ -1090,6 +1103,7 @@ async def _attempt_provider(
                     route_artifact_id=route.route_artifact_id,
                     fallback_reason=fallback_reason.value if fallback_reason is not None else None,
                     retry_ordinal=retry_ordinal,
+                    flex_fallback=not flex_attempt and flex_attempts > 0,
                     outcome='error',
                     error_class='unexpected_provider_error',
                     usage_status=UsageStatus.INDETERMINATE,

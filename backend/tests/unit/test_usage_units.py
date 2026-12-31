@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from tests.unit.fixtures.cap_rollout import full_cap_dispatch_rollout  # noqa: F401
 
@@ -285,6 +285,12 @@ def test_sync_marker_and_nested_usage_share_transaction_with_monthly_total(units
     assert not user_usage.update_hourly_usage_once('u', date, {'transcription_seconds': 60}, 'capture', **kwargs)
     assert store.writes == 3
     assert store.docs['users/u/hourly_usage/2026-10-01-08']['plan_usage']['plus']['transcription_seconds'] == 60
+    assert 'expires_at' not in store.docs['users/u/sync_content_ledger/capture']
+    expiry = date + timedelta(days=2)
+    assert user_usage.update_hourly_usage_once(
+        'u', date, {'transcription_seconds': 5}, 'live', marker_expires_at=expiry, **kwargs
+    )
+    assert store.docs['users/u/sync_content_ledger/live']['expires_at'] == expiry
 
 
 def test_live_funding_follows_serving_provider_not_other_byok_keys(monkeypatch):

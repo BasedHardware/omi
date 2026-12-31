@@ -78,7 +78,7 @@ class _DocumentPath:
         self.id = 'user-1'
 
     def collection(self, name):
-        if name == 'pipeline_ledger':
+        if name in ('pipeline_ledger', 'deleted_conversations', 'recording_facts'):
             return _DocumentPath(_ConversationRef(_Snapshot(None, exists=False)), account=False)
         return self
 
@@ -433,6 +433,7 @@ def test_processing_transaction_reloads_user_fields_when_firestore_retries(monke
 
 
 def test_title_mutation_records_a_durable_override(monkeypatch):
+    monkeypatch.setattr(conversations_db.firestore, "transactional", lambda fn: fn)
     ref = _ConversationRef(_Snapshot({'id': 'conversation-1'}))
     monkeypatch.setattr(conversations_db, 'db', _Firestore(ref))
 

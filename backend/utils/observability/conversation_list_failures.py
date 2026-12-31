@@ -1,0 +1,112 @@
+"""Low-volume JSON warnings for failed conversation lists. Never include request or exception text."""
+
+import json
+import sys
+import time
+
+from fastapi import Request
+from google.api_core.exceptions import DeadlineExceeded
+
+from database.conversation_markers import ConversationMarkersUnavailable, MarkerReadUnavailable, PartialMarkerCheck
+from database.transcript_multipart import MultipartReadExpired
+from utils.other.list_budget import REQUEST_STARTED_MONOTONIC_STATE_KEY, ListReadBudgetExhausted
+
+
+def failure_fields(error: BaseException | None) -> dict:
+    # Follow explicit causes through HTTP and tool wrappers, like the external list counter.
+    operation = reason = 'unknown'
+    attempt = checked = first_timeout = None
+    disclosure = False
+    for _ in range(8):
+        if error is None:
+            break
+        if isinstance(error, MarkerReadUnavailable) and attempt is None:
+            operation = {
+                'probe': 'marker_probe',
+                'query': 'marker_query',
+                'batch_get': 'marker_batch_get',
+            }.get(error.operation, 'marker_unknown')
+            attempt = error.attempt
+            first_timeout = error.first_timeout_operation
+            checked = len(error.checked) if isinstance(error, PartialMarkerCheck) else 0
+            disclosure = error.in_disclosure
+        elif isinstance(error, ConversationMarkersUnavailable) and operation == 'unknown':
+            operation = 'source_batch_get' if error.operation == 'source_batch_get' else 'visibility'
+        elif isinstance(error, MultipartReadExpired):
+            operation = 'multipart'
+        elif isinstance(error, ListReadBudgetExhausted):
+            reason = {'deadline': 'budget_deadline', 'documents': 'budget_documents'}.get(error.reason, 'budget_other')
+        elif isinstance(error, DeadlineExceeded):
+            reason = 'firestore_deadline'
+            break
+        elif isinstance(error, TimeoutError):
+            reason = 'timeout'
+        error = error.__cause__
+    return {
+        'operation': operation,
+        'reason': reason,
+        'marker_attempt': attempt,
+        'first_marker_timeout': first_timeout,
+        'checked_before_failure': checked,
+        'disclosure_markers': disclosure,
+    }
+
+
+def page_shape(request: Request, default_limit: int) -> dict:
+    # Dependencies can fail before query validation. Only retain bounded, typed values.
+    params = request.query_params
+    limit = params.get('limit', str(default_limit))
+    offset = params.get('offset')
+    if 'cursor' in params:
+        paging = 'cursor'
+    elif offset is None:
+        paging = 'first'
+    elif offset.isascii() and offset.isdecimal():
+        paging = 'offset' if offset.strip('0') else 'offset_zero'
+    else:
+        paging = 'unknown'
+    transcript = params.get('include_transcript', 'false').lower()
+    return {
+        'limit': int(limit) if len(limit) <= 4 and limit.isascii() and limit.isdecimal() else None,
+        'paging': paging,
+        'transcript': {'true': True, '1': True, 'false': False, '0': False}.get(transcript),
+    }
+
+
+def record_developer_list_failure(request: Request, error: BaseException) -> None:
+    _record_list_failure(
+        request,
+        error,
+        default_limit=25,
+        event='developer_conversation_list_503',
+        stage=getattr(request.state, 'developer_list_stage', 'dependency'),
+        # A truncated scan can consume the original SDK error before the route raises budget exhaustion.
+        budget_rpc_deadline=getattr(request.state, 'developer_list_deadline', None),
+    )
+
+
+def record_mcp_list_failure(request: Request, error: BaseException) -> None:
+    _record_list_failure(
+        request,
+        error,
+        default_limit=100,
+        event='mcp_conversation_list_503',
+        handler_entered=getattr(request.state, 'mcp_list_entered', False),
+    )
+
+
+def _record_list_failure(request: Request, error: BaseException, *, default_limit: int, **fields) -> None:
+    """Emit one structured event even for dependency failures. Plain text logs are sampled."""
+    started = getattr(request.state, REQUEST_STARTED_MONOTONIC_STATE_KEY, None)
+    event = {
+        **fields,
+        'severity': 'WARNING',
+        'elapsed_ms': round((time.monotonic() - started) * 1000) if started is not None else None,
+        **page_shape(request, default_limit=default_limit),
+        **failure_fields(error),
+    }
+    try:
+        sys.stdout.write(json.dumps(event, separators=(',', ':')) + '\n')
+        sys.stdout.flush()
+    except (OSError, ValueError):
+        pass  # A closed log sink must preserve the original HTTP response.

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/userstore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/users"
@@ -22,11 +23,18 @@ func TestGeolocationCacheWritesAndDeduplicates(t *testing.T) {
 	if unchanged, err := store.CacheGeolocation(t.Context(), call, location); err != nil || unchanged {
 		t.Fatalf("first location update: unchanged=%t err=%v", unchanged, err)
 	}
+	key := "users:" + uid + ":geolocation"
+	if set, err := cache.Expire(t.Context(), key, time.Minute); err != nil || !set {
+		t.Fatalf("shorten expiry: set=%t err=%v", set, err)
+	}
 	address = "Ignored change"
 	if unchanged, err := store.CacheGeolocation(t.Context(), call, location); err != nil || !unchanged {
 		t.Fatalf("duplicate location update: unchanged=%t err=%v", unchanged, err)
 	}
-	raw, ok, err := cache.Get(t.Context(), "users:"+uid+":geolocation")
+	if ttl, _, _, err := cache.TTL(t.Context(), key); err != nil || ttl < 29*time.Minute || ttl > 30*time.Minute {
+		t.Fatalf("renewed expiry: ttl=%v err=%v", ttl, err)
+	}
+	raw, ok, err := cache.Get(t.Context(), key)
 	if err != nil || !ok {
 		t.Fatalf("read location: present=%t err=%v", ok, err)
 	}

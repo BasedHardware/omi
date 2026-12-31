@@ -56,12 +56,12 @@ func decodeQueryField(field string) string {
 		}
 		field = field[1:]
 	}
-	return replaceInvalidQueryUTF8(decoded.String())
+	return ReplaceInvalidUTF8(decoded.String())
 }
 
-// Python emits one replacement per invalid UTF-8 subsequence. When a valid
-// leading prefix is cut short, consume the prefix and leave the next byte.
-func replaceInvalidQueryUTF8(field string) string {
+// ReplaceInvalidUTF8 matches Python's replacement decoding of URL components:
+// emit one replacement per invalid subsequence, including truncated prefixes.
+func ReplaceInvalidUTF8(field string) string {
 	if utf8.ValidString(field) {
 		return field
 	}
