@@ -198,7 +198,7 @@ def test_partial_probe_keeps_verified_cut_and_commits(monkeypatch, failure):
     extra = Doc('extra', record())
     if failure == 'pages':
         far = AT - timedelta(days=3)
-        probe = [Doc(str(i), dict(started_at=far, deleted_spans=[dict(start=far, end=far)])) for i in range(65)]
+        probe = [Doc(str(i), dict(started_at=far, deleted_spans=[dict(start=far, end=far)])) for i in range(129)]
         window = [Doc(str(i), dict(started_at=AT)) for i in range(8 * 129 - 1)]
         client = Client(probe, [*window, PROOF], marker=PERSON)
     else:

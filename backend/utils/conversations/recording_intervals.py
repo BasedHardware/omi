@@ -69,8 +69,23 @@ class Sources(dict):
 def has_sync(row):
     lines = row.get('transcript_segments')
     if not isinstance(lines, list):
-        return bool(row.get('sync_content_revision') or row.get('sync_live_target') is False)
+        return (
+            row.get('has_sync_speech') is not False
+            or bool(row.get('sync_content_revision'))
+            or row.get('sync_live_target') is False
+        )
     return any(isinstance(s, dict) and sync_repeats.is_sync(s, row) for s in lines)
+
+
+def needs_evidence(row, *, cards=False):
+    # Legacy projections without source references never opted into copy checks.
+    return has_sync(row) and bool(
+        isinstance(row.get('transcript_segments'), list)
+        or (cards and 'transcript_segments' not in row and row.get('v3_recording_ids'))
+        or row.get('has_sync_speech') is True
+        or row.get('sync_content_revision')
+        or row.get('sync_live_target') is False
+    )
 
 
 def live_batch(row, source):
@@ -79,6 +94,7 @@ def live_batch(row, source):
         source is not None
         and source.get('record_lane_owner') == 'batch_live_v1'
         and source.get('recording') is True
+        and source.get('has_sync_speech') is not True
         and not source.get('sync_merged_into')
         and not source.get('sync_merged_from')
         and source.get('sync_live_target') is not False
@@ -209,9 +225,7 @@ def _interval_state(raw, cuts):
 
 def evidence(uid, rows, *, client=None, budget=None, cards=False, versions=None, transaction=None, prefetched=None):
     """Incomplete sources still prove what they hold. Two separate queries include documents that lack the other field."""
-    targets = [
-        r for r in rows if has_sync(r) or (cards and 'transcript_segments' not in r and r.get('v3_recording_ids'))
-    ]
+    targets = [r for r in rows if needs_evidence(r, cards=cards)]
     if not targets and transaction is None:
         return {}
 
@@ -247,19 +261,23 @@ def evidence(uid, rows, *, client=None, budget=None, cards=False, versions=None,
         overflow = recheck is not None and recheck['bounded']
         # Only successful probes can be repeated after a bounded wait for unavailable evidence.
         probes = []
+        # An exhaustive cut query fences additions too. For the builder, allow one
+        # window page per field before paying for a day of unrelated conversations
+        # twice. Home's prefetch and document reservation stay at 65 per field.
+        probe_limit = _LIMIT if versions is not None else 65
         for field in recheck.get('probes', PROBE_FIELDS) if recheck else PROBE_FIELDS:
             try:
                 if prefetched is not None and versions is None and transaction is None and field in prefetched:
                     docs = prefetched[field]
                 else:
-                    docs = read(coll.where(filter=FieldFilter(field, '!=', [])), 65, field)
+                    docs = read(coll.where(filter=FieldFilter(field, '!=', [])), probe_limit, field)
             except _READ_ERRORS:
                 if transaction is not None:
                     raise
                 loaded.incomplete = loaded.retryable = True
                 continue
             probes.append(field)
-            overflow |= len(docs) == 65
+            overflow |= len(docs) == probe_limit
             found.update((doc.id, doc) for doc in docs)
         if not found and versions is None:
             return loaded
@@ -270,6 +288,10 @@ def evidence(uid, rows, *, client=None, budget=None, cards=False, versions=None,
             windows = [(left, right)]
         pages = recheck.get('pages', _PAGES) if recheck else _PAGES
         window_ids = set()
+        if recheck and overflow and not recheck['bounded']:
+            # The previously exhaustive query no longer fits. Replan without
+            # scanning a window that could never satisfy this commit fence.
+            return None
         if overflow:
             query = coll.where(filter=FieldFilter('started_at', '>=', left - timedelta(days=1)))
             query = query.where(filter=FieldFilter('started_at', '<=', right)).order_by('started_at')
@@ -401,6 +423,10 @@ def evidence(uid, rows, *, client=None, budget=None, cards=False, versions=None,
             return None
         loaded.incomplete = True
         return loaded
+
+
+def unavailable(sources):
+    return can_retry(sources) or getattr(sources, 'incomplete', False)
 
 
 def can_retry(sources):
@@ -638,12 +664,21 @@ def builder_evidence(uid, eligible, existing, recordings, *, derive, page=None, 
     by_recording = dict.fromkeys(recordings, sources)
     held = set()
     now = datetime.now(timezone.utc)
+    retries = {}
     for row in fresh:
         probe, local = versions, sources
         if len(fresh) > 1 and (local is None or (probe and probe.get('unread'))):
-            probe = {}
-            local = evidence(uid, [row], versions=probe)
-        elif local and len(fresh) > 1:
+            # A failed transcript fetch may be outside this recording. Retry
+            # once per distinct interval, keeping its own commit fence.
+            try:
+                window = _row_window(row, cards=False)
+            except (KeyError, TypeError, ValueError, OverflowError):
+                window = row['id']
+            if window not in retries:
+                probe = {}
+                retries[window] = probe, evidence(uid, [row], versions=probe)
+            probe, local = retries[window]
+        if local and len(fresh) > 1:
             # Share marker reads, but a failed marker affects only rows matching that marker.
             local = copy(local)
         _, omitted = selection(row, local, existing=existing, new_card=True)

@@ -290,6 +290,9 @@ def reprocess_one(observed, *, decode, encode, cas, transcribe, speech_seconds=N
                 'transcript_segments_compressed': True,
                 MARKER: {'operation': OPERATION, 'state': 'filled'},
             }
+            # The recovery projection lacks the recording metadata for classifying batch units.
+            if any(str(s.get('speaker_id_scope') or '').startswith(('sync:', 'final:batch:')) for s in segments):
+                patch['has_sync_speech'] = True
             result = 'filled'
     except AuthorityBlocked:
         return 'authority_blocked'

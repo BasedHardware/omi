@@ -451,11 +451,11 @@ def defer_held_offer(tx: FirestoreTransaction, key: str, original: dict, now: fl
 
 
 def defer_held_rejoin(tx: FirestoreTransaction, uid: str, conversation_id: str, fields: dict) -> None:
-    # Flush performs privacy reads before staging any writes. Keep the general
-    # patch API closed and use an update (never a set) for this existing row.
+    # Flush checks privacy before updating the existing row. Keep the general patch API closed.
     allowed = {
         'transcript_segments',
         'transcript_segments_compressed',
+        'has_sync_speech',
         'local_replay_unit_ids',
         'structured.title',
         'structured.overview',

@@ -12,6 +12,7 @@ from utils.home_feed.projection import reveal_display, seal_display
 from utils.home_feed.card_content import SCHEMA
 from utils.conversations.home_titles import summary_owed
 from utils.conversations.summary_delivery import present
+from utils.conversations.v3 import sync_repeats
 
 HEADER = 'X-Omi-Home-List-Transcript'
 VERSION = '1'
@@ -34,6 +35,34 @@ def owner_certified(uid: str) -> bool:
     # Match the Home visibility index bucket calculation with an independent salt.
     digest = sha256(f'home-list-transcript-v1:{uid}'.encode()).digest()
     return int.from_bytes(digest[:4], 'big') / 2**32 * 100 < percent
+
+
+def clear_derived(data: dict[str, Any]) -> None:
+    """A processing snapshot or metadata patch cannot certify the stored transcript."""
+    for field in (FIELD, SOURCE_VERSION, 'home_list_transcript_evidence', 'has_sync_speech'):
+        data.pop(field, None)
+    if 'transcript_segments' in data:
+        data['has_sync_speech'] = True  # An opaque replacement stays unclassified.
+
+
+def prepare(
+    uid: str,
+    data: dict[str, Any],
+    conversation_state: Mapping[str, Any] | None,
+    home_list_context: Mapping[str, Any] | None,
+) -> str | None:
+    """Derive both list hints from the final canonical segments before encoding."""
+    final = {**(conversation_state or {}), **data}
+    # A transcript-only patch may retain a live target. Treat mixed batch and
+    # streaming scopes conservatively when the target metadata is unavailable.
+    if conversation_state is None and 'sync_live_target' not in final and not final.get('sync_content_revision'):
+        final['sync_live_target'] = True
+    data['has_sync_speech'] = any(sync_repeats.is_sync(s, final) for s in data['transcript_segments'])
+    # Only private rows are inline. Avoid duplicating independently erasable lake content.
+    home = data if home_list_context is None else home_list_context
+    if home.get('visibility') == 'private' and home.get('status') == 'completed' and not home.get('is_locked'):
+        return stamp(uid, data['transcript_segments'], preview_needed=shows_preview(home))
+    return None
 
 
 def stamp(uid: str, segments: Sequence[Any], *, preview_needed: bool) -> str | None:

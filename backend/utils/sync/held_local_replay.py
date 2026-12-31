@@ -539,6 +539,7 @@ def _stage_rejoin(tx: FirestoreTransaction, uid: str, plan: _ReplayWrite) -> Non
     recurring_voice_privacy.filter_processing_write(tx.transaction, user, encoded)
     patch['transcript_segments'] = encoded['transcript_segments']
     patch['transcript_segments_compressed'] = encoded['transcript_segments_compressed']
+    patch['has_sync_speech'] = True
     defer_held_rejoin(tx, uid, cid, home_visibility_index.stamp(patch, current))
 
 
