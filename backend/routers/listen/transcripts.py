@@ -98,6 +98,7 @@ OVERSIZED_ROLLOVER_PROBE_SECONDS = 60.0
 # Once the session is ending, host.wait() returns at once: this pause keeps the final drain from spinning
 # the event loop, and the backoff cap keeps the last retries inside the bounded drain.
 SHUTDOWN_DRAIN_PAUSE_SECONDS = 0.05
+SHUTDOWN_FALLBACK_BURST = 16
 SHUTDOWN_RETRY_SECONDS = 1.0
 LEGACY_VALUE_ERROR_ROLLOVER_FAILURES = 5
 
@@ -1051,6 +1052,7 @@ class TranscriptProcessor:
         diarized_speaker_ids_by_conversation: Dict[str, set[int]] = {}
         value_error_conversation_id: Optional[str] = None
         value_error_failures = 0
+        fallback_successes = 0
         while self.host.state.active or self._has_unsaved_work() or self._stt_drain_pending():
             ending = await self.host.wait(0.6)
             if ending and not self._has_unsaved_work():
@@ -1065,12 +1067,22 @@ class TranscriptProcessor:
                         pass
                 continue
             if ending:
-                await asyncio.sleep(SHUTDOWN_DRAIN_PAUSE_SECONDS)
+                # Keep one fallback per turn so speech and photos still run.
+                # Yield even on progress so the supervisor can cancel at its deadline.
+                if fallback_successes >= SHUTDOWN_FALLBACK_BURST or not self._v2_legacy_fallback:
+                    fallback_successes = 0
+                await asyncio.sleep(0 if fallback_successes else SHUTDOWN_DRAIN_PAUSE_SECONDS)
+                blocked = getattr(self.host.request, 'owner_persistence_blocked', None)
+                if blocked is not None and blocked.is_set():
+                    return
                 retry_by = time.monotonic() + SHUTDOWN_RETRY_SECONDS
                 self._legacy_retry_until = min(self._legacy_retry_until, retry_by)
                 self._v2_retry_until = min(self._v2_retry_until, retry_by)
                 for key, until in self._v2_fallback_retry_until.items():
                     self._v2_fallback_retry_until[key] = min(until, retry_by)
+            # A failed or entirely deferred turn restores the full pause.
+            previous_successes = fallback_successes
+            fallback_successes = 0
             # One eligible fallback attempt per tick. A failing owner backs
             # off independently and cannot prevent normal transcript/photo
             # draining or eligible fallback items behind it from progressing.
@@ -1092,6 +1104,8 @@ class TranscriptProcessor:
                     logger.error('Unplaced transcript fallback persist failed type=%s', type(error).__name__)
                 else:
                     self._v2_legacy_fallback.popleft()
+                    if ending:
+                        fallback_successes = previous_successes + 1
                     self._v2_legacy_fallback_ids.discard(key)
                     self._v2_fallback_retry_until.pop(key, None)
                     self._v2_fallback_failures.pop(key, None)
