@@ -173,60 +173,6 @@ _FOLDER = (None, 'folder-1')
 _STARRED = (None, False, True)
 
 
-def _run_main_list(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
-    for statuses, sources in (
-        ('completed', _SOURCES_QUERY),
-        ('', (None, 'omi')),
-        ('processing,completed', (None, 'omi')),
-        ('processing,completed', ('friend,omi',)),
-    ):
-        for source in sources:
-            for discarded in _DISCARDED:
-                for folder in _FOLDER:
-                    for starred in _STARRED:
-                        for start, end in _DATE_PAIRS:
-                            call = lambda: conversations_router.get_conversations(
-                                request=None,
-                                response=None,
-                                limit=25,
-                                offset=0,
-                                include_discarded=discarded,
-                                statuses=statuses,
-                                sources=source,
-                                start_date=start,
-                                end_date=end,
-                                folder_id=folder,
-                                starred=starred,
-                                uid='u1',
-                            )
-                            if source == 'friend,omi' and statuses == 'processing,completed':
-                                rejected_trial(capture, call)
-                            else:
-                                trial(capture, call)
-
-    # A served owner reads through get_home_hybrid_conversations (its own witness below); an
-    # owner the index refuses (no certified cutoff) stays on this route's legacy read.
-    monkeypatch.setattr(conversations_router, 'conversations_v3_enabled', lambda uid: True)
-    monkeypatch.setenv('OMI_HOME_VISIBILITY_INDEX_OWNERS', 'u1')
-    monkeypatch.setattr(conversations_router.home_visibility_index, 'cutoff', lambda uid, **kwargs: None)
-    trial(
-        capture,
-        conversations_router.get_conversations,
-        request=SimpleNamespace(headers={'X-Omi-Home-Page-Mode': 'auto'}),
-        response=None,
-        limit=50,
-        offset=0,
-        cursor=None,
-        statuses='processing,completed',
-        sources=None,
-        start_date=None,
-        end_date=None,
-        folder_id=None,
-        starred=None,
-        uid='u1',
-    )
-
-
 def _run_home_hybrid(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
     """A cursorless hybrid page reads the recent branch, then (that slice exhausted) the tail."""
     before = len(capture.calls)
@@ -253,29 +199,6 @@ def _run_home_hybrid(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) ->
     )
     branches = [call['home_branch'] for call in capture.calls[before:]]
     assert branches == ['recent', 'tail'], branches
-
-
-def _run_main_count(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
-    for statuses in (None, '', 'completed', 'processing,completed'):
-        for source in _SOURCES_QUERY:
-            for discarded in _DISCARDED:
-                for folder in _FOLDER:
-                    for starred in _STARRED:
-                        for start, end in _DATE_PAIRS:
-                            call = lambda: conversations_router.get_conversations_count(
-                                statuses=statuses,
-                                include_discarded=discarded,
-                                start_date=start,
-                                end_date=end,
-                                folder_id=folder,
-                                starred=starred,
-                                sources=source,
-                                uid='u1',
-                            )
-                            if source == 'friend,omi' and statuses not in (None, '', 'completed'):
-                                rejected_trial(capture, call)
-                            else:
-                                trial(capture, call)
 
 
 def _run_speaker_browse(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
@@ -644,14 +567,6 @@ WITNESSES: dict[str, CallerWitness] = {
             _run_support_trace,
         ),
         CallerWitness(
-            'routers/conversations.py:get_conversations.read_page:database.conversations.get_conversations_without_photos',
-            'database.conversations.get_conversations_without_photos',
-            'database.conversations.get_conversations_without_photos',
-            ('main-list-single-status', 'main-list-default-or-multi-status'),
-            1,
-            _run_main_list,
-        ),
-        CallerWitness(
             'database/conversations.py:get_home_hybrid_conversations.read:database.conversations.get_conversations_without_photos',
             'database.conversations.get_conversations_without_photos',
             'database.conversations.get_conversations_without_photos',
@@ -659,14 +574,6 @@ WITNESSES: dict[str, CallerWitness] = {
             1,
             _run_home_hybrid,
             abort=False,
-        ),
-        CallerWitness(
-            'routers/conversations.py:get_conversations_count:database.conversations.get_conversations_count',
-            'database.conversations.get_conversations_count',
-            'database.conversations.get_conversations_count',
-            ('main-count-all-statuses', 'main-count-single-status', 'main-count-multi-status'),
-            1,
-            _run_main_count,
         ),
         CallerWitness(
             'routers/conversations.py:_browse_speaker_conversations.verified_rows:database.conversation_scan.speaker_browse_scan',

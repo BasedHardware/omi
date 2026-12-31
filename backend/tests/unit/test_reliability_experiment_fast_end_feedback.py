@@ -414,14 +414,14 @@ async def test_wait_route_answers_with_the_detail_read_and_says_where_the_row_st
         asked.append((uid, conversation_id, until))
         return {}, state
 
-    def detail(conversation_id, source, include_discarded, uid, *rest):
+    def detail(uid, conversation_id):
         return {'id': conversation_id, 'uid': uid, 'read': 'detail'}
 
     async def run(_executor, fn, *args):
         return fn(*args)
 
     monkeypatch.setattr(conversations.v3_summary_wake, 'wait', wait)
-    monkeypatch.setattr(conversations, 'get_conversation_by_id', detail)
+    monkeypatch.setattr(conversations, '_summary_wait_detail', detail)
     monkeypatch.setattr(conversations, 'run_blocking', run)
     response = Response()
     counter = metrics.SUMMARY_WAIT.labels(until, result)

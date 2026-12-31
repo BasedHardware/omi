@@ -7,7 +7,7 @@ from pydantic import TypeAdapter
 from models.conversation import Conversation
 from utils.conversations.render import conversation_to_dict, redact_conversation_for_integration
 from prometheus_client import REGISTRY
-from routers.conversations import SearchConversationsResponse, _compact_page
+from routers.conversations import SearchConversationsResponse
 from tests.unit.test_playback_spans import FILE, PACKED
 
 
@@ -25,7 +25,6 @@ def test_damaged_audio_keeps_detail_list_search_and_home():
     search = SearchConversationsResponse(items=rows, total_pages=1, current_page=1, per_page=2)
     for page in (
         search.items,
-        _compact_page.validate_python(rows),
         TypeAdapter(list[Conversation]).validate_python(rows),
     ):
         damaged, intact = [row.model_dump(mode='json') for row in page]

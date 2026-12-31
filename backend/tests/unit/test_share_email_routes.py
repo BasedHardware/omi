@@ -140,12 +140,6 @@ def _stub_data_layer(monkeypatch):
     yield state
 
 
-def test_share_recipients_excludes_owner():
-    response = _client().get(f'/v1/conversations/{CONV_ID}/share-recipients')
-    assert response.status_code == 200
-    assert response.json() == {'recipients': [{'name': 'Sarah Chen', 'email': 'sarah@acme.com'}]}
-
-
 def test_share_email_sends_to_an_address_the_owner_typed(monkeypatch, _stub_data_layer):
     """The Share control lets the owner type the recipient, so detection only prefills."""
     monkeypatch.setattr(

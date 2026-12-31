@@ -18,7 +18,7 @@ from database import action_item_refresh as db
 from config.action_item_similarity import sketch, sketch_likeness
 from database import action_item_refresh_policy as policy
 from database.action_item_refresh_policy import RECEIPT, carry, current_receipt, kept_wordings, key, pair, rewordings
-from models.conversation import Conversation, SharedConversationResponse
+from models.conversation import Conversation
 from routers.mcp import FullConversation
 from database.conversation_markers import ConversationMarkersUnavailable
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreTransaction
@@ -724,7 +724,7 @@ def test_a_sketch_is_32_bytes_and_of_one_task_and_one_server_only(monkeypatch):
 
 
 def test_no_answer_of_the_app_or_the_mcp_holds_the_record():
-    for model in (Conversation, SharedConversationResponse, FullConversation):
+    for model in (Conversation, FullConversation):
         assert RECEIPT not in model.model_fields and model.model_config.get('extra', 'ignore') == 'ignore'
 
 

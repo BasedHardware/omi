@@ -587,10 +587,6 @@ INVENTORY: dict[str, Writer] = {
             'backend/database/conversation_tombstones.py::accept_deletion',
         ),
     ),
-    'backend/routers/conversations.py::unlink_calendar_event': _writer(
-        NOT_LIVE,
-        "Writes only {'calendar_event': None} (conversations.py:1838). 'status' is in the response.",
-    ),
     'backend/routers/developer.py::delete_conversation_endpoint': _writer(
         BUMP,
         'Deletes the row through delete_conversation_and_frame_evidence (developer.py:2739 -> database/conversations.py:3689). There is no in_progress fence. record_deletion hides the row with its tombstone first.',

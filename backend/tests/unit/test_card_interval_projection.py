@@ -5,9 +5,17 @@ import zlib
 from datetime import timedelta
 
 import pytest
-from fastapi import HTTPException, Response
+from fastapi import HTTPException
 
-from tests.unit.test_recording_reader_visibility import AT, UID, _row, routes, shared_chat, store
+from tests.unit.test_recording_reader_visibility import (
+    AT,
+    UID,
+    _row,
+    routes,
+    shared_chat,
+    shared_card,
+    store,  # noqa: F401
+)
 
 
 @pytest.mark.parametrize('case', ['partial', 'missing_id', 'erased_neighbor', 'tombstoned_neighbor', 'mixed_claim'])
@@ -34,8 +42,8 @@ def test_visible_card_keeps_only_unaffected_speech(store, case):
         dict(start=2, end=3, is_user=True, text='retained', translations=['unsafe']),
     ]
     card['transcript_segments'] = zlib.compress(json.dumps(segments).encode())
-    shared = routes.get_shared_conversation_by_id('visible', Response()).model_dump_json()
-    owner = routes.get_conversation_by_id('visible', None, None, UID)
+    shared = str(shared_card('visible'))
+    owner = routes._summary_wait_detail(UID, 'visible')
     chat = shared_chat.resolve_shared_public_conversation('visible').conversation
     for projection in (shared, owner, chat):
         assert 'retained' in str(projection)
@@ -91,12 +99,12 @@ def test_only_reciprocal_live_merge_sources_are_accepted(store, case):
     elif case == 'missing_target':
         del store._rows['target']
     if case in ('valid', 'chain'):
-        assert 'visible speech' in routes.get_shared_conversation_by_id('visible', Response()).model_dump_json()
+        assert 'visible speech' in str(shared_card('visible'))
         assert shared_chat.resolve_shared_public_conversation('visible').conversation['transcript_segments']
         assert routes._get_valid_conversation_by_id(UID, 'visible', follow_sync_bridge=True)['id'] == 'visible'
     else:
         with pytest.raises(HTTPException) as err:
-            routes.get_shared_conversation_by_id('visible', Response())
+            shared_card('visible')
         assert err.value.status_code == 404
         with pytest.raises(HTTPException) as err:
             routes._get_valid_conversation_by_id(UID, 'visible', follow_sync_bridge=True)
@@ -134,7 +142,7 @@ def test_merged_card_resolves_each_piece_on_live_recording(store):
         recording_pieces=[dict(recording_id='target', audio_file_id='f', start=i, end=i + 1) for i in range(3)],
     )
     assert audio.resolve(UID, card, link)[0] == 'target'
-    assert routes.get_shared_conversation_by_id('visible', Response()).transcript_segments
+    assert shared_card('visible')['transcript_segments']
     parts = audio.playback_snapshot(UID, card)['_v3_playback_parts']
     assert len(parts) == 3 and all(p['intervals'] for p in parts)
 
@@ -142,15 +150,15 @@ def test_merged_card_resolves_each_piece_on_live_recording(store):
 def test_unconfirmed_source_without_marker_keeps_only_existing_owner_text(store):
     card = store._rows['visible']
     card.update(v3_recording_ids=['lost'], audio_files=[dict(id='unconfirmed')])
-    owner = routes.get_conversation_by_id('visible', None, None, UID)
+    owner = routes._summary_wait_detail(UID, 'visible')
     assert 'visible speech' in str(owner)
     assert 'unconfirmed' not in str(owner)
     with pytest.raises(HTTPException) as err:
-        routes.get_shared_conversation_by_id('visible', Response())
+        shared_card('visible')
     assert err.value.status_code == 404
     store.tombstones.add('lost')
     with pytest.raises(HTTPException) as err:
-        routes.get_conversation_by_id('visible', None, None, UID)
+        routes._summary_wait_detail(UID, 'visible')
     assert err.value.status_code == 404
 
 
@@ -181,11 +189,11 @@ def test_claims_cover_words_and_entire_card_separately(store, case, monkeypatch)
     store._rows['source'] = _row('source', recording=True, claims=claims)
     if case in ('unknown_marker_bounds', 'full_marker'):
         with pytest.raises(HTTPException) as err:
-            routes.get_shared_conversation_by_id('visible', Response())
+            shared_card('visible')
         assert err.value.status_code == 404
         return
-    owner = routes.get_conversation_by_id('visible', None, None, UID)
-    shared = routes.get_shared_conversation_by_id('visible', Response()).model_dump_json()
+    owner = routes._summary_wait_detail(UID, 'visible')
+    shared = str(shared_card('visible'))
     for projected in (str(owner), shared):
         assert ('first word' in projected) is (case != 'partial_marker')
         assert 'second word' in projected
@@ -208,8 +216,8 @@ def test_segment_crossing_authorized_claim_boundary(store, monkeypatch, right_st
             dict(conversation_id='visible', start=AT, end=AT + timedelta(seconds=5)),
         ],
     )
-    owner = routes.get_conversation_by_id('visible', None, None, UID)
-    shared = routes.get_shared_conversation_by_id('visible', Response()).model_dump_json()
+    owner = routes._summary_wait_detail(UID, 'visible')
+    shared = str(shared_card('visible'))
     chat = shared_chat.resolve_shared_public_conversation('visible').conversation
     for projection in (str(owner), shared, str(chat)):
         assert 'before' in projection
@@ -251,8 +259,8 @@ def test_point_timestamps_preserve_notes_only_inside_a_fully_authorized_card(sto
     if case == 'cut':
         source['deleted_spans'] = [dict(start=AT + timedelta(seconds=4), end=AT + timedelta(seconds=5))]
 
-    owner = routes.get_conversation_by_id('visible', None, None, UID)
-    shared = routes.get_shared_conversation_by_id('visible', Response()).model_dump_json()
+    owner = routes._summary_wait_detail(UID, 'visible')
+    shared = str(shared_card('visible'))
     chat = shared_chat.resolve_shared_public_conversation('visible').conversation
     for projected in (str(owner), shared, str(chat)):
         assert 'ordinary speech' in projected
@@ -286,13 +294,13 @@ def test_only_the_untouched_row_of_a_silent_finish_opens_without_lines(store, mo
         card['apps_results'] = [dict(app_id='app', content='notes of lost speech')]
 
     if case == 'silent':
-        served = routes.get_conversation_by_id('visible', None, None, UID)
+        served = routes._summary_wait_detail(UID, 'visible')
         assert served['structured']['title'] == 'No speech detected'
         assert served['transcript_segments'] == []
         return
     for read in (
-        lambda: routes.get_conversation_by_id('visible', None, None, UID),
-        lambda: routes.get_shared_conversation_by_id('visible', Response()),
+        lambda: routes._summary_wait_detail(UID, 'visible'),
+        lambda: shared_card('visible'),
     ):
         with pytest.raises(HTTPException) as refused:
             read()
@@ -307,6 +315,6 @@ def test_reduced_card_still_says_where_it_is(store, claims):
     late = [dict(conversation_id='visible', start=AT + timedelta(seconds=0.5), end=card['finished_at'])]
     store._rows['source'] = _row('source', recording=True, claims=late if claims == 'late' else [])
     card['transcript_segments'] = zlib.compress(json.dumps([dict(start=2, end=3, is_user=True, text='kept')]).encode())
-    served = routes.get_conversation_by_id('visible', None, None, UID)
+    served = routes._summary_wait_detail(UID, 'visible')
     assert (served['status'], served['tile_state'], served['v3_derived']) == ('in_progress', 'live', True)
     assert 'kept' in str(served['transcript_segments']) and 'v3_recording_ids' not in served

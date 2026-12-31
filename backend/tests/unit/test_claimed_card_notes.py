@@ -4,7 +4,6 @@ import asyncio
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from functools import partial
-from types import SimpleNamespace
 from unittest.mock import Mock
 
 import fakeredis
@@ -16,7 +15,7 @@ from models.structured import Structured
 from routers import conversations as router, pending_work
 from tests.unit import test_held_local_replay as replay
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreSnapshot, _field_mask
-from tests.unit.test_summary_auto_retry import CONV_PATH, UID, database, dead_letter
+from tests.unit.test_summary_auto_retry import CONV_PATH, UID, database, dead_letter  # noqa: F401
 from utils.conversations import media_disclosure as media, process_conversation as processor
 from utils.conversations import summary_auto_retry as sweep
 from utils.conversations.v3 import processing, service
@@ -129,29 +128,21 @@ def notes(monkeypatch, database):
     return generate
 
 
-def opened():
-    tasks = BackgroundTasks()
-    request = SimpleNamespace(headers={'X-Omi-Recording-Detail': '1', 'X-App-Platform': 'ios'}, query_params={})
-    shown = router.get_conversation_by_id('c1', None, None, UID, request=request, background_tasks=tasks)
-    asyncio.run(tasks())
-    return shown
-
-
 @pytest.mark.parametrize('deleted', [False, True])
-def test_open_runs_notes(database, notes, monkeypatch, deleted):
+def test_promoting_an_intact_card_runs_notes(database, notes, monkeypatch, deleted):
     router.v3_unopened.defer(database.rows[CONV_PATH])
     enqueue = Mock()
     monkeypatch.setattr(router.v3_unopened.triggers, 'enqueue_summary', enqueue)
     if deleted:
         database.rows[SOURCE]['deleted_spans'] = [dict(start=AT, end=AT + timedelta(seconds=4))]
-    shown = opened()
+    shown = router._summary_wait_detail(UID, 'c1')
     if deleted:
         assert [line['text'] for line in shown['transcript_segments']] == ['Return by noon.']
         enqueue.assert_not_called()
         assert database.rows[CONV_PATH]['v3_unopened']
         notes.assert_not_called()
         return
-    assert shown['tile_state'] == 'writing'
+    router.v3_unopened.promote(UID, shown)
     enqueue.assert_called_once()
     assert not database.rows[CONV_PATH]['v3_unopened'] and database.rows[CONV_PATH]['v3_process_pending']
     assert asyncio.run(service.summarise(UID, 'c1')) == 'done'

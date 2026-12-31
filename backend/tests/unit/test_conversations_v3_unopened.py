@@ -315,7 +315,6 @@ def deferred_route(monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('entry', ['detail', 'stream'])
 @pytest.mark.parametrize(
     'intent,platform,poll,opens',
     [
@@ -331,25 +330,15 @@ def deferred_route(monkeypatch):
         (None, None, True, False),
     ],
 )
-async def test_only_explicit_gui_detail_and_stream_promote(
-    deferred_route, strict, enqueue_summary, entry, intent, platform, poll, opens
+async def test_only_explicit_gui_stream_promotes(
+    deferred_route, strict, enqueue_summary, intent, platform, poll, opens
 ):
     row, prepare = deferred_route
     strict.rows[PATH] = row.copy()
     headers = {k: v for k, v in {'X-Omi-Recording-Detail': intent, 'X-App-Platform': platform}.items() if v}
     request = SimpleNamespace(headers=headers, query_params={'status_poll': '1' if poll else '0'})
-    if entry == 'detail':
-        tasks = routes.BackgroundTasks()
-        detail = routes.get_conversation_by_id('c', source=None, uid='u', request=request, background_tasks=tasks)
-        assert detail['transcript_segments'] == row['transcript_segments']
-        assert detail['tile_state'] == ('writing' if opens else 'done')
-        assert row['tile_state'] == 'done'
-        assert strict.rows[PATH]['v3_unopened']
-        enqueue_summary.assert_not_called()
-        await tasks()
-    else:
-        await routes.conversation_summary_stream('c', 'u', request=request)
-        assert prepare.await_count == int(opens)
+    await routes.conversation_summary_stream('c', 'u', request=request)
+    assert prepare.await_count == int(opens)
 
     stored = strict.rows[PATH]
     assert stored['v3_unopened'] is not opens

@@ -17,7 +17,6 @@ from itertools import cycle
 from config.rollout_cohorts import legacy_membership
 from config.selfheal_pilot import PILOT_ID
 from datetime import datetime, timedelta, timezone
-from zoneinfo import ZoneInfo
 from types import SimpleNamespace
 from typing import Any
 
@@ -890,14 +889,6 @@ _add(
         reason='delegates its only stream to segment_records, which owns the recorded caller',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.conversation_batch_purge_jobs.run_job'],
-    )
-)
-_add(
-    DriverEntry(
-        'database.hidden_noise_counts.count_hidden_noise_by_day',
-        base={'uid': UID, 'start_date': T0, 'end_date': T1},
-        profiles=(CallerProfile('home-hidden-noise-counts', {}),),
-        neutrals={'tz': (ZoneInfo('UTC'), 'in-memory day bucketing only; query shape is fixed')},
     )
 )
 _add(

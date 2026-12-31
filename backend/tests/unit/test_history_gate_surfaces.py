@@ -14,7 +14,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
-from fastapi import HTTPException, Response
+from fastapi import HTTPException
 import pytest
 
 from database import conversations as conversations_db
@@ -28,7 +28,6 @@ from database import (
     vector_db,
 )
 from models.conversation import SearchRequest
-from models.conversation_enums import ConversationVisibility
 from routers import (
     conversation_tasks,
     conversations as app_routes,
@@ -197,13 +196,6 @@ def refused(call):
         return f'refused {error}'
 
 
-def app_list(world):
-    return app_routes.get_conversations(
-        limit=100, offset=0, statuses='completed', include_discarded=False, sources=None, start_date=None,
-        end_date=None, folder_id=None, starred=None, uid=UID,
-    )  # fmt: skip
-
-
 def app_folder(world):
     world.patch(folders.folders_db, get_folder=lambda *_a: {'id': 'f'}, get_conversations_in_folder=world.list)
     return folders.get_folder_conversations(folder_id='f', limit=100, offset=0, include_discarded=False, uid=UID)
@@ -257,11 +249,6 @@ def audio(world):
     answers = [refused(lambda: call('old', uid=UID)) for call in calls]
     assert len({'Ancient' in answer for answer in answers}) == 1
     return answers
-
-
-def shared_link(world):
-    world.patch(app_routes, account_deletion_blocks_user_work=lambda _uid: False, deleted_ids=lambda *_a: set())
-    return app_routes.get_shared_conversation_by_id('old', Response())
 
 
 def shared_link_chat(world):
@@ -402,7 +389,7 @@ def integration_search(world):
 
 
 SURFACES = [
-    app_list, app_folder, app_home, app_detail, app_search, app_tasks_page, audio,
+    app_folder, app_home, app_detail, app_search, app_tasks_page, audio,
     mcp_list, mcp_detail, mcp_search, mcp_transcript_search,
     chat_list, chat_search, chat_transcript_search, chat_transcript_chunks,
     developer_list, developer_detail, developer_ask, integration_list, integration_search,
@@ -430,7 +417,7 @@ def test_hidden_while_free_and_back_unchanged_after_paying(surface, world):
     assert world.rows == before
 
 
-@pytest.mark.parametrize('surface', [shared_link, shared_link_chat, shared_link_screenshots], ids=lambda s: s.__name__)
+@pytest.mark.parametrize('surface', [shared_link_chat, shared_link_screenshots], ids=lambda s: s.__name__)
 def test_a_shared_link_stays_open_in_full_for_everyone_who_has_it(surface, world):
     world.rule = False
     original = refused(lambda: surface(world))
@@ -496,19 +483,6 @@ def test_a_hidden_note_can_be_deleted_by_a_developer_key(world):
     assert refusal.value.status_code == 402, 'a stored quota lock keeps today’s answer'
 
 
-def test_a_hidden_note_can_be_unshared_but_not_shared(world):
-    write = MagicMock()
-    world.patch(app_routes, deleted_ids=lambda *_a: set())
-    world.patch(conversations_db, set_conversation_visibility=write)
-    world.patch(redis_db, remove_conversation_to_uid=write, remove_public_conversation=write)
-    with pytest.raises(HTTPException) as refusal:
-        app_routes.set_conversation_visibility('old', ConversationVisibility.shared, uid=UID)
-    assert refusal.value.status_code == 402
-    write.assert_not_called()
-    assert app_routes.set_conversation_visibility('old', ConversationVisibility.private, uid=UID) == {'status': 'Ok'}
-    assert write.call_count == 3
-
-
 def test_only_user_facing_reads_know_the_gate():
     """A job that loaded a withheld copy could save it over the note. Add a reader here only if it never writes one."""
     root = Path(__file__).parents[2]
@@ -545,8 +519,3 @@ def test_only_user_facing_reads_know_the_gate():
         'utils/retrieval/tools/edit_tools.py',
         'utils/speaker_tag_prompts/service.py',
     }
-
-
-def test_an_answer_without_a_hidden_note_does_not_gain_a_field(world):
-    world.rule = False
-    assert 'lock_reason' not in text(app_list(world))

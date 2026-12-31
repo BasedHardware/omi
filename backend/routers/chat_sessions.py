@@ -11,18 +11,14 @@ from utils.generated_compute import require_generated_compute
 import logging
 from typing import Any, Callable, List, cast
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 
 import database.chat as chat_db
-import database.llm_usage as llm_usage_db
 from database.users import set_chat_message_rating_score
-from models.chat import Message
 from models.feedback import MAX_COMMENT_LENGTH, FeedbackReason, FeedbackSurface
 from utils.feedback import record_chat_message_feedback
 from models.chat_session import (
-    ChatSessionResponse,
-    DeleteMessagesResponse,
     GenerateTitleResponse,
     InitialMessageResponse,
     SaveMessageResponse,
@@ -32,7 +28,7 @@ from utils.chat import initial_message_util
 from utils.chat_rating_triage import extract_rating_triage_fields
 from utils.llm.clients import get_llm
 from utils.llm.usage_tracker import Features, track_usage
-from utils.other import chat_file_thumbnails, endpoints as auth
+from utils.other import endpoints as auth
 from utils.other.chat_file import delete_session_files
 from utils.product_metrics import record_product_event
 from utils import feature_activity
@@ -51,16 +47,6 @@ _auth_module = cast(Any, auth)
 # ============================================================================
 # MODELS
 # ============================================================================
-
-
-class CreateChatSessionRequest(BaseModel):
-    title: str | None = Field(None, max_length=500)
-    app_id: str | None = Field(None, max_length=200)
-
-
-class UpdateChatSessionRequest(BaseModel):
-    title: str | None = Field(None, max_length=500)
-    starred: bool | None = None
 
 
 class SaveMessageRequest(BaseModel):
@@ -115,46 +101,9 @@ class GenerateTitleRequest(BaseModel):
     messages: List[TitleMessageInput] = Field(..., min_length=1, max_length=50)
 
 
-class DesktopMessageReconcilePageResponse(BaseModel):
-    messages: list[Message]
-    next_cursor: str | None
-    has_more: bool
-
-
 # ============================================================================
 # CHAT SESSION ENDPOINTS
 # ============================================================================
-
-
-@router.post('/v2/chat-sessions', tags=['chat-sessions'], response_model=ChatSessionResponse)
-def create_chat_session(
-    request: CreateChatSessionRequest,
-    uid: str = Depends(auth.get_current_user_uid),
-):
-    return chat_db.create_chat_session(uid, title=request.title, app_id=request.app_id)
-
-
-@router.get('/v2/chat-sessions', tags=['chat-sessions'], response_model=list[ChatSessionResponse])
-def get_chat_sessions(
-    app_id: str | None = Query(None),
-    limit: int = Query(50, ge=1, le=500),
-    offset: int = Query(0, ge=0),
-    starred: bool | None = Query(None),
-    uid: str = Depends(auth.get_current_user_uid),
-):
-    return chat_db.get_chat_sessions(uid, app_id=app_id, limit=limit, offset=offset, starred=starred)
-
-
-@router.patch('/v2/chat-sessions/{session_id}', tags=['chat-sessions'], response_model=ChatSessionResponse)
-def update_chat_session(
-    session_id: str,
-    request: UpdateChatSessionRequest,
-    uid: str = Depends(auth.get_current_user_uid),
-):
-    result = chat_db.update_chat_session(uid, session_id, title=request.title, starred=request.starred)
-    if result is None:
-        raise HTTPException(status_code=404, detail='Chat session not found')
-    return result
 
 
 @router.delete('/v2/chat-sessions/{session_id}', tags=['chat-sessions'], response_model=StatusResponse)
@@ -201,83 +150,6 @@ def save_message(
     if request.sender == 'human':
         feature_activity.note(uid, CHAT)
     return saved
-
-
-@router.get('/v2/desktop/messages', tags=['chat-sessions'], response_model=list[Message])
-def get_messages(
-    app_id: str | None = Query(None),
-    session_id: str | None = Query(None),
-    limit: int = Query(100, ge=1, le=1000),
-    offset: int = Query(0, ge=0),
-    uid: str = Depends(auth.get_current_user_uid),
-):
-    messages = chat_file_thumbnails.sign_message_chat_thumbnails(
-        uid,
-        chat_db.get_messages(uid, app_id=app_id, chat_session_id=session_id, limit=limit, offset=offset),
-    )
-    # One malformed/legacy stored row must not 500 the whole desktop history page.
-    return Message.deserialize_many_safe(
-        messages,
-        on_error=lambda record, exc: logger.warning(
-            'Skipping malformed desktop chat message %s for uid=%s: %s',
-            record.get('id') if isinstance(record, dict) else None,
-            uid,
-            type(exc).__name__,
-        ),
-    )
-
-
-@router.get(
-    '/v2/desktop/messages/reconcile',
-    tags=['chat-sessions'],
-    response_model=DesktopMessageReconcilePageResponse,
-)
-def reconcile_messages(
-    app_id: str | None = Query(None),
-    session_id: str | None = Query(None),
-    limit: int = Query(100, ge=1, le=100),
-    cursor: str | None = Query(None, min_length=1, max_length=200),
-    uid: str = Depends(auth.get_current_user_uid),
-):
-    try:
-        messages, next_cursor, has_more = chat_db.get_messages_reconcile_page(
-            uid,
-            app_id=app_id,
-            chat_session_id=session_id,
-            limit=limit,
-            cursor_message_id=cursor,
-        )
-    except chat_db.MessageReconcileCursorError as exc:
-        raise HTTPException(status_code=400, detail='invalid message reconciliation cursor') from exc
-    messages = chat_file_thumbnails.sign_message_chat_thumbnails(uid, messages)
-    # One malformed/legacy stored row must not 500 the reconcile page — guard it
-    # the same way the sibling /v2/desktop/messages list does, so the desktop can
-    # resume syncing past a poisoned row on the next page.
-    return {
-        'messages': Message.deserialize_many_safe(
-            messages,
-            on_error=lambda record, exc: logger.warning(
-                'Skipping malformed desktop reconcile message %s for uid=%s: %s',
-                record.get('id') if isinstance(record, dict) else None,
-                uid,
-                type(exc).__name__,
-            ),
-        ),
-        'next_cursor': next_cursor,
-        'has_more': has_more,
-    }
-
-
-@router.delete('/v2/desktop/messages', tags=['chat-sessions'], response_model=DeleteMessagesResponse)
-def delete_messages(
-    app_id: str | None = Query(None),
-    session_id: str | None = Query(None),
-    uid: str = Depends(auth.get_current_user_uid),
-):
-    for owner_session_id in [session_id] if session_id else chat_db.get_session_ids_with_files(uid, app_id):
-        delete_session_files(uid, owner_session_id)
-    count = chat_db.delete_messages(uid, app_id=app_id, session_id=session_id)
-    return {'status': 'ok', 'deleted_count': count}
 
 
 @router.patch('/v2/desktop/messages/{message_id}/rating', tags=['chat-sessions'], response_model=StatusResponse)

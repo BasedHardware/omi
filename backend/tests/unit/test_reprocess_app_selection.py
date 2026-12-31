@@ -1,8 +1,7 @@
-import sys
 from concurrent.futures import Future
 from contextlib import nullcontext
 from datetime import datetime, timezone
-from types import ModuleType, SimpleNamespace
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -229,100 +228,6 @@ def test_losing_first_open_reapplies_discard_visibility(monkeypatch):
         conv_router._enrich_deferred_conversation('u1', stale, include_discarded=False)
 
     assert error.value.status_code == 404
-
-
-def test_redirect_during_deferred_admission_reapplies_source_constraint(monkeypatch):
-    donor = {'id': 'c1', 'source': 'omi', 'status': 'completed', 'deferred': True}
-    target = {'id': 'c2', 'source': 'desktop', 'status': 'completed'}
-    monkeypatch.setattr(conv_router.lifecycle_service, 'reacquire_deferred_processing', lambda *_args: False)
-    with patch.object(conv_router, '_get_valid_conversation_by_id', side_effect=[donor, target]) as read:
-        with pytest.raises(HTTPException) as error:
-            conv_router.get_conversation_by_id(
-                'c1',
-                source='omi',
-                include_discarded=None,
-                uid='u1',
-                include_translations=False,
-                request=SimpleNamespace(headers={'X-Omi-Recording-Detail': '1'}, query_params={}),
-            )
-
-    assert error.value.status_code == 404
-    assert [call.kwargs for call in read.call_args_list] == [{'follow_sync_bridge': True}] * 2
-
-
-@pytest.mark.parametrize('polling', [False, True])
-@pytest.mark.parametrize('detail_open', [False, True])
-def test_detail_poll_does_not_claim_rearmed_enrichment(monkeypatch, polling, detail_open):
-    parked = {
-        'id': 'c1',
-        'source': 'desktop',
-        'status': 'completed',
-        'deferred': True,
-        'structured': {'title': 'Saved'},
-    }
-    admitted = {**parked, 'status': 'processing', 'deferred': False}
-    monkeypatch.setattr(conv_router, '_get_valid_conversation_by_id', lambda *a, **k: dict(parked))
-    monkeypatch.setattr(conv_router, 'live_recap_enabled', lambda *_args: False)
-    query_params = {'status_poll': '1'} if polling else {}
-    headers = {'X-Omi-Recording-Detail': '1'} if detail_open else {}
-
-    with patch.object(conv_router, '_enrich_deferred_conversation', return_value=admitted) as enrich:
-        result = conv_router.get_conversation_by_id(
-            'c1',
-            source=None,
-            include_discarded=None,
-            uid='u1',
-            include_translations=False,
-            request=SimpleNamespace(headers=headers, query_params=query_params),
-        )
-
-    should_enrich = not polling
-    assert result['status'] == ('processing' if should_enrich else 'completed')
-    assert result['deferred'] is not should_enrich
-    assert enrich.call_count == int(should_enrich)
-
-
-@pytest.mark.parametrize(
-    ('headers', 'query_params', 'claimed'),
-    [
-        ({'X-Omi-Recording-Detail': '1'}, {}, True),
-        ({}, {}, False),
-        ({'X-Omi-Recording-Detail': '0'}, {}, False),
-        ({'X-Omi-Recording-Detail': '1'}, {'status_poll': '1'}, False),
-    ],
-)
-def test_idle_detail_claim_requires_an_explicit_non_poll_open(monkeypatch, headers, query_params, claimed):
-    from database import conversation_finalization_jobs as jobs
-
-    row = dict(
-        id='c1',
-        status='completed',
-        deferred=True,
-        idle_backlog=dict(mode='title_emoji_full_on_open', conversation_id='c1'),
-    )
-    monkeypatch.setattr(conv_router, '_get_valid_conversation_by_id', lambda *args, **kwargs: dict(row))
-    monkeypatch.setattr(conv_router, 'live_recap_enabled', lambda *_args: False)
-    with (
-        patch.object(jobs, 'reacquire_deferred_processing', return_value=True) as claim,
-        patch.object(conv_router.lifecycle_service, 'reacquire_deferred_processing') as ordinary,
-        patch.object(conv_router, 'submit_with_context', return_value=Future()) as submit,
-    ):
-        result = conv_router.get_conversation_by_id(
-            'c1',
-            source=None,
-            include_discarded=None,
-            uid='u1',
-            include_translations=False,
-            request=SimpleNamespace(headers=headers, query_params=query_params),
-        )
-    ordinary.assert_not_called()
-    assert result['deferred'] is not claimed
-    assert submit.call_count == int(claimed)
-    if claimed:
-        assert claim.call_args.args == ('u1', 'c1')
-        assert claim.call_args.kwargs['idle_first_open'] is True
-    else:
-        claim.assert_not_called()
 
 
 @pytest.mark.parametrize('persisted,raises', [(False, True), (False, False), (True, True)])

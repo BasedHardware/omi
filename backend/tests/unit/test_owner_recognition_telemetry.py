@@ -21,7 +21,7 @@ import routers.listen.speakers as speakers_mod
 from routers.listen import speaker_audio
 import utils.conversations.process_conversation as process_conversation_mod
 from models.client_processing import ClientProcessing, ProjectedStructure, ProjectionProvenance
-from models.conversation import Conversation, CreateConversation
+from models.conversation import CreateConversation
 from models.conversation_enums import ConversationSource, ConversationStatus
 from models.transcript_segment import SpeakerIdentityStatus, TranscriptSegment
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
@@ -837,9 +837,7 @@ def test_deferred_desktop_projection_counts_on_first_completed_reprocess(monkeyp
     monkeypatch.setattr(conversations_router, '_enrich_deferred_conversation', claim)
     monkeypatch.setattr(conversations_router, '_get_valid_conversation_by_id', lambda *a, **k: deepcopy(persisted_row))
     monkeypatch.setattr(conversations_router, 'live_recap_enabled', lambda _uid: False)
-    result = conversations_router.get_conversation_by_id(
-        stored.id, source=None, include_discarded=None, uid='uid', include_translations=False
-    )
+    result = conversations_router._summary_wait_detail('uid', stored.id)
     assert result['status'] == ConversationStatus.completed
     claim.assert_not_called()
 

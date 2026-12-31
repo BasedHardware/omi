@@ -214,16 +214,6 @@ class TestGetPeopleDocIdInjection:
 class TestConversationsListNoPhotos:
     """#5424: List endpoint should not load photo base64 content."""
 
-    def test_list_endpoint_uses_without_photos(self):
-        """Verify the router calls get_conversations_without_photos, not get_conversations."""
-        import os
-
-        router_path = os.path.join(os.path.dirname(__file__), '..', '..', 'routers', 'conversations.py')
-        with open(router_path, encoding='utf-8') as f:
-            source = f.read()
-        # The list endpoint function should call get_conversations_without_photos
-        assert 'get_conversations_without_photos' in source
-
     def test_get_conversations_without_photos_has_folder_starred(self):
         """Verify get_conversations_without_photos supports folder_id and starred params."""
         import os

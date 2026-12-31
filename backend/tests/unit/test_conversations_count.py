@@ -1,4 +1,4 @@
-"""Tests for get_conversations_count logic and /v1/conversations/count endpoint.
+"""Tests for database conversation counts.
 
 ``TestConversationsCount`` exercises a module-local MagicMock ``mock_db`` inline
 copy (``test_source_matches_implementation`` guards against drift);
@@ -266,109 +266,6 @@ class TestConversationsCount:
             ('deleted', '==', True),
             ('discarded', '==', False),
         ]
-
-
-class TestConversationsCountEndpointParsing:
-    """Test the router-level statuses parsing logic."""
-
-    def test_statuses_none_returns_empty_list(self):
-        statuses = None
-        result = [s.strip() for s in statuses.split(',') if s.strip()] if statuses else []
-        assert result == []
-
-    def test_statuses_empty_string_returns_empty_list(self):
-        statuses = ''
-        result = [s.strip() for s in statuses.split(',') if s.strip()] if statuses else []
-        assert result == []
-
-    def test_statuses_single_value(self):
-        statuses = 'processing'
-        result = [s.strip() for s in statuses.split(',') if s.strip()] if statuses else []
-        assert result == ['processing']
-
-    def test_statuses_multiple_values(self):
-        statuses = 'processing,completed'
-        result = [s.strip() for s in statuses.split(',') if s.strip()] if statuses else []
-        assert result == ['processing', 'completed']
-
-    def test_statuses_with_whitespace(self):
-        statuses = ' processing , completed , '
-        result = [s.strip() for s in statuses.split(',') if s.strip()] if statuses else []
-        assert result == ['processing', 'completed']
-
-    def test_statuses_comma_only_returns_empty(self):
-        statuses = ','
-        result = [s.strip() for s in statuses.split(',') if s.strip()] if statuses else []
-        assert result == []
-
-    def test_statuses_multiple_commas_returns_empty(self):
-        statuses = ',,,'
-        result = [s.strip() for s in statuses.split(',') if s.strip()] if statuses else []
-        assert result == []
-
-    def test_response_shape(self):
-        """The endpoint should return {'count': N}."""
-        count = 42
-        response = {'count': count}
-        assert 'count' in response
-        assert isinstance(response['count'], int)
-
-
-class TestConversationsCountRouteSource:
-    """Verify the real route source matches expected registration and forwarding."""
-
-    def test_route_registered_with_correct_path(self):
-        source_path = os.path.join(os.path.dirname(__file__), '..', '..', 'routers', 'conversations.py')
-        with open(source_path, encoding='utf-8') as f:
-            source = f.read()
-        assert "'/v1/conversations/count'" in source
-
-    def test_route_forwards_include_discarded(self):
-        source_path = os.path.join(os.path.dirname(__file__), '..', '..', 'routers', 'conversations.py')
-        with open(source_path, encoding='utf-8') as f:
-            source = f.read()
-        assert 'include_discarded=include_discarded' in source
-
-    def test_route_forwards_statuses_as_list(self):
-        source_path = os.path.join(os.path.dirname(__file__), '..', '..', 'routers', 'conversations.py')
-        with open(source_path, encoding='utf-8') as f:
-            source = f.read()
-        assert 'statuses=status_list' in source
-
-    def test_route_forwards_visible_list_filters(self):
-        source_path = os.path.join(os.path.dirname(__file__), '..', '..', 'routers', 'conversations.py')
-        with open(source_path, encoding='utf-8') as f:
-            source = f.read()
-        assert 'start_date=start_date' in source
-        assert 'end_date=end_date' in source
-        assert 'folder_id=folder_id' in source
-        assert 'starred=starred' in source
-
-    def test_route_returns_count_dict(self):
-        source_path = os.path.join(os.path.dirname(__file__), '..', '..', 'routers', 'conversations.py')
-        with open(source_path, encoding='utf-8') as f:
-            source = f.read()
-        assert "{'count': count}" in source or "{'count':count}" in source
-
-    def test_route_forwards_sources_as_list(self):
-        source_path = os.path.join(os.path.dirname(__file__), '..', '..', 'routers', 'conversations.py')
-        with open(source_path, encoding='utf-8') as f:
-            source = f.read()
-        assert 'sources=source_list' in source
-
-    def test_route_does_not_reject_statuses_combined_with_sources(self):
-        source_path = os.path.join(os.path.dirname(__file__), '..', '..', 'routers', 'conversations.py')
-        with open(source_path, encoding='utf-8') as f:
-            source = f.read()
-        assert 'statuses and sources filters cannot be combined' not in source
-
-    def test_route_echoes_sources_when_filtered(self):
-        # Clients rely on the echo to distinguish a filtered count from an
-        # older backend that ignored the unknown sources param.
-        source_path = os.path.join(os.path.dirname(__file__), '..', '..', 'routers', 'conversations.py')
-        with open(source_path, encoding='utf-8') as f:
-            source = f.read()
-        assert "{'count': count, 'sources': source_list}" in source
 
 
 class TestAppsV2LimitBoundary:

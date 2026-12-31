@@ -816,9 +816,7 @@ async def test_live_catchup_concurrent_taps_reuse_input_and_same_clock_edits_ref
     assert len(calls) == 1
     assert 'structured' not in catchup and 'summary_covers_through' not in catchup
     assert 'Ship Friday.' not in catchup['v3_live_summary']['ciphertext']
-    preview = routes.get_conversation_by_id(
-        'live', source=None, include_discarded=None, uid='synthetic', include_translations=False
-    )['live_summary']
+    preview = routes._summary_wait_detail('synthetic', 'live')['live_summary']
     assert preview['structured']['sections'][0]['body_markdown'] == 'Ship Friday.'
     replay = await catchup_frames()
     assert len(replay) == 1 and replay[0].startswith('done:') and len(calls) == 1
@@ -985,18 +983,14 @@ async def test_live_recap_cohort_rollback_hides_saved_preview_preserving_transcr
 ):
     monkeypatch.setattr(summary, 'write', lambda *a: {'title': 'Preview', 'overview': 'Saved preview'})
     assert (await catchup_frames())[-1].startswith('done:')
-    before = routes.get_conversation_by_id(
-        'live', source=None, include_discarded=None, uid='synthetic', include_translations=False
-    )
+    before = routes._summary_wait_detail('synthetic', 'live')
     assert before['live_summary']['structured']['overview'] == 'Saved preview'
 
     monkeypatch.delenv('CONVERSATIONS_V3_LIVE_RECAP_COHORT')
     monkeypatch.setattr(summary.writers, 'read_live_summary', lambda *a, **kw: pytest.fail('rollback read preview'))
     monkeypatch.setattr(leases, 'acquire', lambda *a: pytest.fail('rollback acquired a lease'))
     monkeypatch.setattr(summary, 'write', lambda *a: pytest.fail('rollback ran the model'))
-    hidden = routes.get_conversation_by_id(
-        'live', source=None, include_discarded=None, uid='synthetic', include_translations=False
-    )
+    hidden = routes._summary_wait_detail('synthetic', 'live')
     assert 'live_summary' not in hidden and 'v3_live_summary' not in hidden
     assert hidden['transcript_segments'] == before['transcript_segments']
     listing = {**catchup, 'live_summary': before['live_summary']}
@@ -1053,9 +1047,7 @@ def test_legacy_generated_live_sections_are_read_redacted_with_owner_overview_pr
     )
 
     def read_detail():
-        return routes.get_conversation_by_id(
-            'live', source=None, include_discarded=None, uid='synthetic', include_translations=False
-        )
+        return routes._summary_wait_detail('synthetic', 'live')
 
     assert read_detail()['structured'] == legacy
     monkeypatch.delenv('CONVERSATIONS_V3_LIVE_RECAP_COHORT')
@@ -1099,9 +1091,7 @@ def test_completed_note_detail_repairs_uuid_citations_without_rewriting_storage(
     before = deepcopy(fetched)
     monkeypatch.setattr(routes, '_get_valid_conversation_by_id', lambda *args, **kwargs: fetched)
 
-    detail = routes.get_conversation_by_id(
-        'live', source=None, include_discarded=None, uid='synthetic', include_translations=False
-    )
+    detail = routes._summary_wait_detail('synthetic', 'live')
 
     assert detail['structured']['sections'][0]['body_markdown'] == clean
     assert detail['structured']['overview'] == (edited if edited_overview else f'## Sharing\n\n{clean}')

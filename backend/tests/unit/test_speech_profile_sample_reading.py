@@ -5,7 +5,6 @@ import pytest
 from google.cloud.exceptions import NotFound
 
 from database import owner_profile_updates as recovery_db
-from routers import conversations as conversation_routes
 from utils.other import storage
 from utils.stt import owner_profile
 
@@ -53,11 +52,3 @@ def test_owner_voiceprint_is_rebuilt_from_bytes(blobs, monkeypatch, stored):
     vector = owner_profile.load_owner_embedding('u', stored_embedding=None, extractor=extract)
     assert (vector is not None) is stored
     assert heard == ([b'enrolled'] if stored else [])
-
-
-@pytest.mark.parametrize('stored', [True, False])
-def test_recording_check_answers_without_a_download(blobs, monkeypatch, stored):
-    if stored:
-        blobs['u/c1.wav'] = b'recording'
-    monkeypatch.setattr(conversation_routes, '_get_valid_conversation_by_id', lambda *a, **kw: {})
-    assert conversation_routes.conversation_has_audio_recording('c1', uid='u') == {'has_recording': stored}

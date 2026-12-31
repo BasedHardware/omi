@@ -443,56 +443,6 @@ class TestRouterResponseSigning:
         assert resp.status_code == 200
         assert resp.json()[0]['thumbnail'] == 'https://signed.example/video-poster'
 
-    def test_desktop_messages_and_reconcile_sign_metadata_thumbnails(self, monkeypatch):
-        from fastapi import FastAPI
-        from fastapi.testclient import TestClient
-
-        from routers import chat_sessions
-
-        now = datetime.datetime.now(datetime.timezone.utc)
-        raw_meta = json.dumps(
-            {
-                'attachments': [
-                    {
-                        'id': 'f1',
-                        'name': 'shot.png',
-                        'mime_type': 'image/png',
-                        'thumbnail': 'u1/shot_thumb.png',
-                    }
-                ]
-            }
-        )
-        msg_row = {
-            'id': 'm1',
-            'text': 'desktop msg',
-            'created_at': now,
-            'sender': 'human',
-            'type': 'text',
-            'metadata': raw_meta,
-        }
-        monkeypatch.setattr(chat_sessions.chat_db, 'get_messages', MagicMock(return_value=[msg_row]))
-        monkeypatch.setattr(
-            chat_sessions.chat_db,
-            'get_messages_reconcile_page',
-            MagicMock(return_value=([msg_row], None, False)),
-        )
-        _setup_signing_mocks(monkeypatch, signed_url='https://signed.example/desktop-v4')
-
-        app = FastAPI()
-        app.include_router(chat_sessions.router)
-        app.dependency_overrides[chat_sessions.auth.get_current_user_uid] = lambda: 'u1'
-        client = TestClient(app)
-
-        r1 = client.get('/v2/desktop/messages')
-        assert r1.status_code == 200
-        meta1 = json.loads(r1.json()[0]['metadata'])
-        assert meta1['attachments'][0]['thumbnail'] == 'https://signed.example/desktop-v4'
-
-        r2 = client.get('/v2/desktop/messages/reconcile')
-        assert r2.status_code == 200
-        meta2 = json.loads(r2.json()['messages'][0]['metadata'])
-        assert meta2['attachments'][0]['thumbnail'] == 'https://signed.example/desktop-v4'
-
 
 @pytest.mark.parametrize(
     ('minutes', 'seconds_left', 'expected'),

@@ -130,54 +130,7 @@ def test_desktop_human_message_persistence_does_not_record_quota():
             message_source='desktop_chat',
             journal_revision=None,
         )
-        module.llm_usage_db.record_chat_quota_question.assert_not_called()
-    finally:
-        _cleanup(saved)
-
-
-def test_desktop_reconcile_response_preserves_canonical_identity_and_artifacts():
-    client, module, saved = _make_client()
-    try:
-        metadata = '{"content_blocks":[{"type":"agent_spawn"}],"resources":[{"id":"artifact-1"}]}'
-        module.chat_db.get_messages_reconcile_page.return_value = (
-            [
-                {
-                    'id': 'turn-canonical',
-                    'text': 'I started a background agent for that.',
-                    'created_at': '2026-07-02T00:00:00+00:00',
-                    'sender': 'ai',
-                    'type': 'text',
-                    'app_id': None,
-                    'plugin_id': None,
-                    'session_id': 'session-1',
-                    'chat_session_id': 'session-1',
-                    'reported': False,
-                    'metadata': metadata,
-                    'client_message_id': 'turn-canonical',
-                    'message_source': 'desktop_chat',
-                }
-            ],
-            'turn-canonical',
-            True,
-        )
-
-        response = client.get('/v2/desktop/messages/reconcile?limit=100')
-
-        assert response.status_code == 200
-        payload = response.json()
-        assert payload['next_cursor'] == 'turn-canonical'
-        assert payload['has_more'] is True
-        assert payload['messages'][0]['client_message_id'] == 'turn-canonical'
-        assert payload['messages'][0]['session_id'] == 'session-1'
-        assert payload['messages'][0]['metadata'] == metadata
-        assert payload['messages'][0]['content_blocks'] == [{'type': 'agent_spawn'}]
-        module.chat_db.get_messages_reconcile_page.assert_called_once_with(
-            'test-uid',
-            app_id=None,
-            chat_session_id=None,
-            limit=100,
-            cursor_message_id=None,
-        )
+        sys.modules['database.llm_usage'].record_chat_quota_question.assert_not_called()
     finally:
         _cleanup(saved)
 
@@ -208,20 +161,7 @@ def test_desktop_message_forwards_first_class_content_blocks():
             message_source='desktop_chat',
             journal_revision=None,
         )
-        module.llm_usage_db.record_chat_quota_question.assert_not_called()
-    finally:
-        _cleanup(saved)
-
-
-def test_desktop_reconcile_rejects_invalid_owner_scoped_cursor():
-    client, module, saved = _make_client()
-    try:
-        module.chat_db.get_messages_reconcile_page.side_effect = module.chat_db.MessageReconcileCursorError()
-
-        response = client.get('/v2/desktop/messages/reconcile?cursor=other-owner-message')
-
-        assert response.status_code == 400
-        assert response.json() == {'detail': 'invalid message reconciliation cursor'}
+        sys.modules['database.llm_usage'].record_chat_quota_question.assert_not_called()
     finally:
         _cleanup(saved)
 
@@ -251,7 +191,7 @@ def test_desktop_duplicate_human_message_does_not_record_quota():
             message_source='desktop_chat',
             journal_revision=None,
         )
-        module.llm_usage_db.record_chat_quota_question.assert_not_called()
+        sys.modules['database.llm_usage'].record_chat_quota_question.assert_not_called()
     finally:
         _cleanup(saved)
 
@@ -267,7 +207,7 @@ def test_desktop_message_rejects_idempotency_payload_collision():
 
         assert response.status_code == 409
         assert response.json() == {'detail': 'client_message_id payload conflict'}
-        module.llm_usage_db.record_chat_quota_question.assert_not_called()
+        sys.modules['database.llm_usage'].record_chat_quota_question.assert_not_called()
     finally:
         _cleanup(saved)
 
@@ -343,7 +283,7 @@ def test_desktop_ai_message_does_not_record_quota():
             json={'text': 'hello back', 'sender': 'ai', 'client_message_id': 'ai-msg-1'},
         )
         assert ai.status_code == 200
-        module.llm_usage_db.record_chat_quota_question.assert_not_called()
+        sys.modules['database.llm_usage'].record_chat_quota_question.assert_not_called()
     finally:
         _cleanup(saved)
 
@@ -378,6 +318,6 @@ def test_realtime_voice_human_message_does_not_record_desktop_message_quota():
             message_source='realtime_voice',
             journal_revision=None,
         )
-        module.llm_usage_db.record_chat_quota_question.assert_not_called()
+        sys.modules['database.llm_usage'].record_chat_quota_question.assert_not_called()
     finally:
         _cleanup(saved)

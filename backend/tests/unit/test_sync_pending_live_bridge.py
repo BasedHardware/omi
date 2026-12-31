@@ -11,8 +11,6 @@ import threading
 from unittest.mock import MagicMock
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 
 from config.sync_bridge_containment import (
     CONTAINMENT_TOLERANCE_SECONDS,
@@ -174,41 +172,6 @@ def test_pending_review_intake_enrolls_bridge_even_without_audio(monkeypatch, pe
     )
     assert response['_merged'] == {'wal': 'en'}
     finish.assert_called_once()
-
-
-@pytest.mark.parametrize('indexed', [False, True])
-def test_default_home_http_list_hides_pending_row(monkeypatch, pending, indexed):
-    from routers import conversations as routes
-    from utils.other import endpoints as auth
-    from tests.unit.test_sync_donor_tombstone_visibility import _ListingCollection, _ListingDoc, _ListingQuery
-
-    def select(collection, fields):
-        return _ListingQuery(
-            [
-                _ListingDoc(doc.id, {key: value for key, value in doc.to_dict().items() if key in fields})
-                for doc in collection._query._docs
-            ]
-        )
-
-    monkeypatch.setattr(_ListingCollection, 'select', select, raising=False)
-    monkeypatch.setattr(db, 'indexed_list_reads_enabled', lambda: indexed)
-    store, _, _, _ = pending
-    _install_listing(monkeypatch, _rows_from_store(store))
-    monkeypatch.setattr(routes.conversation_tombstones, 'db', store)
-    monkeypatch.setattr(routes, '_heal_locked_conversations_if_eligible', lambda *a: None)
-    app = FastAPI()
-    app.include_router(routes.router)
-    app.dependency_overrides[auth.get_current_user_uid] = lambda: 'u'
-    with TestClient(app) as client:
-        response = client.get('/v1/conversations')
-        assert response.status_code == 200
-        assert response.json() == []
-        assert client.get('/v1/conversations/wal').status_code == 404
-        store.rows[('users', 'u', 'conversations', 'wal')]['sync_relevance_user_kept'] = True
-        _install_listing(monkeypatch, _rows_from_store(store))
-        response = client.get('/v1/conversations')
-        assert response.status_code == 200
-        assert [row['id'] for row in response.json()] == ['wal']
 
 
 def test_pending_bridge_preserves_an_independently_enriched_donor(pending):

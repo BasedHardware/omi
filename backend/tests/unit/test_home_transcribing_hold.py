@@ -7,8 +7,6 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 from google.api_core.exceptions import DeadlineExceeded
 
 from config.home import (
@@ -19,7 +17,6 @@ from config.home import (
 )
 from database import conversations
 from models.conversation import ProcessConversationRequest
-from routers import conversations as routes
 from tests.unit.test_batch_pipeline_live import incoming, recording
 from tests.unit.test_indexed_list_read_path import Db
 from tests.unit.test_sync_donor_tombstone_visibility import _install_listing
@@ -146,48 +143,6 @@ def test_gate_does_not_bypass_custody_visibility(changes):
     assert not conversations.is_visible_conversation(capture(**changes))
 
 
-@pytest.fixture
-def api(monkeypatch):
-    row = capture()
-    monkeypatch.setattr(routes.conversations_db, 'get_conversations_without_photos', lambda *a, **k: [deepcopy(row)])
-    monkeypatch.setattr(routes, '_get_valid_conversation_by_id', lambda *a, **k: deepcopy(row))
-    monkeypatch.setattr(routes, '_heal_locked_conversations_if_eligible', lambda *a: None)
-    app = FastAPI()
-    app.include_router(routes.router)
-    app.dependency_overrides[routes.auth.get_current_user_uid] = lambda: 'u'
-    with TestClient(app) as client:
-        yield client, row
-
-
-@pytest.mark.parametrize('overdue', [False, True])
-def test_list_and_detail_wire_serialization(api, overdue):
-    client, row = api
-    row['home_transcription_deadline_at'] = NOW + timedelta(seconds=-1 if overdue else 7200)
-    if overdue:
-        row['finished_at'] = NOW - timedelta(hours=25)
-        row['home_transcription_pending_at'] = NOW - timedelta(hours=25)
-    expected = "Couldn't transcribe" if overdue else 'Transcribing…'
-    for url in ('/v1/conversations', '/v1/conversations/capture'):
-        response = client.get(url)
-        assert response.status_code == 200, response.text
-        wire = response.json()[0] if url == '/v1/conversations' else response.json()
-        assert wire['structured']['title'] == expected
-        assert wire['status'] == ('completed' if overdue else 'processing')
-        assert 'home_transcription_deadline_at' not in wire  # Server-owned clock.
-        # An expired wait with no failure receipt says so; a young wait carries nothing new.
-        assert wire.get('transcription_wait') == ('overdue' if overdue else None)
-    assert row['status'] == 'completed' and row['structured']['title'] == ''
-
-
-def test_conditional_list_fetch_keeps_transcribing_presentation(api):
-    client, row = api
-    row['home_transcription_deadline_at'] = NOW + timedelta(seconds=7200)
-    response = client.get('/v1/conversations', headers={'If-None-Match': 'W/"lp1-retired-validator"'})
-    assert response.status_code == 200
-    assert response.json()[0]['status'] == 'processing'
-    assert 'etag' not in response.headers
-
-
 @pytest.mark.parametrize('include_transcript', [False, True])
 def test_developer_detail_projects_before_transcript_omission(include_transcript):
     row = capture()
@@ -228,30 +183,6 @@ def test_indexed_list_carries_clock_and_honors_transcript_receipt(monkeypatch, r
     assert wire['structured']['title'] == ('' if revision else 'Transcribing…')
 
 
-def test_kill_switch_restores_api_wire(api, monkeypatch):
-    client, _ = api
-    monkeypatch.setenv('HOME_TRANSCRIPTION_PRESENTATION_GATE', 'off')
-    for path in ('/v1/conversations', '/v1/conversations/capture'):
-        result = client.get(path)
-        assert result.status_code == 200
-        wire = result.json()[0] if path == '/v1/conversations' else result.json()
-        assert wire['status'] == 'completed'
-        assert wire['structured']['title'] == ''
-
-
-def test_shared_detail_uses_same_wire_projection(api, monkeypatch):
-    client, row = api
-    row['visibility'] = 'shared'
-    monkeypatch.setattr(routes.redis_db, 'get_conversation_uid', lambda cid: 'u')
-    monkeypatch.setattr(routes, 'account_deletion_blocks_user_work', lambda uid: False)
-    monkeypatch.setattr(routes.conversation_tombstones, 'is_deleted', lambda uid, cid: False)
-    result = client.get('/v1/conversations/capture/shared')
-    assert result.status_code == 200, result.text
-    assert result.headers['cache-control'] == 'no-store, private'
-    assert result.headers['vary'] == 'Authorization'
-    assert result.json()['structured']['title'] == 'Transcribing…'
-
-
 def test_mcp_rest_detail_uses_same_title(monkeypatch):
     from routers import mcp
 
@@ -273,15 +204,6 @@ def test_stamped_capture_remains_completed_for_batch_replacement():
     assert result['transcript_segments'][0]['text'] == 'Synthetic speech.'
     assert transcribing_hold.project(result) is result
     assert result['home_transcription_deadline_at'] == raw['home_transcription_deadline_at']
-
-
-def test_star_replacement_retains_transcribing_presentation(api, monkeypatch):
-    client, _ = api
-    monkeypatch.setattr(routes.conversations_db, 'set_conversation_starred', lambda *a: None)
-    response = client.patch('/v1/conversations/capture/starred?starred=true')
-    assert response.status_code == 200, response.text
-    assert response.json()['conversation']['structured']['title'] == 'Transcribing…'
-    assert response.json()['conversation']['status'] == 'processing'
 
 
 def test_folder_list_projects_the_same_title(monkeypatch):
@@ -371,18 +293,6 @@ def test_stale_processing_list_projection_preserves_stored_state(monkeypatch, in
     assert 'home_step' not in rows[0]
 
 
-def test_stale_processing_failed_only_on_list_wire(api):
-    client, raw = api
-    raw.update(status='processing', finished_at=NOW - timedelta(hours=7))
-    listed = client.get('/v1/conversations')
-    detail = client.get('/v1/conversations/capture')
-    assert listed.status_code == detail.status_code == 200
-    assert listed.json()[0]['home_step'] == 'failed'
-    assert listed.json()[0]['status'] == detail.json()['status'] == 'processing'
-    assert 'home_step' not in detail.json()
-    assert 'home_step' not in raw
-
-
 @pytest.mark.parametrize('raw', ['', 'true', 'on', 'unexpected'])
 def test_queue_hold_defaults_on(monkeypatch, raw):
     monkeypatch.setenv('HOME_TRANSCRIPTION_QUEUE_HOLD_ENABLED', raw)
@@ -422,27 +332,6 @@ def test_explicit_failure_wins_while_capture_is_young(failure):
     wire = transcribing_hold.project(row, now=NOW)
     assert wire['structured']['title'] == "Couldn't transcribe"
     assert wire['status'] == 'completed'
-
-
-def test_old_two_hour_stamp_heals_api_title_step_and_retry_without_writing(api):
-    client, row = api
-    row.update(
-        finished_at=NOW - timedelta(hours=3),
-        home_transcription_pending_at=NOW - timedelta(hours=3),
-        home_transcription_deadline_at=NOW - timedelta(hours=1),
-        summary_retryable=True,  # Even a stale marker cannot offer a summary retry on queued audio.
-    )
-    before = deepcopy(row)
-    for url in ('/v1/conversations', '/v1/conversations/capture'):
-        response = client.get(url)
-        assert response.status_code == 200, response.text
-        wire = response.json()[0] if url == '/v1/conversations' else response.json()
-        assert wire['structured']['title'] == 'Transcribing…'
-        assert wire['status'] == 'processing'
-        assert wire['summary_retryable'] is False
-        if url == '/v1/conversations':
-            assert wire['home_step'] == 'transcribing'
-    assert row == before
 
 
 @pytest.mark.parametrize('lane', ['batch_live_v1', 'batch_sync_v1'])
@@ -549,27 +438,6 @@ def test_failure_receipt_is_never_marked_overdue(failure, expected):
         assert wire.get('transcription_wait') == expected
 
 
-@pytest.mark.parametrize('receipt', [{'record_upload_failed': True}, {'finalization_status': 'dead_letter'}])
-@pytest.mark.parametrize('user_title', ['', 'My recording'])
-def test_list_and_detail_report_failure_receipts(api, monkeypatch, receipt, user_title):
-    client, row = api
-    row.update(receipt)
-    if user_title:
-        row['user_title'] = user_title
-        row['structured']['title'] = user_title
-    before = deepcopy(row)
-    for url in ('/v1/conversations', '/v1/conversations/capture'):
-        response = client.get(url)
-        assert response.status_code == 200, response.text
-        wire = response.json()[0] if url == '/v1/conversations' else response.json()
-        assert wire['transcription_wait'] == 'failed'
-        assert wire['structured']['title'] == (user_title or "Couldn't transcribe")
-    assert row == before
-
-    monkeypatch.setenv('CONVERSATION_PENDING_TRANSCRIPTION_RETRY_ENABLED', 'false')
-    assert 'transcription_wait' not in transcribing_hold.project(row)
-
-
 def admission_job(cid='capture', state='allowance_held', **fields):
     decision = (
         {'outcome': 'held', 'reason': 'allowance_exhausted'}
@@ -592,77 +460,6 @@ def bind_admission_lookup(monkeypatch):
         return store
 
     return bind
-
-
-@pytest.mark.parametrize('kind', ['ordinary', 'no_clock', 'titled'])
-def test_list_and_detail_use_current_admission_then_clear_on_transcript(api, monkeypatch, kind, bind_admission_lookup):
-    client, row = api
-    row.update(
-        finished_at=NOW - timedelta(hours=26),
-        home_transcription_pending_at=NOW - timedelta(hours=26),
-        home_transcription_deadline_at=NOW - timedelta(hours=24),
-        summary_retryable=True,
-    )
-    if kind == 'no_clock':
-        row.pop('home_transcription_pending_at')
-        row.pop('home_transcription_deadline_at')
-        row['record_audio_closed'] = True
-    if kind == 'titled':
-        row.update(user_title='My capture', structured={**row['structured'], 'title': 'My capture'})
-    jobs = []
-    reads = []
-
-    def find_jobs(uid, ids, *, limit, timeout):
-        reads.append((uid, ids))
-        assert limit <= 256 and 0 < timeout <= 1.5
-        return jobs
-
-    store = bind_admission_lookup(find_jobs)
-    read_admissions = transcribing_hold.read_admissions
-    monkeypatch.setattr(
-        transcribing_hold,
-        'read_admissions',
-        lambda uid, rows, **kwargs: read_admissions(uid, rows, store=store, now=NOW, **kwargs),
-    )
-
-    def home_and_detail():
-        home = client.get('/v1/conversations')
-        detail = client.get('/v1/conversations/capture')
-        assert home.status_code == detail.status_code == 200
-        return home.json()[0], detail.json()
-
-    before = deepcopy(row)
-    for wire in home_and_detail():
-        assert wire.get('transcription_wait') == ('overdue' if kind == 'ordinary' else None)
-        assert 'transcription_admission' not in wire
-
-    jobs[:] = [admission_job()]
-    for wire in home_and_detail():
-        assert wire.get('transcription_wait') == ('overdue' if kind == 'ordinary' else None)
-        assert wire['transcription_admission'] == 'allowance_held'
-        if kind == 'titled':
-            assert wire['structured']['title'] == 'My capture'
-
-    jobs[:] = [admission_job(state='ready', compute_decision={'outcome': 'unattempted'}, available_at=NOW.timestamp())]
-    home, detail = home_and_detail()
-    assert home['home_step'] == 'transcribing'
-    for wire in (home, detail):
-        assert wire['status'] == 'processing'
-        assert wire['transcription_admission'] == 'processing'
-        assert 'transcription_wait' not in wire
-        assert wire['summary_retryable'] is False
-        if kind == 'titled':
-            assert wire['structured']['title'] == 'My capture'
-    assert row == before
-    assert reads == [('u', ['capture'])] * 6
-
-    final_title = 'My capture' if kind == 'titled' else 'Landed transcript'
-    row.update(record_projection_revision=1, structured={**row['structured'], 'title': final_title})
-    for wire in home_and_detail():
-        assert wire['structured']['title'] == final_title
-        assert wire['status'] == 'completed'
-        assert 'transcription_admission' not in wire
-    assert len(reads) == 6
 
 
 def test_admissions_require_current_owner_and_usable_job_state(bind_admission_lookup):

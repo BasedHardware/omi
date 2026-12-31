@@ -18,7 +18,6 @@ middleware 504 (#11831). The contract under test:
 
 from __future__ import annotations
 
-import os
 import json
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -32,7 +31,6 @@ import pytest
 
 from routers import memories as mem_mod
 import routers.action_items as action_items_router
-import routers.conversations as conversations_router
 
 from database.firestore_retry import FIRESTORE_NO_RETRY
 from utils.other.list_budget import (
@@ -643,52 +641,6 @@ def test_conversations_parity_without_budget(conv_mod):
     unbudgeted = conv_mod.get_conversations_without_photos('uid', 3, 1)
     budgeted = conv_mod.get_conversations_without_photos('uid', 3, 1, budget=_budget(FakeClock()))
     assert [row['id'] for row in unbudgeted] == [row['id'] for row in budgeted]
-
-
-@pytest.mark.parametrize('limit', [50, 100, 200])
-def test_conversations_route_sets_header_only_when_truncated(limit):
-    from contextlib import nullcontext
-    from fastapi import HTTPException
-
-    truncated_budget = _budget(FakeClock())
-    truncated_budget.mark_exhausted('deadline')
-    complete_budget = _budget(FakeClock())
-    for budget, expect_header in ((truncated_budget, True), (complete_budget, False)):
-        response_mock = MagicMock()
-        refuse = expect_header and limit > 50
-        with (
-            pytest.raises(HTTPException) if refuse else nullcontext() as error,
-            patch.object(
-                conversations_router.conversations_db,
-                'get_conversations_without_photos',
-                return_value=[],
-            ),
-            patch.object(conversations_router, 'list_read_budget_for_request', return_value=budget),
-        ):
-            conversations_router.get_conversations(
-                request=None,
-                response=response_mock,
-                limit=limit,
-                offset=0,
-                statuses='completed',
-                include_discarded=True,
-                sources=None,
-                start_date=None,
-                end_date=None,
-                folder_id=None,
-                starred=None,
-                uid='uid-1',
-            )
-        if refuse:
-            assert error.value.status_code == 429
-            assert error.value.headers == {'Retry-After': '2'}
-            continue
-        header_calls = [
-            call
-            for call in response_mock.headers.__setitem__.call_args_list
-            if call.args[:1] == (OMI_LIST_TRUNCATED_HEADER,)
-        ]
-        assert bool(header_calls) is expect_header
 
 
 def test_conversations_offset_beyond_allowance_truncates_without_querying(conv_mod):

@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from fastapi import FastAPI, HTTPException, Response
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from firebase_admin.auth import UserNotFoundError
 from firebase_admin.exceptions import UnavailableError
@@ -16,7 +16,7 @@ from google.api_core.exceptions import DeadlineExceeded, ServiceUnavailable
 from database import conversation_tombstones, sync_capture_clock
 from database.conversation_disclosure import NO_SPEECH_TITLE
 from database.conversation_markers import ConversationMarkersUnavailable
-from routers import conversations as routes, integration
+from routers import integration
 from tests.unit import test_go_merge_redirect as redirects
 from tests.unit.test_go_merge_redirect import delete  # noqa: F401
 from tests.unit.test_merge_own_audio import world  # noqa: F401
@@ -530,28 +530,28 @@ def _install(store, shape, prefix=''):
 @both
 @pytest.mark.parametrize('shape', SHAPES)
 def test_an_app_reads_what_the_shared_link_shows_and_every_undeleted_card(store, app, monkeypatch, endpoint, shape):
-    monkeypatch.setattr(routes.users_db, 'get_people_by_ids', lambda *a: [])
+    from tests.unit.test_recording_reader_visibility import shared_card
+
     _add(store, 'card', sources=_install(store, shape))
-    integration.redis_db.store_conversation_to_uid('card', UID)
     try:
-        shared = routes.get_shared_conversation_by_id('card', Response())
+        shared = shared_card('card')
     except HTTPException as error:
         assert error.status_code == 404
         shared = None
     row = _by_id(app(endpoint)).get('card')
     assert (shared is None) == (shape in ('not_claimed', 'audio_erased', 'source_missing'))
     if shape in APP_UNCUT:
-        assert _whole(row) and (shared is None or shared.structured.title == '')
+        assert _whole(row) and (shared is None or shared['structured']['title'] == '')
         return
     assert (row is None) == (shared is None or shape in APP_NOTHING)
     if row is None:
         return
     fields = ('text', 'start', 'end', 'is_user')
     assert [[line[key] for key in fields] for line in row['transcript_segments']] == [
-        [getattr(line, key) for key in fields] for line in shared.transcript_segments
+        [line[key] for key in fields] for line in shared['transcript_segments']
     ]
-    assert row['structured']['title'] == shared.structured.title == ('card' if shape in UNCUT else '')
-    assert row['structured']['overview'] == shared.structured.overview
+    assert row['structured']['title'] == shared['structured']['title'] == ('card' if shape in UNCUT else '')
+    assert row['structured']['overview'] == shared['structured']['overview']
 
 
 @pytest.mark.parametrize('owner', [False, True])

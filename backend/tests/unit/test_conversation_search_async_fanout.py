@@ -9,6 +9,7 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from utils.other.list_budget import OMI_LIST_TRUNCATED_HEADER, OMI_LIST_TRUNCATED_VALUE
 
 os.environ.setdefault('OPENAI_API_KEY', 'sk-test-not-real')
 os.environ.setdefault(
@@ -145,7 +146,7 @@ def test_speaker_browse_returns_truncated_page_after_read_deadline(monkeypatch):
     )
 
     assert result['items'] == []
-    assert response.headers[conv.OMI_LIST_TRUNCATED_HEADER] == conv.OMI_LIST_TRUNCATED_VALUE
+    assert response.headers[OMI_LIST_TRUNCATED_HEADER] == OMI_LIST_TRUNCATED_VALUE
 
 
 def test_speaker_lookup_uses_shared_search_read_budget(monkeypatch):
@@ -413,7 +414,7 @@ def test_stalled_firestore_batch_returns_explicit_empty_page(monkeypatch, caplog
     finally:
         release.set()
     assert response.status_code == 200
-    assert response.headers[conv.OMI_LIST_TRUNCATED_HEADER] == 'true'
+    assert response.headers[OMI_LIST_TRUNCATED_HEADER] == 'true'
     assert response.json() == {'items': [], 'current_page': 2, 'total_pages': 2, 'per_page': 1}
     (record,) = [r for r in caplog.records if getattr(r, 'event', '') == 'conversation_search_read']
     assert record.stage == stage and record.truncated
@@ -441,7 +442,7 @@ def test_exact_search_distinguishes_exhaustion_from_incomplete_markers(monkeypat
         assert record.stage == 'marker_verification'
     else:
         assert response.status_code == 200
-        assert response.headers[conv.OMI_LIST_TRUNCATED_HEADER] == 'true'
+        assert response.headers[OMI_LIST_TRUNCATED_HEADER] == 'true'
         assert response.json()['items'] == []
 
 
@@ -494,7 +495,7 @@ def test_slow_heal_returns_only_previously_unlocked_rows(monkeypatch, caplog):
     assert locked['is_locked'] is False
     assert result['items'] == [_conv('open')]
     assert result['total_pages'] == 1
-    assert response.headers[conv.OMI_LIST_TRUNCATED_HEADER] == 'true'
+    assert response.headers[OMI_LIST_TRUNCATED_HEADER] == 'true'
     (record,) = [r for r in caplog.records if getattr(r, 'event', '') == 'conversation_search_read']
     assert record.stage == 'lock_healing' and record.truncated
     assert set(record.timings_ms) == {'typesense', 'transcript', 'hydration', 'lock_healing'}
@@ -517,7 +518,7 @@ def test_deadline_waiting_for_transcript_after_keyword_hit_does_not_publish_inde
         conv.search_conversations_endpoint(SearchRequest(query='private-query'), uid='u1', response=response)
     )
     assert result['items'] == []
-    assert response.headers[conv.OMI_LIST_TRUNCATED_HEADER] == 'true'
+    assert response.headers[OMI_LIST_TRUNCATED_HEADER] == 'true'
     (record,) = [r for r in caplog.records if getattr(r, 'event', '') == 'conversation_search_read']
     assert record.stage == 'transcript' and record.truncated
 
@@ -545,7 +546,7 @@ def test_speaker_browse_cut_before_first_verified_match(monkeypatch, caplog, cut
     finally:
         release.set()
     assert response.status_code == 200
-    assert response.headers[conv.OMI_LIST_TRUNCATED_HEADER] == 'true'
+    assert response.headers[OMI_LIST_TRUNCATED_HEADER] == 'true'
     assert response.json() == {'items': [], 'current_page': 2, 'total_pages': 2, 'per_page': 1}
     (record,) = [r for r in caplog.records if getattr(r, 'event', '') == 'conversation_search_read']
     assert record.stage == 'speaker_browse' and record.truncated and not record.has_candidates
@@ -568,7 +569,7 @@ def test_speaker_browse_skips_late_recovery_without_revealing_locked_page(monkey
     assert response.status_code == 200
     assert response.json()['items'] == []
     assert response.json()['total_pages'] == 1
-    assert response.headers[conv.OMI_LIST_TRUNCATED_HEADER] == 'true'
+    assert response.headers[OMI_LIST_TRUNCATED_HEADER] == 'true'
     heal.assert_not_called()
 
 

@@ -112,7 +112,6 @@ def test_every_transcript_boundary_rejects_high_raw_ids(monkeypatch):
     from datetime import datetime, timezone
     from models.transcript_segment import TranscriptSegment
     from utils.conversations import transcript_for_llm as llm, render
-    from utils.conversations.analytics import build_conversation_analytics
     from utils.conversations.mcp_transcript_search import build_transcript_match_snippets
     from utils.conversations.shared_chat import build_bounded_transcript
     from utils.conversations.smart_merge_state import transcript_lines
@@ -174,7 +173,6 @@ def test_every_transcript_boundary_rejects_high_raw_ids(monkeypatch):
         'chunks': json.dumps(build_transcript_chunks(rows, None)),
         'search_snippets': json.dumps(build_transcript_match_snippets(rows, 'hello')),
         'shared_chat': build_bounded_transcript(rows, max_chars=1000),
-        'analytics': build_conversation_analytics(conversation, {}).model_dump_json(),
         'mcp_participants': json.dumps(conversation_participants({'transcript_segments': rows})),
         'mcp_segments': json.dumps(bounded_transcript_segments(rows, max_segments=10, max_chars=1000)),
     }

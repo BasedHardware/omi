@@ -15,7 +15,7 @@ from database import (
     notifications as notifications_db,
     summary_ready_push as summary_push_db,
 )
-from models.conversation import Conversation, project_shared_conversation
+from models.conversation import Conversation
 from models.pre_pairing_quarantine import QUARANTINE_EXPIRES_FIELD, QUARANTINE_FIELD, QUARANTINE_REASON, RETENTION_DAYS
 from routers import conversations as conversations_router, sync as sync_router, users as users_router
 from utils.conversations import (
@@ -130,7 +130,7 @@ def test_surface_1_home_feed_and_visibility_predicates_exclude_quarantined():
     assert scout.hidden(q_doc) is True
 
 
-def test_surface_2_detail_and_share_endpoints_return_404_and_refuse_visibility_change(monkeypatch):
+def test_surface_2_detail_visibility_rejects_quarantined(monkeypatch):
     q_doc = _quarantined_doc(visibility='public')
     monkeypatch.setattr(conversations_db, 'get_conversation', lambda uid, cid, **kw: q_doc)
 
@@ -141,26 +141,6 @@ def test_surface_2_detail_and_share_endpoints_return_404_and_refuse_visibility_c
     with pytest.raises(HTTPException) as exc2:
         conversations_router._assert_detail_visible(q_doc, True)
     assert exc2.value.status_code == 404
-
-    set_vis_mock = MagicMock()
-    monkeypatch.setattr(conversations_db, 'set_conversation_visibility', set_vis_mock)
-    with pytest.raises(HTTPException) as exc3:
-        conversations_router.set_conversation_visibility(
-            q_doc['id'], conversations_router.ConversationVisibility.public, uid='owner-synth'
-        )
-    assert exc3.value.status_code == 404
-    set_vis_mock.assert_not_called()
-
-    monkeypatch.setattr(conversations_router.redis_db, 'get_conversation_uid', lambda cid: 'owner-synth')
-    monkeypatch.setattr(conversations_router, 'account_deletion_blocks_user_work', lambda uid: False)
-    monkeypatch.setattr(conversations_router.conversation_tombstones, 'is_deleted', lambda uid, cid: False)
-    with pytest.raises(HTTPException) as exc4:
-        conversations_router.get_shared_conversation_by_id(q_doc['id'], response=MagicMock())
-    assert exc4.value.status_code == 404
-
-    conv_model = Conversation(**{k: v for k, v in q_doc.items() if k in Conversation.model_fields})
-    with pytest.raises(ValueError, match='Quarantined'):
-        project_shared_conversation(conv_model, [])
 
 
 def test_surface_3_and_4_summary_push_memories_tasks_excluded(monkeypatch):

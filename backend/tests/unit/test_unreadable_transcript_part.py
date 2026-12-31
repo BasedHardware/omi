@@ -15,7 +15,6 @@ from database import transcript_pointer
 from tests.unit.test_conversations_v3_unopened import PendingScan, account, candidate  # noqa: F401
 from tests.unit.test_fsr_wq4_cursor import CountingQuery, budget, rows
 from tests.unit.test_go_written_multipart_transcript import _Store
-from tests.unit.test_home_hidden_run_pagination import call_route, home_request, routes  # noqa: F401
 from utils.conversations.v3 import service
 from utils.home_feed import list_transcript
 
@@ -75,35 +74,6 @@ def test_the_home_reader_publishes_every_readable_card(monkeypatch, lost, compac
     assert [row['id'] for row, _ in published if row is not None] == readable
     # The offset still moves past the card that was left out.
     assert [count for _, count in published] == [1, 2, 3]
-
-
-@pytest.mark.parametrize('compact, discarded', [(False, False), (True, False), (False, True)])
-def test_a_big_page_is_filled_past_the_unreadable_card(monkeypatch, lost, routes, compact, discarded):  # noqa: F811
-    """Released clients take a short page of this size for the end of the list."""
-    data = rows(140)
-    data[1].update(lost[0])
-    for row in data:
-        row.update(status='completed', updated_at=row['created_at'])
-    readable = [row['id'] for row in data if row['id'] != LOST]
-    query = CountingQuery(data)
-    monkeypatch.setattr(db, 'db', query)
-    if compact:
-        monkeypatch.setenv(list_transcript.CERTIFIED_OWNERS_ENV, sha256(b'u').hexdigest())
-        monkeypatch.setattr(db, 'indexed_list_reads_enabled', lambda: True)
-        monkeypatch.setattr(query, 'document', lambda key: query if key == 'u' else key)
-    seen, offset, more = [], 0, 'true'
-    while more == 'true':
-        body, response = call_route(
-            routes,
-            request=home_request('legacy', compact=compact),
-            limit=100,
-            offset=offset,
-            include_discarded=discarded,
-        )
-        seen.append([row['id'] for row in body])
-        offset += int(response.headers['X-Omi-Conversation-Page-Size'])
-        more = response.headers['X-Omi-Has-More']
-    assert seen == [readable[:100], readable[100:]]
 
 
 def test_a_failed_part_read_still_fails_the_page_and_the_scan(monkeypatch, account, lost):  # noqa: F811

@@ -482,8 +482,7 @@ def serve(monkeypatch, **extra):
     }
     monkeypatch.setattr(routes, 'conversations_v3_enabled', lambda uid: True)
     monkeypatch.setattr(routes.conversations_v3_live, 'recent_windows', lambda uid, **kw: ([row], 1))
-    monkeypatch.setattr(routes.v3_client_capability, 'note_capable', lambda uid: None)
-    result = routes.get_live_conversation('u', 'store')
+    result = routes._live_response('u')
     return ConversationsLiveResponse(**result).model_dump(exclude_unset=True)['conversation']
 
 

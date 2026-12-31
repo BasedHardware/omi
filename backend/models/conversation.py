@@ -5,7 +5,6 @@ from collections.abc import Mapping
 from typing import Annotated, Any, Dict, List, Literal, Optional, Union
 
 from models.finalization_owner import ENGINE_FIELD, EPOCH_FIELD, python_owns_finalization
-from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from pydantic.json_schema import SkipJsonSchema
 
 import config.speaker_match_scores as match_scores
@@ -28,7 +27,6 @@ from models.calendar_context import CalendarMeetingContext
 from models.chat import Message
 from models.client_processing import ClientProcessing
 from models.conversation_enums import (
-    CategoryEnum,
     ContentKind,
     ConversationProcessingState,
     ConversationSource,
@@ -42,7 +40,7 @@ from models.note_claims import compact_claim_projection, current_note_claims
 from pydantic import field_serializer
 from models.other import Person
 from models.speaker_exclusion import receipt_excluded_speakers
-from models.structured import MeetingType, Structured
+from models.structured import Structured
 from models.transcript_segment import legacy_conversation_segment_id, TranscriptSegment
 from utils.capture_evidence import ledger_bound_incomplete
 
@@ -74,20 +72,9 @@ __all__ = [
     'SetConversationStarredOperation',
     'SetConversationTitleOperation',
     'TranscriptMatchSnippet',
-    'SharedActionItem',
-    'SharedAppResult',
     'SharedConversationChatHistoryMessage',
     'SharedConversationChatRequest',
     'SharedConversationChatResponse',
-    'SharedConversationResponse',
-    'SharedEvent',
-    'SharedParticipant',
-    'SharedPerson',
-    'SharedPluginResult',
-    'SharedSection',
-    'SharedStructured',
-    'SharedTranscriptSegment',
-    'project_shared_conversation',
     'SetConversationActionItemsStateRequest',
     'SetConversationEventsStateRequest',
     'TestPromptRequest',
@@ -136,181 +123,6 @@ class SharedConversationChatResponse(BaseModel):
 
 
 _EMAIL_RE = re.compile(r'[^\s@]+@[^\s@]+\.[^\s@]+')
-
-
-class SharedActionItem(BaseModel):
-    """Public share projection of an action item."""
-
-    model_config = {'extra': 'ignore'}
-
-    description: str
-    completed: bool = False
-    owner_name: Optional[str] = None
-    due_at: Optional[datetime] = None
-    due_certainty: Optional[Literal['confirmed', 'tentative']] = None
-    context: Optional[str] = None
-
-    @field_validator('owner_name', mode='before')
-    @classmethod
-    def drop_email_shaped_owner(cls, value):
-        # owner_name is a display name. An address here is not a public name.
-        if isinstance(value, str) and _EMAIL_RE.search(value):
-            return None
-        return value
-
-
-class SharedSection(BaseModel):
-    """Public note content linked to the transcript segments on the same share payload."""
-
-    model_config = {'extra': 'ignore'}
-
-    heading: str
-    body_markdown: str
-    kind: Literal['main', 'side_notes'] = 'main'
-    source_segment_ids: List[str] = Field(default_factory=list)
-
-
-class SharedEvent(BaseModel):
-    """Public share projection of a structured event."""
-
-    model_config = {'extra': 'ignore'}
-
-    title: str
-    description: str = ''
-    start: datetime
-    duration: int = 30
-    created: bool = False
-
-
-class SharedParticipant(BaseModel):
-    """Public share projection of a meeting participant — never an email."""
-
-    model_config = {'extra': 'ignore'}
-
-    name: Optional[str] = None
-    organization: Optional[str] = None
-    role: Optional[str] = None
-    is_ai_agent: bool = False
-    source: Optional[Literal['roster', 'transcript']] = None
-
-
-class SharedStructured(BaseModel):
-    """Public share projection of conversation structure."""
-
-    model_config = {'extra': 'ignore'}
-
-    title: str = ''
-    overview: str = ''
-    # NEUTRAL_EMOJI (models.conversation_emoji): a shared row that never carried
-    # an emoji shows the neutral one, not the "unset" brain sentinel.
-    emoji: str = '💬'
-    category: CategoryEnum = CategoryEnum.other
-    sections: List[SharedSection] = Field(default_factory=list)
-    action_items: List[SharedActionItem] = Field(default_factory=list)
-    events: List[SharedEvent] = Field(default_factory=list)
-    meeting_type: Optional[MeetingType] = None
-    participants: List[SharedParticipant] = Field(default_factory=list)
-
-    @model_serializer(mode='wrap')
-    def _omit_unset_rich_fields(self, handler):
-        # Same contract as Structured: rich-only keys absent from the source
-        # document must not materialize as null/[] on the public payload.
-        data = handler(self)
-        for field_name in ('meeting_type', 'participants'):
-            if field_name not in self.model_fields_set:
-                data.pop(field_name, None)
-        return data
-
-    @field_validator('participants', mode='before')
-    @classmethod
-    def drop_unidentifiable_participants(cls, value):
-        # A participant with no public name carries no identifying public
-        # information (emails never leave the private note), so it drops out of
-        # the share projection rather than surfacing as an empty shell.
-        if not isinstance(value, list):
-            return value
-        kept = []
-        for item in value:
-            name = item.get('name') if isinstance(item, Mapping) else getattr(item, 'name', None)
-            if isinstance(name, str) and name.strip():
-                kept.append(item)
-        return kept
-
-
-class SharedTranscriptSegment(BaseModel):
-    """Public share projection of a transcript turn."""
-
-    model_config = {'extra': 'ignore'}
-
-    id: Optional[str] = None
-    text: str
-    original_text: Optional[str] = None
-    speaker: Optional[str] = 'SPEAKER_00'
-    speaker_id: Optional[int] = None
-    is_user: bool
-    person_id: Optional[str] = None
-    start: float
-    end: float
-
-    @model_serializer(mode='wrap')
-    def omit_absent_original(self, handler):
-        data = handler(self)
-        if self.original_text is None:
-            data.pop('original_text', None)
-        return data
-
-
-class SharedAppResult(BaseModel):
-    model_config = {'extra': 'ignore'}
-
-    app_id: Optional[str]
-    content: str
-
-
-class SharedPluginResult(BaseModel):
-    model_config = {'extra': 'ignore'}
-
-    plugin_id: Optional[str]
-    content: str
-
-
-class SharedPerson(BaseModel):
-    """Speaker-label projection for a shared conversation."""
-
-    model_config = {'extra': 'ignore'}
-
-    id: str
-    name: str
-
-
-# Explicit allowlist: do not inherit Conversation and do not extra='allow'.
-# New Conversation fields and stored-document extras must not appear here.
-class SharedConversationResponse(BaseModel):
-    """Public unauthenticated shared-conversation payload. Only declared fields are returned."""
-
-    model_config = {'extra': 'ignore'}
-
-    id: str
-    created_at: datetime
-    started_at: Optional[datetime]
-    finished_at: Optional[datetime]
-    language: Optional[str] = None
-    source: Optional[ConversationSource] = ConversationSource.omi
-    status: Optional[ConversationStatus] = ConversationStatus.completed
-    visibility: ConversationVisibility = ConversationVisibility.private
-    structured: SharedStructured
-    transcript_segments: List[SharedTranscriptSegment] = Field(default_factory=list)
-    apps_results: List[SharedAppResult] = Field(default_factory=list)
-    plugins_results: List[SharedPluginResult] = Field(default_factory=list)
-    people: List[SharedPerson] = Field(default_factory=list)
-
-
-def project_shared_conversation(conversation: 'Conversation', people: List[Person]) -> SharedConversationResponse:
-    if is_pre_pairing_quarantined(conversation):
-        raise ValueError('Quarantined conversation cannot be shared')
-    payload = conversation.model_dump()
-    payload['people'] = [{'id': person.id, 'name': person.name} for person in people]
-    return SharedConversationResponse.model_validate(payload)
 
 
 # TODO: remove this class when the app is updated to use apps_results
@@ -870,27 +682,6 @@ class Conversation(BaseModel):
         return conversation_dict
 
 
-class ConversationListTranscriptEvidence(BaseModel):
-    has_owner_speech: bool
-    duration_seconds: int = Field(ge=0)
-    preview_prefix: Optional[str] = Field(default=None, max_length=161)
-
-
-class ConversationListRow(Conversation):
-    home_list_transcript_evidence: SkipJsonSchema[Optional[ConversationListTranscriptEvidence]] = None
-    omit_unloaded_transcript: SkipJsonSchema[bool] = Field(default=False, exclude=True)
-
-    @model_serializer(mode='wrap')
-    def _serialize_list_row(self, handler, info):
-        data = super()._serialize_match_scores(handler, info)
-        if self.home_list_transcript_evidence is None or self.is_locked:
-            data.pop('home_list_transcript_evidence', None)
-        if not self.is_locked and (self.home_list_transcript_evidence is not None or self.omit_unloaded_transcript):
-            data.pop('transcript_segments', None)
-            data.pop('transcript_segments_compressed', None)
-        return data
-
-
 class ConversationMutationResponse(BaseModel):
     """Canonical conversation snapshot returned after a user mutation."""
 
@@ -1243,25 +1034,6 @@ class MergeJobStatusResponse(BaseModel):
     merged_conversation_id: str
     updated_at: datetime | None
     settled_at: datetime | None
-
-
-class SpeakerAnalytics(BaseModel):
-    speaker: str  # "You", a person's name, or a "Speaker N" diarization label
-    person_id: Optional[str] = None
-    is_user: bool = False
-    talk_seconds: float
-    word_count: int
-    words_per_minute: float
-    talk_share: float  # fraction of total talk time, 0..1
-
-
-class ConversationAnalytics(BaseModel):
-    conversation_id: str
-    total_seconds: float
-    total_words: int
-    words_per_minute: float
-    speaker_count: int
-    speakers: List[SpeakerAnalytics] = []
 
 
 class LiveConversation(BaseModel):

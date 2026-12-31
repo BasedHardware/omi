@@ -16,10 +16,9 @@ from types import SimpleNamespace
 
 from models.transcript_segment import TranscriptSegment
 from utils.conversations import mcp_transcript_search, smart_merge_state, transcript_chunks
-from utils.conversations.analytics import build_conversation_analytics
 from utils.conversations.render import populate_speaker_names
 from utils.conversations.shared_chat import build_bounded_transcript
-from utils.conversations.transcript_for_llm import conversation_action_item_speaker_labels, render_cluster_transcript
+from utils.conversations.transcript_for_llm import conversation_action_item_speaker_labels
 from utils.speaker_display import SpeakerLabeler, voice_key
 
 # The raw ids from the incident: a long live conversation whose "So far" bullets
@@ -138,14 +137,3 @@ def test_populate_speaker_names_uses_dense_labels(monkeypatch):
     joined = '\n'.join(names)
     _assert_no_raw_ids(joined)
     assert names == ['David', 'Speaker A', 'Speaker B', 'Speaker C']
-
-
-def test_conversation_analytics_uses_dense_labels():
-    segments = [
-        SimpleNamespace(text='a b c', start=0.0, end=3.0, is_user=False, speaker_id=RAW_IDS[0]),
-        SimpleNamespace(text='d e f', start=3.0, end=6.0, is_user=False, speaker_id=RAW_IDS[1]),
-    ]
-    analytics = build_conversation_analytics(SimpleNamespace(id='c1', transcript_segments=segments), {})
-    joined = '\n'.join(speaker.speaker for speaker in analytics.speakers)
-    _assert_no_raw_ids(joined)
-    assert {speaker.speaker for speaker in analytics.speakers} == {'Speaker A', 'Speaker B'}

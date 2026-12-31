@@ -13,7 +13,6 @@ backend-main:http:DELETE:/v1/apps/{app_id}/keys/{key_id}
 backend-main:http:DELETE:/v1/apps/{app_id}/subscription
 backend-main:http:DELETE:/v1/conversations/{conversation_id}
 backend-main:http:DELETE:/v1/conversations/{conversation_id}/action-items
-backend-main:http:DELETE:/v1/conversations/{conversation_id}/calendar-event
 backend-main:http:DELETE:/v1/dev/keys/{key_id}
 backend-main:http:DELETE:/v1/dev/user/action-items/{action_item_id}
 backend-main:http:DELETE:/v1/dev/user/conversations/{conversation_id}
@@ -44,7 +43,6 @@ backend-main:http:DELETE:/v1/users/daily-summaries/{summary_id}
 backend-main:http:DELETE:/v1/users/me/byok-active
 backend-main:http:DELETE:/v1/users/store-recording-permission
 backend-main:http:DELETE:/v2/chat-sessions/{session_id}
-backend-main:http:DELETE:/v2/desktop/messages
 backend-main:http:DELETE:/v2/messages
 backend-main:http:DELETE:/v3/memories
 backend-main:http:DELETE:/v3/memories/{memory_id}
@@ -93,14 +91,8 @@ backend-main:http:GET:/v1/calendar/google/events
 backend-main:http:GET:/v1/calendar/meetings
 backend-main:http:GET:/v1/calendar/meetings/{meeting_id}
 backend-main:http:GET:/v1/calendar/onboarding/status
-backend-main:http:GET:/v1/conversations
-backend-main:http:GET:/v1/conversations/count
-backend-main:http:GET:/v1/conversations/{conversation_id}
 backend-main:http:GET:/v1/conversations/{conversation_id}/action-items
-backend-main:http:GET:/v1/conversations/{conversation_id}/recording
-backend-main:http:GET:/v1/conversations/{conversation_id}/shared
 backend-main:http:GET:/v1/conversations/{conversation_id}/suggested-apps
-backend-main:http:GET:/v1/conversations/{conversation_id}/transcripts
 backend-main:http:GET:/v1/dev/keys
 backend-main:http:GET:/v1/dev/user/action-items
 backend-main:http:GET:/v1/dev/user/conversations
@@ -201,8 +193,6 @@ backend-main:http:GET:/v1/x/posts
 backend-main:http:GET:/v2/apps
 backend-main:http:GET:/v2/apps/capability/{capability_id}/grouped
 backend-main:http:GET:/v2/apps/search
-backend-main:http:GET:/v2/chat-sessions
-backend-main:http:GET:/v2/desktop/messages
 backend-main:http:GET:/v2/integrations/asana/callback
 backend-main:http:GET:/v2/integrations/clickup/callback
 backend-main:http:GET:/v2/integrations/google-tasks/callback
@@ -239,10 +229,7 @@ backend-main:http:PATCH:/v1/conversations/{conversation_id}/folder
 backend-main:http:PATCH:/v1/conversations/{conversation_id}/segments/assign-bulk
 backend-main:http:PATCH:/v1/conversations/{conversation_id}/segments/text
 backend-main:http:PATCH:/v1/conversations/{conversation_id}/segments/{segment_idx}/assign
-backend-main:http:PATCH:/v1/conversations/{conversation_id}/starred
 backend-main:http:PATCH:/v1/conversations/{conversation_id}/summary
-backend-main:http:PATCH:/v1/conversations/{conversation_id}/title
-backend-main:http:PATCH:/v1/conversations/{conversation_id}/visibility
 backend-main:http:PATCH:/v1/dev/user/action-items/{action_item_id}
 backend-main:http:PATCH:/v1/dev/user/conversations/{conversation_id}
 backend-main:http:PATCH:/v1/dev/user/goals/{goal_id}
@@ -267,7 +254,6 @@ backend-main:http:PATCH:/v1/users/notification-settings
 backend-main:http:PATCH:/v1/users/onboarding
 backend-main:http:PATCH:/v1/users/people/{person_id}/name
 backend-main:http:PATCH:/v1/users/transcription-preferences
-backend-main:http:PATCH:/v2/chat-sessions/{session_id}
 backend-main:http:PATCH:/v2/desktop/messages/{message_id}/rating
 backend-main:http:PATCH:/v2/messages/{message_id}/rating
 backend-main:http:PATCH:/v3/memories/{memory_id}
@@ -398,7 +384,6 @@ backend-main:http:POST:/v1/wrapped/{year}/generate
 backend-main:http:POST:/v1/x/disconnect
 backend-main:http:POST:/v1/x/sync
 backend-main:http:POST:/v2/audio-merge-jobs/run
-backend-main:http:POST:/v2/chat-sessions
 backend-main:http:POST:/v2/chat/generate-title
 backend-main:http:POST:/v2/chat/initial-message
 backend-main:http:POST:/v2/desktop/clear-cache

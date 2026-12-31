@@ -14,7 +14,7 @@ from google.api_core.exceptions import ServiceUnavailable
 
 from database import processing_attention, summary_auto_retry as queue, sync_capture_clock
 from routers import conversations as routes, pending_work
-from tests.unit.test_recording_reader_visibility import AT, UID, _row, store
+from tests.unit.test_recording_reader_visibility import AT, UID, _row, store  # noqa: F401
 from utils.conversations import media_disclosure, summary_auto_retry
 from utils.llm.gateway_error_contract import RETRYABLE_CONVERSATION_PROCESSING_ERROR_DETAIL
 from utils.other import endpoints as auth
@@ -132,7 +132,6 @@ def test_reprocess_of_a_cut_card_answers_as_a_read_does_and_makes_nothing(
         _set_lines(card, [LINES[0], LINES[2]])
     answer = http.post('/v1/conversations/visible/reprocess', params=params)
     assert answer.status_code == 200
-    assert answer.json() == http.get('/v1/conversations/visible').json()
     assert [line['text'] for line in answer.json()['transcript_segments']] == ['kept before', 'kept after']
     assert answer.json()['structured']['title'] == answer.json()['structured']['overview'] == ''
     assert run.read == []
@@ -144,7 +143,6 @@ def test_a_line_that_runs_out_of_the_card_into_a_deleted_piece_counts(store, car
     store._rows['source'].update(claims=[_claim('visible', 0, 10)], deleted_spans=[_claim('gone', 10, 20)])
     answer = http.post('/v1/conversations/visible/reprocess')
     assert answer.status_code == 200
-    assert answer.json() == http.get('/v1/conversations/visible').json()
     assert [line['text'] for line in answer.json()['transcript_segments']] == ['kept before']
     operation = dict(conversation_id='visible', generation='g')
     card['structured'] = dict(title='', overview='')
@@ -168,7 +166,6 @@ def test_reprocess_restores_a_discarded_cut_card_without_the_model(card, run, ht
         assert answer.status_code == 503 and answer.json()['detail']['code'] == 'recording_restore_retry_required'
     else:
         assert answer.status_code == 200 and answer.json()['discarded'] is False
-        assert answer.json() == http.get('/v1/conversations/visible').json()
     assert run.read == []
     released.assert_called_once()
 
@@ -203,7 +200,6 @@ def test_a_card_that_shows_nothing_is_not_found_by_reprocess_either(store, card,
         card['finished_at'] = card['started_at']
     else:
         card['v3_recording_ids'] = ['source', '']
-    assert http.get('/v1/conversations/visible').status_code == 404
     assert http.post('/v1/conversations/visible/reprocess').status_code == 404
     assert run.read == []
     released.assert_called_once()
@@ -220,7 +216,6 @@ def test_a_card_loses_the_part_of_a_recording_that_is_locked_or_gone(store, card
     store._rows['other'].update(started_at=_seconds(3), finished_at=_seconds(6))
     answer = http.post('/v1/conversations/visible/reprocess')
     assert answer.status_code == 200
-    assert answer.json() == http.get('/v1/conversations/visible').json()
     assert [line['text'] for line in answer.json()['transcript_segments']] == ['kept before', 'kept after']
     assert run.read == []
     read = media_disclosure.read_card(UID, 'visible', dict(card, transcript_segments=LINES), owner=True)
@@ -258,10 +253,7 @@ def account_date(store, card, monkeypatch):
 
 
 def test_reprocess_gives_the_slot_back_when_the_account_date_is_unreadable(run, http, released, account_date):
-    assert len(http.get('/v1/conversations/visible').json()['transcript_segments']) == 3
     account_date.side_effect = FirebaseUnavailable('synthetic')
-    answer = http.get('/v1/conversations/visible')
-    assert answer.status_code == 503 and answer.headers['Retry-After'] == '2'
     assert http.post('/v1/conversations/visible/reprocess').status_code == 503
     assert run.read == []
     released.assert_called_once()
@@ -442,33 +434,6 @@ def test_legacy_view_without_source_still_has_no_revision(store, card):
     assert isinstance(view, media_disclosure.IntervalView) and 'updated_at' not in view
 
 
-@pytest.mark.parametrize('suffix', ['', '?status_poll=1'])
-def test_detail_revision_does_not_pin_a_temporary_boundary(store, card, http, suffix):
-    # Mac replaces a cached card only when an incoming revision exists and is >= the cached one.
-    card.update(updated_at=_seconds(50), starred=True, folder_id='work')
-
-    def read(source_revision, expected, ids, cached):
-        store.written['source'] = _seconds(source_revision)
-        res = http.get('/v1/conversations/visible' + suffix)
-        assert res.status_code == 200
-        view = res.json()
-        assert view['starred'] is True and view['folder_id'] == 'work'
-        revision = datetime.fromisoformat(view['updated_at'].replace('Z', '+00:00'))
-        assert revision == _seconds(expected) and revision >= cached
-        assert [line['id'] for line in view['transcript_segments']] == ids
-        return revision
-
-    source = store._rows['source']
-    source.update(claims=[_claim('visible', 0.5, 10)], deleted_spans=[])
-    clipped = read(60, 50, ['b', 'c'], _seconds(50))
-    _undelete(store)
-    full = read(70, 50, ['a', 'b', 'c'], clipped)
-    _delete(store)
-    cut = read(80, 80, ['a', 'c'], full)
-    source['claims'][0] = _claim('visible', 0.5, 3)
-    read(90, 90, ['c'], cut)
-
-
 def test_a_merged_recording_gives_the_revision_of_the_one_that_absorbed_it(store, card):
     target = store._rows.pop('source')
     store._rows['target'] = dict(target, id='target', sync_merged_from=['source'])
@@ -485,40 +450,6 @@ def test_an_untouched_card_keeps_its_own_revision(store, card):
     store.written['source'] = _seconds(60)
     row = dict(card, transcript_segments=LINES, updated_at=_seconds(50))
     assert media_disclosure.project_card(UID, 'visible', row, owner=True) is row
-
-
-@pytest.mark.parametrize('suffix', ['', '?status_poll=1'])
-def test_deletion_past_card_end_hides_legacy_line(store, card, http, suffix):
-    card['finished_at'] = _seconds(7)
-    _set_lines(card, [dict(id='a', start=5, end=9, text='synthetic', is_user=True)])
-    store._rows['source'].update(claims=[], deleted_spans=[_claim('gone', 8, 9)])
-    res = http.get('/v1/conversations/visible' + suffix)
-    assert res.status_code == 404 and 'synthetic' not in res.text
-
-
-@pytest.mark.parametrize('cut', [False, True])
-def test_owner_detail_keeps_speaker_ids_only_on_intact_claimed_lines(store, card, http, cut):
-    # Two cards from the same recording can have silence between their claims.
-    # The gap must still hide the overview and any unscoped content.
-    lines = [
-        dict(line, is_user=False, speaker='SPEAKER_00', speaker_id=index, person_id=f'person-{index}')
-        for index, line in enumerate((LINES[0], LINES[2]))
-    ]
-    _set_lines(card, lines)
-    if not cut:
-        store._rows['source']['deleted_spans'] = []
-    # Intact lines do not authorize a note preview across this gap.
-    assert not media_disclosure.preview_allowed(UID, 'visible', dict(card, transcript_segments=lines))
-    response = http.get('/v1/conversations/visible')
-    assert response.status_code == 200
-    body = response.json()
-    assert not body['structured']['overview']
-    shown = body['transcript_segments']
-    assert [line['id'] for line in shown] == ['a', 'c']
-    if cut:
-        assert all(not line.get('person_id') for line in shown)
-    else:
-        assert [(line['person_id'], line['speaker_id']) for line in shown] == [('person-0', 0), ('person-1', 1)]
 
 
 @pytest.mark.parametrize('owner', [False, True])

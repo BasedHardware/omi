@@ -13,7 +13,6 @@ from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, St
 @pytest.fixture(scope='module', autouse=True)
 def dependencies():
     from database import conversations
-    from routers import conversations as routes
     from utils.sync import bridge
 
 
@@ -273,31 +272,6 @@ def test_invalid_redirect_never_constructs_a_client(world, monkeypatch, cid, max
     monkeypatch.setattr(conversations, 'get_firestore_client', unavailable)
     assert conversations.resolve_sync_conversation_redirect('u', cid, max_hops=max_hops) is None
     assert reads == []
-
-
-def test_real_detail_route_has_identical_response_and_refreshes_deletion(world, monkeypatch):
-    from fastapi import FastAPI
-    from fastapi.testclient import TestClient
-    from routers import conversations as routes
-
-    _, store, reads, _ = world
-    monkeypatch.setattr(routes.conversation_tombstones, 'db', store)
-    app = FastAPI()
-    app.include_router(routes.router)
-    app.dependency_overrides[routes.auth.get_current_user_uid] = lambda: 'u'
-    responses = []
-    with TestClient(app) as client:
-        for mode in ('false', 'true'):
-            monkeypatch.setenv('SYNC_OPERATION_SNAPSHOT_ENABLED', mode)
-            reads.clear()
-            response = client.get('/v1/conversations/donor')
-            assert response.status_code == 200, response.text
-            responses.append(response.json())
-        assert responses[0] == responses[1]
-        assert responses[1]['id'] == 'survivor'
-        assert responses[1]['transcript_segments'][0]['text'] == 'Synthetic speech.'
-        store.rows[('users', 'u', 'deleted_conversations', 'survivor')] = {}
-        assert client.get('/v1/conversations/donor').status_code == 404
 
 
 @pytest.mark.parametrize('mode,metadata,expected', [('true', True, 1), ('false', True, 2), ('true', False, 2)])

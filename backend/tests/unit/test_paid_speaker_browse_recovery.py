@@ -116,10 +116,8 @@ def test_paid_browse_first_recovers_then_detail_and_new_client_keep_original_con
     scenario.write.assert_called_once_with(UID, 'saved', {'is_locked': False})
     scenario.subscription.assert_called_once_with(UID, provision=False)
     assert scenario.allowance.call_args.kwargs['byok_active'] is False
-    with TestClient(scenario.app) as client:
-        detail = client.get('/v1/conversations/saved')
-        assert detail.status_code == 200, detail.text
-        assert detail.json()['transcript_segments'][0]['text'] == 'Preserved speech'
+    detail = routes._summary_wait_detail(UID, 'saved')
+    assert detail['transcript_segments'][0]['text'] == 'Preserved speech'
     assert _browse(scenario).json() == response.json()
     assert scenario.write.call_count == 1
     assert scenario.subscription.call_count == 1

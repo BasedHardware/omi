@@ -15,7 +15,6 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
-from fastapi import HTTPException
 
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_sync_cross_job_assignment import chunk, intake
@@ -262,43 +261,6 @@ def test_read_projection_marks_the_incident_without_mutating_it(conversations_db
     assert stored['discarded'] is False
     assert conversations_db.is_visible_conversation(stored) is False
     assert conversations_db.is_visible_conversation(stored, include_discarded=True) is True
-
-
-def test_router_detail_projects_discard_by_default_and_hides_on_request(conversations_db, monkeypatch):
-    from routers import conversations as routes
-
-    stored = _incident()
-    monkeypatch.setattr(
-        conversations_db,
-        'get_conversation',
-        lambda *a, **k: conversations_db.prepare_conversation_for_read(stored, 'u'),
-    )
-
-    monkeypatch.setattr(routes.conversation_tombstones, 'is_deleted', lambda uid, cid: False)
-    detail = routes.get_conversation_by_id(
-        'incident',
-        source=None,
-        include_discarded=True,
-        uid='u',
-        include_translations=False,
-        translation_cursor=None,
-        response=None,
-    )
-    assert detail['discarded'] is True
-
-    for source in (None, 'omi'):
-        with pytest.raises(HTTPException) as exc:
-            routes.get_conversation_by_id(
-                'incident',
-                source=source,
-                include_discarded=False,
-                uid='u',
-                include_translations=False,
-                translation_cursor=None,
-                response=None,
-            )
-        assert exc.value.status_code == 404
-    assert stored['discarded'] is False
 
 
 @pytest.mark.parametrize(
@@ -669,147 +631,7 @@ def test_malformed_rule_reason_never_raises_or_hides(reason):
     assert not conversations.is_visible_conversation(_incident())
 
 
-def test_detail_http_omitted_param_hides_a_rule_discard_and_keeps_a_stored_discard(monkeypatch):
-    from fastapi import FastAPI
-    from fastapi.testclient import TestClient
-    from database import conversations as conversations_db
-    from routers import conversations as routes
-    from utils.other import endpoints as auth
-
-    monkeypatch.setattr(routes.conversation_tombstones, 'is_deleted', lambda uid, cid: False)
-    stored = _incident()
-    archived = {
-        'id': 'archived',
-        'created_at': datetime(2026, 9, 22, 10, 0, tzinfo=timezone.utc),
-        'started_at': datetime(2026, 9, 22, 10, 0, tzinfo=timezone.utc),
-        'finished_at': datetime(2026, 9, 22, 10, 2, tzinfo=timezone.utc),
-        'status': 'completed',
-        'discarded': True,
-        'deleted': False,
-        'source': 'omi',
-        'structured': {'title': 'Kept discard'},
-    }
-    rows = {'incident': stored, 'archived': archived}
-
-    def _get(uid, conversation_id, **_kwargs):
-        row = rows.get(conversation_id)
-        return conversations_db.prepare_conversation_for_read(deepcopy(row), uid) if row else None
-
-    monkeypatch.setattr(conversations_db, 'get_conversation', _get)
-    app = FastAPI()
-    app.include_router(routes.router)
-    app.dependency_overrides[auth.get_current_user_uid] = lambda: 'u'
-    client = TestClient(app)
-
-    default = client.get('/v1/conversations/incident')
-    assert default.status_code == 404
-
-    hidden = client.get('/v1/conversations/incident', params={'include_discarded': 'false'})
-    assert hidden.status_code == 404
-
-    shown = client.get('/v1/conversations/incident', params={'include_discarded': 'true'})
-    assert shown.status_code == 200 and shown.json()['discarded'] is True
-
-    kept = client.get('/v1/conversations/archived')
-    assert kept.status_code == 200 and kept.json()['id'] == 'archived'
-    assert stored['discarded'] is False
-
-
 UPLOADED = {'external_data': {'from_segments_client_session_id': 'session'}}
-
-
-@pytest.mark.parametrize('reason', ['no_content_words', 'filler_only', 'mic_check', 'empty_transcript'])
-def test_the_phone_can_read_back_its_own_wordless_upload(monkeypatch, reason):
-    """SCA-4146: a 404 on this read makes the phone upload the same recording again, without end."""
-    from database import conversations
-
-    row = _incident(**UPLOADED)
-    row['relevance_decision']['reason'] = reason
-    status, detail = _detail_of(monkeypatch, row)
-    assert status == 200 and detail['id'] == 'incident' and detail['discarded'] is True
-    assert _detail_of(monkeypatch, row, include_discarded='false')[0] == 404
-    # Home and the lists still leave it out.
-    assert not conversations.is_visible_conversation(row)
-
-
-@pytest.mark.parametrize(
-    'overrides',
-    [
-        {'deleted': True},
-        {'status': 'failed'},
-        {'recording': True},
-        {'v3_audio_purge_pending': True},
-        {'sync_bridge_pending': {'expires_at': 9e12}},
-        {'external_data': None},
-        {'external_data': {'from_segments_client_session_id': None}},
-        {'external_data': {'conversation_role': 'other'}},
-    ],
-    ids=lambda overrides: '-'.join(f'{k}' for k in overrides),
-)
-def test_the_read_back_opens_nothing_else(monkeypatch, overrides):
-    assert _detail_of(monkeypatch, _incident(**{**UPLOADED, **overrides}))[0] == 404
-
-
-def test_a_user_deleted_upload_stays_unreadable(monkeypatch):
-    assert _detail_of(monkeypatch, _incident(**UPLOADED), tombstoned=True)[0] == 404
-
-
-def test_a_locked_upload_still_asks_for_a_plan(monkeypatch):
-    from routers import conversations as routes
-
-    monkeypatch.setattr(routes, '_heal_locked_conversations_if_eligible', lambda uid, rows: None)
-    assert _detail_of(monkeypatch, _incident(is_locked=True, **UPLOADED))[0] == 402
-
-
-def test_a_merged_upload_still_opens_the_conversation_that_kept_it(monkeypatch):
-    from database import conversations as conversations_db
-
-    kept = _incident(id='kept', relevance_decision=None)
-    monkeypatch.setattr(conversations_db, 'get_sync_redirected_conversation', lambda uid, cid, **_kwargs: dict(kept))
-    row = _incident(deleted=True, sync_merged_into='kept', **UPLOADED)
-    status, detail = _detail_of(monkeypatch, row)
-    assert status == 200 and detail['id'] == 'kept'
-
-
-def test_another_account_cannot_read_the_upload(monkeypatch):
-    assert _detail_of(monkeypatch, _incident(**UPLOADED), owner='someone-else')[0] == 404
-
-
-@pytest.mark.parametrize(
-    'decision',
-    [
-        {'verdict': 'keep', 'decided_by': 'rule', 'reason': 'substantial_length'},
-        {'verdict': 'discard', 'decided_by': 'model', 'reason': 'model_discard'},
-    ],
-    ids=['kept', 'model-discard'],
-)
-def test_uploads_with_words_answer_as_before(monkeypatch, decision):
-    """The rule never applied to these, so an upload and any other row answer alike."""
-    plain = _detail_of(monkeypatch, _incident(relevance_decision=decision))
-    uploaded = _detail_of(monkeypatch, _incident(relevance_decision=decision, **UPLOADED))
-    assert plain[0] == uploaded[0] == 200
-
-
-def _detail_of(monkeypatch, row, *, tombstoned=False, owner='u', **params):
-    from fastapi import FastAPI
-    from fastapi.testclient import TestClient
-    from database import conversations as conversations_db
-    from routers import conversations as routes
-    from utils.other import endpoints as auth
-
-    monkeypatch.setattr(routes.conversation_tombstones, 'is_deleted', lambda uid, cid: tombstoned)
-    monkeypatch.setattr(
-        conversations_db,
-        'get_conversation',
-        lambda uid, conversation_id, **_kwargs: (
-            conversations_db.prepare_conversation_for_read(deepcopy(row), uid) if uid == owner else None
-        ),
-    )
-    app = FastAPI()
-    app.include_router(routes.router)
-    app.dependency_overrides[auth.get_current_user_uid] = lambda: 'u'
-    response = TestClient(app).get('/v1/conversations/incident', params=params)
-    return response.status_code, response.json()
 
 
 def test_occasion_policy_delegates_rule_review_to_aggregate_finalization(pipeline, monkeypatch):

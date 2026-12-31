@@ -12,7 +12,6 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from database import conversations as conversations_db, users as users_db
-from database.legal_holds import DestructiveOperationInProgress
 from models.users import PlanType, Subscription, SubscriptionStatus
 from routers import conversations as routes
 from utils.conversations import paid_lock_recovery as recovery
@@ -192,69 +191,11 @@ def test_processing_backlog_still_requires_its_explicit_choice(monkeypatch):
     assert not updated and rows[CONV_LOCKED_1]['processing_deferred']
 
 
-def test_partial_page_write_failure_is_retryable_without_rewriting_restored_content(monkeypatch):
-    rows, updated, _ = _setup_mock_db(monkeypatch)
-    before = deepcopy(rows)
-    write = conversations_db.update_conversation
-
-    def fail_second(uid, cid, patch):
-        return False if cid == CONV_LOCKED_2 else write(uid, cid, patch)
-
-    monkeypatch.setattr(conversations_db, 'update_conversation', fail_second)
-    monkeypatch.setattr(
-        conversations_db, 'get_conversations_without_photos', lambda *a, **k: deepcopy(list(rows.values()))
-    )
-    with _http_client() as client:
-        response = client.get('/v1/conversations')
-        assert response.status_code == 200, response.text
-        assert {row['id']: row['is_locked'] for row in response.json()} == {
-            CONV_LOCKED_1: False,
-            CONV_LOCKED_2: True,
-            CONV_UNLOCKED: False,
-        }
-        assert rows[CONV_LOCKED_1] == {**before[CONV_LOCKED_1], 'is_locked': False}
-        assert rows[CONV_LOCKED_2] == before[CONV_LOCKED_2]
-        monkeypatch.setattr(conversations_db, 'update_conversation', write)
-        response = client.get('/v1/conversations')
-        assert response.status_code == 200, response.text
-        assert all(not row['is_locked'] for row in response.json())
-    for cid, row in rows.items():
-        assert row == {**before[cid], 'is_locked': False}
-    assert set(updated) == {CONV_LOCKED_1, CONV_LOCKED_2}
-
-
 def _http_client():
     app = FastAPI()
     app.include_router(routes.router)
     app.dependency_overrides[routes.auth.get_current_user_uid] = lambda: UID
     return TestClient(app)
-
-
-@pytest.mark.parametrize('capable', [False, True])
-def test_android_list_refresh_then_detail_and_restart_keep_paid_content_readable(monkeypatch, capable):
-    monkeypatch.setenv('OMI_INDEXED_LIST_READS_ENABLED', 'true')
-    headers = {'X-Omi-Home-List-Transcript': '1'} if capable else {}
-    rows, updated, _ = _setup_mock_db(monkeypatch, allowance_reason='plan_unlimited')
-    before = deepcopy(rows)
-
-    def list_rows(*args, **kwargs):
-        assert kwargs['list_fields_only'] is capable
-        return deepcopy(list(rows.values()))
-
-    monkeypatch.setattr(conversations_db, 'get_conversations_without_photos', list_rows)
-    with _http_client() as client:
-        listed = client.get('/v1/conversations', headers=headers)
-        assert listed.status_code == 200, listed.text
-        assert all(not row['is_locked'] for row in listed.json())
-        detail = client.get(f'/v1/conversations/{CONV_LOCKED_1}')
-        assert detail.status_code == 200, detail.text
-        assert detail.json()['transcript_segments'][0]['text'] == 'Preserved speech'
-    # A new HTTP/client lifetime reads the durable patch, not an in-memory unlock.
-    with _http_client() as client:
-        assert client.get('/v1/conversations', headers=headers).json() == listed.json()
-    assert len(updated) == 2
-    for cid, row in rows.items():
-        assert row == {**before[cid], 'is_locked': False}
 
 
 @pytest.mark.parametrize('paid', [True, False])
@@ -328,68 +269,6 @@ def test_synthetic_byok_accessing_locked_conversation_raises_402(monkeypatch):
 
 
 # 2. List route tests
-def test_list_defers_heal_while_destructive_gate_runs(monkeypatch, caplog):
-    rows, updated, _ = _setup_mock_db(monkeypatch)
-    monkeypatch.delenv('CONVERSATIONS_LIST_LOCK_HEAL', raising=False)
-
-    def list_rows(*args, cursor_page, **kwargs):
-        cursor_page.update(storage_rows=3, has_more=True, next_cursor='next-page')
-        return deepcopy([rows[CONV_LOCKED_1], rows[CONV_UNLOCKED]])
-
-    def blocked_fence(uid):
-        raise DestructiveOperationInProgress()
-
-    monkeypatch.setattr(conversations_db, 'get_conversations_without_photos', list_rows)
-    monkeypatch.setattr(recovery, 'external_write_fence', blocked_fence)
-    with _http_client() as client:
-        response = client.get('/v1/conversations?offset=4&limit=50')
-        assert response.status_code == 200, response.text
-        assert [(row['id'], row['is_locked']) for row in response.json()] == [
-            (CONV_LOCKED_1, True),
-            (CONV_UNLOCKED, False),
-        ]
-        assert response.headers['X-Omi-Conversation-Page-Size'] == '3'
-        assert response.headers['X-Omi-Has-More'] == 'true'
-        assert response.headers['X-Omi-Next-Cursor'] == 'next-page'
-        assert caplog.text.count('from=paid_lock_recovery to=deferred_heal') == 1
-        assert not updated and rows[CONV_LOCKED_1]['is_locked']
-
-        monkeypatch.setenv('CONVERSATIONS_LIST_LOCK_HEAL', 'off')
-        assert client.get('/v1/conversations?offset=4&limit=50').status_code == 503
-
-        monkeypatch.delenv('CONVERSATIONS_LIST_LOCK_HEAL')
-        monkeypatch.setattr(recovery, 'external_write_fence', fake_context_manager)
-        response = client.get('/v1/conversations?offset=4&limit=50')
-        assert response.status_code == 200, response.text
-        assert response.json()[0]['is_locked'] is False
-        assert updated == {CONV_LOCKED_1: {'is_locked': False}}
-
-
-@pytest.mark.parametrize('wall_budget', ['on', 'off'])
-def test_truncated_list_does_not_heal_locked_rows(monkeypatch, wall_budget):
-    rows, updated, _ = _setup_mock_db(monkeypatch)
-    monkeypatch.setenv('OMI_LIST_PAGE_WALL_BUDGET_ENABLED', wall_budget)
-
-    def list_rows(*args, budget, **kwargs):
-        budget.mark_exhausted('documents')
-        return [deepcopy(rows[CONV_LOCKED_1])]
-
-    monkeypatch.setattr(conversations_db, 'get_conversations_without_photos', list_rows)
-    with _http_client() as client:
-        response = client.get('/v1/conversations?offset=4&limit=50')
-    assert response.status_code == 200, response.text
-    assert response.headers['X-Omi-List-Truncated'] == 'true'
-    assert response.json()[0]['is_locked'] is True
-    assert not updated
-
-    with _http_client() as client:
-        large = client.get('/v1/conversations?offset=4')
-    assert large.status_code == 429
-    assert large.headers['Retry-After'] == '2'
-    assert 'X-Omi-Next-Cursor' not in large.headers
-    assert not updated
-
-
 def test_free_user_listing_conversations_leaves_locked_rows_intact(monkeypatch):
     mock_conversations, updated, _ = _setup_mock_db(
         monkeypatch, allowance_reason="subscription_inactive", managed=False

@@ -290,8 +290,6 @@ class _Holdout:
 
 
 def _serve_live(monkeypatch, window):
-    monkeypatch.setattr(routes.beta_client_marker, 'note_client_seen', lambda uid: None)
-    monkeypatch.setattr(routes.v3_client_capability, 'note_capable', lambda uid: None)
     monkeypatch.setattr(routes.reliability_experiments, 'any_enabled', lambda *a: False)
     monkeypatch.setattr(
         routes.conversations_v3_live,
@@ -367,11 +365,11 @@ def test_holdout_added_mid_capture_serves_the_active_window_then_legacy(monkeypa
     # The capture already admitted keeps its stored marker; only the next generation is legacy.
     assert capturing['recording'] is True and 'recording' not in holdout.new_row()
     reads = len(holdout.reads)
-    live = routes.get_live_conversation('synthetic', 'store')
+    live = routes._live_response('synthetic')
     assert live['v3'] is True and live['conversation']['id'] == 'open'
     assert len(holdout.reads) == reads  # An active window is served without the membership read.
     window['row'] = None
-    assert routes.get_live_conversation('synthetic', 'store') == {'v3': False, 'conversation': None}
+    assert routes._live_response('synthetic') == {'v3': False, 'conversation': None}
 
 
 def test_holdout_live_keeps_v3_when_the_window_lookup_is_capped(monkeypatch):
@@ -382,13 +380,13 @@ def test_holdout_live_keeps_v3_when_the_window_lookup_is_capped(monkeypatch):
     fallbacks = []
     monkeypatch.setattr(routes, 'record_fallback', lambda **kw: fallbacks.append(kw))
     # A capped lookup has not proven there is no window: fail toward the existing one and count it.
-    assert routes.get_live_conversation('synthetic', 'store') == {'v3': True, 'conversation': None}
+    assert routes._live_response('synthetic') == {'v3': True, 'conversation': None}
     assert [(f['from_mode'], f['to_mode'], f['reason']) for f in fallbacks] == [('v3_holdout', 'v3_live', 'lookup_cap')]
     from utils.observability.fallback import bucket_reason
 
     assert bucket_reason(fallbacks[0]['reason']) == 'lookup_cap'  # Emitted as itself, not relabelled 'other'.
     window['complete'] = True
-    assert routes.get_live_conversation('synthetic', 'store') == {'v3': False, 'conversation': None}
+    assert routes._live_response('synthetic') == {'v3': False, 'conversation': None}
     assert len(fallbacks) == 1
 
 
@@ -398,11 +396,11 @@ def test_holdout_removed_mid_capture_readmits_the_next_row(monkeypatch):
     _serve_live(monkeypatch, window)
     holdout.member = True
     capturing = holdout.new_row()
-    assert routes.get_live_conversation('synthetic', 'store') == {'v3': False, 'conversation': None}
+    assert routes._live_response('synthetic') == {'v3': False, 'conversation': None}
     holdout.member = False
     # The legacy capture in flight stays legacy; the next new row is v3 again.
     assert 'recording' not in capturing and holdout.new_row()['recording'] is True
-    assert routes.get_live_conversation('synthetic', 'store') == {'v3': True, 'conversation': None}
+    assert routes._live_response('synthetic') == {'v3': True, 'conversation': None}
 
 
 def test_existing_v3_work_drains_for_a_held_out_owner(monkeypatch):
@@ -522,39 +520,6 @@ def test_named_finish_beside_a_v3_recording_in_progress_keeps_today_path(monkeyp
     assert mixed.finalized == ['session-recording'] and mixed.finished == []
 
 
-def test_held_out_owner_reads_legacy_home_with_v3_cards_and_held_pieces(monkeypatch):
-    from tests.unit.test_home_held_sync_piece import piece
-
-    holdout = _Holdout(monkeypatch)
-    calls = []
-    monkeypatch.setattr(
-        routes.conversations_db, 'get_conversations_without_photos', lambda *a, **kw: calls.append(kw) or []
-    )
-    monkeypatch.setattr(routes, '_heal_locked_conversations_if_eligible', lambda *a: None)
-    from fastapi import FastAPI
-    from fastapi.testclient import TestClient
-    from utils.other import endpoints as auth
-
-    app = FastAPI()
-    app.include_router(routes.router)
-    app.dependency_overrides[auth.get_current_user_uid] = lambda: 'synthetic'
-    with TestClient(app) as client:
-        assert (
-            client.get('/v1/conversations', headers={routes.list_page_headers.HOME_MODE_HEADER: 'auto'}).status_code
-            == 200
-        )
-        holdout.member = True
-        legacy = client.get('/v1/conversations', headers={routes.list_page_headers.HOME_MODE_HEADER: 'auto'})
-    assert [kw['show_held'] for kw in calls] == [False, True]
-    assert legacy.headers.get(routes.list_page_headers.HOME_MODE_HEADER) == 'legacy'
-    # Legacy Home shows the owner's existing v3 card next to a new legacy piece held for notes.
-    card = {'id': 'card', 'status': 'completed', 'v3_derived': True, 'structured': {'title': 't'}}
-    for show_held, expected in ((True, True), (False, False)):
-        kwargs = dict(presentation=True, hide_home=True, show_held=show_held)
-        assert db.is_visible_conversation(card, **kwargs) is True
-        assert db.is_visible_conversation(piece(), **kwargs) is expected
-
-
 def test_runtime_resolver_reports_unknown_holdout_membership(monkeypatch):
     from utils import rollout_cohorts as runtime
 
@@ -625,16 +590,6 @@ def test_rollout_cohort_script_accepts_holdout_cohort(tmp_path, capsys):
     argv = ['--uid-file', str(uid_file), '--cohort', 'conversations-v3-holdout', '--project', 'based-hardware-dev']
     assert rollout_cohort.main(argv + ['--environment', 'dev', '--add', '--dry-run']) == 0
     assert 'cohorts=conversations-v3-holdout' in capsys.readouterr().out
-
-
-@pytest.mark.parametrize('channel,expected', [('beta', ['seen', 'capable', 'check']), ('store', ['capable', 'check'])])
-def test_live_call_marks_capability_before_v3_check(monkeypatch, channel, expected):
-    calls = []
-    monkeypatch.setattr(routes.beta_client_marker, 'note_client_seen', lambda uid: calls.append('seen'))
-    monkeypatch.setattr(routes.v3_client_capability, 'note_capable', lambda uid: calls.append('capable'))
-    monkeypatch.setattr(routes, 'conversations_v3_enabled', lambda uid: calls.append('check') or False)
-    assert routes.get_live_conversation('synthetic', channel) == {'v3': False, 'conversation': None}
-    assert calls == expected
 
 
 class _FakeRedis:
@@ -839,44 +794,6 @@ def test_recordings_never_embed_even_on_completed_replay(monkeypatch, update_onl
 
 
 @pytest.mark.parametrize(
-    'statuses,capture', [('in_progress', True), ('completed', False), ('processing,completed', False)]
-)
-def test_released_capture_poll_keeps_recording_identity(monkeypatch, statuses, capture):
-    from types import SimpleNamespace
-
-    class CapturedRead(BaseException):
-        pass
-
-    bound = {}
-
-    def read(*args, **kwargs):
-        bound.update(kwargs)
-        raise CapturedRead()
-
-    monkeypatch.setattr(routes, 'list_read_budget_for_request', lambda *a, **kw: None)
-    monkeypatch.setattr(db, 'get_conversations_without_photos', read)
-    with pytest.raises(CapturedRead):
-        routes.get_conversations(
-            uid='synthetic',
-            statuses=statuses,
-            sources=None,
-            start_date=None,
-            end_date=None,
-            folder_id=None,
-            starred=None,
-        )
-    assert bound['include_recordings'] is capture
-    assert bound['capture_only'] is capture
-    if capture:
-        assert db.is_visible_conversation(
-            {'id': 'recording', 'recording': True, 'status': 'in_progress'}, include_recordings=True, capture_only=True
-        )
-        assert not db.is_visible_conversation(
-            {'id': 'derived', 'v3_derived': True, 'status': 'in_progress'}, include_recordings=True, capture_only=True
-        )
-
-
-@pytest.mark.parametrize(
     'include_recordings,hide_home,expected', [(True, False, 'r'), (False, True, 'good'), (False, False, 'short')]
 )
 def test_cursor_refills_after_recording_and_hidden_rows(include_recordings, hide_home, expected):
@@ -923,8 +840,6 @@ def _serve_windows(monkeypatch, rows, calls=None):
         return served, len(served)
 
     # Live reads mark the caller in process-wide caches shared with other cohorts.
-    monkeypatch.setattr(routes.beta_client_marker, 'note_client_seen', lambda uid: None)
-    monkeypatch.setattr(routes.v3_client_capability, 'note_capable', lambda uid: None)
     monkeypatch.setattr(routes, 'conversations_v3_enabled', lambda uid: True)
     monkeypatch.setattr(routes.conversations_v3_live, 'recent_windows', recent)
 
@@ -937,16 +852,16 @@ def test_live_skips_a_capture_that_never_closed(monkeypatch):
     stale = _open_row('stale', now - routes.v3_live.MAX_IDLE - timedelta(minutes=1))
     # Only a days-old open row: nothing is in progress, so the client keeps its capture card.
     seen['rows'] = [stale]
-    assert routes.get_live_conversation('u', 'beta') == {'v3': True, 'conversation': None}
+    assert routes._live_response('u') == {'v3': True, 'conversation': None}
     assert calls[-1]['max_idle'] == routes.v3_live.MAX_IDLE
     # A stale stub beside it does not hide the open conversation.
     seen['rows'] = [stale, _open_row('rec', now, recording=True), _open_row('open', now - timedelta(minutes=10))]
-    assert routes.get_live_conversation('u', 'beta')['conversation']['id'] == 'open'
+    assert routes._live_response('u')['conversation']['id'] == 'open'
     # Naive stored times read as UTC; a row with no time at all is not served.
     seen['rows'] = [_open_row('naive', now.replace(tzinfo=None))]
-    assert routes.get_live_conversation('u', 'beta')['conversation']['id'] == 'naive'
+    assert routes._live_response('u')['conversation']['id'] == 'naive'
     seen['rows'] = [{'id': 'bare', 'status': 'in_progress', 'v3_derived': True, 'tile_state': 'live'}]
-    assert routes.get_live_conversation('u', 'beta')['conversation'] is None
+    assert routes._live_response('u')['conversation'] is None
 
 
 @pytest.mark.parametrize('recording, locked', [(False, False), (False, True), (True, False)])
@@ -970,7 +885,7 @@ def test_live_response_is_compact_and_never_a_recording(monkeypatch, recording, 
             }
         ],
     )
-    result = routes.get_live_conversation('u', 'store')
+    result = routes._live_response('u')
     if recording:
         assert result['conversation'] is None
     else:
@@ -1031,7 +946,7 @@ def _live_row(id, *, v3=True, minutes_ago=1, tile_state='live', **extra):
 )
 def test_live_returns_only_a_recent_open_v3_window(monkeypatch, rows, expected):
     _serve_windows(monkeypatch, rows)
-    result = routes.get_live_conversation('u', 'store')
+    result = routes._live_response('u')
     assert (result['conversation'] or {}).get('id') == expected
 
 
@@ -1383,8 +1298,6 @@ def test_preview_is_a_live_read_without_admission(monkeypatch):
         r for r in routes.router.routes if r.matches({'type': 'http', 'path': url, 'method': 'GET'})[0] == Match.FULL
     )
     assert route.endpoint is routes.get_live_preview
-    monkeypatch.setattr(routes.v3_client_capability, 'note_capable', lambda *_: pytest.fail('capability'))
-    monkeypatch.setattr(routes.beta_client_marker, 'note_client_seen', lambda *_: pytest.fail('beta'))
     monkeypatch.setattr(routes.early_name_budget, 'allow_poll', lambda: True)
     monkeypatch.setattr(routes, 'conversations_v3_enabled', lambda uid: False)
     assert route.endpoint('u') == {'v3': False, 'conversation': None}
@@ -1427,7 +1340,7 @@ def test_live_overview_is_only_the_encrypted_gist_for_current_words(monkeypatch,
     monkeypatch.setattr(routes, 'conversations_v3_enabled', lambda uid: True)
 
     def read():
-        output = routes.get_live_preview('u') if preview else routes.get_live_conversation('u', 'store')
+        output = routes.get_live_preview('u') if preview else routes._live_response('u')
         return ConversationsLiveResponse(**output).model_dump(exclude_unset=True)['conversation']
 
     wire = read()

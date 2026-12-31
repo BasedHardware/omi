@@ -494,7 +494,6 @@ PINNED_CONVERSATION_DUMPS: FrozenSet[DumpSite] = frozenset(
         # `client_processing`, because neither subject is a `Conversation`.
         DumpSite('utils/llm/external_integrations.py', '_basic_daily_summary', 'model_dump'),
         DumpSite('utils/llm/external_integrations.py', 'generate_comprehensive_daily_summary', 'model_dump'),
-        DumpSite('models/conversation.py', 'project_shared_conversation', 'model_dump'),
         DumpSite('models/conversation.py', 'as_dict_cleaned_dates', 'model_dump'),
         DumpSite('utils/conversations/render.py', 'conversation_to_dict', 'model_dump'),
         DumpSite('utils/app_integrations.py', '_delivery_payload', 'conversation_to_dict'),
@@ -547,7 +546,6 @@ PINNED_CONVERSATION_DUMPS: FrozenSet[DumpSite] = frozenset(
         DumpSite('utils/conversations/process_conversation.py', 'derived_effects_steps', 'dict'),
         # Authenticated app-only list response after list redaction. The
         # negotiated serializer feeds the HTTP response, never an intelligence sink.
-        DumpSite('routers/conversations.py', 'get_conversations', 'model_dump'),
         # Authenticated SSE completion payload for /reprocess/stream, carrying the same
         # conversation shape as the JSON reprocess response.
         DumpSite('routers/conversations.py', 'generate', 'model_dump'),

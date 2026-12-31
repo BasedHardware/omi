@@ -5,25 +5,25 @@ import zlib
 from datetime import timedelta
 
 import pytest
-from fastapi import HTTPException, Response
+from fastapi import HTTPException
 
 from database import conversation_tombstones
 from models.conversation import SearchRequest
 from routers import conversations as routes, integration
 from services.users import data_export
 from services.users.export_audio import ExportAudio
-from tests.unit.test_pre_pairing_quarantine_export import _doc, export_env
-from tests.unit.test_recording_reader_visibility import AT, UID, _row, store
+from tests.unit.test_pre_pairing_quarantine_export import _doc, export_env  # noqa: F401
+from tests.unit.test_recording_reader_visibility import AT, UID, _row, shared_card, store  # noqa: F401
 from utils.conversations import media_disclosure
 from utils.support import dsar_export
 
 
 def detail():
-    return routes.get_conversation_by_id('visible', None, None, UID)
+    return routes._summary_wait_detail(UID, 'visible')
 
 
 def shared():
-    return routes.get_shared_conversation_by_id('visible', Response()).model_dump()
+    return shared_card('visible')
 
 
 @pytest.fixture
@@ -44,12 +44,8 @@ def test_only_card_readers_accept_visible_source(store, source):
     card = routes.conversations_db.get_conversation(UID, 'visible')
     assert media_disclosure.project_card(UID, 'visible', card) is None
     assert media_disclosure.read_card(UID, 'visible', card, owner=True).view is None
-    original = routes.get_conversation_by_id('source', None, None, UID)
+    original = routes._summary_wait_detail(UID, 'source')
     assert original['id'] == 'source' and 'visible speech' not in str(original)
-    store._rows['visible']['visibility'] = 'private'
-    with pytest.raises(HTTPException) as denied:
-        shared()
-    assert denied.value.status_code == 404
 
 
 def test_claim_is_checked_per_card_even_with_the_same_source_cache(store, source):
