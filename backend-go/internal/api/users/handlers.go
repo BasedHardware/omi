@@ -23,11 +23,7 @@ func (p Ports) setLanguage(ctx context.Context, call apix.Call, patch Patch) (an
 		}
 		patch.Single = &settings.Preferences.Single
 	}
-	// Python merges the language first, then updates the nested preference.
-	if err := p.Store.Write(ctx, call, Patch{Language: patch.Language}); err != nil {
-		return nil, err
-	}
-	result, err := p.write(ctx, call, Patch{Single: patch.Single})
+	result, err := p.write(ctx, call, patch)
 	if err != nil {
 		return nil, err
 	}

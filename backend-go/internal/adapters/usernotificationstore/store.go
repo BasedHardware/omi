@@ -150,25 +150,11 @@ func scheduleDefaults(fields map[string]any) map[string]any {
 	return patch
 }
 
-// UpdateSchedule matches Python's setter order and commits each supplied preference separately.
+// UpdateSchedule applies all supplied daily preferences in one transaction.
 func (s *Store) UpdateSchedule(ctx context.Context, call apix.Call, patch usernotifications.SchedulePatch) error {
-	if patch.Enabled != nil {
-		if err := s.updateSetting(ctx, call, summaryEnabled, *patch.Enabled); err != nil {
-			return err
-		}
+	if patch.Enabled == nil && patch.Hour == nil && patch.Depth == nil {
+		return nil
 	}
-	if patch.Hour != nil {
-		if err := s.updateSetting(ctx, call, summaryHour, *patch.Hour); err != nil {
-			return err
-		}
-	}
-	if patch.Depth != nil {
-		return s.updateSetting(ctx, call, summaryDepth, *patch.Depth)
-	}
-	return nil
-}
-
-func (s *Store) updateSetting(ctx context.Context, call apix.Call, key string, value any) error {
 	owner := call.Tenant()
 	return s.write(ctx, call, func(tx *docstore.Tx, ref docstore.Ref) error {
 		var current map[string]any
@@ -177,7 +163,15 @@ func (s *Store) updateSetting(ctx context.Context, call apix.Call, key string, v
 			return err
 		}
 		fields := scheduleDefaults(current)
-		fields[key] = value
+		if patch.Enabled != nil {
+			fields[summaryEnabled] = *patch.Enabled
+		}
+		if patch.Hour != nil {
+			fields[summaryHour] = *patch.Hour
+		}
+		if patch.Depth != nil {
+			fields[summaryDepth] = *patch.Depth
+		}
 		return writeSchedule(tx, ref, owner, exists, fields)
 	})
 }

@@ -1,11 +1,9 @@
 package usernotificationstore_test
 
 import (
-	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -148,33 +146,5 @@ func TestConcurrentScheduleAndDeletionFence(t *testing.T) {
 	}
 	if bench.Exists(t, "users/"+uid+"/fcm_tokens/ios_test") {
 		t.Fatal("registration wrote a token for a deleting account")
-	}
-}
-
-func TestSummaryWritesEachSuppliedSetting(t *testing.T) {
-	var writes []string
-	bench := docstoretest.OpenAccounted(t, docstore.Accounting{
-		Enabled: func(context.Context) bool { return true },
-		Read:    func(_, _, _ string, _ int) {},
-		Write:   func(collection, op, _ string) { writes = append(writes, collection+"/"+op) },
-	})
-	if _, err := bench.Raw.Doc("users/"+uid).Set(t.Context(), map[string]any{"daily_summary_enabled": true}); err != nil {
-		t.Fatal(err)
-	}
-	store := usernotificationstore.New(bench.Store)
-	call := apitest.CallForTest(t, uid)
-	enabled, hour, depth := false, 0, "deep"
-	for _, tc := range []struct {
-		patch usernotifications.SchedulePatch
-		want  []string
-	}{
-		{usernotifications.SchedulePatch{}, nil},
-		{usernotifications.SchedulePatch{Enabled: &enabled, Hour: &hour}, []string{"users/update", "users/update"}},
-		{usernotifications.SchedulePatch{Enabled: &enabled, Hour: &hour, Depth: &depth}, []string{"users/update", "users/update", "users/update"}},
-	} {
-		writes = nil
-		if err := store.UpdateSchedule(t.Context(), call, tc.patch); err != nil || !slices.Equal(writes, tc.want) {
-			t.Fatalf("schedule writes = %v, want %v, err = %v", writes, tc.want, err)
-		}
 	}
 }

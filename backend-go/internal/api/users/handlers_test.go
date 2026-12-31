@@ -1,9 +1,7 @@
 package users
 
 import (
-	"context"
 	"encoding/json"
-	"errors"
 	"strings"
 	"testing"
 
@@ -57,39 +55,5 @@ func TestAssistantScalarWire(t *testing.T) {
 	raw, e = json.Marshal(err.Detail)
 	if e != nil || !strings.Contains(string(raw), `"loc":["body","focus","enabled"]`) || !strings.Contains(string(raw), `"input":"sometimes"`) {
 		t.Fatalf("validation=%s, %v", raw, e)
-	}
-}
-
-type languageWrites struct {
-	Store
-	patches []Patch
-	failAt  int
-}
-
-func (s *languageWrites) Write(_ context.Context, _ apix.Call, patch Patch) error {
-	s.patches = append(s.patches, patch)
-	if len(s.patches) == s.failAt {
-		return ErrProfileMissing
-	}
-	return nil
-}
-
-func TestLanguageStopsAtFailedSetter(t *testing.T) {
-	t.Parallel()
-	for _, failAt := range []int{1, 2} {
-		store := &languageWrites{failAt: failAt}
-		single := false
-		_, err := (Ports{Store: store}).setLanguage(t.Context(), apitest.CallForTest(t, "owner"), Patch{Language: "multi", Single: &single})
-		if !errors.Is(err, ErrProfileMissing) || len(store.patches) != failAt {
-			t.Fatalf("failure at %d: writes = %v, err = %v", failAt, store.patches, err)
-		}
-		if first := store.patches[0]; first.Language != "multi" || first.Single != nil {
-			t.Fatalf("first write = %+v", first)
-		}
-		if failAt == 2 {
-			if second := store.patches[1]; second.Language != "" || second.Single == nil || *second.Single {
-				t.Fatalf("second write = %+v", second)
-			}
-		}
 	}
 }
