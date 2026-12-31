@@ -93,7 +93,7 @@ func TestWave9BudgetChoice(t *testing.T) {
 			t.Fatal(err)
 		}
 		polls := &convwritestore.Polls{Docs: e.Docs, Redis: e.Redis, Clock: e.Clock, SubscriptionLaunch: launch}
-		authority := convwritestore.Budget{Polls: polls, Stage: e.Variables["OMI_ENV_STAGE"]}
+		authority := convwritestore.Budget{Polls: polls, Enabled: strings.EqualFold(e.Variables["HELD_CONTENT_ENABLED"], "true"), Fallback: e.Variables["HELD_CONTENT_COHORT"], Stage: e.Variables["OMI_ENV_STAGE"]}
 		return userstail.BudgetUnit(userstail.Ports{Clock: e.Clock, Data: userstailstore.Store{Docs: e.Docs, Clock: e.Clock}, Budget: authority})
 	})
 }

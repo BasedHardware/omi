@@ -73,6 +73,7 @@ type batch struct {
 	markers           *deletionmarkercache.Cache // the shell gate's reads of docs' deletion marker
 	redis, voiceRedis *redisx.Client
 	mcpIndex          *httpx.Client
+	experimentClient  *httpx.Client
 	addMCPUnreadable  func(float64)
 	redisRequired     bool
 	metrics           *prometheus.Registry
@@ -98,6 +99,9 @@ func (b *batch) close() error {
 	}
 	if b.jobs != nil {
 		b.jobs.Close()
+	}
+	if b.experimentClient != nil {
+		b.experimentClient.Close()
 	}
 	if b.mcpIndex != nil {
 		b.mcpIndex.Close()

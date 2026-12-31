@@ -1,7 +1,9 @@
 package edgestore
 
 import (
+	"context"
 	"encoding/json"
+	"strconv"
 	"testing"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/edge"
@@ -89,6 +91,63 @@ func TestExperimentLegacyOwner(t *testing.T) {
 			got, err := ref.Get(t.Context())
 			if err != nil || (got.Data()["flag_experiments"] != nil) != tc.want {
 				t.Fatalf("claim = %v, %v", got, err)
+			}
+		})
+	}
+}
+
+func TestExposureAcceptance(t *testing.T) {
+	for _, refuseFirst := range []bool{false, true} {
+		t.Run(strconv.FormatBool(refuseFirst), func(t *testing.T) {
+			r := newFlagRig(t, nil, "")
+			r.setVersion(1)
+			r.setRule("trial", map[string]any{"active": true, "rollout_percentage": 100, "payload": `{"experiment":{}}`})
+			ref := r.bench.Raw.Doc("users/owner")
+			if _, err := ref.Set(t.Context(), map[string]any{"keep": true}); err != nil {
+				t.Fatal(err)
+			}
+			calls := 0
+			var arm string
+			send := func(_ context.Context, uid, key string, record map[string]any) bool {
+				calls++
+				name, valid := record["arm"].(string)
+				if !valid || uid != "owner" || key != "trial" || name == "" || (arm != "" && arm != name) {
+					t.Fatal("invalid exposure")
+				}
+				arm = name
+				return !refuseFirst || calls > 1
+			}
+			handle := edge.ExperimentUnit(r.flags, Arms{Docs: r.bench.Store, Expose: send}, r.clock).Routes[0].Handle
+			check := func(served bool) {
+				t.Helper()
+				out, err := handle(t.Context(), apitest.CallForTest(t, "owner"), apix.Input{Body: []byte(`{"keys":["trial"]}`), HeaderValues: func(string) []string { return nil }})
+				got, e := json.Marshal(out.Body)
+				want := `{"assignments":[]}`
+				if served {
+					want = `{"assignments":[{"key":"trial","arm":"` + arm + `","payload_json":null}]}`
+				}
+				if err != nil || e != nil || string(got) != want {
+					t.Fatal(string(got), err, e)
+				}
+				snap, err := ref.Get(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+				value, err := snap.DataAt("flag_experiments.trial")
+				record, ok := value.(map[string]any)
+				if err != nil || !ok || record["arm"] != arm || (record["exposed_at"] != nil) != served || record["assigned_at"] == nil || snap.Data()["keep"] != true {
+					t.Fatal("incorrect persisted claim", value, err)
+				}
+			}
+			wantCalls := 1
+			if refuseFirst {
+				check(false)
+				wantCalls++
+			}
+			check(true)
+			check(true)
+			if calls != wantCalls {
+				t.Fatal("exposures", calls)
 			}
 		})
 	}

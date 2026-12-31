@@ -18,7 +18,13 @@ import (
 
 // ArmStore returns the winner, including a concurrent claim. Only acknowledged arms may be served.
 type ArmStore interface {
-	Resolve(context.Context, apix.Call, string, map[string]any, Eligibility) (string, error)
+	Resolve(context.Context, apix.Call, string, map[string]any, Eligibility, *Exposure) (string, error)
+}
+
+// Exposure tracks valid arms and stops further sends after a refusal in this request.
+type Exposure struct {
+	Arms    []string
+	Refused bool
 }
 
 // Eligibility asks for pendant evidence only when the rule needs it.
@@ -291,7 +297,7 @@ func (e *experiment) eligible(r rules.FlagRule, uid, platform string, build *int
 	}
 }
 
-func (e *experiment) resolve(ctx context.Context, c apix.Call, x experiments, r rules.FlagRule, in apix.Input, now time.Time) (assignment, bool) {
+func (e *experiment) resolve(ctx context.Context, c apix.Call, x experiments, exposure *Exposure, r rules.FlagRule, in apix.Input, now time.Time) (assignment, bool) {
 	uid := c.Tenant()
 	platform := ""
 	header := singleValue(in, "X-App-Platform")
@@ -311,7 +317,8 @@ func (e *experiment) resolve(ctx context.Context, c apix.Call, x experiments, r 
 		}
 		proposal := map[string]any{"arm": e.draw(r.Key, uid), "platform": header, "build": build, "assigned_at": now}
 		var err error
-		arm, err = x.store.Resolve(ctx, c, r.Key, proposal, e.eligible(r, uid, platform, build, now))
+		exposure.Arms = e.names
+		arm, err = x.store.Resolve(ctx, c, r.Key, proposal, e.eligible(r, uid, platform, build, now), exposure)
 		if err != nil || !slices.Contains(e.names, arm) {
 			return assignment{}, false
 		}
@@ -335,13 +342,14 @@ func (x experiments) serve(ctx context.Context, c apix.Call, in apix.Input) (api
 	now := x.clk.Now().UTC()
 	snapshot := x.flags.Snapshot(ctx, c)
 	forced, stored := []assignment{}, []assignment{}
+	var exposure Exposure
 	for _, key := range keys {
 		for _, r := range snapshot.Rules {
 			var e experiment
 			if key != r.Key || !r.Active || slices.Contains(r.DenyUIDs, c.Tenant()) || !e.parse(r.Payload) {
 				continue
 			}
-			a, override := e.resolve(ctx, c, x, r, in, now)
+			a, override := e.resolve(ctx, c, x, &exposure, r, in, now)
 			if override {
 				forced = append(forced, a)
 			} else if a.Arm != "" {

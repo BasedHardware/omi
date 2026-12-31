@@ -67,6 +67,9 @@ func TestCloudAdmissionScope(t *testing.T) {
 	r.Payload = ""
 	r.AllowUIDs = []string{"owner"}
 	check(0, true, false)
+	if full, pct := CloudAdmission(rules.FlagSnapshot{Loaded: true, RefreshFailed: true, Rules: []rules.FlagRule{r}}, "owner"); full || pct {
+		t.Fatal("failed refresh enforced gate")
+	}
 	r.DenyUIDs = r.AllowUIDs
 	check(0, false, false)
 }

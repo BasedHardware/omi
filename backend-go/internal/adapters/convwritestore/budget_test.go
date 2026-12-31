@@ -20,6 +20,26 @@ func TestChoiceAuthority(t *testing.T) {
 	if ok, err := b.Admitted(t.Context(), c); err != nil || ok {
 		t.Fatal("missing cohort admitted", err)
 	}
+	b.Fallback = "all"
+	if ok, err := b.Admitted(t.Context(), c); ok || err != nil {
+		t.Fatal("disabled gate admitted", err)
+	}
+	b.Enabled = true
+	for raw, want := range map[string]bool{"": false, "uid:owner,bad": false, "uid:owner": true, "pct:100": true, "all": true} {
+		b.Fallback = raw
+		if ok, err := b.Admitted(t.Context(), c); ok != want || err != nil {
+			t.Fatal(raw, ok, err)
+		}
+	}
+	b.Fallback = "all"
+	if ok, reason, err := b.Allowance(t.Context(), c, ""); !ok || reason != "" || err != nil {
+		t.Fatal("missing user", ok, reason, err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if ok, reason, err := b.Allowance(ctx, c, ""); ok || reason != "allowance_unavailable" || err != nil {
+		t.Fatal("unavailable", ok, reason, err)
+	}
 	for path, data := range map[string]row{
 		"rollout_cohorts/held-content": {"environment": "prod", "tokens": "all"},
 		"users/owner":                  {"subscription": row{"plan": "basic", "status": "active"}},

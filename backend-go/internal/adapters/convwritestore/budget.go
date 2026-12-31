@@ -18,7 +18,8 @@ import (
 // Budget uses the existing monthly usage reader without provisioning a plan.
 type Budget struct {
 	*Polls
-	Stage             string
+	Stage, Fallback   string
+	Enabled           bool
 	DeepgramStreaming bool
 	Admission         func(context.Context, apix.Call) (enforce, percent bool)
 }
@@ -51,9 +52,9 @@ func cohort(uid, raw string) bool {
 	return named || int(binary.BigEndian.Uint32(h[:4])%100) < pct
 }
 
-// Admitted requires an explicit cohort document for this stage.
+// Admitted uses the fallback only after a confirmed document miss.
 func (b Budget) Admitted(ctx context.Context, c apix.Call) (bool, error) {
-	if !slices.Contains([]string{"prod", "dev", "local", "offline"}, b.Stage) {
+	if !b.Enabled || !slices.Contains([]string{"prod", "dev", "local", "offline"}, b.Stage) {
 		return false, nil
 	}
 	ref, err := docstore.Doc("rollout_cohorts", "held-content")
@@ -63,7 +64,10 @@ func (b Budget) Admitted(ctx context.Context, c apix.Call) (bool, error) {
 	var d row
 	err = b.Docs.FencedRead(ctx, c, c.Tenant(), func(tx *docstore.Tx) error {
 		d = nil
-		_, e := tx.Get(ref, &d)
+		found, e := tx.Get(ref, &d)
+		if e == nil && !found {
+			d = row{"environment": b.Stage, "tokens": b.Fallback}
+		}
 		return e
 	})
 	tokens, valid := d["tokens"].(string)
@@ -87,8 +91,12 @@ func (b Budget) Allowance(ctx context.Context, c apix.Call, _ string) (bool, str
 		managed, reason = false, ""
 		var u row
 		found, err := tx.Get(nil, &u)
-		if err != nil || !found {
+		if err != nil {
 			return err
+		}
+		if !found {
+			// EffectiveSubscription defaults an absent subscription to active basic.
+			u = row{}
 		}
 		if validated && b.byok(u, now) {
 			managed, reason = true, "byok"
@@ -102,7 +110,10 @@ func (b Budget) Allowance(ctx context.Context, c apix.Call, _ string) (bool, str
 		}
 		return nil
 	})
-	return managed, reason, err
+	if err != nil {
+		managed, reason = false, "allowance_unavailable"
+	}
+	return managed, reason, nil
 }
 
 func (r fundingRead) plan() (string, error) {

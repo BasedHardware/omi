@@ -10,7 +10,7 @@ import (
 
 // CloudAdmission separates named/full enrollment from the upload-only percentage canary.
 func CloudAdmission(s rules.FlagSnapshot, uid string) (enforce, percent bool) {
-	if !s.Loaded || s.Age > 5*time.Minute || uid == "" {
+	if s.RefreshFailed || !s.Loaded || s.Age > 5*time.Minute || uid == "" {
 		return false, false
 	}
 	for _, r := range s.Rules {
