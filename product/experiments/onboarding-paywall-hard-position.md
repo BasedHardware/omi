@@ -80,7 +80,8 @@ once at this read.
 Ship `hard_after_connect` only if David and Nik each approve shipping and all conditions hold
 against `soft_start` at `T_read`, using the same maturity rules as above.
 
-- Primary lift is at least +$0.50 per exposed entrant with two-sided `p < 0.05`.
+- Primary lift is at least +$0.50 per newly assigned eligible account with two-sided `p < 0.05`.
+  Exposure means assignment, including accounts without a PostHog event.
 - The 24h pairing rate is within 1.0 pp of control.
 - Mature 48h cancellation lift is strictly below +15.0 pp **and** the treatment rate is strictly below 35%.
 - Mature 7d refund/dispute lift is at most +2.0 pp.
