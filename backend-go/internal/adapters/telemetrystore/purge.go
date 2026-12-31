@@ -10,10 +10,11 @@ import (
 )
 
 type attemptOwner struct {
-	context.Context
-	uid string
+	errFn func() error
+	uid   string
 }
 
+func (a attemptOwner) Err() error     { return a.errFn() }
 func (a attemptOwner) Tenant() string { return a.uid }
 
 // Attempt records are owner-scoped. Recheck both ownership and expiry inside
@@ -25,8 +26,8 @@ func (s *Store) purgeAttempts(ctx context.Context, now time.Time) (int, error) {
 	}
 	count := 0
 	for _, row := range rows {
-		owner, _ := row.Fields["owner"].(string)
-		if !docstore.StorableID(owner) || !rules.Expired(row.Fields["expires_at"], now) {
+		owner, ok := row.Fields["owner"].(string)
+		if !ok || !docstore.StorableID(owner) || !rules.Expired(row.Fields["expires_at"], now) {
 			continue
 		}
 		ref, err := docstore.Doc(attemptCollection, lastSegment(row.Path))
@@ -34,12 +35,12 @@ func (s *Store) purgeAttempts(ctx context.Context, now time.Time) (int, error) {
 			return 0, err
 		}
 		deleted := false
-		err = s.fenced(ctx, attemptOwner{ctx, owner}, owner, func(tx *docstore.Tx) error {
+		err = s.fenced(ctx, attemptOwner{errFn: ctx.Err, uid: owner}, owner, func(tx *docstore.Tx) error {
 			var fields map[string]any
-			found, err := tx.Get(ref, &fields)
-			deleted = err == nil && found && fields["owner"] == owner && rules.Expired(fields["expires_at"], now)
+			found, getErr := tx.Get(ref, &fields)
+			deleted = getErr == nil && found && fields["owner"] == owner && rules.Expired(fields["expires_at"], now)
 			if !deleted {
-				return err
+				return getErr
 			}
 			return tx.Delete(ref)
 		})

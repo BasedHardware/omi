@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"image"
 	"image/png"
 	"mime/multipart"
@@ -226,7 +227,7 @@ func TestEmptyScreenshotDeletionWithoutBucket(t *testing.T) {
 	if err != nil || len(objects) != 0 || set.Revision != 0 {
 		t.Fatalf("empty deletion: %+v %v", set, err)
 	}
-	if _, _, err := r.store.DeleteFrames(t.Context(), call, "note", "absent", ""); err != screenframes.ErrFrameMissing {
+	if _, _, err := r.store.DeleteFrames(t.Context(), call, "note", "absent", ""); !errors.Is(err, screenframes.ErrFrameMissing) {
 		t.Fatalf("missing frame: %v", err)
 	}
 }
@@ -245,7 +246,7 @@ func TestTombstoneBlocksStaleScreenshotAndPhotoMetadata(t *testing.T) {
 	r.want(t, "DELETE", base+"screenshots/one", testOwner, "", 404)
 	r.want(t, "DELETE", base+"screenshots", testOwner, "", 404)
 	r.want(t, "PATCH", base+"screenshot-sharing", testOwner, `{"enabled":false}`, 404)
-	if _, _, err := r.store.Photo(t.Context(), apitest.CallForTest(t, testOwner), "note", "p"); err != screenframes.ErrMissing {
+	if _, _, err := r.store.Photo(t.Context(), apitest.CallForTest(t, testOwner), "note", "p"); !errors.Is(err, screenframes.ErrMissing) {
 		t.Fatalf("photo lookup: %v", err)
 	}
 	out := r.want(t, "GET", base+"shared/screenshots", "", "", 200)
