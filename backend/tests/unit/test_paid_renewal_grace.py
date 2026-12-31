@@ -274,3 +274,31 @@ async def test_fresh_parakeet_retry_keeps_renewal_grace(monkeypatch, percentage_
     assert dispatch.call_args.args[2] == 'parakeet'
     assert receipt['allowed'] == ['segment']
     assert store.rows['jobs', 'segment']['compute_decision']['reason'] == 'entitled'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('with_credit', [False, True])
+async def test_plus_at_limit_keeps_only_support_credit_during_renewal(monkeypatch, percentage_account, with_credit):
+    from utils.batch_pipeline.go_paid_release import cover
+    from utils.stt_cap_dispatch import LiveAdmission
+
+    grant = {'grant': {'seconds': 600, 'granted_at': NOW, 'expires_at': NOW + 86400}} if with_credit else None
+    monkeypatch.setattr(sub.credits, 'time', sub.time)
+    monkeypatch.setattr(sub.credits, 'enabled', lambda: True)
+    monkeypatch.setattr(sub.credits, 'read_credit', Mock(return_value=grant))
+    monkeypatch.setattr(sub.cloud_admission_grace, 'read_funding', Mock(return_value=(None, grant, NOW - 3600)))
+
+    async def funding(end):
+        percentage_account(plan='plus', end=end, used=90000)
+        live = LiveAdmission('renewal')
+        await live.refresh()
+        claim = cover('renewal')
+        return live.managed, live.reason, live.remaining, claim[0] if claim else None
+
+    on_time = await funding(NOW + 86400)
+    late = await funding(NOW - 60)
+    assert late == on_time
+    if with_credit:
+        assert late == (True, 'support_credit', 600, 600)
+    else:
+        assert late == (False, 'plan_allowance_exhausted', 0, None)
