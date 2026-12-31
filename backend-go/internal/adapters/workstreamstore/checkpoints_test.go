@@ -92,11 +92,13 @@ func TestArtifactStatusJournalUsesPathEvenWithStaleDescriptorIDs(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	row := workstreams.Artifact{ID: "old", WorkstreamID: "sibling", Status: "draft", CreatedAt: time.Now().UTC(), ArtifactProposal: workstreams.ArtifactProposal{LogicalKey: "plan", Version: 1, Kind: "document", URI: "https://example.test", ContentHash: "0000000000000000", EventIDs: []string{}, Evidence: []workstreams.EvidenceRef{}}}
+	fields := workstreams.ArtifactProposal{LogicalKey: "plan", Version: 1, Kind: "document", URI: "https://example.test", ContentHash: "0000000000000000", EventIDs: []string{}, Evidence: []workstreams.EvidenceRef{}}
+	row := workstreams.Artifact{ID: "old", WorkstreamID: "sibling", Status: "draft", CreatedAt: time.Now().UTC(), ArtifactProposal: fields}
 	if _, err := b.Raw.Doc(root+"target/"+artifactCollection+"/current").Set(t.Context(), row); err != nil {
 		t.Fatal(err)
 	}
-	_, err := store.TransitionArtifact(t.Context(), call, workstreams.ArtifactTransition{Mutation: workstreams.Mutation{Key: "k", WorkstreamID: "target"}, ArtifactID: "current", Status: "awaiting_review"})
+	mutation := workstreams.Mutation{Key: "k", WorkstreamID: "target"}
+	_, err := store.TransitionArtifact(t.Context(), call, workstreams.ArtifactTransition{Mutation: mutation, ArtifactID: "current", Status: "awaiting_review"})
 	if err != nil {
 		t.Fatal(err)
 	}

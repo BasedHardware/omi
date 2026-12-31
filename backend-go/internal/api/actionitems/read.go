@@ -115,6 +115,21 @@ func (u unit) screenClient(ctx context.Context, call apix.Call, userAgent string
 	}
 }
 
+func (u unit) cachedListPage(ctx context.Context, call apix.Call, pinned int64, key PageKey, ifNoneMatch string) (apix.Output, bool, error) {
+	etag, cached, hit := u.p.Cache.LoadPage(ctx, call, pinned, key)
+	if !hit {
+		return apix.Output{}, false, nil
+	}
+	visibleBody, nextTag, err := u.visiblePage(ctx, call, cached, etag)
+	if err != nil {
+		return apix.Output{}, false, known(err)
+	}
+	if rules.IfNoneMatch(ifNoneMatch, nextTag) {
+		return apix.Output{Status: 304, Header: cacheHeaders(nextTag)}, true, nil
+	}
+	return apix.Output{Body: json.RawMessage(visibleBody), Header: cacheHeaders(nextTag)}, true, nil
+}
+
 func (u unit) list(ctx context.Context, call apix.Call, req listRequest) (apix.Output, error) {
 	if req.start != nil && req.end != nil && req.start.After(*req.end) {
 		return apix.Output{}, errInvalidRange("start_date", "end_date")
@@ -134,15 +149,10 @@ func (u unit) list(ctx context.Context, call apix.Call, req listRequest) (apix.O
 		pinned, cacheable = u.p.Cache.ListVersion(ctx, call)
 	}
 	if cacheable {
-		if etag, cached, hit := u.p.Cache.LoadPage(ctx, call, pinned, key); hit {
-			cached, etag, err := u.visiblePage(ctx, call, cached, etag)
-			if err != nil {
-				return apix.Output{}, known(err)
-			}
-			if rules.IfNoneMatch(req.ifNoneMatch, etag) {
-				return apix.Output{Status: 304, Header: cacheHeaders(etag)}, nil
-			}
-			return apix.Output{Body: json.RawMessage(cached), Header: cacheHeaders(etag)}, nil
+		if out, hit, cacheErr := u.cachedListPage(ctx, call, pinned, key, req.ifNoneMatch); cacheErr != nil {
+			return apix.Output{}, cacheErr
+		} else if hit {
+			return out, nil
 		}
 	}
 	result, err := u.p.Reader.List(ctx, call, ListQuery{
@@ -154,7 +164,7 @@ func (u unit) list(ctx context.Context, call apix.Call, req listRequest) (apix.O
 		return apix.Output{}, known(err)
 	}
 	page := rules.Paginate(result.Rows, req.limit, result.Truncated)
-	visible, err := u.p.Reader.Visible(ctx, call, page.Rows)
+	visible, err := u.p.Conversations.Visible(ctx, call, page.Rows)
 	if err != nil {
 		return apix.Output{}, known(err)
 	}
@@ -205,7 +215,7 @@ func (u unit) search(ctx context.Context, call apix.Call, req searchRequest) (it
 			rows = append(rows, rules.Row{ID: ids[i], Fields: fields})
 		}
 	}
-	rows, err = u.p.Reader.Visible(ctx, call, rows)
+	rows, err = u.p.Conversations.Visible(ctx, call, rows)
 	if err != nil {
 		return itemsWire{}, known(err)
 	}
@@ -308,7 +318,7 @@ func (u unit) visiblePage(ctx context.Context, call apix.Call, data []byte, etag
 		}
 		rows[i] = rules.Row{ID: item.Text("id"), Fields: item}
 	}
-	visible, err := u.p.Reader.Visible(ctx, call, rows)
+	visible, err := u.p.Conversations.Visible(ctx, call, rows)
 	if err != nil {
 		return nil, "", known(err)
 	}

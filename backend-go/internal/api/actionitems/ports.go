@@ -128,8 +128,6 @@ type Share struct {
 
 // Reader reads the caller's action items. Every method runs behind the deletion fence.
 type Reader interface {
-	// Visible checks the source markers of a projected page, including cache hits.
-	Visible(context.Context, apix.Call, []rules.Row) ([]rules.Row, error)
 	// Get optionally checks the source marker in the same snapshot as the task.
 	Get(ctx context.Context, call apix.Call, id string, checkSource bool) (rules.Fields, bool, error)
 	// GetMany returns the rows for ids in order; a nil entry is a row that does not exist.
@@ -145,6 +143,8 @@ type Reader interface {
 // Conversations reads what the conversation routes need about a conversation.
 type Conversations interface {
 	Conversation(ctx context.Context, call apix.Call, id string) (ConversationState, error)
+	// Visible checks the source markers of a projected page, including cache hits.
+	Visible(context.Context, apix.Call, []rules.Row) ([]rules.Row, error)
 }
 
 // MutationOptions carries the request's effect inputs alongside the row decisions.

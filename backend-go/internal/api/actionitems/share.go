@@ -124,19 +124,7 @@ func (u unit) accept(ctx context.Context, call apix.Call, token string) (accepte
 	created, err := u.p.Writer.Create(ctx, call, CreateOrder{
 		Mutation: rules.MutationAcceptShare, Count: len(eligible), Now: u.cfg.Clock.Now(),
 		Build: func(stamp rules.Stamp) []rules.Fields {
-			out := make([]rules.Fields, 0, len(eligible))
-			for _, i := range eligible {
-				row := rules.Normalize(rows[i])
-				copied := rules.SharedCopy{
-					Description: row.Text(rules.FieldDescription), Token: token, SenderUID: share.UID,
-					SenderName: share.DisplayName, OriginalTaskID: share.TaskIDs[i],
-				}
-				if due, dated := row.Instant(rules.FieldDueAt); dated {
-					copied.DueAt = &due
-				}
-				out = append(out, rules.SharedCopyFields(copied, stamp))
-			}
-			return out
+			return buildSharedCopies(rows, eligible, token, share, stamp)
 		},
 	})
 	if err != nil {
@@ -152,4 +140,20 @@ func (u unit) accept(ctx context.Context, call apix.Call, token string) (accepte
 		ids = append(ids, row.ID)
 	}
 	return acceptedWire{Created: ids, Count: len(ids)}, nil
+}
+
+func buildSharedCopies(rows []rules.Fields, eligible []int, token string, share Share, stamp rules.Stamp) []rules.Fields {
+	out := make([]rules.Fields, 0, len(eligible))
+	for _, i := range eligible {
+		row := rules.Normalize(rows[i])
+		copied := rules.SharedCopy{
+			Description: row.Text(rules.FieldDescription), Token: token, SenderUID: share.UID,
+			SenderName: share.DisplayName, OriginalTaskID: share.TaskIDs[i],
+		}
+		if due, dated := row.Instant(rules.FieldDueAt); dated {
+			copied.DueAt = &due
+		}
+		out = append(out, rules.SharedCopyFields(copied, stamp))
+	}
+	return out
 }

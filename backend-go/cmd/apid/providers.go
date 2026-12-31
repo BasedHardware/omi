@@ -88,13 +88,18 @@ const taskNameWord = `[A-Z\x{3400}-\x{9fff}\x{3040}-\x{30ff}\x{ac00}-\x{d7a3}][\
 var taskIdentity = regexp.MustCompile(`^- (` + taskNameWord + `)(?: ` + taskNameWord + `){0,2}(?: [（(][\pL\pN_ '\-]+[）)])?(?: is .+)?$`)
 
 func taskFirstName(user map[string]any) string {
-	full, _ := user["name"].(string)
-	if full != "" {
+	if full, ok := user["name"].(string); ok && full != "" {
 		name, _, _ := strings.Cut(full, " ")
 		return name
 	}
-	profile, _ := user["ai_user_profile"].(map[string]any)
-	text, _ := profile["profile_text"].(string)
+	profile, ok := user["ai_user_profile"].(map[string]any)
+	if !ok {
+		return ""
+	}
+	text, ok := profile["profile_text"].(string)
+	if !ok {
+		return ""
+	}
 	line, _, _ := strings.Cut(text, "\n")
 	if match := taskIdentity.FindStringSubmatch(strings.TrimSpace(line)); match != nil {
 		return match[1]

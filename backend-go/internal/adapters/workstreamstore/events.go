@@ -171,6 +171,16 @@ func (s *Store) ListEvents(ctx context.Context, call apix.Call, page workstreams
 
 // Check the evidence of the selected window without refilling filtered slots.
 func visibleEvents(tx docstore.TenantReadTx, events []workstreams.Event) ([]workstreams.Event, error) {
+	removed, err := removedEventConversations(tx, events)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(events, func(event workstreams.Event) bool {
+		return eventHiddenByRemovedSource(event, removed)
+	}), nil
+}
+
+func removedEventConversations(tx docstore.TenantReadTx, events []workstreams.Event) (map[string]bool, error) {
 	var ids []string
 	for _, event := range events {
 		for _, ref := range event.Evidence {
@@ -191,18 +201,21 @@ func visibleEvents(tx docstore.TenantReadTx, events []workstreams.Event) ([]work
 			}
 		}
 	}
-	return slices.DeleteFunc(events, func(event workstreams.Event) bool {
-		linked := false
-		for _, ref := range event.Evidence {
-			if ref.Kind == "conversation" {
-				if !removed[ref.ID] {
-					return false
-				}
-				linked = true
-			}
+	return removed, nil
+}
+
+func eventHiddenByRemovedSource(event workstreams.Event, removed map[string]bool) bool {
+	linked := false
+	for _, ref := range event.Evidence {
+		if ref.Kind != "conversation" {
+			continue
 		}
-		return linked
-	}), nil
+		if !removed[ref.ID] {
+			return false
+		}
+		linked = true
+	}
+	return linked
 }
 
 func listEvents(tx docstore.TenantReadTx, page workstreams.EventPage) ([]workstreams.Event, error) {

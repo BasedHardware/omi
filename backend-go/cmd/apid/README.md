@@ -113,7 +113,7 @@ allowlist before any client opens.
 | Unit | Routes | Read handlers | Read GETs | Mountable reads | Mountable GETs |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | account-reads | 2 | 2 | 2 | 2 | 2 |
-| action-items | 18 | 8 | 8 | 1 | 1 |
+| action-items | 18 | 7 | 7 | 1 | 1 |
 | app-installs | 2 | 0 | 0 | 0 | 0 |
 | app-keys | 3 | 1 | 1 | 0 | 0 |
 | app-notification | 1 | 0 | 0 | 0 | 0 |

@@ -38,8 +38,8 @@ func (s *Store) DismissAttention(ctx context.Context, call apix.Call, id string)
 		if !exists || len(row) == 0 {
 			return workstreams.ErrAttentionMissing
 		}
-		cid, _ := row["conversation_id"].(string)
-		if !docstore.StorableID(cid) {
+		cid, ok := row["conversation_id"].(string)
+		if !ok || !docstore.StorableID(cid) {
 			return workstreams.ErrAttentionMissing
 		}
 		source, err := docstore.Doc("users", owner, "conversations", cid)
@@ -49,8 +49,8 @@ func (s *Store) DismissAttention(ctx context.Context, call apix.Call, id string)
 		var linked struct {
 			ID any `firestore:"id"`
 		}
-		if _, err := tx.Get(source, &linked); err != nil {
-			return errors.Join(workstreams.ErrAttentionVisibility, err)
+		if _, getErr := tx.Get(source, &linked); getErr != nil {
+			return errors.Join(workstreams.ErrAttentionVisibility, getErr)
 		}
 		deleted, err := attentionDeleted(tx, owner, cid, linked.ID)
 		if err != nil {
@@ -154,6 +154,10 @@ func (s *Store) ListAttention(ctx context.Context, call apix.Call, checkMarkers 
 	if !checkMarkers || len(result) == 0 {
 		return result, nil
 	}
+	return s.filterAttentionMarkers(ctx, call, result)
+}
+
+func (s *Store) filterAttentionMarkers(ctx context.Context, call apix.Call, result []workstreams.AttentionItem) ([]workstreams.AttentionItem, error) {
 	// Reconciliation precedes visibility. Only the client page filters markers,
 	// not the set used by mark-all-seen.
 	visible := make([]workstreams.AttentionItem, 0, len(result))
@@ -273,7 +277,9 @@ func (s *Store) projectAttention(tx *docstore.Tx, owner string, fields map[strin
 	}
 	item, changes := s.applyAttentionState(row, claim, now)
 	if item != nil {
-		item.StoredID, _ = conversation.ID.(string)
+		if storedID, ok := conversation.ID.(string); ok {
+			item.StoredID = storedID
+		}
 	}
 	return item, changes, nil
 }
@@ -303,7 +309,9 @@ func quarantineAttention(tx *docstore.Tx, owner string, item workstreams.Attenti
 	if !pyvalue.Truthy(source["v3_pending"]) || pyvalue.Truthy(source["deleted"]) || pyvalue.Truthy(source["is_deleted"]) {
 		return nil, map[string]any{"active": false, "resolved_at": now}, nil
 	}
-	item.StoredID, _ = source["id"].(string)
+	if storedID, ok := source["id"].(string); ok {
+		item.StoredID = storedID
+	}
 	item.Title, item.StartedAt, item.Duration = nil, nil, 0
 	start, ok := source["started_at"].(time.Time)
 	if !ok {

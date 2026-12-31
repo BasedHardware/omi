@@ -80,32 +80,10 @@ func (s *Store) Create(ctx context.Context, call apix.Call, order CreateOrder) (
 	var created Created
 	plan := effectsPlan{mutation: order.Mutation, ids: ids, deduplicate: order.IdempotencyKey != ""}
 	err := s.commit(ctx, call, plan, func(tx *docstore.Tx) (bool, error) {
-		generation, err := accountGeneration(tx, owner)
-		if err != nil {
-			return false, err
-		}
-		if order.IdempotencyKey != "" {
-			existing, found, findErr := findByIdempotencyKey(tx, owner, order.IdempotencyKey, generation)
-			if findErr != nil {
-				return false, findErr
-			}
-			if found {
-				created = Created{Rows: []rules.Row{existing}, Reused: true}
-				return false, nil
-			}
-		}
-		if sourceErr := s.checkSources(tx, owner, order.Sources); sourceErr != nil {
-			return false, sourceErr
-		}
-		documents := order.Build(rules.Stamp{Now: order.Now, IdempotencyKey: order.IdempotencyKey, AccountGeneration: generation})
-		for _, fields := range documents {
-			if err := validateLinks(mutationGet(tx, owner), fields, &generation, false); err != nil {
-				return false, err
-			}
-		}
-		rows, err := stage(tx, owner, ids, documents)
-		created = Created{Rows: rows}
-		return len(rows) > 0, err
+		var wrote bool
+		var txErr error
+		created, wrote, txErr = s.createTx(tx, owner, ids, order)
+		return wrote, txErr
 	})
 	if err != nil || !created.Reused {
 		return created, err
@@ -118,6 +96,33 @@ func (s *Store) Create(ctx context.Context, call apix.Call, order CreateOrder) (
 		return created, err
 	}
 	return created, s.settleEffects(ctx, owner, admitted, true)
+}
+
+func (s *Store) createTx(tx *docstore.Tx, owner string, ids []string, order CreateOrder) (Created, bool, error) {
+	generation, err := accountGeneration(tx, owner)
+	if err != nil {
+		return Created{}, false, err
+	}
+	if order.IdempotencyKey != "" {
+		existing, found, findErr := findByIdempotencyKey(tx, owner, order.IdempotencyKey, generation)
+		if findErr != nil {
+			return Created{}, false, findErr
+		}
+		if found {
+			return Created{Rows: []rules.Row{existing}, Reused: true}, false, nil
+		}
+	}
+	if sourceErr := s.checkSources(tx, owner, order.Sources); sourceErr != nil {
+		return Created{}, false, sourceErr
+	}
+	documents := order.Build(rules.Stamp{Now: order.Now, IdempotencyKey: order.IdempotencyKey, AccountGeneration: generation})
+	for _, fields := range documents {
+		if linkErr := validateLinks(mutationGet(tx, owner), fields, &generation, false); linkErr != nil {
+			return Created{}, false, linkErr
+		}
+	}
+	rows, err := stage(tx, owner, ids, documents)
+	return Created{Rows: rows}, len(rows) > 0, err
 }
 
 // stage creates one new document per id and returns the rows as written.
@@ -249,35 +254,45 @@ func (s *Store) Sync(ctx context.Context, call apix.Call, entries []rules.SyncEn
 		if access[i] != rules.AccessAllowed || len(patch) == 0 {
 			continue
 		}
-		plan := effectsPlan{mutation: rules.MutationSync, ids: []string{entry.ID}, part: i, batchChanged: &changed}
-		if entry.Description != nil {
-			plan.vectorIDs = plan.ids
-		}
-		var write rules.Write
-		err = s.commit(ctx, call, plan, func(tx *docstore.Tx) (bool, error) {
-			current, found, err := getItem(mutationGet(tx, owner), entry.ID)
-			if err != nil {
-				return false, err
-			}
-			access[i] = rules.Admit(found, current)
-			if access[i] != rules.AccessAllowed {
-				return false, nil
-			}
-			write = rules.SyncWrite(current, patch, now)
-			ref, err := itemRef(owner, entry.ID)
-			if err != nil {
-				return false, err
-			}
-			return true, tx.Update(ref, map[string]any(write.Fields))
-		})
-		if err != nil {
-			return nil, err
-		}
-		if done, ok := write.Fields[rules.FieldCompleted].(bool); ok && access[i] == rules.AccessAllowed {
-			s.mirrorCompletion(ctx, call, entry.ID, write.After, done)
+		var syncErr error
+		access[i], syncErr = s.syncOne(ctx, call, owner, i, entry, patch, now, &changed)
+		if syncErr != nil {
+			return nil, syncErr
 		}
 	}
 	return access, nil
+}
+
+func (s *Store) syncOne(ctx context.Context, call apix.Call, owner string, part int, entry rules.SyncEntry, patch rules.Fields, now time.Time, changed *bool) (rules.Access, error) {
+	plan := effectsPlan{mutation: rules.MutationSync, ids: []string{entry.ID}, part: part, batchChanged: changed}
+	if entry.Description != nil {
+		plan.vectorIDs = plan.ids
+	}
+	var write rules.Write
+	var verdict rules.Access
+	err := s.commit(ctx, call, plan, func(tx *docstore.Tx) (bool, error) {
+		current, found, getErr := getItem(mutationGet(tx, owner), entry.ID)
+		if getErr != nil {
+			return false, getErr
+		}
+		verdict = rules.Admit(found, current)
+		if verdict != rules.AccessAllowed {
+			return false, nil
+		}
+		write = rules.SyncWrite(current, patch, now)
+		ref, refErr := itemRef(owner, entry.ID)
+		if refErr != nil {
+			return false, refErr
+		}
+		return true, tx.Update(ref, map[string]any(write.Fields))
+	})
+	if err != nil {
+		return verdict, err
+	}
+	if done, ok := write.Fields[rules.FieldCompleted].(bool); ok && verdict == rules.AccessAllowed {
+		s.mirrorCompletion(ctx, call, entry.ID, write.After, done)
+	}
+	return verdict, nil
 }
 
 // Mutate applies one decision per id, all in one transaction: every row is read, every
@@ -289,48 +304,67 @@ func (s *Store) Mutate(ctx context.Context, call apix.Call, mutation rules.Mutat
 	var current []rules.Fields
 	plan := effectsPlan{mutation: mutation, ids: ids, marker: options.CompletionMarker, vectorIDs: options.VectorIDs}
 	err := s.commit(ctx, call, plan, func(tx *docstore.Tx) (bool, error) {
-		// Firestore requires every read of a transaction before its first write.
-		current = make([]rules.Fields, len(ids))
-		found := make([]bool, len(ids))
-		for i, id := range ids {
-			var err error
-			if current[i], found[i], err = getItem(mutationGet(tx, owner), id); err != nil {
-				return false, err
-			}
-		}
-		changed := false
-		for i, id := range ids {
-			write, err := decide(id, found[i], current[i])
-			if err != nil {
-				return false, err
-			}
-			if mutation == rules.MutationUpdate {
-				if _, _, touched := rules.LinksOf(current[i], write.Fields); touched {
-					same := current[i]["goal_id"] == write.After["goal_id"] && current[i]["workstream_id"] == write.After["workstream_id"]
-					if err := validateLinks(mutationGet(tx, owner), write.After, nil, same); err != nil {
-						return false, err
-					}
-				}
-			}
-			writes[i] = write
-			if !write.Changed {
-				continue
-			}
-			ref, err := itemRef(owner, id)
-			if err != nil {
-				return false, err
-			}
-			if err := tx.Update(ref, map[string]any(write.Fields)); err != nil {
-				return false, err
-			}
-			changed = true
-		}
-		return changed, nil
+		var txErr error
+		current, txErr = mutateTx(tx, owner, mutation, ids, decide, writes)
+		return hasChangedWrite(writes), txErr
 	})
 	if err == nil {
 		s.mirrorWrites(ctx, call, mutation, ids, current, writes)
 	}
 	return writes, err
+}
+
+func mutateTx(tx *docstore.Tx, owner string, mutation rules.Mutation, ids []string, decide Decide, writes []rules.Write) ([]rules.Fields, error) {
+	// Firestore requires every read of a transaction before its first write.
+	current := make([]rules.Fields, len(ids))
+	found := make([]bool, len(ids))
+	for i, id := range ids {
+		var getErr error
+		if current[i], found[i], getErr = getItem(mutationGet(tx, owner), id); getErr != nil {
+			return nil, getErr
+		}
+	}
+	for i, id := range ids {
+		write, decideErr := decide(id, found[i], current[i])
+		if decideErr != nil {
+			return nil, decideErr
+		}
+		if err := checkMutatedLinks(tx, owner, mutation, current[i], write); err != nil {
+			return nil, err
+		}
+		writes[i] = write
+		if !write.Changed {
+			continue
+		}
+		ref, refErr := itemRef(owner, id)
+		if refErr != nil {
+			return nil, refErr
+		}
+		if updateErr := tx.Update(ref, map[string]any(write.Fields)); updateErr != nil {
+			return nil, updateErr
+		}
+	}
+	return current, nil
+}
+
+func checkMutatedLinks(tx *docstore.Tx, owner string, mutation rules.Mutation, before rules.Fields, write rules.Write) error {
+	if mutation != rules.MutationUpdate {
+		return nil
+	}
+	if _, _, touched := rules.LinksOf(before, write.Fields); !touched {
+		return nil
+	}
+	same := before["goal_id"] == write.After["goal_id"] && before["workstream_id"] == write.After["workstream_id"]
+	return validateLinks(mutationGet(tx, owner), write.After, nil, same)
+}
+
+func hasChangedWrite(writes []rules.Write) bool {
+	for _, w := range writes {
+		if w.Changed {
+			return true
+		}
+	}
+	return false
 }
 
 // deleteChunk is the most deletes one transaction carries.
@@ -417,27 +451,39 @@ func validateLinks(get tenantGet, fields rules.Fields, generation *int64, allowE
 		if !ok {
 			continue
 		}
-		var linked map[string]any
-		exists, err := get([]string{kind + "s", id}, &linked)
-		if err != nil {
-			return actionitems.ErrLinksUnavailable
-		}
-		if !exists {
-			return &actionitems.LinkConflictError{Message: kind + " does not exist"}
-		}
-		stored, _ := linked["account_generation"].(int64)
-		if generation != nil && stored != *generation {
-			return &actionitems.LinkConflictError{Message: kind + " account generation mismatch"}
-		}
-		if kind == "goal" && !allowEnded {
-			status := linked["status"]
-			if status == "achieved" || status == "abandoned" || status == nil && linked["is_active"] == false {
-				return &actionitems.LinkConflictError{Message: "ended goal cannot receive new task links"}
-			}
-		}
-		if kind == "workstream" && linked["goal_id"] != fields["goal_id"] {
-			return &actionitems.LinkConflictError{Message: "task goal_id must match workstream goal_id"}
+		if err := validateOneLink(get, kind, id, fields, generation, allowEnded); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+func validateOneLink(get tenantGet, kind, id string, fields rules.Fields, generation *int64, allowEnded bool) error {
+	var linked map[string]any
+	exists, err := get([]string{kind + "s", id}, &linked)
+	if err != nil {
+		return actionitems.ErrLinksUnavailable
+	}
+	if !exists {
+		return &actionitems.LinkConflictError{Message: kind + " does not exist"}
+	}
+	stored, ok := linked["account_generation"].(int64)
+	if !ok {
+		stored = 0
+	}
+	if generation != nil && stored != *generation {
+		return &actionitems.LinkConflictError{Message: kind + " account generation mismatch"}
+	}
+	if kind == "goal" && !allowEnded && isEndedGoal(linked) {
+		return &actionitems.LinkConflictError{Message: "ended goal cannot receive new task links"}
+	}
+	if kind == "workstream" && linked["goal_id"] != fields["goal_id"] {
+		return &actionitems.LinkConflictError{Message: "task goal_id must match workstream goal_id"}
+	}
+	return nil
+}
+
+func isEndedGoal(linked map[string]any) bool {
+	status := linked["status"]
+	return status == "achieved" || status == "abandoned" || status == nil && linked["is_active"] == false
 }

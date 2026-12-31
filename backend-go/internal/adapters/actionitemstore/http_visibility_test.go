@@ -139,8 +139,8 @@ func TestSourceDeletionBetweenListAndConditionalRequest(t *testing.T) {
 		t.Fatalf("initial page: %+v %v", first, err)
 	}
 	for _, path := range []string{"conversations/c", "deleted_conversations/c"} {
-		if _, err := a.docs.Raw.Doc("users/"+a.uid+"/"+path).Set(t.Context(), map[string]any{"id": "c"}); err != nil {
-			t.Fatal(err)
+		if _, setErr := a.docs.Raw.Doc("users/"+a.uid+"/"+path).Set(t.Context(), map[string]any{"id": "c"}); setErr != nil {
+			t.Fatal(setErr)
 		}
 	}
 	tag := first.Header["ETag"]
