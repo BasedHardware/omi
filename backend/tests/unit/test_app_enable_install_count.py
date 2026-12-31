@@ -142,7 +142,8 @@ def test_personas_onboarding_respects_access_review(monkeypatch):
 
     root = Path(__file__).resolve().parents[3]
     fixture = root / 'web/personas-open-source/src/lib/server/enable-plugins.requests.json'
-    requests = json.loads(fixture.read_text())
+    with fixture.open(encoding='utf-8') as request_file:
+        requests = json.load(request_file)
     ids = [parse_qs(urlsplit(req['url']).query)['app_id'][0] for req in requests]
     catalog = {key: dict(_public_app(), id=key) for key in ids}
 
