@@ -694,6 +694,10 @@ test('desktop macOS and Windows UI paths and Swift files are exempt from UI revi
     filename:'web/app/src/components/Moved.tsx',
     previous_filename:'desktop/windows/src/renderer/src/Moved.tsx',
   }],[],[]).allowed,false);
+  // Design files (.figma/.sketch) remain gated even under exempt desktop prefixes.
+  for (const filename of ['desktop/macos/design.figma', 'desktop/windows/mock.sketch']) {
+    assert.equal(decision({...pr,user:actor},[{filename}],[],[]).allowed,false,filename);
+  }
 });
 
 test('an unused locked SHA leaves its status and the current head alone', async () => {

@@ -229,10 +229,11 @@ const DART_NON_UI_HELPER_PATH = new RegExp(UI_PATHS.dart_non_ui_helper.path);
 const DART_UI_IMPORT = new RegExp(UI_PATHS.dart_non_ui_helper.ui_import, 'm');
 const DART_UI_SYMBOL = new RegExp(UI_PATHS.dart_non_ui_helper.ui_symbol);
 const dartPureAnalytics = source => !DART_UI_IMPORT.test(source) && !DART_UI_SYMBOL.test(source);
-const isUI = path => !GENERATED_API_FILES.has(path) && !TEST_SOURCE.test(path) && !isInternalUI(path) && !isExemptUI(path) && (/^(app\/lib\/(pages|widgets|ui|l10n)\/|desktop\/macos\/Desktop\/(Sources\/(?:.*\/)?(Views|Components|Theme|UI)\/|Resources\/)|desktop\/windows\/src\/(components|pages|views|styles)\/|web\/[^/]+\/(app|src)\/.*\.(tsx|jsx|vue|css|scss|html|svg|png|jpg|webp)$|frontend\/.*\.(tsx|jsx|vue|css|scss|html|svg|png|jpg|webp)$)/.test(path)
-  || /^desktop\/macos\/Desktop\/Sources\/.*(View|ViewController|Window|Panel)\.swift$/.test(path)
-  || /^desktop\/windows\/src\/renderer\/.*\.(tsx|jsx|css|scss|html|svg|png|jpg|webp)$/.test(path)
-  || /\.(figma|sketch)$/.test(path));
+const isUI = path => !GENERATED_API_FILES.has(path) && !TEST_SOURCE.test(path) && !isInternalUI(path)
+  && (/\.(figma|sketch)$/.test(path)
+    || (!isExemptUI(path) && (/^(app\/lib\/(pages|widgets|ui|l10n)\/|desktop\/macos\/Desktop\/(Sources\/(?:.*\/)?(Views|Components|Theme|UI)\/|Resources\/)|desktop\/windows\/src\/(components|pages|views|styles)\/|web\/[^/]+\/(app|src)\/.*\.(tsx|jsx|vue|css|scss|html|svg|png|jpg|webp)$|frontend\/.*\.(tsx|jsx|vue|css|scss|html|svg|png|jpg|webp)$)/.test(path)
+      || /^desktop\/macos\/Desktop\/Sources\/.*(View|ViewController|Window|Panel)\.swift$/.test(path)
+      || /^desktop\/windows\/src\/renderer\/.*\.(tsx|jsx|css|scss|html|svg|png|jpg|webp)$/.test(path))));
 
 // The hidden build canaries render one hidden span; adding an env input to their
 // list cannot be seen. Removing one narrows the canary, so it stays gated.
