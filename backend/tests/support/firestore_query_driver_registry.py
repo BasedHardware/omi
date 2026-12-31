@@ -235,7 +235,7 @@ BODY_DIGEST = {
     'database.merged_sources.claim': 'f06d37186368b34b923ce20a9b2ae8b682e22121d934f4742eef4293e4dbca31',
     'database.conversations_v3.record_blocked': 'd99325118b52cffd73a2165e1e8fb720e5df15bf26de631b07896ce02003177a',
     # Re-reviewed 2026-12-30 (SCA-11601): passes already-loaded observed.get(cid) to recording_facts.project for dedupe. Reads and partition limits are unchanged.
-    'database.conversations_v3.commit_projection': '2262fc54e550413a9a6507b3c1e691c659a57c64075ba6ead82494b162843f61',
+    'database.conversations_v3.commit_projection': '1425213a59d10660e17e0b7c493100acff054a41cc1136b72ee53eef756f7905',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': 'dd9e9c02dcb51e2ec4f2d29ef0bc5193ec2b9b23e02a27250894773035fd62e2',
     'database.delete_leftovers.publish_delete_leftovers': 'de5af8ef164efa350e6da577ca2f8bb72286260bb18e48a4fa1a5085ec1a0942',

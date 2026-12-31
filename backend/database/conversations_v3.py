@@ -2867,10 +2867,10 @@ def commit_projection(
 
         # Keep decisions local to this transaction attempt. Only the final batch clears pending.
         omitted = set()
-        prior = stopped if final else set()
+        stopped_targets = set(stopped) if (final and stopped) else set()
         prior_rows = {
             cid: snap.to_dict() or {}
-            for cid, snap in _projection_snapshots(client, coll, tx, sorted(prior), batch_reads=batch_reads)
+            for cid, snap in _projection_snapshots(client, coll, tx, sorted(stopped_targets), batch_reads=batch_reads)
         }
 
         def refuse_deleted(ids):
@@ -2879,18 +2879,19 @@ def commit_projection(
                 for cid, plan in planned_cards.items()
                 if any(recordings.get(rid, {}).get('v3_pending') for rid in plan.get('v3_recording_ids') or ())
             }
-            ids = list(dict.fromkeys([*ids, *prior, *taken, *pending]))
+            ids = list(dict.fromkeys([*(ids or ()), *stopped_targets, *(taken or ()), *pending]))
             gone = set()
             for cid, marker in _projection_snapshots(client, tombstones, tx, ids, batch_reads=batch_reads):
                 current = prior_rows.get(cid, taken.get(cid, observed.get(cid, {})))
                 confirmed = policy.confirmed_target_deleted(current, marker)
-                if cid in prior:
+                if cid in stopped_targets:
                     if not confirmed:
                         raise Conflict('source_changed')
                     continue
                 plan = planned_cards.get(cid)
                 if (
                     cid in pending
+                    and plan is not None
                     and not current
                     and not marker.exists
                     and any(
@@ -2908,6 +2909,7 @@ def commit_projection(
                     and clear_pending
                     and cid in pending
                     and cid not in patched
+                    and plan is not None
                     and not plan.get('_v3_absorbed')
                 ):
                     omitted.add(cid)
