@@ -725,7 +725,7 @@ class Save:
         self.states: dict[str, str] = {}  # What is still to be recorded.
         self.unchecked: list[tuple[str, Any]] = []  # Written since the owner's settings were last read.
         self.written_spans: list[tuple[str, Any, float, float]] = []  # Written since the last live cut check.
-        self.pending_cuts: dict[tuple[str, int], Any] = {}
+        self.owed_cuts: dict[tuple[str, int], str] = {}
 
     def allow_cut(self) -> None:
         """Live cut-span and audio-erasure re-check for non-guard saves; fail closed on missing rows."""
@@ -841,7 +841,10 @@ class Save:
                 self.written_spans = []
             return False
         remaining = list(surviving)
-        self.pending_cuts.update(((blob.name, blob.generation), blob) for _, blob, _, _ in doomed)
+        for _, blob, _, _ in doomed:
+            key = (blob.name, blob.generation)
+            if key not in self.owed_cuts:
+                self.owed_cuts[key] = session_audio_purge_jobs.owe_cut(self.uid, self.target, blob)
         erased_entries = []
         try:
             with storage.audio_purge_gate(self.uid):
@@ -851,11 +854,19 @@ class Save:
                         audio_purge.delete_generation(blob)
                     except NotFound:
                         pass
-                    del self.pending_cuts[blob.name, blob.generation]
+                    job_id = self.owed_cuts.pop((blob.name, blob.generation), None)
+                    if job_id is not None:
+                        try:
+                            session_audio_purge_jobs.retire(job_id)
+                        except Exception as error:
+                            logger.warning(
+                                'event=go_session_audio outcome=retire_cut_failed exception_type=%s',
+                                type(error).__name__,
+                            )
                     erased_entries.append(entry)
         finally:
             remaining.extend(doomed[len(erased_entries) :])
-            self.written_spans = remaining if not clear or self.pending_cuts else []
+            self.written_spans = remaining if not clear or self.owed_cuts else []
             if erased_entries:
                 relist = 'skipped' if go_session_audio_listing.old_recording(self.row) else self._relist()
                 erased = {key for key, _, _, _ in erased_entries}
@@ -868,11 +879,7 @@ class Save:
 
     def run(self, pieces) -> tuple[str, dict[str, str]]:
         """The outcome, and the piece states that are still to be recorded."""
-        try:
-            return self._run_checked(pieces)
-        finally:
-            for blob in self.pending_cuts.values():
-                session_audio_purge_jobs.owe_cut(self.uid, self.target, blob)
+        return self._run_checked(pieces)
 
     def _run_checked(self, pieces):
         try:

@@ -184,11 +184,13 @@ def owe(uid: str, conversation_id: str, *, due_in_seconds: float = PASSES[0].tot
     return job
 
 
-def owe_cut(uid, cid, blob):
+def owe_cut(uid: str, cid: str, blob: Any) -> str:
     """Only this upload, even on a live conversation. Omit conversation_ids so old runners fail closed."""
     now = _now()
+    job = uuid4().hex
     target = dict(cid=cid, bucket=blob.bucket.name, name=blob.name, generation=int(blob.generation))
-    _ref(get_firestore_client(), uuid4().hex).create(dict(uid=uid, cut=target, armed_at=now, **_due(now)))
+    _ref(get_firestore_client(), job).create(dict(uid=uid, cut=target, armed_at=now, **_due(now)))
+    return job
 
 
 def retire(job: str) -> None:
@@ -488,7 +490,7 @@ def run(
     generation: int,
     *,
     erase: Callable[[str, list[str]], None],
-    erase_cut: Callable[[str, dict[str, Any]], None] | None = None,
+    erase_cut: Callable[..., None] | None = None,
     firestore_client: Any = None,
     sweep_originals: Any = None,
 ) -> str:
@@ -555,7 +557,7 @@ def run(
         if 'cut' in row:
             if erase_cut is None:
                 raise RuntimeError('cut purge callback not configured')
-            erase_cut(uid, row['cut'])
+            erase_cut(uid, row['cut'], firestore_client=client)
             return finish('erased')
         if erasable:
             erase(uid, erasable)
