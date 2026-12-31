@@ -14,5 +14,5 @@ Transcripts also lose the spaces between Chinese and Japanese words: Cohere time
 segment builder joined words with a space. Hangul, Latin and mixed boundaries keep theirs. This part is not behind the
 flag and applies to every recognizer.
 
-**State:** off. No `batch_cohere_lane` rule exists, migration 030 is manual, and no pool is deployed.
+**State:** off. No `batch_cohere_lane` rule exists, migration 031 is manual, and no pool is deployed.
 Contract, turn-on order and rollback: [runbook](../../runbooks/batch-vendor-routing-capacity.md#cohere-gpu-lane).

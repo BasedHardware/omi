@@ -630,7 +630,7 @@ routing percent → 0 stops both.
 ## Cohere GPU lane
 
 SCA-11819. `workerd` can send vendor audio to our own Cohere GPU pool first. It is dark until the Omi flag store
-has an active `batch_cohere_lane` rule and manual migration `030_cohere_route.sql` is installed.
+has an active `batch_cohere_lane` rule and manual migration `031_cohere_route.sql` is installed.
 
 **What enters.** A Go Batch upload that Python already gave to Soniox or Modulate, with speech measured by the edge
 VAD, in a declared `ja`, `ko`, `zh`, `ar` or `vi`. Undeclared languages, `yue`, `zh-HK` and `zh-MO` stay with the
@@ -652,10 +652,10 @@ New audio skips the lane (`omi_go_batch_cohere_decisions_total`) while no worker
 
 **Turn on.** Release owns these steps. Keep the rule inactive until the worker is ready.
 
-1. Review the migration plan and outstanding manual migrations. Apply `030_cohere_route.sql` with
+1. Review the migration plan and outstanding manual migrations. Apply `031_cohere_route.sql` with
    the merged build's manual `workerd migrate` path and verify the checksum in `schema_sessionstore`.
    The additive installer skips it. Do not run the SQL alone.
-2. Roll every workerd pod after migration. Each checks for 030 at startup. Verify running image digests.
+2. Roll every workerd pod after migration. Each checks for 031 at startup. Verify running image digests.
 3. Create `batch-cohere-pool` (g2-standard-8, one L4 per node, 1 to 2 nodes, taint
    `omi.ai/batch-cohere=true:NoSchedule`). Install the two scrape jobs, adapter rules and alerts.
 4. Dispatch `gcp_diarizer.yml` in standard mode with service `batch-pipeline-worker-cohere` and the

@@ -14,6 +14,7 @@ import 'package:omi/pages/shop/omi_shop.dart';
 import 'package:omi/providers/onboarding_provider.dart';
 import 'package:omi/services/devices/accessory_setup.dart';
 import 'package:omi/ui/ui.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/other/temp.dart';
@@ -21,17 +22,15 @@ import 'package:omi/widgets/connection_guide_sheet.dart';
 import 'package:omi/widgets/device_widget.dart';
 import 'package:omi/widgets/scanning_ripple.dart';
 
-final _omiStoreUrl = Uri.parse('https://www.omi.me/?_ref=omi_connect_device');
-
-Future<void> openOmiStore({Future<bool> Function(Uri)? launcher}) async {
-  PlatformManager.instance.analytics.getOmiDeviceClicked();
-  await (launcher ?? (url) => launchUrl(url, mode: LaunchMode.externalApplication))(_omiStoreUrl);
+Future<void> openOmiStore({required GetOmiDeviceClickedSource source, Future<bool> Function(Uri)? launcher}) async {
+  PlatformManager.instance.analytics.getOmiDeviceClicked(source: source);
+  await (launcher ?? (url) => launchUrl(url, mode: LaunchMode.externalApplication))(omiShopUrl(source.storeRef));
 }
 
 /// Get Omi from Connect: a browser cannot be held to the device page, so a Google Play-billed Android
 /// reader gets the in-app store limited to it ([openOmiShop]); everyone else keeps the browser.
-Future<void> openOmiStoreFor(BuildContext context) =>
-    omiShopRestrictedToHardware(context) ? openOmiShop(context, source: 'omi_connect_device') : openOmiStore();
+Future<void> openOmiStoreFor(BuildContext context, {required GetOmiDeviceClickedSource source}) =>
+    omiShopRestrictedToHardware(context) ? openOmiShop(context, source: source) : openOmiStore(source: source);
 
 class ConnectDevicePage extends StatefulWidget {
   const ConnectDevicePage({super.key, this.onConnected, this.onSkip, this.gate});
@@ -118,7 +117,7 @@ class _ConnectDevicePageState extends State<ConnectDevicePage> {
                   key: const Key('get_omi_device_button'),
                   label: context.l10n.getOmiDevice,
                   maxLines: null,
-                  onPressed: () => openOmiStoreFor(context),
+                  onPressed: () => openOmiStoreFor(context, source: GetOmiDeviceClickedSource.connectDevice),
                 ),
                 OmiButton(
                   variant: OmiButtonVariant.tertiary,

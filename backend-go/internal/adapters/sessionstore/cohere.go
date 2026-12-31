@@ -54,7 +54,7 @@ const leaveCohere = `state='pending',route=COALESCE(c.metadata->>'cohere_fallbac
 func (s *Store) CohereInstalled(ctx context.Context) bool {
 	var ok bool
 	return s.pool.QueryRow(ctx, `SELECT to_regclass('cohere_lane') IS NOT NULL
- AND EXISTS(SELECT FROM schema_sessionstore WHERE name='030_cohere_route.sql')`).Scan(&ok) == nil && ok
+ AND EXISTS(SELECT FROM schema_sessionstore WHERE name='031_cohere_route.sql')`).Scan(&ok) == nil && ok
 }
 
 // ClaimCohere leases chunks of the Cohere lane only. ClaimGPU never returns them.

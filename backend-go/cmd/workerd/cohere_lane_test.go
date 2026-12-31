@@ -330,7 +330,7 @@ func TestCohereBreakerOpensAfterConsecutiveFailures(t *testing.T) {
 // Before the manual migration the lane is closed, and a Cohere worker finds nothing.
 func TestCohereLaneClosedWithoutItsMigration(t *testing.T) {
 	f := newHandoverFixture(t)
-	f.exec("DELETE FROM schema_sessionstore WHERE name='030_cohere_route.sql'; DROP TABLE cohere_lane")
+	f.exec("DELETE FROM schema_sessionstore WHERE name='031_cohere_route.sql'; DROP TABLE cohere_lane")
 	if err := f.gpu.store.Ready(t.Context()); err != nil {
 		t.Fatalf("the lane is optional: %v", err)
 	}
