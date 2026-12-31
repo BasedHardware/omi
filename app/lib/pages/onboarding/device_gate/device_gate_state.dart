@@ -1,4 +1,5 @@
 import 'package:omi/backend/http/api/conversations.dart';
+import 'package:omi/backend/http/api/users.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/services/auth_service.dart';
 
@@ -23,6 +24,28 @@ enum DeviceWait {
 
   Future<bool> save(String uid) =>
       this == none ? SharedPreferencesUtil().remove(_key(uid)) : SharedPreferencesUtil().saveString(_key(uid), name);
+}
+
+/// Keep owner signals across an offline tap, a relaunch, and even "not ordered".
+/// A failed entry can safely miss the campaign. Never replay it on a later day.
+Future<bool> syncWaitingRoom(String uid, {DeviceWait? change}) async {
+  try {
+    final prefs = SharedPreferencesUtil();
+    final key = 'onboarding/device_gate/owner/$uid';
+    if (change == DeviceWait.ordered || change == DeviceWait.none) {
+      await prefs.saveString(key, change == DeviceWait.ordered ? 'ordered' : 'have_omi');
+    }
+    final owner = prefs.getString(key);
+    if (owner.isEmpty && change != DeviceWait.browsing) return true;
+    final session = AuthService.instance.captureSessionSnapshot(expectedUid: uid);
+    if (session == null) return false;
+    final saved = await recordWaitingRoomVisit(session, owner.isEmpty ? 'entered' : owner);
+    if (saved && owner.isNotEmpty) await prefs.remove(key);
+    return saved;
+  } catch (_) {
+    // A session may disappear mid-transition. Keep any pending suppression for resume.
+    return false;
+  }
 }
 
 /// What the account already is when it reaches the connect step.

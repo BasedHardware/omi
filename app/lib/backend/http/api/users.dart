@@ -1114,11 +1114,23 @@ Future<bool> updateUserOnboardingState({
     body['device_onboarding_completed'] = deviceOnboardingCompleted;
   }
 
+  return _postOnboardingUpdate(session, 'onboarding', 'PATCH', body);
+}
+
+Future<bool> recordWaitingRoomVisit(AuthSessionSnapshot session, String action) =>
+    _postOnboardingUpdate(session, 'waiting-room', 'POST', {'action': action});
+
+Future<bool> _postOnboardingUpdate(
+  AuthSessionSnapshot session,
+  String path,
+  String method,
+  Map<String, dynamic> body,
+) async {
   try {
     final response = await sendUncaughtApiCall(
-      url: '${Env.apiBaseUrl}v1/users/onboarding',
+      url: '${Env.apiBaseUrl}v1/users/$path',
       headers: {},
-      method: 'PATCH',
+      method: method,
       body: jsonEncode(body),
       canSend: () => AuthService.instance.isSessionSnapshotCurrent(session),
     );

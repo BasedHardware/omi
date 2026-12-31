@@ -292,6 +292,7 @@ for parent, child in [
         DRIVERS[key] = DriverEntry(key, base={'uid': UID}, setup=_nested_export)
     DRIVERS[key].profiles += (profile,)
 _driver('utils.conversations.meeting_context_pack.load_people_documents', base={'uid': UID})
+_driver('utils.email.waiting_room.due_accounts', base={'now': T0}, profile='scheduled-waiting-room-email')
 _driver(
     'utils.email.day3_reengagement._conversation_signals',
     base={'uid': UID, 'signup_at': T0},
