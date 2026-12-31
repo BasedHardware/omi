@@ -153,31 +153,14 @@ func flagsReason(state rules.SnapshotState) apix.Reason {
 	return apix.ReasonUnknown
 }
 
-type trendAnswer struct {
-	category rules.TrendCategory
-	topics   []rules.TrendTopic
-}
-
-// trends lists the known categories with their topics (database/trends.py:14-60). A store
-// failure is a 500, never a shorter list (departure E5).
-func (h handlers) trends(ctx context.Context, call apix.Call, _ nothing) ([]trendAnswer, error) {
-	unreadable := &apix.Error{Status: 500, Reason: ReasonTrendsUnreadable, Detail: "Internal Server Error"}
-	categories, err := h.p.Trends.Categories(ctx, call)
+// trends answers the port's shared copy. A store failure is a 500, never a shorter list
+// (departure E5).
+func (h handlers) trends(ctx context.Context, call apix.Call, _ nothing) ([]rules.Trend, error) {
+	trends, err := h.p.Trends.Trends(ctx, call)
 	if err != nil {
-		return nil, unreadable
+		return nil, &apix.Error{Status: 500, Reason: ReasonTrendsUnreadable, Detail: "Internal Server Error"}
 	}
-	answer := make([]trendAnswer, 0, len(categories))
-	for _, category := range categories {
-		if !rules.KeepCategory(category) {
-			continue
-		}
-		topics, err := h.p.Trends.Topics(ctx, call, category.ID)
-		if err != nil {
-			return nil, unreadable
-		}
-		answer = append(answer, trendAnswer{category: category, topics: rules.ShapeTopics(topics)})
-	}
-	return answer, nil
+	return trends, nil
 }
 
 type exposition struct {

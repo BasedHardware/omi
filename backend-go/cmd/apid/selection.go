@@ -91,7 +91,7 @@ func registeredUnits() registry {
 		reads((*batch).developerKeys),
 		full((*batch).deviceDiagnostics),
 		full((*batch).dreamCohort),
-		readUnit(edge.Unit(edge.Ports{}), (*batch).edge, "/v1/static-map", "/v1/flags"),
+		readUnit(edge.Unit(edge.Ports{}), (*batch).edge, "/v1/static-map", "/v1/flags", "/v1/trends"),
 		reads((*batch).entitlements),
 		full((*batch).entityPages),
 		mixed((*batch).fairUse),

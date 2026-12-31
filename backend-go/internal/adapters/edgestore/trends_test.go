@@ -10,6 +10,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/edge/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 )
 
@@ -26,7 +27,7 @@ func TestCategoriesReadsEveryTrendsDocumentWithPythonsFields(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got, err := NewTrends(bench.Store, nil).Categories(t.Context(), apitest.CallForTest(t, "uid-test-1"))
+	got, err := NewTrends(bench.Store, nil, clock.System{}).categories(t.Context())
 	if err != nil {
 		t.Fatalf("Categories: %v", err)
 	}
@@ -48,7 +49,7 @@ func TestCategoriesReadsEveryTrendsDocumentWithPythonsFields(t *testing.T) {
 func TestTopicsFailsWithoutAChildScanner(t *testing.T) {
 	t.Parallel()
 	bench := docstoretest.Open(t)
-	_, err := NewTrends(bench.Store, nil).Topics(t.Context(), apitest.CallForTest(t, "uid-test-1"), "a")
+	_, err := NewTrends(bench.Store, nil, clock.System{}).topics(t.Context(), "a")
 	if !errors.Is(err, ErrNoChildScan) {
 		t.Fatalf("Topics error = %v, want ErrNoChildScan", err)
 	}
@@ -65,7 +66,7 @@ func TestTopicsReadsTheRequestedCategoryChildren(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got, err := NewTrends(bench.Store, bench.Store).Topics(t.Context(), apitest.CallForTest(t, "uid-test-1"), "selected")
+	got, err := NewTrends(bench.Store, bench.Store, clock.System{}).topics(t.Context(), "selected")
 	want := rules.TrendTopic{ID: "topic-1", Topic: "Timing", Memories: 2}
 	if err != nil || len(got) != 1 || got[0] != want {
 		t.Fatalf("Topics = %+v, %v; want %+v", got, err, want)
