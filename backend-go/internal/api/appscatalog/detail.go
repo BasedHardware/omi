@@ -182,7 +182,8 @@ func (s *Service) Reviews(ctx context.Context, call apix.Call, id string) ([]rul
 	if err != nil {
 		return nil, refused(err)
 	}
-	owner := call.Tenant() != "" && call.Tenant() == app.owner()
+	viewer := call.AudienceUID()
+	owner := viewer != "" && viewer == app.owner()
 	if !found || (!owner && (app.Private || !app.Approved)) {
 		return []rules.Review{}, nil
 	}
@@ -209,7 +210,7 @@ func (s *Service) Reviews(ctx context.Context, call apix.Call, id string) ([]rul
 		if !ok {
 			return nil, refusal(statusInternal, ReasonReviewMalformed, internalDetail)
 		}
-		listed = append(listed, reviewForViewer(review, id, call.Tenant(), owner))
+		listed = append(listed, reviewForViewer(review, id, viewer, owner))
 	}
 	return listed, nil
 }

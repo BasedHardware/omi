@@ -13,6 +13,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/appscatalog/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apixtest"
 )
 
 const (
@@ -194,7 +195,14 @@ func (b bench) do(r request) (apix.Output, string, error) {
 		if route.Pattern != r.pattern {
 			continue
 		}
-		out, err := route.Handle(b.t.Context(), apitest.CallForTest(b.t, r.as), in)
+		call := apitest.CallForTest(b.t, r.as)
+		if route.Policy.OptionalFirebaseAudience {
+			call = apixtest.NewCall(b.t.Context(), b.t, apixtest.Spec{
+				Principal: apix.Principal{Class: apix.AuthNone}, AudienceUID: r.as,
+				Unit: unit.Name, Method: route.Method, Pattern: route.Pattern,
+			})
+		}
+		out, err := route.Handle(b.t.Context(), call, in)
 		var raw strings.Builder
 		encoder := json.NewEncoder(&raw)
 		encoder.SetEscapeHTML(false)

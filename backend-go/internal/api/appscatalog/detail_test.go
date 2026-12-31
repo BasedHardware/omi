@@ -148,6 +148,11 @@ func TestReviewVisibility(t *testing.T) {
 			t.Fatalf("hidden reviews %s %v", body, err)
 		}
 	}
+	b.byID["a"] = stored("a", private(creator))
+	req.as = creator
+	if _, body, err := b.do(req); err != nil || !strings.Contains(body, viewer) {
+		t.Fatalf("owner private reviews %s %v", body, err)
+	}
 	b.byID["a"] = stored("a", nil)
 	for _, req.as = range []string{creator, viewer} {
 		if _, body, err := b.do(req); err != nil || !strings.Contains(body, viewer) {

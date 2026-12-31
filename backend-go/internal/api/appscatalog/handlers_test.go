@@ -332,6 +332,8 @@ func TestEveryRouteHasAFullPolicy(t *testing.T) {
 			t.Fatalf("%s: a user route sits behind the deletion gate and takes the impersonation form", route.Pattern)
 		case !user && (p.Deletion != apix.GateNone || !slices.Equal(p.Auth, []apix.AuthClass{apix.AuthNone})):
 			t.Fatalf("%s: a public route has no tenant", route.Pattern)
+		case p.OptionalFirebaseAudience != (route.Pattern == "/v1/apps/{app_id}/reviews"):
+			t.Fatalf("%s: optional firebase audience = %t", route.Pattern, p.OptionalFirebaseAudience)
 		}
 		patterns[route.Pattern] = true
 	}
