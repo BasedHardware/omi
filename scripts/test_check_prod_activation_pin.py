@@ -66,6 +66,41 @@ def test_job_deletion(root):
     assert 'MAIL_KILL_SWITCH removed from email' in next(deletions(before, before.replace('jobs:', 'services:')))
 
 
+def test_removed_cloud_run_job_does_not_pin_each_env_variable():
+    before = """environment_shared:
+  cloud_run:
+    jobs:
+      frame-retention:
+        env:
+          CLEANUP_ENABLED: {value: 'true'}
+          CLEANUP_RATE: {value: '1', category: ops_kill}
+"""
+    after = """environment_shared:
+  cloud_run:
+    jobs: {}
+"""
+
+    assert not list(deletions(before, after))
+
+
+def test_deleted_job_env_keys_still_fail_when_the_job_remains():
+    before = """environment_shared:
+  cloud_run:
+    jobs:
+      frame-retention:
+        env:
+          CLEANUP_ENABLED: {value: 'true'}
+"""
+    after = """environment_shared:
+  cloud_run:
+    jobs:
+      frame-retention:
+        env: {}
+"""
+
+    assert 'CLEANUP_ENABLED removed from frame-retention' in next(deletions(before, after))
+
+
 @pytest.mark.parametrize('replacement', ['', "assert cfg['maxReplicas'] == default", "assert cfg['maxReplicas'] == 6"])
 def test_removed_limit_and_pin(replacement):
     configs = [('values', 'autoscaling: {maxReplicas: 12}', 'autoscaling: {}')]
