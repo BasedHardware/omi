@@ -431,18 +431,19 @@ def _project(
         return None
     segments = row.get('transcript_segments')
     if merge_speech.typed(row) and isinstance(segments, list):
-        # Do not bridge leaf boundaries or use the recording reader's rounding allowance.
+        # Recording windows are already joined and bounded. Ordinary leaves remain exact.
         strict = [((a - start).total_seconds(), (b - start).total_seconds()) for a, b in allowed]
-        kept = [
-            s
-            for s in segments
-            if transcript_fits_card([s], (end - start).total_seconds())
-            and s.get('audio_alignment') != 'unplaced'
-            and any(a <= s['start'] and s['end'] <= b for a, b in strict)
-        ]
-        if len(kept) != len(segments):
-            row = dict(row, transcript_segments=kept)
-            withheld = True
+        kept = []
+        for raw in segments:
+            if not transcript_fits_card([raw], float('inf')) or raw.get('audio_alignment') == 'unplaced':
+                continue
+            line = merge_speech.clock_line(raw)
+            if transcript_fits_card([line], (end - start).total_seconds()) and any(
+                a <= line['start'] and line['end'] <= b for a, b in strict
+            ):
+                kept.append(line)
+        withheld = withheld or len(kept) != len(segments)
+        segments = kept
     if (
         intervals[0][0] == start
         and intervals[-1][1] == end
@@ -461,6 +462,8 @@ def _project(
         return row
     if preview:
         return None
+    if segments is not row.get('transcript_segments'):
+        row = dict(row, transcript_segments=segments)
     result = project_intervals(row, spans(cuts), claims=spans([w for w in intervals if w[0] < w[1]]))
     if not result.row:
         return None
@@ -825,17 +828,26 @@ def _standalone_view(row, deleted, matched, reads, *, listed, preview, allow_cla
     return CardRead(view, True, True)
 
 
-def _ordinary_windows(uid, row, windows, client, user, sources, budget, hold_client):
-    """Check every origin before granting any ordinary window, including overlapping siblings."""
-    try:
-        parts = merge_speech.leaves(row)
-    except (ValueError, OverflowError):
-        windows.withheld = True
-        return []
-    candidates = [(span, chain) for kind, span, chain in parts if kind == 'ordinary']
-    if not candidates:
-        return []
-    protected = conversation_disclosure.subtract([span for kind, span, _ in parts if kind == 'v3'], windows.allowed)
+@dataclass
+class _Origins:
+    rows: dict[str, _Source]
+    held: bool
+
+
+def _load_origins(uid, rows, client, user, budget, existing, hold_client):
+    wanted = set()
+    for row in rows:
+        if not row.get('v3_recording_ids') or not merge_speech.typed(row):
+            continue
+        try:
+            parts = merge_speech.leaves(row)
+        except (ValueError, OverflowError):
+            continue
+        for kind, _, chain in parts:
+            if kind == 'ordinary':
+                wanted.update(chain)
+    if not wanted:
+        return _Origins({}, False)
     try:
         timeout = BATCH_READ_SECONDS
         if budget is not None:
@@ -845,11 +857,39 @@ def _ordinary_windows(uid, row, windows, client, user, sources, budget, hold_cli
         held = bool(hold and hold['active'])
     except (legal_holds.LegalHoldAuthorityUnavailable, *READ_ERRORS):
         held = True
-    wanted = {key for _, chain in candidates for key in chain}
-    # Reuse the full origin pairs from shared pages. Owner pages can carry a reduced mask.
-    origins = {key: sources[key] for key in wanted & sources.keys()}
+    origins = {key: existing[key] for key in wanted & existing.keys()}
     if missing := wanted - origins.keys():
         origins.update(_load_page(client, user, sorted(missing), budget))
+    return _Origins(origins, held)
+
+
+def _ordinary_windows(uid, row, windows, client, user, sources, budget, hold_client, batch, matched):
+    """Check every origin before granting any ordinary window, including overlapping siblings."""
+    try:
+        parts = merge_speech.leaves(row)
+    except (ValueError, OverflowError):
+        windows.withheld = True
+        return []
+    candidates = [(span, chain) for kind, span, chain in parts if kind == 'ordinary']
+    protected = conversation_disclosure.subtract([span for kind, span, _ in parts if kind == 'v3'], windows.allowed)
+    # A neighbouring claim, unavailable leaf or unclaimed recording interval bounds rounding.
+    barriers = [
+        *protected,
+        *matched.values(),
+        *windows.deleted,
+        *windows.unavailable,
+        *(span for span, _ in candidates),
+    ]
+    for group in windows.others.values():
+        for claim in group:
+            barriers.append(_claim_window(claim))
+    windows.allowed = merge_speech.recording_windows(windows.allowed, barriers)
+    if not candidates:
+        return []
+    if batch is None:
+        batch = _load_origins(uid, [row], client, user, budget, sources, hold_client)
+    origins = {key: batch.rows[key] for _, chain in candidates for key in chain}
+    held = batch.held
     windows.reads.extend(source.get("updated_at") for source, _ in origins.values() if source)
     sources.update(origins)
     eligible = []
@@ -897,11 +937,13 @@ def _ordinary_windows(uid, row, windows, client, user, sources, budget, hold_cli
 
 def _same_lines(view, row):
     # An interval view omits annotation fields. Only whole, unchanged lines may be copied.
-    return view is row or (
-        view is not None
-        and [(s.get('start'), s.get('end'), s.get('text')) for s in view.get('transcript_segments') or []]
-        == [(s.get('start'), s.get('end'), s.get('text')) for s in row.get('transcript_segments') or []]
-    )
+    def signature(card):
+        for s in card.get('transcript_segments') or []:
+            yield tuple(
+                round(v, 6) if isinstance(v, (float, int)) else v for v in (s.get('start'), s.get('end'))
+            ), s.get('text')
+
+    return view is row or (view is not None and list(signature(view)) == list(signature(row)))
 
 
 def mergeable(uid, row, *, firestore_client=None):
@@ -923,6 +965,50 @@ def mergeable(uid, row, *, firestore_client=None):
         and not (card.cut or card.holds_deleted or card.releasing or card.listed_source)
         and _same_lines(card.view, row)
     )
+
+
+def projected_merge_claims(uid, target, stub, inputs):
+    """Check the persisted target as it will read after transfer. Return the claims the seal must still see."""
+    if (
+        not target
+        or target.get('deleted')
+        or target.get('is_locked')
+        or any(
+            target.get(k) != stub.get(k)
+            for k in ('id', 'merge_target_job_id', 'started_at', 'finished_at', 'v3_recording_ids')
+        )
+        or merge_speech.metadata(target) != merge_speech.metadata(stub)
+        or not _same_lines(target, stub)
+    ):
+        raise ValueError('Changed merge target')
+    cid = target['id']
+    client = get_firestore_client()
+    user = client.collection('users').document(uid)
+    direct = {row['id'] for row in inputs}
+    recordings = _load_page(client, user, target['v3_recording_ids'])
+    expected = {}
+    neighbours = set()
+    for rid, (source, marker) in recordings.items():
+        if not source or marker:
+            raise ValueError('Missing recording')
+        expected[rid] = source.get('claims', [])
+        claims = []
+        for claim in expected[rid]:
+            if claim['conversation_id'] in direct:
+                claims.append(dict(claim, conversation_id=cid))
+            else:
+                neighbours.add(claim['conversation_id'])
+                claims.append(claim)
+        recordings[rid] = (dict(source, claims=claims), False)
+    deleted = deleted_ids(uid, neighbours, client=client) if neighbours else set()
+    markers = user.collection('deleted_conversations')
+    page = (recordings, {markers.document(key).path: key in deleted for key in neighbours}, {})
+    # Only the direct job inputs will be removed. All earlier origins keep their actual state.
+    origins = _load_origins(uid, [target], client, user, None, {key: (None, False) for key in direct}, client)
+    card = read_card(uid, cid, target, firestore_client=client, owner=True, for_merge=True, page=page, origins=origins)
+    if card.cut or card.holds_deleted or card.releasing or card.listed_source or not _same_lines(card.view, target):
+        raise ValueError('Merged speech unavailable after transfer')
+    return expected
 
 
 def _copy_sources(uid, row, ids, sources, copy_sources, firestore_client, *, for_notes, owner_notes):
@@ -1047,6 +1133,7 @@ def read_card(
     for_merge: bool = False,
     budget: ListReadBudget | None = None,
     ordinary_audio: list[_Window] | None = None,
+    origins: _Origins | None = None,
     exporting: bool = False,
     copy_sources: Any = ...,
 ) -> CardRead:
@@ -1202,7 +1289,9 @@ def read_card(
             # Neighbours cannot authorize ordinary speech, even on an owner page.
             shared = []
             if not windows.uncertain:
-                ordinary = _ordinary_windows(uid, row, windows, client, user, sources, budget, firestore_client)
+                ordinary = _ordinary_windows(
+                    uid, row, windows, client, user, sources, budget, firestore_client, origins, matched
+                )
                 windows.allowed.extend(ordinary)
                 windows.reach.extend(ordinary)
                 if ordinary_audio is not None:
@@ -1211,8 +1300,7 @@ def read_card(
                             ordinary, [*windows.deleted, *windows.unavailable, *matched.values()]
                         )
                     )
-            if matched:
-                windows.deleted.extend(matched.values())
+            windows.deleted.extend(matched.values())
         result = _present_card(
             row,
             original_card,
@@ -1352,6 +1440,7 @@ def visible_cards(
                 budget=budget,
                 copy_sources=copy_sources,
                 listed=cid in listed,
+                origins=origins,
                 allow_claimed_sources=allow_claimed_sources and not locked,
             )
             view = card.view
@@ -1436,6 +1525,15 @@ def visible_cards(
             if is_visible(uid, row.get('id'), row, marked=row.get('id') in deleted, anchors=anchors)
             and (owner or _origins_kept(uid, row, page, client, markers))
         ]
+        origins = _load_origins(
+            uid,
+            [r for r in shown if 'transcript_segments' in r],
+            client,
+            user,
+            budget,
+            {} if owner else sources,
+            client,
+        )
         cards = {row['id']: project(row) for row in shown}
         near = [row for row in shown if row['id'] in needs_lines]
         if near and load:

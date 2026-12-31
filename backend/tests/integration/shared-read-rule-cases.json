@@ -479,6 +479,9 @@
     "parent": [0, 3],
     "lines": [["plain", 0, 1], ["card", 8, 9]],
     "cases": [
+      {"name":"claim edge rounding","claims":[[6,8],[9,10]],"lines":[["plain",0,1],["card",6,8.000000000000002],["last",9,10]],"expected":["plain","card","last"]},
+      {"name":"two separate claims","claims":[[6,7],[9,10]],"lines":[["plain",0,1],["card",6,7],["last",9,10]],"expected":["plain","card","last"]},
+      {"name":"touching claims","claims":[[6,8],[8,10]],"lines":[["plain",0,1],["card",7,9]],"expected":["plain","card"]},
       {"name":"ordinary first","expected":["plain","card"]},
       {"name":"recording first","reverse":true,"expected":["plain","card"]},
       {"name":"repeated","nested":true,"expected":["plain","card"]},

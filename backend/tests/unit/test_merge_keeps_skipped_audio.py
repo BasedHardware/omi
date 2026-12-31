@@ -43,12 +43,12 @@ def world(remote, monkeypatch, no_regional_merge_routes):  # noqa: F811
     source = {
         'created_at': now,
         'started_at': now,
-        'finished_at': now + timedelta(seconds=10),
+        'finished_at': now,
         'language': 'en',
         'source': 'omi',
     }
     remote.v3 = set()
-    claim = dict(conversation_id='a', start=now, end=source['finished_at'])
+    claim = dict(conversation_id='a', start=now, end=now + timedelta(seconds=10))
     monkeypatch.setattr(merge.media_disclosure, 'get_firestore_client', lambda: MagicMock())
     monkeypatch.setattr(
         merge.media_disclosure,
@@ -64,6 +64,7 @@ def world(remote, monkeypatch, no_regional_merge_routes):  # noqa: F811
             'v3_derived': cid in remote.v3,
             'v3_recording_ids': ['rec'] if cid in remote.v3 else [],
             **source,
+            'finished_at': claim['end'] if remote.v3 else now,
         },
     )
     monkeypatch.setattr(

@@ -24,6 +24,7 @@ def transfer(
     placements: list[list[int]] | None = None,
     firestore_client=None,
     merge_job_id: str | None = None,
+    expected_claims=None,
     merge_lease_epoch: int = 0
 ):
     """``placements[k][i]`` is the destination index of segment ``i`` of ``source_ids[k]``.
@@ -137,7 +138,9 @@ def transfer(
                         journals[moved['change_id']] = (ref, data)
             placed.extend(positions)
             offset += len(captured)
-        if merge_job_id is not None and not conversation_merge_jobs.recordings_intact(owner, tx, source_rows):
+        if merge_job_id is not None and not conversation_merge_jobs.recordings_intact(
+            owner, tx, source_rows, expected_claims
+        ):
             raise store.ReviewConflict('Merge recording changed')
         if sorted(placed) != list(range(len(segments))):
             raise store.ReviewConflict('Merged speech shape changed')

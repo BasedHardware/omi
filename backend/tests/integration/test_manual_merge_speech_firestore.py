@@ -282,3 +282,146 @@ def test_ordinary_sources(world, ids, source):
         'Synthetic line plain.',
         'Synthetic line card.',
     ]
+
+
+@pytest.mark.parametrize('kind', ['zero', 'missing', 'late', 'legacy', 'float'])
+def test_ordinary_only_legacy_merge(world, kind):
+    world.documents.parent.set({'data_protection_level': 'standard', 'time_zone': 'UTC'})
+    world.ordinary('a', (0, 10, 1))
+    world.ordinary('b', (100, 10, 2))
+    world.seed()
+    a = world.documents.document('a')
+    if kind == 'zero':
+        a.update({'finished_at': AT, 'transcript_segments': []})
+    elif kind == 'missing':
+        a.update({'finished_at': None})
+    elif kind == 'late':
+        a.update({'finished_at': AT + timedelta(seconds=4.9)})
+    elif kind == 'legacy':
+        a.update(
+            {
+                'external_data': {
+                    'merge_metadata': dict(
+                        source_conversation_ids=['p', 'q'],
+                        source_details=[
+                            dict(id=k, started_at=AT.isoformat(), finished_at=(AT + timedelta(seconds=5)).isoformat())
+                            for k in 'pq'
+                        ],
+                    )
+                }
+            }
+        )
+    else:
+        set_clock(world, 'b', None)
+    cid = run_merge(world, ('a', 'b'))
+    assert all(
+        'speech' not in d
+        for d in world.documents.document(cid).get().get('external_data.merge_metadata.source_details')
+    )
+
+
+def set_clock(w, cid, rid):
+    start = AT + timedelta(seconds=7636.85)
+    end = start + timedelta(seconds=28.8)
+    w.documents.document(cid).update(
+        dict(
+            started_at=start,
+            finished_at=end,
+            transcript_segments=[dict(id='edge', text='Edge', start=0, end=28.8, is_user=True)],
+        )
+    )
+    if rid:
+        w.documents.document(rid).update(
+            dict(started_at=start, finished_at=end, claims=[dict(conversation_id=cid, start=start, end=end)])
+        )
+
+
+@pytest.mark.parametrize('ids', ORDERS)
+@pytest.mark.parametrize('both', [False, True])
+def test_exact_finish_on_merged_clock(world, ids, both):
+    world.documents.parent.set({'data_protection_level': 'standard', 'time_zone': 'UTC'})
+    if both:
+        world.v3('plain', 'first', 0, 10, 1)
+    else:
+        world.ordinary('plain', (0, 10, 1))
+    world.v3('card', 'rec', 7636, 10, 7)
+    world.seed()
+    set_clock(world, 'card', 'rec')
+    cid = run_merge(world, ids)
+    row = conversations.get_conversation(world.uid, cid)
+    assert row and media_disclosure.read_card(world.uid, cid, row, owner=True).view is row
+    assert [s['text'] for s in row['transcript_segments']] == ['Synthetic line plain.', 'Edge']
+
+
+@pytest.mark.parametrize('ids', ORDERS)
+def test_owner_delete_after_seal_with_late_cut(world, monkeypatch, ids):
+    seed(world)
+    monkeypatch.setattr(cloud_tasks, 'enqueue_listen_finalization_job', Mock())
+    job, tasks = submit(world, ids)
+    with monkeypatch.context() as patch:
+        patch.setattr(worker, '_delete_conversation_and_related_data', Mock(side_effect=RuntimeError('interrupted')))
+        asyncio.run(tasks())
+    ref = get_firestore_client().collection(jobs.COLLECTION).document(job.job_id)
+    assert ref.get().get('phase') == 'source_cleanup'
+    change(world, 'plain', 'deleted_spans')
+    assert job.merged_conversation_id
+    conversation_tombstones.accept_deletion(world.uid, job.merged_conversation_id)
+    ref.update({'reconcile_after_at': datetime.now(timezone.utc) - timedelta(seconds=1)})
+    assert runner.reconcile(ref.id) == 'cleanup_requeued'
+    asyncio.run(runner.run(ref.id))
+    assert all(conversation_tombstones.is_deleted(world.uid, cid) for cid in ids)
+
+
+@pytest.mark.parametrize('ids', ORDERS)
+def test_refuse_seal_if_ordinary_overlaps_unclaimed_recording(world, ids):
+    seed(world, 6)
+    world.documents.document('rec').update(
+        {'claims': [dict(conversation_id='card', start=AT, end=AT + timedelta(seconds=5))]}
+    )
+    job, tasks = submit(world, ids)
+    asyncio.run(tasks())
+    assert not world.documents.document(job.merged_conversation_id).get().exists
+    assert all(world.documents.document(cid).get().get('status') == 'completed' for cid in ids)
+
+
+def test_mcp_list_rechecks_the_original_before_showing_notes(world):
+    from utils.mcp_server.handlers.conversations import conversation_cards_page_core
+
+    seed(world)
+    cid = run_merge(world, ORDERS[0])
+    world.documents.document(cid).update({'structured': {'title': 'Both', 'overview': 'Kept'}})
+
+    def listed():
+        rows, _ = conversation_cards_page_core(world.uid, limit=10, cursor_kind='rest_get_conversations')
+        card = next(row for row in rows if row['id'] == cid)
+        assert 'merge_metadata' not in (card.get('external_data') or {})
+        assert 'merge_target_job_id' not in card
+        return card['structured']
+
+    assert listed()['title'] == 'Both'
+    conversation_tombstones.record_deletion(world.uid, 'plain')
+    notes = listed()
+    assert not notes['title'] and not notes['overview']
+
+
+@pytest.mark.parametrize('ids', ORDERS)
+def test_changed_claim_after_projection_rolls_back(world, monkeypatch, ids):
+    from database import review_overlay_merge
+
+    seed(world)
+    job, tasks = submit(world, ids)
+    transfer = review_overlay_merge.transfer
+
+    def change_claim(*args, **kwargs):
+        world.documents.document('rec').update(
+            {'claims': [dict(conversation_id='card', start=AT, end=AT + timedelta(seconds=1))]}
+        )
+        return transfer(*args, **kwargs)
+
+    hook = Mock(side_effect=change_claim)
+    monkeypatch.setattr(review_overlay_merge, 'transfer', hook)
+    asyncio.run(tasks())
+    assert hook.called
+    assert not world.documents.document(job.merged_conversation_id).get().exists
+    assert all(world.documents.document(cid).get().get('status') == 'completed' for cid in ids)
+    assert world.stored('rec') and world.stored('plain')

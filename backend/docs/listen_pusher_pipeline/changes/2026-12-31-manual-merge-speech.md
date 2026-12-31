@@ -1,18 +1,22 @@
 # Manual merge speech checks
 
 [Manual merge and live audio](../conversation-lifecycle.md#manual-merge-and-live-audio) keeps the
-existing admission switch and default. A manual merge must preserve each complete input. A pending
-cut, deleted speech, a live claim on an input or an unreadable recording prevents transfer.
+existing admission switch and default. Admission, worker fetch and the check before correction
+transfer refuse the whole set if an input holds recording claims, has an applied or waiting cut,
+or cannot be read in full. These checks also apply to ordinary conversations and queued jobs.
 
-Correction transfer seals the result. Recovery retracts an unsealed target and restores the
-sources. After transfer, unsafe cleanup retains the remaining sources for review.
+Durable merges involving a recording-derived card require bounded speech metadata. Each entry
+in `external_data.merge_metadata.source_details` has UTC bounds and a `speech` kind of
+`ordinary` or `v3`. Repeated merges carry a flat list of leaves with their original bounds and
+intermediate `via` IDs. The limit is 500 leaves and 500 distinct origins. Ordinary-only merges
+retain their previous metadata format. That format grants no additional recording time.
 
-New durable merges store UTC bounds and `speech` in `external_data.merge_metadata.source_details`.
-Each direct source has kind `ordinary` or `v3`. A repeated merge carries a flat list of leaves with
-their original bounds and intermediate `via` IDs. The limit is 500 leaves and 500 distinct origins.
+The worker verifies placement at microsecond precision and checks the saved target with the claims
+it would own after transfer. The transaction refuses changed claims. Before transfer, recovery
+retracts the provisional target and releases its inputs. After transfer, unsafe cleanup retains
+sources for review. An accepted owner deletion still covers those sources.
 
-Recording claims alone cannot show ordinary words. Mixed cards now also check each ordinary
-origin and its time bounds before showing text or playing copied audio. Older cards without
-this evidence keep their existing read rule. The [shared cases](../../../tests/integration/shared-read-rule-cases.json)
-and [loopback checks](../../../tests/integration/test_manual_merge_speech_firestore.py) cover
-repeated merges, source changes and recovery.
+Readers join touching claims and bound rounding at cuts, unavailable time and other conversations'
+claims. Ordinary windows require intact origins and exact bounds. Home batches those checks and
+MCP reads the same provenance before showing notes. See the [shared cases](../../../tests/integration/shared-read-rule-cases.json)
+and [loopback checks](../../../tests/integration/test_manual_merge_speech_firestore.py).

@@ -309,8 +309,11 @@ def perform_merge_async(
         checkpoint()
         conversations = _checked_inputs(uid, conversation_ids)
         originals = {row['id']: row for row in conversations}
+        v3_merge = any(
+            c.get('v3_derived') or c.get('v3_recording_ids') or c.get('recording_pieces') for c in conversations
+        )
         details = {}
-        if merge_job_id:
+        if merge_job_id and v3_merge:
             for row in conversations:
                 details[row['id']] = merge_speech.detail(row)
 
@@ -346,7 +349,7 @@ def perform_merge_async(
             ],
         }
 
-        if merge_job_id:
+        if details:
             merge_speech.verify_placements(sorted_convs, merged_segments, segment_placements, details)
             merge_speech.leaves(
                 dict(
@@ -371,7 +374,6 @@ def perform_merge_async(
         # and preconditions concurrent writers on the destination generation.
         # strict: step 9 deletes every source's audio, so a failure to build the
         # merged AudioFile records must abort here rather than save audio_files=[].
-        v3_merge = any(c.get('v3_derived') for c in sorted_convs)
         # Check every source before the first listing, including a v3 source's own audio.
         packs_before_copy = {
             c['id']: lifecycle_service.merge_jobs.regional_pack_paths(uid, c['id'], before_copy=True)
@@ -576,6 +578,10 @@ def perform_merge_async(
                 )
             ) or merge_speech.metadata(row) != merge_speech.metadata(original):
                 raise ValueError('Merge source changed')
+        seal = {}
+        if details:
+            target = conversations_db.get_conversation(uid, new_conversation_id)
+            seal['expected_claims'] = media_disclosure.projected_merge_claims(uid, target, merged_stub, fresh)
         checkpoint('source_retraction')
         if step(
             transfer,
@@ -583,6 +589,7 @@ def perform_merge_async(
             [c['id'] for c in sorted_convs],
             new_conversation_id,
             placements=segment_placements,
+            **seal,
             firestore_client=firestore_db,
             **({'merge_job_id': merge_job_id, 'merge_lease_epoch': merge_lease_epoch} if merge_job_id else {}),
         ):

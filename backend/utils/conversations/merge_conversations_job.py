@@ -373,9 +373,13 @@ def resume_source_cleanup(job: dict) -> bool:
 
     owner, target = job['uid'], job['merge_target_id']
     checkpoint(job['job_id'], job['lease_epoch'])
-    deleted = _owner_deleted(owner, target)
-    survivor = None if deleted else conversations.get_conversation(owner, target)
-    if not deleted and (
+    if _owner_deleted(owner, target):
+        if job.get('attempt_count', 0) >= 5:
+            raise MergeLeaseLost('owner deleted the result; retain the sources for review')
+        _delete_sources(job, sealed=True)
+        return True
+    survivor = conversations.get_conversation(owner, target)
+    if (
         not survivor
         or survivor.get('deleted')
         or survivor.get('status') == 'merging'
@@ -389,11 +393,6 @@ def resume_source_cleanup(job: dict) -> bool:
     ]
     if any(conversation_merge_policy.unsafe_speech(row, transferred_to=target) for row in rows):
         raise conversation_tombstones.CleanupRefused('refused_claims')
-    if deleted:
-        if job.get('attempt_count', 0) >= 5:
-            raise MergeLeaseLost('owner deleted the result; retain the sources for review')
-        _delete_sources(job, sealed=True)
-        return True
     cards = [row for row in rows if row.get('v3_derived') and row.get('merge_job_id') == job['job_id']]
     if cards:
         # The lost worker may have stopped before this. A repeat changes nothing.

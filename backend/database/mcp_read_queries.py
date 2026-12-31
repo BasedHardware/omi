@@ -14,6 +14,8 @@ def _desc(path: str) -> FirestoreIndexField:
 # What the deletion rule reads from a card (utils/conversations/media_disclosure.py). No response carries these.
 MCP_DELETION_RULE_FIELD_PATHS = (
     'v3_recording_ids',
+    'external_data.merge_metadata',
+    'merge_target_job_id',
     'v3_audio_erased',
     'v3_audio_purge_pending',
     'v3_derived',

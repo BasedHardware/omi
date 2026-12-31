@@ -1,6 +1,6 @@
 """A manual merge may carry forward bounded leaves, never the gaps between them."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from database.conversation_disclosure import transcript_fits_card
@@ -127,6 +127,11 @@ def detail(source: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+def clock_line(segment):
+    """Put a placed word on the same microsecond clock as the stored bounds."""
+    return dict(segment, start=round(segment['start'], 6), end=round(segment['end'], 6))
+
+
 def verify_placements(rows, segments, placements, details):
     # A source-relative offset must still fit a single original leaf on the target clock.
     start = bounds(rows[0])[0]
@@ -139,5 +144,28 @@ def verify_placements(rows, segments, placements, details):
         offsets = [((a - start).total_seconds(), (b - start).total_seconds()) for a, b in spans]
         for position in positions:
             segment = segments[position]
+            # Addition of the source offset can put an exact endpoint a fraction of a tick past its leaf.
+            segments[position] = segment = clock_line(segment)
             if not any(a <= segment['start'] <= segment['end'] <= b for a, b in offsets):
                 raise ValueError('Invalid merged placement')
+
+
+def recording_windows(claims, barriers):
+    """Join touching claims before rounding. Only a clear edge can borrow the reader's 10 ms."""
+    joined: list[Window] = []
+    for left, right in sorted(claims):
+        if joined and left <= joined[-1][1]:
+            joined[-1] = (joined[-1][0], max(right, joined[-1][1]))
+        else:
+            joined.append((left, right))
+    margin = timedelta(milliseconds=10)
+    result = []
+    for start, end in joined:
+        left, right = start - margin, end + margin
+        for a, b in barriers:
+            if a < start and b > left:
+                left = min(start, b)
+            if b > end and a < right:
+                right = max(end, a)
+        result.append((left, right))
+    return result

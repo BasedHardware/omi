@@ -87,7 +87,7 @@ def merged_away(uid: str, conversation_id: str, *, firestore_client: Any = None)
     return merged and not tombstone.get(timeout=10).exists
 
 
-def recordings_intact(owner, transaction, rows):
+def recordings_intact(owner, transaction, rows, expected_claims=None):
     """Bind the backing documents and their markers to the same commit as admission or transfer."""
     recordings = {}
     for cid, row in rows.items():
@@ -118,12 +118,14 @@ def recordings_intact(owner, transaction, rows):
                     or owner.collection('deleted_conversations').document(rid).get(transaction=transaction).exists
                 ):
                     return False
+                if expected_claims is not None and recording.get('claims') != expected_claims.get(rid):
+                    return False
                 recordings[rid] = recording
             if not any(
                 isinstance(c, dict) and c.get('conversation_id') == cid for c in recordings[rid].get('claims') or []
             ):
                 return False
-    return True
+    return expected_claims is None or recordings.keys() == expected_claims.keys()
 
 
 def admit(uid: str, conversation_ids: list[str], reprocess: bool, *, firestore_client: Any = None) -> dict | None:
