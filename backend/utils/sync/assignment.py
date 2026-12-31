@@ -37,7 +37,7 @@ from utils.conversations.size_limit import (
     projected_size_bucket,
 )
 from utils.conversations.summary_delivery import rearm_on_revision_change
-from utils.conversations.v3 import quiet_server, sync_custody
+from utils.conversations.v3 import OWNER_DELETED, quiet_server, sync_custody
 from utils.conversations.v3.end_sides import ATTACH_KEY as END_CUTS_KEY, separated_by_end
 from utils.observability.fallback import record_fallback
 from utils.sync.size_telemetry import (
@@ -247,10 +247,9 @@ def _is_provably_raw_recording(row: dict[str, Any] | None) -> bool:
         and row.get('recording') is True
         and row.get('terminal_no_derived_effects') is True
         and row.get('data_protection_level') != 'private'
-        and not row.get('backfill_superseded')
-        and not row.get('v3_backfill_run')
-        and not row.get('v3_derived')
-        and not row.get('deleted')
+        and not (row.get('backfill_superseded') or row.get('v3_backfill_run') or row.get('v3_derived'))
+        and not (row.get('pre_pairing_quarantined') or row.get('dream_duplicate_of'))
+        and not (row.get('deleted') or row.get(OWNER_DELETED))
     )
 
 
@@ -267,6 +266,7 @@ def assign_in_transaction(
     full_ids: frozenset[str] = frozenset(),
     live_candidate_ids: tuple[str, ...] = (),
     absorbed: list[str] | None = None,
+    skip_search_index_ids: list[str] | None = None,
     live_lookup_complete: bool = False,
     live_lookup_incomplete_reason: str | None = None,
     discover_on_reroute: bool = False,
@@ -288,6 +288,8 @@ def assign_in_transaction(
     finish_size_attempt(logger, committed=False)
     if absorbed is not None:
         absorbed.clear()
+    if skip_search_index_ids is not None:
+        skip_search_index_ids.clear()
     incoming = deepcopy(incoming)
     initial_target_id = target_id
     lineage_eligible = incoming.pop('_sync_lineage_eligible', False) is True
@@ -1658,17 +1660,15 @@ def assign_in_transaction(
                 'retained WAL lineage requires merge authority', subtype=Reason.ANCESTRY_FLATTEN_REJECTED
             )
     remember_size_payload(canonical, result)
-    skip_search_index_ids: list[str] = []
     for accepted in plans:
         remember_size_payload(accepted.canonical, accepted.result)
         payload = accepted.payload
         before = accepted.matched.get(accepted.canonical)
         stage_conversation_flow(transaction, before or {}, payload)
-        if _is_provably_raw_recording(accepted.result) and (
-            (accepted.created is True and before is None)
-            or (accepted.created is False and _is_provably_raw_recording(before))
-        ):
-            skip_search_index_ids.append(accepted.canonical)
+        if skip_search_index_ids is not None and _is_provably_raw_recording(accepted.result):
+            fresh = accepted.created is True and before is None and read.get(accepted.canonical) is None
+            if fresh or (accepted.created is False and _is_provably_raw_recording(before)):
+                skip_search_index_ids.append(accepted.canonical)
         if accepted.created:
             # DELETE_FIELD is invalid in a Firestore set without merge.
             clears: dict = {}
@@ -1724,7 +1724,6 @@ def assign_in_transaction(
         logger.info('event=sync_live_overlap outcome=%s', 'merged' if canonical == target_id else 'published')
     result['_sync_projected_size_bucket'] = projected_size_bucket(chosen.estimated_bytes)
     capture_assignment_metrics(result, plans)
-    result['_sync_skip_search_index_ids'] = skip_search_index_ids
     return result, created, survivors
 
 

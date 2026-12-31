@@ -6732,6 +6732,7 @@ def assign_sync_conversation(
 
     discovery = SyncAssignmentDiscovery(lineage_eligible)
     absorbed: list[str] = []
+    skip_search_index_ids: list[str] = []
 
     score_snapshots: dict = {}
 
@@ -6798,6 +6799,7 @@ def assign_sync_conversation(
                 full_ids=full_ids,
                 live_candidate_ids=discovery.candidate_ids,
                 absorbed=absorbed,
+                skip_search_index_ids=skip_search_index_ids,
                 absorb_contained_processed_donor=absorb_contained_processed_donor,
                 exclude_recording_denied=exclude_recording_denied,
                 **({'record_obligations': record_obligations} if incoming.get('_batch_replace_live') else {}),
@@ -6807,9 +6809,7 @@ def assign_sync_conversation(
         attempted['canonical'] = planned[0]['id']
         if after_assign is not None:
             with clock.timed('persist'):
-                skip_ids = planned[0].pop('_sync_skip_search_index_ids', ())
                 after_assign(transaction, planned)
-                planned[0]['_sync_skip_search_index_ids'] = skip_ids
         clock.body_done()
         return planned
 
@@ -6858,7 +6858,6 @@ def assign_sync_conversation(
                 epoch.add(candidate_id, *discovery.candidate_ids)
                 result = run_assignment()
             conversation, created, _ = result
-            skip_search_index_ids = conversation.pop('_sync_skip_search_index_ids', ())
             epoch.add(conversation.get('id'), *absorbed)
         log_assignment_observations(conversation, lineage_eligible=lineage_eligible)
         output_ids = [conversation['id'], *(row['id'] for row, _ in conversation.get('_sync_size_rollover_rows', []))]

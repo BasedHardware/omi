@@ -1,8 +1,10 @@
 """Exercise survivor selection through the transaction and both post-commit paths."""
 
+from copy import deepcopy
 from unittest.mock import Mock, call
 
 import pytest
+from google.api_core.exceptions import Aborted
 
 from database import conversations as db
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
@@ -64,6 +66,9 @@ def test_create_and_append_skip_only_search(effects, deferred):
         {'recording': 1},
         {'data_protection_level': 'private'},
         {'deleted': True},
+        {'pre_pairing_quarantined': True},
+        {'dream_duplicate_of': 'other'},
+        {'v3_owner_deleted': True},
         {'v3_derived': True},
         {},
     ],
@@ -129,3 +134,80 @@ def test_rollover_uses_each_plans_own_before_image(monkeypatch, effects, deferre
     if index:
         assert index.flush() == 1
     effects.sync.assert_called_once_with('u', (result, other)[ambiguous_part]['id'])
+
+
+@pytest.mark.parametrize(
+    'marker', [{'backfill_superseded': True}, {'data_protection_level': 'private'}, {'deleted': True}]
+)
+def test_ambiguous_before_image_requires_sync(monkeypatch, effects, marker):
+    store = StrictFirestore()
+    assign(store, raw())
+    make_plan = assignment._Plan
+
+    def append_plan(*args, **kwargs):
+        # Isolate the before-image guard. Normal admission rejects a deleted target earlier.
+        plan = make_plan(*args, **kwargs)
+        assert plan.created is False
+        before = {**plan.matched[plan.canonical], **marker}
+        store.rows[('users', 'u', 'conversations', plan.canonical)] = before
+        return plan._replace(matched={plan.canonical: before})
+
+    monkeypatch.setattr(assignment, '_Plan', append_plan)
+    result, created = assign(store, raw('b', 1060))
+    assert not created and result['id'] == 'a'
+    effects.sync.assert_called_once_with('u', 'a')
+
+
+def test_aborted_raw_append_does_not_skip_retry(monkeypatch, effects):
+    store = StrictFirestore()
+    assign(store, raw())
+    original = deepcopy(store.rows)
+    tx = store.transaction()
+    tx._max_attempts = 2
+    attempts = []
+    body = assignment.assign_in_transaction
+
+    def observe(*args, **kwargs):
+        planned = body(*args, **kwargs)
+        attempts.append(list(kwargs['skip_search_index_ids']))
+        return planned
+
+    def commit():
+        if len(attempts) == 1:
+            # Discard the staged append and expose a concurrent change on SDK retry.
+            store.rows = original
+            store.rows[('users', 'u', 'conversations', 'a')]['terminal_no_derived_effects'] = False
+            tx.has_written = False
+            raise Aborted('concurrent update')
+
+    monkeypatch.setattr(assignment, 'assign_in_transaction', observe)
+    monkeypatch.setattr(tx, '_commit', commit)
+    monkeypatch.setattr(store, 'transaction', lambda **kwargs: tx)
+    assign(store, raw('b', 1060))
+    assert attempts == [['a'], []]
+    effects.sync.assert_called_once_with('u', 'a')
+
+
+@pytest.mark.parametrize('marker', [{'backfill_superseded': True}, {'data_protection_level': 'private'}])
+def test_append_to_stored_excluded_row(effects, marker):
+    store = StrictFirestore()
+    assign(store, raw())
+    store.rows[('users', 'u', 'conversations', 'a')].update(marker)
+    result, created = assign(store, raw('b', 1060))
+    assert not created and result['id'] == 'a'
+    effects.sync.assert_called_once_with('u', 'a')
+
+
+def test_created_plan_cannot_hide_a_stored_canonical(monkeypatch, effects):
+    store = StrictFirestore()
+    assign(store, raw())
+    make_plan = assignment._Plan
+
+    def unmatched_plan(*args, **kwargs):
+        plan = make_plan(*args, **kwargs)
+        assert plan.canonical == 'a' and not plan.created
+        return plan._replace(created=True, matched={})
+
+    monkeypatch.setattr(assignment, '_Plan', unmatched_plan)
+    assign(store, raw('b', 1060))
+    effects.sync.assert_called_once_with('u', 'a')
