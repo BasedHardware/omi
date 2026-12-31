@@ -1,0 +1,23 @@
+{
+  "cases": [
+    {
+      "id": "wave11n-phone-token",
+      "sha256": "cd6eb7b221ceea7be91fbb82a1e62d344debbd832084ddd08e8a1be326786ab2"
+    },
+    {
+      "id": "wave11n-phone-twiml",
+      "sha256": "7fc7e24a1800deec6c70621c15a85a4677deba8fbe9d2d77dbdaa51430f9c554"
+    }
+  ],
+  "python": {
+    "commit": "c2b7ff531f9073ee48af79b745e02a3e9c4b6d55",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/phone_calls.py": "ee4595c480d8f7c520b9872ed3f9bd0785517a3ef96a1faa9d641a549235f99a",
+    "backend/routers/phone_calls.py": "fec2045655194524ed777ad89b82dc23f07710559363bb375dc839d76dd487de",
+    "backend/utils/phone_calls.py": "801cad91d87ac327548a129b6edd6d8b413cbe431b6a48e543c97dcc2ee41cbe"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave11n-phone"
+}

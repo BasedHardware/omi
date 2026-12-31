@@ -2231,6 +2231,129 @@
         "POST /v1/pendant-journal/epochs",
         "GET /r/{code}"
       ]
+    },
+    "wave11n-screens": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/screen_frames.py",
+        "backend/database/screen_frames.py",
+        "backend/database/users.py",
+        "backend/utils/screen_frames/enforcement.py"
+      ],
+      "routes": [
+        "DELETE /v1/conversations/{conversation_id}/screenshots"
+      ],
+      "rules": []
+    },
+    "wave11n-requests": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/frame_requests.py",
+        "backend/database/frame_requests.py",
+        "backend/models/frame_request.py",
+        "backend/utils/retrieval/frame_request_authority.py"
+      ],
+      "routes": [
+        "GET /v1/conversations/{conversation_id}/photos/{photo_id}/image",
+        "GET /v1/frame-requests/pending",
+        "POST /v1/frame-requests/{request_id}/promote",
+        "POST /v1/frame-requests/{request_id}/upload"
+      ],
+      "rules": []
+    },
+    "wave11n-announcements": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/announcements.py",
+        "backend/database/announcements.py",
+        "backend/models/announcement.py"
+      ],
+      "routes": [
+        "GET /v1/announcements/all",
+        "GET /v1/announcements/features",
+        "GET /v1/announcements/general",
+        "GET /v1/announcements/{announcement_id}"
+      ],
+      "rules": []
+    },
+    "wave11n-changelogs": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/announcements.py",
+        "backend/database/announcements.py",
+        "backend/models/announcement.py"
+      ],
+      "routes": [
+        "GET /v1/announcements/changelogs"
+      ],
+      "rules": []
+    },
+    "wave11n-ops": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/client_telemetry.py",
+        "backend/database/client_telemetry.py",
+        "backend/database/client_telemetry_ops.py",
+        "backend/config/client_telemetry.py"
+      ],
+      "routes": [
+        "POST /v1/telemetry/client/ops/seal-day"
+      ],
+      "rules": []
+    },
+    "wave11n-phone": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/phone_calls.py",
+        "backend/database/phone_calls.py",
+        "backend/utils/phone_calls.py"
+      ],
+      "routes": [
+        "POST /v1/phone/token",
+        "POST /v1/phone/twiml"
+      ],
+      "rules": []
+    },
+    "wave11n-desktop": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/updates.py",
+        "backend/utils/github_releases.py"
+      ],
+      "routes": [
+        "GET /v2/desktop/appcast.xml",
+        "GET /v2/desktop/download/beta",
+        "GET /v2/desktop/download/latest",
+        "GET /v2/desktop/download/windows",
+        "GET /v2/desktop/update-feed/windows"
+      ],
+      "rules": []
+    },
+    "wave11n-registry": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/updates.py"
+      ],
+      "routes": [
+        "GET /v2/desktop/previews/{slug}",
+        "GET /v2/desktop/previews/{slug}/{source_sha}",
+        "GET /v2/desktop/releases/{release_id}",
+        "GET /v2/desktop/update-policy"
+      ],
+      "rules": []
+    },
+    "wave11n-firmware": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/firmware.py",
+        "backend/utils/github_releases.py"
+      ],
+      "routes": [
+        "GET /v2/firmware/latest",
+        "GET /v2/firmware/stable",
+        "GET /v2/firmware/version"
+      ],
+      "rules": []
     }
   },
   "version": 1

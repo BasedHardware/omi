@@ -1,0 +1,20 @@
+{
+  "cases": [
+    {
+      "id": "wave11n-ops-seal",
+      "sha256": "40aa508d541cfbaf8c8f9da5bd259bea5bdf2d9eb77cf635a88deaeb19901af0"
+    }
+  ],
+  "python": {
+    "commit": "06d1bfd6774067591ade4a7a0cbef2fd478454bd",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/config/client_telemetry.py": "226dc9181f9be2ee08d8ee5f0ae87a0170b3aaee0ca9b82e2941f9ff414dddfa",
+    "backend/database/client_telemetry.py": "f39084675bc9a4eb3833a6e841d39097d713e4dada25899215658203a5047275",
+    "backend/database/client_telemetry_ops.py": "0eef54363a29fc78d2ef6681fce39f7a884fabbae0857a4ded095c56dbdd899e",
+    "backend/routers/client_telemetry.py": "3eda33247ec296173d898607b5330dcc6b66a6a2453d508f10864ccd3899c67b"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave11n-ops"
+}
