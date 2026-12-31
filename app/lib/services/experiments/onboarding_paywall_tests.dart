@@ -69,10 +69,12 @@ abstract final class TrialTerms {
 abstract final class OnboardingPaywallTests {
   /// Asks the server. [assign] (onboarding only) lets an active rule enroll an eligible reader; without
   /// it only a stored arm comes back. Null when it cannot be read.
-  static Future<OnboardingPaywallArms?> read({required bool assign}) async {
+  static Future<OnboardingPaywallArms?> read({required bool assign, bool termsOnly = false}) async {
     final override = debugRead;
     if (override != null) return override(assign: assign);
-    final answer = await payment_api.getOnboardingPaywallTests(assign: assign);
+    // A trial page may still enroll for terms, but it is too late to move that paywall.
+    // Consent and hold reads advertise both positions even before remote tuning has loaded.
+    final answer = await payment_api.getOnboardingPaywallTests(assign: assign, paywallPlan: !termsOnly);
     return answer == null ? null : OnboardingPaywallArms.fromAnswer(answer);
   }
 

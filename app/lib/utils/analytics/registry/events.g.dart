@@ -1698,12 +1698,21 @@ final class ConnectDevicePageOpened extends RegisteredEvent {
   Map<String, Object> get properties => {};
 }
 
+enum GetOmiDeviceClickedSource {
+  authScreen("auth_screen"),
+  connectDevice("connect_device"),
+  onboardingWaitingRoom("onboarding_waiting_room");
+  const GetOmiDeviceClickedSource(this.wireName);
+  final String wireName;
+}
+
 final class GetOmiDeviceClicked extends RegisteredEvent {
-  const GetOmiDeviceClicked();
+  const GetOmiDeviceClicked({this.source});
+  final GetOmiDeviceClickedSource? source;
   @override
   String get wireName => "Get Omi Device Clicked";
   @override
-  Map<String, Object> get properties => {};
+  Map<String, Object> get properties => {if (source != null) "source": source!.wireName};
 }
 
 final class ConnectionGuideOpened extends RegisteredEvent {

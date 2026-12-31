@@ -101,29 +101,63 @@ void main() {
     final adapter = PostHogAnalyticsAdapter(apiKey: 'test', clock: () => now);
     await adapter.init();
     for (var i = 0; i < 30; i++) {
-      adapter.track(eventName: 'Recording Upload Failed');
+      adapter.track(eventName: 'Recording Start Failed');
       await adapter.deliver(eventName: 'Capture Wedge Detected', properties: {'i': i});
       adapter.track(eventName: 'Memory Created');
+      adapter.track(eventName: 'Device Session Ended');
     }
     await settle();
     int captured(String name) => named('capture').where((c) => (c.arguments as Map)['eventName'] == name).length;
-    expect(captured('Recording Upload Failed'), 20);
+    expect(captured('Recording Start Failed'), 20);
     expect(captured('Capture Wedge Detected'), 20);
     expect(captured('Memory Created'), 30);
+    expect(captured('Device Session Ended'), 30);
 
     for (var hour = 1; hour < 10; hour++) {
       now = DateTime.utc(2026, 12, 16, hour, 5);
       for (var i = 0; i < 30; i++) {
-        adapter.track(eventName: 'Recording Upload Failed');
+        adapter.track(eventName: 'Recording Start Failed');
       }
     }
     await settle();
-    expect(captured('Recording Upload Failed'), PostHogAnalyticsAdapter.debugEventDailyCap);
+    expect(captured('Recording Start Failed'), PostHogAnalyticsAdapter.debugEventDailyCap);
 
     now = DateTime.utc(2026, 12, 17, 0, 1);
-    adapter.track(eventName: 'Recording Upload Failed');
+    adapter.track(eventName: 'Recording Start Failed');
     await settle();
-    expect(captured('Recording Upload Failed'), PostHogAnalyticsAdapter.debugEventDailyCap + 1);
+    expect(captured('Recording Start Failed'), PostHogAnalyticsAdapter.debugEventDailyCap + 1);
+  });
+
+  test('upload retry budget is shared across delivery paths and isolated by cause, account and UTC day', () async {
+    var now = DateTime.utc(2026, 12, 16, 18);
+    final adapter = PostHogAnalyticsAdapter(apiKey: 'test', clock: () => now);
+    await adapter.init();
+    await adapter.settleIdentity('u', reset: false);
+    const event = 'Recording Upload Failed';
+    const refused = {'failure_class': 'refused'};
+    for (var i = 0; i < 8; i++) {
+      adapter.track(eventName: event, properties: {...refused, 'upload_attempt_id': 'try-$i'});
+    }
+    now = now.add(const Duration(hours: 1));
+    await adapter.deliver(eventName: event, properties: refused);
+    await adapter.deliver(eventName: event, properties: {...refused, 'server_code': 'audio_decode_failed'});
+    await adapter.deliver(eventName: event, properties: {'failure_class': 'network'});
+    expect(named('capture'), hasLength(7));
+    now = DateTime.utc(2026, 12, 17);
+    for (var i = 0; i < 6; i++) {
+      await adapter.deliver(eventName: event, properties: refused);
+    }
+    expect(named('capture'), hasLength(12));
+    adapter.disable();
+    adapter.enable();
+    await adapter.deliver(eventName: event, properties: refused);
+    expect(named('capture'), hasLength(13));
+    for (var i = 0; i < 5; i++) {
+      await adapter.deliver(eventName: event, properties: refused);
+    }
+    await adapter.settleIdentity('v', reset: true);
+    await adapter.deliver(eventName: event, properties: refused);
+    expect(named('capture'), hasLength(18));
   });
 
   test('debug names match whole tokens only', () {

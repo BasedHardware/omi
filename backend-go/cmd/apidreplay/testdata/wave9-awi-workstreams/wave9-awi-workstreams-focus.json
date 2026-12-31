@@ -1,0 +1,139 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-w1/focus_sessions/a": {
+        "fields": {
+          "app_or_site": {
+            "stringValue": "Notes"
+          },
+          "created_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          },
+          "description": {
+            "stringValue": "Write outline a"
+          },
+          "duration_seconds": {
+            "integerValue": "60"
+          },
+          "id": {
+            "stringValue": "a"
+          },
+          "status": {
+            "stringValue": "focused"
+          }
+        }
+      },
+      "users/uid-test-w1/focus_sessions/b": {
+        "fields": {
+          "app_or_site": {
+            "stringValue": "Notes"
+          },
+          "created_at": {
+            "timestampValue": "2025-12-30T02:00:00Z"
+          },
+          "description": {
+            "stringValue": "Write outline b"
+          },
+          "duration_seconds": {
+            "integerValue": "120"
+          },
+          "id": {
+            "stringValue": "b"
+          },
+          "status": {
+            "stringValue": "distracted"
+          }
+        }
+      },
+      "users/uid-test-w1/focus_sessions/c": {
+        "fields": {
+          "app_or_site": {
+            "stringValue": "Notes"
+          },
+          "created_at": {
+            "timestampValue": "2025-12-30T03:00:00Z"
+          },
+          "description": {
+            "stringValue": "Write outline c"
+          },
+          "duration_seconds": {
+            "integerValue": "180"
+          },
+          "id": {
+            "stringValue": "c"
+          },
+          "status": {
+            "stringValue": "focused"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave9-awi-workstreams-focus",
+  "normalize": [],
+  "python": {
+    "commit": "b2fed48c3d57e724085f7ae548f3e86da67d535c",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave9-awi-workstreams.focus"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": [
+      {
+        "app_or_site": "Notes",
+        "created_at": "2025-12-30T03:00:00Z",
+        "description": "Write outline c",
+        "duration_seconds": 180,
+        "id": "c",
+        "message": null,
+        "status": "focused"
+      },
+      {
+        "app_or_site": "Notes",
+        "created_at": "2025-12-30T02:00:00Z",
+        "description": "Write outline b",
+        "duration_seconds": 120,
+        "id": "b",
+        "message": null,
+        "status": "distracted"
+      }
+    ],
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 5,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "wave9-awi-workstreams",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/focus-sessions",
+    "query": [
+      [
+        "limit",
+        "2"
+      ]
+    ]
+  }
+}

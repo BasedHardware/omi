@@ -15938,7 +15938,7 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'Omi atzīmē, kur notika katra saruna, lai vēlāk to varētu atrast pēc vietas. To jebkurā laikā varat mainīt iestatījumos.';
+      'Omi izmanto jūsu atrašanās vietu, lai fiksētu, kur notika sarunas, un, izmantojot AI un tīmekļa meklēšanu, sniegtu tērzēšanā vietējas atbildes (piemēram, par laikapstākļiem un tuvumā esošām vietām). To jebkurā laikā varat mainīt Iestatījumos.';
 
   @override
   String get permissionPrimingLocationCta => 'Atļaut atrašanās vietu';
@@ -15963,6 +15963,15 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get pairingConnected => 'Savienots';
+
+  @override
+  String get pairingEmptyWake => 'Nav gaisma? Vienreiz nospiediet Omi pogu. Vēl aizvien izslēgts? Uzlādējiet to.';
+
+  @override
+  String get pairingEmptyBlue => 'Zila gaisma? Atvienojiet Omi no sava cita tālruņa.';
+
+  @override
+  String get pairingEmptyRed => 'Nepārtraukta vai mirgojoša sarkana gaisma? Turiet Omi tuvu savam iPhone.';
 
   @override
   String get pairingClosedCheckLight => 'Nav gaismas? Vienreiz nospiediet pogu, lai to ieslēgtu.';
@@ -18694,4 +18703,11 @@ class AppLocalizationsLv extends AppLocalizations {
   @override
   String get batteryFirstChargeUnplugTip =>
       'Uzlādes laikā rādījums var palikt paslēpts, līdz jūs īsu brīdi noņemat Omi no lādētāja.';
+
+  @override
+  String get useLocationInChat => 'Izmantot atrašanās vietu tērzēšanā';
+
+  @override
+  String get useLocationInChatDesc =>
+      'Kopīgojiet savu atrašanās vietu ar Omi tērzēšanu un tīmekļa meklēšanu, lai iegūtu vietējas atbildes, piemēram, par laikapstākļiem un tuvumā esošām vietām.';
 }

@@ -4843,6 +4843,9 @@
     "firstMemoryKeepTalking": "Blijf praten…",
     "permissionPrimingLocationSample": "Koffie met Sam · Centrum",
     "firstMemoryListeningPhone": "Luistert via je telefoon",
+    "pairingEmptyWake": "Geen licht? Druk één keer op de knop van Omi. Nog steeds uit? Laad hem op.",
+    "pairingEmptyBlue": "Blauw licht? Koppel Omi los van je andere telefoon.",
+    "pairingEmptyRed": "Constant of knipperend rood licht? Houd Omi dicht bij je iPhone.",
     "pairingClosedCheckLight": "Geen lampje? Druk één keer op de knop om hem aan te zetten.",
     "pairingClosedCheckCharge": "Nog steeds geen lampje? Laad hem een paar minuten op.",
     "pairingClosedCheckNear": "Houd je apparaat naast je telefoon en probeer het opnieuw.",
@@ -4859,7 +4862,7 @@
     "localAudioKeepDays": "{days} dagen",
     "permissionPrimingNotificationsSample": "Je gesprek met Sam: 3 vervolgacties om te versturen",
     "pairingConnectFailed": "Kan geen verbinding maken. Controleer of het lampje rood is en het apparaat naast je telefoon ligt, of kies een ander apparaat.",
-    "permissionPrimingLocationBody": "Omi noteert waar elk gesprek plaatsvond, zodat je het later op locatie kunt terugvinden. Je kunt dit op elk moment wijzigen in Instellingen.",
+    "permissionPrimingLocationBody": "Omi gebruikt je locatie om bij te houden waar gesprekken plaatsvonden en om met AI en zoeken op internet lokale antwoorden te geven in de chat (zoals weer en plekken in de buurt). Je kunt dit altijd wijzigen in Instellingen.",
     "firstMemoryListeningDevice": "Luistert via je Omi",
     "deviceOnboardingEndConversationSaved": "Opgeslagen. Nieuw gesprek gestart.",
     "permissionPrimingNotificationsCta": "Meldingen toestaan",
@@ -5552,5 +5555,7 @@
     "batteryFirstChargeReliableValue": "Ongeveer 20–30 minuten op de lader",
     "batteryFirstChargeFullLabel": "Volledig opladen",
     "batteryFirstChargeFullValue": "Ongeveer 45–60 minuten",
-    "batteryFirstChargeUnplugTip": "Tijdens het opladen kan de meting verborgen blijven totdat je Omi kort van de lader haalt."
+    "batteryFirstChargeUnplugTip": "Tijdens het opladen kan de meting verborgen blijven totdat je Omi kort van de lader haalt.",
+    "useLocationInChat": "Locatie gebruiken in chat",
+    "useLocationInChatDesc": "Deel je locatie met de chat van Omi en zoeken op internet voor lokale antwoorden zoals weer en plekken in de buurt."
 }

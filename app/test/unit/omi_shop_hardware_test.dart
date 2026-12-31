@@ -14,8 +14,16 @@ WebNavigation _go(Uri? from, String to) => omiHardwareNavigation(from, Uri.parse
 
 void main() {
   test('the store opens on the device page with the app-hardware template', () {
-    expect(omiHardwareUrl('onboarding_not_ordered').toString(),
-        'https://www.omi.me/products/omi?view=app-hardware&_ref=onboarding_not_ordered');
+    final url = omiHardwareUrl('onboarding_not_ordered');
+    expect(url.origin, 'https://www.omi.me');
+    expect(url.path, '/products/omi');
+    expect(url.queryParameters, {
+      'view': 'app-hardware',
+      '_ref': 'onboarding_not_ordered',
+      'utm_source': 'omi_app',
+      'utm_medium': 'in_app',
+      'utm_campaign': 'onboarding_not_ordered',
+    });
     expect(_go(null, omiHardwareUrl('x').toString()), WebNavigation.allow);
   });
 

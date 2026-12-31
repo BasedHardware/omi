@@ -12295,6 +12295,9 @@
     "firstMemoryGotYourVoice": "Tvoj glas je prepoznan",
     "paywallTrialPerMonth": "{price}/mes.",
     "firstMemoryKeepTalking": "Nadaljuj z govorom…",
+    "pairingEmptyWake": "Ni luči? Enkrat pritisnite gumb na Omi. Še vedno ugasnjeno? Napolnite obesek.",
+    "pairingEmptyBlue": "Modra luč? Odklopite Omi od drugega telefona.",
+    "pairingEmptyRed": "Stalna ali utripajoča rdeča luč? Držite Omi blizu iPhona.",
     "pairingClosedCheckLight": "Ni lučke? Enkrat pritisnite gumb, da ga vklopite.",
     "pairingClosedCheckCharge": "Še vedno ni lučke? Polnite ga nekaj minut.",
     "pairingClosedCheckNear": "Pridržite napravo ob telefonu in poskusite znova.",
@@ -12342,7 +12345,7 @@
     "firstMemoryFreeTalkTitle": "Povejte Omi, kakšen je bil vaš teden",
     "onTheWayMovingFromOmi": "Zvok se prenaša iz naprave Omi v ta telefon. Pogovori se bodo prikazovali sproti, ko prispejo.",
     "pairingConnectFailed": "Povezava ni uspela. Preverite, ali lučka sveti rdeče in ali je naprava ob telefonu, ali pa izberite drugo napravo.",
-    "permissionPrimingLocationBody": "Omi zabeleži, kje je potekal posamezen pogovor, da ga lahko pozneje najdete po kraju. To lahko kadar koli spremenite v nastavitvah.",
+    "permissionPrimingLocationBody": "Omi uporablja vašo lokacijo za beleženje, kje so potekali pogovori, in za podajanje lokalnih odgovorov v klepetu (npr. vreme in bližnji kraji) z uporabo UI in spletnega iskanja. To lahko kadar koli spremenite v Nastavitvah.",
     "deviceOnboardingEndConversationSaved": "Shranjeno. Začel se je nov pogovor.",
     "permissionPrimingNotificationsCta": "Dovoli obvestila",
     "localAudioKeepUntilDeleted": "Do izbrisa",
@@ -13026,5 +13029,7 @@
     "batteryFirstChargeReliableValue": "Približno 20–30 minut na polnilniku",
     "batteryFirstChargeFullLabel": "Popolno polnjenje",
     "batteryFirstChargeFullValue": "Približno 45–60 minut",
-    "batteryFirstChargeUnplugTip": "Med polnjenjem odčitek lahko ostane skrit, dokler Omi na kratko ne odstranite s polnilnika."
+    "batteryFirstChargeUnplugTip": "Med polnjenjem odčitek lahko ostane skrit, dokler Omi na kratko ne odstranite s polnilnika.",
+    "useLocationInChat": "Uporabi lokacijo v klepetu",
+    "useLocationInChatDesc": "Delite svojo lokacijo s klepetom Omi in spletnim iskanjem za lokalne odgovore, kot so vreme in bližnji kraji."
 }

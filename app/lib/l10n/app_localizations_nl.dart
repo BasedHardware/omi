@@ -15952,7 +15952,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'Omi noteert waar elk gesprek plaatsvond, zodat je het later op locatie kunt terugvinden. Je kunt dit op elk moment wijzigen in Instellingen.';
+      'Omi gebruikt je locatie om bij te houden waar gesprekken plaatsvonden en om met AI en zoeken op internet lokale antwoorden te geven in de chat (zoals weer en plekken in de buurt). Je kunt dit altijd wijzigen in Instellingen.';
 
   @override
   String get permissionPrimingLocationCta => 'Locatie toestaan';
@@ -15977,6 +15977,15 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get pairingConnected => 'Verbonden';
+
+  @override
+  String get pairingEmptyWake => 'Geen licht? Druk één keer op de knop van Omi. Nog steeds uit? Laad hem op.';
+
+  @override
+  String get pairingEmptyBlue => 'Blauw licht? Koppel Omi los van je andere telefoon.';
+
+  @override
+  String get pairingEmptyRed => 'Constant of knipperend rood licht? Houd Omi dicht bij je iPhone.';
 
   @override
   String get pairingClosedCheckLight => 'Geen lampje? Druk één keer op de knop om hem aan te zetten.';
@@ -18720,4 +18729,11 @@ class AppLocalizationsNl extends AppLocalizations {
   @override
   String get batteryFirstChargeUnplugTip =>
       'Tijdens het opladen kan de meting verborgen blijven totdat je Omi kort van de lader haalt.';
+
+  @override
+  String get useLocationInChat => 'Locatie gebruiken in chat';
+
+  @override
+  String get useLocationInChatDesc =>
+      'Deel je locatie met de chat van Omi en zoeken op internet voor lokale antwoorden zoals weer en plekken in de buurt.';
 }

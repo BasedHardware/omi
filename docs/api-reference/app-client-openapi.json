@@ -5468,6 +5468,17 @@
             ],
             "title": "Language"
           },
+          "location": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location"
+          },
           "source": {
             "anyOf": [
               {
@@ -5478,6 +5489,17 @@
               }
             ],
             "title": "Source"
+          },
+          "time_zone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time Zone"
           }
         },
         "required": [
@@ -8826,6 +8848,71 @@
           "id"
         ],
         "title": "ChatFirstSubject",
+        "type": "object"
+      },
+      "ChatLocationContext": {
+        "description": "Per-request client-owned location context for interactive chat turns.",
+        "properties": {
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "latitude": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latitude"
+          },
+          "longitude": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Longitude"
+          },
+          "observed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observed At"
+          },
+          "status": {
+            "enum": [
+              "available",
+              "off",
+              "permission_needed",
+              "unavailable"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "ChatLocationContext",
         "type": "object"
       },
       "ChatMessageCountResponse": {
@@ -23651,73 +23738,6 @@
         "title": "LlmUsageResponse",
         "type": "object"
       },
-      "LocationContextConsentResponse": {
-        "properties": {
-          "disclosed_providers": {
-            "default": [
-              "Google Maps",
-              "the configured AI chat provider"
-            ],
-            "maxItems": 2,
-            "minItems": 2,
-            "prefixItems": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "string"
-              }
-            ],
-            "title": "Disclosed Providers",
-            "type": "array"
-          },
-          "enabled": {
-            "title": "Enabled",
-            "type": "boolean"
-          },
-          "expires_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Expires At"
-          },
-          "purpose": {
-            "default": "chat_city_context",
-            "title": "Purpose",
-            "type": "string"
-          }
-        },
-        "required": [
-          "enabled"
-        ],
-        "title": "LocationContextConsentResponse",
-        "type": "object"
-      },
-      "LocationContextConsentUpdate": {
-        "properties": {
-          "disclosure_accepted": {
-            "default": false,
-            "description": "Required to enable city context: Google Maps reverse-geocodes the device location and the configured AI chat provider receives city, region, and country only.",
-            "title": "Disclosure Accepted",
-            "type": "boolean"
-          },
-          "enabled": {
-            "title": "Enabled",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "enabled"
-        ],
-        "title": "LocationContextConsentUpdate",
-        "type": "object"
-      },
       "MaterializableProactiveIntent": {
         "additionalProperties": false,
         "description": "Wire-safe intent state; terminal dead letters never leave the store.",
@@ -35422,6 +35442,16 @@
             ],
             "default": [],
             "title": "File Ids"
+          },
+          "location": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatLocationContext"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "text": {
             "title": "Text",
@@ -76403,6 +76433,16 @@
             }
           },
           {
+            "in": "query",
+            "name": "paywall_after_connect",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Paywall After Connect",
+              "type": "boolean"
+            }
+          },
+          {
             "in": "header",
             "name": "X-App-Platform",
             "required": false,
@@ -87762,170 +87802,6 @@
         "summary": "Test Lead Agent",
         "tags": [
           "users"
-        ]
-      }
-    },
-    "/v1/users/location-context-consent": {
-      "get": {
-        "description": "Return the current city-context disclosure and active server-side consent state.",
-        "operationId": "get_location_context_consent_v1_users_location_context_consent_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "title": "Authorization",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-App-Platform",
-            "required": false,
-            "schema": {
-              "title": "X-App-Platform",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Device-Id-Hash",
-            "required": false,
-            "schema": {
-              "title": "X-Device-Id-Hash",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-App-Version",
-            "required": false,
-            "schema": {
-              "title": "X-App-Version",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/LocationContextConsentResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "$ref": "#/components/responses/Error401"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "firebaseBearer": []
-          }
-        ],
-        "summary": "Get Location Context Consent",
-        "tags": [
-          "v1"
-        ]
-      },
-      "put": {
-        "description": "Grant, renew, or revoke city-only location context for interactive chat.",
-        "operationId": "set_location_context_consent_v1_users_location_context_consent_put",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "title": "Authorization",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-App-Platform",
-            "required": false,
-            "schema": {
-              "title": "X-App-Platform",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Device-Id-Hash",
-            "required": false,
-            "schema": {
-              "title": "X-Device-Id-Hash",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-App-Version",
-            "required": false,
-            "schema": {
-              "title": "X-App-Version",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/LocationContextConsentUpdate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/LocationContextConsentResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "$ref": "#/components/responses/Error401"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "firebaseBearer": []
-          }
-        ],
-        "summary": "Set Location Context Consent",
-        "tags": [
-          "v1"
         ]
       }
     },

@@ -111,6 +111,8 @@ GO_ENV_CONST = re.compile(
 GO_LOOKUP_CALL = re.compile(
     r"\b(?:os\.(?:Getenv|LookupEnv)|(?:get|env|lookup|getenv|value|percent|hours|positive|optionalEnv)|(?:env|lookup|get|getEnv|must)[A-Z]\w*)\s*\("
 )
+# A Go worker's Omi flag store rule: a named constant passed to syncreceipts.FlagEnabled.
+GO_STORE_FLAG = re.compile(r'\bconst\s+(\w*Flag)\s*=\s*"([a-z][a-z0-9_-]*)"')
 DART_ENV_READ = re.compile(r"\b(?:bool|String|int)\.fromEnvironment\s*\(\s*['\"]([A-Z][A-Z0-9_]*)['\"]")
 DART_FLAG_READ = re.compile(
     r"\b(?:isFeatureEnabled|getFeatureFlagVariant|getFeatureFlagPayload|getFeatureFlag)\s*\(\s*['\"]([^'\"\n]+)['\"]"
@@ -1092,6 +1094,10 @@ def extract_file_reads(path: str, text: str, known: set[str], *, scan_all: bool 
                 key = "ContextBucketsFeature.isEnabled" if match[1] == "isEnabled" else match[1]
                 if key in known:
                     matches.append((key, text.count("\n", 0, match.start()) + 1))
+        if path.endswith(".go"):
+            for match in GO_STORE_FLAG.finditer(text):
+                if re.search(r"\bFlagEnabled\([^\n]*\b" + match[1] + r"\)", text):
+                    matches.append((match[2], text.count("\n", 0, match.start()) + 1))
     return [Read(key, path, line) for key, line in matches]
 
 

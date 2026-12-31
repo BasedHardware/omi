@@ -582,6 +582,16 @@ checks:
     triggers: [".github/workflows/**", ".github/actions/**", ".github/scripts/check_workflow_checkout_stall_bounds.py", ".github/scripts/test_check_workflow_checkout_stall_bounds.py", "scripts/run-workflow-checkout-stall-bounds.sh", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "git has no stall timeout; a hosted-runner fetch that stops receiving data waits 7-10 min for the TCP reset before actions/checkout retries (run 39435458398 lost 498 s of a 10-minute cap). #22890 bounded six workflows by hand and left ~66 unbounded, so every workflow that checks out, directly or through a local composite action, must set GIT_HTTP_LOW_SPEED_LIMIT/TIME at workflow level"
+  - id: checkout-recovery-sync
+    command: ["python3", ".github/scripts/sync_checkout_recovery.py", "--check"]
+    triggers: [".github/workflows/**", ".github/scripts/sync_checkout_recovery.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "the checkout recovery script has to be inline in 19 workflows, and hand-edited copies drifted (stale shallow.lock cleanup reached them one incident at a time); every copy must match the one template"
+  - id: checkout-recovery-tests
+    command: ["python3", ".github/scripts/test_sync_checkout_recovery.py"]
+    triggers: [".github/scripts/sync_checkout_recovery.py", ".github/scripts/test_sync_checkout_recovery.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "the recovery path runs only while github.com is failing, so an ordinary run never executes it; this drives the rendered script against a local origin (locks, repeated --unshallow, sparse, branch, outage)"
   - id: pre-push-hatch-disclosure
     command: ["python3", ".github/scripts/check_pre_push_hatch_disclosure.py"]
     triggers: ["scripts/pre-push", ".github/scripts/check_pre_push_hatch_disclosure.py", ".github/checks-manifest.yaml"]
@@ -2120,9 +2130,9 @@ checks:
     reason: "SCA-8664: 47 merge groups in a row failed make check on 2026-12-12 and merged anyway because Backend Go Checks was path-filtered and so could not be required; the Backend Go gate job must report on every pull request and merge group and pass only on a real make check pass or a decided out-of-scope change"
   - id: backend-go-test-cache
     command: ["python3", "backend-go/scripts/test_go_test_cache.py"]
-    triggers: ["backend-go/scripts/package_sets.py", "backend-go/scripts/content_mtimes.py", "backend-go/scripts/test_go_test_cache.py", "backend-go/Makefile", "backend-go/**/*.go", ".github/checks-manifest.yaml"]
+    triggers: ["backend-go/scripts/package_sets.py", "backend-go/scripts/content_mtimes.py", "backend-go/scripts/test_go_test_cache.py", "backend-go/Makefile", "backend-go/**/*.go", ".github/scripts/go_port_tasks.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
-    reason: "SCA-9202: go replays a cached test pass without seeing service state, child processes or files outside the module, so every package that uses one must stay in the set that always runs"
+    reason: "SCA-9202: go replays a cached test pass without seeing service state, child processes or files outside the module, so every package that uses one must stay in the set that always runs; and a non-Python file outside backend-go that a Go test reads must select the Go checks"
   - id: backend-go-dockerignore-sources
     command: ["python3", "backend-go/scripts/check-dockerignore.py"]
     triggers: ["backend-go/**", ".dockerignore", "backend/utils/stt/assets/**", ".github/checks-manifest.yaml"]

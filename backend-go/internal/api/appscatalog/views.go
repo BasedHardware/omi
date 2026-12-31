@@ -17,6 +17,7 @@ func New(ports Ports) *Service { return &Service{ports: ports} }
 // view is one app as one request serves it: the shared record plus this request's facts.
 type view struct {
 	app      *App
+	owner    bool
 	installs int64
 	// rated is true when rating replaces the stored aggregate.
 	rated  bool
@@ -99,31 +100,67 @@ func (s *Service) deleting(ctx context.Context, call apix.Call, apps ...[]App) (
 	if len(owners) == 0 {
 		return map[string]bool{}, nil
 	}
-	return s.ports.Creators.Deleting(ctx, call, owners)
+	return s.ports.Creators.CurrentDeleting(ctx, call, owners)
+}
+
+// Cached records supply discovery order only. Recheck current parents before
+// visibility, pagination and projection (database.apps.current_app_records).
+func (s *Service) current(ctx context.Context, call apix.Call, hits []*App, extra []string) ([]App, error) {
+	ids := make([]string, 0, len(hits)+len(extra))
+	for _, app := range hits {
+		ids = append(ids, app.ID)
+	}
+	ids = append(ids, extra...)
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	current, err := s.ports.Catalog.ByIDs(ctx, call, ids)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[string]*App, len(current))
+	for i := range current {
+		byID[current[i].ID] = &current[i]
+	}
+	out := make([]App, 0, len(current))
+	for _, id := range ids {
+		if app := byID[id]; app != nil {
+			out = append(out, *app)
+			delete(byID, id)
+		}
+	}
+	return out, nil
 }
 
 // publicViews is the anonymous catalog: the approved public set after the visibility rule,
 // ordered by weighted rating when reviews were asked for.
-func (s *Service) publicViews(ctx context.Context, call apix.Call, withReviews bool) ([]view, Snapshot, error) {
+func (s *Service) publicViews(ctx context.Context, call apix.Call, withReviews bool) ([]view, error) {
 	snapshot, err := s.ports.Catalog.Public(ctx, call, withReviews)
 	if err != nil {
-		return nil, snapshot, err
+		return nil, err
+	}
+	snapshot.Apps, err = s.current(ctx, call, pointers(snapshot.Apps), nil)
+	if err != nil {
+		return nil, err
 	}
 	deleting, err := s.deleting(ctx, call, snapshot.Apps)
 	if err != nil {
-		return nil, snapshot, err
+		return nil, err
 	}
+	viewer := call.AudienceUID()
 	views := make([]view, 0, len(snapshot.Apps))
 	for i := range snapshot.Apps {
 		app := &snapshot.Apps[i]
 		if rules.Decide(rules.SurfacePublic, facts(app, deleting), rules.Viewer{}) == rules.Listed {
-			views = append(views, snapshotView(app, snapshot, withReviews))
+			v := snapshotView(app, snapshot, withReviews)
+			v.owner = viewer != "" && app.owner() == viewer
+			views = append(views, v)
 		}
 	}
 	if withReviews {
 		views = pick(views, rules.ByWeightedRating(items(views)))
 	}
-	return views, snapshot, nil
+	return views, nil
 }
 
 func snapshotView(app *App, snapshot Snapshot, rated bool) view {
@@ -147,6 +184,7 @@ func (s *Service) enrich(ctx context.Context, call apix.Call, apps []*App, snaps
 	views := make([]view, 0, len(apps))
 	for _, app := range apps {
 		v := snapshotView(app, snapshot, rated)
+		v.owner = call.Tenant() != "" && call.Tenant() == app.owner()
 		if count, read := installs[app.ID]; read {
 			v.installs, v.rating = count, ratings[app.ID]
 		}

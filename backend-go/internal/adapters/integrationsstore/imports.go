@@ -13,7 +13,7 @@ import (
 func (s *Store) jobs(ctx context.Context, call apix.Call, limit int) ([]integrations.ImportJob, error) {
 	out := []integrations.ImportJob{}
 	owner := call.Tenant()
-	scan := docstore.GroupScan{Collection: "import_jobs", Fields: []string{"uid", "id", "status", "source_type",
+	scan := docstore.GroupScan{Collection: "import_jobs", Fields: []string{"uid", "id", "status", "source_type", "cancellation_pending",
 		"total_files", "processed_files", "conversations_created", "conversations_skipped", "created_at", "error"},
 		Filters: []docstore.Filter{{Field: "uid", Operator: "==", Value: owner}},
 		Orders:  []docstore.ScanOrder{{Field: "created_at", Descending: true}}, DocumentIDDescending: true,
@@ -70,6 +70,13 @@ func jobView(row map[string]any, detail bool) (integrations.ImportJob, bool) {
 		return out, false
 	}
 	out.ID = *id
+	if raw, exists := row["cancellation_pending"]; exists {
+		pending, valid := storedBool(raw)
+		if !valid {
+			return out, false
+		}
+		out.CancellationPending = pending
+	}
 	if state == nil || !integrations.JobStatus(*state) {
 		if !detail {
 			return out, false
@@ -85,14 +92,19 @@ func jobView(row map[string]any, detail bool) (integrations.ImportJob, bool) {
 	if row["created_at"] != nil && out.CreatedAt == nil || row["error"] != nil && out.Error == nil {
 		return out, false
 	}
+	valid := jobCounts(row, &out)
+	return out, valid
+}
+
+func jobCounts(row map[string]any, out *integrations.ImportJob) bool {
 	for name, dest := range map[string]**int64{"total_files": &out.TotalFiles, "processed_files": &out.ProcessedFiles,
 		"conversations_created": &out.ConversationsCreated, "conversations_skipped": &out.ConversationsSkipped} {
 		if row[name] != nil {
 			*dest = integer(row[name])
 			if *dest == nil {
-				return out, false
+				return false
 			}
 		}
 	}
-	return out, true
+	return true
 }

@@ -37,6 +37,9 @@ func TestAudioClaimPlan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err = s.pool.Exec(ctx, `VACUUM ANALYZE session_chunks`); err != nil {
+		t.Fatal(err)
+	}
 	checkAudioPlan(t, s, "force_custom_plan")
 	checkAudioPlan(t, s, "force_generic_plan")
 	// Session 0 is retrying, 1 was handed back and 18 has only a listing
@@ -89,7 +92,7 @@ func checkAudioPlan(t *testing.T, s *Store, mode string) {
 			t.Error(rollbackErr)
 		}
 	}()
-	if _, err = tx.Exec(ctx, "SET LOCAL plan_cache_mode="+mode+"; PREPARE claim AS "+audioPageSQL); err != nil {
+	if _, err = tx.Exec(ctx, "SET LOCAL plan_cache_mode="+mode+"; PREPARE claim AS "+audioPageCoverSQL); err != nil {
 		t.Fatal(err)
 	}
 	rows, err := tx.Query(ctx, `EXPLAIN (ANALYZE, BUFFERS) EXECUTE claim('2026-12-15 00:02Z',256,'2026-12-28 00:00Z','2026-12-28 01:00Z')`)
@@ -105,10 +108,12 @@ func checkAudioPlan(t *testing.T, s *Store, mode string) {
 		t.Fatal(err)
 	}
 	t.Log(mode, plan)
-	if !strings.Contains(plan, "sessions_pkey") || !strings.Contains(plan, "session_audio_age") ||
+	if !strings.Contains(plan, "sessions_pkey") ||
+		!strings.Contains(plan, "Index Only Scan using session_audio_age_cover") ||
+		!strings.Contains(plan, "Heap Fetches: 0") ||
 		strings.Contains(plan, "Seq Scan on session") || strings.Contains(plan, "session_chunks_order") ||
 		strings.Contains(plan, "loops=4000") {
-		t.Error("expected age index and one session lookup for the long recording")
+		t.Error("expected Index Only Scan using session_audio_age_cover with Heap Fetches: 0 and one session lookup for the long recording")
 	}
 }
 
@@ -364,5 +369,43 @@ func TestAudioClaimDueRetriesPreserveGlobalOldestFirstOrder(t *testing.T) {
 	claims, _, err = s.ClaimAudio(ctx, t1, 1)
 	if err != nil || len(claims) != 1 || claims[0].ID != "new-retry" {
 		t.Fatalf("expected new-retry next, got %+v, err=%v", claims, err)
+	}
+}
+
+func TestAudioClaimFallsBackWithoutCoverIndex(t *testing.T) {
+	s, _ := testStore(t)
+	ctx := t.Context()
+	now := time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC)
+	if _, err := s.pool.Exec(ctx, `DROP INDEX session_audio_age_cover`); err != nil {
+		t.Fatal(err)
+	}
+	// Insert a full page (>256) of purged rows before one live due session.
+	// Without session_audio_age_cover, fallback audioPageSQL must still advance p.from across the excluded prefix.
+	_, err := s.pool.Exec(ctx, `
+		INSERT INTO queue_tenants(uid) VALUES ('owner');
+		INSERT INTO sessions(uid,session_id,capture_start_s,capture_end_s,revision,flushed,last_result_at,audio_retry_at)
+		SELECT 'owner', n::text, 0, 1, 1, 1, '2026-12-27',
+			CASE WHEN n = 300 THEN '2026-12-27 23:00Z'::timestamptz END
+		FROM generate_series(1,300) n;
+		INSERT INTO session_chunks(uid,session_id,chunk_key,capture_start_s,capture_end_s,
+			state,received_at,object_uri,object_generation,result,staging_purge_at)
+		SELECT 'owner', n::text, n::text, 0, 1, 'complete',
+			'2026-12-15 00:00Z'::timestamptz + n * interval '1 second', 'gs://bucket/p', 7, '{}',
+			CASE WHEN n < 300 THEN '2026-12-27'::timestamptz END
+		FROM generate_series(1,300) n;`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	budget, cancel := context.WithCancel(ctx)
+	cancel()
+	// First short call scans 256 purged rows via post-LIMIT fallback and advances p.from.
+	claims, more, err := s.claimAudio(ctx, budget, now, 8)
+	if err != nil || !more || len(claims) != 0 {
+		t.Fatalf("first fallback page = %+v more=%t err=%v", claims, more, err)
+	}
+	// Second call claims live session 300.
+	claims, more, err = s.ClaimAudio(ctx, now, 8)
+	if err != nil || more || len(claims) != 1 || claims[0].ID != "300" {
+		t.Fatalf("second fallback claim = %+v more=%t err=%v", claims, more, err)
 	}
 }

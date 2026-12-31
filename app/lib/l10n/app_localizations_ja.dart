@@ -15658,7 +15658,8 @@ class AppLocalizationsJa extends AppLocalizations {
   String get permissionPrimingLocationTitle => '出来事があった場所を記録';
 
   @override
-  String get permissionPrimingLocationBody => 'Omiは会話ごとに場所を記録するので、後から場所で検索できます。この設定はいつでも設定から変更できます。';
+  String get permissionPrimingLocationBody =>
+      'Omiは位置情報を使用して、会話が行われた場所を記録し、AIとウェブ検索を利用して、チャットで天気や近くの場所などの現地に合わせた回答を提供します。この設定はいつでも「設定」から変更できます。';
 
   @override
   String get permissionPrimingLocationCta => '位置情報を許可';
@@ -15683,6 +15684,15 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get pairingConnected => '接続済み';
+
+  @override
+  String get pairingEmptyWake => 'ライトが点灯しない場合は、Omiのボタンを一度押してください。それでも点かない場合は、充電してください。';
+
+  @override
+  String get pairingEmptyBlue => '青いライトが点灯している場合は、Omiを別のスマートフォンから切断してください。';
+
+  @override
+  String get pairingEmptyRed => '赤いライトが点灯または点滅している場合は、OmiをiPhoneに近づけてください。';
 
   @override
   String get pairingClosedCheckLight => 'ランプが点いていませんか？ボタンを1回押して電源を入れてください。';
@@ -18357,4 +18367,10 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get batteryFirstChargeUnplugTip => '充電中は、Omiを一時的に充電器から外すまで、測定値が非表示のままになることがあります。';
+
+  @override
+  String get useLocationInChat => 'チャットで位置情報を使用';
+
+  @override
+  String get useLocationInChatDesc => 'Omiチャットやウェブ検索で位置情報を共有し、天気や近くの場所などの現地に合わせた回答を取得します。';
 }

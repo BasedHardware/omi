@@ -848,7 +848,9 @@ export interface Body_create_app_v1_apps_post {
 export interface Body_create_voice_message_stream_v2_voice_messages_post {
   files: Array<string>;
   language?: string | null;
+  location?: string | null;
   source?: string | null;
+  time_zone?: string | null;
 }
 
 export interface Body_import_limitless_data_v1_import_limitless_post {
@@ -1375,6 +1377,14 @@ export interface ChatFileVideo {
 export interface ChatFirstSubject {
   id: string;
   kind: "task" | "goal" | "capture" | "cold_start";
+}
+
+export interface ChatLocationContext {
+  label?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
+  observed_at?: string | null;
+  status: "available" | "off" | "permission_needed" | "unavailable";
 }
 
 export interface ChatMessageCountResponse {
@@ -3734,18 +3744,6 @@ export interface LlmUsageResponse {
   top_features?: Array<LlmUsageFeatureResponse>;
 }
 
-export interface LocationContextConsentResponse {
-  disclosed_providers?: Array<unknown>;
-  enabled: boolean;
-  expires_at?: string | null;
-  purpose?: string;
-}
-
-export interface LocationContextConsentUpdate {
-  disclosure_accepted?: boolean;
-  enabled: boolean;
-}
-
 export interface MaterializableProactiveIntent {
   account_generation: number;
   blocks: Array<QuestionCardSpec | TaskCardSpec | GoalLinkSpec | CaptureLinkSpec | ConversationLinkSpec | MemoryLinkSpec>;
@@ -5664,6 +5662,7 @@ export interface SendMessageRequest {
   context?: PageContext | null;
   device_tools?: Array<string> | null;
   file_ids?: Array<string> | null;
+  location?: ChatLocationContext | null;
   text: string;
   time_zone?: string | null;
 }
@@ -7583,6 +7582,7 @@ export interface OmiApiSchemas {
   "ChatEvidenceReference": ChatEvidenceReference;
   "ChatFileVideo": ChatFileVideo;
   "ChatFirstSubject": ChatFirstSubject;
+  "ChatLocationContext": ChatLocationContext;
   "ChatMessageCountResponse": ChatMessageCountResponse;
   "ChatQuotaUnit": ChatQuotaUnit;
   "ChatRatingResponse": ChatRatingResponse;
@@ -7873,8 +7873,6 @@ export interface OmiApiSchemas {
   "LlmUsageFeatureResponse": LlmUsageFeatureResponse;
   "LlmUsageRecordResponse": LlmUsageRecordResponse;
   "LlmUsageResponse": LlmUsageResponse;
-  "LocationContextConsentResponse": LocationContextConsentResponse;
-  "LocationContextConsentUpdate": LocationContextConsentUpdate;
   "MaterializableProactiveIntent": MaterializableProactiveIntent;
   "MaterializePromptsRequest": MaterializePromptsRequest;
   "MaterializePromptsResponse": MaterializePromptsResponse;
@@ -13114,24 +13112,6 @@ export interface OmiApiPaths {
       operationId: "test_lead_agent_v1_users_lead_agent_test_post";
       responses: {
         "200": LeadAgentTestResponse;
-        "401": void;
-        "422": HTTPValidationError;
-      };
-    };
-  };
-  "/v1/users/location-context-consent": {
-    get: {
-      operationId: "get_location_context_consent_v1_users_location_context_consent_get";
-      responses: {
-        "200": LocationContextConsentResponse;
-        "401": void;
-        "422": HTTPValidationError;
-      };
-    };
-    put: {
-      operationId: "set_location_context_consent_v1_users_location_context_consent_put";
-      responses: {
-        "200": LocationContextConsentResponse;
         "401": void;
         "422": HTTPValidationError;
       };
@@ -21124,7 +21104,7 @@ export async function start_new_owner_offer_endpoint_v1_payments_new_owner_offer
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
-export async function onboarding_paywall_tests_endpoint_v1_payments_onboarding_paywall_tests_post(query: { assign?: boolean, paywall_plan?: boolean }, header: { X_App_Platform?: string, X_App_Build?: string | null, X_App_Version?: string, authorization?: string, X_Device_Id_Hash?: string }, init?: OmiApiClientInit): Promise<OnboardingPaywallTestsResponse> {
+export async function onboarding_paywall_tests_endpoint_v1_payments_onboarding_paywall_tests_post(query: { assign?: boolean, paywall_plan?: boolean, paywall_after_connect?: boolean }, header: { X_App_Platform?: string, X_App_Build?: string | null, X_App_Version?: string, authorization?: string, X_Device_Id_Hash?: string }, init?: OmiApiClientInit): Promise<OnboardingPaywallTestsResponse> {
   const _base = init?.baseURL ?? "";
   const _path = `/v1/payments/onboarding-paywall-tests`;
   const _params = query ? Object.entries(query)
@@ -23678,46 +23658,6 @@ export async function test_lead_agent_v1_users_lead_agent_test_post(header: { au
       ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
       ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
     },
-  });
-  if (!_res.ok) throw new OmiApiError(_res.status, _res);
-  return _res.status === 204 ? (undefined as any) : await _res.json();
-}
-
-export async function get_location_context_consent_v1_users_location_context_consent_get(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<LocationContextConsentResponse> {
-  const _base = init?.baseURL ?? "";
-  const _path = `/v1/users/location-context-consent`;
-  const _search = "";
-  const _res = await fetch(`${_base}${_path}${_search}`, {
-    method: "GET",
-    headers: {
-      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
-      ...init?.headers,
-      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
-      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
-      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
-      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
-    },
-  });
-  if (!_res.ok) throw new OmiApiError(_res.status, _res);
-  return _res.status === 204 ? (undefined as any) : await _res.json();
-}
-
-export async function set_location_context_consent_v1_users_location_context_consent_put(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: LocationContextConsentUpdate, init?: OmiApiClientInit): Promise<LocationContextConsentResponse> {
-  const _base = init?.baseURL ?? "";
-  const _path = `/v1/users/location-context-consent`;
-  const _search = "";
-  const _res = await fetch(`${_base}${_path}${_search}`, {
-    method: "PUT",
-    headers: {
-      ...(body ? { 'Content-Type': 'application/json' } : {}),
-      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
-      ...init?.headers,
-      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
-      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
-      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
-      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
-    },
-    body: body ? JSON.stringify(body) : undefined,
   });
   if (!_res.ok) throw new OmiApiError(_res.status, _res);
   return _res.status === 204 ? (undefined as any) : await _res.json();

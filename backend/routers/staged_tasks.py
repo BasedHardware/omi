@@ -28,7 +28,6 @@ from models.shared import StatusResponse
 from models.staged_task import (
     MigrateConversationItemsResponse,
     PromoteStagedTaskResponse,
-    RestoreLegacyConversationItemsResponse,
     StagedTask,
     StagedTaskListResponse,
 )
@@ -539,19 +538,3 @@ def migrate_conversation_items(
         'has_more': False,
         'next_cursor': None,
     }
-
-
-@router.post(
-    '/v1/action-items/restore-legacy-conversation-items',
-    tags=['action-items'],
-    response_model=RestoreLegacyConversationItemsResponse,
-)
-def restore_legacy_conversation_items(
-    limit: int = Query(default=50, ge=1, le=100),
-    cursor: str | None = Query(default=None, min_length=1, max_length=256),
-    uid: str = Depends(auth.get_current_user_uid),
-):
-    # The old recovery moved rows directly into action_items and bypassed
-    # Candidate authority. Keep the endpoint decodable, permanently inert.
-    del limit, cursor, uid
-    return {'status': 'ok', 'restored': 0, 'skipped_existing': 0, 'has_more': False, 'next_cursor': None}

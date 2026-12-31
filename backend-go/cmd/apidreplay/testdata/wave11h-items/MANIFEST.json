@@ -1,0 +1,45 @@
+{
+  "cases": [
+    {
+      "id": "task-context-wave11h-items-batch-delete",
+      "sha256": "d9be83f4aa018ea1e3f5ec59ee53ef92cd177eb8e74a63421601e39df4b0a8ec"
+    },
+    {
+      "id": "task-context-wave11h-items-batch",
+      "sha256": "a658556b54ed98d906af59df59309b7550985313f9d81c498456470df8707035"
+    },
+    {
+      "id": "task-context-wave11h-items-complete",
+      "sha256": "aa0ea3785a59a57e5d8b49a8334fce2b1feee91c093a679636a7f59fa5df847d"
+    },
+    {
+      "id": "task-context-wave11h-items-create",
+      "sha256": "e8f09032cf13708354f50d2fdcc41e8f9b0621d5152d1d15f72f4ccd4baae1c1"
+    },
+    {
+      "id": "task-context-wave11h-items-delete",
+      "sha256": "7dd8f4bf706182d4b25722db6c222783d5b6ccd5e67d80d2e216ef8b01c520c8"
+    },
+    {
+      "id": "task-context-wave11h-items-edit",
+      "sha256": "ed5e1456e6a4ead7246a6a419e375409c20b038820fcff3dd9ec592b796a9e22"
+    },
+    {
+      "id": "task-context-wave11h-items-sync",
+      "sha256": "7438d0573c3fa5c2171094d736984ecf3f1b5e5f4063d947cef3491a19740546"
+    }
+  ],
+  "python": {
+    "commit": "1bae08bc407d91c79b136f54a0956a65d926f863",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/action_items.py": "79446ec81a4d6ddb0fcf771926746fb809f670f3ef02b5a6557775ea488abc5e",
+    "backend/database/conversations.py": "559d03d5bd879010e442eaaf53d89ff2b2beb8da584c374737ff30183c7e8848",
+    "backend/models/action_item.py": "c0c9c7ee2e79982af9094012b9afc56b67b1a0b33c767283f6cac1e015d2001a",
+    "backend/routers/action_items.py": "b94712ce41f99799bb48e26a5a2bfbe4cd46fd921d100d8c277dce42f14b7195",
+    "backend/utils/action_item_visibility.py": "e02c1a18f8a1553c07c4d1970be13922c8f0d6adcde495b3c8b8b733a955b768"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "task-context-wave11h-items"
+}

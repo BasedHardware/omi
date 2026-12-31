@@ -192,7 +192,7 @@ func prepareUpload(uid string, input []Audio, manifest []IdempotencyKey) ([]Chun
 	for i, in := range input {
 		if len(in.Bytes) == 0 || !(in.Duration > 0 && in.Duration <= 7200) ||
 			math.Abs(in.CaptureStart) >= 1e11 || math.IsNaN(in.CaptureStart) ||
-			(!in.Silent && in.Route != GPU && in.Route != Modulate && in.Route != Soniox) {
+			(!in.Silent && in.Route != GPU && in.Route != Modulate && in.Route != Soniox && in.Route != Cohere) {
 			return nil, nil, ErrPrepareAudio
 		}
 		key := Key(uid, in.CaptureStart, sha256.Sum256(in.Bytes))

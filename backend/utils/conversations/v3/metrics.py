@@ -98,6 +98,8 @@ SET_ASIDE = Counter(
 # Export a baseline before the first deletion or unreadable backfill source.
 for _outcome in ('set_aside', 'left'):
     SET_ASIDE.labels('source_deleted', _outcome)
+# Count confirmed target retries once per committed window, including shared recordings.
+TARGET_DELETED = SET_ASIDE.labels('target_deleted', 'terminal')
 for _stopped in ('under_a_day', 'over_a_day'):
     BLOCKED.labels('backfill_source_unreadable', _stopped)
 

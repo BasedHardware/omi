@@ -11,6 +11,7 @@ import math
 import time
 import wave
 from collections import Counter as Tally
+from contextlib import suppress
 from dataclasses import dataclass
 from random import random
 from threading import Condition
@@ -724,6 +725,7 @@ class Save:
         self.states: dict[str, str] = {}  # What is still to be recorded.
         self.unchecked: list[tuple[str, Any]] = []  # Written since the owner's settings were last read.
         self.written_spans: list[tuple[str, Any, float, float]] = []  # Written since the last live cut check.
+        self.owed_cuts: dict[tuple[str, int], str] = {}
 
     def allow_cut(self) -> None:
         """Live cut-span and audio-erasure re-check for non-guard saves; fail closed on missing rows."""
@@ -839,21 +841,32 @@ class Save:
                 self.written_spans = []
             return False
         remaining = list(surviving)
+        for _, blob, _, _ in doomed:
+            key = (blob.name, blob.generation)
+            if key not in self.owed_cuts:
+                self.owed_cuts[key] = session_audio_purge_jobs.owe_cut(self.uid, self.target, blob)
         erased_entries = []
         try:
             with storage.audio_purge_gate(self.uid):
-                for index, entry in enumerate(doomed):
+                for entry in doomed:
                     _, blob, _, _ = entry
                     try:
                         audio_purge.delete_generation(blob)
                     except NotFound:
                         pass
-                    except BaseException:
-                        remaining.extend(doomed[index:])
-                        raise
+                    job_id = self.owed_cuts.pop((blob.name, blob.generation), None)
+                    if job_id is not None:
+                        try:
+                            session_audio_purge_jobs.retire(job_id)
+                        except Exception as error:
+                            logger.warning(
+                                'event=go_session_audio outcome=retire_cut_failed exception_type=%s',
+                                type(error).__name__,
+                            )
                     erased_entries.append(entry)
         finally:
-            self.written_spans = remaining if (not clear or len(erased_entries) < len(doomed)) else []
+            remaining.extend(doomed[len(erased_entries) :])
+            self.written_spans = remaining if not clear or self.owed_cuts else []
             if erased_entries:
                 relist = 'skipped' if go_session_audio_listing.old_recording(self.row) else self._relist()
                 erased = {key for key, _, _, _ in erased_entries}
@@ -866,6 +879,9 @@ class Save:
 
     def run(self, pieces) -> tuple[str, dict[str, str]]:
         """The outcome, and the piece states that are still to be recorded."""
+        return self._run_checked(pieces)
+
+    def _run_checked(self, pieces):
         try:
             outcome = self._run(pieces)
         except BaseException:
@@ -1130,3 +1146,20 @@ def erase_saved_audio(uid: str, conversation_ids: list[str]) -> None:
     with storage.audio_purge_gate(uid):
         for conversation_id in conversation_ids:
             storage.delete_conversation_chunks(uid, conversation_id)
+
+
+def erase_cut_generation(uid: str, cut: dict[str, Any], *, firestore_client: Any = None) -> None:
+    """Erase one uploaded chunk generation blocked by a concurrent cut, for ``session_audio_purge_jobs``."""
+    bucket = storage.get_private_cloud_sync_bucket()
+    cid, name, version = cut['cid'], cut['name'], cut['generation']
+    if bucket.name != cut['bucket'] or not name.startswith(f'chunks/{uid}/{cid}/') or not version:
+        raise ValueError('invalid cut purge target')
+    with storage.audio_purge_gate(uid):
+        blob = bucket.blob(name, generation=version)
+        with suppress(NotFound):
+            blob.reload(if_generation_match=version)  # Pin the metageneration for the guarded delete.
+            audio_purge.delete_generation(blob)
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    row = client.collection('users').document(uid).collection('conversations').document(cid).get().to_dict()
+    if row and not row.get('deleted') and not go_session_audio_listing.old_recording(row):
+        record_projection_rebuild.mark_due(uid, cid)

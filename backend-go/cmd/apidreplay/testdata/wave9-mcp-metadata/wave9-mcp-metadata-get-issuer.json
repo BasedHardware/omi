@@ -1,0 +1,80 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "env": {
+      "MCP_AUTHORIZATION_SERVER_URL": "https://issuer.example.test",
+      "MCP_RESOURCE_URL": "https://resource.example.test/v1/mcp/sse/"
+    },
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave9-mcp-metadata-get-issuer",
+  "normalize": [],
+  "python": {
+    "commit": "74fdff5830d426ed4b047e6acecdfc7e1beb9018",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave9-mcp-metadata.get-issuer"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "authorization_endpoint": "https://issuer.example.test/authorize",
+      "authorization_response_iss_parameter_supported": true,
+      "client_id_metadata_document_supported": true,
+      "code_challenge_methods_supported": [
+        "S256"
+      ],
+      "grant_types_supported": [
+        "authorization_code",
+        "refresh_token"
+      ],
+      "issuer": "https://issuer.example.test",
+      "response_types_supported": [
+        "code"
+      ],
+      "scopes_supported": [
+        "memories.read",
+        "memories.write",
+        "conversations.read",
+        "action_items.read",
+        "action_items.write",
+        "goals.read",
+        "chat.read",
+        "screen_activity.read",
+        "people.read",
+        "people.rename",
+        "people.cleanup"
+      ],
+      "token_endpoint": "https://issuer.example.test/token",
+      "token_endpoint_auth_methods_supported": [
+        "client_secret_post",
+        "none"
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 0,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "wave9-mcp-metadata",
+  "when": {
+    "headers": [],
+    "method": "GET",
+    "path": "/.well-known/oauth-authorization-server",
+    "query": []
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "cases": [
+    {
+      "id": "wave9-tsp-email-get",
+      "sha256": "e45f5952bd5462d0686a861309245f9f0577379a4068a6f71cf29cd9e0e7521b"
+    }
+  ],
+  "python": {
+    "commit": "4ceed9b4db6485e21e59e1fc17f12626d309e777",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/routers/email_preferences.py": "8d18d8cff11a97c44f6d72aa250063d673c8db275d1f76586fd18bd2922de2eb",
+    "backend/utils/email/lifecycle.py": "d290c6bac56613405fae95a2d2c512f43d7779fc1ac8e4d0b80e3bf85eff1983"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave9-tsp-email"
+}

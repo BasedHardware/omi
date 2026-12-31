@@ -1,0 +1,67 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave9-integrations-messaging-links",
+  "normalize": [],
+  "python": {
+    "commit": "628286b1516de1a29451bfc9432942aeaa784c1a",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave9-integrations.messaging-links"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "availability": {
+        "imessage": {
+          "available": false,
+          "reason": "channel_disabled",
+          "waitlisted": false
+        },
+        "telegram": {
+          "available": false,
+          "reason": "channel_disabled",
+          "waitlisted": false
+        },
+        "whatsapp": {
+          "available": false,
+          "reason": "channel_disabled",
+          "waitlisted": false
+        }
+      },
+      "links": []
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "wave9-integrations",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/messaging/links",
+    "query": []
+  }
+}

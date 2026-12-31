@@ -15,6 +15,9 @@ const reasonAttentionMissing apix.Reason = "attention_item_missing"
 // ErrAttentionMissing reports that the owner's attention row does not exist.
 var ErrAttentionMissing = errors.New("attention item missing")
 
+// ErrAttentionVisibility indicates that source markers could not be verified.
+var ErrAttentionVisibility = errors.New("attention markers unavailable")
+
 // AttentionStore mutates the owner's processing attention ledger.
 type AttentionStore interface {
 	ListAttention(context.Context, apix.Call, bool, int) ([]AttentionItem, error)
@@ -29,7 +32,9 @@ func dismissAttention(store AttentionStore) apix.Route {
 			return in.Path("item_id"), nil
 		}, func(ctx context.Context, call apix.Call, id string) (struct{}, error) {
 			err := store.DismissAttention(ctx, call, id)
-			if errors.Is(err, ErrAttentionMissing) {
+			if errors.Is(err, ErrAttentionVisibility) {
+				err = &apix.Error{Status: 503, Reason: reasonAttentionVisibility, Header: map[string]string{"Retry-After": "2"}, Detail: map[string]string{"code": "conversation_processing_retryable", "message": "Conversation processing is temporarily unavailable. Please retry."}}
+			} else if errors.Is(err, ErrAttentionMissing) {
 				err = &apix.Error{Status: 404, Reason: reasonAttentionMissing, Detail: "Attention item not found"}
 			}
 			return struct{}{}, err
@@ -39,6 +44,7 @@ func dismissAttention(store AttentionStore) apix.Route {
 
 // AttentionItem is the client projection of a summary failure.
 type AttentionItem struct {
+	StoredID       string         `json:"-" firestore:"-"` // Legacy conversation ID for deletion checks.
 	ID             string         `json:"id" firestore:"id"`
 	Kind           string         `json:"kind" firestore:"kind"`
 	ConversationID string         `json:"conversation_id" firestore:"conversation_id"`
@@ -65,9 +71,10 @@ type SeenSelection struct {
 }
 
 type attentionPage struct {
-	Enabled bool            `json:"enabled"`
-	Items   []AttentionItem `json:"items"`
-	Unseen  int             `json:"unseen_count"`
+	Incomplete bool            `json:"incomplete,omitempty"`
+	Enabled    bool            `json:"enabled"`
+	Items      []AttentionItem `json:"items"`
+	Unseen     int             `json:"unseen_count"`
 }
 
 func attentionRoutes(store AttentionStore) []apix.Route {
@@ -83,13 +90,25 @@ func attentionRoutes(store AttentionStore) []apix.Route {
 						unseen++
 					}
 				}
-				return attentionPage{Enabled: true, Items: items, Unseen: unseen}, err
-			}, jsonResponse[attentionPage])},
+				partial := errors.Is(err, ErrAttentionVisibility)
+				if partial {
+					err = nil
+				}
+				return attentionPage{Enabled: true, Items: items, Unseen: unseen, Incomplete: partial}, err
+			}, attentionResponse)},
 		{Method: "POST", Pattern: "/v1/attention-items/seen", Policy: focusPolicy(128 << 10), Handle: apix.Typed(decodeSeen,
 			func(ctx context.Context, call apix.Call, selection SeenSelection) (struct{}, error) {
 				return struct{}{}, store.MarkAttentionSeen(ctx, call, selection)
 			}, func(struct{}) apix.Output { return apix.Output{Status: 204} })},
 	}
+}
+
+func attentionResponse(page attentionPage) apix.Output {
+	out := jsonResponse(page)
+	if page.Incomplete {
+		out.Header = map[string]string{"Cache-Control": "no-store"}
+	}
+	return out
 }
 
 func decodeSeen(in apix.Input) (SeenSelection, *apix.Error) {

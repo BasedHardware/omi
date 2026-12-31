@@ -1,0 +1,102 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "env": {
+      "LIFECYCLE_EMAIL_SIGNING_SECRET": "test-lifecycle-signing-0123456789abcdef"
+    },
+    "firestore": {
+      "users/uid-test-email": {
+        "fields": {
+          "email_preferences": {
+            "mapValue": {
+              "fields": {
+                "weekly": {
+                  "booleanValue": true
+                }
+              }
+            }
+          },
+          "name": {
+            "stringValue": "Recipient"
+          }
+        }
+      },
+      "users/uid-test-left": {
+        "fields": {
+          "meeting_note_screenshots_enabled": {
+            "booleanValue": true
+          },
+          "name": {
+            "stringValue": "left"
+          }
+        }
+      },
+      "users/uid-test-right": {
+        "fields": {
+          "meeting_note_screenshots_enabled": {
+            "booleanValue": true
+          },
+          "name": {
+            "stringValue": "right"
+          }
+        }
+      },
+      "users/uid-test-w1": {
+        "fields": {
+          "name": {
+            "stringValue": "Owner"
+          },
+          "time_zone": {
+            "stringValue": "Europe/Berlin"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave9-tsp-email-get",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "4ceed9b4db6485e21e59e1fc17f12626d309e777",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave9-tsp-email.get"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "$text": "<html><body><h1>Unsubscribe from Omi emails?</h1><p>You will stop receiving onboarding and re-engagement email. This does not affect email you ask for, or your account.</p><form method=\"post\" action=\"/email/unsubscribe?token=dWlkLXRlc3QtZW1haWw.EZFWLdGMojCo543tsBK8df0Dgw6Y1a_Wi5xE8UljD7M\"><button type=\"submit\">Unsubscribe</button></form></body></html>"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 0,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "text/html; charset=utf-8"
+    },
+    "status": 200
+  },
+  "unit": "wave9-tsp-email",
+  "when": {
+    "headers": [],
+    "method": "GET",
+    "path": "/email/unsubscribe",
+    "query": [
+      [
+        "token",
+        "dWlkLXRlc3QtZW1haWw.EZFWLdGMojCo543tsBK8df0Dgw6Y1a_Wi5xE8UljD7M"
+      ]
+    ]
+  }
+}

@@ -3,9 +3,8 @@
 Covers:
 1. Redis token storage (store, get, accept tracking)
 2. Share endpoint validates ownership
-3. Public endpoint exposes only description + due_at
-4. Accept endpoint prevents self-accept and duplicate accept
-5. Completion notification fires for shared tasks
+3. Accept endpoint prevents self-accept and duplicate accept
+4. Completion notification fires for shared tasks
 """
 
 import json
@@ -21,7 +20,6 @@ import database.redis_db as redis_db
 import routers.action_items as action_items_router
 from routers.action_items import (
     share_action_items,
-    get_shared_action_items,
     accept_shared_action_items,
     toggle_action_item_completion,
     ShareTasksRequest,
@@ -95,50 +93,6 @@ class TestShareEndpoint:
                 assert False, "Should have raised HTTPException"
             except Exception as e:
                 assert e.status_code == 500
-
-
-class TestPublicGetEndpoint:
-    """GET /v1/action-items/shared/{token}"""
-
-    def test_expired_token_returns_404(self):
-        with patch("routers.action_items.redis_db") as mock_redis:
-            mock_redis.get_task_share.return_value = None
-            try:
-                get_shared_action_items("expired_tok")
-                assert False, "Should have raised HTTPException"
-            except Exception as e:
-                assert e.status_code == 404
-
-    def test_public_endpoint_only_exposes_description_and_due(self, monkeypatch):
-        """Public endpoint must NOT leak conversation_id or internal fields."""
-        monkeypatch.setattr(conversation_markers, 'deleted_ids', lambda *a, **kw: set())
-        with patch("routers.action_items.redis_db") as mock_redis, patch(
-            "routers.action_items.action_items_db"
-        ) as mock_db:
-            mock_redis.get_task_share.return_value = {
-                "uid": "u1",
-                "display_name": "Alice",
-                "task_ids": ["t1"],
-            }
-            mock_db.get_action_item.return_value = {
-                "id": "t1",
-                "description": "Ship feature",
-                "due_at": "2026-02-15",
-                "conversation_id": "SHOULD_NOT_LEAK",
-                "completed": True,
-                "is_locked": False,
-            }
-
-            result = get_shared_action_items("valid_tok")
-
-        assert result["sender_name"] == "Alice"
-        assert len(result["tasks"]) == 1
-        task = result["tasks"][0]
-        assert task["description"] == "Ship feature"
-        assert task["due_at"] == "2026-02-15"
-        assert "conversation_id" not in task
-        assert "completed" not in task
-        assert "is_locked" not in task
 
 
 class TestAcceptEndpoint:
@@ -456,45 +410,6 @@ class TestShareRejectsLocked:
                 assert e.status_code == 402
 
 
-class TestPublicPreviewSkipsLocked:
-    """Gap 2: GET /v1/action-items/shared/{token} must skip locked items."""
-
-    def test_public_preview_skips_locked_items(self):
-        with patch("routers.action_items.redis_db") as mock_redis, patch(
-            "routers.action_items.action_items_db"
-        ) as mock_db:
-            mock_redis.get_task_share.return_value = {
-                "uid": "u1",
-                "display_name": "Alice",
-                "task_ids": ["t1", "t2"],
-            }
-            mock_db.get_action_item.side_effect = [
-                {"id": "t1", "description": "Visible", "due_at": None, "is_locked": False},
-                {"id": "t2", "description": "Hidden", "due_at": None, "is_locked": True},
-            ]
-
-            result = get_shared_action_items("valid_tok")
-
-        assert result["count"] == 1
-        assert result["tasks"][0]["description"] == "Visible"
-
-    def test_public_preview_all_locked_returns_empty(self):
-        with patch("routers.action_items.redis_db") as mock_redis, patch(
-            "routers.action_items.action_items_db"
-        ) as mock_db:
-            mock_redis.get_task_share.return_value = {
-                "uid": "u1",
-                "display_name": "Alice",
-                "task_ids": ["t1"],
-            }
-            mock_db.get_action_item.return_value = {"id": "t1", "description": "Secret", "is_locked": True}
-
-            result = get_shared_action_items("valid_tok")
-
-        assert result["count"] == 0
-        assert result["tasks"] == []
-
-
 class TestAcceptSkipsLocked:
     """Gap 4: POST /v1/action-items/accept must skip locked items."""
 
@@ -763,7 +678,7 @@ class TestSyncBatchSkipsLocked:
         )
 
 
-def test_shared_preview_and_accept_use_senders_live_markers(monkeypatch):
+def test_accept_uses_senders_live_markers(monkeypatch):
     store = MagicMock()
     share = MagicMock()
     share.get_task_share.return_value = {'uid': 'sender', 'task_ids': ['linked', 'own'], 'display_name': 'Sender'}
@@ -779,14 +694,11 @@ def test_shared_preview_and_accept_use_senders_live_markers(monkeypatch):
     markers = MagicMock(return_value={'removed'})
     monkeypatch.setattr(conversation_markers, 'deleted_ids', markers)
 
-    assert get_shared_action_items('token')['tasks'] == [{'description': 'visible', 'due_at': None}]
     assert accept_shared_action_items(AcceptSharedTasksRequest(token='token'), uid='recipient')['count'] == 1
     recipient, copies = store.create_action_items_batch.call_args.args
     assert recipient == 'recipient'
     assert [(task['description'], task['shared_from']['original_task_id']) for task in copies] == [('visible', 'own')]
-    assert (
-        markers.call_args_list == [call('sender', ['removed'], budget=None, client=None, compact=False, merged=ANY)] * 2
-    )
+    markers.assert_called_once_with('sender', ['removed'], budget=None, client=None, compact=False, merged=ANY)
     action_items_router.upsert_action_item_vector.assert_called_once_with('recipient', 'copy', 'visible')
 
 
@@ -824,12 +736,12 @@ def test_marked_only_share_cannot_claim_a_token(monkeypatch):
     monkeypatch.setattr(action_items_router.action_items_db, 'get_action_item', lambda uid, key: original)
     markers = MagicMock(return_value={'removed'})
     monkeypatch.setattr(conversation_markers, 'deleted_ids', markers)
-    assert get_shared_action_items('token')['tasks'] == []
     with pytest.raises(action_items_router.HTTPException) as error:
         accept_shared_action_items(AcceptSharedTasksRequest(token='token'), uid='recipient')
     assert error.value.status_code == 404
     share.try_accept_task_share.assert_not_called()
     markers.side_effect = conversation_markers.ConversationMarkersUnavailable()
     with pytest.raises(action_items_router.HTTPException) as unavailable:
-        get_shared_action_items('token')
+        accept_shared_action_items(AcceptSharedTasksRequest(token='token'), uid='recipient')
     assert unavailable.value.status_code == 503
+    share.try_accept_task_share.assert_not_called()

@@ -234,14 +234,15 @@ class OnDeviceRunner with WidgetsBindingObserver {
 
   Future<void> run({bool transcribeNow = false, bool forceOverflowScan = false}) async {
     if (!controller.runnerEnabled) return;
-    final backoff = _backoffUntil;
-    if (backoff != null && now().isBefore(backoff)) return;
     // Rechecked every run (cached for ten minutes), here and in the Android background worker.
     if (!await OnDeviceRunnerGate.enabled()) {
       await controller.deactivateForKill();
       return;
     }
     if (controller.phoneFirstActive) await controller.refreshPhoneFirst();
+    // Only after the refresh: a paused upload must not freeze what sync advertises.
+    final backoff = _backoffUntil;
+    if (backoff != null && now().isBefore(backoff)) return;
     if (_busy) {
       await _runDone?.future;
       return;
@@ -375,13 +376,15 @@ class OnDeviceRunner with WidgetsBindingObserver {
           // [_process] already gave the refused recording its own wait.
           groupError = error.runtimeType.toString();
         } on Exception catch (error) {
-          // A group whose own audio cannot be transcribed (no speech, unreadable or missing bytes)
-          // never blocks the rest: it waits 30 min, doubling to a day, with its audio untouched.
+          // A group whose own audio cannot be transcribed (no speech, unreadable or missing bytes,
+          // or a failed native engine call, such as iOS without the offline speech pack) never
+          // blocks the rest: it waits 30 min, doubling to a day, with its audio untouched.
           // Anything else (network, server, cancellation) ends the run as before.
           final quarantinedChunk = error is SherpaDecodeQuarantined && error.scope == SherpaQuarantineScope.chunk;
           if (error is! OnDeviceNoSpeech &&
               error is! FormatException &&
               error is! FileSystemException &&
+              !(error is PlatformException && error.code == 'ON_DEVICE_FAILED') &&
               !quarantinedChunk) {
             rethrow;
           }

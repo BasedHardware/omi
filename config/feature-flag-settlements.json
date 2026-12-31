@@ -74,6 +74,7 @@
   "account_analytics_erase": "2027-01-01",
   "account_purge_parallel": "2027-01-01",
   "audio_resend": "2027-01-01",
+  "batch_cohere_lane": "2027-01-06",
   "capture-stall-nudge-v1": "2026-12-11",
   "chat-agent-handoff": "2027-01-03",
   "client_telemetry_transport_shadow": "2026-10-20",
