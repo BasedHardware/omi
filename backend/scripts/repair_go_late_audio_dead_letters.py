@@ -122,9 +122,11 @@ def recording_skip(row, job_id, job):
 
 
 def deleted_part_inside(card, recordings):
-    """The owner deleted part of one of the card's recordings between the card's start and end (unknown times count)."""
+    """The owner deleted or send-blocked part of one of the card's recordings during the card (unknown times count)."""
+    from database.recording_cuts import SEND_BLOCKED
+
     start, end = utc(card.get('started_at')), utc(card.get('finished_at'))
-    for span in [span for row in recordings for span in row.get('deleted_spans') or []]:
+    for span in [span for row in recordings for key in ('deleted_spans', SEND_BLOCKED) for span in row.get(key) or []]:
         a, b = utc(span.get('start')), utc(span.get('end'))
         if None in (start, end, a, b) or (a < end and b > start):
             return True

@@ -297,11 +297,12 @@ DELETED = {
 
 
 @pytest.mark.parametrize('source', ['rec', 'rec2'])
+@pytest.mark.parametrize('field', ['deleted_spans', 'send_blocked_spans'])
 @pytest.mark.parametrize('span', [DELETED, {**DELETED, 'end': None}])
-def test_card_with_a_deleted_part_inside_it_is_left(source, span):
+def test_card_with_a_deleted_part_inside_it_is_left(source, field, span):
     client = store(card_row=card(v3_recording_ids=['rec', 'rec2']))
     client.rows[OTHER] = recording(finalization_status='completed')
-    client.rows[('users', 'u', 'conversations', source)]['deleted_spans'] = [span]
+    client.rows[('users', 'u', 'conversations', source)][field] = [span]
     before = {path: dict(value) for path, value in client.rows.items()}
     report = go(client)
     assert report['recordings'] == {'skipped_no_cards': 1} and report['cards_left_deleted_part'] == 1
