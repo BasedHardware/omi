@@ -125,6 +125,7 @@ allowlist before any client opens.
 | app-tasks | 1 | 1 | 1 | 1 | 1 |
 | appscatalog | 15 | 15 | 15 | 15 | 15 |
 | authsession | 5 | 0 | 0 | 0 | 0 |
+| calendar-onboarding | 2 | 0 | 0 | 0 | 0 |
 | candidate-accept | 1 | 0 | 0 | 0 | 0 |
 | candidate-create | 2 | 0 | 0 | 0 | 0 |
 | chat-data | 10 | 6 | 2 | 6 | 2 |

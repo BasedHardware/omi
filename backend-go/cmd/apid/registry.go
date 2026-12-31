@@ -42,6 +42,7 @@ func requiresRedis(name string) bool {
 		"app-keys",
 		"app-oauth",
 		"app-personas",
+		"calendar-onboarding",
 		"chat-sessions",
 		"conversation-entities",
 		"conversations",
