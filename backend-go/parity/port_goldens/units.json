@@ -1076,7 +1076,9 @@
         "backend/models/structured.py",
         "backend/routers/conversations.py"
       ],
-      "routes": ["DELETE /v1/conversations/{conversation_id}/action-items"]
+      "routes": [
+        "DELETE /v1/conversations/{conversation_id}/action-items"
+      ]
     },
     "convwrite": {
       "python_sources": [
@@ -1931,6 +1933,16 @@
         "HEAD /.well-known/oauth-protected-resource/v1/mcp/sse"
       ],
       "rules": []
+    },
+    "calendar-onboarding": {
+      "python_sources": [
+        "backend/routers/calendar_onboarding.py",
+        "backend/database/users.py"
+      ],
+      "routes": [
+        "POST /v1/calendar/onboarding/reset",
+        "POST /v1/calendar/onboarding/skip"
+      ]
     }
   },
   "version": 1
