@@ -3098,8 +3098,8 @@ class AnalyticsManager {
   }
 
   void connectDevicePageOpened() => const TypedEvents().emit(const ConnectDevicePageOpened());
-
-  void getOmiDeviceClicked() => const TypedEvents().emit(const GetOmiDeviceClicked());
+  void getOmiDeviceClicked({required GetOmiDeviceClickedSource source}) =>
+      const TypedEvents().emit(GetOmiDeviceClicked(source: source));
 
   void connectionGuideOpened() => const TypedEvents().emit(const ConnectionGuideOpened());
 
