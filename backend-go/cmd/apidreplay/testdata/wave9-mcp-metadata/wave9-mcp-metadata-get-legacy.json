@@ -1,0 +1,69 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "env": {
+      "MCP_AUTHORIZATION_SERVER_URL": "https://issuer.example.test",
+      "MCP_RESOURCE_URL": "https://resource.example.test/v1/mcp/sse/"
+    },
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave9-mcp-metadata-get-legacy",
+  "normalize": [],
+  "python": {
+    "commit": "74fdff5830d426ed4b047e6acecdfc7e1beb9018",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave9-mcp-metadata.get-legacy"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "authorization_servers": [
+        "https://issuer.example.test"
+      ],
+      "bearer_methods_supported": [
+        "header"
+      ],
+      "resource": "https://resource.example.test/v1/mcp/sse",
+      "resource_documentation": "https://docs.omi.me/doc/developer/mcp/setup",
+      "scopes_supported": [
+        "memories.read",
+        "memories.write",
+        "conversations.read",
+        "action_items.read",
+        "action_items.write",
+        "goals.read",
+        "chat.read",
+        "screen_activity.read",
+        "people.read",
+        "people.rename",
+        "people.cleanup"
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 0,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "wave9-mcp-metadata",
+  "when": {
+    "headers": [],
+    "method": "GET",
+    "path": "/.well-known/oauth-protected-resource/v1/mcp/sse",
+    "query": []
+  }
+}

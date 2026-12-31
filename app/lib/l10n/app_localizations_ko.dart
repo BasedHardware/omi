@@ -15670,7 +15670,8 @@ class AppLocalizationsKo extends AppLocalizations {
   String get permissionPrimingLocationTitle => '어떤 일이 어디서 있었는지 기억하세요';
 
   @override
-  String get permissionPrimingLocationBody => 'Omi는 각 대화가 이루어진 장소를 기록하므로 나중에 장소별로 찾을 수 있습니다. 언제든 설정에서 변경할 수 있습니다.';
+  String get permissionPrimingLocationBody =>
+      'Omi는 위치 정보를 사용해 대화가 이루어진 장소를 기록하고, AI와 웹 검색을 통해 채팅에서 날씨나 주변 장소 같은 현지 맞춤 답변을 제공합니다. 언제든지 설정에서 변경할 수 있습니다.';
 
   @override
   String get permissionPrimingLocationCta => '위치 허용';
@@ -18376,4 +18377,10 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get batteryFirstChargeUnplugTip => '충전 중에는 Omi를 충전기에서 잠시 분리하기 전까지 측정값이 숨겨진 상태로 유지될 수 있습니다.';
+
+  @override
+  String get useLocationInChat => '채팅에서 위치 사용';
+
+  @override
+  String get useLocationInChatDesc => '날씨나 주변 장소 같은 현지 답변을 위해 Omi 채팅과 웹 검색에 위치를 공유합니다.';
 }

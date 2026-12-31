@@ -100,7 +100,6 @@ backend-main:http:GET:/v1/conversations/{conversation_id}/recording
 backend-main:http:GET:/v1/conversations/{conversation_id}/shared
 backend-main:http:GET:/v1/conversations/{conversation_id}/suggested-apps
 backend-main:http:GET:/v1/conversations/{conversation_id}/transcripts
-backend-main:http:GET:/v1/daily-summaries/{summary_id}/shared
 backend-main:http:GET:/v1/dev/keys
 backend-main:http:GET:/v1/dev/user/action-items
 backend-main:http:GET:/v1/dev/user/conversations
@@ -202,7 +201,6 @@ backend-main:http:GET:/v2/apps
 backend-main:http:GET:/v2/apps/capability/{capability_id}/grouped
 backend-main:http:GET:/v2/apps/search
 backend-main:http:GET:/v2/chat-sessions
-backend-main:http:GET:/v2/chat-sessions/{session_id}
 backend-main:http:GET:/v2/desktop/messages
 backend-main:http:GET:/v2/integrations/asana/callback
 backend-main:http:GET:/v2/integrations/clickup/callback

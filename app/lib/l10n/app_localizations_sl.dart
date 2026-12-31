@@ -15929,7 +15929,7 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'Omi zabeleži, kje je potekal posamezen pogovor, da ga lahko pozneje najdete po kraju. To lahko kadar koli spremenite v nastavitvah.';
+      'Omi uporablja vašo lokacijo za beleženje, kje so potekali pogovori, in za podajanje lokalnih odgovorov v klepetu (npr. vreme in bližnji kraji) z uporabo UI in spletnega iskanja. To lahko kadar koli spremenite v Nastavitvah.';
 
   @override
   String get permissionPrimingLocationCta => 'Dovoli dostop do lokacije';
@@ -18683,4 +18683,11 @@ class AppLocalizationsSl extends AppLocalizations {
   @override
   String get batteryFirstChargeUnplugTip =>
       'Med polnjenjem odčitek lahko ostane skrit, dokler Omi na kratko ne odstranite s polnilnika.';
+
+  @override
+  String get useLocationInChat => 'Uporabi lokacijo v klepetu';
+
+  @override
+  String get useLocationInChatDesc =>
+      'Delite svojo lokacijo s klepetom Omi in spletnim iskanjem za lokalne odgovore, kot so vreme in bližnji kraji.';
 }

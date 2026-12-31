@@ -12342,7 +12342,7 @@
     "firstMemoryFreeTalkTitle": "Ikuwento sa Omi ang linggo mo",
     "onTheWayMovingFromOmi": "Inililipat ang audio mula sa Omi mo papunta sa phone na ito. Lalabas ang mga pag-uusap habang dumarating ang mga ito.",
     "pairingConnectFailed": "Hindi makakonekta. Tiyaking pula ang ilaw nito at nasa tabi ito ng iyong telepono, o pumili ng ibang device.",
-    "permissionPrimingLocationBody": "Itinatala ng Omi kung saan naganap ang bawat pag-uusap para mahanap mo ito sa ibang pagkakataon ayon sa lugar. Puwede mo itong baguhin anumang oras sa Mga Setting.",
+    "permissionPrimingLocationBody": "Ginagamit ng Omi ang iyong lokasyon para itala kung saan naganap ang mga pag-uusap at para magbigay ng mga lokal na sagot sa chat (tulad ng panahon at mga kalapit na lugar) gamit ang AI at web search. Maaari mo itong palitan anumang oras sa Mga Setting.",
     "deviceOnboardingEndConversationSaved": "Na-save. Nagsimula na ang bagong pag-uusap.",
     "permissionPrimingNotificationsCta": "Payagan ang mga notification",
     "localAudioKeepUntilDeleted": "Hanggang burahin mo",
@@ -13026,5 +13026,7 @@
     "batteryFirstChargeReliableValue": "Humigit-kumulang 20–30 minuto sa charger",
     "batteryFirstChargeFullLabel": "Buong charge",
     "batteryFirstChargeFullValue": "Humigit-kumulang 45–60 minuto",
-    "batteryFirstChargeUnplugTip": "Habang nagcha-charge, maaaring manatiling nakatago ang reading hanggang saglit mong alisin ang Omi sa charger."
+    "batteryFirstChargeUnplugTip": "Habang nagcha-charge, maaaring manatiling nakatago ang reading hanggang saglit mong alisin ang Omi sa charger.",
+    "useLocationInChat": "Gamitin ang lokasyon sa chat",
+    "useLocationInChatDesc": "Ibahagi ang iyong lokasyon sa Omi chat at web search para sa mga lokal na sagot tulad ng panahon at mga kalapit na lugar."
 }
