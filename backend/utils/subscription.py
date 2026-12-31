@@ -1674,14 +1674,7 @@ PAID_RENEWAL_GRACE_SECONDS = 86400
 
 def _renewing_plan(uid, stored, now, firestore_client):
     if stored is _UNRESOLVED:
-        # A caller supplied only the effective plan. Respect substituted readers.
-        if users_db.get_existing_user_subscription is users_db._DEFAULT_GET_EXISTING_USER_SUBSCRIPTION:
-            stored, _ = users_db.get_existing_user_subscription_and_fields_cached(
-                uid, (), firestore_client=firestore_client
-            )
-        else:
-            kwargs = {} if firestore_client is None else {'firestore_client': firestore_client}
-            stored = users_db.get_existing_user_subscription(uid, **kwargs)
+        stored = users_db.get_cached_existing_user_subscription(uid, firestore_client=firestore_client)
     if (
         stored is not None
         and is_paid_plan(stored.plan)

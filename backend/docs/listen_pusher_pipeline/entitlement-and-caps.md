@@ -27,7 +27,7 @@ only gates phone-first uploads. Both use the same UID bucket and deny takes prio
 
 An active paid subscription without scheduled cancellation keeps its paid
 limits while its period end is missing or less than 24 hours past due.
-Sync honors this renewal grace directly in both rollout scopes.
+Sync honors this [renewal grace](changes/2026-12-31-paid-renewal-grace.md) directly in both rollout scopes.
 
 Under the full policy Basic has no recurring
 cloud seconds. A verified declined first trial charge grants 48 hours once,
