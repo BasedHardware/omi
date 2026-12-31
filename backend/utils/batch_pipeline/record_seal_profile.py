@@ -6,6 +6,7 @@ from collections import Counter
 from contextlib import contextmanager
 from contextvars import ContextVar
 import time
+from typing import TypedDict
 
 from utils.batch_pipeline.record_seal_reasons import PROOF_REASONS
 
@@ -55,6 +56,14 @@ READ_ERRORS = (
 _current: ContextVar[RowProfile | None] = ContextVar('record_seal_profile', default=None)
 
 
+class RowProfileSnapshot(TypedDict):
+    stage: str
+    stage_ms: dict[str, int]
+    chunks: int
+    bytes: int
+    metadata_reloads: int
+
+
 class RowProfile:
     def __init__(self, started, progress=lambda _: None, clock=time.monotonic):
         self.clock, self.progress = clock, progress
@@ -64,7 +73,7 @@ class RowProfile:
         self.decode_status = 'not_reached'
         self.chunks = self.bytes = self.metadata_reloads = 0
 
-    def snapshot(self):
+    def snapshot(self) -> RowProfileSnapshot:
         timings = dict(self.timings)
         timings[self.stage] += max(0, self.clock() - self.since)
         return {

@@ -18,7 +18,7 @@ from database.record_pushd_inventory import count_receipt, marked_paths, reconci
 from database.batch_pipeline_store import FirestoreStore
 from database.guarded_scan import GuardedScan, Outcome
 from utils.batch_pipeline.artifact_policy import artifacts_for
-from utils.batch_pipeline import record_seal_repair
+from utils.batch_pipeline import record_seal_profile, record_seal_repair
 from utils.batch_pipeline.record_seal_budget import BudgetExhausted, SweepBudget
 from utils.batch_pipeline.record_producer_proof import (
     NAMESPACE,
@@ -62,6 +62,9 @@ class SweepReport(TypedDict):
     dispositions: dict[str, int]
     classified: int
     candidates: int
+    plan_chunks: int
+    plan_bytes: int
+    plan_walk_ms: int
     scan_read: int
     scan_progressed: int
     scan_stayed: int
@@ -217,6 +220,9 @@ def sweep(
         'dispositions': {},
         'classified': 0,
         'candidates': 0,
+        'plan_chunks': 0,
+        'plan_bytes': 0,
+        'plan_walk_ms': 0,
         'scan_read': 0,
         'scan_progressed': 0,
         'scan_stayed': 0,
@@ -395,9 +401,16 @@ def sweep(
         emit()
         phase = 'plan'
         budget.check()
-        plan = record_seal_repair.plan_seals(
-            store, candidates, storage_client, artifacts, producer_proof=proof, check_budget=budget.check
-        )
+        profile = record_seal_profile.RowProfile(budget.clock(), clock=budget.clock)
+        try:
+            with profile.install():
+                plan = record_seal_repair.plan_seals(
+                    store, candidates, storage_client, artifacts, producer_proof=proof, sweep_budget=budget
+                )
+        finally:
+            report['plan_chunks'] = profile.chunks
+            report['plan_bytes'] = profile.bytes
+            report['plan_walk_ms'] = profile.snapshot()['stage_ms']['walk']
         emit()
         budget.check()
         if any(e['disposition'] in {'read_error', 'unavailable'} for e in plan['entries']):
