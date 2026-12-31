@@ -9,7 +9,6 @@ test_app_integrations_async.py
 test_app_key_memory_grant_assignment_readiness.py
 test_app_review_notification_names.py
 test_apple_health_tools_sanitization.py
-test_asana_project_pagination.py
 test_async_app_integrations.py
 test_async_auth.py
 test_async_realtime_integrations_offload.py
