@@ -36,8 +36,6 @@ backend-main:http:DELETE:/v1/messages
 backend-main:http:DELETE:/v1/payments/subscription
 backend-main:http:DELETE:/v1/personas/{persona_id}
 backend-main:http:DELETE:/v1/phone/numbers/{phone_number_id}
-backend-main:http:DELETE:/v1/staged-tasks
-backend-main:http:DELETE:/v1/staged-tasks/{task_id}
 backend-main:http:DELETE:/v1/summary-app-ids/{app_id}
 backend-main:http:DELETE:/v1/task-integrations/{app_key}
 backend-main:http:DELETE:/v1/users/daily-summaries/{summary_id}
@@ -256,7 +254,6 @@ backend-main:http:PATCH:/v1/goals/{goal_id}/progress
 backend-main:http:PATCH:/v1/mcp/action-items/{action_item_id}
 backend-main:http:PATCH:/v1/mcp/memories/{memory_id}
 backend-main:http:PATCH:/v1/personas/{persona_id}
-backend-main:http:PATCH:/v1/staged-tasks/batch-scores
 backend-main:http:PATCH:/v1/tools/action-items/{action_item_id}
 backend-main:http:PATCH:/v1/users/ai-profile
 backend-main:http:PATCH:/v1/users/assistant-settings
@@ -360,7 +357,6 @@ backend-main:http:POST:/v1/phone/numbers/verify
 backend-main:http:POST:/v1/phone/numbers/verify/check
 backend-main:http:POST:/v1/phone/token
 backend-main:http:POST:/v1/phone/twiml
-backend-main:http:POST:/v1/staged-tasks
 backend-main:http:POST:/v1/staged-tasks/migrate
 backend-main:http:POST:/v1/staged-tasks/migrate-conversation-items
 backend-main:http:POST:/v1/staged-tasks/promote
