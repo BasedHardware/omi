@@ -376,9 +376,10 @@ def test_production_first_week_flag_matches_pr1_scope():
         assert value(cloud_run['services'][service]['env']) in {'true', 'false'}, service
     for service in services:
         assert value(cloud_run['services'][service]['env']) == 'false', service
-    jobs = ('notifications-job', 'x-connector-sync-job', 'frame-request-retention-job', 'day3-reengagement-email-job')
+    jobs = ('notifications-job', 'x-connector-sync-job', 'day3-reengagement-email-job')
     for job in jobs:
         assert value(cloud_run['jobs'][job]['env']) == 'false'
+    assert 'frame-request-retention-job' not in cloud_run['jobs']
 
     # Listen serves the guarantee from its own chart env, not the shared ConfigMap above:
     # an explicit env entry overrides envFrom, which is how pusher (not approved) keeps
