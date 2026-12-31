@@ -1,6 +1,6 @@
 # Pre-registration for `onboarding-paywall-hard-position`
 
-**Proposal awaiting launch approval.** The flag stays off until David and Nik each approve
+**Method locked. Launch proposed.** The flag stays off until David and Nik each approve
 launch and all gates below pass. Shipping requires a separate decision from both.
 
 ## 2026-12-30 addendum — hard paywall after pairing
@@ -52,19 +52,30 @@ Deactivate immediately if any applicable threshold is met.
 | `Device Paired` within 24h | Entrants assigned at least 24h ago | Drop ≥ 3.0 pp with one-sided `p < 0.01` |
 | Refund or dispute within 7d | First charges with `first_charge_at + 7d <= read_time` | Lift ≥ +3.0 pp |
 
+Day 3 and Day 7 checks cannot assess seven-day-old charges from seven-day trials. Continue
+reviewing refunds and disputes as first charges mature through `T_read`. Apply the same
+300-per-arm minimum and deactivate immediately at a lift of +3.0 pp or more. A missing or
+empty denominator cannot pass any safety check or final ship gate.
+
 ### Final read and ship decision
 
-Run one primary test once at `T_read`. Use a two-sided Welch’s t-test (α = 0.05) on D14 net
-paid subscription revenue per assigned entrant. Attribute Stripe payments by `metadata.uid`,
-subtract refunds and disputes, and include zero-revenue entrants. Report hardware margin
-separately and exclude it from the test.
+Use one row per newly assigned eligible account, including non-pairers and accounts with
+verified `$0` revenue. Measure D14 net software revenue in USD (paid subscriptions less
+refunds and disputes) over the same window for every account, `[assigned_at, assigned_at + 14d]`.
+Require complete Stripe `metadata.uid` linkage. Do not fall back to email or count missing
+or unlinked data as zero. Report hardware margin separately and exclude it from the test.
+
+At `T_read`, run one two-sided Welch’s t-test (`alpha = 0.05`) on the difference in mean D14
+net software USD per newly assigned eligible account. Welch’s test is approximate even at
+1,500 accounts per arm. Report the lift, 95% Welch confidence interval and two-sided p-value
+once at this read.
 
 Ship `hard_after_connect` only if David and Nik each approve shipping and all conditions hold
 against `soft_start` at `T_read`, using the same maturity rules as above.
 
 - Primary lift is at least +$0.50 per exposed entrant with two-sided `p < 0.05`.
 - The 24h pairing rate is within 1.0 pp of control.
-- Mature 48h cancellation lift is strictly below +15.0 pp.
+- Mature 48h cancellation lift is strictly below +15.0 pp **and** the treatment rate is strictly below 35%.
 - Mature 7d refund/dispute lift is at most +2.0 pp.
 
 Any follow-up arm, including `soft_after_connect`, requires its own launch approval.
