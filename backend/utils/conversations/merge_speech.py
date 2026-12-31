@@ -107,7 +107,8 @@ def detail(source: dict[str, Any]) -> dict[str, Any]:
     start, end = bounds(source)
     segments = source.get('transcript_segments')
     if segments and (
-        not transcript_fits_card(segments, (end - start).total_seconds())
+        not transcript_fits_card(segments, float('inf'))
+        or not transcript_fits_card([clock_line(s) for s in segments], (end - start).total_seconds())
         or any(s.get('audio_alignment') == 'unplaced' for s in segments)
     ):
         raise ValueError('Speech outside source window')

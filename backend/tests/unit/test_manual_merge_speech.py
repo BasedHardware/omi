@@ -13,7 +13,7 @@ from database import conversation_merge_jobs as jobs, legal_holds, mcp_read_quer
 from database.conversations_v3_fence import ProcessingPersistenceFenced
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_recording_reader_visibility import UID, store as store
-from utils.conversations import media_disclosure as media, merge_conversations as worker
+from utils.conversations import media_disclosure as media, merge_conversations as worker, merge_speech
 
 with (Path(__file__).parents[1] / 'integration/shared-read-rule-cases.json').open('rb') as fixture:
     DATA = json.load(fixture)['mixed_merge']
@@ -190,6 +190,15 @@ def test_compact_home_reloads_before_checking_a_merge(store, hold):
     load.assert_called_once_with(['visible'])
     assert words(views['visible']) == ['card']
     assert not views['visible']['structured']['title']
+
+
+@pytest.mark.parametrize(
+    'start,end', [(-1e-9, 1), (1.000000001, 1), (0, float('nan')), (0, float('inf')), (0, 2.000001)]
+)
+def test_source_clock_rejects_invalid_offsets_before_rounding(start, end):
+    row = dict(id='source', started_at=at(0), finished_at=at(2), transcript_segments=[dict(start=start, end=end)])
+    with pytest.raises(ValueError, match='Speech outside source window'):
+        merge_speech.detail(row)
 
 
 @pytest.mark.parametrize('bad', [None, -1, 2.001, float('inf')])

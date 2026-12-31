@@ -9,7 +9,8 @@ Durable merges involving a recording-derived card require bounded speech metadat
 in `external_data.merge_metadata.source_details` has UTC bounds and a `speech` kind of
 `ordinary` or `v3`. Repeated merges carry a flat list of leaves with their original bounds and
 intermediate `via` IDs. The limit is 500 leaves and 500 distinct origins. Ordinary-only merges
-retain their previous metadata format. That format grants no additional recording time.
+store bounded origins when validation succeeds and otherwise retain the previous format.
+Mixed merges roll back if an ordinary part lacks a finish, has zero duration or has speech past its finish.
 
 The worker verifies placement at microsecond precision and checks the saved target with the claims
 it would own after transfer. The transaction refuses changed claims. Before transfer, recovery

@@ -314,10 +314,81 @@ def test_ordinary_only_legacy_merge(world, kind):
     else:
         set_clock(world, 'b', None)
     cid = run_merge(world, ('a', 'b'))
-    assert all(
-        'speech' not in d
-        for d in world.documents.document(cid).get().get('external_data.merge_metadata.source_details')
+    details = world.documents.document(cid).get().get('external_data.merge_metadata.source_details')
+    if kind == 'float':
+        assert [d['speech'] for d in details] == ['ordinary', 'ordinary']
+    else:
+        assert all('speech' not in d for d in details)
+
+
+@pytest.mark.parametrize('recording_first', [False, True])
+def test_ordinary_merge_then_recording(world, recording_first):
+    world.documents.parent.set({'data_protection_level': 'standard', 'time_zone': 'UTC'})
+    world.ordinary('a', (0, 10, 1))
+    world.ordinary('b', (100, 10, 2))
+    world.v3('c', 'rec', 200, 10, 7)
+    world.seed()
+    pair = run_merge(world, ('a', 'b'))
+    cid = run_merge(world, ('c', pair) if recording_first else (pair, 'c'))
+    row = conversations.get_conversation(world.uid, cid)
+    assert row
+    detail = media_disclosure.read_card(world.uid, cid, row, owner=True).view
+    (home,) = media_disclosure.visible_cards(world.uid, [row], owner=True)
+    for view in [detail, home]:
+        assert view and [s['text'] for s in view['transcript_segments']] == [f'Synthetic line {k}.' for k in 'abc']
+    assert world.heard(cid) == [(0, 10, 1), (100, 10, 2), (200, 10, 7)]
+
+
+@pytest.mark.parametrize('failure', ['gap', 'limit'])
+@pytest.mark.parametrize('mixed', [False, True])
+def test_repeated_merge_requires_valid_placements_and_origins_for_typed_metadata(world, monkeypatch, failure, mixed):
+    world.documents.parent.set({'data_protection_level': 'standard', 'time_zone': 'UTC'})
+    world.ordinary('a', (0, 10, 1))
+    world.ordinary('b', (100, 10, 2))
+    if mixed:
+        world.v3('c', 'rec', 200, 10, 7)
+    else:
+        world.ordinary('c', (200, 10, 7))
+    world.seed()
+    pair = run_merge(world, ('a', 'b'))
+    source = world.documents.document(pair)
+    if failure == 'gap':
+        row = conversations.get_conversation(world.uid, pair)
+        assert row
+        lines = row['transcript_segments']
+        lines[1].update(start=50, end=55)
+        source.update({'transcript_segments': lines})
+    else:
+        # The pair fits, but the next merge would need four distinct origins.
+        monkeypatch.setattr(worker.merge_speech, 'LIMIT', 3)
+    if mixed:
+        job, tasks = submit(world, (pair, 'c'))
+        asyncio.run(tasks())
+        assert not world.documents.document(job.merged_conversation_id).get().exists
+        assert all(world.documents.document(k).get().get('status') == 'completed' for k in (pair, 'c'))
+    else:
+        cid = run_merge(world, (pair, 'c'))
+        details = world.documents.document(cid).get().get('external_data.merge_metadata.source_details')
+        assert all('speech' not in d for d in details)
+
+
+@pytest.mark.parametrize('ids', ORDERS)
+def test_ordinary_source_clock_noise(world, ids):
+    seed(world)
+    plain = world.documents.document('plain')
+    source = plain.get()
+    line = source.get('transcript_segments')[0]
+    plain.update(
+        dict(
+            finished_at=source.get('started_at') + timedelta(seconds=28.8),
+            transcript_segments=[dict(line, end=28.800000000000004)],
+        )
     )
+    cid = run_merge(world, ids)
+    row = conversations.get_conversation(world.uid, cid)
+    assert row and media_disclosure.read_card(world.uid, cid, row, owner=True).view is row
+    assert [s['text'] for s in row['transcript_segments']] == ['Synthetic line plain.', 'Synthetic line card.']
+    assert row['transcript_segments'][0]['end'] == 28.8
 
 
 def set_clock(w, cid, rid):

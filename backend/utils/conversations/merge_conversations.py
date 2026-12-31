@@ -312,10 +312,6 @@ def perform_merge_async(
         v3_merge = any(
             c.get('v3_derived') or c.get('v3_recording_ids') or c.get('recording_pieces') for c in conversations
         )
-        details = {}
-        if merge_job_id and v3_merge:
-            for row in conversations:
-                details[row['id']] = merge_speech.detail(row)
 
         # Normalise timestamp fields once so the sort key, max() reducer,
         # .isoformat() metadata, and _merge_transcript_segments arithmetic
@@ -338,8 +334,7 @@ def perform_merge_async(
             "earlier_source_ids": _earlier_sources(sorted_convs),
             "joined_source_ids": _joined_sources(sorted_convs),
             "source_details": [
-                details.get(c["id"])
-                or {
+                {
                     "id": c["id"],
                     "started_at": c.get("started_at").isoformat() if c.get("started_at") else None,
                     "finished_at": c.get("finished_at").isoformat() if c.get("finished_at") else None,
@@ -349,18 +344,30 @@ def perform_merge_async(
             ],
         }
 
-        if details:
-            merge_speech.verify_placements(sorted_convs, merged_segments, segment_placements, details)
-            merge_speech.leaves(
-                dict(
-                    id=merge_target_id,
-                    started_at=sorted_convs[0]['started_at'],
-                    finished_at=_resolve_merged_finished_at(sorted_convs),
-                    external_data={'merge_metadata': merge_metadata},
-                    v3_recording_ids=any(c.get('v3_recording_ids') for c in conversations),
-                    **{TARGET_JOB: merge_job_id},
+        details = {}
+        if merge_job_id:
+            # Validate on copies so a failed ordinary-only attempt keeps the original offsets and metadata.
+            try:
+                details = {cid: merge_speech.detail(row) for cid, row in originals.items()}
+                placed = merged_segments.copy()
+                merge_speech.verify_placements(sorted_convs, placed, segment_placements, details)
+                candidate = dict(merge_metadata, source_details=[details[c['id']] for c in sorted_convs])
+                merge_speech.leaves(
+                    dict(
+                        id=merge_target_id,
+                        started_at=sorted_convs[0]['started_at'],
+                        finished_at=_resolve_merged_finished_at(sorted_convs),
+                        external_data={'merge_metadata': candidate},
+                        v3_recording_ids=any(c.get('v3_recording_ids') for c in conversations),
+                        **{TARGET_JOB: merge_job_id},
+                    )
                 )
-            )
+            except (ValueError, OverflowError):
+                if v3_merge:
+                    raise
+                details = {}
+            else:
+                merge_metadata, merged_segments = candidate, placed
         checking_inputs = False
         merged_photos = _collect_all_photos(uid, sorted_convs)
 
@@ -579,7 +586,7 @@ def perform_merge_async(
             ) or merge_speech.metadata(row) != merge_speech.metadata(original):
                 raise ValueError('Merge source changed')
         seal = {}
-        if details:
+        if details and v3_merge:
             target = conversations_db.get_conversation(uid, new_conversation_id)
             seal['expected_claims'] = media_disclosure.projected_merge_claims(uid, target, merged_stub, fresh)
         checkpoint('source_retraction')
