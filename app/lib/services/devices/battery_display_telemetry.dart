@@ -12,15 +12,18 @@ import 'package:version/version.dart';
 void emitBatteryHidden(BatteryHideReason reason) =>
     const TypedEvents().emit(BatteryReadingHidden(reason: _hiddenReasonWire(reason)));
 
-void emitBatteryRevealed(BatteryReadingReveal reveal, {String? firmwareRevision}) => const TypedEvents().emit(
-      BatteryReadingRevealed(
-        reason: _revealedReasonWire(reveal.reason),
-        elapsedSeconds: reveal.elapsed.inSeconds < 0 ? 0 : reveal.elapsed.inSeconds,
-        firstCharge: reveal.firstCharge,
-        wasCharging: reveal.wasCharging,
-        firmwareFamily: classifyBatteryFirmwareFamily(firmwareRevision),
-      ),
-    );
+void emitBatteryRevealed(BatteryReadingReveal reveal, {String? firmwareRevision, String? fallbackFirmwareRevision}) {
+  final effective = DeviceUtils.isValidFirmwareVersion(firmwareRevision) ? firmwareRevision : fallbackFirmwareRevision;
+  const TypedEvents().emit(
+    BatteryReadingRevealed(
+      reason: _revealedReasonWire(reveal.reason),
+      elapsedSeconds: reveal.elapsed.inSeconds < 0 ? 0 : reveal.elapsed.inSeconds,
+      firstCharge: reveal.firstCharge,
+      wasCharging: reveal.wasCharging,
+      firmwareFamily: classifyBatteryFirmwareFamily(effective),
+    ),
+  );
+}
 
 /// Firmware 3.0.24–3.0.26 freeze a pre-charge low reading for the whole time on the dock
 /// until the pendant is briefly taken off the charger.

@@ -202,8 +202,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
   }
 
   /// True when a newly paired Omi pendant has not yet produced its first believable reading.
-  bool get awaitingFirstBatteryReading =>
-      _batteryGuardApplies && _batteryDisplay.awaitingFirstChargeFor(connectedDevice?.id);
+  bool get awaitingFirstBatteryReading => _batteryGuardApplies && _batteryDisplay.awaitingFirstChargeFor(connectedDevice?.id);
 
   int get settingsBatteryLevel => _firstChargeDeviceId == null ? displayBatteryLevel : -1;
   final BatteryDisplayPolicy _batteryDisplay;
@@ -935,8 +934,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
         level: batteryLevel, charging: isCharging, reason: reason, recordHide: _chargingStatusReady);
     if (reveal != null) {
       final fw = (capabilityNormalizedDevice ?? device).firmwareRevision;
-      _reportBatteryRevealed(reveal,
-          firmwareRevision: DeviceUtils.isValidFirmwareVersion(fw) ? fw : device.firmwareRevision);
+      _reportBatteryRevealed(reveal, firmwareRevision: DeviceUtils.isValidFirmwareVersion(fw) ? fw : device.firmwareRevision);
     }
     if (reason != null && _chargingStatusReady && _reportedHideReasons.add(reason)) {
       _reportBatteryHidden(reason);
