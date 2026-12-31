@@ -2117,7 +2117,7 @@ def get_conversations(
             and status_filter != ['in_progress']
             else (False, False)
         )
-        if needs_evidence:
+        if needs_sources or needs_evidence:
             assert budget is not None
             timeout = min(2.0, budget.rpc_timeout())
             pending = {}

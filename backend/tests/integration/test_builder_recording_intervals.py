@@ -167,7 +167,7 @@ async def test_new_recording(pair, monkeypatch, case):
         arm.coll.document('live').set(other)
     if case in ('old_overflow', 'old_malformed', 'overflow_race'):
         old = DAY - timedelta(days=400)
-        for i in range({'old_malformed': 1, 'old_overflow': 128, 'overflow_race': 129}[case]):
+        for i in range({'old_malformed': 1, 'old_overflow': 64, 'overflow_race': 65}[case]):
             cut = dict(spans[0], start=old, end=None if case == 'old_malformed' else old + timedelta(seconds=5))
             arm.coll.document(f'old{i}').set({'started_at': old, 'deleted_spans': [cut]})
     if case.startswith('defer_'):

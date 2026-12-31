@@ -23,6 +23,7 @@ from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
 from database import capture_end as capture_end_store, home_visibility_index, recording_facts
+from database.home_feed_fields import sync_hint
 from database.conversations_v3_projection_budget import (
     encoded_bytes as _encoded_bytes,
     log_largest_write,
@@ -4129,9 +4130,8 @@ def transfer_claims(uid, sources, target, *, resumed=False, firestore_client=Non
     def transfer(tx):
         target_ref = coll.document(target['id'])
         target_row = target_ref.get(transaction=tx).to_dict() or {}
-        target_mark = (
-            client.collection('users').document(uid).collection('deleted_conversations').document(target['id'])
-        )
+        markers = client.collection('users').document(uid).collection('deleted_conversations')
+        target_mark = markers.document(target['id'])
         target_deleted = target_row.get('deleted') or target_mark.get(transaction=tx).exists
         source_rows = [(r['id'], coll.document(r['id']).get(transaction=tx)) for r in sources]
         stored = {rid for _, snap in source_rows for rid in (snap.to_dict() or {}).get('v3_recording_ids') or []}
@@ -4161,7 +4161,7 @@ def transfer_claims(uid, sources, target, *, resumed=False, firestore_client=Non
         named = target_row.get('v3_recording_ids') or []
         unlisted = sorted(held - set(named))
         if held and (unlisted or target_row.get('has_sync_speech') is not True):
-            tx.update(target_ref, {'v3_recording_ids': [*named, *unlisted], 'has_sync_speech': True})
+            tx.update(target_ref, {'v3_recording_ids': [*named, *unlisted], **sync_hint(target_row, has_sync=True)})
         for cid, snapshot in source_rows:
             if snapshot.exists:
                 tx.update(coll.document(cid), {'v3_claims_transferred_to': target['id']})

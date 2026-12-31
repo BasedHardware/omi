@@ -69,10 +69,14 @@ class Sources(dict):
 def has_sync(row):
     lines = row.get('transcript_segments')
     if not isinstance(lines, list):
-        return (
-            row.get('has_sync_speech') is not False
-            or bool(row.get('sync_content_revision'))
-            or row.get('sync_live_target') is False
+        revision = row.get('sync_content_revision')
+        return not (
+            row.get('has_sync_speech') is False
+            and row.get('sync_live_target') is not False
+            and 'has_sync_speech_revision' in row
+            and (revision is None or type(revision) is int)
+            and type(row['has_sync_speech_revision']) is type(revision)
+            and row['has_sync_speech_revision'] == revision
         )
     return any(isinstance(s, dict) and sync_repeats.is_sync(s, row) for s in lines)
 
@@ -146,8 +150,12 @@ def _row_window(row, *, cards=True):
 
 
 def _windows(targets, *, cards):
+    return _merge_windows(sorted(_row_window(row, cards=cards) for row in targets))
+
+
+def _merge_windows(ordered):
     merged = []
-    for a, b in sorted(_row_window(row, cards=cards) for row in targets):
+    for a, b in ordered:
         if merged and a <= merged[-1][1]:
             merged[-1] = (merged[-1][0], max(b, merged[-1][1]))
         else:
@@ -261,55 +269,61 @@ def evidence(uid, rows, *, client=None, budget=None, cards=False, versions=None,
         overflow = recheck is not None and recheck['bounded']
         # Only successful probes can be repeated after a bounded wait for unavailable evidence.
         probes = []
-        # An exhaustive cut query fences additions too. For the builder, allow one
-        # window page per field before paying for a day of unrelated conversations
-        # twice. Home's prefetch and document reservation stay at 65 per field.
-        probe_limit = _LIMIT if versions is not None else 65
         for field in recheck.get('probes', PROBE_FIELDS) if recheck else PROBE_FIELDS:
             try:
                 if prefetched is not None and versions is None and transaction is None and field in prefetched:
                     docs = prefetched[field]
                 else:
-                    docs = read(coll.where(filter=FieldFilter(field, '!=', [])), probe_limit, field)
+                    docs = read(coll.where(filter=FieldFilter(field, '!=', [])), 65, field)
             except _READ_ERRORS:
                 if transaction is not None:
                     raise
                 loaded.incomplete = loaded.retryable = True
                 continue
             probes.append(field)
-            overflow |= len(docs) == probe_limit
+            overflow |= len(docs) == 65
             found.update((doc.id, doc) for doc in docs)
         if not found and versions is None:
             return loaded
-        windows = [recheck['window']] if recheck else _windows(targets, cards=cards and versions is None)
-        left, right = windows[0][0], windows[-1][1]
-        # The builder must fence the same range on both passes.
-        if versions is not None or not cards:
-            windows = [(left, right)]
-        pages = recheck.get('pages', _PAGES) if recheck else _PAGES
-        window_ids = set()
+        windows = recheck['windows'] if recheck else _windows(targets, cards=cards and versions is None)
         if recheck and overflow and not recheck['bounded']:
             # The previously exhaustive query no longer fits. Replan without
             # scanning a window that could never satisfy this commit fence.
             return None
+        if not overflow and (versions is not None or not cards):
+            windows = [(windows[0][0], windows[-1][1])]
+        pages = recheck['pages'] if recheck and overflow else _PAGES
+        window_ids = set()
+        covered = 0
         if overflow:
-            query = coll.where(filter=FieldFilter('started_at', '>=', left - timedelta(days=1)))
-            query = query.where(filter=FieldFilter('started_at', '<=', right)).order_by('started_at')
-            for page in range(pages):
-                try:
-                    docs = read(query, _LIMIT)
-                except _READ_ERRORS:
-                    if transaction is not None:
-                        raise
-                    loaded.incomplete = loaded.retryable = True
-                    pages = page
+            # Merge again after allowing for long recordings. Adjacent targets
+            # can share a scan, but distant targets must not pay for the gap.
+            scans = _merge_windows((a - timedelta(days=1), b) for a, b in windows)
+            used = 0
+            for left, right in scans:
+                query = coll.where(filter=FieldFilter('started_at', '>=', left))
+                query = query.where(filter=FieldFilter('started_at', '<=', right)).order_by('started_at')
+                while used < pages:
+                    try:
+                        docs = read(query, _LIMIT)
+                    except _READ_ERRORS:
+                        if transaction is not None:
+                            raise
+                        loaded.retryable = True
+                        pages = used
+                        break
+                    used += 1
+                    window_ids.update(doc.id for doc in docs)
+                    found.update((doc.id, doc) for doc in docs)
+                    if len(docs) < _LIMIT:
+                        covered += 1
+                        break
+                    query = query.start_after(docs[-1])
+                if used == pages:
                     break
-                window_ids.update(doc.id for doc in docs)
-                found.update((doc.id, doc) for doc in docs)
-                if len(docs) < _LIMIT:
-                    break
-                query = query.start_after(docs[-1])
-            else:
+            # A concurrent insertion can push an entire later window past the
+            # page cap. Loss of coverage must invalidate even an empty selection.
+            if covered != len(scans):
                 loaded.incomplete = True
         near, states, intersecting = {}, {}, {}
         for rid, doc in found.items():
@@ -342,7 +356,7 @@ def evidence(uid, rows, *, client=None, budget=None, cards=False, versions=None,
             # The bounded window alone usually covers every hit, including after paging.
             if overflow and near.keys() <= window_ids and pages == _PAGES:
                 probes = []
-            versions.update(window=(left, right), bounded=overflow, probes=probes, pages=pages, near=states)
+            versions.update(windows=windows, bounded=overflow, probes=probes, pages=pages, covered=covered, near=states)
             if transaction is None:
                 versions['unread'] = set(near)
         if intersecting:

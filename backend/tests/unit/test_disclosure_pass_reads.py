@@ -1,12 +1,13 @@
 """Compact Home rows require explicit evidence before skipping copy checks."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest.mock import Mock
 
 import pytest
 
 from tests.unit.test_recording_intervals_unknown import AT, Client, Doc, card, record
 from utils.conversations import media_disclosure as media, recording_intervals as intervals
+from utils.conversations.v3 import Conflict
 
 
 @pytest.mark.parametrize(
@@ -16,9 +17,13 @@ from utils.conversations import media_disclosure as media, recording_intervals a
         ({'has_sync_speech': None}, True),
         ({'has_sync_speech': 0}, True),
         ({'has_sync_speech': True}, True),
-        ({'has_sync_speech': False}, False),
+        ({'has_sync_speech': False}, True),
+        ({'has_sync_speech': False, 'has_sync_speech_revision': None}, False),
+        ({'has_sync_speech': False, 'has_sync_speech_revision': 1, 'sync_content_revision': 1}, False),
+        ({'has_sync_speech': False, 'has_sync_speech_revision': True, 'sync_content_revision': 1}, True),
+        ({'has_sync_speech': False, 'has_sync_speech_revision': 1, 'sync_content_revision': 2}, True),
         ({'has_sync_speech': False, 'sync_content_revision': 1}, True),
-        ({'has_sync_speech': False, 'sync_live_target': False}, True),
+        ({'has_sync_speech': False, 'has_sync_speech_revision': None, 'sync_live_target': False}, True),
     ],
 )
 def test_compact_probes(fields, needed):
@@ -70,3 +75,30 @@ def test_unread_source_retries_once_for_equal_windows_and_holds_both(monkeypatch
     assert all(source is not None and source.incomplete and source.retryable for source in sources.values())
     # Two probes for the pass and two for the shared retry, previously six.
     assert client.reads == 4
+
+
+def test_overflow_shares_one_page_budget_and_fences_loss_of_coverage(monkeypatch):
+    old = AT - timedelta(days=7)
+    client = Client([Doc(str(i), dict(started_at=old)) for i in range(65)])
+    stream = client.stream
+    monkeypatch.setattr(client, 'stream', lambda transaction=None, **kw: stream(**kw))
+    rows = [
+        dict(
+            card(),
+            id=str(i),
+            started_at=AT + timedelta(days=2 * i),
+            finished_at=AT + timedelta(days=2 * i + 1, seconds=-60),
+        )
+        for i in range(9)
+    ]
+    probe = {}
+    sources = intervals.evidence('owner', rows, client=client, versions=probe)
+    assert sources is not None and sources.incomplete and client.reads == 10
+    assert len(probe['windows']) == 9 and probe['covered'] == 8
+    # A new page of unrelated documents can push the last window beyond the cap.
+    probe = {}
+    sources = intervals.evidence('owner', rows[:8], client=client, versions=probe)
+    assert sources is not None and not sources.incomplete and not probe['near']
+    client.window = [Doc(str(i), dict(started_at=AT)) for i in range(129)]
+    with pytest.raises(Conflict, match='source_changed'):
+        intervals.check_builder_evidence('owner', {'card': {'_v3_evidence': probe}}, client, Mock())

@@ -733,7 +733,7 @@ def fail_probes(arm, monkeypatch):
     stream = query.stream
 
     def fail(self, *args, **kwargs):
-        if self._limit in (65, 129) and any(
+        if self._limit == 65 and any(
             f.field.field_path in media_disclosure.copies.PROBE_FIELDS for f in self._field_filters
         ):
             raise TimeoutError
@@ -897,6 +897,8 @@ async def test_clean_home_prefetches_once(pair, monkeypatch, synced):
         discarded=False,
         structured={'title': 'Colors'},
         has_sync_speech=synced,
+        has_sync_speech_revision=1,
+        sync_content_revision=1,
     )
     if synced:
         card['transcript_segments'][0]['speaker_id_scope'] = 'sync:unit'
@@ -921,15 +923,15 @@ async def test_clean_home_prefetches_once(pair, monkeypatch, synced):
     markers = Mock(wraps=media_disclosure.has_markers)
     monkeypatch.setattr(copies, 'probe', probe)
     monkeypatch.setattr(media_disclosure, 'has_markers', markers)
-    for name in (('budgeted_get_all', 'visible_cards') if synced else ('visible_cards',)):
+    for name in ('budgeted_get_all', 'visible_cards'):
         monkeypatch.setattr(media_disclosure, name, Mock(side_effect=AssertionError(name)))
     async with client_for(arm.user.id, monkeypatch) as client:
         response = await client.get('/v1/conversations?limit=50')
     assert response.status_code == 200
     assert [row['id'] for row in response.json()] == ['card']
-    assert sorted(call.args[1] for call in probe.call_args_list) == (sorted(copies.PROBE_FIELDS) if synced else [])
+    assert sorted(call.args[1] for call in probe.call_args_list) == sorted(copies.PROBE_FIELDS)
     assert 'has_sync_speech' not in response.json()[0]
-    assert markers.call_count == int(synced)
+    markers.assert_called_once()
 
 
 @pytest.mark.parametrize('case', ['untrusted', 'erased', 'source_marker'])

@@ -155,7 +155,7 @@ def test_transaction_errors_reach_retry_wrapper(error):
     coll.where.return_value.select.return_value.limit.return_value.stream.side_effect = error
     row = copy((0, 5, LIVE_LINE))
     assert intervals.can_retry(intervals.evidence('owner', [row], client=client))
-    row['_v3_evidence'] = {'bounded': False, 'near': {}, 'window': (T0, T0 + timedelta(minutes=1))}
+    row['_v3_evidence'] = {'bounded': False, 'near': {}, 'windows': [(T0, T0 + timedelta(minutes=1))]}
     with pytest.raises(type(error)):
         intervals.check_builder_evidence('owner', {'copy': row}, client, Mock())
 
@@ -198,7 +198,7 @@ def test_partial_probe_keeps_verified_cut_and_commits(monkeypatch, failure):
     extra = Doc('extra', record())
     if failure == 'pages':
         far = AT - timedelta(days=3)
-        probe = [Doc(str(i), dict(started_at=far, deleted_spans=[dict(start=far, end=far)])) for i in range(129)]
+        probe = [Doc(str(i), dict(started_at=far, deleted_spans=[dict(start=far, end=far)])) for i in range(65)]
         window = [Doc(str(i), dict(started_at=AT)) for i in range(8 * 129 - 1)]
         client = Client(probe, [*window, PROOF], marker=PERSON)
     else:

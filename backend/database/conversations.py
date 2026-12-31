@@ -471,7 +471,7 @@ def _prepare_conversation_for_write(
     carried_first_week_stamp = isinstance(data.get('first_week_summary'), Mapping) or (
         conversation_state is not None and isinstance(conversation_state.get('first_week_summary'), Mapping)
     )
-    list_transcript.clear_derived(data)
+    list_transcript.clear_derived(data, conversation_state)
 
     # Partial writes cannot certify an entire legacy row. Explicit prepare
     # reconciles them; full creates/processing results get compact content now.
@@ -1111,7 +1111,8 @@ def _reapply_current_manual_assignments(uid: str, write_data: dict, existing: di
     if existing.get('has_transcript_corrections'):
         # A reprocessor owns generated output, not captured speech or its legacy
         # anchors. Keep the exact committed blob and encoding across snapshots.
-        write_data.pop('has_sync_speech', None)
+        for hint in list_transcript.SYNC_HINT_FIELDS:
+            write_data.pop(hint, None)
         for field in ('transcript_segments', 'transcript_segments_compressed', 'data_protection_level'):
             if field in existing:
                 write_data[field] = existing[field]
@@ -2453,7 +2454,7 @@ def persist_processing_result_with_lifecycle(
             for field in (
                 'transcript_segments',
                 'transcript_segments_compressed',
-                'has_sync_speech',
+                *list_transcript.SYNC_HINT_FIELDS,
                 'data_protection_level',
                 'audio_files',
                 'speaker_resolution',
@@ -3344,7 +3345,8 @@ def get_conversations_without_photos(
                 'deleted_spans',
                 'send_blocked_spans',
                 'sync_live_target',
-                'has_sync_speech',
+                'sync_content_revision',
+                *list_transcript.SYNC_HINT_FIELDS,
                 'home_hidden',
                 'home_hidden_reason',
                 'pre_pairing_quarantined',

@@ -11,14 +11,23 @@ from database import conversations, conversations_v3
 from database.conversations_v3_fence import ProcessingPersistenceFenced
 from testing.firestore_read_budget import delta_reads, snapshot_reads
 from tests.integration.test_conversations_v3_fewer_requests_firestore import DAY, pair as pair, recording
-from tests.integration.test_recording_intervals_emulator import span
+from tests.integration.test_recording_intervals_emulator import client_for, exported, span
 from utils.conversations import media_disclosure as media, recording_intervals as intervals
 from utils.conversations.v3 import Conflict
 from utils.other.list_budget import ListReadBudget
 
 
 def _card() -> dict:
-    return recording('card', DAY, 3, recording=False, v3_pending=False, v3_derived=True, v3_recording_ids=['source'])
+    return recording(
+        'card',
+        DAY,
+        3,
+        recording=False,
+        v3_pending=False,
+        v3_derived=True,
+        v3_recording_ids=['source'],
+        sync_content_revision=1,
+    )
 
 
 def test_home_reuses_source_and_claimant_marker_only_until_reload(pair):
@@ -47,7 +56,45 @@ def test_home_reuses_source_and_claimant_marker_only_until_reload(pair):
     assert budget.docs_scanned == 11
 
 
-@pytest.mark.parametrize('flag,expected', [({}, 3), ({'has_sync_speech': None}, 3), ({'has_sync_speech': False}, 1)])
+@pytest.mark.asyncio
+async def test_clean_live_home_stays_within_page_budget(pair, monkeypatch):
+    arm = pair.old
+    batch = arm.client.batch()
+    for i in range(50):
+        rid, cid = f'source-{i}', f'card-{i}'
+        card = dict(
+            _card(),
+            id=cid,
+            deleted=False,
+            discarded=False,
+            structured={'title': 'Colors'},
+            v3_recording_ids=[rid],
+            has_sync_speech=False,
+            has_sync_speech_revision=1,
+        )
+        batch.set(arm.coll.document(cid), card)
+        batch.set(arm.coll.document(rid), recording(rid, DAY, 3, claims=[span(0, 22, cid)]))
+    batch.commit()
+    async with client_for(arm.user.id, monkeypatch) as client:
+        before = snapshot_reads()
+        response = await client.get('/v1/conversations?limit=50')
+        reads = delta_reads(before).reads
+    assert response.status_code == 200 and len(response.json()) == 50
+    print(f'clean Home reads={reads}')
+    # The loopback route uses 51 page reads and three clean-account probes.
+    assert reads <= 54
+
+
+@pytest.mark.parametrize(
+    'flag,expected',
+    [
+        ({}, 3),
+        ({'has_sync_speech': None}, 3),
+        ({'has_sync_speech': False}, 3),
+        ({'has_sync_speech': False, 'has_sync_speech_revision': 1}, 1),
+        ({'has_sync_speech': False, 'has_sync_speech_revision': 1, 'sync_content_revision': 2}, 3),
+    ],
+)
 def test_home_compact_copy_probes(pair, flag, expected):
     arm = pair.old
     arm.coll.document('source').set(recording('source', DAY, 3, claims=[span(0, 22, 'card')]))
@@ -62,7 +109,8 @@ def test_home_compact_copy_probes(pair, flag, expected):
 
 
 @pytest.mark.parametrize('field', intervals.PROBE_FIELDS)
-def test_two_recordings_share_one_exhaustive_fence_and_detect_a_new_cut(pair, field):
+@pytest.mark.parametrize('gap_days', [0, 14])
+def test_overflow_fences_each_window_without_reading_the_gap(pair, field, gap_days):
     arm = pair.old
     uid = arm.user.id
     old = DAY - timedelta(days=7)
@@ -70,27 +118,73 @@ def test_two_recordings_share_one_exhaustive_fence_and_detect_a_new_cut(pair, fi
     for i in range(65):
         cut = dict(start=old, end=old + timedelta(seconds=1), conversation_id='part')
         batch.set(arm.coll.document(f'old-{i}'), {'started_at': old, field: [cut]})
-    for i in range(200):
-        batch.set(arm.coll.document(f'near-{i}'), {'started_at': DAY})
-    batch.commit()
-    rows: dict[str, dict] = {rid: recording(rid, DAY, 1) for rid in ('first', 'second')}
-    for row in rows.values():
+    rows: dict[str, dict] = {}
+    for rid, start in [('first', DAY), ('second', DAY + timedelta(days=gap_days))]:
+        row: dict = recording(rid, start, 1)
+        rows[rid] = row
         row['transcript_segments'][0]['speaker_id_scope'] = 'sync:unit'
+        for i in range(5):
+            batch.set(arm.coll.document(f'{rid}-{i}'), {'started_at': start})
+    batch.commit()
+    if gap_days:
+        for part in range(3):
+            batch = arm.client.batch()
+            for i in range(350):
+                batch.set(arm.coll.document(f'gap-{part}-{i}'), {'started_at': DAY + timedelta(days=7)})
+            batch.commit()
 
     @firestore.transactional
     def check(tx):
         intervals.check_builder_evidence(uid, rows, arm.client, tx)
 
     before = snapshot_reads()
-    _, held = intervals.builder_evidence(uid, list(rows.values()), {}, rows, derive=False)
-    assert not held
+    sources, held = intervals.builder_evidence(uid, list(rows.values()), {}, rows, derive=False)
     planned = delta_reads(before).reads
     check(arm.client.transaction())
-    # The old overflow path also read 200 conversations at planning and again at commit.
-    assert (planned, delta_reads(before).reads) == (66, 132)
-    arm.coll.document('near-199').update({field: [span(0, 5)]})
-    with pytest.raises(Conflict, match='source_changed'):
-        check(arm.client.transaction())
+    # Both passes scan ten documents. The old hull exhausted all eight pages in the gap.
+    total = delta_reads(before).reads
+    incomplete = any(getattr(source, 'incomplete', False) or intervals.can_retry(source) for source in sources.values())
+    print(f'overflow days={gap_days} field={field} planned={planned} total={total} incomplete={incomplete}')
+    assert (planned, total) == (76, 86)
+    assert not held and not incomplete
+    for rid, row in rows.items():
+        ref = arm.coll.document(f'{rid}-0')
+        start = row['started_at']
+        ref.update({field: [dict(start=start, end=start + timedelta(seconds=5), conversation_id='part')]})
+        with pytest.raises(Conflict, match='source_changed'):
+            check(arm.client.transaction())
+        ref.update({field: []})
+
+
+def test_revision_only_writer_invalidates_compact_classification(pair):
+    arm = pair.old
+    doc = arm.coll.document('card')
+    doc.set(conversations.encode_conversation_for_write(arm.user.id, _card()))
+    fields = [
+        'id',
+        'started_at',
+        'v3_recording_ids',
+        'sync_content_revision',
+        'has_sync_speech',
+        'has_sync_speech_revision',
+    ]
+    compact = doc.get(field_paths=fields).to_dict()
+    assert not intervals.has_sync(compact)
+    # A writer predating the hint atomically appends speech and advances only the content revision.
+    doc.update({'sync_content_revision': 2, 'transcript_segments': [{'speaker_id_scope': 'sync:unit'}]})
+    changed = doc.get(field_paths=fields).to_dict()
+    assert intervals.has_sync(changed)
+    before = snapshot_reads()
+    assert intervals.evidence(arm.user.id, [changed], cards=True, client=arm.client) == {}
+    assert delta_reads(before).reads == 2
+
+
+def test_export_omits_internal_sync_hints(pair, monkeypatch):
+    arm = pair.old
+    row = dict(_card(), v3_recording_ids=[], has_sync_speech=False, has_sync_speech_revision=1)
+    arm.coll.document('card').set(row)
+    shown = exported(arm.user.id, monkeypatch)['card']
+    assert 'has_sync_speech' not in shown and 'has_sync_speech_revision' not in shown
 
 
 def test_delete_while_writing_notes_invalidates_admission(pair):
@@ -116,12 +210,14 @@ def test_transcript_replacement_writes_sync_flag_in_the_same_update(pair, scope)
     doc = arm.coll.document('card')
     doc.set(conversations.encode_conversation_for_write(arm.user.id, row))
     assert doc.get().get('has_sync_speech') is False
+    assert doc.get().get('has_sync_speech_revision') == 1
     row['transcript_segments'][0]['speaker_id_scope'] = scope
-    patch = {'transcript_segments': row['transcript_segments'], 'has_sync_speech': False}
+    patch = {'transcript_segments': row['transcript_segments'], 'has_sync_speech': False, 'sync_content_revision': 2}
     if scope.startswith('final:'):
         patch['sync_live_target'] = False
     encoded = conversations.encode_conversation_for_write(arm.user.id, patch)
     assert 'transcript_segments' in encoded and encoded['has_sync_speech'] is True
+    assert encoded['has_sync_speech_revision'] == 2
     doc.update(encoded)
     assert doc.get().get('has_sync_speech') is True
 
@@ -144,10 +240,11 @@ def test_two_source_notes_check_both_snapshots(pair, second_lane, expected):
 def test_transfer_never_leaves_a_live_only_target(pair):
     arm = pair.old
     source = {'id': 'from', 'v3_recording_ids': ['source']}
-    target = dict(_card(), has_sync_speech=False)
+    target = dict(_card(), has_sync_speech=False, has_sync_speech_revision=1)
     arm.coll.document('source').set(recording('source', DAY, 3, claims=[span(0, 22, 'from')]))
     arm.coll.document('from').set(source)
     arm.coll.document('card').set(target)
     conversations_v3.transfer_claims(arm.user.id, [source], target, firestore_client=arm.client)
     assert arm.coll.document('source').get().get('claims')[0]['conversation_id'] == 'card'
     assert arm.coll.document('card').get().get('has_sync_speech') is True
+    assert arm.coll.document('card').get().get('has_sync_speech_revision') == 1
