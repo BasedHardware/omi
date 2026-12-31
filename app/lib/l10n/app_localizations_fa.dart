@@ -18648,38 +18648,39 @@ class AppLocalizationsFa extends AppLocalizations {
       'هنگام شارژ، ممکن است نمایش پنهان بماند تا زمانی که Omi را برای لحظه‌ای از شارژر بردارید.';
 
   @override
-  String get pairingTurnBluetoothOn => 'Turn Bluetooth On';
+  String get pairingTurnBluetoothOn => 'روشن کردن بلوتوث';
 
   @override
-  String get pairingAndroidBluetoothOff => 'Bluetooth is off. Turn it on to find your Omi.';
+  String get pairingAndroidBluetoothOff => 'بلوتوث خاموش است. برای یافتن Omi خود آن را روشن کنید.';
 
   @override
-  String get pairingBluetoothWaiting => 'Omi will search as soon as Bluetooth is ready.';
+  String get pairingBluetoothWaiting => 'Omi به محض آماده شدن بلوتوث جستجو را شروع می‌کند.';
 
   @override
-  String get pairingBluetoothUnavailable => 'Check your phone’s Bluetooth settings and try again.';
+  String get pairingBluetoothUnavailable => 'تنظیمات بلوتوث گوشی خود را بررسی کنید و دوباره تلاش کنید.';
 
   @override
-  String get pairingNearbyDevices => 'Allow Nearby Devices';
+  String get pairingNearbyDevices => 'اجازه دستگاه‌های نزدیک';
 
   @override
-  String get pairingNearbyReason => 'Omi needs this permission to find and connect to your wearable.';
+  String get pairingNearbyReason => 'Omi برای یافتن و اتصال به دستگاه پوشیدنی شما به این مجوز نیاز دارد.';
 
   @override
-  String get pairingLocationReason => 'This version of Android needs Location access to find your Omi.';
+  String get pairingLocationReason => 'این نسخه از اندروید برای یافتن Omi شما به دسترسی به موقعیت مکانی نیاز دارد.';
 
   @override
-  String get pairingNearbySettings => 'In Settings, tap Permissions and allow Nearby Devices for Omi.';
+  String get pairingNearbySettings => 'در تنظیمات، روی مجوزها ضربه بزنید و دستگاه‌های نزدیک را برای Omi مجاز کنید.';
 
   @override
-  String get pairingLocationSettings => 'In Settings, tap Permissions and allow Location for Omi while using the app.';
+  String get pairingLocationSettings =>
+      'در تنظیمات، روی مجوزها ضربه بزنید و موقعیت مکانی را برای Omi هنگام استفاده از اپلیکیشن مجاز کنید.';
 
   @override
-  String get pairingBluetoothOffTitle => 'Turn on Bluetooth';
+  String get pairingBluetoothOffTitle => 'بلوتوث را روشن کنید';
 
   @override
-  String get pairingBluetoothWaitingTitle => 'Waiting for Bluetooth';
+  String get pairingBluetoothWaitingTitle => 'در انتظار بلوتوث';
 
   @override
-  String get pairingBluetoothUnavailableTitle => 'Bluetooth unavailable';
+  String get pairingBluetoothUnavailableTitle => 'بلوتوث در دسترس نیست';
 }

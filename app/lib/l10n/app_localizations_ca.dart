@@ -18764,38 +18764,41 @@ class AppLocalizationsCa extends AppLocalizations {
       'Mentre es carrega, la lectura pot romandre oculta fins que traieu l\'Omi del carregador un moment.';
 
   @override
-  String get pairingTurnBluetoothOn => 'Turn Bluetooth On';
+  String get pairingTurnBluetoothOn => 'Activar el Bluetooth';
 
   @override
-  String get pairingAndroidBluetoothOff => 'Bluetooth is off. Turn it on to find your Omi.';
+  String get pairingAndroidBluetoothOff => 'El Bluetooth està desactivat. Activeu-lo per trobar el vostre Omi.';
 
   @override
-  String get pairingBluetoothWaiting => 'Omi will search as soon as Bluetooth is ready.';
+  String get pairingBluetoothWaiting => 'L\'Omi cercarà tan bon punt el Bluetooth estigui a punt.';
 
   @override
-  String get pairingBluetoothUnavailable => 'Check your phone’s Bluetooth settings and try again.';
+  String get pairingBluetoothUnavailable => 'Comproveu la configuració del Bluetooth del telèfon i torneu-ho a provar.';
 
   @override
-  String get pairingNearbyDevices => 'Allow Nearby Devices';
+  String get pairingNearbyDevices => 'Permet dispositius propers';
 
   @override
-  String get pairingNearbyReason => 'Omi needs this permission to find and connect to your wearable.';
+  String get pairingNearbyReason =>
+      'L\'Omi necessita aquest permís per trobar el vostre dispositiu portàtil i connectar-s\'hi.';
 
   @override
-  String get pairingLocationReason => 'This version of Android needs Location access to find your Omi.';
+  String get pairingLocationReason =>
+      'Aquesta versió d\'Android necessita accés a la ubicació per trobar el vostre Omi.';
 
   @override
-  String get pairingNearbySettings => 'In Settings, tap Permissions and allow Nearby Devices for Omi.';
+  String get pairingNearbySettings => 'A Configuració, toqueu Permisos i permeteu dispositius propers per a l\'Omi.';
 
   @override
-  String get pairingLocationSettings => 'In Settings, tap Permissions and allow Location for Omi while using the app.';
+  String get pairingLocationSettings =>
+      'A Configuració, toqueu Permisos i permeteu la ubicació per a l\'Omi mentre utilitzeu l\'aplicació.';
 
   @override
-  String get pairingBluetoothOffTitle => 'Turn on Bluetooth';
+  String get pairingBluetoothOffTitle => 'Activa el Bluetooth';
 
   @override
-  String get pairingBluetoothWaitingTitle => 'Waiting for Bluetooth';
+  String get pairingBluetoothWaitingTitle => 'Esperant el Bluetooth';
 
   @override
-  String get pairingBluetoothUnavailableTitle => 'Bluetooth unavailable';
+  String get pairingBluetoothUnavailableTitle => 'Bluetooth no disponible';
 }

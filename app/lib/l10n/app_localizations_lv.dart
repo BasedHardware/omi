@@ -18696,38 +18696,42 @@ class AppLocalizationsLv extends AppLocalizations {
       'Uzlādes laikā rādījums var palikt paslēpts, līdz jūs īsu brīdi noņemat Omi no lādētāja.';
 
   @override
-  String get pairingTurnBluetoothOn => 'Turn Bluetooth On';
+  String get pairingTurnBluetoothOn => 'Ieslēgt Bluetooth';
 
   @override
-  String get pairingAndroidBluetoothOff => 'Bluetooth is off. Turn it on to find your Omi.';
+  String get pairingAndroidBluetoothOff => 'Bluetooth ir izslēgts. Ieslēdziet to, lai atrastu savu Omi.';
 
   @override
-  String get pairingBluetoothWaiting => 'Omi will search as soon as Bluetooth is ready.';
+  String get pairingBluetoothWaiting => 'Omi sāks meklēt, tiklīdz Bluetooth būs gatavs.';
 
   @override
-  String get pairingBluetoothUnavailable => 'Check your phone’s Bluetooth settings and try again.';
+  String get pairingBluetoothUnavailable => 'Pārbaudiet tālruņa Bluetooth iestatījumus un mēģiniet vēlreiz.';
 
   @override
-  String get pairingNearbyDevices => 'Allow Nearby Devices';
+  String get pairingNearbyDevices => 'Atļaut tuvumā esošās ierīces';
 
   @override
-  String get pairingNearbyReason => 'Omi needs this permission to find and connect to your wearable.';
+  String get pairingNearbyReason =>
+      'Šī atļauja ir nepieciešama, lai Omi varētu atrast jūsu valkājamo ierīci un izveidot savienojumu ar to.';
 
   @override
-  String get pairingLocationReason => 'This version of Android needs Location access to find your Omi.';
+  String get pairingLocationReason =>
+      'Šai Android versijai, lai atrastu jūsu Omi, ir nepieciešama piekļuve atrašanās vietai.';
 
   @override
-  String get pairingNearbySettings => 'In Settings, tap Permissions and allow Nearby Devices for Omi.';
+  String get pairingNearbySettings =>
+      'Iestatījumos pieskarieties „Atļaujas“ un atļaujiet Omi izmantot tuvumā esošās ierīces.';
 
   @override
-  String get pairingLocationSettings => 'In Settings, tap Permissions and allow Location for Omi while using the app.';
+  String get pairingLocationSettings =>
+      'Iestatījumos pieskarieties „Atļaujas“ un atļaujiet Omi izmantot atrašanās vietu, kamēr lietojat lietotni.';
 
   @override
-  String get pairingBluetoothOffTitle => 'Turn on Bluetooth';
+  String get pairingBluetoothOffTitle => 'Ieslēdziet Bluetooth';
 
   @override
-  String get pairingBluetoothWaitingTitle => 'Waiting for Bluetooth';
+  String get pairingBluetoothWaitingTitle => 'Gaida Bluetooth';
 
   @override
-  String get pairingBluetoothUnavailableTitle => 'Bluetooth unavailable';
+  String get pairingBluetoothUnavailableTitle => 'Bluetooth nav pieejams';
 }

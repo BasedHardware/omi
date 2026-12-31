@@ -18735,38 +18735,42 @@ class AppLocalizationsHu extends AppLocalizations {
       'Töltés közben a leolvasás rejtve maradhat, amíg egy pillanatra le nem veszed az Omit a töltőről.';
 
   @override
-  String get pairingTurnBluetoothOn => 'Turn Bluetooth On';
+  String get pairingTurnBluetoothOn => 'Bluetooth bekapcsolása';
 
   @override
-  String get pairingAndroidBluetoothOff => 'Bluetooth is off. Turn it on to find your Omi.';
+  String get pairingAndroidBluetoothOff => 'A Bluetooth ki van kapcsolva. Kapcsold be az Omi megtalálásához.';
 
   @override
-  String get pairingBluetoothWaiting => 'Omi will search as soon as Bluetooth is ready.';
+  String get pairingBluetoothWaiting => 'Az Omi elkezdi a keresést, amint a Bluetooth készen áll.';
 
   @override
-  String get pairingBluetoothUnavailable => 'Check your phone’s Bluetooth settings and try again.';
+  String get pairingBluetoothUnavailable => 'Ellenőrizd a telefon Bluetooth-beállításait, és próbáld újra.';
 
   @override
-  String get pairingNearbyDevices => 'Allow Nearby Devices';
+  String get pairingNearbyDevices => 'Közeli eszközök engedélyezése';
 
   @override
-  String get pairingNearbyReason => 'Omi needs this permission to find and connect to your wearable.';
+  String get pairingNearbyReason =>
+      'Az Ominak erre az engedélyre van szüksége, hogy megtalálja a viselhető eszközödet és csatlakozzon hozzá.';
 
   @override
-  String get pairingLocationReason => 'This version of Android needs Location access to find your Omi.';
+  String get pairingLocationReason =>
+      'Az Android ezen verziójának helyhozzáférésre van szüksége az Omi megtalálásához.';
 
   @override
-  String get pairingNearbySettings => 'In Settings, tap Permissions and allow Nearby Devices for Omi.';
+  String get pairingNearbySettings =>
+      'A Beállításokban koppints az Engedélyek elemre, és engedélyezd a közeli eszközöket az Omi számára.';
 
   @override
-  String get pairingLocationSettings => 'In Settings, tap Permissions and allow Location for Omi while using the app.';
+  String get pairingLocationSettings =>
+      'A Beállításokban koppints az Engedélyek elemre, és engedélyezd a helyhozzáférést az Omi számára az alkalmazás használata közben.';
 
   @override
-  String get pairingBluetoothOffTitle => 'Turn on Bluetooth';
+  String get pairingBluetoothOffTitle => 'Bluetooth bekapcsolása';
 
   @override
-  String get pairingBluetoothWaitingTitle => 'Waiting for Bluetooth';
+  String get pairingBluetoothWaitingTitle => 'Várakozás a Bluetoothra';
 
   @override
-  String get pairingBluetoothUnavailableTitle => 'Bluetooth unavailable';
+  String get pairingBluetoothUnavailableTitle => 'A Bluetooth nem érhető el';
 }

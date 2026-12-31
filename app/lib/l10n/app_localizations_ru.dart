@@ -18719,38 +18719,41 @@ class AppLocalizationsRu extends AppLocalizations {
       'Во время зарядки показания могут оставаться скрытыми, пока вы ненадолго не снимете Omi с зарядки.';
 
   @override
-  String get pairingTurnBluetoothOn => 'Turn Bluetooth On';
+  String get pairingTurnBluetoothOn => 'Включить Bluetooth';
 
   @override
-  String get pairingAndroidBluetoothOff => 'Bluetooth is off. Turn it on to find your Omi.';
+  String get pairingAndroidBluetoothOff => 'Bluetooth выключен. Включите его, чтобы найти свой Omi.';
 
   @override
-  String get pairingBluetoothWaiting => 'Omi will search as soon as Bluetooth is ready.';
+  String get pairingBluetoothWaiting => 'Omi начнёт поиск, как только Bluetooth будет готов.';
 
   @override
-  String get pairingBluetoothUnavailable => 'Check your phone’s Bluetooth settings and try again.';
+  String get pairingBluetoothUnavailable => 'Проверьте настройки Bluetooth на телефоне и попробуйте снова.';
 
   @override
-  String get pairingNearbyDevices => 'Allow Nearby Devices';
+  String get pairingNearbyDevices => 'Разрешить доступ к устройствам поблизости';
 
   @override
-  String get pairingNearbyReason => 'Omi needs this permission to find and connect to your wearable.';
+  String get pairingNearbyReason =>
+      'Omi нужно это разрешение, чтобы найти ваше носимое устройство и подключиться к нему.';
 
   @override
-  String get pairingLocationReason => 'This version of Android needs Location access to find your Omi.';
+  String get pairingLocationReason => 'Этой версии Android нужен доступ к местоположению, чтобы найти ваш Omi.';
 
   @override
-  String get pairingNearbySettings => 'In Settings, tap Permissions and allow Nearby Devices for Omi.';
+  String get pairingNearbySettings =>
+      'В настройках нажмите «Разрешения» и разрешите приложению Omi доступ к устройствам поблизости.';
 
   @override
-  String get pairingLocationSettings => 'In Settings, tap Permissions and allow Location for Omi while using the app.';
+  String get pairingLocationSettings =>
+      'В настройках нажмите «Разрешения» и разрешите приложению Omi доступ к местоположению во время использования приложения.';
 
   @override
-  String get pairingBluetoothOffTitle => 'Turn on Bluetooth';
+  String get pairingBluetoothOffTitle => 'Включите Bluetooth';
 
   @override
-  String get pairingBluetoothWaitingTitle => 'Waiting for Bluetooth';
+  String get pairingBluetoothWaitingTitle => 'Ожидание Bluetooth';
 
   @override
-  String get pairingBluetoothUnavailableTitle => 'Bluetooth unavailable';
+  String get pairingBluetoothUnavailableTitle => 'Bluetooth недоступен';
 }

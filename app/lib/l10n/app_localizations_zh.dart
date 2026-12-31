@@ -18327,38 +18327,38 @@ class AppLocalizationsZh extends AppLocalizations {
   String get batteryFirstChargeUnplugTip => '充电期间，电量读数可能会保持隐藏，直到您将 Omi 短暂取离充电器。';
 
   @override
-  String get pairingTurnBluetoothOn => 'Turn Bluetooth On';
+  String get pairingTurnBluetoothOn => '开启蓝牙';
 
   @override
-  String get pairingAndroidBluetoothOff => 'Bluetooth is off. Turn it on to find your Omi.';
+  String get pairingAndroidBluetoothOff => '蓝牙已关闭。请开启蓝牙以查找您的 Omi。';
 
   @override
-  String get pairingBluetoothWaiting => 'Omi will search as soon as Bluetooth is ready.';
+  String get pairingBluetoothWaiting => '蓝牙就绪后，Omi 将立即开始搜索。';
 
   @override
-  String get pairingBluetoothUnavailable => 'Check your phone’s Bluetooth settings and try again.';
+  String get pairingBluetoothUnavailable => '请检查手机的蓝牙设置，然后重试。';
 
   @override
-  String get pairingNearbyDevices => 'Allow Nearby Devices';
+  String get pairingNearbyDevices => '允许附近的设备';
 
   @override
-  String get pairingNearbyReason => 'Omi needs this permission to find and connect to your wearable.';
+  String get pairingNearbyReason => 'Omi 需要此权限来查找并连接您的可穿戴设备。';
 
   @override
-  String get pairingLocationReason => 'This version of Android needs Location access to find your Omi.';
+  String get pairingLocationReason => '此 Android 版本需要位置权限才能查找您的 Omi。';
 
   @override
-  String get pairingNearbySettings => 'In Settings, tap Permissions and allow Nearby Devices for Omi.';
+  String get pairingNearbySettings => '在设置中点按“权限”，并允许 Omi 使用附近的设备。';
 
   @override
-  String get pairingLocationSettings => 'In Settings, tap Permissions and allow Location for Omi while using the app.';
+  String get pairingLocationSettings => '在设置中点按“权限”，并允许 Omi 在使用应用时获取位置信息。';
 
   @override
-  String get pairingBluetoothOffTitle => 'Turn on Bluetooth';
+  String get pairingBluetoothOffTitle => '开启蓝牙';
 
   @override
-  String get pairingBluetoothWaitingTitle => 'Waiting for Bluetooth';
+  String get pairingBluetoothWaitingTitle => '正在等待蓝牙';
 
   @override
-  String get pairingBluetoothUnavailableTitle => 'Bluetooth unavailable';
+  String get pairingBluetoothUnavailableTitle => '蓝牙不可用';
 }

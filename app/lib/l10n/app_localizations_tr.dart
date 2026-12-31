@@ -18675,38 +18675,39 @@ class AppLocalizationsTr extends AppLocalizations {
       'Şarj sırasında, Omi\'yi kısa bir süre şarj cihazından çıkarana kadar okuma gizli kalabilir.';
 
   @override
-  String get pairingTurnBluetoothOn => 'Turn Bluetooth On';
+  String get pairingTurnBluetoothOn => 'Bluetooth\'u Aç';
 
   @override
-  String get pairingAndroidBluetoothOff => 'Bluetooth is off. Turn it on to find your Omi.';
+  String get pairingAndroidBluetoothOff => 'Bluetooth kapalı. Omi\'nizi bulmak için açın.';
 
   @override
-  String get pairingBluetoothWaiting => 'Omi will search as soon as Bluetooth is ready.';
+  String get pairingBluetoothWaiting => 'Bluetooth hazır olduğu anda Omi aramaya başlayacak.';
 
   @override
-  String get pairingBluetoothUnavailable => 'Check your phone’s Bluetooth settings and try again.';
+  String get pairingBluetoothUnavailable => 'Telefonunuzun Bluetooth ayarlarını kontrol edin ve tekrar deneyin.';
 
   @override
-  String get pairingNearbyDevices => 'Allow Nearby Devices';
+  String get pairingNearbyDevices => 'Yakındaki Cihazlara İzin Ver';
 
   @override
-  String get pairingNearbyReason => 'Omi needs this permission to find and connect to your wearable.';
+  String get pairingNearbyReason => 'Omi, giyilebilir cihazınızı bulmak ve ona bağlanmak için bu izne ihtiyaç duyar.';
 
   @override
-  String get pairingLocationReason => 'This version of Android needs Location access to find your Omi.';
+  String get pairingLocationReason => 'Bu Android sürümü, Omi\'nizi bulmak için Konum erişimine ihtiyaç duyar.';
 
   @override
-  String get pairingNearbySettings => 'In Settings, tap Permissions and allow Nearby Devices for Omi.';
+  String get pairingNearbySettings => 'Ayarlar\'da İzinler\'e dokunun ve Omi için Yakındaki Cihazlara izin verin.';
 
   @override
-  String get pairingLocationSettings => 'In Settings, tap Permissions and allow Location for Omi while using the app.';
+  String get pairingLocationSettings =>
+      'Ayarlar\'da İzinler\'e dokunun ve Omi için uygulamayı kullanırken Konum\'a izin verin.';
 
   @override
-  String get pairingBluetoothOffTitle => 'Turn on Bluetooth';
+  String get pairingBluetoothOffTitle => 'Bluetooth\'u Aç';
 
   @override
-  String get pairingBluetoothWaitingTitle => 'Waiting for Bluetooth';
+  String get pairingBluetoothWaitingTitle => 'Bluetooth bekleniyor';
 
   @override
-  String get pairingBluetoothUnavailableTitle => 'Bluetooth unavailable';
+  String get pairingBluetoothUnavailableTitle => 'Bluetooth kullanılamıyor';
 }

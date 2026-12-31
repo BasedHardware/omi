@@ -18664,38 +18664,39 @@ class AppLocalizationsVi extends AppLocalizations {
       'Trong khi sạc, chỉ số có thể vẫn bị ẩn cho đến khi bạn tạm thời tháo Omi khỏi bộ sạc.';
 
   @override
-  String get pairingTurnBluetoothOn => 'Turn Bluetooth On';
+  String get pairingTurnBluetoothOn => 'Bật Bluetooth';
 
   @override
-  String get pairingAndroidBluetoothOff => 'Bluetooth is off. Turn it on to find your Omi.';
+  String get pairingAndroidBluetoothOff => 'Bluetooth đang tắt. Hãy bật để tìm Omi của bạn.';
 
   @override
-  String get pairingBluetoothWaiting => 'Omi will search as soon as Bluetooth is ready.';
+  String get pairingBluetoothWaiting => 'Omi sẽ tìm kiếm ngay khi Bluetooth sẵn sàng.';
 
   @override
-  String get pairingBluetoothUnavailable => 'Check your phone’s Bluetooth settings and try again.';
+  String get pairingBluetoothUnavailable => 'Kiểm tra cài đặt Bluetooth trên điện thoại và thử lại.';
 
   @override
-  String get pairingNearbyDevices => 'Allow Nearby Devices';
+  String get pairingNearbyDevices => 'Cho phép thiết bị lân cận';
 
   @override
-  String get pairingNearbyReason => 'Omi needs this permission to find and connect to your wearable.';
+  String get pairingNearbyReason => 'Omi cần quyền này để tìm và kết nối với thiết bị đeo của bạn.';
 
   @override
-  String get pairingLocationReason => 'This version of Android needs Location access to find your Omi.';
+  String get pairingLocationReason => 'Phiên bản Android này cần quyền truy cập vị trí để tìm Omi của bạn.';
 
   @override
-  String get pairingNearbySettings => 'In Settings, tap Permissions and allow Nearby Devices for Omi.';
+  String get pairingNearbySettings => 'Trong Cài đặt, nhấn Quyền và cho phép thiết bị lân cận cho Omi.';
 
   @override
-  String get pairingLocationSettings => 'In Settings, tap Permissions and allow Location for Omi while using the app.';
+  String get pairingLocationSettings =>
+      'Trong Cài đặt, nhấn Quyền và cho phép Omi truy cập vị trí khi sử dụng ứng dụng.';
 
   @override
-  String get pairingBluetoothOffTitle => 'Turn on Bluetooth';
+  String get pairingBluetoothOffTitle => 'Bật Bluetooth';
 
   @override
-  String get pairingBluetoothWaitingTitle => 'Waiting for Bluetooth';
+  String get pairingBluetoothWaitingTitle => 'Đang chờ Bluetooth';
 
   @override
-  String get pairingBluetoothUnavailableTitle => 'Bluetooth unavailable';
+  String get pairingBluetoothUnavailableTitle => 'Bluetooth không khả dụng';
 }

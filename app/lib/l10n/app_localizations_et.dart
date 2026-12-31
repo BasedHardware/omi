@@ -18657,38 +18657,39 @@ class AppLocalizationsEt extends AppLocalizations {
       'Laadimise ajal võib näit jääda peidetuks, kuni võtate Omi hetkeks laadijalt maha.';
 
   @override
-  String get pairingTurnBluetoothOn => 'Turn Bluetooth On';
+  String get pairingTurnBluetoothOn => 'Lülita Bluetooth sisse';
 
   @override
-  String get pairingAndroidBluetoothOff => 'Bluetooth is off. Turn it on to find your Omi.';
+  String get pairingAndroidBluetoothOff => 'Bluetooth on välja lülitatud. Lülita see sisse, et oma Omi üles leida.';
 
   @override
-  String get pairingBluetoothWaiting => 'Omi will search as soon as Bluetooth is ready.';
+  String get pairingBluetoothWaiting => 'Omi alustab otsimist niipea, kui Bluetooth on valmis.';
 
   @override
-  String get pairingBluetoothUnavailable => 'Check your phone’s Bluetooth settings and try again.';
+  String get pairingBluetoothUnavailable => 'Kontrolli telefoni Bluetooth-seadeid ja proovi uuesti.';
 
   @override
-  String get pairingNearbyDevices => 'Allow Nearby Devices';
+  String get pairingNearbyDevices => 'Luba lähedusseadmed';
 
   @override
-  String get pairingNearbyReason => 'Omi needs this permission to find and connect to your wearable.';
+  String get pairingNearbyReason => 'Omi vajab seda luba, et leida sinu kantav seade ja luua sellega ühendus.';
 
   @override
-  String get pairingLocationReason => 'This version of Android needs Location access to find your Omi.';
+  String get pairingLocationReason => 'See Androidi versioon vajab sinu Omi leidmiseks juurdepääsu asukohale.';
 
   @override
-  String get pairingNearbySettings => 'In Settings, tap Permissions and allow Nearby Devices for Omi.';
+  String get pairingNearbySettings => 'Seadetes puuduta Lubad ja luba Omi jaoks lähedusseadmed.';
 
   @override
-  String get pairingLocationSettings => 'In Settings, tap Permissions and allow Location for Omi while using the app.';
+  String get pairingLocationSettings =>
+      'Seadetes puuduta Lubad ja luba Omi jaoks asukoht ainult rakenduse kasutamise ajal.';
 
   @override
-  String get pairingBluetoothOffTitle => 'Turn on Bluetooth';
+  String get pairingBluetoothOffTitle => 'Lülita Bluetooth sisse';
 
   @override
-  String get pairingBluetoothWaitingTitle => 'Waiting for Bluetooth';
+  String get pairingBluetoothWaitingTitle => 'Oodatakse Bluetoothi';
 
   @override
-  String get pairingBluetoothUnavailableTitle => 'Bluetooth unavailable';
+  String get pairingBluetoothUnavailableTitle => 'Bluetooth pole saadaval';
 }

@@ -18710,38 +18710,40 @@ class AppLocalizationsMs extends AppLocalizations {
       'Semasa mengecas, bacaan mungkin kekal tersembunyi sehingga anda seketika mengeluarkan Omi daripada pengecas.';
 
   @override
-  String get pairingTurnBluetoothOn => 'Turn Bluetooth On';
+  String get pairingTurnBluetoothOn => 'Hidupkan Bluetooth';
 
   @override
-  String get pairingAndroidBluetoothOff => 'Bluetooth is off. Turn it on to find your Omi.';
+  String get pairingAndroidBluetoothOff => 'Bluetooth dimatikan. Hidupkannya untuk mencari Omi anda.';
 
   @override
-  String get pairingBluetoothWaiting => 'Omi will search as soon as Bluetooth is ready.';
+  String get pairingBluetoothWaiting => 'Omi akan mencari sebaik sahaja Bluetooth sedia.';
 
   @override
-  String get pairingBluetoothUnavailable => 'Check your phone’s Bluetooth settings and try again.';
+  String get pairingBluetoothUnavailable => 'Semak tetapan Bluetooth telefon anda dan cuba lagi.';
 
   @override
-  String get pairingNearbyDevices => 'Allow Nearby Devices';
+  String get pairingNearbyDevices => 'Benarkan Peranti Berdekatan';
 
   @override
-  String get pairingNearbyReason => 'Omi needs this permission to find and connect to your wearable.';
+  String get pairingNearbyReason =>
+      'Omi memerlukan kebenaran ini untuk mencari dan menyambung ke peranti boleh dipakai anda.';
 
   @override
-  String get pairingLocationReason => 'This version of Android needs Location access to find your Omi.';
+  String get pairingLocationReason => 'Versi Android ini memerlukan akses Lokasi untuk mencari Omi anda.';
 
   @override
-  String get pairingNearbySettings => 'In Settings, tap Permissions and allow Nearby Devices for Omi.';
+  String get pairingNearbySettings => 'Dalam Tetapan, ketik Kebenaran dan benarkan Peranti Berdekatan untuk Omi.';
 
   @override
-  String get pairingLocationSettings => 'In Settings, tap Permissions and allow Location for Omi while using the app.';
+  String get pairingLocationSettings =>
+      'Dalam Tetapan, ketik Kebenaran dan benarkan Lokasi untuk Omi semasa menggunakan aplikasi.';
 
   @override
-  String get pairingBluetoothOffTitle => 'Turn on Bluetooth';
+  String get pairingBluetoothOffTitle => 'Hidupkan Bluetooth';
 
   @override
-  String get pairingBluetoothWaitingTitle => 'Waiting for Bluetooth';
+  String get pairingBluetoothWaitingTitle => 'Menunggu Bluetooth';
 
   @override
-  String get pairingBluetoothUnavailableTitle => 'Bluetooth unavailable';
+  String get pairingBluetoothUnavailableTitle => 'Bluetooth tidak tersedia';
 }

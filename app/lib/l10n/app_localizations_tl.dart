@@ -18820,38 +18820,42 @@ class AppLocalizationsTl extends AppLocalizations {
       'Habang nagcha-charge, maaaring manatiling nakatago ang reading hanggang saglit mong alisin ang Omi sa charger.';
 
   @override
-  String get pairingTurnBluetoothOn => 'Turn Bluetooth On';
+  String get pairingTurnBluetoothOn => 'I-on ang Bluetooth';
 
   @override
-  String get pairingAndroidBluetoothOff => 'Bluetooth is off. Turn it on to find your Omi.';
+  String get pairingAndroidBluetoothOff => 'Naka-off ang Bluetooth. I-on ito para mahanap ang iyong Omi.';
 
   @override
-  String get pairingBluetoothWaiting => 'Omi will search as soon as Bluetooth is ready.';
+  String get pairingBluetoothWaiting => 'Maghahanap agad ang Omi kapag handa na ang Bluetooth.';
 
   @override
-  String get pairingBluetoothUnavailable => 'Check your phone’s Bluetooth settings and try again.';
+  String get pairingBluetoothUnavailable => 'Tingnan ang mga setting ng Bluetooth ng iyong telepono at subukan ulit.';
 
   @override
-  String get pairingNearbyDevices => 'Allow Nearby Devices';
+  String get pairingNearbyDevices => 'Payagan ang Mga Kalapit na Device';
 
   @override
-  String get pairingNearbyReason => 'Omi needs this permission to find and connect to your wearable.';
+  String get pairingNearbyReason =>
+      'Kailangan ng Omi ang pahintulot na ito para mahanap at ikonekta ang iyong wearable.';
 
   @override
-  String get pairingLocationReason => 'This version of Android needs Location access to find your Omi.';
+  String get pairingLocationReason =>
+      'Kailangan ng bersyon ng Android na ito ng access sa Location para mahanap ang iyong Omi.';
 
   @override
-  String get pairingNearbySettings => 'In Settings, tap Permissions and allow Nearby Devices for Omi.';
+  String get pairingNearbySettings =>
+      'Sa Mga Setting, i-tap ang Permissions at payagan ang Mga Kalapit na Device para sa Omi.';
 
   @override
-  String get pairingLocationSettings => 'In Settings, tap Permissions and allow Location for Omi while using the app.';
+  String get pairingLocationSettings =>
+      'Sa Mga Setting, i-tap ang Permissions at payagan ang Location para sa Omi habang ginagamit ang app.';
 
   @override
-  String get pairingBluetoothOffTitle => 'Turn on Bluetooth';
+  String get pairingBluetoothOffTitle => 'I-on ang Bluetooth';
 
   @override
-  String get pairingBluetoothWaitingTitle => 'Waiting for Bluetooth';
+  String get pairingBluetoothWaitingTitle => 'Naghihintay sa Bluetooth';
 
   @override
-  String get pairingBluetoothUnavailableTitle => 'Bluetooth unavailable';
+  String get pairingBluetoothUnavailableTitle => 'Hindi available ang Bluetooth';
 }

@@ -18568,38 +18568,38 @@ class AppLocalizationsTh extends AppLocalizations {
       'ระหว่างชาร์จ การอ่านค่าอาจยังซ่อนอยู่จนกว่าคุณจะหยิบ Omi ออกจากที่ชาร์จชั่วครู่';
 
   @override
-  String get pairingTurnBluetoothOn => 'Turn Bluetooth On';
+  String get pairingTurnBluetoothOn => 'เปิด Bluetooth';
 
   @override
-  String get pairingAndroidBluetoothOff => 'Bluetooth is off. Turn it on to find your Omi.';
+  String get pairingAndroidBluetoothOff => 'Bluetooth ปิดอยู่ เปิดขึ้นมาเพื่อค้นหา Omi ของคุณ';
 
   @override
-  String get pairingBluetoothWaiting => 'Omi will search as soon as Bluetooth is ready.';
+  String get pairingBluetoothWaiting => 'Omi จะเริ่มค้นหาทันทีที่ Bluetooth พร้อม';
 
   @override
-  String get pairingBluetoothUnavailable => 'Check your phone’s Bluetooth settings and try again.';
+  String get pairingBluetoothUnavailable => 'ตรวจสอบการตั้งค่า Bluetooth ของโทรศัพท์แล้วลองใหม่อีกครั้ง';
 
   @override
-  String get pairingNearbyDevices => 'Allow Nearby Devices';
+  String get pairingNearbyDevices => 'อนุญาตอุปกรณ์ใกล้เคียง';
 
   @override
-  String get pairingNearbyReason => 'Omi needs this permission to find and connect to your wearable.';
+  String get pairingNearbyReason => 'Omi ต้องใช้สิทธิ์นี้เพื่อค้นหาและเชื่อมต่อกับอุปกรณ์สวมใส่ของคุณ';
 
   @override
-  String get pairingLocationReason => 'This version of Android needs Location access to find your Omi.';
+  String get pairingLocationReason => 'Android เวอร์ชันนี้ต้องการสิทธิ์เข้าถึงตำแหน่งเพื่อค้นหา Omi ของคุณ';
 
   @override
-  String get pairingNearbySettings => 'In Settings, tap Permissions and allow Nearby Devices for Omi.';
+  String get pairingNearbySettings => 'ในการตั้งค่า แตะสิทธิ์ แล้วอนุญาตอุปกรณ์ใกล้เคียงสำหรับ Omi';
 
   @override
-  String get pairingLocationSettings => 'In Settings, tap Permissions and allow Location for Omi while using the app.';
+  String get pairingLocationSettings => 'ในการตั้งค่า แตะสิทธิ์ แล้วอนุญาตให้ Omi เข้าถึงตำแหน่งขณะใช้แอป';
 
   @override
-  String get pairingBluetoothOffTitle => 'Turn on Bluetooth';
+  String get pairingBluetoothOffTitle => 'เปิด Bluetooth';
 
   @override
-  String get pairingBluetoothWaitingTitle => 'Waiting for Bluetooth';
+  String get pairingBluetoothWaitingTitle => 'กำลังรอ Bluetooth';
 
   @override
-  String get pairingBluetoothUnavailableTitle => 'Bluetooth unavailable';
+  String get pairingBluetoothUnavailableTitle => 'Bluetooth ใช้งานไม่ได้';
 }

@@ -18359,38 +18359,38 @@ class AppLocalizationsJa extends AppLocalizations {
   String get batteryFirstChargeUnplugTip => '充電中は、Omiを一時的に充電器から外すまで、測定値が非表示のままになることがあります。';
 
   @override
-  String get pairingTurnBluetoothOn => 'Turn Bluetooth On';
+  String get pairingTurnBluetoothOn => 'Bluetoothをオンにする';
 
   @override
-  String get pairingAndroidBluetoothOff => 'Bluetooth is off. Turn it on to find your Omi.';
+  String get pairingAndroidBluetoothOff => 'Bluetoothがオフです。オンにしてOmiを探してください。';
 
   @override
-  String get pairingBluetoothWaiting => 'Omi will search as soon as Bluetooth is ready.';
+  String get pairingBluetoothWaiting => 'Bluetoothの準備ができ次第、Omiが検索を開始します。';
 
   @override
-  String get pairingBluetoothUnavailable => 'Check your phone’s Bluetooth settings and try again.';
+  String get pairingBluetoothUnavailable => 'スマートフォンのBluetooth設定を確認して、もう一度お試しください。';
 
   @override
-  String get pairingNearbyDevices => 'Allow Nearby Devices';
+  String get pairingNearbyDevices => '近くのデバイスを許可';
 
   @override
-  String get pairingNearbyReason => 'Omi needs this permission to find and connect to your wearable.';
+  String get pairingNearbyReason => 'Omiがウェアラブルを見つけて接続するには、この権限が必要です。';
 
   @override
-  String get pairingLocationReason => 'This version of Android needs Location access to find your Omi.';
+  String get pairingLocationReason => 'このバージョンのAndroidでOmiを探すには、位置情報へのアクセスが必要です。';
 
   @override
-  String get pairingNearbySettings => 'In Settings, tap Permissions and allow Nearby Devices for Omi.';
+  String get pairingNearbySettings => '設定で「権限」をタップし、Omiに対して「近くのデバイス」を許可してください。';
 
   @override
-  String get pairingLocationSettings => 'In Settings, tap Permissions and allow Location for Omi while using the app.';
+  String get pairingLocationSettings => '設定で「権限」をタップし、Omiに対してアプリの使用中のみ「位置情報」を許可してください。';
 
   @override
-  String get pairingBluetoothOffTitle => 'Turn on Bluetooth';
+  String get pairingBluetoothOffTitle => 'Bluetoothをオンにする';
 
   @override
-  String get pairingBluetoothWaitingTitle => 'Waiting for Bluetooth';
+  String get pairingBluetoothWaitingTitle => 'Bluetoothを待っています';
 
   @override
-  String get pairingBluetoothUnavailableTitle => 'Bluetooth unavailable';
+  String get pairingBluetoothUnavailableTitle => 'Bluetoothを利用できません';
 }

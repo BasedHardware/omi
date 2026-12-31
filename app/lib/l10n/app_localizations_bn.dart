@@ -18642,38 +18642,40 @@ class AppLocalizationsBn extends AppLocalizations {
       'চার্জের সময় রিডিং লুকানো থাকতে পারে, যতক্ষণ না আপনি চার্জার থেকে Omi সাময়িকভাবে নামিয়ে নেন।';
 
   @override
-  String get pairingTurnBluetoothOn => 'Turn Bluetooth On';
+  String get pairingTurnBluetoothOn => 'ব্লুটুথ চালু করুন';
 
   @override
-  String get pairingAndroidBluetoothOff => 'Bluetooth is off. Turn it on to find your Omi.';
+  String get pairingAndroidBluetoothOff => 'ব্লুটুথ বন্ধ আছে। আপনার Omi খুঁজে পেতে এটি চালু করুন।';
 
   @override
-  String get pairingBluetoothWaiting => 'Omi will search as soon as Bluetooth is ready.';
+  String get pairingBluetoothWaiting => 'ব্লুটুথ প্রস্তুত হওয়ামাত্রই Omi খুঁজতে শুরু করবে।';
 
   @override
-  String get pairingBluetoothUnavailable => 'Check your phone’s Bluetooth settings and try again.';
+  String get pairingBluetoothUnavailable => 'আপনার ফোনের ব্লুটুথ সেটিংস পরীক্ষা করুন এবং আবার চেষ্টা করুন।';
 
   @override
-  String get pairingNearbyDevices => 'Allow Nearby Devices';
+  String get pairingNearbyDevices => 'নিকটবর্তী ডিভাইসের অনুমতি দিন';
 
   @override
-  String get pairingNearbyReason => 'Omi needs this permission to find and connect to your wearable.';
+  String get pairingNearbyReason =>
+      'আপনার ওয়্যারেবল ডিভাইস খুঁজে পেতে এবং তার সাথে সংযোগ করতে Omi-র এই অনুমতির প্রয়োজন।';
 
   @override
-  String get pairingLocationReason => 'This version of Android needs Location access to find your Omi.';
+  String get pairingLocationReason => 'আপনার Omi খুঁজে পেতে Android-এর এই সংস্করণের লোকেশন অ্যাক্সেস প্রয়োজন।';
 
   @override
-  String get pairingNearbySettings => 'In Settings, tap Permissions and allow Nearby Devices for Omi.';
+  String get pairingNearbySettings => 'সেটিংসে অনুমতিগুলিতে ট্যাপ করুন এবং Omi-র জন্য নিকটবর্তী ডিভাইসের অনুমতি দিন।';
 
   @override
-  String get pairingLocationSettings => 'In Settings, tap Permissions and allow Location for Omi while using the app.';
+  String get pairingLocationSettings =>
+      'সেটিংসে অনুমতিগুলিতে ট্যাপ করুন এবং অ্যাপ ব্যবহারের সময় Omi-র জন্য লোকেশনের অনুমতি দিন।';
 
   @override
-  String get pairingBluetoothOffTitle => 'Turn on Bluetooth';
+  String get pairingBluetoothOffTitle => 'ব্লুটুথ চালু করুন';
 
   @override
-  String get pairingBluetoothWaitingTitle => 'Waiting for Bluetooth';
+  String get pairingBluetoothWaitingTitle => 'ব্লুটুথের জন্য অপেক্ষা';
 
   @override
-  String get pairingBluetoothUnavailableTitle => 'Bluetooth unavailable';
+  String get pairingBluetoothUnavailableTitle => 'ব্লুটুথ উপলব্ধ নয়';
 }
