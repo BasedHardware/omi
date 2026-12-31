@@ -1,0 +1,24 @@
+# Build from repo root with COHERE_SERVER_IMAGE pinned to the ASR base digest from this revision.
+ARG COHERE_SERVER_IMAGE
+FROM mirror.gcr.io/library/python:3.11.15-slim-bookworm@sha256:d29f48a31a8b408ed19272ca1e7b10ebae13b240a27e862d3d4217c528e2e0c3 AS pumps
+COPY backend/diarizer/pylock.cohere2.toml /tmp/pylock.cohere2.toml
+RUN pip install --no-cache-dir uv==0.11.13 && \
+    UV_PYTHON_INSTALL_DIR=/opt/python uv venv --managed-python --python 3.11.15 /opt/pumps-venv && \
+    uv pip sync --no-cache --python /opt/pumps-venv/bin/python /tmp/pylock.cohere2.toml && \
+    uv pip check --python /opt/pumps-venv/bin/python
+
+FROM ${COHERE_SERVER_IMAGE}
+WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg libsndfile1 libgomp1 && rm -rf /var/lib/apt/lists/*
+COPY --from=pumps /opt/python /opt/python
+COPY --from=pumps /opt/pumps-venv /opt/pumps-venv
+COPY backend/config/ ./config/
+COPY backend/database/ ./database/
+COPY backend/diarizer/ ./diarizer/
+COPY backend/utils/ ./utils/
+COPY backend/models/ ./models/
+COPY backend/omi_logging.py ./omi_logging.py
+ENV PYTHONUNBUFFERED=1 HF_HOME=/cache/huggingface NVIDIA_DRIVER_CAPABILITIES=compute,utility \
+    PATH="/usr/local/nvidia/bin:/usr/local/cuda/bin:$PATH"
+EXPOSE 8080
+CMD ["/opt/pumps-venv/bin/python", "-m", "diarizer.cohere2_pod"]

@@ -5,6 +5,7 @@ from uuid import NAMESPACE_URL, uuid5
 
 from config.batch_conversation_speakers import vendor_speaker_authority
 from config.policy import ProjectionPolicy
+from utils.batch_pipeline.cohere_text import segment_text
 from utils.batch_pipeline.contracts import MAX_CAPTURE_DURATION_SECONDS, projection_speech_spans
 from utils.batch_pipeline.projection_parts import bounded_projection_words, align_projection_words, stamp_speaker
 from utils.batch_pipeline.word_validation import BatchValidationError, ValidationReason
@@ -69,6 +70,7 @@ def projection_segments(item, binding, payload, *, batch_segment_id=None, policy
         # Allow roundoff from undoing the grouper's subtraction at EOF.
         if not (math.isfinite(segment.start) and 0 <= segment.start <= segment.end <= duration + 1e-9):
             raise BatchValidationError(ValidationReason.WORD_CLOCK)
+        segment.text = segment_text(segment.text)
         segment.id = str(uuid5(NAMESPACE_URL, f'batch:{item.segment_id}:{index}'))
         stamp_speaker(segment, item, payload, authoritative, batch_segment_id)
         if authoritative:

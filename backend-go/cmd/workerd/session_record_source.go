@@ -70,7 +70,7 @@ func (s sessionHTTP) readRecord(ctx context.Context, p sessionOwnerProof, src re
 	var m recordManifest
 	summary, err := recordaudio.Read(ctx, s.walkRecord, p.uid, src.Meta.ConversationID, src.Tail, func(at float64, pcm []byte) error {
 		wav := recordWAV(pcm)
-		input, _, reason, _ := s.admissionChunks(p.uid, session.NativeRecord, []sessionAudioWire{{Bytes: wav, Capture: at, Route: session.GPU, Meta: src.Meta}}, p.funding)
+		input, _, reason, _ := s.admissionChunks(ctx, p.uid, session.NativeRecord, []sessionAudioWire{{Bytes: wav, Capture: at, Route: session.GPU, Meta: src.Meta}}, p.funding)
 		if reason != "" {
 			return session.ErrInvalid
 		}
