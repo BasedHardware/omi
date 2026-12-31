@@ -15890,7 +15890,7 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'Omi हर बातचीत की जगह नोट करता है, ताकि आप बाद में उसे जगह के आधार पर ढूँढ सकें। आप इसे कभी भी सेटिंग में बदल सकते हैं।';
+      'Omi आपकी लोकेशन का उपयोग करके यह नोट करता है कि बातचीत कहाँ हुई, और AI तथा वेब सर्च की मदद से चैट में स्थानीय जवाब (जैसे मौसम और आस-पास की जगहें) देता है। आप इसे कभी भी सेटिंग्स में बदल सकते हैं।';
 
   @override
   String get permissionPrimingLocationCta => 'लोकेशन की अनुमति दें';
@@ -15915,6 +15915,15 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get pairingConnected => 'कनेक्ट हो गया';
+
+  @override
+  String get pairingEmptyWake => 'लाइट नहीं आ रही? Omi का बटन एक बार दबाएं। फिर भी बंद है? इसे चार्ज करें।';
+
+  @override
+  String get pairingEmptyBlue => 'नीली लाइट? Omi को अपने दूसरे फ़ोन से डिसकनेक्ट करें।';
+
+  @override
+  String get pairingEmptyRed => 'लाल लाइट स्थिर है या टिमटिमा रही है? Omi को अपने iPhone के पास रखें।';
 
   @override
   String get pairingClosedCheckLight => 'कोई लाइट नहीं? इसे चालू करने के लिए बटन एक बार दबाएं।';
@@ -18638,4 +18647,11 @@ class AppLocalizationsHi extends AppLocalizations {
   @override
   String get batteryFirstChargeUnplugTip =>
       'चार्ज करते समय, जब तक आप Omi को थोड़ी देर के लिए चार्जर से नहीं निकालते, रीडिंग छिपी रह सकती है।';
+
+  @override
+  String get useLocationInChat => 'चैट में लोकेशन का उपयोग करें';
+
+  @override
+  String get useLocationInChatDesc =>
+      'मौसम और आस-पास की जगहों जैसे स्थानीय जवाबों के लिए Omi चैट और वेब सर्च के साथ अपनी लोकेशन साझा करें।';
 }

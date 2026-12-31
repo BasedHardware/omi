@@ -15986,7 +15986,7 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'Omi anota on ha tingut lloc cada conversa perquè després la puguis trobar per lloc. Pots canviar-ho en qualsevol moment a Configuració.';
+      'Omi utilitza la vostra ubicació per prendre nota d\'on han tingut lloc les converses i per donar respostes locals al xat (com el temps i llocs propers) amb IA i cerques web. Podeu canviar-ho en qualsevol moment a Configuració.';
 
   @override
   String get permissionPrimingLocationCta => 'Permet l\'accés a la ubicació';
@@ -16011,6 +16011,15 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get pairingConnected => 'Connectat';
+
+  @override
+  String get pairingEmptyWake => 'No hi ha llum? Premeu el botó d\'Omi una vegada. Encara està apagat? Carregueu-lo.';
+
+  @override
+  String get pairingEmptyBlue => 'Llum blava? Desconnecteu Omi del vostre altre telèfon.';
+
+  @override
+  String get pairingEmptyRed => 'Vermell fix o parpellejant? Manteniu Omi a prop del vostre iPhone.';
 
   @override
   String get pairingClosedCheckLight => 'No hi ha llum? Prem el botó un cop per encendre\'l.';
@@ -18762,4 +18771,11 @@ class AppLocalizationsCa extends AppLocalizations {
   @override
   String get batteryFirstChargeUnplugTip =>
       'Mentre es carrega, la lectura pot romandre oculta fins que traieu l\'Omi del carregador un moment.';
+
+  @override
+  String get useLocationInChat => 'Utilitza la ubicació al xat';
+
+  @override
+  String get useLocationInChatDesc =>
+      'Compartiu la vostra ubicació amb el xat d\'Omi i la cerca web per obtenir respostes locals com el temps i llocs propers.';
 }

@@ -12,6 +12,7 @@ import (
 // grants are checked against the verified identity, never a user-supplied ID.
 type HostedProduct interface {
 	Product
+	CanListEvents(context.Context, apix.Call) bool
 	CanReadMemory(context.Context, apix.Call) (bool, error)
 	apix.Limiter
 }
@@ -40,7 +41,7 @@ func (r *routes) hostedRPC(product HostedProduct, issuer string, fallback bool) 
 		reg.Tools = slices.DeleteFunc(reg.Tools, func(t ToolSpec) bool { return !nativeRead(t.Name) })
 		reg.Instructions = "Use only the read tools listed for this credential. Follow next_cursor with the same filters. Search results describe their coverage. A partial scan does not establish absence."
 	}
-	p := Ports{Issuer: issuer, registry: reg, hosted: product}
+	p := Ports{Issuer: issuer, registry: reg, hosted: product, events: fallback}
 	for _, path := range []string{"/v1/mcp", "/v1/mcp/sse"} {
 		r.add("POST", path, mcp(), apix.SurfaceMCP, apix.DomainAuth, read, p.rpc(path))
 	}

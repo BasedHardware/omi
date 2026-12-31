@@ -25,7 +25,6 @@ func TestMountReadOnly(t *testing.T) {
 		"GET /v1/users/store-recording-permission":  apix.EffectPureRead,
 		"GET /v1/users/private-cloud-sync":          apix.EffectPureRead,
 		"GET /v1/users/training-data-opt-in":        apix.EffectPureRead,
-		"GET /v1/users/location-context-consent":    apix.EffectPureRead,
 		"PATCH /v1/users/assistant-settings":        apix.EffectMutation,
 		"PATCH /v1/users/geolocation":               apix.EffectMutation,
 		"POST /v1/users/pendant-stop-feedback":      apix.EffectMutation,
@@ -34,7 +33,6 @@ func TestMountReadOnly(t *testing.T) {
 		"PATCH /v1/users/transcription-preferences": apix.EffectMutation,
 		"POST /v1/users/store-recording-permission": apix.EffectMutation,
 		"PATCH /v1/users/onboarding":                apix.EffectMutation,
-		"PUT /v1/users/location-context-consent":    apix.EffectMutation,
 	}
 	s := mountServer(t)
 	reads := u

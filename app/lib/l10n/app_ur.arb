@@ -12295,6 +12295,9 @@
     "firstMemoryGotYourVoice": "آپ کی آواز پہچان لی گئی",
     "paywallTrialPerMonth": "{price}/ماہ",
     "firstMemoryKeepTalking": "بات کرتے رہیں…",
+    "pairingEmptyWake": "کوئی روشنی نہیں؟ Omi کا بٹن ایک بار دبائیں۔ اب بھی بند ہے؟ چارج کریں۔",
+    "pairingEmptyBlue": "نیلی روشنی؟ Omi کو اپنے دوسرے فون سے ڈس کنیکٹ کریں۔",
+    "pairingEmptyRed": "مستقل یا جھلملاتی سرخ روشنی؟ Omi کو اپنے iPhone کے قریب رکھیں۔",
     "pairingClosedCheckLight": "روشنی نہیں؟ آن کرنے کے لیے بٹن ایک بار دبائیں۔",
     "pairingClosedCheckCharge": "اب بھی روشنی نہیں؟ اسے چند منٹ چارج کریں۔",
     "pairingClosedCheckNear": "اپنے آلے کو فون کے پاس رکھیں، پھر دوبارہ کوشش کریں۔",
@@ -12342,7 +12345,7 @@
     "firstMemoryFreeTalkTitle": "Omi کو اپنے ہفتے کے بارے میں بتائیں",
     "onTheWayMovingFromOmi": "آڈیو آپ کے Omi سے اس فون پر منتقل ہو رہا ہے۔ آڈیو پہنچتے ہی گفتگوئیں ظاہر ہوتی جائیں گی۔",
     "pairingConnectFailed": "کنیکٹ نہیں ہو سکا۔ دیکھیں کہ اس کی روشنی سرخ ہے اور یہ فون کے پاس ہے، یا کوئی دوسرا آلہ منتخب کریں۔",
-    "permissionPrimingLocationBody": "Omi ہر گفتگو کی جگہ نوٹ کرتا ہے تاکہ آپ بعد میں جگہ کے لحاظ سے اسے تلاش کر سکیں۔ آپ اسے کسی بھی وقت سیٹنگز میں تبدیل کر سکتے ہیں۔",
+    "permissionPrimingLocationBody": "Omi آپ کی لوکیشن کا استعمال یہ نوٹ کرنے کے لیے کرتا ہے کہ بات چیتیں کہاں ہوئیں، اور AI اور ویب سرچ کے ذریعے چیٹ میں مقامی جوابات (جیسے موسم اور قریبی جگہیں) فراہم کرتا ہے۔ آپ اسے کسی بھی وقت ترتیبات میں تبدیل کر سکتے ہیں۔",
     "deviceOnboardingEndConversationSaved": "محفوظ ہو گیا۔ نئی گفتگو شروع ہو گئی۔",
     "permissionPrimingNotificationsCta": "اطلاعات کی اجازت دیں",
     "localAudioKeepUntilDeleted": "جب تک آپ حذف نہ کریں",
@@ -13026,5 +13029,7 @@
     "batteryFirstChargeReliableValue": "چارجر پر تقریباً 20–30 منٹ",
     "batteryFirstChargeFullLabel": "مکمل چارج",
     "batteryFirstChargeFullValue": "تقریباً 45–60 منٹ",
-    "batteryFirstChargeUnplugTip": "چارجنگ کے دوران ریڈنگ چھپی رہ سکتی ہے، جب تک کہ آپ Omi کو کچھ دیر کے لیے چارجر سے اتار نہ لیں۔"
+    "batteryFirstChargeUnplugTip": "چارجنگ کے دوران ریڈنگ چھپی رہ سکتی ہے، جب تک کہ آپ Omi کو کچھ دیر کے لیے چارجر سے اتار نہ لیں۔",
+    "useLocationInChat": "چیٹ میں لوکیشن استعمال کریں",
+    "useLocationInChatDesc": "موسم اور قریبی جگہوں جیسے مقامی جوابات کے لیے اپنی لوکیشن Omi چیٹ اور ویب سرچ کے ساتھ شیئر کریں۔"
 }

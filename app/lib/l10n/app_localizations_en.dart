@@ -15886,7 +15886,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'Omi notes where each conversation happened, so you can find it later by place. You can change this anytime in Settings.';
+      'Omi uses your location to note where conversations happened and to give local answers in chat (like weather and nearby places) using AI and web search. You can change this anytime in Settings.';
 
   @override
   String get permissionPrimingLocationCta => 'Allow Location';
@@ -15911,6 +15911,15 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get pairingConnected => 'Connected';
+
+  @override
+  String get pairingEmptyWake => 'No light? Press Omi\'s button once. Still off? Charge it.';
+
+  @override
+  String get pairingEmptyBlue => 'Blue light? Disconnect Omi from your other phone.';
+
+  @override
+  String get pairingEmptyRed => 'Steady or blinking red? Hold Omi close to your iPhone.';
 
   @override
   String get pairingClosedCheckLight => 'No light? Press the button once to turn it on.';
@@ -18622,4 +18631,11 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get batteryFirstChargeUnplugTip =>
       'While charging, the reading may stay hidden until you briefly take Omi off the charger.';
+
+  @override
+  String get useLocationInChat => 'Use location in chat';
+
+  @override
+  String get useLocationInChatDesc =>
+      'Share your location with Omi chat and web search for local answers like weather and nearby places.';
 }

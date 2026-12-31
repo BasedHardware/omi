@@ -4843,6 +4843,9 @@
     "firstMemoryKeepTalking": "Pokračujte v rozprávaní…",
     "permissionPrimingLocationSample": "Káva so Samom · Centrum",
     "firstMemoryListeningPhone": "Počúva cez váš telefón",
+    "pairingEmptyWake": "Žiadne svetlo? Stlačte raz tlačidlo Omi. Stále vypnuté? Nabite prívesok.",
+    "pairingEmptyBlue": "Modré svetlo? Odpojte Omi od druhého telefónu.",
+    "pairingEmptyRed": "Trvalé alebo blikajúce červené svetlo? Priložte Omi k iPhonu.",
     "pairingClosedCheckLight": "Nesvieti? Raz stlačte tlačidlo a zapnite ho.",
     "pairingClosedCheckCharge": "Stále nesvieti? Nabíjajte ho pár minút.",
     "pairingClosedCheckNear": "Podržte zariadenie pri telefóne a skúste to znova.",
@@ -4859,7 +4862,7 @@
     "localAudioKeepDays": "{days} dní",
     "permissionPrimingNotificationsSample": "Vaša konverzácia so Samom: 3 následné kroky na odoslanie",
     "pairingConnectFailed": "Nepodarilo sa pripojiť. Skontrolujte, či svetlo svieti načerveno a či je zariadenie vedľa telefónu, alebo vyberte iné zariadenie.",
-    "permissionPrimingLocationBody": "Omi zaznamenáva, kde sa každá konverzácia odohrala, aby ste ju neskôr našli podľa miesta. Toto môžete kedykoľvek zmeniť v Nastaveniach.",
+    "permissionPrimingLocationBody": "Omi používa vašu polohu na zaznamenávanie, kde sa konverzácie odohrali, a na poskytovanie lokálnych odpovedí v chate (napríklad počasie a okolité miesta) pomocou AI a vyhľadávania na webe. Toto môžete kedykoľvek zmeniť v Nastaveniach.",
     "firstMemoryListeningDevice": "Počúva cez vaše Omi",
     "deviceOnboardingEndConversationSaved": "Uložené. Začala sa nová konverzácia.",
     "permissionPrimingNotificationsCta": "Povoliť upozornenia",
@@ -5552,5 +5555,7 @@
     "batteryFirstChargeReliableValue": "Asi 20–30 minút na nabíjačke",
     "batteryFirstChargeFullLabel": "Plné nabitie",
     "batteryFirstChargeFullValue": "Asi 45–60 minút",
-    "batteryFirstChargeUnplugTip": "Počas nabíjania môže odčítanie zostať skryté, kým Omi na chvíľu neodoberiete z nabíjačky."
+    "batteryFirstChargeUnplugTip": "Počas nabíjania môže odčítanie zostať skryté, kým Omi na chvíľu neodoberiete z nabíjačky.",
+    "useLocationInChat": "Používať polohu v chate",
+    "useLocationInChatDesc": "Zdieľajte svoju polohu s chatom Omi a vyhľadávaním na webe, aby ste získavali lokálne odpovede, napríklad počasie a okolité miesta."
 }

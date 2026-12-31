@@ -4843,6 +4843,9 @@
     "firstMemoryKeepTalking": "واصل التحدث…",
     "permissionPrimingLocationSample": "قهوة مع Sam · وسط المدينة",
     "firstMemoryListeningPhone": "يستمع عبر هاتفك",
+    "pairingEmptyWake": "لا يوجد ضوء؟ اضغط زر Omi مرة واحدة. ما زال مطفأً؟ اشحنها.",
+    "pairingEmptyBlue": "ضوء أزرق؟ افصل Omi عن هاتفك الآخر.",
+    "pairingEmptyRed": "ضوء أحمر ثابت أو وامض؟ قرّب Omi من جهاز iPhone الخاص بك.",
     "pairingClosedCheckLight": "لا يوجد ضوء؟ اضغط على الزر مرة واحدة لتشغيله.",
     "pairingClosedCheckCharge": "ما زال لا يوجد ضوء؟ اشحنه لبضع دقائق.",
     "pairingClosedCheckNear": "ضع جهازك بجوار هاتفك، ثم حاول مرة أخرى.",
@@ -4859,7 +4862,7 @@
     "localAudioKeepDays": "{days} يومًا",
     "permissionPrimingNotificationsSample": "محادثتك مع Sam: 3 متابعات لإرسالها",
     "pairingConnectFailed": "تعذر الاتصال. تحقق من أن ضوءه أحمر وأنه بجوار هاتفك، أو اختر جهازًا آخر.",
-    "permissionPrimingLocationBody": "يسجّل Omi مكان كل محادثة كي تتمكن من العثور عليها لاحقًا حسب المكان. يمكنك تغيير هذا في أي وقت من الإعدادات.",
+    "permissionPrimingLocationBody": "يستخدم Omi موقعك لتسجيل أماكن حدوث المحادثات وللإجابات المحلية في الدردشة (مثل الطقس والأماكن القريبة) باستخدام الذكاء الاصطناعي والبحث على الويب. يمكنك تغيير هذا في أي وقت من الإعدادات.",
     "firstMemoryListeningDevice": "يستمع عبر Omi",
     "deviceOnboardingEndConversationSaved": "تم الحفظ. بدأت محادثة جديدة.",
     "permissionPrimingNotificationsCta": "السماح بالإشعارات",
@@ -5552,5 +5555,7 @@
     "batteryFirstChargeReliableValue": "حوالي 20–30 دقيقة على الشاحن",
     "batteryFirstChargeFullLabel": "شحنة كاملة",
     "batteryFirstChargeFullValue": "حوالي 45–60 دقيقة",
-    "batteryFirstChargeUnplugTip": "أثناء الشحن، قد تبقى القراءة مخفية حتى تفصل Omi عن الشاحن لفترة وجيزة."
+    "batteryFirstChargeUnplugTip": "أثناء الشحن، قد تبقى القراءة مخفية حتى تفصل Omi عن الشاحن لفترة وجيزة.",
+    "useLocationInChat": "استخدام الموقع في الدردشة",
+    "useLocationInChatDesc": "شارك موقعك مع دردشة Omi والبحث على الويب للحصول على إجابات محلية مثل الطقس والأماكن القريبة."
 }

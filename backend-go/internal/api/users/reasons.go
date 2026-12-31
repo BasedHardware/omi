@@ -8,10 +8,9 @@ const (
 	reasonProfileMissing  apix.Reason = "profile_missing"
 	reasonLanguage        apix.Reason = "language_unsupported"
 	reasonVocabulary      apix.Reason = "vocabulary_too_long"
-	reasonDisclosure      apix.Reason = "disclosure_required"
 )
 
 // Reasons lists all custom outcomes emitted by the users routes.
 func Reasons() []apix.Reason {
-	return []apix.Reason{reasonProfileMissing, reasonLanguage, reasonVocabulary, reasonDisclosure, reasonPreferenceClear}
+	return []apix.Reason{reasonProfileMissing, reasonLanguage, reasonVocabulary, reasonPreferenceClear}
 }

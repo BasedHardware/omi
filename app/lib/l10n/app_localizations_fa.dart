@@ -15902,7 +15902,7 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'Omi مکان هر گفتگو را یادداشت می‌کند تا بعداً بتوانید آن را بر اساس مکان پیدا کنید. هر زمان بخواهید می‌توانید این گزینه را در تنظیمات تغییر دهید.';
+      'Omi از موقعیت مکان شما برای ثبت مکان گفتگوها و ارائه پاسخ‌های محلی در گفتگو (مانند آب‌وهوا و مکان‌های نزدیک) به کمک هوش مصنوعی و جستجوی وب استفاده می‌کند. می‌توانید این مورد را هر زمان در تنظیمات تغییر دهید.';
 
   @override
   String get permissionPrimingLocationCta => 'اجازه دسترسی به مکان';
@@ -15927,6 +15927,15 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get pairingConnected => 'متصل شد';
+
+  @override
+  String get pairingEmptyWake => 'چراغی روشن نیست؟ یک بار دکمه Omi را فشار دهید. هنوز روشن نشد؟ آن را شارژ کنید.';
+
+  @override
+  String get pairingEmptyBlue => 'چراغ آبی روشن است؟ اتصال Omi را از گوشی دیگر خود قطع کنید.';
+
+  @override
+  String get pairingEmptyRed => 'چراغ قرمز ثابت یا چشمک‌زن است؟ Omi را نزدیک آیفون خود نگه دارید.';
 
   @override
   String get pairingClosedCheckLight => 'چراغی روشن نیست؟ یک بار دکمه را فشار دهید تا روشن شود.';
@@ -18646,4 +18655,11 @@ class AppLocalizationsFa extends AppLocalizations {
   @override
   String get batteryFirstChargeUnplugTip =>
       'هنگام شارژ، ممکن است نمایش پنهان بماند تا زمانی که Omi را برای لحظه‌ای از شارژر بردارید.';
+
+  @override
+  String get useLocationInChat => 'استفاده از موقعیت مکان در گفتگو';
+
+  @override
+  String get useLocationInChatDesc =>
+      'موقعیت مکان خود را با گفتگوی Omi و جستجوی وب به اشتراک بگذارید تا پاسخ‌های محلی مانند آب‌وهوا و مکان‌های نزدیک دریافت کنید.';
 }

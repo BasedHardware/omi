@@ -98,8 +98,8 @@ class _AccessoryConnectPanelState extends State<AccessoryConnectPanel> with Widg
     skipKnown: _savedDeviceIds(),
     current: _currentDeviceId(),
     onListedConnect: (outcome) => const TypedEvents().emit(ConnectAccessoryListedDevice(outcome: outcome)),
-    onPick: (pick) =>
-        PlatformManager.instance.analytics.track('Connect Accessory Picker', properties: accessoryPickAnalytics(pick)),
+    onPick: (properties) =>
+        PlatformManager.instance.analytics.track('Connect Accessory Picker', properties: properties),
   )..addListener(_onFlow);
   StreamSubscription<AccessoryEvent>? _events;
   bool _left = false;
@@ -321,12 +321,14 @@ class _AccessoryConnectPanelState extends State<AccessoryConnectPanel> with Widg
                         style: OmiType.footnote.copyWith(color: OmiColors.textTertiary),
                       ),
                     ),
-                  // The picker closed: Omi's pairing help (light, power, restart), as onboarding.
+                  // Connect already has a permanent Connection Guide in its footer. Bring the
+                  // pendant diagnostics forward after a second empty sheet.
                   if (closed) ...[
                     const SizedBox(height: OmiSpacing.xxs),
-                    OmiButton.tertiary(
+                    OmiButton(
                       key: const Key('connect_accessory_trouble'),
-                      label: l10n.pairingHavingTrouble,
+                      variant: _flow.showConnectionGuide ? OmiButtonVariant.secondary : OmiButtonVariant.tertiary,
+                      label: _flow.showConnectionGuide ? l10n.pairingHelpTitle : l10n.pairingHavingTrouble,
                       expand: true,
                       maxLines: null,
                       onPressed: () => OmiPairingHelpSheet.show(context),
@@ -432,10 +434,12 @@ class _FirstDeviceIntro extends StatelessWidget {
               liveRegion: true,
               container: true,
               excludeSemantics: true,
-              label: [title, ...accessoryClosedChecks(context).map((check) => check.text)].join('\n'),
-              child: const Padding(
-                padding: EdgeInsets.only(top: OmiSpacing.xs),
-                child: AccessoryClosedChecklist(key: Key('connect_accessory_closed_checklist')),
+              label: [title, ...accessoryClosedChecks(context, nothingFound: nothingFound).map((check) => check.text)]
+                  .join('\n'),
+              child: Padding(
+                padding: const EdgeInsets.only(top: OmiSpacing.xs),
+                child: AccessoryClosedChecklist(
+                    key: const Key('connect_accessory_closed_checklist'), nothingFound: nothingFound),
               ),
             )
           else

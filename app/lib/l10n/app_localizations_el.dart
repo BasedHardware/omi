@@ -16016,7 +16016,7 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'Το Omi σημειώνει πού έγινε κάθε συνομιλία, ώστε να μπορείς να τη βρεις αργότερα με βάση την τοποθεσία. Μπορείς να το αλλάξεις ανά πάσα στιγμή στις Ρυθμίσεις.';
+      'Το Omi χρησιμοποιεί την τοποθεσία σας για να σημειώνει πού έγιναν οι συνομιλίες και να παρέχει τοπικές απαντήσεις στη συνομιλία (όπως τον καιρό και κοντινά μέρη) με χρήση AI και αναζήτησης στο διαδίκτυο. Μπορείτε να το αλλάξετε ανά πάσα στιγμή στις Ρυθμίσεις.';
 
   @override
   String get permissionPrimingLocationCta => 'Να επιτρέπεται η τοποθεσία';
@@ -16041,6 +16041,15 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get pairingConnected => 'Συνδέθηκε';
+
+  @override
+  String get pairingEmptyWake => 'Κανένα φως; Πατήστε μία φορά το κουμπί του Omi. Είναι ακόμα σβηστό; Φορτίστε το.';
+
+  @override
+  String get pairingEmptyBlue => 'Μπλε φως; Αποσυνδέστε το Omi από το άλλο σας τηλέφωνο.';
+
+  @override
+  String get pairingEmptyRed => 'Σταθερό ή αναβοσβήνον κόκκινο φως; Κρατήστε το Omi κοντά στο iPhone σας.';
 
   @override
   String get pairingClosedCheckLight => 'Δεν ανάβει; Πατήστε το κουμπί μία φορά για να το ενεργοποιήσετε.';
@@ -18808,4 +18817,11 @@ class AppLocalizationsEl extends AppLocalizations {
   @override
   String get batteryFirstChargeUnplugTip =>
       'Κατά τη φόρτιση, η ένδειξη μπορεί να παραμείνει κρυφή έως ότου αφαιρέσετε για λίγο το Omi από τον φορτιστή.';
+
+  @override
+  String get useLocationInChat => 'Χρήση τοποθεσίας στη συνομιλία';
+
+  @override
+  String get useLocationInChatDesc =>
+      'Μοιραστείτε την τοποθεσία σας με τη συνομιλία του Omi και την αναζήτηση στο διαδίκτυο για τοπικές απαντήσεις όπως τον καιρό και κοντινά μέρη.';
 }

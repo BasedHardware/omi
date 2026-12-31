@@ -1,0 +1,156 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "csat_ratings/macos_uid-test-center": {
+        "fields": {
+          "platform": {
+            "stringValue": "macos"
+          },
+          "score": {
+            "integerValue": "5"
+          },
+          "uid": {
+            "stringValue": "uid-test-center"
+          }
+        }
+      },
+      "csat_ratings/macos_uid-test-left": {
+        "fields": {
+          "platform": {
+            "stringValue": "macos"
+          },
+          "score": {
+            "integerValue": "5"
+          },
+          "uid": {
+            "stringValue": "uid-test-left"
+          }
+        }
+      },
+      "csat_ratings/macos_uid-test-right": {
+        "fields": {
+          "platform": {
+            "stringValue": "macos"
+          },
+          "score": {
+            "integerValue": "5"
+          },
+          "uid": {
+            "stringValue": "uid-test-right"
+          }
+        }
+      },
+      "users/uid-test-left": {
+        "fields": {
+          "meeting_note_screenshots_enabled": {
+            "booleanValue": true
+          },
+          "name": {
+            "stringValue": "left"
+          }
+        }
+      },
+      "users/uid-test-right": {
+        "fields": {
+          "meeting_note_screenshots_enabled": {
+            "booleanValue": true
+          },
+          "name": {
+            "stringValue": "right"
+          }
+        }
+      },
+      "users/uid-test-w1": {
+        "fields": {
+          "name": {
+            "stringValue": "Owner"
+          },
+          "time_zone": {
+            "stringValue": "Europe/Berlin"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave9-tsp-ratings-rate",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "42d46efe991c7680d751ac15114299527be6b6e4",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave9-tsp-ratings.rate"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "created": true,
+      "id": "macos_uid-test-w1"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "csat_ratings/macos_uid-test-w1": {
+        "fields": {
+          "app_version": {
+            "stringValue": "1.2.3"
+          },
+          "comment": {
+            "stringValue": "Test rating"
+          },
+          "created_at": {
+            "integerValue": "1767323045"
+          },
+          "platform": {
+            "stringValue": "macos"
+          },
+          "revision": {
+            "integerValue": "2"
+          },
+          "score": {
+            "integerValue": "3"
+          },
+          "uid": {
+            "stringValue": "uid-test-w1"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 201
+  },
+  "unit": "wave9-tsp-ratings",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "json": {
+      "app_version": " 1.2.3 ",
+      "comment": "  Test rating  ",
+      "platform": "macos",
+      "revision": 2,
+      "score": 3
+    },
+    "method": "POST",
+    "path": "/v1/csat/ratings",
+    "query": []
+  }
+}
