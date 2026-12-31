@@ -693,6 +693,7 @@ def run_chat_turn(uid, surface, session, message, reply_sink, *, principal, opti
                 platform=x_app_platform,
                 client_kind=cast(ClientKind, mobile_journey_attempt.client_kind),
                 client_tz=chat_tz,
+                location=data.location,
                 device_tool_names=set(data.device_tools or ()),
                 shaped_invocation=True,
                 typed_message_id=message.id if typed_origin else None,

@@ -15920,7 +15920,7 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'Omi, daha sonra konuma göre bulabilmeniz için her konuşmanın nerede gerçekleştiğini kaydeder. Bunu istediğiniz zaman Ayarlar\'dan değiştirebilirsiniz.';
+      'Omi, konuşmaların nerede gerçekleştiğini not almak ve AI ile web aramasını kullanarak sohbette yerel yanıtlar (hava durumu ve yakın yerler gibi) sunmak için konumunuzu kullanır. Bunu istediğiniz zaman Ayarlar\'dan değiştirebilirsiniz.';
 
   @override
   String get permissionPrimingLocationCta => 'Konuma izin ver';
@@ -18673,6 +18673,13 @@ class AppLocalizationsTr extends AppLocalizations {
   @override
   String get batteryFirstChargeUnplugTip =>
       'Şarj sırasında, Omi\'yi kısa bir süre şarj cihazından çıkarana kadar okuma gizli kalabilir.';
+
+  @override
+  String get useLocationInChat => 'Sohbette konumu kullan';
+
+  @override
+  String get useLocationInChatDesc =>
+      'Hava durumu ve yakın yerler gibi yerel yanıtlar için konumunuzu Omi sohbeti ve web aramasıyla paylaşın.';
 
   @override
   String get pairingTurnBluetoothOn => 'Bluetooth\'u Aç';

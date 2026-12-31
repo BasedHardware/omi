@@ -15637,7 +15637,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get permissionPrimingLocationTitle => '记住事情发生的地点';
 
   @override
-  String get permissionPrimingLocationBody => 'Omi 会记录每段对话发生的地点，方便您之后按地点查找。您可以随时在“设置”中更改此项。';
+  String get permissionPrimingLocationBody => 'Omi 会使用您的位置来记录对话发生的地点，并通过 AI 和网页搜索在聊天中提供本地回答（例如天气和附近的地点）。您可以随时在设置中进行更改。';
 
   @override
   String get permissionPrimingLocationCta => '允许访问位置信息';
@@ -18325,6 +18325,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get batteryFirstChargeUnplugTip => '充电期间，电量读数可能会保持隐藏，直到您将 Omi 短暂取离充电器。';
+
+  @override
+  String get useLocationInChat => '在聊天中使用位置';
+
+  @override
+  String get useLocationInChatDesc => '将您的位置与 Omi 聊天和网页搜索共享，以获取天气和附近地点等本地回答。';
 
   @override
   String get pairingTurnBluetoothOn => '开启蓝牙';

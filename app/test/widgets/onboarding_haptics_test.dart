@@ -5,7 +5,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/onboarding/about_you/about_you_step.dart';
 import 'package:omi/pages/onboarding/permissions/fresh_permissions_step.dart';
-import 'package:omi/pages/onboarding/permissions/onboarding_permissions_panel.dart';
+import 'package:omi/pages/onboarding/permissions/onboarding_permissions_source.dart';
 import 'package:omi/pages/onboarding/variants/pocket/accessory_pairing_step.dart';
 import 'package:omi/services/devices/accessory_setup.dart';
 import 'package:omi/ui/ui.dart';
@@ -14,9 +14,6 @@ class _FakePermissions implements OnboardingPermissionsSource {
   _FakePermissions(this.statuses);
 
   final Map<OnboardingPermission, OmiPermissionStatus> statuses;
-
-  @override
-  List<OnboardingPermission> get permissions => statuses.keys.toList();
 
   @override
   Future<OmiPermissionStatus> status(OnboardingPermission permission) async => statuses[permission]!;

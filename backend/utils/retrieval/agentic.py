@@ -112,10 +112,6 @@ from utils.chat_followup import (
     FollowUpTailStreamFilter,
     split_followup_tail,
 )
-from database.redis_db import get_cached_user_geolocation
-from database.users import get_user_location_context_consent
-from models.geolocation import Geolocation
-from utils.conversations.location import async_get_google_maps_city
 import logging
 
 try:
@@ -777,25 +773,6 @@ def _inject_current_datetime(anthropic_messages: list, datetime_block: str) -> l
     return anthropic_messages
 
 
-async def get_mobile_city(uid: str, platform: Optional[str]) -> Optional[str]:
-    if platform is None or platform.strip().lower() not in {'ios', 'android'}:
-        return None
-    try:
-        consent = await run_blocking(db_executor, get_user_location_context_consent, uid)
-        if consent is None or not consent.is_active():
-            return None
-        geolocation = await run_blocking(db_executor, get_cached_user_geolocation, uid)
-        if not geolocation:
-            return None
-        validated_geolocation = Geolocation.model_validate(geolocation)
-        return await async_get_google_maps_city(validated_geolocation.latitude, validated_geolocation.longitude)
-    except (KeyError, TypeError, ValueError):
-        return None
-    except Exception as error:
-        logger.warning('Mobile city context unavailable error_type=%s', type(error).__name__)
-        return None
-
-
 # ---------------------------------------------------------------------------
 # Agent streaming loop
 # ---------------------------------------------------------------------------
@@ -1255,6 +1232,7 @@ async def execute_agentic_chat_stream(
     client_kind: Optional[ClientKind] = None,
     current_datetime_block: Optional[str] = None,
     tz: Optional[str] = None,
+    location: Optional[Any] = None,
     setup_deadline_at: Optional[float] = None,
     device_tool_names: Optional[set] = None,
     shaped_invocation: bool = False,
@@ -1307,7 +1285,6 @@ async def execute_agentic_chat_stream(
             gateway_feature_mode = should_route_chat_agent_through_gateway()
             logger.debug('Chat agent live runner=openai gateway_lane=%s', gateway_feature_mode)
             tz = tz or await run_blocking(db_executor, get_user_timezone, uid)
-            city = await get_mobile_city(uid, platform) if current_datetime_block is None else None
             system_prompt = await load_legacy_prompt_for_surface(
                 _get_agentic_qa_prompt,
                 uid,
@@ -1495,7 +1472,7 @@ user chose not to send; acknowledge that rather than retrying.
     anthropic_messages = _messages_to_anthropic(messages)
     anthropic_messages = _with_continuation_contract(anthropic_messages)
     anthropic_messages = _inject_current_datetime(
-        anthropic_messages, current_datetime_block or get_current_datetime_block(uid, tz=tz, location=city)
+        anthropic_messages, current_datetime_block or get_current_datetime_block(uid, tz=tz, location=location)
     )
 
     conversations_collected = []

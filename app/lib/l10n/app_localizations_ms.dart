@@ -15947,7 +15947,7 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'Omi mencatat tempat setiap perbualan berlaku supaya anda boleh mencarinya semula mengikut tempat. Anda boleh mengubahnya pada bila-bila masa dalam Tetapan.';
+      'Omi menggunakan lokasi anda untuk mencatat di mana perbualan berlaku dan untuk memberikan jawapan tempatan dalam sembang (seperti cuaca dan tempat berdekatan) melalui AI dan carian web. Anda boleh menukar ini pada bila-bila masa dalam Tetapan.';
 
   @override
   String get permissionPrimingLocationCta => 'Benarkan lokasi';
@@ -18708,6 +18708,13 @@ class AppLocalizationsMs extends AppLocalizations {
   @override
   String get batteryFirstChargeUnplugTip =>
       'Semasa mengecas, bacaan mungkin kekal tersembunyi sehingga anda seketika mengeluarkan Omi daripada pengecas.';
+
+  @override
+  String get useLocationInChat => 'Gunakan lokasi dalam sembang';
+
+  @override
+  String get useLocationInChatDesc =>
+      'Kongsi lokasi anda dengan sembang Omi dan carian web untuk jawapan tempatan seperti cuaca dan tempat berdekatan.';
 
   @override
   String get pairingTurnBluetoothOn => 'Hidupkan Bluetooth';

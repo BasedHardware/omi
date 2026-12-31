@@ -16029,7 +16029,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'Omi notiert, wo jede Unterhaltung stattgefunden hat, damit du sie später nach Ort finden kannst. Du kannst das jederzeit in den Einstellungen ändern.';
+      'Omi verwendet Ihren Standort, um festzuhalten, wo Gespräche stattgefunden haben, und um mithilfe von KI und Websuche lokale Antworten im Chat zu geben (z. B. Wetter und Orte in der Nähe). Sie können dies jederzeit in den Einstellungen ändern.';
 
   @override
   String get permissionPrimingLocationCta => 'Standort erlauben';
@@ -18813,6 +18813,13 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String get batteryFirstChargeUnplugTip =>
       'Während des Ladens kann die Anzeige ausgeblendet bleiben, bis Sie Omi kurz vom Ladegerät nehmen.';
+
+  @override
+  String get useLocationInChat => 'Standort im Chat verwenden';
+
+  @override
+  String get useLocationInChatDesc =>
+      'Teilen Sie Ihren Standort mit dem Omi-Chat und der Websuche, um lokale Antworten wie Wetter und Orte in der Nähe zu erhalten.';
 
   @override
   String get pairingTurnBluetoothOn => 'Bluetooth aktivieren';

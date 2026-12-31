@@ -15942,7 +15942,7 @@ class AppLocalizationsHr extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'Omi bilježi gdje se svaki razgovor dogodio kako biste ga kasnije mogli pronaći prema mjestu. To možete promijeniti u bilo kojem trenutku u postavkama.';
+      'Omi koristi tvoju lokaciju da zabilježi gdje su se odvijali razgovori i da daje lokalne odgovore u chatu (npr. vrijeme i obližnja mjesta) pomoću umjetne inteligencije i pretraživanja weba. To možeš promijeniti u svakom trenutku u Postavkama.';
 
   @override
   String get permissionPrimingLocationCta => 'Dopusti pristup lokaciji';
@@ -18707,6 +18707,13 @@ class AppLocalizationsHr extends AppLocalizations {
   @override
   String get batteryFirstChargeUnplugTip =>
       'Tijekom punjenja očitanje može ostati skriveno dok na kratko ne skineš Omi s punjača.';
+
+  @override
+  String get useLocationInChat => 'Koristi lokaciju u chatu';
+
+  @override
+  String get useLocationInChatDesc =>
+      'Podijeli svoju lokaciju s Omi chatom i pretraživanjem weba za lokalne odgovore poput vremena i obližnjih mjesta.';
 
   @override
   String get pairingTurnBluetoothOn => 'Uključi Bluetooth';

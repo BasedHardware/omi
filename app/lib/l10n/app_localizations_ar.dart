@@ -15814,7 +15814,7 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'يسجّل Omi مكان كل محادثة كي تتمكن من العثور عليها لاحقًا حسب المكان. يمكنك تغيير هذا في أي وقت من الإعدادات.';
+      'يستخدم Omi موقعك لتسجيل أماكن حدوث المحادثات وللإجابات المحلية في الدردشة (مثل الطقس والأماكن القريبة) باستخدام الذكاء الاصطناعي والبحث على الويب. يمكنك تغيير هذا في أي وقت من الإعدادات.';
 
   @override
   String get permissionPrimingLocationCta => 'السماح بالوصول إلى الموقع';
@@ -18538,6 +18538,13 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get batteryFirstChargeUnplugTip => 'أثناء الشحن، قد تبقى القراءة مخفية حتى تفصل Omi عن الشاحن لفترة وجيزة.';
+
+  @override
+  String get useLocationInChat => 'استخدام الموقع في الدردشة';
+
+  @override
+  String get useLocationInChatDesc =>
+      'شارك موقعك مع دردشة Omi والبحث على الويب للحصول على إجابات محلية مثل الطقس والأماكن القريبة.';
 
   @override
   String get pairingTurnBluetoothOn => 'تشغيل البلوتوث';

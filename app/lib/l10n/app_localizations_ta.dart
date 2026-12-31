@@ -16021,7 +16021,7 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'ஒவ்வொரு உரையாடலும் நடந்த இடத்தை Omi குறித்துவைக்கும்; இதனால் பின்னர் இடத்தின் மூலம் அதைக் கண்டறியலாம். இதை அமைப்புகளில் எப்போது வேண்டுமானாலும் மாற்றலாம்.';
+      'உரையாடல்கள் நடந்த இடத்தைக் குறிக்கவும், AI மற்றும் இணையத் தேடலைப் பயன்படுத்தி அரட்டையில் (வானிலை மற்றும் அருகிலுள்ள இடங்கள் போன்ற) உள்ளூர் பதில்களை வழங்கவும் Omi உங்கள் இருப்பிடத்தைப் பயன்படுத்துகிறது. இதை எப்போது வேண்டுமானாலும் அமைப்புகளில் மாற்றிக்கொள்ளலாம்.';
 
   @override
   String get permissionPrimingLocationCta => 'இருப்பிடத்தை அனுமதி';
@@ -18817,6 +18817,13 @@ class AppLocalizationsTa extends AppLocalizations {
   @override
   String get batteryFirstChargeUnplugTip =>
       'சார்ஜ் செய்யும் போது, நீங்கள் சிறிது நேரம் Omi ஐ சார்ஜரிலிருந்து எடுக்கும் வரை அளவீடு மறைக்கப்பட்டிருக்கலாம்.';
+
+  @override
+  String get useLocationInChat => 'அரட்டையில் இருப்பிடத்தைப் பயன்படுத்தவும்';
+
+  @override
+  String get useLocationInChatDesc =>
+      'வானிலை மற்றும் அருகிலுள்ள இடங்கள் போன்ற உள்ளூர் பதில்களுக்கு, உங்கள் இருப்பிடத்தை Omi அரட்டை மற்றும் இணையத் தேடலுடன் பகிரவும்.';
 
   @override
   String get pairingTurnBluetoothOn => 'புளூட்டூத்தை இயக்கவும்';

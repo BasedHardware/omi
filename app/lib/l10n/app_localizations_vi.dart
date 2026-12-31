@@ -15907,7 +15907,7 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'Omi ghi lại địa điểm diễn ra mỗi cuộc trò chuyện để bạn có thể tìm lại sau này theo địa điểm. Bạn có thể thay đổi bất cứ lúc nào trong Cài đặt.';
+      'Omi sử dụng vị trí của bạn để ghi lại các cuộc trò chuyện diễn ra ở đâu và cung cấp câu trả lời dựa trên vị trí trong trò chuyện (như thời tiết và các địa điểm lân cận) bằng AI và tìm kiếm web. Bạn có thể thay đổi bất kỳ lúc nào trong Cài đặt.';
 
   @override
   String get permissionPrimingLocationCta => 'Cho phép vị trí';
@@ -18662,6 +18662,13 @@ class AppLocalizationsVi extends AppLocalizations {
   @override
   String get batteryFirstChargeUnplugTip =>
       'Trong khi sạc, chỉ số có thể vẫn bị ẩn cho đến khi bạn tạm thời tháo Omi khỏi bộ sạc.';
+
+  @override
+  String get useLocationInChat => 'Sử dụng vị trí trong trò chuyện';
+
+  @override
+  String get useLocationInChatDesc =>
+      'Chia sẻ vị trí của bạn với trò chuyện Omi và tìm kiếm web để nhận câu trả lời dựa trên vị trí như thời tiết và các địa điểm lân cận.';
 
   @override
   String get pairingTurnBluetoothOn => 'Bật Bluetooth';

@@ -15787,7 +15787,7 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'Omi מתעד איפה כל שיחה התקיימה, כדי שתוכלו למצוא אותה בהמשך לפי המקום. אפשר לשנות זאת בכל עת בהגדרות.';
+      'Omi משתמש במיקום שלך כדי לציין היכן התקיימו שיחות ולתת תשובות מקומיות בצ\'אט (כמו מזג אוויר ומקומות בסביבה) באמצעות AI וחיפוש באינטרנט. אפשר לשנות זאת בכל עת בהגדרות.';
 
   @override
   String get permissionPrimingLocationCta => 'אישור גישה למיקום';
@@ -18506,6 +18506,13 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get batteryFirstChargeUnplugTip => 'בזמן טעינה, ייתכן שהקריאה תישאר מוסתרת עד שתוציא לרגע את ה־Omi מהמטען.';
+
+  @override
+  String get useLocationInChat => 'שימוש במיקום בצ\'אט';
+
+  @override
+  String get useLocationInChatDesc =>
+      'שתף את המיקום שלך עם הצ\'אט של Omi ועם חיפוש באינטרנט כדי לקבל תשובות מקומיות כמו מזג אוויר ומקומות בסביבה.';
 
   @override
   String get pairingTurnBluetoothOn => 'הפעלת Bluetooth';

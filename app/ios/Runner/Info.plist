@@ -206,11 +206,11 @@
 	<key>NSHealthUpdateUsageDescription</key>
 	<string>Omi does not write any data to Apple Health. This string is only present because iOS requires it when the HealthKit framework is linked.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-	<string>Omi uses your location to record where your memories are created and to show where your Omi device was last connected if you misplace it.</string>
+	<string>Omi uses your location to record where your memories are created, show where your Omi device was last connected if you misplace it, and answer location-based questions in chat (such as weather and nearby places) using AI and web search.</string>
 	<key>NSLocationUsageDescription</key>
-	<string>Omi uses your location to record where your memories are created and to show where your Omi device was last connected if you misplace it.</string>
+	<string>Omi uses your location to record where your memories are created, show where your Omi device was last connected if you misplace it, and answer location-based questions in chat (such as weather and nearby places) using AI and web search.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Omi uses your location to record where your memories are created and to show where your Omi device was last connected if you misplace it.</string>
+	<string>Omi uses your location to record where your memories are created, show where your Omi device was last connected if you misplace it, and answer location-based questions in chat (such as weather and nearby places) using AI and web search.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Omi uses your microphone when you choose to record a conversation, dictate a message, use voice commands, or include audio in a bug report.</string>
 	<key>NSPhotoLibraryUsageDescription</key>

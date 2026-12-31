@@ -15,12 +15,12 @@ from typing import Any
 from uuid import NAMESPACE_URL, uuid5
 
 from google.cloud import firestore
-from google.cloud.firestore_v1.base_query import FieldFilter
 
 from database._client import get_firestore_client
 from database.firestore_transaction_retry import run_with_transaction_contention_retry
 from database import review_queries
-from database.conversation_markers import linked_deleted_in
+from database.conversation_markers import linked_deleted_in, valid_marker_id
+from models.agent_refs import base_ref
 from utils.action_item_visibility import task_sources, task_visible
 from models.review import ReviewItem, ReviewItemV2, ReviewAnswerReceipt
 from models.review_context import enrich_spelling
@@ -80,6 +80,47 @@ def require_enabled(uid: str | None = None) -> None:
         raise ReviewConflict('review_surface_disabled')
 
 
+def question_owner(item: dict, source: dict, *, pending: bool = False) -> str | None:
+    """Use structured references only. Never infer the owner from a quote or title."""
+    records = source.get('records') or {}
+    has_conversation = any(key.startswith('conversations/') for key in records)
+    if pending and item['kind'] == 'agent_proposal' and not item.get('source_ref') and has_conversation:
+        if len(records) != 1 or source.get('auxiliary'):
+            return None
+        record_path, snapshot = next(iter(records.items()))
+        cid = record_path.removeprefix('conversations/')
+        if not isinstance(snapshot, dict) or snapshot.get('id') != cid:
+            return None
+        proposal = item.get('agent_proposal') or {}
+        edit = proposal.get('edit') or proposal.get('vocabulary') or {}
+        refs = [edit.get('target'), edit.get('other'), *(edit.get('evidence') or [])]
+        if any(base_ref(ref) != record_path for ref in refs if ref):
+            return None
+    elif item['kind'] == 'speaker':
+        cid = item['speaker']['conversation_id']
+        if source.get('conversation_id') != cid:
+            return None
+    elif item['kind'] == 'task':
+        evidence = item['task'].get('evidence')
+        if not evidence:
+            return None if item.get('quote') or has_conversation else ''
+        cid = evidence.get('conversation_id')
+    else:
+        ref = base_ref(item.get('source_ref') or '')
+        if not ref.startswith('conversations/'):
+            return None if has_conversation else ''
+        cid = ref.removeprefix('conversations/')
+    if any(key != cid for key in task_sources(source)):
+        return None
+    ref = base_ref(item.get('source_ref') or '')
+    if ref.startswith('conversations/') and ref != f'conversations/{cid}':
+        return None
+    for key, snapshot in records.items():
+        if key != f'conversations/{cid}' or not isinstance(snapshot, dict) or snapshot.get('id', cid) != cid:
+            return None
+    return cid if valid_marker_id(cid) else None
+
+
 def enqueue_review_proposal(
     uid: str,
     item: ReviewItem | ReviewItemV2,
@@ -117,6 +158,9 @@ def enqueue_review_proposal(
         from database.dream_effect_fence import assert_active
 
         assert_active(uid, tx)
+        cid = question_owner(item.model_dump(mode='python'), source or {}, pending=True)
+        if cid and linked_deleted_in(tx, user(uid), cid):
+            return 'suppressed'
         budget = (budget_ref.get(transaction=tx).to_dict() or {}) if is_agent or dream_run_id else {}
         current = decode_doc(uid, ref.get(transaction=tx).to_dict()) or {}
         if marker is not None and marker.get(transaction=tx).exists:
@@ -217,7 +261,7 @@ def proposal_is_dream_origin(uid: str, item_id: str) -> bool:
 
 def list_proposals(uid: str) -> list[dict]:
     query = review_queries.PROPOSALS.build(
-        user(uid).collection('review_proposals'), {'status': 'pending'}, field_filter_factory=FieldFilter
+        user(uid).collection('review_proposals'), {'status': 'pending'}, field_filter_factory=firestore.FieldFilter
     )
     return [
         require_doc(uid, s.to_dict()) for s in query.order_by('created_at', direction='DESCENDING').limit(100).stream()
@@ -236,6 +280,9 @@ def offer_item(uid: str, item: ReviewItem | ReviewItemV2, source: dict, version:
 
     @firestore.transactional
     def offer(tx):
+        cid = question_owner(item.model_dump(mode='python'), source)
+        if cid and linked_deleted_in(tx, user(uid), cid):
+            return False
         data = decode_doc(uid, ref.get(transaction=tx).to_dict()) or {}
         if data.get('state') == 'applying':
             return False
