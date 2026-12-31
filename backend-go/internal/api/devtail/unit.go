@@ -191,7 +191,7 @@ func (r resource) charge(ctx context.Context, call apix.Call, s Store, w Change)
 }
 
 // KeyWrites exposes only the Firebase credential mutations to apid.
-func KeyWrites(s Store, defaults, supported, readOnly []string) apix.Unit {
+func KeyWrites(s Store, defaults, supported, readOnly []string, created func(context.Context, apix.Call, string)) apix.Unit {
 	u := apix.Unit{Name: "developer-key-writes", Reasons: []apix.Reason{"developer_refused"}}
 	for _, kind := range []string{"dev", "mcp"} {
 		path := "/v1/" + kind + "/keys"
@@ -209,14 +209,14 @@ func KeyWrites(s Store, defaults, supported, readOnly []string) apix.Unit {
 			} else {
 				pattern += "/{key_id}"
 			}
-			handle := keyHandler(s, kind, method, defaults, supported, readOnly)
+			handle := keyHandler(s, kind, method, defaults, supported, readOnly, created)
 			u.Routes = append(u.Routes, apix.Route{Method: method, Pattern: pattern, Policy: policy, Handle: handle})
 		}
 	}
 	return u
 }
 
-func keyHandler(s Store, kind, method string, defaults, supported, readOnly []string) apix.HandlerFunc {
+func keyHandler(s Store, kind, method string, defaults, supported, readOnly []string, created func(context.Context, apix.Call, string)) apix.HandlerFunc {
 	return func(ctx context.Context, c apix.Call, in apix.Input) (apix.Output, error) {
 		w := Change{Resource: "keys", Method: method, MCP: kind == "mcp"}
 		if method == remove {
@@ -235,6 +235,9 @@ func keyHandler(s Store, kind, method string, defaults, supported, readOnly []st
 		w.Rows = []Document{fields}
 		result, err := s.Change(ctx, c, w)
 		if err == nil && w.MCP {
+			if created != nil {
+				created(ctx, c, str(fields["name"]))
+			}
 			result["connector_access"] = Document{"client_ids": []string{}, "required_scopes": []string{}, "default_scopes": readOnly}
 		}
 		return apix.Output{Body: result}, err

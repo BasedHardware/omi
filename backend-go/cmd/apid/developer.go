@@ -1,10 +1,13 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"os"
 	"strings"
 	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/mcpkeys"
 
 	"github.com/google/uuid"
 
@@ -96,7 +99,7 @@ func (b *batch) developerGoals() (apix.Unit, error) {
 
 func (b *batch) developerKeyWrites() (apix.Unit, error) {
 	store := &devtailstore.Store{Docs: b.docs, Redis: b.redis, Clock: clock.System{}}
-	u := devtail.KeyWrites(store, mcpscopes.DefaultScopes(), mcpscopes.SupportedScopes(), mcpscopes.ReadOnlyScopes())
+	u := devtail.KeyWrites(store, mcpscopes.DefaultScopes(), mcpscopes.SupportedScopes(), mcpscopes.ReadOnlyScopes(), mcpCapture())
 	if b.docs != nil && (developerBlocked("ACCOUNT_CUTOVER_ENFORCEMENT") || developerBlocked("DIRECTORY_ROUTING_MODE")) {
 		for i := range u.Routes {
 			u.Routes[i].Handle = func(context.Context, apix.Call, apix.Input) (apix.Output, error) {
@@ -105,4 +108,8 @@ func (b *batch) developerKeyWrites() (apix.Unit, error) {
 		}
 	}
 	return u, nil
+}
+
+func mcpCapture() func(context.Context, apix.Call, string) {
+	return mcpkeys.CaptureCreated(cmp.Or(os.Getenv("POSTHOG_HOST"), "https://us.i.posthog.com"), os.Getenv("POSTHOG_EVENTS_API_KEY"), cmp.Or(os.Getenv("OMI_ENV_STAGE"), os.Getenv("ENVIRONMENT"), "unknown"), os.Getenv("POSTHOG_INTERNAL_UIDS"), os.Getenv("POSTHOG_TEST_UIDS"))
 }

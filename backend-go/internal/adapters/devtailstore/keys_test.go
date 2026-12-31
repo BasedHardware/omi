@@ -1,12 +1,16 @@
 package devtailstore
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/devtail"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
@@ -91,7 +95,8 @@ func TestScopeAndValidation(t *testing.T) {
 
 func TestKeyWrites(t *testing.T) {
 	f := openFixture(t)
-	u := devtail.KeyWrites(f.s, []string{"memories.read"}, []string{"memories.read", "people.cleanup"}, []string{"memories.read"})
+	var events []string
+	u := devtail.KeyWrites(f.s, []string{"memories.read"}, []string{"memories.read", "people.cleanup"}, []string{"memories.read"}, func(_ context.Context, c apix.Call, name string) { events = append(events, c.Tenant()+":"+name) })
 	f.h = apitest.Open(t, u, apitest.Deps{Gate: gate{f.b.Store}, Limiter: apitest.Unlimited{}}).Handler()
 	const path = "/v1/mcp/keys"
 	f.request(t, create, path, `{"name":"test","scopes":[]}`, 400)
@@ -145,4 +150,7 @@ func TestKeyWrites(t *testing.T) {
 	}
 	f.request(t, create, path, `{"name":"blocked"}`, 403)
 	f.request(t, remove, keys+"/missing", "", 403)
+	if !slices.Equal(events, []string{owner + ":default", owner + ":agent"}) {
+		t.Fatalf("MCP creation events = %v", events)
+	}
 }

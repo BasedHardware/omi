@@ -22,6 +22,6 @@ func TestWave9DeveloperKeyWrites(t *testing.T) {
 		uuid.SetRand(bytes.NewReader(id[:]))
 		t.Cleanup(func() { uuid.SetRand(nil) })
 		store := &devtailstore.Store{Docs: e.Docs, Redis: e.Redis, Clock: e.Clock}
-		return devtail.KeyWrites(store, mcpscopes.DefaultScopes(), mcpscopes.SupportedScopes(), mcpscopes.ReadOnlyScopes())
+		return devtail.KeyWrites(store, mcpscopes.DefaultScopes(), mcpscopes.SupportedScopes(), mcpscopes.ReadOnlyScopes(), nil)
 	}, fixtureFirebase)
 }
