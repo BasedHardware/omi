@@ -1,26 +1,11 @@
 """Real HTTP multipart admission and the no-audio boundary, without cloud IO."""
 
-from io import BytesIO
-
 import pytest
 from fastapi import FastAPI, File, UploadFile
 from fastapi.testclient import TestClient
 from starlette import formparsers as starlette_formparsers
 
 from utils.multipart import MultipartMaxPartSizeRoute, max_part_size
-from utils.sync.empty_upload import empty_framed_clip
-
-
-@pytest.mark.parametrize(
-    'body,empty',
-    [(b'', True), (b'\x01', True), (b'\x01\0\0\0', True), (b'\x01\0\0\0\x42', False), (b'\0' * 25000, False)],
-)
-def test_no_complete_frame_boundary_keeps_tiny_audio(body, empty):
-    stream = BytesIO(body)
-    stream.seek(min(1, len(body)))
-    position = stream.tell()
-    assert empty_framed_clip(stream) is empty
-    assert stream.tell() == position
 
 
 @pytest.fixture

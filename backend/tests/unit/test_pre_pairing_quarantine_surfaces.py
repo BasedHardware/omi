@@ -17,7 +17,7 @@ from database import (
 )
 from models.conversation import Conversation, project_shared_conversation
 from models.pre_pairing_quarantine import QUARANTINE_EXPIRES_FIELD, QUARANTINE_FIELD, QUARANTINE_REASON, RETENTION_DAYS
-from routers import conversations as conversations_router, sync as sync_router, users as users_router
+from routers import conversations as conversations_router, users as users_router
 from utils.conversations import (
     admission,
     historical_summary,
@@ -199,7 +199,7 @@ def test_surface_3_and_4_summary_push_memories_tasks_excluded(monkeypatch):
         wai.assert_not_called()
 
 
-def test_read_product_sync_audio_followup_process_historical_and_notifications_gate_quarantine(monkeypatch):
+def test_read_product_followup_process_historical_and_notifications_gate_quarantine(monkeypatch):
     q_doc = {
         **_quarantined_doc('conv-q-1'),
         'processing_tier': 'historical',
@@ -222,19 +222,6 @@ def test_read_product_sync_audio_followup_process_historical_and_notifications_g
         'pre_pairing_quarantined',
         'home_hidden_reason',
     }
-
-    # 2. /v1/sync/audio/* routes return 404 for both quarantined derived card and quarantined recording
-    for target_row, af_id in ((q_doc, 'af-1'), (q_rec, 'af-r1')):
-        monkeypatch.setattr(sync_router.conversations_db, 'get_conversation', lambda *a, _row=target_row, **kw: _row)
-        with pytest.raises(HTTPException) as e1:
-            sync_router.precache_conversation_audio_endpoint(target_row['id'], uid='owner-synth')
-        assert e1.value.status_code == 404
-        with pytest.raises(HTTPException) as e2:
-            sync_router.get_audio_signed_urls_endpoint(target_row['id'], uid='owner-synth')
-        assert e2.value.status_code == 404
-        with pytest.raises(HTTPException) as e3:
-            sync_router.download_audio_file_endpoint(target_row['id'], af_id, request=MagicMock(), uid='owner-synth')
-        assert e3.value.status_code == 404
 
     # 3. DELETE /v1/joan/{memory_id}/followup-question returns 404
     monkeypatch.setattr(users_router, 'get_conversation', lambda uid, mid: q_doc)

@@ -13,9 +13,8 @@ from tests.unit.fixtures.cap_rollout import full_cap_dispatch_rollout  # noqa: F
 from tests.unit.test_batch_provider_stt import world  # noqa: F401
 from tests.unit.test_desktop_batch_only import host
 from tests.unit.test_listen_runtime_regressions import _heartbeat_runtime
-from tests.unit.test_sync_capture_time_skew import client  # noqa: F401
-from tests.unit.test_sync_future_recovery_admission import admission  # noqa: F401
-from tests.unit.test_sync_pre_connection_gate import recording, send
+
+
 from tests.unit.test_sync_receipt_clock_anchor import anchors  # noqa: F401
 from utils import rollout_cohorts, stt_cap_dispatch as cap
 from utils.batch_pipeline.provider_stt_admission import SttRoute
@@ -231,24 +230,6 @@ async def test_an_open_session_of_a_listed_owner_reconnects(listing, kind, liste
 
 
 # --- uploads ---
-
-
-def test_an_upload_stays_on_the_phone(admission, listing, tmp_path):
-    http, _, _, staged = admission
-    listing('synthetic-uid')
-    answer = send(http, recording(tmp_path, 1_790_000_000))
-    assert answer.status_code == 429, answer.text
-    # The headers of the ordinary capacity pause: released apps keep the file and try again after it.
-    assert answer.headers['X-Omi-Rate-Limit-Reason'] == 'backfill_capacity'
-    assert answer.headers['Retry-After'] == '86400'
-    assert answer.json()['code'] == 'backfill_capacity' and not staged
-
-
-def test_an_unread_list_pauses_uploads_for_a_minute_only(admission, listing, tmp_path):
-    http, _, _, staged = admission
-    listing(reader=Reader(RuntimeError('synthetic outage')))
-    answer = send(http, recording(tmp_path, 1_790_000_000))
-    assert (answer.status_code, answer.headers['Retry-After']) == (429, '60') and not staged
 
 
 # --- the queue ---

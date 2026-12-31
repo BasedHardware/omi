@@ -1,7 +1,6 @@
 """Unit tests for server-side superseded app-key retirement and unclaimed link-key TTL."""
 
 from datetime import datetime, timedelta, timezone
-from unittest.mock import MagicMock
 
 import pytest
 
@@ -10,7 +9,6 @@ import database.lead_agent as lead_agent_db
 import database.mcp_api_key as mcp_api_key_db
 import database.redis_db as redis_db
 from database.api_key_metadata import ApiKeyValidationError
-from routers import api_key_management as routes
 from tests.unit.fixtures.api_key_revocation_fakes import RedisStore
 from tests.unit.test_api_key_listability_contract import _Firestore, _mcp_grant_keys
 from utils import mcp_key_telemetry as telemetry
@@ -59,11 +57,6 @@ def env(monkeypatch):
     monkeypatch.setattr(telemetry, "submit_with_context", lambda _exec, fn, **kw: state["queued"].append((fn, kw)))
     monkeypatch.setattr(
         telemetry,
-        "schedule_expired_mcp_key_cleanup",
-        lambda uid, ids: state["scheduled_expired"].append((uid, list(ids))),
-    )
-    monkeypatch.setattr(
-        routes,
         "schedule_expired_mcp_key_cleanup",
         lambda uid, ids: state["scheduled_expired"].append((uid, list(ids))),
     )
@@ -436,54 +429,6 @@ def test_auth_before_expiry_claims_key_and_clears_unclaimed_expires_at(env):
     assert "unclaimed_expires_at" not in stored
 
 
-def test_get_mcp_keys_route_omits_expired_unclaimed_keys_and_schedules_cleanup(env):
-    db, state = env
-    now = datetime.now(timezone.utc)
-    _seed_mcp_key(
-        db,
-        key_id="k-expired",
-        raw_hex="c" * 32,
-        created_at=now - timedelta(hours=3),
-        last_used_at=None,
-        unclaimed_expires_at=now - timedelta(minutes=1),
-    )
-    _seed_mcp_key(
-        db,
-        key_id="k-active-pending",
-        raw_hex="d" * 32,
-        created_at=now - timedelta(minutes=10),
-        last_used_at=None,
-        unclaimed_expires_at=now + timedelta(minutes=110),
-    )
-    _seed_mcp_key(
-        db,
-        key_id="k-raw-unused",
-        raw_hex="e" * 32,
-        created_at=now - timedelta(days=5),
-        last_used_at=None,
-    )
-    _seed_mcp_key(
-        db,
-        key_id="k-used-with-stale-field",
-        raw_hex="f" * 32,
-        created_at=now - timedelta(days=2),
-        last_used_at=now - timedelta(days=2),
-        unclaimed_expires_at=now - timedelta(days=1),
-    )
-
-    listed = routes.get_mcp_keys(uid="user-1")
-
-    assert sorted(k.id for k in listed) == ["k-active-pending", "k-raw-unused", "k-used-with-stale-field"]
-    assert state["scheduled_expired"] == [("user-1", ["k-expired"])]
-    all_keys = mcp_api_key_db.get_mcp_keys_for_user("user-1")
-    assert sorted(k.id for k in all_keys) == [
-        "k-active-pending",
-        "k-expired",
-        "k-raw-unused",
-        "k-used-with-stale-field",
-    ]
-
-
 def test_cleanup_expired_unclaimed_mcp_keys_skips_claimed_and_lead_agent_keys(env):
     db, state = env
     state["user_row"] = {"lead_agent_key_id": "k-lead", "lead_agent_chosen": True}
@@ -523,28 +468,3 @@ def test_cleanup_expired_unclaimed_mcp_keys_skips_claimed_and_lead_agent_keys(en
     assert db.collection("mcp_api_keys").document("k-lead").get().exists
     assert "k-still-expired" not in _mcp_grant_keys(db, "user-1")
     assert "k-claimed-race" in _mcp_grant_keys(db, "user-1")
-
-
-def test_create_mcp_key_route_forwards_unclaimed_ttl_seconds(monkeypatch):
-    created = routes.McpApiKey(
-        id="key-1",
-        name="Hermes (Omi app)",
-        key_prefix="omi_mcp_abcd...1234",
-        created_at=datetime.now(timezone.utc),
-        scopes=["memories.read"],
-    )
-    create = MagicMock(return_value=("raw-key", created))
-    monkeypatch.setattr(routes.mcp_api_key_db, "create_mcp_key", create)
-
-    response = routes.create_mcp_key(
-        routes.McpApiKeyCreate(name="Hermes (Omi app)", scopes=["memories.read"], unclaimed_ttl_seconds=7200),
-        uid="user-1",
-    )
-
-    assert response.key == "raw-key"
-    create.assert_called_once_with(
-        "user-1",
-        "Hermes (Omi app)",
-        scopes=["memories.read"],
-        unclaimed_ttl_seconds=7200,
-    )

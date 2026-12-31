@@ -102,37 +102,6 @@ def _fcm_result(success=True, code=None):
     return result
 
 
-def test_registered_emitted_on_token_save():
-    """The router emits status=registered with a lowercased platform after saving.
-
-    Structural (AST) like test_bulk_notification_async: importing routers.notifications
-    would pull the whole FastAPI/auth stack into a unit test, so the emit wiring is
-    pinned by source inspection instead of execution.
-    """
-    import ast
-
-    source = (BACKEND_DIR / "routers" / "notifications.py").read_text(encoding="utf-8")
-    tree = ast.parse(source)
-    save_token = next(
-        node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == "save_token"
-    )
-    calls = [
-        node
-        for node in ast.walk(save_token)
-        if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "emit_posthog_event"
-    ]
-    assert len(calls) == 1, "save_token must emit exactly one Push Token Status event"
-    call = calls[0]
-    assert getattr(call.args[1], "value", None) == "Push Token Status"
-    props = call.args[2]
-    assert isinstance(props, ast.Dict), "properties must be a dict literal"
-    prop_map = {k.value: v for k, v in zip(props.keys, props.values)}
-    assert getattr(prop_map["status"], "value", None) == "registered"
-    assert "lower()" in ast.unparse(prop_map["platform"]), "platform must be normalized to lowercase"
-    # Firestore remains the eligibility source of truth; this is analytics-only.
-    assert "Analytics-only" in source
-
-
 def test_invalidated_emitted_when_permanent_failure_tokens_removed():
     """A per-user send that removes dead tokens emits status=invalidated with a count."""
     response = MagicMock()

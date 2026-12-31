@@ -2,36 +2,28 @@
 
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-import json
-import time
 
 from fastapi import HTTPException
 import pytest
 
-from config import firestore_read_levers
-from config.memory_own_sensitive import MEMORY_OWN_SENSITIVE_ENV
 from models.product_memory import (
     MemoryAccessPolicy,
     MemoryItem,
     is_default_access_eligible,
 )
-from routers import memories as memories_router
 from tests.unit.test_indexed_list_read_path import Db, Query, _row
 from tests.unit.test_required_memory_intake import UID as REQUIRED_UID
-from tests.unit.test_required_memory_intake import db as required_db
 from tests.unit.test_required_memory_intake import item as required_item
+from tests.unit.test_required_memory_intake import db as required_db  # noqa: F401
 from tests.unit.test_required_memory_intake import stored
 from utils.memory import canonical_consolidation as consolidation
 from utils.memory import canonical_required_processing as processing
-from utils.memory import knowledge_ledger, memory_service, read_resilience
+from utils.memory import knowledge_ledger, memory_service
 from utils.memory import required_intake as intake
 from utils.other import endpoints as auth
 
 UID = 'list-user'
-OWNER = SimpleNamespace(state=SimpleNamespace(signed_in_uid=UID), url=SimpleNamespace(path='/v3/memories'), headers={})
-PLAIN = 'Likes oat milk'
 ALLERGY = 'Allergic to penicillin'
-RENT = 'Rent is 1,450 a month'
 
 
 class Account(Db):
@@ -64,121 +56,7 @@ def row(memory_id, content, labels=(), *, minute=0, **overrides):
     return payload
 
 
-@pytest.fixture
-def account(monkeypatch):
-    monkeypatch.setenv('MEMORY_V3_CURSOR_SECRET', 'own-sensitive-test-secret')
-    monkeypatch.delenv(MEMORY_OWN_SENSITIVE_ENV, raising=False)
-    monkeypatch.setattr(firestore_read_levers, 'lever_enabled', lambda *_: False)
-    # Each test gets its own read allowance; the process-wide one refills on wall time.
-    monkeypatch.setenv('OMI_MEMORY_READ_RETRY_BURST', '64')
-    monkeypatch.setattr(read_resilience, '_retry_allowance', read_resilience.RetryAllowance())
-    database = Account(
-        [
-            row('plain', PLAIN, minute=0),
-            row('allergy', ALLERGY, ['secret'], minute=1),
-            row('rent', RENT, ['financial'], minute=2),
-            row('pin', 'My PIN is 4821', ['secret'], minute=3),
-            row('login', 'Uses a hardware key', ['credential'], minute=4),
-            row('identity', 'Mother is called Ada', ['identity_authentication', 'health'], minute=5),
-        ]
-    )
-    monkeypatch.setattr(memories_router.db_client_module, 'db', database)
-    return database
-
-
-def listed(request=OWNER, **params):
-    params = {'limit': 100, 'offset': 0, 'include_archive': False, 'device_scope': 'all', **params}
-    response = memories_router.get_memories(
-        response=SimpleNamespace(headers={}),
-        request=request,
-        client_device_id=None,
-        uid=UID,
-        x_app_platform=None,
-        x_device_id_hash=None,
-        **params,
-    )
-    return json.loads(response.body), response.headers.get('X-Omi-Memory-Next-Cursor')
-
-
-def contents(rows):
-    return [item['content'] for item in rows]
-
-
 # --- the owner's list ---------------------------------------------------------------------------
-
-
-def test_the_list_is_unchanged_without_the_parameter(account):
-    rows, _ = listed()
-    assert contents(rows) == [PLAIN]
-    assert 'owner_only' not in rows[0]
-
-
-def test_the_owner_sees_sensitive_rows_marked_and_never_codes_or_credentials(account):
-    rows, _ = listed(include_own_sensitive=True)
-    assert contents(rows) == [PLAIN, ALLERGY, RENT]
-    assert [item.get('owner_only') for item in rows] == [None, True, True]
-
-
-def test_the_offset_reader_carries_the_parameter(account):
-    rows, _ = listed(include_own_sensitive=True, offset=1)
-    assert contents(rows) == [ALLERGY, RENT]
-    assert all(item['owner_only'] for item in rows)
-    assert contents(listed(offset=1)[0]) == []
-
-
-def test_text_nothing_checked_is_withheld_from_a_marked_row(account):
-    evidence = dict(
-        evidence_id='ev',
-        source_type='manual',
-        source_id='quoted',
-        source_version='1',
-        artifact_preservation='preserved',
-        quote_refs=[{'text': 'the code is 4821'}],
-    )
-    account.rows.append(row('quoted', 'Has asthma', ['health'], minute=9, evidence=[evidence], arguments={'x': '4821'}))
-    marked = next(item for item in listed(include_own_sensitive=True)[0] if item['id'] == 'quoted')
-    assert marked['evidence'][0]['quote_refs'] == [] and marked['arguments'] == {}
-    assert '4821' not in json.dumps(marked['content']) + json.dumps(marked['evidence'])
-
-
-@pytest.mark.parametrize('first, second', [(True, False), (False, True)])
-def test_a_cursor_from_one_mode_is_refused_in_the_other(account, first, second):
-    account.rows.append(row('plain-2', 'Walks to work', minute=8))
-    _, cursor = listed(include_own_sensitive=first, limit=1)
-    assert cursor
-    with pytest.raises(HTTPException) as refused:
-        listed(include_own_sensitive=second, limit=1, cursor=cursor)
-    assert refused.value.status_code == 400
-    assert refused.value.detail == 'invalid_or_stale_cursor:include_own_sensitive_mismatch'
-
-
-def test_paging_with_the_parameter_reaches_every_row(account):
-    seen, cursor = listed(include_own_sensitive=True, limit=1)
-    while cursor:
-        page, cursor = listed(include_own_sensitive=True, limit=1, cursor=cursor)
-        seen += page
-    assert contents(seen) == [PLAIN, ALLERGY, RENT]
-
-
-@pytest.mark.parametrize('value', ['false', 'off', '0', 'no'])
-def test_the_switch_restores_the_previous_list_at_once(account, monkeypatch, value):
-    monkeypatch.setenv(MEMORY_OWN_SENSITIVE_ENV, value)
-    assert contents(listed(include_own_sensitive=True)[0]) == [PLAIN]
-
-
-@pytest.mark.parametrize(
-    'request_', [None, SimpleNamespace(), SimpleNamespace(state=SimpleNamespace(signed_in_uid='someone-else'))]
-)
-def test_only_a_verified_login_of_the_owner_counts(account, monkeypatch, request_):
-    assert not auth.is_signed_in_owner(request_, UID)
-    monkeypatch.setattr(memories_router, 'list_read_budget_for_request', lambda _request, **kwargs: _budget())
-    assert contents(listed(request_, include_own_sensitive=True)[0]) == [PLAIN]
-
-
-def _budget():
-    from utils.other.list_budget import ListReadBudget
-
-    return ListReadBudget(route='memories', deadline_monotonic=time.monotonic() + 30)
 
 
 def test_an_admin_key_is_not_the_owner_but_a_verified_token_is(monkeypatch):
@@ -282,21 +160,3 @@ def test_an_edit_keeps_the_labels(monkeypatch):
     with pytest.raises(HTTPException, match='readback'):
         service._correct_ledger_fact(UID, prior, 'Allergic to penicillin and latex')
     assert [write.sensitivity_labels for write in writes] == [['health']]
-
-
-@pytest.mark.parametrize('processing_state', ['pending', 'processed'])
-def test_a_row_waiting_for_processing_follows_the_same_rule(account, processing_state):
-    account.rows[:] = [
-        row(
-            'edited',
-            ALLERGY,
-            ['health'],
-            processing_state=processing_state,
-            promotion={'required': True},
-            source_state='active',
-            user_asserted=True,
-        )
-    ]
-    assert listed()[0] == []
-    rows, _ = listed(include_own_sensitive=True)
-    assert contents(rows) == [ALLERGY] and rows[0]['owner_only'] is True

@@ -4,30 +4,18 @@ import ast
 from copy import deepcopy
 from dataclasses import asdict
 from functools import partial
-import importlib.util
 from pathlib import Path
 import subprocess
 import types
-import uuid
-from unittest.mock import Mock
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-from google.api_core.exceptions import Aborted
 from prometheus_client import Counter, CollectorRegistry
 
 from config.policy import BatchUnitPolicy
-from utils.observability import sync_upload
-from database.batch_pipeline_staging import artifact_id
-from tests.unit.test_batch_pipeline_audio import pcm
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore
-from tests.unit.test_sync_capture_time_skew import client, _default_skew
-from utils.batch_pipeline import intake, contracts, upload_coalescing, upload_entitlement
+
+from utils.batch_pipeline import contracts, upload_coalescing
 from utils.batch_pipeline.artifacts import ProtectionContext
-from utils.stt import batch_language
-from utils.sync import legacy_dark, receipt_clock
-from routers import sync as router
 from routers import batch_pipeline as batch_router
 
 # Main at the review's scope-reduction decision, not the prior Q12-H tree.
@@ -65,172 +53,6 @@ def main_module(path, monkeypatch):
             scoped.setattr('prometheus_client.Counter', partial(Counter, registry=CollectorRegistry()))
         exec(compile(main_source(path), f'main:{path}', 'exec'), module.__dict__)
     return module
-
-
-def main_endpoint():
-    tree = ast.parse(main_source('backend/routers/sync.py'))
-    function = next(n for n in tree.body if isinstance(n, ast.AsyncFunctionDef) and n.name == 'sync_local_files_v2')
-    function.decorator_list = []
-    scope = dict(router.__dict__)
-    exec(compile(ast.Module(body=[function], type_ignores=[]), 'main:sync-v2', 'exec'), scope)
-    return scope['sync_local_files_v2']
-
-
-@pytest.mark.parametrize('future_enabled', [False, True])
-@pytest.mark.parametrize('mixed', [False, True])
-@pytest.mark.parametrize(
-    'hold,expected_hold,recovery_header',
-    [
-        (None, None, None),
-        ('bg300', 'bg300', None),
-        ('bg300', 'bg300', '1'),
-        ('bg300', 'bg300', 'private'),
-        ('private', 'unknown', None),
-    ],
-)
-def test_early_upload_job_and_context_documents_equal_main(
-    client, monkeypatch, tmp_path, future_enabled, mixed, hold, expected_hold, recovery_header
-):
-    histogram = Mock()
-    monkeypatch.setattr(sync_upload, 'HOLD_AGE', histogram)
-    monkeypatch.setattr(upload_entitlement, 'classify', lambda _uid: 'unknown')
-    monkeypatch.setenv('SYNC_FUTURE_CAPTURE_CLAMP_ENABLED', str(future_enabled).lower())
-    monkeypatch.setenv('BATCH_PIPELINE_PACKING_SAMPLE_RATE', '0.001')
-    monkeypatch.setenv('BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED', 'false')
-    monkeypatch.setenv('BATCH_PIPELINE_LANGUAGE_INHERITANCE_ENABLED', 'false')
-    monkeypatch.setattr(router.time, 'time', lambda: NOW)
-    monkeypatch.setattr(router._uuid, 'uuid4', lambda: uuid.UUID(int=1))
-    monkeypatch.setattr(legacy_dark, 'current_mode', lambda *a: legacy_dark.LegacySyncMode.ON)
-    monkeypatch.setattr(
-        receipt_clock, 'account_created_at', Mock(side_effect=AssertionError('early must not read future metadata'))
-    )
-    monkeypatch.setattr(
-        batch_language,
-        'resolve_language',
-        lambda *a, **k: types.SimpleNamespace(
-            language='en', parakeet_safe=True, evidence=None, confidence=1.0, probe_seconds=0.0
-        ),
-    )
-
-    async def batch_route(**kwargs):
-        return router.RecordUploadRoute.BATCH
-
-    monkeypatch.setattr(router, 'registered_record_response', batch_route)
-    baseline = main_module('backend/utils/batch_pipeline/intake.py', monkeypatch)
-    baseline.WorkItem = main_module('backend/utils/batch_pipeline/contracts.py', monkeypatch).WorkItem
-    records = []
-    for module, endpoint in [(baseline, main_endpoint()), (intake, router.sync_local_files_v2)]:
-        # The replay pins the UUID for document parity. Give each service its
-        # own writable filesystem so both requests own a fresh staging directory.
-        service_directory = tmp_path / ('baseline' if module is baseline else 'candidate')
-        service_directory.mkdir()
-        monkeypatch.chdir(service_directory)
-        store = MemoryStore()
-        store.namespace = 'batch_pipeline_dev'
-        contexts = []
-        monkeypatch.setattr(module, 'FirestoreStore', lambda *a: store)
-        monkeypatch.setattr(module, 'current_stage', lambda: 'dev')
-        monkeypatch.setattr(module, 'serving_for', lambda *a, **k: False)
-        monkeypatch.setattr(module, 'admission_language_exclusion_enabled', lambda: False)
-        monkeypatch.setattr(module, 'language_guard_enabled', lambda: False)
-        monkeypatch.setattr(
-            module, 'provider_config', lambda: types.SimpleNamespace(pool_kind='dedicated_batch', max_unit_seconds=600)
-        )
-
-        def authorize(_store, _work, snapshots):
-            snapshots['user'] = {'language': 'en'}
-            snapshots['conversations'] = {}
-            return ProtectionContext('standard', 0)
-
-        monkeypatch.setattr(module, 'batch_artifact_authorize', authorize)
-
-        def freeze(wav, context):
-            contexts.append(deepcopy(context))
-            return wav
-
-        monkeypatch.setattr(module, 'with_context', freeze)
-
-        def stage(item, wav, *, record_origin=None):
-            uri = 'gs://synthetic/audio#1'
-            store.rows['artifacts', artifact_id(item.segment_id, uri)] = {
-                'owner_id': item.owner_id,
-                'privacy_generation': item.privacy_generation,
-                'uri': uri,
-            }
-            return uri
-
-        monkeypatch.setattr(module, 'artifacts_for', lambda *a: types.SimpleNamespace(stage_audio=stage))
-        monkeypatch.setattr(
-            module,
-            'durable_status',
-            lambda *a, **k: {
-                'job_id': 'bp_job',
-                'status': 'queued',
-                'total_files': 1,
-                'total_segments': 0,
-                'poll_after_ms': 0,
-                'lane': 'backfill',
-            },
-        )
-        monkeypatch.setattr(router, 'accept_batch_upload', module.accept_upload)
-        # The baseline function snapshots its globals; bind this run's actual intake.
-        if module is baseline:
-            endpoint.__globals__['accept_batch_upload'] = module.accept_upload
-        app = FastAPI()
-        app.post('/v2/sync-local-files')(endpoint)
-        app.dependency_overrides[router.auth.get_current_user_uid] = lambda: 'synthetic-uid'
-        paths = [pcm(tmp_path, 788918400, 16000)]
-        if mixed:
-            paths.append(pcm(tmp_path, int(NOW) - 10, 16000))
-        files = [('files', (Path(path).name, Path(path).read_bytes(), 'application/octet-stream')) for path in paths]
-        headers = {'X-App-Platform': 'ios', 'X-Device-Id-Hash': 'abcd1234'}
-        if hold is not None:
-            headers['X-Omi-Upload-Hold'] = hold
-            headers['X-Omi-Upload-Hold-Age-Ms'] = '300500' if hold == 'bg300' else 'invalid'
-            headers['X-Omi-Upload-Trace'] = 'sealed=1794700500;gate=retries_exhausted'
-        if recovery_header is not None:
-            headers['X-Omi-Upload-Recovered'] = recovery_header
-        with TestClient(app, raise_server_exceptions=False) as routed:
-            response = routed.post('/v2/sync-local-files', headers=headers, files=files)
-        assert response.status_code == 202, response.text
-        jobs = {key: row for (table, key), row in store.rows.items() if table == 'jobs'}
-        assert jobs and all('capture_time_trust' not in row for row in jobs.values())
-        assert contexts and all('capture_clock_policy' not in row for row in contexts)
-        records.append(
-            {
-                'jobs': jobs,
-                'contexts': contexts,
-                'intakes': {key: row for (table, key), row in store.rows.items() if table == 'intakes'},
-                'ledgers': {key: row for (table, key), row in store.rows.items() if table == 'content'},
-            }
-        )
-    # Preserve exact parity for every old field and assert the additive upload
-    # measurements and owner-cancel receipt fields explicitly.
-    expected = deepcopy(records[0])
-    for job in expected['jobs'].values():
-        # The 1995 file gets its arrival time, which ends now. The second file keeps its own clock.
-        job['capture_clock_reset'] = job['capture_at'] == NOW - 1
-    for context in expected['contexts']:
-        context.update(upload_arrived_at=NOW, upload_entitlement='unknown', upload_app_platform='ios')
-    for receipt in expected['intakes'].values():
-        receipt.update(
-            upload_arrived_at=NOW, upload_entitlement='unknown', upload_app_platform='ios', raw_capture_paths=[]
-        )
-    for ledger in expected['ledgers'].values():
-        ledger.update(upload_arrived_at=NOW, upload_entitlement='unknown', upload_app_platform='ios')
-    if expected_hold is not None:
-        for row in [*expected['contexts'], *expected['intakes'].values(), *expected['ledgers'].values()]:
-            row['upload_hold_state'] = expected_hold
-            if recovery_header == '1':
-                row['upload_recovered'] = True
-    assert expected == records[1]
-    if hold == 'bg300':
-        histogram.labels.assert_called_once_with(
-            'bg300', 'true' if recovery_header == '1' else 'false', 'retries_exhausted'
-        )
-        histogram.labels.return_value.observe.assert_called_once_with(300.5)
-    else:
-        histogram.labels.assert_not_called()
 
 
 def _top_level_functions(text):
@@ -286,17 +108,14 @@ def test_early_placement_and_coverage_implementations_are_main_bytes():
         # Plan C C11 deleted pipeline.py; its early-placement helpers moved verbatim.
         # process_segment lost the backfill day cap (#25677); the reprocess callbacks and
         # _finalize_sync_audio_files (fenced audio_files save in test_playback_list_save.py)
-        # run after placement; _retrieve_file_paths_v2 is exercised against main's body
-        # directly below.
+        # run after placement.
         (
             'backend/utils/sync/pipeline.py',
             (
                 'backend/utils/sync/legacy_segment_core.py',
                 'backend/utils/sync/segment_split.py',
-                'backend/utils/sync/upload_staging.py',
             ),
             {
-                '_retrieve_file_paths_v2',
                 'process_segment',
                 '_reprocess_conversation_after_update',
                 '_reprocess_merged_conversations',
@@ -329,67 +148,6 @@ def test_moved_early_placement_functions_are_main_bytes(baseline_path, moved_pat
             assert body == baseline[name], (path, name)
             compared += 1
     assert compared
-
-
-def test_anchor_contention_is_503_before_staging_or_acknowledgement(client, monkeypatch, tmp_path):
-    histogram = Mock()
-    monkeypatch.setattr(sync_upload, 'HOLD_AGE', histogram)
-    monkeypatch.setenv('SYNC_FUTURE_CAPTURE_CLAMP_ENABLED', 'true')
-    store = MemoryStore()
-    store.namespace = 'batch_pipeline_dev'
-    monkeypatch.setattr(intake, 'FirestoreStore', lambda *a: store)
-    monkeypatch.setattr(intake, 'current_stage', lambda: 'dev')
-    monkeypatch.setattr(legacy_dark, 'current_mode', lambda *a: legacy_dark.LegacySyncMode.ON)
-    monkeypatch.setattr(intake, 'serving_for', lambda *a, **k: False)
-    monkeypatch.setattr(intake, 'admission_language_exclusion_enabled', lambda: False)
-    monkeypatch.setattr(intake, 'language_guard_enabled', lambda: False)
-    monkeypatch.setattr(
-        intake, 'provider_config', lambda: types.SimpleNamespace(pool_kind='dedicated_batch', max_unit_seconds=600)
-    )
-    monkeypatch.setattr(receipt_clock, 'account_created_at', lambda *a: NOW - 10000)
-
-    def unavailable(*a, **k):
-        raise Aborted('synthetic transaction contention')
-
-    monkeypatch.setattr(receipt_clock, 'frozen_offset', unavailable)
-    monkeypatch.setattr(intake, 'artifacts_for', lambda *a: artifacts)
-    artifacts = types.SimpleNamespace(stage_audio=Mock())
-    admit = Mock(side_effect=AssertionError('failed anchor cannot admit work'))
-    monkeypatch.setattr(intake, 'admit', admit)
-
-    def authorize(_store, _work, snapshots):
-        snapshots['user'] = {'language': 'en'}
-        snapshots['conversations'] = {}
-        return ProtectionContext('standard', 0)
-
-    monkeypatch.setattr(intake, 'batch_artifact_authorize', authorize)
-
-    async def batch_route(**kwargs):
-        return router.RecordUploadRoute.BATCH
-
-    monkeypatch.setattr(router, 'registered_record_response', batch_route)
-    monkeypatch.setattr(router, 'accept_batch_upload', intake.accept_upload)
-    future = int(router.time.time()) + 12 * 365 * 86400
-    path = Path(pcm(tmp_path, future, 16000))
-    payload = path.read_bytes()
-    response = client.post(
-        '/v2/sync-local-files',
-        headers={
-            'X-App-Platform': 'ios',
-            'X-Device-Id-Hash': 'abcd1234',
-            'X-Omi-Upload-Hold': 'bg300',
-            'X-Omi-Upload-Hold-Age-Ms': '1200000',
-        },
-        files=[('files', (f'audio_omi_pcm16_16000_clkeone_{future}.bin', payload, 'application/octet-stream'))],
-    )
-    assert response.status_code == 503, response.text
-    assert response.json()['code'] == 'capture_clock_anchor_unavailable'
-    assert response.headers['Retry-After'] == '30'
-    artifacts.stage_audio.assert_not_called()
-    admit.assert_not_called()
-    histogram.labels.assert_not_called()
-    assert path.read_bytes() == payload  # Synthetic phone copy is untouched.
-    assert not store.rows
 
 
 @pytest.mark.asyncio
@@ -538,31 +296,3 @@ def test_existing_gpu_scheduler_filters_unknown_work_fields_but_retains_full_job
     # The upgraded CPU reader reconstructs full admission provenance after compute.
     recovered = contracts.WorkItem(**{key: row[key] for key in contracts.WorkItem.__dataclass_fields__ if key in row})
     assert recovered.capture_time_trust == 'untrusted'
-
-
-@pytest.mark.parametrize('stamp', [788918400, NOW - 10, NOW + 170, NOW + 601, NOW + 86401])
-def test_default_staging_preserves_main_clock_and_bytes(monkeypatch, tmp_path, stamp):
-    from datetime import datetime, timezone
-    from tests.unit.test_sync_capture_time_skew import _Upload
-    from utils.sync import upload_staging as pipeline
-    from utils.sync.capture_clock import SyncCaptureTimeRejected
-
-    monkeypatch.setenv('SYNC_FUTURE_CAPTURE_CLAMP_ENABLED', 'false')
-    monkeypatch.chdir(tmp_path)
-    clock = types.SimpleNamespace(
-        fromtimestamp=datetime.fromtimestamp, now=lambda *a: datetime.fromtimestamp(NOW, timezone.utc)
-    )
-    monkeypatch.setattr(pipeline, 'datetime', clock)
-    tree = ast.parse(main_source('backend/utils/sync/pipeline.py'))  # main's body, before C11 moved it
-    fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == '_retrieve_file_paths_v2')
-    scope = dict(pipeline.__dict__)
-    exec(compile(ast.Module(body=[fn], type_ignores=[]), 'main:stage', 'exec'), scope)
-    outcomes = []
-    for index, stage in enumerate([scope['_retrieve_file_paths_v2'], pipeline._retrieve_file_paths_v2]):
-        upload = _Upload(f'audio_omi_pcm16_16000_{int(stamp)}.bin')
-        try:
-            [path] = stage([upload], 'synthetic', str(index))
-            outcomes.append(('accepted', Path(path).name, Path(path).read_bytes()))
-        except SyncCaptureTimeRejected as error:
-            outcomes.append(('refused', error.status_code, error.detail))
-    assert outcomes[0] == outcomes[1]

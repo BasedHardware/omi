@@ -1,16 +1,12 @@
 import hashlib
 import json
-import sys
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, Mock
-from starlette.datastructures import UploadFile
-from tests.unit.test_sync_cloud_tasks import _load_sync_router_for_fast_path
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
 from utils.audio_timeline import CaptureTimeline
 from utils.other import storage
-from utils.observability.sync_upload import log_ingest_failure
 from routers.listen import receiver as receiver_module
 from routers.listen.contracts import ListenSessionState
 from routers.listen.demand_routing import LiveDemandRouting
@@ -77,55 +73,6 @@ def test_archive_failure_propagates_for_retry(monkeypatch, tmp_path):
         storage.archive_mobile_batch_raw_files('owner', [str(audio)])
 
 
-@pytest.fixture
-def mobile_sync_router():
-    # Router/module loading and dependency stubs are fixture setup, not upload
-    # behavior. Keep their cleanup paired here, including on assertion failure.
-    module, saved, jobs, bytes_io, _, _ = _load_sync_router_for_fast_path()
-    try:
-        yield module, jobs, bytes_io
-    finally:
-        sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.legacy_segment_core', None)
-        sys.modules.pop('utils.sync.ledger_completion', None)
-        for name, original in saved.items():
-            if original is None:
-                sys.modules.pop(name, None)
-            else:
-                sys.modules[name] = original
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('archive_fails', [False, True])
-async def test_upload_acceptance_requires_archive_before_receipt_or_dispatch(mobile_sync_router, archive_fails):
-    module, jobs, bytes_io = mobile_sync_router
-    calls = []
-
-    def archive(uid, paths, metadata=None):
-        calls.append(('archive', uid, list(paths)))
-        if archive_fails:
-            raise OSError('archive unavailable')
-
-    module.archive_mobile_batch_raw_files = archive
-    module.start_background_task = MagicMock()
-    uploads = [UploadFile(filename='audio_omimobilebatch001_opus_16000_1_fs160_1000.bin', file=bytes_io(b'original'))]
-    if archive_fails:
-        with pytest.raises(module.HTTPException) as rejected:
-            await module.sync_local_files_v2(files=uploads, uid='test-uid')
-        assert rejected.value.status_code == 500
-        response = None
-    else:
-        response = await module.sync_local_files_v2(files=uploads, uid='test-uid')
-    assert calls and calls[0][0] == 'archive'
-    if archive_fails:
-        module.enqueue_sync_job.assert_not_called()
-        module.start_background_task.assert_not_called()
-        jobs.mark_job_completed.assert_not_called()
-    else:
-        # Batch is off in this harness and legacy is retired: archive still runs before the refusal.
-        assert response.status_code == 409
-
-
 def test_visibility_resume_keeps_the_existing_live_capture_wall_clock_gap():
     timeline = CaptureTimeline(sample_rate=16000)
     first, _, _ = timeline.accept(bytes(320), arrival_wall=1000.01, arrival_monotonic=1.01)
@@ -176,34 +123,3 @@ async def test_mobile_lease_preserves_shared_live_demand_and_visibility_tracking
         assert event.mobile_standard_batch is True
     assert receiver.host.state.realtime_demand.reports == 2
     assert receiver.host.refresh_mobile_batch_admission.call_count == 2
-
-
-@pytest.mark.asyncio
-async def test_ingest_deadline_logs_only_operation_and_duration(mobile_sync_router, monkeypatch, caplog):
-    from google.api_core.exceptions import DeadlineExceeded
-
-    module, _, bytes_io = mobile_sync_router
-    # The fast-path fixture stubs the observability package. Exercise the real logger.
-    monkeypatch.setattr(module, 'log_ingest_failure', log_ingest_failure)
-    intake = module.go_session_intake
-    monkeypatch.setattr(intake, 'step0_session_cohort_contains', lambda uid: False)
-    monkeypatch.setattr(intake, 'production_session_cohort', lambda: True)
-    monkeypatch.setattr(intake, 'valid_uid', lambda uid: True)
-    monkeypatch.setattr(intake, 'warm_go_intake', AsyncMock())
-    monkeypatch.setattr(intake, 'external_intake_open', lambda: True)
-    monkeypatch.setattr(intake, 'external_bucket_contains', lambda uid: True)
-    store = Mock(namespace='test')
-    reference = store.client.collection.return_value.document.return_value
-    reference.get.side_effect = DeadlineExceeded('private-document 192.0.2.1')
-    monkeypatch.setattr(intake, '_default_pin_store', lambda: store)
-    filename = 'audio_omimobilebatch001_opus_16000_1_fs160_1000.bin'
-    uploads = [UploadFile(filename=filename, file=bytes_io(b'original'))]
-    with pytest.raises(module.HTTPException) as rejected:
-        await module.sync_local_files_v2(files=uploads, uid='test-uid')
-    assert rejected.value.status_code == 500
-    reference.get.assert_called_once_with(timeout=2, retry=None)
-    (line,) = [r.message for r in caplog.records if 'event=sync_ingest outcome=failed' in r.message]
-    assert 'exception_type=DeadlineExceeded operation=utils.batch_pipeline.go_session_intake.owner_pin:' in line
-    assert line.split('elapsed_ms=')[-1].isdigit()
-    for private in ('test-uid', filename, 'private-document', '192.0.2.1'):
-        assert private not in line

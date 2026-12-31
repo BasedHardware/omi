@@ -1,9 +1,7 @@
 from datetime import datetime
 from typing import Literal, Optional
 
-from pydantic import BaseModel, Field
-
-from models.connector_access import ConnectorAccess, connector_access
+from pydantic import BaseModel
 
 
 class VoiceInboxStatus(BaseModel):
@@ -29,14 +27,3 @@ class McpApiKey(BaseModel):
 class McpApiKeyDB(McpApiKey):
     user_id: str
     hashed_key: str
-
-
-class McpApiKeyCreate(BaseModel):
-    name: str
-    scopes: Optional[list[str]] = None
-    unclaimed_ttl_seconds: Optional[int] = None
-
-
-class McpApiKeyCreated(McpApiKey):
-    key: str
-    connector_access: ConnectorAccess = Field(default_factory=lambda: connector_access("mcp_api_key"))

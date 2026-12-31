@@ -1,10 +1,7 @@
 """Custody admission rejects erased owners before raw staging or other writes."""
 
 from copy import deepcopy
-import importlib.util
-from pathlib import Path
-from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import Mock
 
 import pytest
 from fastapi import HTTPException
@@ -142,96 +139,3 @@ def test_finish_and_recovery_still_refuse_privacy_changes_without_writes(client,
             )
     assert client.rows == before
     assert not any(tx.has_written for tx in client.transactions[count:])
-
-
-@pytest.fixture
-def sync_router(monkeypatch):
-    # Reuse the established real-router harness, retaining the real custody
-    # decorator/transaction while replacing external services with synthetic stubs.
-    from tests.unit.test_sync_v2 import TestV2EndpointExecution as Harness
-    from services import summary_debt_repair  # noqa: F401 - retain real imports across legacy package stubs
-
-    saved, _, _ = Harness._build_test_app()
-    try:
-        spec = importlib.util.spec_from_file_location(
-            'custody_privacy_sync_router', Path(__file__).parents[2] / 'routers/sync.py'
-        )
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        monkeypatch.setattr(module, 'custody_lease', request)
-        module.prepare_sync_uploads = lambda files, uid: files
-        module.memoized_record_wait = AsyncMock(return_value=None)
-        module.early_session_conflict = SimpleNamespace(refusal=AsyncMock(return_value=None))  # Full route.
-        module.get_sync_ledger_fence_mode = lambda: module.SyncLedgerFenceMode.ACTIVE
-        module.resolve_client_device = lambda **kw: SimpleNamespace(
-            client_device_id='synthetic-device', platform='synthetic', device_hash='synthetic', app_version='synthetic'
-        )
-        module.verify_capture_manifest = lambda *a: None
-        module.classify_sync_lane = lambda *a, **kw: SimpleNamespace(
-            lane=module.SyncLane.FRESH,
-            trust=SimpleNamespace(value='device_bound'),
-            maximum_age_seconds=0,
-            reason='synthetic',
-            oldest_capture_at=1760000000.0,
-            automatic_recovery_allowed=True,
-        )
-        module.get_hard_restriction_status = lambda uid: (False, None)
-        module.is_daily_audio_ceiling_exceeded = lambda uid: False
-        module.has_transcription_credits = lambda uid: True
-        module.has_byok_keys = lambda: False
-        module.is_cloud_tasks_dispatch_enabled = lambda: True
-
-        async def blocking(executor, fn, *args, **kwargs):
-            return fn(*args, **kwargs)
-
-        module.run_blocking = blocking
-        monkeypatch.setattr(request, 'run_blocking', blocking)
-        yield module
-    finally:
-        Harness._cleanup_modules(saved)
-
-
-@pytest.mark.parametrize('reason', DENIALS + ('purge_after_lookup',))
-@pytest.mark.parametrize('session_only', [False, True])
-async def test_real_sync_endpoint_refuses_before_raw_gcs_or_admission_write(
-    client, sync_router, monkeypatch, reason, session_only
-):
-    module = sync_router
-    client.rows['users', 'synthetic', 'recording_sessions', 'synthetic-session'] = {'conversation_id': 'record'}
-    before = {}
-    if reason == 'purge_after_lookup':
-
-        def early_lookup():
-            deny(client, 'purging', monkeypatch)
-            before.update(deepcopy(client.rows))
-            return module.SyncLedgerFenceMode.ACTIVE
-
-        module.get_sync_ledger_fence_mode = early_lookup
-    else:
-        deny(client, reason, monkeypatch)
-        before.update(deepcopy(client.rows))
-    forbidden = {}
-    for name in (
-        '_retrieve_file_paths_v2',
-        'registered_record_response',
-        'accept_batch_upload',
-        'create_sync_job',
-        'claim_sync_content',
-        'start_background_task',
-        'record_product_event',
-    ):
-        forbidden[name] = Mock(side_effect=AssertionError('denied upload reached ' + name))
-        monkeypatch.setattr(module, name, forbidden[name])
-    with pytest.raises(HTTPException) as error:
-        await module.sync_local_files_v2(
-            files=[SimpleNamespace(filename='synthetic-1760000000.bin')],
-            uid='synthetic',
-            conversation_id=None if session_only else 'record',
-            recording_session_id='synthetic-session' if session_only else None,
-        )
-    assert error.value.status_code == 503
-    for call in forbidden.values():
-        call.assert_not_called()
-    assert client.rows == before
-    assert not any(tx.has_written for tx in client.transactions)
-    assert request._upload.get() is None

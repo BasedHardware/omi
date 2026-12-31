@@ -1645,21 +1645,6 @@ for _reason in ('canonical_identity', 'canonical_state'):
 for _outcome in ('not_needed', 'committed'):
     MEMORY_HISTORICAL_MATERIALIZATION_TOTAL.labels(outcome=_outcome)
 
-AUTH_FLOW_EVENTS = Counter(
-    'auth_flow_events_total',
-    (
-        'Auth flow events by provider, stage, outcome, sanitized failure class, and app build. '
-        'Counters are per-pod; alert queries must sum() across job=backend-listen-metrics.'
-    ),
-    ['provider', 'stage', 'outcome', 'failure_class', 'app_build'],
-)
-
-AUTH_FLOW_DURATION_SECONDS = Histogram(
-    'auth_flow_duration_seconds',
-    'Auth flow duration in seconds by provider and terminal state',
-    ['provider', 'terminal_state'],
-)
-
 OMI_BILLING_RENEWAL_OBSERVATIONS = Counter(
     'omi_billing_renewal_observations_total',
     'Verified billing observation deliveries, not distinct invoices or attempts',

@@ -97,7 +97,7 @@ RESOLUTION_EDGES = {
     'utils/batch_pipeline/scheduler.py': {'enqueue_in_transaction'},
     # First-summary outbox CAS callbacks (moved from utils/sync/reprocess.py by C2; reprocess.py is an alias).
     'utils/enrichment/outbox.py': {'update', 'stamp_claim_policy'},
-    'routers/sync.py': {'sync_local_files', 'sync_local_files_v2'},
+    'routers/sync.py': {'sync_local_files'},
     'routers/listen/policy.py': {'initialize_session_policy'},
 }
 SNAPSHOT_GETTERS = {

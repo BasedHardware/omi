@@ -12,8 +12,7 @@ from utils.apps import (
     get_available_app_by_id,
 )
 import database.notifications as notification_db
-from utils.integration_telemetry import emit_posthog_event
-from models.other import FcmTokenResponse, RemoveFcmTokenRequest, SaveFcmTokenRequest, SyncUserTimeZoneRequest
+from models.other import FcmTokenResponse, RemoveFcmTokenRequest
 from models.integrations import IntegrationNotificationResponse
 from utils.notifications import (
     send_notification,
@@ -33,36 +32,6 @@ from models.app import App
 router = APIRouter()
 
 
-@router.post('/v1/users/fcm-token', response_model=FcmTokenResponse)
-def save_token(
-    data: SaveFcmTokenRequest,
-    uid: str = Depends(auth.get_current_user_uid),
-    x_app_platform: Optional[str] = Header(None, alias='X-App-Platform'),
-    x_device_id_hash: Optional[str] = Header(None, alias='X-Device-Id-Hash'),
-) -> FcmTokenResponse:
-    platform = x_app_platform or 'unknown'
-    device_hash = x_device_id_hash or 'default'
-
-    # Create key: ios_abc123, android_xyz456, macos_def789
-    device_key = f"{platform}_{device_hash}"
-
-    token_data: Dict[str, Any] = data.model_dump()
-    token_data['device_key'] = device_key
-
-    if notification_db.save_token(uid, token_data) is False:
-        raise HTTPException(status_code=409, detail='Push token registration was superseded')
-    # Analytics-only lifecycle signal (Firestore stays the eligibility source of
-    # truth): a recent `registered` event is how churn/re-engagement analysis
-    # knows a uid had a deliverable push token as of a date. Low cardinality —
-    # at most one per app launch / token refresh, vs per-request session events.
-    emit_posthog_event(
-        uid,
-        'Push Token Status',
-        {'status': 'registered', 'platform': platform.lower() if platform else None},
-    )
-    return FcmTokenResponse(status='Ok')
-
-
 @router.delete('/v1/users/fcm-token', response_model=FcmTokenResponse)
 def remove_token(
     data: RemoveFcmTokenRequest,
@@ -70,19 +39,6 @@ def remove_token(
 ) -> FcmTokenResponse:
     """Stop push delivery to one device of the signed-in account."""
     notification_db.remove_token(uid, data.fcm_token)
-    return FcmTokenResponse(status='Ok')
-
-
-@router.put('/v1/users/time-zone', response_model=FcmTokenResponse)
-def sync_user_time_zone(
-    data: SyncUserTimeZoneRequest,
-    uid: str = Depends(auth.get_current_user_uid),
-) -> FcmTokenResponse:
-    """Persist the device's IANA timezone without requiring push notification registration."""
-    try:
-        notification_db.sync_user_time_zone_from_client(uid, data.time_zone, strict=True)
-    except Exception:
-        raise HTTPException(status_code=503, detail='Time zone could not be saved; retry later') from None
     return FcmTokenResponse(status='Ok')
 
 

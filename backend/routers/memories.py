@@ -1,23 +1,18 @@
 from utils.conversations.retry_unreadable import retry_if_unreadable
 from utils.generated_compute import require_generated_compute, generated_compute_configured
-import base64
 import hashlib
-import hmac
 import inspect
 import json
 import logging
 import time
 import uuid
-from datetime import datetime
 from functools import wraps
-from typing import Annotated, Any, Callable, Dict, List, Literal, Optional, Tuple, cast
+from typing import Any, Callable, Dict, List, Literal, Optional, cast
 
-from config import firestore_read_levers
-from config.memory_own_sensitive import own_sensitive_enabled
 import database._client as db_client_module
 from utils.executors import db_executor, llm_executor, postprocess_executor, run_blocking, submit_with_context
 
-from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field
@@ -29,14 +24,11 @@ from models.memory_imports import MemoryImportBatchRequest, MemoryImportBatchRes
 from utils.apps import update_personas_async
 from utils.memory.canonical_memory_adapter import CanonicalVisibilityRetryError, visibility_mutation_budget
 from utils.memory.memory_service import (
-    MEMORY_LIST_SCAN_BUDGET_DETAIL,
-    MemoryBackingStoreUnavailable,
     MemoryPayload,
     MemoryService,
     fetch_memory_dict,
     visibility_retry_http_exception,
 )
-from utils.observability.fallback import record_fallback
 from utils.product_metrics import record_product_event
 from utils.feedback import record_memory_feedback
 from testing.parity_pack_v0.live_capture import SurfaceParityCapture
@@ -46,24 +38,16 @@ from utils.memory.import_write_guard import (
     is_per_file_local_import_tags,
 )
 from utils.memory.memory_api_contract import MemoryApiExposure
-from utils.memory.memory_api_response import memory_item_response, memory_list_response
-from utils.memory.universal_list_cursor import UniversalListCursorError, cursor_secret, cursor_ttl_seconds
+from utils.memory.memory_api_response import memory_item_response
 from utils.memory.memory_system import MemorySystem
-from utils.other.list_budget import (
-    ListReadBudgetExhausted,
-    OMI_LIST_TRUNCATED_HEADER,
-    OMI_LIST_TRUNCATED_VALUE,
-    list_read_budget_for_request,
-)
-from utils.client_device import DeviceScopeRequest, DeviceScopeValidationError, resolve_client_device_from_request
-from utils.memory.device_scope_filter import device_scope_validation_error
+from utils.client_device import resolve_client_device_from_request
 from utils.other import endpoints as auth
 
 logger = logging.getLogger(__name__)
 
 
 class MemoriesRoute(APIRoute):
-    """Log every handler-emitted 503, including cursor and mutation paths."""
+    """Log every handler-emitted 503, including mutation paths."""
 
     def __init__(self, path: str, endpoint: Callable[..., Any], **kwargs: Any) -> None:
         # include_router reconstructs APIRoutes with the already wrapped endpoint.
@@ -120,17 +104,6 @@ router = APIRouter(route_class=MemoriesRoute)
 _auth_module = cast(Any, auth)
 
 
-def _sanitize_memories_error(exc: Exception, fallback: str) -> str:
-    """Sanitize query parameter and temporal view error details while preserving debug logging."""
-    logger.warning("Memories query operation failed: %s: %s", type(exc).__name__, exc)
-    msg = str(exc).strip()
-    if msg.startswith("unsupported memory read view:"):
-        return "unsupported memory read view"
-    if msg == "device_scope must be one of: all, current, explicit":
-        return msg
-    return fallback
-
-
 class MemoryMutationResponse(BaseModel):
     status: str
 
@@ -179,90 +152,6 @@ MEMORIES_BATCH_MAX = 100
 # fences each item and journals durable projection deletes; derived graph
 # assertions are removed by the retryable outbox after reads fail closed.
 MEMORIES_BATCH_DELETE_MAX = 100
-
-_MEMORY_CANONICAL_LIFECYCLE_EXPOSED_HEADER = 'X-Omi-Memory-Canonical-Lifecycle-Exposed'
-_MEMORY_DEVICE_SCOPE_SUPPORTED_HEADER = 'X-Omi-Memory-Device-Scope-Supported'
-_MEMORY_DEFAULT_DELETE_SUPPORTED_HEADER = 'X-Omi-Memory-Default-Delete-Supported'
-_MEMORY_NEXT_CURSOR_HEADER = 'X-Omi-Memory-Next-Cursor'
-
-
-def _normalize_memory_list_cursor(cursor: Optional[str]) -> Optional[str]:
-    """Treat missing/blank cursor as first-page so ``?cursor=`` cannot skip the fallback."""
-    if cursor is None:
-        return None
-    stripped = cursor.strip()
-    return stripped or None
-
-
-_LEDGER_HISTORY_CURSOR_PREFIX = 'umh'
-_LEDGER_HISTORY_CURSOR_VERSION = 1
-
-
-def _encode_ledger_history_cursor(uid: str, start_after: tuple[datetime, str]) -> Optional[str]:
-    """Sign a bounded canonical-history provider keyset for UI continuation."""
-    try:
-        secret = cursor_secret()
-    except UniversalListCursorError:
-        return None
-    updated_at, memory_id = start_after
-    payload = {
-        'v': _LEDGER_HISTORY_CURSOR_VERSION,
-        'uid': uid,
-        'updated_at': updated_at.isoformat(),
-        'memory_id': memory_id,
-        'expires_at': int(time.time()) + cursor_ttl_seconds(),
-    }
-    segment = (
-        base64.urlsafe_b64encode(json.dumps(payload, sort_keys=True, separators=(',', ':')).encode('utf-8'))
-        .decode('ascii')
-        .rstrip('=')
-    )
-    signature = (
-        base64.urlsafe_b64encode(hmac.new(secret, segment.encode('ascii'), hashlib.sha256).digest())
-        .decode('ascii')
-        .rstrip('=')
-    )
-    return f'{_LEDGER_HISTORY_CURSOR_PREFIX}.{segment}.{signature}'
-
-
-def _decode_ledger_history_cursor(cursor: str, uid: str) -> tuple[datetime, str]:
-    """Validate one owner-bound history provider keyset cursor."""
-    try:
-        secret = cursor_secret()
-    except UniversalListCursorError as exc:
-        raise HTTPException(status_code=400, detail='invalid_or_stale_cursor:missing_secret') from exc
-    parts = cursor.split('.')
-    if len(parts) != 3 or parts[0] != _LEDGER_HISTORY_CURSOR_PREFIX:
-        raise HTTPException(status_code=400, detail='invalid_or_stale_cursor:malformed_cursor')
-    _, segment, signature = parts
-    if not segment.isascii() or not signature.isascii():
-        raise HTTPException(status_code=400, detail='invalid_or_stale_cursor:malformed_cursor')
-    expected = (
-        base64.urlsafe_b64encode(hmac.new(secret, segment.encode('ascii'), hashlib.sha256).digest())
-        .decode('ascii')
-        .rstrip('=')
-    )
-    if not hmac.compare_digest(expected, signature):
-        raise HTTPException(status_code=400, detail='invalid_or_stale_cursor:invalid_signature')
-    try:
-        padded = segment + '=' * (-len(segment) % 4)
-        payload = json.loads(base64.urlsafe_b64decode(padded.encode('ascii')).decode('utf-8'))
-        updated_at = datetime.fromisoformat(payload['updated_at'])
-        memory_id = payload['memory_id']
-        if (
-            payload.get('v') != _LEDGER_HISTORY_CURSOR_VERSION
-            or payload.get('uid') != uid
-            or type(payload.get('expires_at')) is not int
-            or int(time.time()) > payload['expires_at']
-            or updated_at.tzinfo is None
-            or not isinstance(memory_id, str)
-            or not memory_id.strip()
-            or '/' in memory_id
-        ):
-            raise ValueError('invalid cursor claims')
-    except (KeyError, TypeError, ValueError, json.JSONDecodeError, UnicodeDecodeError) as exc:
-        raise HTTPException(status_code=400, detail='invalid_or_stale_cursor:malformed_cursor') from exc
-    return updated_at, memory_id
 
 
 class BatchMemoriesRequest(BaseModel):
@@ -371,48 +260,6 @@ async def _guard_import_memory_write(request: Request, *, endpoint: str, uid: st
 def _memory_response(memory: MemoryDB) -> JSONResponse:
     """Serialize the universal memory contract for released clients."""
     return memory_item_response(memory, MemoryApiExposure.CANONICAL)
-
-
-def _resolve_get_memories_device_scope(
-    device_scope: str,
-    client_device_id: Optional[str],
-    *,
-    x_app_platform: Optional[str],
-    x_device_id_hash: Optional[str],
-) -> DeviceScopeRequest:
-    try:
-        return DeviceScopeRequest.resolve_from_headers(
-            device_scope=device_scope,
-            client_device_id=client_device_id,
-            x_app_platform=x_app_platform,
-            x_device_id_hash=x_device_id_hash,
-        )
-    except DeviceScopeValidationError as exc:
-        detail = _sanitize_memories_error(exc, "device_scope must be one of: all, current, explicit")
-        raise HTTPException(status_code=400, detail=detail) from exc
-
-
-def _validate_device_scope_request(device_scope: str, resolved_device_id: Optional[str]) -> None:
-    """Fail closed at the HTTP boundary when scoped filtering lacks a device id.
-
-    Agents and API clients get an explicit 400 (not silent unfiltered data) so they
-    can supply X-App-Platform / X-Device-Id-Hash or client_device_id as needed.
-    """
-    detail = device_scope_validation_error(device_scope, resolved_device_id)  # type: ignore[arg-type]
-    if detail:
-        raise HTTPException(status_code=400, detail=detail)
-
-
-def _set_device_scope_capability_header(http_response: Response, *, supported: bool) -> None:
-    http_response.headers[_MEMORY_DEVICE_SCOPE_SUPPORTED_HEADER] = 'true' if supported else 'false'
-
-
-def _set_canonical_lifecycle_exposure_header(http_response: Response, *, exposed: bool) -> None:
-    http_response.headers[_MEMORY_CANONICAL_LIFECYCLE_EXPOSED_HEADER] = 'true' if exposed else 'false'
-
-
-def _set_default_delete_capability_header(http_response: Response, *, supported: bool) -> None:
-    http_response.headers[_MEMORY_DEFAULT_DELETE_SUPPORTED_HEADER] = 'true' if supported else 'false'
 
 
 def _validate_mutable_memory(uid: str, memory_id: str, *, db_client: Any) -> MemoryPayload:
@@ -710,279 +557,6 @@ async def create_memory_import_batch(
     if imported:
         record_product_event('memory_created', request=http_request, uid=uid, source='import', count=imported)
     return result.response
-
-
-@router.get('/v3/memories', tags=['memories'], response_model=List[MemoryDB])
-def get_memories(
-    response: Response,
-    request: Request = None,  # type: ignore[assignment]
-    limit: int = 100,
-    offset: int = 0,
-    cursor: Optional[str] = None,
-    include_archive: bool = Query(
-        False,
-        description="When true, include Archive-tier memories that are otherwise excluded from default reads.",
-    ),
-    device_scope: str = Query('all'),
-    client_device_id: Optional[str] = Query(None),
-    # Released clients may still send these retired belief-view selectors.
-    # Accept them for wire compatibility while always serving the released view.
-    view: str = 'released',
-    as_of: Optional[datetime] = None,
-    include_own_sensitive: Annotated[
-        bool,
-        Query(
-            description=(
-                "When true, also list the signed-in owner's own sensitive memories. "
-                "Every such row carries owner_only: true. Ignored for any other caller."
-            )
-        ),
-    ] = False,
-    uid: str = Depends(auth.get_current_user_uid),
-    x_app_platform: str = Header(None, alias='X-App-Platform'),
-    x_device_id_hash: str = Header(None, alias='X-Device-Id-Hash'),
-):
-    """List memories, newest first, as a bare JSON array.
-
-    Large accounts can outrun the request budget; such reads return an honest
-    partial array with the ``X-Omi-List-Truncated: true`` header and no
-    ``X-Omi-Memory-Next-Cursor`` instead of a bare middleware 504 (#11831).
-    """
-
-    scope_request = _resolve_get_memories_device_scope(
-        device_scope,
-        client_device_id,
-        x_app_platform=x_app_platform,
-        x_device_id_hash=x_device_id_hash,
-    )
-    _validate_device_scope_request(scope_request.device_scope, scope_request.client_device_id)
-    _set_device_scope_capability_header(response, supported=True)
-    _set_canonical_lifecycle_exposure_header(response, exposed=True)
-    _set_default_delete_capability_header(response, supported=True)
-    db_client = getattr(db_client_module, 'db', None)
-    own_sensitive_kwargs: Dict[str, Any] = (
-        {'include_own_sensitive': True}
-        if include_own_sensitive and own_sensitive_enabled() and auth.is_signed_in_owner(request, uid)
-        else {}
-    )
-    bounded_limit = max(1, min(limit, 500))
-    bounded_offset = max(0, offset)
-
-    # One request-scoped budget across the keyset scan and any offset fallback
-    # so neither leg can consume the whole HTTP_GET_TIMEOUT by itself (#11831).
-    budget = list_read_budget_for_request(request, route='memories')
-
-    # X-Omi-Memory-* capability headers exist for pre-capability desktop clients;
-    # removal requires minimum supported desktop version 0.12.386+12386.
-    response_headers = {
-        _MEMORY_DEVICE_SCOPE_SUPPORTED_HEADER: 'true',
-        _MEMORY_CANONICAL_LIFECYCLE_EXPOSED_HEADER: 'true',
-        _MEMORY_DEFAULT_DELETE_SUPPORTED_HEADER: 'true',
-        'Cache-Control': 'no-store',
-    }
-
-    def _finalize(page_memories: List[MemoryDB], *, truncated: bool, next_cursor: Optional[str]) -> JSONResponse:
-        if next_cursor and not truncated:
-            response_headers[_MEMORY_NEXT_CURSOR_HEADER] = next_cursor
-        if truncated:
-            response_headers[OMI_LIST_TRUNCATED_HEADER] = OMI_LIST_TRUNCATED_VALUE
-        budget.observe('truncated' if truncated else 'complete')
-        return memory_list_response(
-            page_memories,
-            MemoryApiExposure.CANONICAL,
-            headers=response_headers,
-        )
-
-    # Cursor and legacy offset paging are mutually exclusive. Cursor mode owns
-    # accounts beyond the bounded offset compatibility window.
-    cursor = _normalize_memory_list_cursor(cursor)
-    if cursor is not None and firestore_read_levers.lever_enabled('memory_list_index_window', uid):
-        try:
-            page = MemoryService(db_client=db_client).read_page(
-                uid,
-                limit=bounded_limit,
-                cursor=cursor,
-                device_scope_request=scope_request,
-                include_pending_processing=True,
-                include_archive=include_archive,
-                request_budget=budget,
-                **own_sensitive_kwargs,
-            )
-        except HTTPException as exc:
-            if exc.status_code != 400 or not str(exc.detail).startswith('invalid_or_stale_cursor:'):
-                raise
-            record_fallback(
-                component='firestore_read',
-                from_mode='cursor_page',
-                to_mode='cursor_page' if bounded_offset == 0 else 'offset_read',
-                reason='other',
-                outcome='degraded',
-                log=logger,
-            )
-            cursor = None
-        else:
-            if bounded_offset != 0:
-                raise HTTPException(
-                    status_code=400,
-                    detail="Memory cursor pagination cannot be combined with offset",
-                )
-            return _finalize(page.memories, truncated=page.truncated or budget.truncated, next_cursor=page.next_cursor)
-    if cursor is not None and bounded_offset != 0:
-        raise HTTPException(
-            status_code=400,
-            detail="Memory cursor pagination cannot be combined with offset",
-        )
-
-    if cursor is not None:
-        page = MemoryService(db_client=db_client).read_page(
-            uid,
-            limit=bounded_limit,
-            cursor=cursor,
-            device_scope_request=scope_request,
-            include_pending_processing=True,
-            include_archive=include_archive,
-            request_budget=budget,
-            **own_sensitive_kwargs,
-        )
-        return _finalize(page.memories, truncated=page.truncated or budget.truncated, next_cursor=page.next_cursor)
-
-    if bounded_offset == 0:
-        # Prefer the composite cursor on the first page so sync/export can continue
-        # past the legacy 5000 offset window without a second request shape.
-        try:
-            page = MemoryService(db_client=db_client).read_page(
-                uid,
-                limit=bounded_limit,
-                cursor=None,
-                device_scope_request=scope_request,
-                include_pending_processing=True,
-                include_archive=include_archive,
-                request_budget=budget,
-                **own_sensitive_kwargs,
-            )
-        except MemoryBackingStoreUnavailable as exc:
-            if exc.detail == MEMORY_LIST_SCAN_BUDGET_DETAIL:
-                # The keyset walk already holds the honest prefix. Do not
-                # restart through the offset reader: that path used to stream
-                # the entire canonical collection and return an empty 200 when
-                # the request budget died (#11831).
-                logger.warning(
-                    "memories first-page keyset scan budget exhausted; not falling back to offset read stream=%s",
-                    exc.stream,
-                )
-                return _finalize([], truncated=True, next_cursor=None)
-            # Other backing-store failures (cursor secret, a historical index
-            # still building) may still use the offset reader. That reader
-            # walks the canonical keyset and the budgeted historical index —
-            # never the unbounded canonical collection stream. Catch the typed
-            # failure, not detail strings, so a renamed unavailable message
-            # still degrades. Unrelated errors propagate. The fallback runs on
-            # the SAME request budget, never a fresh unbudgeted window.
-            record_fallback(
-                component='firestore_read',
-                from_mode='cursor_page',
-                to_mode='offset_read',
-                reason='other',
-                outcome='degraded',
-                log=logger,
-            )
-            logger.warning(
-                "memories first-page cursor scan unavailable; falling back to offset read stream=%s detail=%s",
-                exc.stream,
-                exc.detail,
-            )
-        else:
-            return _finalize(
-                page.memories,
-                truncated=page.truncated or budget.truncated,
-                next_cursor=page.next_cursor,
-            )
-
-    read_kwargs: Dict[str, Any] = {
-        "limit": bounded_limit,
-        "offset": bounded_offset,
-        "device_scope_request": scope_request,
-        "include_pending_processing": True,
-        "include_archive": include_archive,
-        "budget": budget,
-        **own_sensitive_kwargs,
-    }
-    memories = MemoryService(db_client=db_client).read(uid, **read_kwargs)
-    # Offset zero reaches this reader only after a failed cursor scan. Its
-    # bounded scan can return even an empty prefix without proving exhaustion.
-    return _finalize(memories, truncated=bounded_offset == 0 or budget.truncated, next_cursor=None)
-
-
-@router.get('/v3/memories/ledger-history', tags=['memories'], response_model=List[MemoryDB])
-def get_ledger_history(
-    response: Response,
-    request: Request = None,  # type: ignore[assignment]
-    limit: int = 100,
-    offset: int = 0,
-    cursor: Optional[str] = None,
-    uid: str = Depends(auth.get_current_user_uid),
-):
-    """Return explicit owner-scoped rejected and closed ledger rows.
-
-    ``GET /v3/memories`` remains the current product view and continues to
-    filter these rows.  This history endpoint is intentionally read-only and
-    canonical-only; it returns rows newest-first by ``updated_at`` then
-    ``memory_id`` (``limit`` is capped at 500 and the compatibility
-    ``offset + limit`` window at 5000).  The provider window is bounded to 500
-    rows plus one sentinel.  When available, the sentinel becomes an
-    owner-bound signed keyset cursor in ``X-Omi-Memory-Next-Cursor``; an
-    incomplete provider/budget window is also marked with
-    ``X-Omi-List-Truncated: true``.  Tombstoned and hidden rows are never
-    resurrected for history UI.
-    """
-
-    db_client = getattr(db_client_module, 'db', None)
-    budget = list_read_budget_for_request(request, route='memories-ledger-history')
-    history_start_after: Optional[tuple[datetime, str]] = None
-    if cursor:
-        history_start_after = _decode_ledger_history_cursor(cursor, uid)
-    try:
-        history_kwargs: Dict[str, Any] = {
-            'limit': limit,
-            # Cursor pages are keyset pages.  The offset sent by newer clients
-            # is only a compatibility bookkeeping value and must not be
-            # applied a second time.
-            'offset': 0 if history_start_after is not None else offset,
-            'budget': budget,
-        }
-        if history_start_after is not None:
-            history_kwargs['start_after'] = history_start_after
-        page = MemoryService(db_client=db_client).read_ledger_history_page(uid, **history_kwargs)
-    except HTTPException:
-        raise
-    except ListReadBudgetExhausted as exc:
-        raise HTTPException(status_code=503, detail="Ledger history unavailable") from exc
-    except Exception as exc:
-        logger.exception("Ledger history read failed uid=%s", uid)
-        raise HTTPException(status_code=503, detail="Ledger history unavailable") from exc
-
-    headers = {'Cache-Control': 'no-store'}
-    next_cursor = None
-    next_start_after_raw = getattr(page, 'next_start_after', None)
-    if isinstance(next_start_after_raw, tuple):
-        next_start_after_values = cast(Tuple[object, ...], next_start_after_raw)
-        if (
-            len(next_start_after_values) == 2
-            and isinstance(next_start_after_values[0], datetime)
-            and isinstance(next_start_after_values[1], str)
-        ):
-            next_start_after = (next_start_after_values[0], next_start_after_values[1])
-        else:
-            next_start_after = None
-        if page.truncated:
-            if next_start_after is not None:
-                next_cursor = _encode_ledger_history_cursor(uid, next_start_after)
-    if next_cursor:
-        headers[_MEMORY_NEXT_CURSOR_HEADER] = next_cursor
-    if budget.truncated or page.truncated:
-        headers[OMI_LIST_TRUNCATED_HEADER] = OMI_LIST_TRUNCATED_VALUE
-    budget.observe('truncated' if budget.truncated or page.truncated else 'complete')
-    return memory_list_response(page.memories, MemoryApiExposure.CANONICAL, headers=headers)
 
 
 @router.get('/v3/memories/review-queue', tags=['memories'], response_model=List[Dict[str, Any]])

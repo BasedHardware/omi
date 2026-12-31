@@ -18,8 +18,6 @@ middleware 504 (#11831). The contract under test:
 
 from __future__ import annotations
 
-import os
-import json
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
@@ -30,7 +28,6 @@ from google.api_core.exceptions import NotFound as FirestoreNotFound
 
 import pytest
 
-from routers import memories as mem_mod
 import routers.action_items as action_items_router
 import routers.conversations as conversations_router
 
@@ -1035,114 +1032,3 @@ def test_offset_read_parent_exhaustion_returns_partial_and_stops_scanning(servic
     assert budget.exhaustion_reason == 'documents'
     # Fewer rows than the requested page — the scan stopped at the allowance.
     assert len(memories) < 50
-
-
-def test_memories_route_marks_truncation_and_suppresses_next_cursor():
-
-    page = SimpleNamespace(
-        memories=[],
-        next_cursor='uml.should-not-appear',
-        truncated=True,
-    )
-    service = MagicMock()
-    service.read_page.return_value = page
-    scope_request = SimpleNamespace(device_scope='all', client_device_id=None)
-    response_mock = MagicMock()
-    budget = _budget(FakeClock())
-    with (
-        patch.object(mem_mod, 'MemoryService', return_value=service),
-        patch.object(mem_mod, '_resolve_get_memories_device_scope', return_value=scope_request),
-        patch.object(mem_mod, '_validate_device_scope_request'),
-        patch.object(mem_mod, 'list_read_budget_for_request', return_value=budget),
-    ):
-        result = mem_mod.get_memories(
-            response=response_mock,
-            request=None,
-            limit=100,
-            offset=0,
-            cursor=None,
-            include_archive=False,
-            device_scope='all',
-            client_device_id=None,
-            uid='uid1',
-            x_app_platform=None,
-            x_device_id_hash=None,
-        )
-    body = json.loads(result.body)
-    assert body == []
-    headers = {k.lower(): v for k, v in result.headers.items()}
-    assert headers['x-omi-list-truncated'] == 'true'
-    assert 'x-omi-memory-next-cursor' not in headers
-    # The budget was shared into the keyset scan.
-    assert service.read_page.call_args.kwargs['request_budget'] is budget
-
-
-def test_memories_route_complete_page_keeps_cursor_header():
-
-    page = SimpleNamespace(
-        memories=[],
-        next_cursor='uml.next',
-        truncated=False,
-    )
-    service = MagicMock()
-    service.read_page.return_value = page
-    scope_request = SimpleNamespace(device_scope='all', client_device_id=None)
-    budget = _budget(FakeClock())
-    with (
-        patch.object(mem_mod, 'MemoryService', return_value=service),
-        patch.object(mem_mod, '_resolve_get_memories_device_scope', return_value=scope_request),
-        patch.object(mem_mod, '_validate_device_scope_request'),
-        patch.object(mem_mod, 'list_read_budget_for_request', return_value=budget),
-    ):
-        result = mem_mod.get_memories(
-            response=MagicMock(),
-            request=None,
-            limit=100,
-            offset=0,
-            cursor=None,
-            include_archive=False,
-            device_scope='all',
-            client_device_id=None,
-            uid='uid1',
-            x_app_platform=None,
-            x_device_id_hash=None,
-        )
-    headers = {k.lower(): v for k, v in result.headers.items()}
-    assert headers.get('x-omi-memory-next-cursor') == 'uml.next'
-    assert 'x-omi-list-truncated' not in headers
-
-
-def test_memories_route_scan_budget_returns_truncated_without_offset_read():
-    """Scan-budget exhaustion must not start the offset reader."""
-    service = MagicMock()
-    service.read_page.side_effect = mem_mod.MemoryBackingStoreUnavailable(
-        'Memory scan budget exceeded', stream='historical'
-    )
-    service.read.side_effect = AssertionError('offset read must not run after keyset budget exhaustion')
-    scope_request = SimpleNamespace(device_scope='all', client_device_id=None)
-    budget = _budget(FakeClock())
-    with (
-        patch.object(mem_mod, 'MemoryService', return_value=service),
-        patch.object(mem_mod, '_resolve_get_memories_device_scope', return_value=scope_request),
-        patch.object(mem_mod, '_validate_device_scope_request'),
-        patch.object(mem_mod, 'list_read_budget_for_request', return_value=budget),
-    ):
-        result = mem_mod.get_memories(
-            response=MagicMock(),
-            request=None,
-            limit=100,
-            offset=0,
-            cursor=None,
-            include_archive=False,
-            device_scope='all',
-            client_device_id=None,
-            uid='uid1',
-            x_app_platform=None,
-            x_device_id_hash=None,
-        )
-    service.read.assert_not_called()
-    body = json.loads(result.body)
-    assert body == []
-    headers = {k.lower(): v for k, v in result.headers.items()}
-    assert headers['x-omi-list-truncated'] == 'true'
-    assert 'x-omi-memory-next-cursor' not in headers

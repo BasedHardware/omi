@@ -38,7 +38,6 @@ from routers import (
     integration,
     mcp_sse,
     screen_frames,
-    sync,
 )
 from tests.unit.test_data_export_cursor_pagination import _Firestore
 from utils import developer_item_reads, omi_flags
@@ -249,16 +248,6 @@ def app_tasks_page(world):
     return asyncio.run(conversation_tasks.conversations_with_tasks(data, request, uid=UID))['items']
 
 
-def audio(world):
-    world.patch(sync, audio_allowed=lambda *_a: True)
-    world.patch(sync.sync_playback, get_audio_signed_urls=lambda *_a, **_k: {'audio_files': ['Ancient']})
-    world.patch(sync.sync_playback, precache_audio_files=lambda *_a, **_k: {'status': 'Ancient'})
-    calls = (sync.precache_conversation_audio_endpoint, sync.get_audio_signed_urls_endpoint)
-    answers = [refused(lambda: call('old', uid=UID)) for call in calls]
-    assert len({'Ancient' in answer for answer in answers}) == 1
-    return answers
-
-
 def shared_link(world):
     world.patch(app_routes, account_deletion_blocks_user_work=lambda _uid: False, deleted_ids=lambda *_a: set())
     return app_routes.get_shared_conversation_by_id('old', Response())
@@ -402,7 +391,7 @@ def integration_search(world):
 
 
 SURFACES = [
-    app_list, app_folder, app_home, app_detail, app_search, app_tasks_page, audio,
+    app_list, app_folder, app_home, app_detail, app_search, app_tasks_page,
     mcp_list, mcp_detail, mcp_search, mcp_transcript_search,
     chat_list, chat_search, chat_transcript_search, chat_transcript_chunks,
     developer_list, developer_detail, developer_ask, integration_list, integration_search,
@@ -529,7 +518,6 @@ def test_only_user_facing_reads_know_the_gate():
         'routers/integration.py',
         'routers/screen_frames.py',
         'routers/speaker_tag_prompts.py',
-        'routers/sync.py',
         'utils/app_integrations.py',
         'utils/conversations/historical_summary.py',
         'utils/conversations/transcript_chunks.py',

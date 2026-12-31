@@ -9,9 +9,6 @@ handler in routers/sync.py.
 
 from types import SimpleNamespace
 
-from routers import (
-    enrichment as real_enrichment_adapter,
-)  # noqa: F401 - retain the canonical adapter across package stubs
 from utils.batch_pipeline import upload_entitlement as real_upload_entitlement  # noqa: F401 - CPU boundary dependency
 
 from utils.sync import size_telemetry  # noqa: F401 - retain real scoped telemetry across legacy package stubs
@@ -46,9 +43,9 @@ import fakeredis
 import pytest
 
 # Keep additive batch imports real before legacy fixtures replace package roots.
+from routers import enrichment as _enrichment  # noqa: F401
 from utils.batch_pipeline import intake as _batch_intake  # noqa: F401
 from utils.batch_pipeline import live_projection as _batch_live_projection  # noqa: F401
-from utils.batch_pipeline import early_session_conflict as _early_session_conflict  # noqa: F401
 from utils.batch_pipeline import live_upload as _batch_live_upload  # noqa: F401
 from routers import batch_pipeline as _batch_router  # noqa: F401
 from models import sync_job_status as _sync_job_status  # noqa: F401
@@ -1398,7 +1395,6 @@ def _load_sync_router_for_fast_path():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     module.upload_entitlement = SimpleNamespace(classify=lambda _uid: 'unknown')
-    module.early_session_conflict = SimpleNamespace(refusal=AsyncMock(return_value=None))  # Full route.
 
     module.run_blocking = _passthrough_run_blocking
     module._retrieve_file_paths_v2 = MagicMock(return_value=['syncing/test-uid/job-1/file.bin'])
@@ -1777,58 +1773,6 @@ async def test_legacy_sync_task_is_dropped_without_a_fence_read_or_retry(payload
                 sys.modules[mod_name] = orig
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize('single_resolve_percentage', [0, 100])
-async def test_fresh_admission_daily_ceiling_prevents_staging_or_dispatch(monkeypatch, single_resolve_percentage):
-    """A fresh V2 upload over the hard ceiling must leave its WAL audio untouched."""
-    from starlette.datastructures import UploadFile
-
-    module, saved_modules, mock_sync_jobs, BytesIO, _, _ = _load_sync_router_for_fast_path()
-    monkeypatch.setenv('FIRESTORE_READ_LEVERS', f'{{"sync_allowance_single_resolve": {single_resolve_percentage}}}')
-    module.is_daily_audio_ceiling_exceeded = MagicMock(return_value=True)
-    module._fair_use_restriction_response = AsyncMock(
-        return_value=module.JSONResponse(status_code=429, content={'code': 'fair_use_restricted'})
-    )
-    module.start_background_task = MagicMock()
-    module.classify_sync_lane = MagicMock(
-        return_value=types.SimpleNamespace(
-            lane=module.SyncLane.FRESH,
-            trust=types.SimpleNamespace(value='device_bound'),
-            reason='recent_capture',
-            maximum_age_seconds=60,
-            automatic_recovery_allowed=True,
-        )
-    )
-
-    try:
-        upload = UploadFile(filename='test.opus', file=BytesIO(b'\x00' * 10))
-        response = await module.sync_local_files_v2(files=[upload], uid='test-uid')
-
-        assert response.status_code == 429
-        assert json.loads(response.body) == {'code': 'fair_use_restricted'}
-        module.is_daily_audio_ceiling_exceeded.assert_called_once_with('test-uid')
-        module._fair_use_restriction_response.assert_awaited_once()
-        restriction_kwargs = module._fair_use_restriction_response.await_args.kwargs
-        assert restriction_kwargs['uid'] == 'test-uid'
-        assert restriction_kwargs['retry_after'] > 0
-        module._retrieve_file_paths_v2.assert_not_called()
-        mock_sync_jobs.create_sync_job.assert_not_called()
-        module.claim_sync_content.assert_not_called()
-        module.enqueue_sync_job.assert_not_called()
-        module.start_background_task.assert_not_called()
-        module.resolve_transcription_allowance.assert_not_called()
-        module.has_transcription_credits.assert_not_called()
-    finally:
-        sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.legacy_segment_core', None)
-        sys.modules.pop('utils.sync.ledger_completion', None)
-        for mod_name, orig in saved_modules.items():
-            if orig is None:
-                sys.modules.pop(mod_name, None)
-            else:
-                sys.modules[mod_name] = orig
-
-
 def test_sync_task_budget_expiry_during_route_preamble_records_preamble_timeout_reason():
     """The preamble-deadline branches record reason='preamble_timeout'; the
     fallback vocabulary must contain it or bucket_reason silently exports it
@@ -1841,125 +1785,8 @@ def test_sync_task_budget_expiry_during_route_preamble_records_preamble_timeout_
     assert bucket_reason('preamble_timeout') == 'preamble_timeout'
 
 
-@pytest.mark.asyncio
-async def test_oversized_backfill_upload_is_rejected_before_staging_or_custody_transfer():
-    from starlette.datastructures import UploadFile
-    from utils.sync.input_limits import MAX_BACKFILL_FILES
-
-    module, saved_modules, jobs, BytesIO, _, _ = _load_sync_router_for_fast_path()
-    module.classify_sync_lane = MagicMock(
-        return_value=types.SimpleNamespace(
-            lane=module.SyncLane.BACKFILL,
-            reason='synthetic',
-            trust=module.CaptureTimeTrust.LEGACY,
-            maximum_age_seconds=None,
-        )
-    )
-    try:
-        # Admission limits apply to audio payloads; empty clips now complete as no-ops.
-        uploads = [
-            UploadFile(filename='test.opus', file=BytesIO(b'\x01\x00\x00\x00\x42'))
-            for _ in range(MAX_BACKFILL_FILES + 1)
-        ]
-        with pytest.raises(module.HTTPException) as error:
-            await module.sync_local_files_v2(files=uploads, uid='test-uid')
-        assert error.value.status_code == 413
-        module._retrieve_file_paths_v2.assert_not_called()
-        jobs.create_sync_job.assert_not_called()
-        module.claim_sync_content.assert_not_called()
-        module.enqueue_sync_job.assert_not_called()
-        assert all(upload.file.tell() == 0 for upload in uploads)
-    finally:
-        sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.legacy_segment_core', None)
-        for name, original in saved_modules.items():
-            if original is None:
-                sys.modules.pop(name, None)
-            else:
-                sys.modules[name] = original
-
-
-def _decision(module, lane, reason='synthetic'):
-    return types.SimpleNamespace(
-        lane=lane,
-        reason=reason,
-        trust=module.CaptureTimeTrust.LEGACY,
-        maximum_age_seconds=None,
-        automatic_recovery_allowed=True,
-    )
-
-
-def _restore_modules(saved_modules):
-    sys.modules.pop('routers.sync', None)
-    sys.modules.pop('utils.sync.legacy_segment_core', None)
-    for name, original in saved_modules.items():
-        if original is None:
-            sys.modules.pop(name, None)
-        else:
-            sys.modules[name] = original
-
-
-@pytest.mark.asyncio
-async def test_over_cap_upload_in_the_final_fresh_lane_is_not_rejected_by_the_backfill_cap():
-    from starlette.datastructures import UploadFile
-    from utils.sync.input_limits import MAX_BACKFILL_FILES
-
-    module, saved_modules, _, BytesIO, _, _ = _load_sync_router_for_fast_path()
-    module.classify_sync_lane = MagicMock(return_value=_decision(module, module.SyncLane.FRESH))
-    module.validate_backfill_uploads = MagicMock()
-    try:
-        # Admission limits apply to audio payloads; empty clips now complete as no-ops.
-        uploads = [
-            UploadFile(filename='test.opus', file=BytesIO(b'\x01\x00\x00\x00\x42'))
-            for _ in range(MAX_BACKFILL_FILES + 1)
-        ]
-        try:
-            await module.sync_local_files_v2(files=uploads, uid='test-uid')
-        except module.HTTPException as error:
-            assert error.status_code != 413
-        except Exception:
-            pass  # Later fresh-lane stubs may stop the call; only the cap matters here.
-        module.validate_backfill_uploads.assert_not_called()
-    finally:
-        _restore_modules(saved_modules)
-
-
 if __name__ == '__main__':
     sys.exit(pytest.main([__file__, '-v']))
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('batch_status', [202, 503])
-async def test_batch_cohort_upload_never_dispatches_or_claims_legacy(monkeypatch, batch_status):
-    """Even ambiguous batch admission owns the route; it must never fall through."""
-    from starlette.datastructures import UploadFile
-    from fastapi.responses import JSONResponse
-
-    monkeypatch.setenv('BATCH_PIPELINE_ENABLED', 'true')
-    monkeypatch.setenv('BATCH_PIPELINE_PERCENT', '100')
-    module, saved_modules, mock_sync_jobs, BytesIO, _, _ = _load_sync_router_for_fast_path()
-    accepted = AsyncMock(return_value=JSONResponse(status_code=batch_status, content={'job_id': 'bp_synthetic'}))
-    module.accept_batch_upload = accepted
-    module.run_full_pipeline_background_async = AsyncMock()
-    try:
-        upload = UploadFile(filename='test.opus', file=BytesIO(b'synthetic-audio'))
-        response = await module.sync_local_files_v2(files=[upload], uid='test-uid')
-        assert response.status_code == batch_status
-        accepted.assert_awaited_once()
-        module.create_sync_job.assert_not_called()
-        module.claim_sync_content.assert_not_called()
-        module.enqueue_sync_job.assert_not_called()
-        module.release_sync_content_claim.assert_not_called()
-        module.run_full_pipeline_background_async.assert_not_called()
-    finally:
-        sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.legacy_segment_core', None)
-        sys.modules.pop('utils.sync.ledger_completion', None)
-        for name, original in saved_modules.items():
-            if original is None:
-                sys.modules.pop(name, None)
-            else:
-                sys.modules[name] = original
 
 
 @pytest.mark.asyncio

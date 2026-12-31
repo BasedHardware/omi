@@ -1,33 +1,25 @@
 """First creation and original-clock observations, independent of metric scraping."""
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import Mock
 from pathlib import Path
 import json
 import re
-import subprocess
-import sys
 
 import pytest
-from fastapi.responses import JSONResponse
-from prometheus_client import REGISTRY, CollectorRegistry, generate_latest
+from prometheus_client import CollectorRegistry, generate_latest
 from prometheus_client.parser import text_string_to_metric_families
 import yaml
 
 from database import batch_pipeline_upload_metrics as upload_metrics
-from config.policy import BatchUnitPolicy
-from config.request_clock import HOLD_STATES, context_fields
-from routers import sync as router
+from config.request_clock import HOLD_STATES
 from diarizer import batch_pipeline_runtime as runtime
 from diarizer.batch_pipeline_runtime import merge_metrics
 from utils.batch_pipeline import upload_entitlement
 from utils.metrics import metrics_response
 from utils.observability import sync_upload
-from utils.sync import legacy_dark
-from tests.support.firestore_shape_recorder import RecordingFirestore, install_recorder
 from tests.unit.test_batch_pipeline_intake import proposal, submit, cohort  # noqa: F401
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore
-from tests.unit.test_sync_capture_time_skew import _default_skew, _filename, client  # noqa: F401
 
 SPLIT_METRICS = (
     'omi_batch_pipeline_upload_hold_duration_seconds',
@@ -36,8 +28,6 @@ SPLIT_METRICS = (
 SPLIT_SERIES = [f'{metric}_{suffix}' for metric in SPLIT_METRICS for suffix in ('bucket', 'count', 'sum')]
 MISMATCH_METRIC = 'omi_batch_pipeline_upload_recovery_label_mismatch_total'
 COMPARISONS_METRIC = 'omi_batch_pipeline_upload_recovery_label_comparisons_total'
-DIRECTIONS = ('fresh_labelled_recovered', 'recovered_labelled_fresh', 'missing')
-JOURNAL_STATES = ('fresh', 'recovered', 'mixed')
 
 
 @pytest.mark.parametrize(
@@ -164,92 +154,6 @@ def test_hold_age_is_exported_from_sync_with_guard_buckets():
         )
 
 
-@pytest.mark.parametrize(
-    'duration,wait,hold,fresh,expected',
-    [
-        ('300000', '900000', 'bg300', True, (300, 900)),
-        ('0', '86400000', 'bg300', True, (0, 86400)),
-        (None, None, 'bg300', True, (None, None)),
-        ('-1', '86400001', 'bg300', True, (None, None)),
-        ('1.5', '10', 'bg300', True, (None, 0.01)),
-        ('10', '20', 'none', True, (None, None)),
-        ('10', '20', 'bg300', False, (None, None)),
-    ],
-)
-def test_v2_upload_observes_split_timings_only_at_fresh_admission(
-    client, monkeypatch, duration, wait, hold, fresh, expected
-):
-    monkeypatch.setattr(router, 'resolve_batch_policy', lambda _: BatchUnitPolicy(batch_enabled=True))
-    monkeypatch.setattr(router, 'registered_record_response', AsyncMock(return_value=router.RecordUploadRoute.BATCH))
-    monkeypatch.setattr(legacy_dark, 'current_mode', lambda _: legacy_dark.LegacySyncMode.ON)
-    monkeypatch.setattr(upload_entitlement, 'classify', lambda _: 'free')
-
-    async def accept(*args, **kwargs):
-        kwargs['evidence'].batch_accepted = fresh
-        return JSONResponse(status_code=202, content={'job_id': 'synthetic'})
-
-    monkeypatch.setattr(router, 'accept_batch_upload', accept)
-    metrics = ('HOLD_AGE', 'HOLD_DURATION', 'POST_RELEASE_WAIT')
-    histograms = [Mock() for _ in metrics]
-    for name, histogram in zip(metrics, histograms):
-        monkeypatch.setattr(sync_upload, name, histogram)
-    headers = {
-        'X-Omi-Upload-Hold': hold,
-        'X-Omi-Upload-Hold-Age-Ms': '1200000',
-        'X-Omi-Upload-Trace': f'sealed={int(router.time.time()) - 60};gate=in_flight',
-    }
-    if duration is not None:
-        headers['X-Omi-Upload-Hold-Duration-Ms'] = duration
-    if wait is not None:
-        headers['X-Omi-Upload-Post-Release-Wait-Ms'] = wait
-    filename = _filename(-60).replace('audio_omi_', 'audio_omimobilebatch001_', 1)
-    response = client.post(
-        '/v2/sync-local-files',
-        headers=headers,
-        files=[('files', (filename, b'\x00' * 32, 'application/octet-stream'))],
-    )
-    assert response.status_code == 202, response.text
-    for histogram, seconds in zip(histograms, (1200 if fresh else None, *expected)):
-        if seconds is None:
-            histogram.labels.assert_not_called()
-        else:
-            histogram.labels.assert_called_once_with(hold, 'false', 'in_flight')
-            histogram.labels.return_value.observe.assert_called_once_with(seconds)
-
-
-@pytest.mark.parametrize('fresh', [True, False])
-def test_v2_upload_tells_a_returned_recording_from_a_repeat(client, monkeypatch, fresh):
-    monkeypatch.setattr(router, 'resolve_batch_policy', lambda _: BatchUnitPolicy(batch_enabled=True))
-    monkeypatch.setattr(router, 'registered_record_response', AsyncMock(return_value=router.RecordUploadRoute.BATCH))
-    monkeypatch.setattr(legacy_dark, 'current_mode', lambda _: legacy_dark.LegacySyncMode.ON)
-    monkeypatch.setattr(upload_entitlement, 'classify', lambda _: 'free')
-
-    async def accept(*args, **kwargs):
-        kwargs['evidence'].batch_accepted = fresh
-        return JSONResponse(status_code=202, content={'job_id': 'synthetic'})
-
-    monkeypatch.setattr(router, 'accept_batch_upload', accept)
-    counter = Mock()
-    monkeypatch.setattr(router.capture_end, '_returned_recordings', lambda: counter)
-    trace = f'sealed={int(router.time.time()) - 60};first=1;gate=none;attempts=1;returned=1'
-    response = client.post(
-        '/v2/sync-local-files',
-        headers={'X-Omi-Upload-Trace': trace, 'X-App-Platform': 'android', 'X-App-Build': '1930'},
-        files=[('files', (_filename(-60), b'\x00' * 32, 'application/octet-stream'))],
-    )
-    assert response.status_code == 202, response.text
-    assert [call.kwargs['outcome'] for call in counter.labels.call_args_list] == [
-        *('new', 'repeat'),  # Both start at 0 when the upload arrives.
-        'new' if fresh else 'repeat',
-    ]
-    assert counter.labels.call_args.kwargs | {'outcome': ''} == {
-        'outcome': '',
-        'platform': 'android',
-        'build_band': '1930',
-    }
-    counter.labels.return_value.inc.assert_called_once_with(1)
-
-
 def test_split_hold_series_are_declared_and_exported():
     root = Path(__file__).resolve().parents[2]
     inventory = json.loads((root / 'charts/monitoring/metric-inventory.prod.json').read_text())
@@ -266,146 +170,6 @@ def test_split_hold_series_are_declared_and_exported():
     samples = metrics_response().body
     for metric in SPLIT_SERIES:
         assert metric.encode() + b'{' in samples
-
-
-def test_recovery_comparison_is_exported_while_idle():
-    page = subprocess.check_output(
-        [
-            sys.executable,
-            '-c',
-            'from routers import sync; from utils.metrics import metrics_response; print(metrics_response().body.decode())',
-        ],
-        text=True,
-    )
-    for direction in DIRECTIONS:
-        assert f'{MISMATCH_METRIC}{{direction="{direction}"}} 0.0\n' in page
-    for state in JOURNAL_STATES:
-        assert f'{COMPARISONS_METRIC}{{journal_state="{state}"}} 0.0\n' in page
-
-
-@pytest.mark.parametrize(
-    'journal,label,hold,comparison,mismatch',
-    [
-        ('fresh', '1', 'bg300', 1, 'fresh_labelled_recovered'),
-        ('recovered', '0', 'fg60', 1, 'recovered_labelled_fresh'),
-        ('fresh', '0', 'fg_preview300', 1, None),
-        ('recovered', '1', 'bg300', 1, None),
-        ('recovered', None, 'bg300', 1, 'missing'),
-        ('fresh', None, 'none', 1, 'missing'),
-        ('recovered', 'private', 'fg60', 1, 'missing'),
-        (None, '1', 'bg300', 0, 'missing'),
-        ('private', '1', 'bg300', 0, 'missing'),
-        ('mixed', '0', 'bg300', 1, 'recovered_labelled_fresh'),
-        ('mixed', '1', 'bg300', 1, 'fresh_labelled_recovered'),
-        (None, None, None, 0, None),
-        (None, None, 'none', 0, None),
-        (None, '1', 'none', 0, None),
-    ],
-)
-def test_v2_upload_compares_recovery_labels_without_firestore(
-    client, monkeypatch, journal, label, hold, comparison, mismatch
-):
-    headers = {
-        name: value
-        for name, value in (
-            ('X-Omi-Upload-Journal-Recovery', journal),
-            ('X-Omi-Upload-Recovered', label),
-            ('X-Omi-Upload-Hold', hold),
-        )
-        if value is not None
-    }
-    # Isolate the comparator from the route's existing legacy-mode lookup,
-    # which may read rollout_cohorts when its process cache is cold.
-    monkeypatch.setattr(legacy_dark, 'current_mode', lambda _uid: legacy_dark.LegacySyncMode.ON)
-    firestore = RecordingFirestore()
-    # The shape recorder captures query terminals. Spy on reference builders
-    # as well to cover direct document reads and writes in this path.
-    firestore_calls = Mock()
-    for method in ('document', 'collection', 'collection_group', 'get_all', 'batch', 'transaction'):
-        spy = Mock(wraps=getattr(firestore, method))
-        firestore_calls.attach_mock(spy, method)
-        monkeypatch.setattr(firestore, method, spy)
-
-    def mismatches():
-        return {
-            direction: REGISTRY.get_sample_value(MISMATCH_METRIC, {'direction': direction}) for direction in DIRECTIONS
-        }
-
-    def comparisons():
-        return {
-            state: REGISTRY.get_sample_value(COMPARISONS_METRIC, {'journal_state': state}) for state in JOURNAL_STATES
-        }
-
-    before = mismatches()
-    evaluated = comparisons()
-    filename = _filename(-60).replace('audio_omi_', 'audio_omimobilebatch001_', 1)
-    with install_recorder(firestore):
-        response = client.post(
-            '/v2/sync-local-files',
-            headers=headers,
-            files=[('files', (filename, b'\x00' * 32, 'application/octet-stream'))],
-        )
-    assert response.status_code == 202, response.text
-    assert firestore_calls.mock_calls == []
-    assert firestore.shapes == []
-    assert comparisons() == {
-        state: count + (comparison if state == journal else 0) for state, count in evaluated.items()
-    }
-    assert mismatches() == {direction: count + (direction == mismatch) for direction, count in before.items()}
-
-
-@pytest.mark.parametrize(
-    'platform,hold,ages,expected',
-    [
-        ('ios', 'none', ['0'], 0),
-        ('ios', 'bg300', ['86400000'], 86_400_000),
-        ('ios', 'fg_preview300', ['000360123'], 360_123),
-        ('ios', 'fg60', ['60000'], 60_000),
-        ('ios', 'none', [], None),
-        ('ios', 'none', [''], None),
-        ('ios', 'none', ['-1'], None),
-        ('ios', 'none', ['1.5'], None),
-        ('ios', 'none', ['86400001'], None),
-        ('ios', 'none', ['1' * 100], None),
-        ('ios', 'none', ['600, 601'], None),
-        ('ios', 'none', ['600', '601'], None),
-        ('ios', None, ['600'], None),
-        ('ios', 'other', ['600'], None),
-        (None, 'none', ['600'], None),
-        ('private-platform', 'none', ['600'], None),
-    ],
-)
-def test_v2_wal_seal_header_is_optional_and_bounded(client, monkeypatch, platform, hold, ages, expected):
-    monkeypatch.setattr(router, 'resolve_batch_policy', lambda _: BatchUnitPolicy(batch_enabled=True))
-    monkeypatch.setattr(router, 'registered_record_response', AsyncMock(return_value=router.RecordUploadRoute.BATCH))
-    monkeypatch.setattr(legacy_dark, 'current_mode', lambda _: legacy_dark.LegacySyncMode.ON)
-    monkeypatch.setattr(upload_entitlement, 'classify', lambda _: 'free')
-    accept = AsyncMock(return_value=JSONResponse(status_code=202, content={'job_id': 'synthetic'}))
-    monkeypatch.setattr(router, 'accept_batch_upload', accept)
-    headers = [
-        (name, value)
-        for name, value in (('X-App-Platform', platform), ('X-Omi-Upload-Hold', hold))
-        if value is not None
-    ]
-    headers.extend(('X-Omi-Upload-Wal-Seal-Age-Ms', age) for age in ages)
-    response = client.post(
-        '/v2/sync-local-files',
-        headers=headers,
-        files=[
-            (
-                'files',
-                (
-                    _filename(-60).replace('audio_omi_', 'audio_omimobilebatch001_', 1),
-                    b'\x00' * 32,
-                    'application/octet-stream',
-                ),
-            )
-        ],
-    )
-    assert response.status_code == 202, response.text
-    receipt = context_fields(accept.await_args.kwargs['intake_context'])
-    assert receipt.get('upload_app_platform') == ('ios' if platform == 'ios' else None)
-    assert receipt.get('upload_wal_seal_age_ms') == expected
 
 
 def test_guard_selectors_keep_seal_and_arrival_buckets_separate_during_rollout(monkeypatch):

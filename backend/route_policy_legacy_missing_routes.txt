@@ -14,7 +14,6 @@ backend-main:http:DELETE:/v1/apps/{app_id}/subscription
 backend-main:http:DELETE:/v1/conversations/{conversation_id}
 backend-main:http:DELETE:/v1/conversations/{conversation_id}/action-items
 backend-main:http:DELETE:/v1/conversations/{conversation_id}/calendar-event
-backend-main:http:DELETE:/v1/dev/keys/{key_id}
 backend-main:http:DELETE:/v1/dev/user/action-items/{action_item_id}
 backend-main:http:DELETE:/v1/dev/user/conversations/{conversation_id}
 backend-main:http:DELETE:/v1/dev/user/goals/{goal_id}
@@ -28,7 +27,6 @@ backend-main:http:DELETE:/v1/integrations/{app_key}
 backend-main:http:DELETE:/v1/joan/{memory_id}/followup-question
 backend-main:http:DELETE:/v1/knowledge-graph
 backend-main:http:DELETE:/v1/mcp/action-items/{action_item_id}
-backend-main:http:DELETE:/v1/mcp/keys/{key_id}
 backend-main:http:DELETE:/v1/mcp/memories/{memory_id}
 backend-main:http:DELETE:/v1/mcp/oauth/grants/{grant_id}
 backend-main:http:DELETE:/v1/mcp/sse
@@ -55,7 +53,6 @@ backend-main:http:GET:/.well-known/openai-apps-challenge
 backend-main:http:GET:/authorize
 backend-main:http:GET:/memory/admin/users/{uid}/non-active-route-report
 backend-main:http:GET:/memory/archive/search
-backend-main:http:GET:/memory/search
 backend-main:http:GET:/memory/vector/search
 backend-main:http:GET:/metrics
 backend-main:http:GET:/v1/action-items
@@ -86,8 +83,6 @@ backend-main:http:GET:/v1/apps/{app_id}
 backend-main:http:GET:/v1/apps/{app_id}/keys
 backend-main:http:GET:/v1/apps/{app_id}/reviews
 backend-main:http:GET:/v1/apps/{app_id}/subscription
-backend-main:http:GET:/v1/auth/authorize
-backend-main:http:GET:/v1/auth/callback/google
 backend-main:http:GET:/v1/auto/model-pick
 backend-main:http:GET:/v1/calendar/google/events
 backend-main:http:GET:/v1/calendar/meetings
@@ -101,7 +96,6 @@ backend-main:http:GET:/v1/conversations/{conversation_id}/recording
 backend-main:http:GET:/v1/conversations/{conversation_id}/shared
 backend-main:http:GET:/v1/conversations/{conversation_id}/suggested-apps
 backend-main:http:GET:/v1/conversations/{conversation_id}/transcripts
-backend-main:http:GET:/v1/dev/keys
 backend-main:http:GET:/v1/dev/user/action-items
 backend-main:http:GET:/v1/dev/user/conversations
 backend-main:http:GET:/v1/dev/user/conversations/{conversation_id}
@@ -135,7 +129,6 @@ backend-main:http:GET:/v1/mcp/conversations/search
 backend-main:http:GET:/v1/mcp/conversations/{conversation_id}
 backend-main:http:GET:/v1/mcp/daily-summaries
 backend-main:http:GET:/v1/mcp/goals
-backend-main:http:GET:/v1/mcp/keys
 backend-main:http:GET:/v1/mcp/memories
 backend-main:http:GET:/v1/mcp/memories/search
 backend-main:http:GET:/v1/mcp/oauth/grants
@@ -163,8 +156,6 @@ backend-main:http:GET:/v1/stripe/onboarded
 backend-main:http:GET:/v1/stripe/return/{account_id}
 backend-main:http:GET:/v1/stripe/supported-countries
 backend-main:http:GET:/v1/summary-app-ids
-backend-main:http:GET:/v1/sync/audio/{conversation_id}/urls
-backend-main:http:GET:/v1/sync/audio/{conversation_id}/{audio_file_id}
 backend-main:http:GET:/v1/task-integrations
 backend-main:http:GET:/v1/task-integrations/asana/projects/{workspace_gid}
 backend-main:http:GET:/v1/task-integrations/asana/workspaces
@@ -213,7 +204,6 @@ backend-main:http:GET:/v2/integrations/{app_id}/tasks
 backend-main:http:GET:/v2/integrations/{app_key}/callback
 backend-main:http:GET:/v2/messages
 backend-main:http:GET:/v2/messages/shared/{token}
-backend-main:http:GET:/v3/memories
 backend-main:http:GET:/v3/memories/review-queue
 backend-main:http:GET:/v3/speech-profile
 backend-main:http:HEAD:/.well-known/oauth-authorization-server
@@ -306,8 +296,6 @@ backend-main:http:POST:/v1/apps/{app_id}/keys
 backend-main:http:POST:/v1/apps/{app_id}/mcp/refresh
 backend-main:http:POST:/v1/apps/{app_id}/refresh-manifest
 backend-main:http:POST:/v1/apps/{app_id}/reject
-backend-main:http:POST:/v1/auth/callback/apple
-backend-main:http:POST:/v1/auth/token
 backend-main:http:POST:/v1/calendar/meetings
 backend-main:http:POST:/v1/calendar/onboarding/reset
 backend-main:http:POST:/v1/calendar/onboarding/skip
@@ -320,7 +308,6 @@ backend-main:http:POST:/v1/conversations/{conversation_id}/calendar-event/auto-l
 backend-main:http:POST:/v1/conversations/{conversation_id}/finalize
 backend-main:http:POST:/v1/conversations/{conversation_id}/reprocess
 backend-main:http:POST:/v1/conversations/{conversation_id}/test-prompt
-backend-main:http:POST:/v1/dev/keys
 backend-main:http:POST:/v1/dev/user/action-items
 backend-main:http:POST:/v1/dev/user/action-items/batch
 backend-main:http:POST:/v1/dev/user/conversations
@@ -342,7 +329,6 @@ backend-main:http:POST:/v1/integrations/notification
 backend-main:http:POST:/v1/knowledge-graph/rebuild
 backend-main:http:POST:/v1/mcp/action-items
 backend-main:http:POST:/v1/mcp/action-items/{action_item_id}/complete
-backend-main:http:POST:/v1/mcp/keys
 backend-main:http:POST:/v1/mcp/memories
 backend-main:http:POST:/v1/mcp/sse
 backend-main:http:POST:/v1/messages/{message_id}/report
@@ -369,7 +355,6 @@ backend-main:http:POST:/v1/stripe/refresh/{account_id}
 backend-main:http:POST:/v1/stripe/webhook
 backend-main:http:POST:/v1/summary-app-ids/{app_id}
 backend-main:http:POST:/v1/sync-local-files
-backend-main:http:POST:/v1/sync/audio/{conversation_id}/precache
 backend-main:http:POST:/v1/task-integrations/{app_key}/tasks
 backend-main:http:POST:/v1/tools/action-items
 backend-main:http:POST:/v1/tools/calendar-events
@@ -384,7 +369,6 @@ backend-main:http:POST:/v1/users/daily-summary-settings/test
 backend-main:http:POST:/v1/users/developer/webhook/{wtype}
 backend-main:http:POST:/v1/users/developer/webhook/{wtype}/disable
 backend-main:http:POST:/v1/users/developer/webhook/{wtype}/enable
-backend-main:http:POST:/v1/users/fcm-token
 backend-main:http:POST:/v1/users/me/byok-active
 backend-main:http:POST:/v1/users/me/llm-usage
 backend-main:http:POST:/v1/users/migration/batch-requests
@@ -413,7 +397,6 @@ backend-main:http:POST:/v2/messages
 backend-main:http:POST:/v2/messages/share
 backend-main:http:POST:/v2/messages/{message_id}/report
 backend-main:http:POST:/v2/sync-jobs/run
-backend-main:http:POST:/v2/sync-local-files
 backend-main:http:POST:/v2/tts/synthesize
 backend-main:http:POST:/v2/voice-message/transcribe
 backend-main:http:POST:/v2/voice-messages

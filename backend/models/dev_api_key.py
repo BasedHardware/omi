@@ -16,12 +16,3 @@ class DevApiKey(BaseModel):
 class DevApiKeyDB(DevApiKey):
     user_id: str
     hashed_key: str
-
-
-class DevApiKeyCreate(BaseModel):
-    name: str
-    scopes: Optional[List[str]] = None
-
-
-class DevApiKeyCreated(DevApiKey):
-    key: str

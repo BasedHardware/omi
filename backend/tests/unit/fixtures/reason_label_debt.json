@@ -89,22 +89,6 @@
       "why": "pre-existing; unreviewed"
     },
     {
-      "path": "routers/auth.py",
-      "function": "_log_auth_event",
-      "label": "outcome",
-      "shape": "name",
-      "count": 1,
-      "why": "pre-existing; unreviewed"
-    },
-    {
-      "path": "routers/auth.py",
-      "function": "_log_auth_event",
-      "label": "provider",
-      "shape": "name",
-      "count": 2,
-      "why": "pre-existing; unreviewed"
-    },
-    {
       "path": "routers/desktop_task_gate.py",
       "function": "screen_task_gate",
       "label": "outcome",
@@ -206,14 +190,6 @@
       "label": "reason",
       "shape": "name",
       "count": 3,
-      "why": "pre-existing; unreviewed"
-    },
-    {
-      "path": "routers/sync.py",
-      "function": "sync_local_files_v2",
-      "label": "reason",
-      "shape": "attribute",
-      "count": 1,
       "why": "pre-existing; unreviewed"
     },
     {

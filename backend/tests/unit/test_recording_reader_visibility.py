@@ -19,7 +19,7 @@ from google.api_core.exceptions import ServiceUnavailable
 from database import _client, conversation_tombstones, conversations_v3, redis_db, sync_capture_clock, vector_db
 from database import transcript_multipart, transcript_pointer
 from models.conversation import SearchRequest
-from routers import conversations as routes, integration, screen_frames, sync
+from routers import conversations as routes, integration, screen_frames
 from tests.unit.test_mcp_conversation_cards_dream_duplicates import UID, _Client, _Snapshot
 from utils.conversations import media_disclosure, pre_pairing_quarantine as policy, retry_unreadable, shared_chat
 from utils.llm.gateway_error_contract import RETRYABLE_CONVERSATION_PROCESSING_ERROR_DETAIL
@@ -294,49 +294,6 @@ def test_healthy_pending(store, status):
         assert routes.finalize_conversation('intact', uid=UID).conversation.id == 'intact'
 
 
-@pytest.mark.parametrize('endpoint', ['urls', 'download', 'precache'])
-def test_block_raw_source(store, endpoint):
-    store._rows['partial']['audio_files'] = [dict(id='raw', chunk_timestamps=[12])]
-    with pytest.raises(HTTPException) as e:
-        if endpoint == 'urls':
-            sync.get_audio_signed_urls_endpoint('partial', uid=UID)
-        if endpoint == 'download':
-            sync.download_audio_file_endpoint('partial', 'raw', request=None, uid=UID)
-        if endpoint == 'precache':
-            sync.precache_conversation_audio_endpoint('partial', uid=UID)
-    assert e.value.status_code == 404
-
-
-@pytest.mark.parametrize('endpoint', ['precache', 'urls', 'download'])
-@pytest.mark.parametrize(
-    'reason', ['tombstone', 'record_audio_removal_pending', 'before_pairing', 'no_anchor', 'denied']
-)
-def test_no_audio_work_after_revocation(store, monkeypatch, reason, endpoint):
-    row = store._rows['visible']
-    row['audio_files'] = [{'id': 'sample'}]
-    if reason == 'tombstone':
-        store.tombstones.add('visible')
-    elif reason == 'denied':
-        row.update(record_lane_owner='batch_live_v1', private_cloud_sync_enabled=False)
-    elif reason in {'before_pairing', 'no_anchor'}:
-        row.update(capture_time_trust='untrusted', v3_derived=False)
-        monkeypatch.setattr(
-            policy, 'resolve_pairing_anchor', lambda *a, **kw: None if reason == 'no_anchor' else AT + timedelta(days=1)
-        )
-    else:
-        row[reason] = True
-    for name in ('precache_audio_files', 'get_audio_signed_urls', 'download_audio_file_response'):
-        monkeypatch.setattr(sync.sync_playback, name, lambda *a, **kw: pytest.fail('blocked playback was dispatched'))
-    with pytest.raises(HTTPException) as error:
-        if endpoint == 'urls':
-            sync.get_audio_signed_urls_endpoint('visible', uid=UID)
-        elif endpoint == 'precache':
-            sync.precache_conversation_audio_endpoint('visible', uid=UID)
-        else:
-            sync.download_audio_file_endpoint('visible', 'sample', request=None, uid=UID)
-    assert error.value.status_code == 404
-
-
 def test_unstamped_pre_pairing_row_is_hidden_on_shared_surfaces(store, monkeypatch):
     row = store._rows['visible']
     row.update(capture_time_trust='untrusted', v3_derived=False)
@@ -351,46 +308,6 @@ def test_unstamped_pre_pairing_row_is_hidden_on_shared_surfaces(store, monkeypat
     monkeypatch.setattr(policy, 'resolve_pairing_anchor', lambda *a, **kw: AT - timedelta(days=1))
     assert routes.get_shared_conversation_by_id('visible', Response()).id == 'visible'
     assert shared_chat.resolve_shared_public_conversation('visible').conversation['transcript_segments']
-
-
-def test_audio_lookup_uncertain_deletion_stops_before_playback(store, monkeypatch):
-    def unavailable(uid, cid):
-        raise TimeoutError
-
-    monkeypatch.setattr(conversation_tombstones, 'is_deleted', unavailable)
-    monkeypatch.setattr(sync.sync_playback, 'get_audio_signed_urls', lambda *a, **kw: pytest.fail('unexpected signing'))
-    with pytest.raises(HTTPException) as error:
-        sync.get_audio_signed_urls_endpoint('visible', uid=UID)
-    assert error.value.status_code == 404
-
-
-def test_visible_audio_round_trip_and_ambiguous_status(store, monkeypatch):
-    monkeypatch.setenv("OMI_ENV_STAGE", "offline")
-    row = store._rows['visible']
-    row.update(capture_time_trust='untrusted', audio_files=[{'id': 'sample', 'chunk_timestamps': [1.0]}])
-    data = bytes(range(128)) * 10
-    reads = []
-
-    def read(uid, cid, timestamps, **kwargs):
-        reads.append((uid, cid, timestamps))
-        return data
-
-    app = FastAPI()
-    app.include_router(sync.router)
-    app.dependency_overrides[sync.auth.get_current_user_uid] = lambda: UID
-    monkeypatch.setattr(sync.sync_playback, 'download_audio_chunks_and_merge', read)
-    monkeypatch.setattr(policy, 'resolve_pairing_anchor', lambda *a, **kw: AT - timedelta(hours=1))
-    path = '/v1/sync/audio/visible/sample?format=pcm'
-    with TestClient(app) as client:
-        result = client.get(path)
-        assert result.status_code == 200
-        assert result.content == data
-        partial = client.get(path, headers={'Range': 'bytes=32-95'})
-        assert partial.status_code == 206
-        assert partial.content == data[32:96]
-        monkeypatch.setattr(policy, 'resolve_pairing_anchor', lambda *a, **kw: None)
-        assert client.get(path).status_code == 404
-    assert reads == [(UID, 'visible', [1.0])] * 2
 
 
 @pytest.mark.parametrize('redirect', [False, True])

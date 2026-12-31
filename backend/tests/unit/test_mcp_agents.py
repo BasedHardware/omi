@@ -1,7 +1,6 @@
 """Agent labels for MCP telemetry stay bounded and match the app's key names."""
 
 from datetime import datetime, timedelta, timezone
-from unittest.mock import Mock
 
 import pytest
 
@@ -80,17 +79,6 @@ def test_first_use_is_queued_off_the_request_path(monkeypatch):
     assert fn is analytics.emit_product_event
     assert kwargs['uid'] == 'u1' and kwargs['event'] == 'MCP Key First Used'
     assert kwargs['properties']['agent'] == 'grok_bot'
-
-
-def test_key_created_event_carries_only_the_agent_label(monkeypatch):
-    capture = Mock(return_value=True)
-    monkeypatch.setattr(analytics, 'emit_product_event', capture)
-    analytics.emit_mcp_key_created(uid='u1', key_name="Dana's laptop (Omi app)")
-    assert capture.call_args.kwargs == {
-        'uid': 'u1',
-        'event': 'MCP Key Created',
-        'properties': {'agent': 'custom', 'source_platform': 'mcp'},
-    }
 
 
 class _SetNxRedis:

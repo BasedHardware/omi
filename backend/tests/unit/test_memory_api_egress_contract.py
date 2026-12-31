@@ -10,10 +10,9 @@ def _read(path: str) -> str:
 def test_v3_memories_route_uses_canonical_response_builders_for_public_egress():
     source = _read('routers/memories.py')
 
-    assert 'from utils.memory.memory_api_response import memory_item_response, memory_list_response' in source
+    assert 'from utils.memory.memory_api_response import memory_item_response' in source
     assert 'jsonable_encoder(' not in source
     assert 'return memory_item_response(memory, MemoryApiExposure.CANONICAL)' in source
-    assert 'memory_list_response(\n            page_memories,\n            MemoryApiExposure.CANONICAL' in source
     assert 'MemoryApiExposure.LEGACY' not in source
 
 

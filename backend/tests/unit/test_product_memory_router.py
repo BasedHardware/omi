@@ -209,12 +209,6 @@ def _stored_item(item):
     return item.model_dump(mode='json')
 
 
-def test_product_router_registers_default_memory_search_route():
-    assert any(
-        method == "GET" and path == "/memory/search" for method, path, _kwargs, _func in memory_product.router.routes
-    )
-
-
 def test_product_router_registers_capability_gated_archive_search_route():
     assert any(
         method == "GET" and path == "/memory/archive/search"
@@ -236,7 +230,6 @@ def test_product_router_exposes_only_canonical_memory_paths():
         if isinstance(path, str) and path.startswith("/memory/")
     }
     assert memory_paths == {
-        "/memory/search",
         "/memory/vector/search",
         "/memory/archive/search",
     }
@@ -273,69 +266,18 @@ def _global_read_gate_doc(enabled=True, kill_switch=False):
 
 
 def _global_read_gate_path():
-    return memory_product.GLOBAL_READ_GATE_PATH
+    from utils.memory.default_read_rollout import GLOBAL_READ_GATE_PATH
 
-
-def test_product_search_endpoint_keeps_expired_unadjudicated_short_term_and_excludes_archive(monkeypatch):
-    now = datetime.now(timezone.utc).replace(microsecond=0)
-    fresh_short_term = _memory_item('fresh-short-term', now=now, content='coffee fresh short term')
-    stale_short_term = _memory_item(
-        'stale-short-term', now=now, captured_at=now - timedelta(days=45), content='coffee stale short term'
-    )
-    long_term = _memory_item('long-term', tier=MemoryTier.long_term, now=now, content='coffee long term')
-    archive = _memory_item('archive', tier=MemoryTier.archive, now=now, content='coffee archived memory')
-    db_client = _FirestoreFake(
-        {
-            _global_read_gate_path(): _global_read_gate_doc(),
-            'users/u1/memory_control/state': {
-                'schema_version': 1,
-                'uid': 'u1',
-                'mode': 'read',
-                'fallback_projection_ready': True,
-                'vector_projection_commit_id': 'projection-1',
-                'account_generation': 3,
-                'stage_gates': {'shadow': 'passed', 'write': 'passed', 'read': 'passed'},
-                'grants': {'omi_chat': {'default_memory': True}},
-            },
-            **{
-                f'users/u1/memory_items/{item.memory_id}': _stored_item(item)
-                for item in [stale_short_term, archive, fresh_short_term, long_term]
-            },
-        }
-    )
-    monkeypatch.setattr(memory_product, "db", db_client)
-    monkeypatch.setattr(memory_product, "_current_time", lambda: now)
-
-    response = memory_product.search_product_memory(query='coffee', limit=25, offset=0, uid='u1')
-
-    assert db_client.document_paths == [_global_read_gate_path(), 'users/u1/memory_control/state']
-    assert db_client.collection_paths == ['users/u1/memory_items', 'users']
-    assert [item['memory_id'] for item in response['items']] == [
-        'fresh-short-term',
-        'long-term',
-        'stale-short-term',
-    ]
-    assert response['uid'] == 'u1'
-    assert response['query'] == 'coffee'
-    assert response['total_count'] == 3
-    assert response['returned_count'] == 3
-    assert response['limit'] == 25
-    assert response['offset'] == 0
-    assert response['policy']['consumer'] == 'omi_chat'
-    assert response['policy']['app_has_default_memory_grant'] is True
-    assert response['policy']['archive_capability'] is False
-    assert response['archive_default_visible'] is False
+    return GLOBAL_READ_GATE_PATH
 
 
 def test_product_routes_reject_global_kill_switch_before_per_user_rollout_vector_or_memory_reads(monkeypatch):
     db_client = _FirestoreFake({_global_read_gate_path(): _global_read_gate_doc(enabled=True, kill_switch=True)})
     vector_query = MagicMock()
     monkeypatch.setattr(memory_product, "db", db_client)
-    monkeypatch.setattr(memory_product, "fetch_default_product_memory_search", MagicMock())
     monkeypatch.setattr(memory_product, "fetch_archive_product_memory_search", MagicMock())
 
     route_calls = [
-        lambda: memory_product.search_product_memory(query='coffee', limit=25, offset=0, uid='u1'),
         lambda: memory_product.search_vector_memory(query='coffee', limit=10, uid='u1', vector_query=vector_query),
         lambda: memory_product.search_archive_memory(
             query='coffee', limit=25, offset=0, include_archive=True, uid='u1'
@@ -352,10 +294,9 @@ def test_product_routes_reject_global_kill_switch_before_per_user_rollout_vector
         else:
             raise AssertionError('expected global memory read kill switch to deny product route')
 
-    assert db_client.document_paths == [_global_read_gate_path(), _global_read_gate_path(), _global_read_gate_path()]
+    assert db_client.document_paths == [_global_read_gate_path(), _global_read_gate_path()]
     assert db_client.collection_paths == []
     vector_query.assert_not_called()
-    memory_product.fetch_default_product_memory_search.assert_not_called()
     memory_product.fetch_archive_product_memory_search.assert_not_called()
 
 
@@ -363,11 +304,9 @@ def test_product_routes_reject_missing_global_gate_before_per_user_rollout_vecto
     db_client = _FirestoreFake({'users/u1/memory_control/state': {'uid': 'u1', 'mode': 'read'}})
     vector_query = MagicMock()
     monkeypatch.setattr(memory_product, "db", db_client)
-    monkeypatch.setattr(memory_product, "fetch_default_product_memory_search", MagicMock())
     monkeypatch.setattr(memory_product, "fetch_archive_product_memory_search", MagicMock())
 
     route_calls = [
-        lambda: memory_product.search_product_memory(query='coffee', limit=25, offset=0, uid='u1'),
         lambda: memory_product.search_vector_memory(query='coffee', limit=10, uid='u1', vector_query=vector_query),
         lambda: memory_product.search_archive_memory(
             query='coffee', limit=25, offset=0, include_archive=True, uid='u1'
@@ -384,100 +323,10 @@ def test_product_routes_reject_missing_global_gate_before_per_user_rollout_vecto
         else:
             raise AssertionError('expected missing global memory read gate to deny product route')
 
-    assert db_client.document_paths == [_global_read_gate_path(), _global_read_gate_path(), _global_read_gate_path()]
+    assert db_client.document_paths == [_global_read_gate_path(), _global_read_gate_path()]
     assert db_client.collection_paths == []
     vector_query.assert_not_called()
-    memory_product.fetch_default_product_memory_search.assert_not_called()
     memory_product.fetch_archive_product_memory_search.assert_not_called()
-
-
-def test_product_search_endpoint_rejects_explicit_opt_out_and_malformed_control_before_memory_items(monkeypatch):
-    cases = [
-        (
-            {
-                'users/u1/memory_control/state': {
-                    'schema_version': 1,
-                    'uid': 'u1',
-                    'grants': {'omi_chat': {'default_memory': False}},
-                }
-            },
-            'missing_chat_default_memory_grant',
-        ),
-        (
-            {
-                'users/u1/memory_control/state': {
-                    'schema_version': 1,
-                    'uid': 'u1',
-                    'grants': {'omi_chat': {'default_memory': 'yes'}},
-                }
-            },
-            'malformed_memory_control_state',
-        ),
-        (
-            {
-                'users/u1/memory_control/state': {
-                    'schema_version': 1,
-                    'uid': 'other-user',
-                }
-            },
-            'uid_mismatch',
-        ),
-    ]
-    monkeypatch.setattr(memory_product, "fetch_default_product_memory_search", MagicMock())
-
-    for docs, expected_reason in cases:
-        db_client = _FirestoreFake({_global_read_gate_path(): _global_read_gate_doc(), **docs})
-        monkeypatch.setattr(memory_product, "db", db_client)
-        try:
-            memory_product.search_product_memory(query='coffee', limit=25, offset=0, uid='u1')
-        except _HTTPException as exc:
-            assert exc.status_code == 403
-            assert exc.detail['read_decision'] == 'DENY_MEMORY'
-            assert exc.detail['fallback_reason'] == expected_reason
-        else:
-            raise AssertionError(f'expected product search to fail closed for {expected_reason}')
-
-        assert db_client.document_paths == [_global_read_gate_path(), 'users/u1/memory_control/state']
-        assert db_client.collection_paths == []
-
-    memory_product.fetch_default_product_memory_search.assert_not_called()
-
-
-def test_product_search_endpoint_uses_universal_defaults_without_control_backfill(monkeypatch):
-    db_client = _FirestoreFake({_global_read_gate_path(): _global_read_gate_doc()})
-    search = MagicMock(
-        return_value={
-            'uid': 'u1',
-            'query': 'coffee',
-            'items': [],
-            'total_count': 0,
-            'returned_count': 0,
-            'limit': 25,
-            'offset': 0,
-        }
-    )
-    monkeypatch.setattr(memory_product, 'db', db_client)
-    monkeypatch.setattr(memory_product, 'fetch_default_product_memory_search', search)
-
-    response = memory_product.search_product_memory(query='coffee', limit=25, offset=0, uid='u1')
-
-    assert response['rollout']['read_decision'] == 'USE_MEMORY'
-    assert response['policy']['app_has_default_memory_grant'] is True
-    search.assert_called_once()
-
-
-def test_product_search_endpoint_rejects_invalid_pagination(monkeypatch):
-    monkeypatch.setattr(memory_product, "fetch_default_product_memory_search", MagicMock())
-
-    for kwargs in ({"limit": 0, "offset": 0}, {"limit": 501, "offset": 0}, {"limit": 25, "offset": -1}):
-        try:
-            memory_product.search_product_memory(query='coffee', uid='u1', **kwargs)
-        except _HTTPException as exc:
-            assert exc.status_code == 400
-        else:
-            raise AssertionError(f"expected invalid pagination failure for {kwargs}")
-
-    memory_product.fetch_default_product_memory_search.assert_not_called()
 
 
 def test_archive_search_endpoint_rejects_missing_archive_intent_before_firestore(monkeypatch):

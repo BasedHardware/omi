@@ -3,41 +3,10 @@ from enum import Enum
 import math
 from typing import Any, Callable, Iterable, List, Literal, Mapping, Optional
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
 from models.person_confidence import person_confidence
-from models.time_zone_admission import is_schedulable_time_zone
-
-
-class SaveFcmTokenRequest(BaseModel):
-    fcm_token: str
-    time_zone: str
-    registration_order: int | None = Field(default=None, strict=True, ge=1, le=9007199254740991)
-
-    @field_validator("time_zone")
-    @classmethod
-    def validate_timezone(cls, value: str) -> str:
-        stripped = value.strip()
-        if not stripped:
-            raise ValueError("time_zone must be a non-empty IANA timezone")
-        if not is_schedulable_time_zone(stripped):
-            raise ValueError("time_zone must be a schedulable IANA timezone")
-        return stripped
-
-
-class SyncUserTimeZoneRequest(BaseModel):
-    time_zone: str
-
-    @field_validator("time_zone")
-    @classmethod
-    def validate_timezone(cls, value: str) -> str:
-        stripped = value.strip()
-        if not stripped:
-            raise ValueError("time_zone must be a non-empty IANA timezone")
-        if not is_schedulable_time_zone(stripped):
-            raise ValueError("time_zone must be a schedulable IANA timezone")
-        return stripped
 
 
 class RemoveFcmTokenRequest(BaseModel):

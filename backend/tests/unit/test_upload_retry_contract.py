@@ -28,13 +28,7 @@ def test_no_bare_upload_503_constructors():
         for fn in tree.body:
             if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
-            if path == 'routers/sync.py' and fn.name not in {
-                'sync_local_files_v2',
-                'check_sync_retry',
-                '_renew_custody_lease',
-                'record_sync_capture_end',
-                'create_sync_capture_manifest',
-            }:
+            if path == 'routers/sync.py' and fn.name != 'check_sync_retry':
                 continue
             for call in ast.walk(fn):
                 if not isinstance(call, ast.Call):

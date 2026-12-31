@@ -23,7 +23,6 @@ install_google_adc_guard()
 
 from database.google_credentials import prepare_google_credentials
 from routers import (
-    auth,
     desktop_agent_vm,
     desktop_chat,
     desktop_core,
@@ -156,7 +155,6 @@ def _build_app() -> FastAPI:
     app.add_middleware(BYOKMiddleware)
     app.add_middleware(DesktopProxyDeadlineMiddleware)
     app.include_router(desktop_core.router)
-    app.include_router(auth.router)
     app.include_router(desktop_agent_vm.router)
     app.include_router(desktop_chat.router)
     app.include_router(desktop_proxy.router)

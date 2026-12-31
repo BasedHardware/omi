@@ -270,6 +270,47 @@ def test_graduated_reads_are_absent_from_deployable_roles():
     assert ('POST', '/v1/users/private-cloud-sync') in operations
 
 
+def test_go_owned_operations_are_absent_and_shared_paths_keep_their_python_methods():
+    operations = _deployed_operations()
+    retired = {
+        ('DELETE', '/v1/dev/keys/{key_id}'),
+        ('DELETE', '/v1/mcp/keys/{key_id}'),
+        ('GET', '/memory/search'),
+        ('GET', '/v1/auth/authorize'),
+        ('GET', '/v1/auth/callback/google'),
+        ('GET', '/v1/dev/keys'),
+        ('GET', '/v1/mcp/keys'),
+        ('GET', '/v1/mcp/keys/scopes'),
+        ('GET', '/v1/sync/audio/{conversation_id}/urls'),
+        ('GET', '/v1/sync/audio/{conversation_id}/{audio_file_id}'),
+        ('GET', '/v3/memories'),
+        ('GET', '/v3/memories/ledger-history'),
+        ('POST', '/v1/auth/callback/apple'),
+        ('POST', '/v1/auth/local-dev/custom-token'),
+        ('POST', '/v1/auth/token'),
+        ('POST', '/v1/dev/keys'),
+        ('POST', '/v1/mcp/keys'),
+        ('POST', '/v1/sync/audio/{conversation_id}/precache'),
+        ('POST', '/v1/users/fcm-token'),
+        ('POST', '/v2/capture-receipts/upload'),
+        ('POST', '/v2/sync-capture-end'),
+        ('POST', '/v2/sync-capture-manifest'),
+        ('POST', '/v2/sync-local-files'),
+        ('PUT', '/v1/users/time-zone'),
+    }
+    assert operations.isdisjoint(retired)
+    assert {
+        ('DELETE', '/v1/users/fcm-token'),
+        ('PUT', '/v2/sync-local-files'),
+        ('GET', '/v2/sync-local-files/{job_id}'),
+        ('POST', '/v2/sync-jobs/run'),
+        ('POST', '/v3/memories'),
+        ('DELETE', '/v3/memories'),
+        ('GET', '/memory/vector/search'),
+        ('GET', '/memory/archive/search'),
+    } <= operations
+
+
 def test_legacy_restore_is_served_only_by_apid():
     operations = _deployed_operations()
     assert ('POST', '/v1/action-items/restore-legacy-conversation-items') not in operations
@@ -327,10 +368,6 @@ def test_read_and_hosted_mcp_deletion_holds():
         ('GET', '/v1/mcp/conversations/{conversation_id}'),
         ('GET', '/v1/mcp/daily-summaries'),
         ('GET', '/v1/mcp/goals'),
-        ('GET', '/v1/mcp/keys'),
-        ('POST', '/v1/mcp/keys'),
-        ('GET', '/v1/mcp/keys/scopes'),
-        ('DELETE', '/v1/mcp/keys/{key_id}'),
         ('GET', '/v1/mcp/memories'),
         ('POST', '/v1/mcp/memories'),
         ('GET', '/v1/mcp/memories/search'),

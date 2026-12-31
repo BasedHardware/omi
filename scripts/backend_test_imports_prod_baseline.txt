@@ -199,7 +199,6 @@ test_llm_gateway_image_ownership_handoff.py
 test_llm_gateway_import_contract.py
 test_llm_gateway_ownership_proof.py
 test_llm_usage_db.py
-test_local_dev_auth.py
 test_locked_content_reset_recovery.py
 test_loop_progress_alerts.py
 test_margin_scheduler.py

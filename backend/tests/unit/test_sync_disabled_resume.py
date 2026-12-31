@@ -1,62 +1,73 @@
 """Account opt-out stops audio retries. Only an authenticated policy read can wake a file."""
 
 from copy import deepcopy
-import json
-import socket
-from unittest.mock import Mock
+from datetime import datetime, timezone
+from time import monotonic
+from types import SimpleNamespace
 
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 import pytest
 
 from config.record_wal_duplicate import MERGE_TARGET_FIELD, ORIGINAL_FIELD, RETAINED_DONORS_FIELD, SETTLED_FIELD
-from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from routers import sync
 from utils.sync import resume_policy as policy
-from tests.unit.test_record_wal_rollover import (
-    CID,
-    FIRST,
-    LATEST,
-    ORIGIN,
-    ROW_PATH,
-    UID,
-    client,
-    rollover,
-    session,
-    world,  # noqa: F401
-)
-from utils.sync.admission_responses import privacy_blocked_response
+from tests.unit.test_record_wal_handoff import CID, UID, ROW_PATH, world  # noqa: F401
+
+ORIGIN = 'first'
+LATEST = 'second'
+FIRST = ('users', UID, 'conversations', ORIGIN)
+
+
+def session(key):
+    return ('users', UID, 'recording_sessions', key)
+
+
+@pytest.fixture
+def rollover(world):
+    rows = world.client.rows
+    for sid, cid in ((ORIGIN, ORIGIN), (LATEST, CID)):
+        rows[session(sid)] = dict(uid=UID, recording_session_id=sid, conversation_id=cid, lifecycle_phase='completed')
+        rows[('users', UID, 'conversations', cid)] = dict(
+            rows[ROW_PATH],
+            id=cid,
+            client_device_id='android_12345678',
+            finished_at=datetime.now(timezone.utc),
+            external_data=dict(recording_origin_id=ORIGIN, recording_session_id=sid),
+        )
+    return SimpleNamespace(rows=rows)
+
+
+@pytest.fixture
+def client(monkeypatch):
+    monkeypatch.setattr(sync, 'admit_sync_job_poll', lambda _: True)
+    app = FastAPI()
+    app.include_router(sync.router)
+    app.dependency_overrides[sync.auth.get_current_user_uid] = lambda: UID
+    with TestClient(app) as http:
+        yield http
+
 
 ACCOUNT = ('users', UID)
-HEADER = 'X-Omi-Sync-Disabled'
 PATH = '/v2/sync-local-files/privacy-check'
 FIELD = 'private_cloud_sync_enabled'
 
 
-@pytest.mark.parametrize('route', ['sync', 'receipt'])
-@pytest.mark.parametrize('flag', [False, None, 0, ''])
-def test_only_explicit_account_optout_tags_the_409(rollover, flag, route):
-    rollover.rows[ACCOUNT][FIELD] = flag
-    before = deepcopy(rollover.rows)
-    response = rollover.post(route=route)
-    assert response.status_code == 409
-    assert response.json()['code'] == 'record_capture_privacy_blocked'
-    assert response.headers.get(HEADER) == ('account' if flag is False else None)
-    assert rollover.rows == before
-
-
-@pytest.mark.parametrize(
-    'change', [{'deleted': True}, {FIELD: False}, {'uses_custom_stt': True}, {'sync_merged_into': 'x'}]
-)
-def test_permanent_denial_is_not_temporary(rollover, change):
-    rollover.rows[ACCOUNT][FIELD] = False
-    rollover.rows[ROW_PATH].update(change)
-    response = rollover.post()
-    assert response.status_code == 409
-    assert HEADER not in response.headers
-    assert HEADER not in privacy_blocked_response(BatchPrivacyBlocked('recording_privacy_changed')).headers
-
-
 @pytest.fixture
 def check(client, rollover, world, monkeypatch):
+    from database import batch_pipeline_reads
+    from database.batch_pipeline_store import FirestoreTransaction
+    from tests.unit.test_record_wal_handoff import NS
+
+    def snapshot(store, body, budget, **kwargs):
+        assert not kwargs['write']
+        budget.deadline = min(budget.deadline, monotonic() + 2.9)
+        view = FirestoreTransaction(store.client, NS, store.client.transaction(), read_budget=budget)
+        result = body(view)
+        assert not (view.writes or view.patches or view.external)
+        return result
+
+    monkeypatch.setattr(batch_pipeline_reads, '_snapshot', snapshot)
     monkeypatch.setattr(sync, 'FirestoreStore', lambda _: world.store)
 
     def run(sid=ORIGIN, cid=CID, **extra):
@@ -90,18 +101,6 @@ def counted(action):
     before = read()
     action()
     return {result: value - before[result] for result, value in read().items() if value != before[result]}
-
-
-@pytest.mark.parametrize('handoff', ['false', 'true'])
-def test_the_upload_it_allows_beside_a_saved_original_is_accepted(rollover, check, monkeypatch, handoff):
-    # Production pins the general handoff off (runtime_env.yaml); the code default is on.
-    monkeypatch.setenv('RECORD_WAL_HANDOFF_ENABLED', handoff)
-    # Optional Redis memos fail open.
-    monkeypatch.setattr(socket.socket, 'connect', Mock(side_effect=ConnectionRefusedError))
-    rollover.rows[ROW_PATH][ORIGINAL_FIELD] = 1
-    assert check().json() == {'allowed': True}
-    response = rollover.post()
-    assert (response.status_code, response.json()['status']) == (202, 'completed'), response.text
 
 
 @pytest.mark.parametrize('key', [FIRST, ROW_PATH])
@@ -171,11 +170,6 @@ def test_turning_sync_off_after_a_file_was_reopened_stops_it_again(rollover, che
     del rollover.rows[ACCOUNT][FIELD]
     assert check(**NO_REASON).json() == {'allowed': True}
     rollover.rows[ACCOUNT][FIELD] = False
-    before = deepcopy(rollover.rows)
-    response = rollover.post()
-    assert response.status_code == 409 and response.headers[HEADER] == 'account'
-    assert response.json()['code'] == 'record_capture_privacy_blocked'
-    assert rollover.rows == before
     assert check(**NO_REASON).json() == {'allowed': False}
 
 
@@ -231,39 +225,20 @@ def test_limited_and_retryable(check, monkeypatch):
     def unavailable(*args, **kwargs):
         raise TimeoutError('never expose this')
 
+    from database import batch_pipeline_reads
+    from database.batch_pipeline_store import FirestoreTransaction
+    from tests.unit.test_record_wal_handoff import NS
+
+    def snapshot(store, body, budget, **kwargs):
+        assert not kwargs['write']
+        budget.deadline = min(budget.deadline, monotonic() + 2.9)
+        view = FirestoreTransaction(store.client, NS, store.client.transaction(), read_budget=budget)
+        result = body(view)
+        assert not (view.writes or view.patches or view.external)
+        return result
+
+    monkeypatch.setattr(batch_pipeline_reads, '_snapshot', snapshot)
     monkeypatch.setattr(sync, 'FirestoreStore', unavailable)
     response = check()
     assert response.status_code == 503
     assert 'never expose' not in response.text
-
-
-def test_disabled_account_sparse_miss_then_full_upload_parks(client, rollover, monkeypatch):
-    shared = sync.shared_receipt_http
-    monkeypatch.setattr(shared, 'limit_capture_query', lambda _: None)
-    monkeypatch.setattr(shared.receipts, 'framed_pack', lambda _: True)
-    rollover.rows[ACCOUNT][FIELD] = False
-    read = Mock(return_value=False)
-    monkeypatch.setattr(shared.receipts.users, 'get_user_private_cloud_sync_enabled', read)
-    before = deepcopy(rollover.rows)
-    descriptor = dict(
-        name=rollover.name,
-        sha256='a' * 64,
-        conversation=CID,
-        root='00000000-0000-0000-0000-000000000001',
-        hour=1,
-        epoch=0,
-        first=1,
-        count=10,
-    )
-    sparse = client.post(
-        '/v2/capture-receipts/upload',
-        params=dict(conversation_id=CID, recording_session_id=ORIGIN),
-        headers={'X-Omi-Shared-Receipt': json.dumps(descriptor)},
-        files=[('files', (rollover.name, bytes(40), 'application/octet-stream'))],
-    )
-    read.assert_called_once_with(UID)
-    assert sparse.status_code == 409 and sparse.headers['X-Omi-Shared-Receipt'] == 'miss'
-    assert HEADER not in sparse.headers
-    full = rollover.post()
-    assert full.status_code == 409 and full.headers[HEADER] == 'account'
-    assert rollover.rows == before

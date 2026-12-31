@@ -11,12 +11,6 @@ v1 remains completely unchanged.
 from pathlib import Path
 from types import SimpleNamespace
 
-from database import (
-    conversation_disclosure,
-)  # noqa: F401 - load before both router fixtures replace the database package
-from routers import (
-    enrichment as real_enrichment_adapter,
-)  # noqa: F401 - retain the canonical adapter across package stubs
 from utils.batch_pipeline import upload_entitlement as real_upload_entitlement  # noqa: F401 - CPU boundary dependency
 
 from utils.sync import size_telemetry  # noqa: F401 - retain real scoped telemetry across legacy package stubs
@@ -50,23 +44,20 @@ import time
 import types
 from types import SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 import gc
 
 # Keep additive batch imports real before legacy fixtures replace package roots.
 from utils.sync import cap_hold_redrive as _cap_hold_redrive  # noqa: F401
+from routers import enrichment as _enrichment  # noqa: F401
 from utils.batch_pipeline import intake as _batch_intake  # noqa: F401
 from utils.batch_pipeline import live_projection as _batch_live_projection  # noqa: F401
-from utils.batch_pipeline import early_session_conflict as _early_session_conflict  # noqa: F401
 from utils.batch_pipeline import live_upload as _batch_live_upload  # noqa: F401
 from routers import batch_pipeline as _batch_router  # noqa: F401
 from models import sync_job_status as _sync_job_status  # noqa: F401
 from fastapi.routing import APIRoute
-from fastapi import HTTPException
-
-PIPELINE_PATH = os.path.join(os.path.dirname(__file__), '..', '..', 'utils', 'sync', 'legacy_segment_core.py')
 
 
 @pytest.fixture(autouse=True)
@@ -99,12 +90,6 @@ class TestSyncV2Structure:
         with open(sync_path, encoding='utf-8') as f:
             return f.read()
 
-    def test_v2_post_endpoint_exists(self):
-        """POST /v2/sync-local-files must exist."""
-        source = self._read_sync_source()
-        assert '"/v2/sync-local-files"' in source
-        assert 'async def sync_local_files_v2' in source
-
     def test_v2_get_endpoint_exists(self):
         """GET /v2/sync-local-files/{job_id} must exist."""
         source = self._read_sync_source()
@@ -116,30 +101,6 @@ class TestSyncV2Structure:
         source = self._read_sync_source()
         assert '"/v1/sync-local-files", deprecated=True, status_code=410' in source
         assert '\ndef sync_local_files(' in source
-
-    def test_v2_has_hard_restriction_gate(self):
-        """v2 inline path must check hard restriction (fast 429 for restricted users)."""
-        source = self._read_sync_source()
-        start = source.index('async def sync_local_files_v2')
-        next_section = source.find('\n@router.', start + 1)
-        if next_section == -1:
-            next_section = len(source)
-        func_body = source[start:next_section]
-
-        assert 'get_hard_restriction_status' in func_body, "v2 must check hard restriction inline"
-
-    def test_v2_does_not_decode_inline(self):
-        """v2 fast path must NOT run decode/VAD inline (#7281)."""
-        source = self._read_sync_source()
-        start = source.index('async def sync_local_files_v2')
-        next_section = source.find('\n@router.', start + 1)
-        if next_section == -1:
-            next_section = len(source)
-        func_body = source[start:next_section]
-
-        assert 'decode_files_to_wav' not in func_body, "v2 must NOT decode inline"
-        assert 'retrieve_vad_segments' not in func_body, "v2 must NOT run VAD inline"
-        assert 'build_person_embeddings_cache' not in func_body, "v2 must NOT build embeddings inline"
 
     def test_v2_get_checks_ownership(self):
         """GET endpoint must verify job belongs to requesting user."""
@@ -157,22 +118,6 @@ class TestSyncV2Structure:
         func_body = source[start:]
 
         assert '404' in func_body, "GET must return 404 for missing job"
-
-    def test_v2_fast_path_uses_sync_executor(self):
-        """Fast-path file save must use sync_executor, not storage_executor (#7372)."""
-        source = self._read_sync_source()
-        start = source.index('async def sync_local_files_v2')
-        next_section = source.find('\n@router.', start + 1)
-        if next_section == -1:
-            next_section = len(source)
-        func_body = source[start:next_section]
-
-        assert (
-            'run_blocking(sync_executor' in func_body
-        ), "fast-path file save must use sync_executor to avoid storage_executor saturation (#7372)"
-        assert (
-            'run_blocking(storage_executor' not in func_body
-        ), "fast-path must NOT use storage_executor — background pipeline saturates it (#7372)"
 
 
 # ---------------------------------------------------------------------------
@@ -431,42 +376,6 @@ class TestSyncJobsRedis:
 # ---------------------------------------------------------------------------
 # 5. v2 endpoint contract tests
 # ---------------------------------------------------------------------------
-
-
-class TestV2EndpointContract:
-    """Test v2 endpoint behavior via structural inspection."""
-
-    @staticmethod
-    def _read_sync_source():
-        sync_path = os.path.join(os.path.dirname(__file__), '..', '..', 'routers', 'sync.py')
-        with open(sync_path, encoding='utf-8') as f:
-            return f.read()
-
-    def _get_v2_post_body(self):
-        source = self._read_sync_source()
-        start = source.index('async def sync_local_files_v2')
-        next_section = source.find('\n@router.', start + 1)
-        if next_section == -1:
-            next_section = len(source)
-        return source[start:next_section]
-
-    def test_v2_handles_429_hard_restricted(self):
-        """v2 must check hard restriction at the top."""
-        body = self._get_v2_post_body()
-        assert 'get_hard_restriction_status' in body and 'uid' in body
-
-    def test_v2_reraises_http_exceptions(self):
-        """v2 must re-raise HTTPException from fast-path helpers."""
-        body = self._get_v2_post_body()
-        assert 'except HTTPException as error:' in body
-        assert 'raise' in body[body.index('except HTTPException as error:') :]
-
-    def test_v2_finally_cleans_up_on_fast_path_failure(self):
-        """v2 finally block must clean up raw files if fast-path fails."""
-        body = self._get_v2_post_body()
-        finally_idx = body.rindex('finally:')
-        finally_block = body[finally_idx:]
-        assert '_cleanup_files(paths)' in finally_block
 
 
 # ---------------------------------------------------------------------------
@@ -1106,7 +1015,6 @@ class TestAsyncCoordinatorBehavioral:
 
         spec.loader.exec_module(module)
         module.upload_entitlement = SimpleNamespace(classify=lambda _uid: 'unknown')
-        module.early_session_conflict = SimpleNamespace(refusal=AsyncMock(return_value=None))  # Full route.
 
         pipeline_mod = sys.modules['utils.sync.legacy_segment_core']
 
@@ -1831,169 +1739,6 @@ class TestV2EndpointExecution:
         finally:
             self._cleanup_modules(saved)
 
-    async def test_memoized_custody_retry_never_acquires_or_renews_a_token(self, sync_endpoint_module, monkeypatch):
-        _, _, module = sync_endpoint_module
-        monkeypatch.setenv('RECORD_TOKEN_LEASE_MODE', 'serve')
-        monkeypatch.setenv('RECORD_TOKEN_LEASE_MODE_SERVE_PERCENT', '100')
-        waiting = module.JSONResponse(status_code=503, content={'code': 'record_jobs_missing'})
-        # Only recent uploads may replay the memo. Older files must recheck custody.
-        monkeypatch.setattr(module, 'get_timestamp_from_path', lambda _: time.time() - 60)
-        monkeypatch.setattr(module, 'memoized_record_wait', AsyncMock(return_value=waiting))
-        monkeypatch.setattr(module, 'prepare_sync_uploads', lambda files, uid: files)
-        acquire = AsyncMock(side_effect=AssertionError('memoized retry acquired custody'))
-        renew = AsyncMock(side_effect=AssertionError('memoized retry renewed custody'))
-        monkeypatch.setattr(module.custody_lease, 'begin_upload', acquire)
-        monkeypatch.setattr(module, '_renew_custody_lease', renew)
-
-        async def run(executor, fn, *args, **kwargs):
-            return fn(*args, **kwargs)
-
-        monkeypatch.setattr(module, 'run_blocking', run)
-        result = await module.sync_local_files_v2(
-            files=[SimpleNamespace(filename='synthetic.bin')],
-            uid='synthetic',
-            conversation_id='record',
-        )
-        assert result is waiting
-        acquire.assert_not_called()
-        renew.assert_not_called()
-
-    @pytest.mark.parametrize('mode', ['off', 'shadow', 'serve'])
-    @pytest.mark.parametrize('percent', [0, 100])
-    async def test_custody_manifest_lease_fences_before_claim(self, sync_endpoint_module, monkeypatch, mode, percent):
-
-        _, _, module = sync_endpoint_module
-        events = []
-        monkeypatch.setenv('RECORD_TOKEN_LEASE_MODE', mode)
-        monkeypatch.setenv('RECORD_TOKEN_LEASE_MODE_SERVE_PERCENT', str(percent))
-        module.resolve_client_device = lambda **kw: SimpleNamespace(client_device_id='synthetic-device')
-        module._capture_matches_server_conversation = lambda *a: True
-        module.claim_conversation_manifest = lambda *a: events.append('claim') or True
-        module.issue_capture_manifest = lambda *a: 'synthetic-manifest'
-        module.record_product_event = lambda *a, **kw: None
-        module.record_audio_db = SimpleNamespace(renew_record_token_lease=lambda *a, **kw: events.append('renew'))
-
-        async def run(executor, fn, *args, **kwargs):
-            return fn(*args, **kwargs)
-
-        module.run_blocking = run
-        payload = SimpleNamespace(
-            conversation_id='record',
-            files=[SimpleNamespace(name='synthetic.bin', model_dump=lambda: {'name': 'synthetic.bin'})],
-        )
-        result = await module.create_sync_capture_manifest(
-            payload,
-            uid='synthetic',
-            x_app_platform=None,
-            x_device_id_hash=None,
-            x_app_version=None,
-        )
-        assert result.manifest == 'synthetic-manifest'
-        assert events == (['renew', 'claim'] if mode == 'serve' and percent == 100 else ['claim'])
-
-    async def test_custody_lease_outage_preserves_retry_before_claim(self, sync_endpoint_module, monkeypatch):
-
-        _, _, module = sync_endpoint_module
-        monkeypatch.setenv('RECORD_TOKEN_LEASE_MODE', 'serve')
-        monkeypatch.setenv('RECORD_TOKEN_LEASE_MODE_SERVE_PERCENT', '100')
-        module.resolve_client_device = lambda **kw: SimpleNamespace(client_device_id='synthetic-device')
-        module._capture_matches_server_conversation = lambda *a: True
-        module.claim_conversation_manifest = MagicMock()
-        module.record_audio_db = SimpleNamespace(renew_record_token_lease=MagicMock(side_effect=OSError('synthetic')))
-
-        async def run(executor, fn, *args, **kwargs):
-            return fn(*args, **kwargs)
-
-        module.run_blocking = run
-        payload = SimpleNamespace(conversation_id='record', files=[SimpleNamespace(name='synthetic.bin')])
-        with pytest.raises(HTTPException) as error:
-            await module.create_sync_capture_manifest(payload, uid='synthetic')
-        assert error.value.status_code == 503
-        module.claim_conversation_manifest.assert_not_called()
-
-    @pytest.mark.parametrize('mode', ['off', 'shadow', 'serve'])
-    async def test_manifest_non_serving_renewal_outage_has_no_io(self, sync_endpoint_module, monkeypatch, mode):
-        _, _, module = sync_endpoint_module
-        monkeypatch.setenv('RECORD_TOKEN_LEASE_MODE', mode)
-        monkeypatch.setenv('RECORD_TOKEN_LEASE_MODE_SERVE_PERCENT', '0')
-        monkeypatch.delenv('RECORD_TOKEN_LEASE_MODE_SERVE_UID_SHA256S', raising=False)
-        forbidden = AsyncMock(side_effect=OSError('metadata unavailable'))
-        monkeypatch.setattr(module, 'run_blocking', forbidden)
-        await module._renew_custody_lease('synthetic', 'record')
-        forbidden.assert_not_awaited()
-
-    @staticmethod
-    def _capture_end_payload(**changes):
-        base = dict(
-            recording_session_id='session',
-            end_type='user_initiated',
-            last_speech_at=1000.0,
-            end_decided_at=1002.0,
-            sent_at=1010.0,
-            pending_wals=0,
-        )
-        return SimpleNamespace(**{**base, **changes})
-
-    @pytest.mark.parametrize(
-        'stored, accepted, retry', [('stored', True, False), ('duplicate', True, False), ('unbound', False, True)]
-    )
-    async def test_capture_end_stores_the_marker_and_types_the_ledger_end(
-        self, sync_endpoint_module, monkeypatch, stored, accepted, retry
-    ):
-        _, _, module = sync_endpoint_module
-        monkeypatch.delenv('SYNC_UPLOAD_WATERMARK_ENABLED', raising=False)
-        saved, ended = [], []
-        module.capture_end_db = SimpleNamespace(
-            store=lambda uid, session, marker: saved.append((uid, session, marker)) or (stored, 'conversation')
-        )
-        module.pipeline_ledger = SimpleNamespace(record_end=lambda uid, cid, **kw: ended.append((uid, cid, kw)))
-
-        async def run(executor, fn, *args, **kwargs):
-            return fn(*args, **kwargs)
-
-        module.run_blocking = run
-        result = await module.record_sync_capture_end(self._capture_end_payload(), uid='synthetic')
-        assert (result.accepted, result.retry) == (accepted, retry)
-        uid, session, marker = saved[0]
-        assert (uid, session, marker['end_type'], marker['pending_wals']) == (
-            'synthetic',
-            'session',
-            'user_initiated',
-            0,
-        )
-        if stored == 'stored':
-            assert ended[0][:2] == ('synthetic', 'conversation')
-            assert ended[0][2]['end_at'] == marker['end_at'] and ended[0][2]['last_speech_at'] == 1000.0
-        else:
-            assert not ended
-
-    async def test_capture_end_refuses_a_malformed_marker_and_reports_a_store_outage(
-        self, sync_endpoint_module, monkeypatch
-    ):
-        _, _, module = sync_endpoint_module
-        monkeypatch.delenv('SYNC_UPLOAD_WATERMARK_ENABLED', raising=False)
-        module.capture_end_db = SimpleNamespace(store=MagicMock(side_effect=OSError('synthetic')))
-
-        async def run(executor, fn, *args, **kwargs):
-            return fn(*args, **kwargs)
-
-        module.run_blocking = run
-        with pytest.raises(HTTPException) as error:
-            await module.record_sync_capture_end(self._capture_end_payload(last_speech_at=9999.0), uid='synthetic')
-        assert error.value.status_code == 422
-        module.capture_end_db.store.assert_not_called()
-        with pytest.raises(HTTPException) as error:
-            await module.record_sync_capture_end(self._capture_end_payload(), uid='synthetic')
-        assert error.value.status_code == 503
-
-    async def test_capture_end_kill_switch_stores_nothing(self, sync_endpoint_module, monkeypatch):
-        _, _, module = sync_endpoint_module
-        monkeypatch.setenv('SYNC_UPLOAD_WATERMARK_ENABLED', 'false')
-        module.capture_end_db = SimpleNamespace(store=MagicMock())
-        result = await module.record_sync_capture_end(self._capture_end_payload(), uid='synthetic')
-        assert (result.accepted, result.retry) == (False, False)
-        module.capture_end_db.store.assert_not_called()
-
     @pytest.fixture
     def sync_endpoint_module(self):
         """Keep real router import/setup outside the endpoint execution budget."""
@@ -2007,7 +1752,6 @@ class TestV2EndpointExecution:
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
             module.upload_entitlement = SimpleNamespace(classify=lambda _uid: 'unknown')
-            module.early_session_conflict = SimpleNamespace(refusal=AsyncMock(return_value=None))  # Full route.
             module.retained_source_offsets = MagicMock(return_value={})  # Fake staged paths have no source bytes.
             gc.collect()
             yield saved, jobs, module

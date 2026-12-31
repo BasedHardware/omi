@@ -80,7 +80,6 @@ tests/unit/test_pipeline_characterization.py	27.1
 tests/unit/test_conversations_v3_live_passes.py	26.8
 tests/unit/test_capture_window_merge_union_r7.py	26.8
 tests/unit/test_conversations_v3_fast_finish_chunked.py	26.7
-tests/unit/test_record_wal_unsigned.py	26.4
 tests/unit/test_messaging_channels.py	26.1
 tests/unit/test_stale_processing_periodic_scheduling.py	26.0
 tests/unit/test_duplicate_capture_policy.py	25.7
@@ -115,7 +114,6 @@ tests/unit/test_batch_pipeline_compute_client.py	20.7
 tests/unit/test_cloud_run_metrics_egress_workflow.py	20.6
 tests/unit/test_mcp_client_metadata.py	20.3
 tests/unit/test_reliability_experiment_pending_audio_card.py	20.2
-tests/unit/test_record_wal_rollover.py	20.1
 tests/unit/test_modulate_stt.py	20.1
 tests/unit/test_chat_file_upload_unsupported.py	20.0
 tests/unit/test_client_processing_acceptance.py	20.0
@@ -228,7 +226,6 @@ tests/unit/test_external_list_routes.py	9.8
 tests/unit/test_batch_ramp_deploy.py	9.7
 tests/unit/test_reliability_experiment_live_words.py	9.7
 tests/unit/test_jobstore_protocol_parity.py	9.7
-tests/unit/test_record_wal_unsigned_routing.py	9.6
 tests/unit/test_soniox_streaming.py	9.6
 tests/unit/test_batch_pipeline_timeliness.py	9.5
 tests/unit/test_cloud_run_service_selection.py	9.5
@@ -834,7 +831,6 @@ tests/unit/test_play_billing_money.py	3.0
 tests/unit/test_app_payment_link_safe_deserialization.py	3.0
 tests/unit/test_async_geocoding.py	3.0
 tests/unit/test_async_tasks.py	3.0
-tests/unit/test_auth_redirect_uri.py	3.0
 tests/unit/test_calendar_autolink_invalid_timestamp.py	3.0
 tests/unit/test_canonical_consolidation_apply.py	3.0
 tests/unit/test_canonical_memory_vectors.py	3.0
@@ -855,7 +851,6 @@ tests/unit/test_mcp_conversations_poison.py	3.0
 tests/unit/test_mcp_profile_contact.py	3.0
 tests/unit/test_mcp_search_conversations_poison.py	3.0
 tests/unit/test_mcp_search_date_utc.py	3.0
-tests/unit/test_memories_pagination_clamp.py	3.0
 tests/unit/test_merge_conversations_canonical_delete.py	3.0
 tests/unit/test_oauth_state_atomic_consume.py	3.0
 tests/unit/test_optional_audio_codecs.py	3.0
@@ -1311,7 +1306,6 @@ tests/unit/test_batch_pipeline_followup_clock.py	2.1
 tests/unit/test_async_webhooks.py	2.1
 tests/unit/test_capture_window_resolution_r3.py	2.1
 tests/unit/test_sync_batch_transcript_ownership.py	2.1
-tests/unit/test_sync_future_capture_request_outcome.py	2.1
 tests/unit/test_sync_bridge_lifecycle.py	2.1
 tests/unit/test_cloud_admission_contract.py	2.1
 tests/unit/test_conversation_list_bookmarks.py	2.1
@@ -1391,7 +1385,6 @@ tests/unit/test_async_http_infrastructure.py	2.0
 tests/unit/test_async_realtime_integrations_offload.py	2.0
 tests/unit/test_async_resource_correctness.py	2.0
 tests/unit/test_audio_bytes_webhook_url_validation.py	2.0
-tests/unit/test_auth_code_atomic_consume.py	2.0
 tests/unit/test_auto_dev_backend_scope.py	2.0
 tests/unit/test_calendar_linking_overlap_selection.py	2.0
 tests/unit/test_cascade_retract_convergence.py	2.0
@@ -1439,7 +1432,6 @@ tests/unit/test_resolve_agent_vm_sha_release.py	2.0
 tests/unit/test_search_conversations_malformed_person.py	2.0
 tests/unit/test_shared_ns2_legacy_isolation_readiness.py	2.0
 tests/unit/test_space_keys.py	2.0
-tests/unit/test_sync_file_paths_filename_none.py	2.0
 tests/unit/test_sync_opus_decode.py	2.0
 tests/unit/test_sync_pcm_decode.py	2.0
 tests/unit/test_task_integrations_oauth_atomic.py	2.0

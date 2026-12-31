@@ -1,7 +1,6 @@
 """Behavioral contracts for the three independent default-off repeat-work cuts."""
 
 from copy import deepcopy
-from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -10,11 +9,8 @@ import pytest
 from config import repeat_work, sync_reprocess
 from database import conversation_tombstones
 from database import conversations
-from models.structured import Structured
-from utils.conversations import llm_input_dedupe as dedupe
 from utils.other import storage, raw_audio_read
 from utils.other.playback_identity import source_fingerprint
-from utils.sync import repeat_work_metrics as metrics
 
 
 def chunks():
@@ -346,9 +342,9 @@ def sync_router_module():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(('schema', 'surface'), [(1, 'urls'), (2, 'urls'), (1, 'precache'), (1, 'download')])
+@pytest.mark.parametrize('schema', [1, 2])
 async def test_deferred_eager_task_survives_tombstone_and_builds_after_rollback(
-    monkeypatch, sync_router_module, schema, surface
+    monkeypatch, sync_router_module, schema
 ):
     from copy import deepcopy
     from utils import cloud_tasks
@@ -413,10 +409,6 @@ async def test_deferred_eager_task_survives_tombstone_and_builds_after_rollback(
     monkeypatch.setattr(playback, 'download_playback_artifact', lambda *_: None)
 
     def request_playback():
-        if surface == 'precache':
-            return sync.precache_conversation_audio_endpoint('c', 'u')
-        if surface == 'download':
-            return sync.download_audio_file_endpoint('c', 'legacy-file', SimpleNamespace(headers={}), 'wav', 'u')
         return playback._get_audio_urls_via_artifacts('u', 'c', files, row)
 
     request_playback()
@@ -524,25 +516,6 @@ async def test_demand_worker_drains_after_flag_rollback_and_reuses_same_artifact
     again = await sync._run_conversation_merge_job(payload, 0)
     assert b'exists' in again.body
     build.assert_called_once()
-
-
-def test_client_aliases_resolve_to_current_source_without_reusing_old_artifact(sync_router_module, monkeypatch):
-    monkeypatch.setattr(conversation_tombstones, "is_deleted", lambda uid, cid: False)
-
-    from utils.other.playback_identity import retain_aliases
-
-    previous = [{'id': 'old', 'chunk_timestamps': [1000], 'legacy_ids': ['older']}]
-    current = [{'id': 'current', 'chunk_timestamps': [1000, 1005], 'source_fingerprint': 'changed'}]
-    result = retain_aliases(current, previous)
-    assert result[0]['legacy_ids'] == ['older', 'old']
-    assert 'legacy_ids' not in current[0]  # No mutation of the caller's manifest.
-    sync = sync_router_module
-    monkeypatch.setattr(sync.conversations_db, 'get_conversation', lambda *_: {'audio_files': result})
-    download = Mock(return_value='response')
-    monkeypatch.setattr(sync.sync_playback, 'download_audio_file_response', download)
-    request = SimpleNamespace(headers={})
-    assert sync.download_audio_file_endpoint('c', 'older', request, 'wav', 'u') == 'response'
-    assert download.call_args.args[2] == 'current'
 
 
 def test_inline_requests_share_one_build_with_only_playback_flag(monkeypatch):

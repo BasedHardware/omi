@@ -1162,45 +1162,6 @@ def set_migration_status(
 
 
 # ******************************************************
-# ******************* AUTH SESSION *********************
-# ******************************************************
-
-
-@try_catch_decorator
-def set_auth_session(session_id: str, session_data: Dict[str, Any], ttl: int = 600) -> None:
-    """Store auth session data with expiration (default 10 minutes)"""
-    r.set(f'auth_session:{session_id}', json.dumps(session_data), ex=ttl)
-
-
-@try_catch_decorator
-def consume_auth_session(session_id: str) -> Optional[Dict[str, Any]]:
-    """Take an auth session once, even across concurrent callbacks."""
-    data = r.getdel(f'auth_session:{session_id}')
-    if not data:
-        return None
-    loaded: object = json.loads(data.decode('utf-8'))
-    return cast(Dict[str, Any], loaded) if isinstance(loaded, dict) else None
-
-
-@try_catch_decorator
-def set_auth_code(auth_code: str, firebase_token: str, ttl: int = 300) -> None:
-    """Store auth code with Firebase token (default 5 minutes)"""
-    r.set(f'auth_code:{auth_code}', firebase_token, ex=ttl)
-
-
-@try_catch_decorator
-def consume_auth_code(auth_code: str) -> Optional[str]:
-    """Consume a single-use auth code, returning its data exactly once.
-
-    Redeeming must be one atomic operation: a separate GET then DELETE lets two
-    concurrent exchanges of the same code each read the value before either
-    delete runs. GETDEL removes it atomically, so a later exchange sees None.
-    """
-    token = r.getdel(f'auth_code:{auth_code}')
-    return token.decode('utf-8') if token else None
-
-
-# ******************************************************
 # ************** CREDIT LIMIT NOTIFICATIONS ************
 # ******************************************************
 

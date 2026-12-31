@@ -350,12 +350,6 @@ def test_permanent_answers_to_an_affected_build_are_unchanged(code):
     assert mark.HEADER not in response.headers
 
 
-def test_both_upload_routes_use_the_wrapper():
-    routes = [route for route in sync.router.routes if route.path in (SYNC, SPARSE) and 'POST' in route.methods]
-    assert {route.path for route in routes} == {SYNC, SPARSE}
-    assert all(isinstance(route, MultipartMaxPartSizeRoute) for route in routes)
-
-
 @pytest.mark.parametrize('wait', ['reservation_pending', 'record_jobs_missing', 'coverage'])
 @pytest.mark.parametrize(
     'name,switch,status',

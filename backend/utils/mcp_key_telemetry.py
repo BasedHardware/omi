@@ -1,36 +1,17 @@
-"""MCP key lifecycle telemetry: made, then first used.
-
-``MCP Key Created`` is one row per key made; ``MCP Key First Used`` is one row
-on the key's first successful authentication. Together they count keys that
-were made but never used, per agent (config.mcp_agents). Kept apart from
-``utils.mcp_analytics`` so the REST auth dependencies can import it without
-loading the MCP tool registry. Properties are closed enums and bounded ints.
-"""
+"""First-use telemetry and cleanup for MCP keys."""
 
 import logging
 from datetime import datetime, timezone
 from typing import Any, Mapping, Optional, Sequence
 
-from config.mcp_agents import agent_for_key_name, bounded_agent
+from config.mcp_agents import bounded_agent
 from utils.executors import postprocess_executor, submit_with_context
 from utils.product_telemetry import emit_product_event
 
 logger = logging.getLogger(__name__)
 
-MCP_KEY_CREATED = "MCP Key Created"
 MCP_KEY_FIRST_USED = "MCP Key First Used"
 MCP_KEY_FIRST_USED_MAX_HOURS = 24 * 365
-
-
-def emit_mcp_key_created(*, uid: str, key_name: object) -> None:
-    """One row per MCP key made, labeled by the agent its name says it is for."""
-    if not uid:
-        return
-    emit_product_event(
-        uid=uid,
-        event=MCP_KEY_CREATED,
-        properties={"agent": agent_for_key_name(key_name), "source_platform": "mcp"},
-    )
 
 
 def mcp_key_first_used_properties(

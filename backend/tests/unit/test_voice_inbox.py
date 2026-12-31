@@ -28,7 +28,7 @@ import database.mcp_api_key as mcp_api_key_db
 import database.voice_inbox as voice_inbox_db
 import dependencies
 from database import voice_chat_wake
-from routers import api_key_management, voice_inbox as routes
+from routers import voice_inbox as routes
 from tests.support.direct_account_writes import direct_account_writes  # noqa: F401
 from tests.unit.fixtures.generic_firestore_fake import FakeDocumentReference, FakeFirestore, FakeQuery
 from utils import http_client, voice_inbox, webhook_delivery, webhooks
@@ -170,7 +170,6 @@ def agent_key():
 def client(db, public_dns, agent_key, monkeypatch):
     app = FastAPI()
     app.include_router(routes.router)
-    app.include_router(api_key_management.mcp_router)
     app.dependency_overrides[auth_endpoints.get_current_user_uid] = lambda: UID
     app.dependency_overrides[dependencies.get_current_user_id] = lambda: UID
 
@@ -288,9 +287,9 @@ def test_deleting_a_key_unsets_it_as_lead_agent_only(client, db, monkeypatch):
     monkeypatch.setattr(mcp_api_key_db, '_delete_mcp_memory_grant', lambda *_a, **_k: None)
     client.put('/v1/users/lead-agent', json={'key_id': KEY})
 
-    assert client.delete(f'/v1/mcp/keys/{OTHER_KEY}').status_code == 204
+    assert mcp_api_key_db.delete_mcp_key(UID, OTHER_KEY)
     assert db.docs[f'users/{UID}']['lead_agent_key_id'] == KEY
-    assert client.delete(f'/v1/mcp/keys/{KEY}').status_code == 204
+    assert mcp_api_key_db.delete_mcp_key(UID, KEY)
     assert _lead_id(client) is None
 
 
@@ -484,10 +483,10 @@ def test_webhook_secret_is_shown_once_and_encrypted_at_rest(client, db):
     assert secret not in str(db.docs)
     assert lead_agent_db.webhook_secret(UID, db.docs[f'mcp_api_keys/{KEY}']) == secret
 
-    listing = client.get('/v1/mcp/keys')
+    listing = [key.model_dump(mode='json') for key in mcp_api_key_db.get_mcp_keys_for_user(UID)]
     stored = db.docs[f'mcp_api_keys/{KEY}']['voice_inbox']['webhook_secret']
-    assert secret not in listing.text and stored not in listing.text and 'webhook_secret' not in listing.text
-    status = {key['id']: key['voice_inbox'] for key in listing.json()}
+    assert secret not in str(listing) and stored not in str(listing) and 'webhook_secret' not in str(listing)
+    status = {key['id']: key['voice_inbox'] for key in listing}
     assert status == {
         KEY: {'mode': 'webhook', 'ready': True, 'listening': True, 'last_seen_at': None},
         OTHER_KEY: None,
@@ -984,7 +983,9 @@ def test_a_working_webhook_on_another_key_never_looks_ready(client, db, webhook_
         assert 'go to Codex, not to you' in answer['next_step']
         assert 'Settings > Integrations' in answer['next_step']
     # The app's key list still says that this agent can take the button.
-    [key] = [key for key in client.get('/v1/mcp/keys').json() if key['id'] == KEY]
+    [key] = [
+        key for key in [item.model_dump() for item in mcp_api_key_db.get_mcp_keys_for_user(UID)] if key['id'] == KEY
+    ]
     assert key['voice_inbox']['ready']
 
 
@@ -1063,7 +1064,7 @@ def test_replacing_a_deleted_lead_agent_hands_over_the_last_hour(client, db, han
     _add_prompt(db, 'request', key_id=OTHER_KEY, routed_as_follow_up=False)
     for index in range(150):  # More chat than one inbox page.
         _add_prompt(db, f'chat-{index}', key_id=None, age_seconds=20 + index)
-    assert client.delete(f'/v1/mcp/keys/{OTHER_KEY}').status_code == 204
+    assert mcp_api_key_db.delete_mcp_key(UID, OTHER_KEY)
 
     if switch == 'config':
         assert _configure(client)['is_lead_agent']

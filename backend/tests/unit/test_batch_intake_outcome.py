@@ -7,19 +7,16 @@ durable owner carries no fresh decision and must not be counted.
 
 from unittest.mock import AsyncMock, Mock, patch
 from types import SimpleNamespace
-from functools import partial
 
 import pytest
 import anthropic  # noqa: F401 - unrelated SDK cold import belongs to harness setup, not routing CPU
-from starlette.datastructures import UploadFile
 
 from config.policy import BatchUnitPolicy, ramp
 from database import batch_ramp
 from services import summary_debt_repair  # noqa: F401 - initialize the router harness dependency at collection
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreSnapshot
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore
-from tests.unit.test_legacy_dark_router import _restore
-from tests.unit.test_sync_cloud_tasks import _load_sync_router_for_fast_path
+
 from utils.batch_pipeline import intake, live_upload
 from utils.batch_pipeline.artifacts import ProtectionContext
 from utils.batch_pipeline.intake_outcome import (
@@ -56,40 +53,6 @@ def defaults(monkeypatch):
 
 def enabled_policy():
     return BatchUnitPolicy(batch_enabled=True, batch_percent=5, live_admission_enabled=True, live_record_enabled=True)
-
-
-def _counts():
-    return {outcome: INTAKE_OUTCOMES.labels(outcome=outcome)._value.get() for outcome in sorted(OUTCOMES)}
-
-
-@pytest.fixture
-def _router():
-    # Import/construct the isolated HTTP harness in setup; the real request and
-    # cleanup remain under the unchanged per-test call CPU guard.
-    module, saved, jobs, BytesIO, _, _ = _load_sync_router_for_fast_path()
-    return module, saved, BytesIO
-
-
-@pytest.fixture
-def router_harness(_router):
-    # Cold construction of the stubbed router is setup, not the routing behavior
-    # measured by the call-phase CPU guard. Keep the route and assertions timed.
-    module, saved, BytesIO = _router
-    try:
-        yield module, BytesIO
-    finally:
-        _restore(saved)
-
-
-async def _upload(module, BytesIO, *, conversation_id=None):
-    # This suite tests routing counters, not wall-clock lookback admission. Keep
-    # the classifier's clock aligned with its fixed synthetic file timestamp.
-    module.classify_sync_lane = partial(module.classify_sync_lane, now=1792152000.0)
-    return await module.sync_local_files_v2(
-        files=[UploadFile(filename=f'omi_{int(module.time.time())}.bin', file=BytesIO(b'\x00' * 10))],
-        uid=UID,
-        conversation_id=conversation_id,
-    )
 
 
 def _no_durable_owner_client():
@@ -327,81 +290,6 @@ async def test_session_resolved_final_pass_owner_marks_the_follow(monkeypatch):
 
 
 # --- one counter branch per upload outcome, through the real router ------------------------------
-
-
-async def test_upload_accepted_by_batch_counts_batch(monkeypatch, router_harness):
-    module, BytesIO = router_harness
-    monkeypatch.setattr(legacy_dark, 'current_mode', lambda uid=None: ON)
-    module.resolve_batch_policy = lambda uid: enabled_policy()
-    module.ramp_admission_policy = lambda uid, policy, **kwargs: policy
-
-    async def admit_fresh(**kwargs):
-        kwargs['evidence'].batch_accepted = True
-        return module.JSONResponse(status_code=202, content={'job_id': 'bp_1', 'status': 'queued'})
-
-    module.accept_batch_upload = admit_fresh
-    module.create_sync_job = Mock()
-    before = _counts()
-    response = await _upload(module, BytesIO)
-    assert response.status_code == 202
-    after = _counts()
-    assert after['batch'] == before['batch'] + 1
-    assert {k: v for k, v in after.items() if k != 'batch'} == {k: v for k, v in before.items() if k != 'batch'}
-    module.create_sync_job.assert_not_called()
-
-
-async def test_batch_response_without_fresh_admission_is_not_counted(monkeypatch, _router):
-    """Luna r1 P1: a non-None batch response is not a landing — only an admission is."""
-
-    module, saved, BytesIO = _router
-    try:
-        monkeypatch.setattr(legacy_dark, 'current_mode', lambda uid=None: ON)
-        module.resolve_batch_policy = lambda uid: enabled_policy()
-        module.ramp_admission_policy = lambda uid, policy, **kwargs: policy
-        # A re-ACK of prior batch custody or an unavailable 503 returns non-None
-        # without admitting fresh work; neither may count as a batch landing.
-        module.accept_batch_upload = AsyncMock(
-            return_value=module.JSONResponse(
-                status_code=503, content={'code': 'sync_batch_unavailable', 'detail': 'retain local audio'}
-            )
-        )
-        module.create_sync_job = Mock()
-        before = _counts()
-        response = await _upload(module, BytesIO)
-        assert response.status_code == 503
-        assert _counts() == before
-        module.create_sync_job.assert_not_called()
-    finally:
-        _restore(saved)
-
-
-async def test_rehomed_final_pass_owner_batch_landing_is_not_counted(monkeypatch, _router):
-    """Luna r1 P1: a rehomed legacy_final_pass_v1 owner follows a durable owner,
-    so its batch landing is an owner transition, not a fresh ramp admission."""
-
-    world = _language_world(monkeypatch, owner='legacy_final_pass_v1')
-    module, saved, BytesIO = _router
-    try:
-        monkeypatch.setattr(legacy_dark, 'current_mode', lambda uid=None: LegacySyncMode.DRAINING)
-        monkeypatch.setattr(final_pass_rehome, 'upload_rehome', lambda *a, **k: RehomeOutcome.REHOMED)
-        module.resolve_batch_policy = lambda uid: world.policy
-        module.ramp_admission_policy = lambda uid, policy, **kwargs: policy
-        module.compute_sync_content_id = lambda *a: 'new'
-        module.registered_record_response = live_upload.registered_record_response
-
-        async def admit_fresh(**kwargs):
-            kwargs['evidence'].batch_accepted = True  # Fresh content admission...
-            return module.JSONResponse(status_code=202, content={'job_id': 'bp_1', 'status': 'queued'})
-
-        module.accept_batch_upload = admit_fresh
-        module.create_sync_job = Mock()
-        before = _counts()
-        response = await _upload(module, BytesIO, conversation_id=CID)
-        assert response.status_code == 202
-        assert _counts() == before  # ...behind a final-pass owner: still not counted.
-        module.create_sync_job.assert_not_called()
-    finally:
-        _restore(saved)
 
 
 async def test_mixed_sample_never_probes_or_reuses_proof_for_silence(monkeypatch):

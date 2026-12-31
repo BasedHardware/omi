@@ -34,10 +34,6 @@ LEGIT_NON_JSON: dict[tuple[str, str], str] = {
     ("mcp_sse.py", "mcp_sse_get"): "405 Method Not Allowed sentinel (no SSE stream offered)",
     ("mcp_sse.py", "mcp_sse_head"): "SSE stream",
     # --- OAuth / redirect callbacks (return RedirectResponse or HTML) ---
-    ("auth.py", "auth_authorize"): "OAuth authorize redirect",
-    ("auth.py", "auth_callback_google"): "OAuth callback redirect",
-    ("auth.py", "auth_callback_apple_post"): "OAuth callback redirect",
-    ("auth.py", "auth_token"): "OAuth token endpoint (application/x-www-form-urlencoded)",
     ("oauth.py", "oauth_authorize"): "OAuth authorize redirect",
     ("mcp_sse.py", "mcp_authorize"): "OAuth authorize redirect",
     ("x_connector.py", "x_oauth_callback"): "OAuth callback redirect",
@@ -55,11 +51,8 @@ LEGIT_NON_JSON: dict[tuple[str, str], str] = {
     ("metrics.py", "metrics"): "Prometheus text/plain exposition",
     ("phone_calls.py", "twiml_voice_webhook"): "TwiML XML (voice webhook)",
     ("tts.py", "tts_synthesize"): "binary audio stream (StreamingResponse)",
-    ("sync.py", "download_audio_file_endpoint"): "binary audio file download (StreamingResponse)",
     ("users.py", "export_all_user_data"): "StreamingResponse data-export download",
     # --- 204 No Content (genuine empty-body deletes; FastAPI rejects response_model+204) ---
-    ("api_key_management.py", "delete_mcp_key"): "204 No Content",
-    ("api_key_management.py", "delete_developer_key"): "204 No Content",
     ("folders.py", "delete_folder"): "204 No Content",
     ("integrations.py", "delete_integration"): "204 No Content",
     ("mcp.py", "revoke_oauth_grant"): "204 No Content",

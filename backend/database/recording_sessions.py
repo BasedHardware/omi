@@ -18,10 +18,9 @@ from config.server_batch import owned as server_batch_owned
 from config import listen_reconnect
 from config.batch_pipeline_projection_rebuild import enabled as projection_debt_enabled
 
-from database import recording_facts
+from database import mobile_batch_guard, recording_facts
 from database import (
     conversations as conversations_db,
-    mobile_batch_guard,
     mobile_late_marker,
     mobile_late_metrics,
     record_projection_rebuild,

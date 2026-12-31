@@ -236,7 +236,7 @@ def test_selector_docs_and_flat_utils_do_not_force_full_suite_via_globs(selector
     # Not a FULL_RUN_GLOBS path; an unmapped module selects its importers.
     assert reason.startswith(GRAPH_REASON_PREFIX), reason
     assert selected != all_tests
-    assert "tests/unit/test_auth_callback_failure_class_cardinality.py" in selected  # imports utils.metrics
+    assert "tests/unit/test_speaker_match_exits.py" in selected  # imports utils.metrics
 
     selected, reason = selector.tests_for_changed_paths(["backend/routers/sync.py"], all_tests)
     assert "tests/unit/test_sync_v2.py" in selected

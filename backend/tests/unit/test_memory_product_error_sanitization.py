@@ -106,11 +106,6 @@ class MemoryProductErrorSanitizationTests(unittest.TestCase):
         for name in cls._stubbed_modules:
             sys.modules.pop(name, None)
 
-    def test_search_product_memory_sanitizes_value_errors(self):
-        source = _get_function_source("search_product_memory")
-        self.assertNotIn("detail=str(exc)", source)
-        self.assertIn('_sanitize_search_error(exc, "Product memory search")', source)
-
     def test_search_vector_memory_sanitizes_value_errors(self):
         source = _get_function_source("search_vector_memory")
         self.assertNotIn("detail=str(exc)", source)
