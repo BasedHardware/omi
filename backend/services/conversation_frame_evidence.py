@@ -84,7 +84,7 @@ def delete_conversation_and_frame_evidence(
         try:
             delete_frame_request_pixels_for_user(uid, [storage_id])
             frame_requests_db.acknowledge_conversation_frame_deletion(uid, conversation_id, storage_id)
-            frame_requests_db.acknowledge_frame_storage_cleanup(uid, storage_id)
+            frame_requests_db.acknowledge_conversation_frame_storage_cleanup(uid, storage_id)
         except Exception as error:
             raise object_lake.LakeFetchError("Frame evidence storage deletion is unavailable") from error
     if default_deleter is not None:

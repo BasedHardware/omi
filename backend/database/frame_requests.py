@@ -133,7 +133,6 @@ def persist_conversation_frame_deletion_outbox(
                 "cleanup_ready": True,
                 "cleanup_next_attempt_at": current,
                 "cleanup_attempts": 0,
-                "kind": "conversation_delete",
             },
             merge=True,
         )
@@ -466,6 +465,33 @@ def acknowledge_frame_storage_cleanup(
     firestore_client: Any | None = None,
 ) -> None:
     _orphan_collection(uid, firestore_client=firestore_client).document(_storage_receipt_id(storage_id)).delete()
+
+
+def acknowledge_conversation_frame_storage_cleanup(
+    uid: str,
+    storage_id: str,
+    *,
+    firestore_client: Any | None = None,
+) -> None:
+    """Acknowledge a drained object unless an in-flight promotion still owns its receipt."""
+
+    client = _get_client(firestore_client)
+    receipt = _orphan_collection(uid, firestore_client=client).document(_storage_receipt_id(storage_id))
+    transaction = client.transaction()
+
+    @firestore.transactional
+    def _acknowledge(transaction: Any) -> None:
+        snapshot = receipt.get(transaction=transaction)
+        if not snapshot.exists:
+            return
+        data = snapshot.to_dict() or {}
+        if data.get("kind") == "promotion_copy" or data.get("temporary_storage_id"):
+            # The copy can finish after this drain. Retain its receipt and uploaded
+            # request row so the existing promotion endpoint can retry cleanup.
+            return
+        transaction.delete(receipt)
+
+    _acknowledge(transaction)
 
 
 def delete_frame_request_row(uid: str, request_id: str, *, firestore_client: Any | None = None) -> None:

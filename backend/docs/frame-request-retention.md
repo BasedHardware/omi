@@ -44,8 +44,11 @@ consumer even after conversation metadata is deleted.
 Conversation deletion includes the deterministic permanent destination for
 uploaded rows, persists its deletion outbox, and drains objects before removing
 conversation metadata. If a copy finishes after that drain, attachment rejects
-the deleted conversation. The promotion request deletes both objects and only
-then acknowledges their receipts. A delete failure returns 503 with the
+the deleted conversation. The deletion pass acknowledges its object outbox but
+preserves an existing `promotion_copy` receipt, keeping the uploaded request
+row available for the existing promotion endpoint to retry cleanup. The
+promotion request deletes both objects and only then acknowledges their
+receipts. A delete failure returns 503 with the
 receipts and request row intact. Retrying that same promotion request sees the
 tombstone, idempotently deletes and acknowledges the pending objects, and
 removes the retained request row; account deletion is not needed for this

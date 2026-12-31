@@ -77,6 +77,67 @@ def test_duplicate_frame_ack_emits_only_one_drain(monkeypatch):
     assert seen == [('frame_deletion_outbox', 'done')]
 
 
+def test_conversation_delete_ack_preserves_in_flight_promotion_receipt(monkeypatch):
+    receipt = MagicMock()
+    snapshot = MagicMock(exists=True)
+    snapshot.to_dict.return_value = {'kind': 'promotion_copy'}
+    receipt.get.return_value = snapshot
+    collection = MagicMock()
+    collection.document.return_value = receipt
+    monkeypatch.setattr(frame_requests, '_orphan_collection', lambda *_args, **_kwargs: collection)
+    monkeypatch.setattr(frame_requests.firestore, 'transactional', lambda function: function)
+    client = MagicMock()
+    transaction = MagicMock()
+    client.transaction.return_value = transaction
+
+    frame_requests.acknowledge_conversation_frame_storage_cleanup('u', 'permanent-abc', firestore_client=client)
+
+    receipt.get.assert_called_once_with(transaction=transaction)
+    transaction.delete.assert_not_called()
+
+
+def test_conversation_delete_ack_removes_ordinary_storage_receipt(monkeypatch):
+    receipt = MagicMock()
+    snapshot = MagicMock(exists=True)
+    snapshot.to_dict.return_value = {'kind': 'conversation_delete'}
+    receipt.get.return_value = snapshot
+    collection = MagicMock()
+    collection.document.return_value = receipt
+    monkeypatch.setattr(frame_requests, '_orphan_collection', lambda *_args, **_kwargs: collection)
+    monkeypatch.setattr(frame_requests.firestore, 'transactional', lambda function: function)
+    client = MagicMock()
+    transaction = MagicMock()
+    client.transaction.return_value = transaction
+
+    frame_requests.acknowledge_conversation_frame_storage_cleanup('u', 'permanent-abc', firestore_client=client)
+
+    receipt.get.assert_called_once_with(transaction=transaction)
+    transaction.delete.assert_called_once_with(receipt)
+
+
+def test_conversation_delete_ack_preserves_legacy_promotion_receipt(monkeypatch):
+    receipt = MagicMock()
+    snapshot = MagicMock(exists=True)
+    snapshot.to_dict.return_value = {
+        'kind': 'conversation_delete',
+        'request_id': 'frame-abc',
+        'temporary_storage_id': 'temporary-abc',
+    }
+    receipt.get.return_value = snapshot
+    collection = MagicMock()
+    collection.document.return_value = receipt
+    monkeypatch.setattr(frame_requests, '_orphan_collection', lambda *_args, **_kwargs: collection)
+    monkeypatch.setattr(frame_requests.firestore, 'transactional', lambda function: function)
+    client = MagicMock()
+    transaction = MagicMock()
+    client.transaction.return_value = transaction
+
+    frame_requests.acknowledge_conversation_frame_storage_cleanup('u', 'permanent-abc', firestore_client=client)
+
+    receipt.get.assert_called_once_with(transaction=transaction)
+    transaction.delete.assert_not_called()
+
+
 def test_conversation_frame_inventory_includes_uncommitted_promotion_destination():
     client = _Client()
     requests = client.collection('users').document('u').collection('frame_requests')
