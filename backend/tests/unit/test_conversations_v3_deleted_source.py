@@ -11,7 +11,7 @@ from google.cloud.firestore_v1 import _helpers
 
 from database import conversation_tombstones, conversations_v3 as store, home_feed_writer, memories
 from utils.firestore_document_size import FIRESTORE_MAX_DOCUMENT_BYTES, estimate_firestore_document_bytes
-from utils.conversations.v3 import Conflict, metrics, outline, planner, policy, preview_wakes, service
+from utils.conversations.v3 import Conflict, metrics, outline, planner, policy, preview_wakes, service, visibility
 from utils.observability import queue_flow_transaction
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreDocument, StrictFirestoreTransaction
 from tests.unit.test_conversations_v3_transactions import (  # noqa: F401 -- fixtures
@@ -518,3 +518,37 @@ def test_setting_aside_keeps_all_a_recording_holds_so_it_can_be_brought_back(del
     assert policy.builder_eligible(deleted.rows[R])
     commit(deleted, card(), token=token)
     assert CARD in deleted.rows and policy.OWNER_DELETED not in deleted.rows[R]
+
+
+def test_omitting_deleted_full_card_reprojects_surviving_short_card_visibility(strict, monkeypatch):
+    monkeypatch.setattr(visibility, 'home_lists_short', lambda: True)
+    monkeypatch.setattr(visibility, 'fragment_filter_enabled', lambda: False)
+    strict.rows[R] = dict(RECORDING)
+    strict.rows[MARKER[:-1] + ('full',)] = {'conversation_id': 'full'}
+    full_row = card(
+        id='full',
+        v3_derived=True,
+        status='completed',
+        started_at=AT,
+        finished_at=AT + timedelta(minutes=2),
+        home_hidden=False,
+        home_hidden_reason='conversation',
+        transcript_segments=[{'text': ' '.join(f'word{i}' for i in range(40))}],
+    )
+    short_row = card(
+        id='short',
+        v3_derived=True,
+        status='completed',
+        started_at=AT + timedelta(minutes=3),
+        finished_at=AT + timedelta(minutes=3, seconds=20),
+        home_hidden=False,
+        home_hidden_reason='below_word_minimum',
+        transcript_segments=[{'text': 'quick note'}],
+    )
+    planned = visibility.with_short_beside_hidden([full_row, short_row], {})
+    assert short_row['home_hidden'] is True
+    commit(strict, *planned)
+    assert R[:-1] + ('full',) not in strict.rows
+    stored_short = strict.rows[R[:-1] + ('short',)]
+    assert stored_short['home_hidden'] is False
+    assert stored_short[store.home_visibility_index.FIELD] is True

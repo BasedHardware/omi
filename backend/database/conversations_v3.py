@@ -152,6 +152,7 @@ from utils.conversations.v3 import (
     preview_wakes,
     request_log_trace_id,
     sync_repeats,
+    visibility,
 )
 from utils.observability.fallback import record_fallback
 
@@ -3055,7 +3056,27 @@ def commit_projection(
             refuse_deleted([*(cid for cid, same in unchanged.items() if not same or cid in parts), *patched, *deleting])
         staged['omitted'] = omitted
         excluded = stopped | omitted
-        live = [row for row in rows if row['id'] not in excluded] if excluded else rows
+        live = [dict(row) for row in rows if row['id'] not in excluded] if excluded else rows
+        visibility_changed = (
+            visibility.reproject_after_omission(live, rows, existing, excluded, now) if excluded else set()
+        )
+        if visibility_changed:
+            live_by_id = {row['id']: row for row in live}
+            batch_ids = {row['id'] for row in batch_rows if row['id'] not in omitted}
+            if visibility_changed - batch_ids:
+                raise Conflict('source_changed')
+            batch_rows = [live_by_id[row['id']] if row['id'] in visibility_changed else row for row in batch_rows]
+            reprepared = []
+            for raw, prepared_row in zip(batch_rows, batch_prepared):
+                cid = raw['id']
+                if cid in visibility_changed:
+                    prepared_row = prepare(raw)
+                    if transcript_multipart.STAGED_FIELD not in prepared_row:
+                        filter_processing_write(tx, user, prepared_row)
+                    unchanged.pop(cid, None)
+                reprepared.append(prepared_row)
+            batch_prepared = reprepared
+        staged['visibility'] = {row['id']: row.get('home_hidden') for row in live if row['id'] in visibility_changed}
         wakes = deferred_wakes
         if excluded and final:
             if any(
@@ -3409,6 +3430,10 @@ def commit_projection(
                 result = execute()
             observed, batch_moved, committed_prepared, skipped_ids, written, skipped, deleting = result
             stopped.update(staged['omitted'])
+            if staged.get('visibility'):
+                for row in rows:
+                    if row['id'] in staged['visibility']:
+                        row['home_hidden'] = staged['visibility'][row['id']]
             if final and stopped:
                 metrics.safe_metric(lambda: metrics.TARGET_DELETED.inc(len(stopped)))
             card_trace.record_batch(uid, batch_rows, existing, watch.attempt, written=written, skipped=skipped_ids)

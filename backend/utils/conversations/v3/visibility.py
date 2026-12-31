@@ -298,6 +298,41 @@ def hide_short_chains(rows, reach=SHORT_BESIDE_REACH):
     return hidden
 
 
+def reproject_after_omission(live, all_rows, existing, omitted, now, reach=SHORT_BESIDE_REACH):
+    """Recalculate short-beside visibility for surviving cards after omitted targets are dropped.
+
+    Returns the set of surviving row IDs whose ``home_hidden`` changed.
+    """
+    if not home_lists_short():
+        return set()
+    omitted_full = [
+        span for row in all_rows if row.get('id') in omitted and _listed_full(row) and (span := _span(row)) is not None
+    ]
+    if not omitted_full:
+        return set()
+    candidates = []
+    for row in live:
+        span = _span(row)
+        if (
+            span is None
+            or row.get('home_hidden') is not True
+            or row.get('home_hidden_reason') not in BELOW_MINIMUM_REASONS
+            or row.get('manual_end')
+        ):
+            continue
+        start, end = span
+        if any(other[0] - reach < end and start < other[1] + reach for other in omitted_full):
+            candidates.append(row)
+    if not candidates:
+        return set()
+    before = {row['id']: row.get('home_hidden') for row in live if row.get('id')}
+    for row in candidates:
+        row['home_hidden'] = False
+    surviving_existing = {cid: row for cid, row in (existing or {}).items() if cid not in omitted}
+    keep_settled(with_short_beside_hidden(live, surviving_existing), surviving_existing, now)
+    return {row['id'] for row in live if row.get('id') and row.get('home_hidden') != before.get(row['id'])}
+
+
 def with_short_beside_hidden(rows, existing):
     """A builder pass's rows, with ``hide_short_beside`` (then ``hide_fragments`` and ``hide_short_chains`` under
     the fragment filter) applied while short conversations are listed."""
