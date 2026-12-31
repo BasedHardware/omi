@@ -23370,5 +23370,53 @@
     "useLocationInChatDesc": "Share your location with Omi chat and web search for local answers like weather and nearby places.",
     "@useLocationInChatDesc": {
         "description": "Settings toggle subtitle explaining how chat uses device location."
+    },
+    "pairingTurnBluetoothOn": "Turn Bluetooth On",
+    "@pairingTurnBluetoothOn": {
+        "description": "Android pairing screen. Button opening the Android Bluetooth enable dialog."
+    },
+    "pairingAndroidBluetoothOff": "Bluetooth is off. Turn it on to find your Omi.",
+    "@pairingAndroidBluetoothOff": {
+        "description": "Android pairing screen. Shown when the phone radio is off."
+    },
+    "pairingBluetoothWaiting": "Omi will search as soon as Bluetooth is ready.",
+    "@pairingBluetoothWaiting": {
+        "description": "Android pairing screen. Shown during a Bluetooth power transition."
+    },
+    "pairingBluetoothUnavailable": "Check your phone’s Bluetooth settings and try again.",
+    "@pairingBluetoothUnavailable": {
+        "description": "Android pairing screen. Shown if the Bluetooth scanner cannot be used."
+    },
+    "pairingNearbyDevices": "Allow Nearby Devices",
+    "@pairingNearbyDevices": {
+        "description": "Android pairing headline asking for the Android 12+ Nearby Devices permission."
+    },
+    "pairingNearbyReason": "Omi needs this permission to find and connect to your wearable.",
+    "@pairingNearbyReason": {
+        "description": "Android pairing screen. Why Android 12+ needs Nearby Devices permission, before the system dialog."
+    },
+    "pairingLocationReason": "This version of Android needs Location access to find your Omi.",
+    "@pairingLocationReason": {
+        "description": "Android pairing screen. Why Android 11 and older need Location permission for Bluetooth discovery."
+    },
+    "pairingNearbySettings": "In Settings, tap Permissions and allow Nearby Devices for Omi.",
+    "@pairingNearbySettings": {
+        "description": "Android pairing screen. Recovery when Android no longer prompts for Nearby Devices."
+    },
+    "pairingLocationSettings": "In Settings, tap Permissions and allow Location for Omi while using the app.",
+    "@pairingLocationSettings": {
+        "description": "Android pairing screen. Recovery when Android no longer prompts for Location."
+    },
+    "pairingBluetoothOffTitle": "Turn on Bluetooth",
+    "@pairingBluetoothOffTitle": {
+        "description": "Android pairing screen headline about the phone’s Bluetooth state."
+    },
+    "pairingBluetoothWaitingTitle": "Waiting for Bluetooth",
+    "@pairingBluetoothWaitingTitle": {
+        "description": "Android pairing screen headline about the phone’s Bluetooth state."
+    },
+    "pairingBluetoothUnavailableTitle": "Bluetooth unavailable",
+    "@pairingBluetoothUnavailableTitle": {
+        "description": "Android pairing screen headline about the phone’s Bluetooth state."
     }
 }

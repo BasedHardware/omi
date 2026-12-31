@@ -18340,4 +18340,40 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get useLocationInChatDesc => '将您的位置与 Omi 聊天和网页搜索共享，以获取天气和附近地点等本地回答。';
+
+  @override
+  String get pairingTurnBluetoothOn => '开启蓝牙';
+
+  @override
+  String get pairingAndroidBluetoothOff => '蓝牙已关闭。请开启蓝牙以查找您的 Omi。';
+
+  @override
+  String get pairingBluetoothWaiting => '蓝牙就绪后，Omi 将立即开始搜索。';
+
+  @override
+  String get pairingBluetoothUnavailable => '请检查手机的蓝牙设置，然后重试。';
+
+  @override
+  String get pairingNearbyDevices => '允许附近的设备';
+
+  @override
+  String get pairingNearbyReason => 'Omi 需要此权限来查找并连接您的可穿戴设备。';
+
+  @override
+  String get pairingLocationReason => '此 Android 版本需要位置权限才能查找您的 Omi。';
+
+  @override
+  String get pairingNearbySettings => '在设置中点按“权限”，并允许 Omi 使用附近的设备。';
+
+  @override
+  String get pairingLocationSettings => '在设置中点按“权限”，并允许 Omi 在使用应用时获取位置信息。';
+
+  @override
+  String get pairingBluetoothOffTitle => '开启蓝牙';
+
+  @override
+  String get pairingBluetoothWaitingTitle => '正在等待蓝牙';
+
+  @override
+  String get pairingBluetoothUnavailableTitle => '蓝牙不可用';
 }

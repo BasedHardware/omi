@@ -88,3 +88,101 @@ def test_supplied_basic_respects_substituted_reader(monkeypatch):
         'renewal', enforce=True, byok_active=False, subscription=Subscription()
     )
     assert answer.reason == 'paid_renewal_grace'
+
+
+@pytest.fixture
+def batch(monkeypatch):
+    from tests.unit.cloud_admission_enrollment import enroll_percent
+    from utils import funded_processing
+    from utils.batch_pipeline.admission import DispatchPath, batch_admission
+
+    monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'true')
+    monkeypatch.setenv('STT_CAP_OFFLINE_ENFORCEMENT', 'true')
+    enroll_percent(monkeypatch, 100)
+    assert not sub.cloud_admission_enabled('renewal')
+    assert sub.cloud_admission_upload_scope('renewal', phone_first=True) == 'percent'
+    monkeypatch.setattr(sub, 'time', Mock(time=lambda: NOW))
+    monkeypatch.setattr(funded_processing, 'consent_allows', lambda uid: True)
+    monkeypatch.setattr(sub.credits, 'enabled', lambda: False)
+    monkeypatch.setattr(sub.cloud_admission_grace, 'read_funding', Mock(return_value=(None, None, None)))
+    db = Mock()
+    monkeypatch.setattr(sub.users_db, 'db', db)
+    read = db.collection.return_value.document.return_value.get
+
+    monkeypatch.setenv('SUBSCRIPTION_LAUNCH_DATE', '2020-01-01')
+
+    def dispatch(plan='unlimited', end=NOW - 60, used=180_000, error=False, **kwargs):
+        stored = Subscription(plan=plan, current_period_end=end, **kwargs)
+        read.return_value.to_dict.return_value = {'subscription': stored.model_dump()}
+        if error:
+            read.side_effect = TimeoutError
+        monkeypatch.setattr(
+            sub.user_usage_db, 'get_monthly_usage_stats_since', lambda *args: {'transcription_seconds': used}
+        )
+        answer = batch_admission({'owner_id': 'renewal'}, 1, 'deepgram', path=DispatchPath.BATCH_GPU)
+        read.assert_called_once()
+        return answer
+
+    return dispatch
+
+
+def test_percentage_batch_renewal(batch):
+    assert batch() == (True, 'entitled')
+
+
+@pytest.mark.parametrize(
+    'kwargs',
+    [
+        {'plan': 'basic'},
+        {'cancel_at_period_end': True},
+        {'status': 'inactive'},
+        {'end': NOW - 86400},
+        {'end': NOW - 86401},
+        {'end': 0},
+        {'plan': 'plus', 'used': 90000},
+    ],
+)
+def test_percentage_batch_exhausted(batch, kwargs):
+    assert batch(**kwargs) == (False, 'allowance_exhausted')
+
+
+@pytest.mark.parametrize('kwargs', [{'end': None}, {'plan': 'plus', 'used': 89999}])
+def test_percentage_batch_paid_limit(batch, kwargs):
+    assert batch(**kwargs) == (True, 'entitled')
+
+
+def test_percentage_batch_read_failure(batch):
+    assert batch(error=True) == (False, 'allowance_unavailable')
+
+
+@pytest.mark.parametrize('percent,used', [(0, 180_000), (100, 17999)])
+def test_batch_skips_renewal_outside_scope_or_before_exhaustion(monkeypatch, batch, percent, used):
+    from tests.unit.cloud_admission_enrollment import enroll_percent
+
+    enroll_percent(monkeypatch, percent)
+    renewal = Mock()
+    monkeypatch.setattr(sub, '_renewing_plan', renewal)
+    assert batch(used=used) == ((True, 'entitled') if used < 18000 else (False, 'allowance_exhausted'))
+    renewal.assert_not_called()
+
+
+def test_percentage_canceled_stored_plan(batch):
+    # A supplied provider status can be terminal even though the persisted
+    # SubscriptionStatus enum only contains active and inactive.
+    stored = Subscription(plan='unlimited', current_period_end=NOW - 60).model_copy(update={'status': 'canceled'})
+    answer = sub.resolve_transcription_allowance(
+        'renewal',
+        subscription=Subscription(),
+        stored_subscription=stored,
+        byok_active=False,
+        usage={'transcription_seconds': 180_000},
+    )
+    assert not answer.managed and answer.reason == 'plan_allowance_exhausted'
+
+
+def test_percentage_supplied_basic_read_failure(monkeypatch, batch):
+    monkeypatch.setattr(sub.users_db, 'get_cached_existing_user_subscription', Mock(side_effect=TimeoutError))
+    answer = sub.resolve_transcription_allowance(
+        'renewal', subscription=Subscription(), byok_active=False, usage={'transcription_seconds': 180_000}
+    )
+    assert not answer.managed and answer.reason == 'allowance_unavailable'

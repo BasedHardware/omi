@@ -1,9 +1,11 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/pages/settings/sign_out.dart';
+import 'package:omi/utils/analytics/adapters/posthog_adapter.dart';
 import 'package:omi/utils/analytics/analytics_adapter.dart';
 import 'package:omi/utils/analytics/analytics_choice.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
@@ -30,6 +32,36 @@ void main() {
   });
 
   tearDown(AnalyticsManager.resetForTesting);
+
+  test('a cached legacy email backfills email once per account', () async {
+    const channel = MethodChannel('posthog_flutter');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final updates = <Map>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'identify' && call.arguments['userProperties'] != null) {
+        updates.add(call.arguments['userProperties'] as Map);
+      }
+      return call.method == 'distinctId' ? SharedPreferencesUtil().uid : null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    const email = 'a@example.org';
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(r'_ph_lastset_a:$email', 's:$email');
+    final adapter = PostHogAnalyticsAdapter(apiKey: 'test');
+    AnalyticsManager.configure(adapter);
+    await AnalyticsManager.init();
+    for (final uid in ['a', 'b']) {
+      SharedPreferencesUtil().uid = uid;
+      AnalyticsManager().bindIdentity(uid);
+      AnalyticsManager().setUserProperty(r'$email', email);
+      AnalyticsManager().setUserProperty(r'$email', email);
+      await adapter.deliver(eventName: 'Test', properties: {});
+    }
+    expect(updates, [
+      {'email': email},
+      {r'$email': email, 'email': email},
+    ]);
+  });
 
   test('init returns when the analytics SDK hangs', () async {
     final adapter = _FakeAnalyticsAdapter(hangInit: true);

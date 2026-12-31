@@ -13031,5 +13031,17 @@
     "batteryFirstChargeFullValue": "כ־45–60 דקות",
     "batteryFirstChargeUnplugTip": "בזמן טעינה, ייתכן שהקריאה תישאר מוסתרת עד שתוציא לרגע את ה־Omi מהמטען.",
     "useLocationInChat": "שימוש במיקום בצ'אט",
-    "useLocationInChatDesc": "שתף את המיקום שלך עם הצ'אט של Omi ועם חיפוש באינטרנט כדי לקבל תשובות מקומיות כמו מזג אוויר ומקומות בסביבה."
+    "useLocationInChatDesc": "שתף את המיקום שלך עם הצ'אט של Omi ועם חיפוש באינטרנט כדי לקבל תשובות מקומיות כמו מזג אוויר ומקומות בסביבה.",
+    "pairingTurnBluetoothOn": "הפעלת Bluetooth",
+    "pairingAndroidBluetoothOff": "ה-Bluetooth כבוי. הפעל אותו כדי למצוא את ה-Omi שלך.",
+    "pairingBluetoothWaiting": "ברגע שה-Bluetooth יהיה מוכן, Omi יתחיל לחפש.",
+    "pairingBluetoothUnavailable": "בדוק את הגדרות ה-Bluetooth בטלפון שלך ונסה שוב.",
+    "pairingNearbyDevices": "אפשר מכשירים בקרבת מקום",
+    "pairingNearbyReason": "Omi זקוק להרשאה הזו כדי למצוא את המכשיר הלביש שלך ולהתחבר אליו.",
+    "pairingLocationReason": "הגרסה הזו של Android דורשת גישה למיקום כדי למצוא את ה-Omi שלך.",
+    "pairingNearbySettings": "בהגדרות, הקש על הרשאות ואפשר מכשירים בקרבת מקום עבור Omi.",
+    "pairingLocationSettings": "בהגדרות, הקש על הרשאות ואפשר גישה למיקום עבור Omi בזמן השימוש באפליקציה.",
+    "pairingBluetoothOffTitle": "הפעלת ה-Bluetooth",
+    "pairingBluetoothWaitingTitle": "ממתין ל-Bluetooth",
+    "pairingBluetoothUnavailableTitle": "ה-Bluetooth אינו זמין"
 }

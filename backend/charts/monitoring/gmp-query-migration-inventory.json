@@ -7396,6 +7396,239 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
+      "expression": "count(count by (machine, state) (max by (machine, state) (omi_batch_pipeline_census_state_observed_at_seconds) > (time() - 1800)))",
+      "file": "dashboards/general/omi-weekly-reliability.json",
+      "issues": [],
+      "metrics": [
+        "omi_batch_pipeline_census_state_observed_at_seconds"
+      ],
+      "owner_title": "Weekly Reliability & Hidden Debt",
+      "owner_uid": "omi-weekly-reliability",
+      "panel": {
+        "id": 2,
+        "title": "Census stock coverage"
+      },
+      "pointer": "/panels/1/targets/0/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "max(omi_batch_pipeline_census_registered_stocks)",
+      "file": "dashboards/general/omi-weekly-reliability.json",
+      "issues": [],
+      "metrics": [
+        "omi_batch_pipeline_census_registered_stocks"
+      ],
+      "owner_title": "Weekly Reliability & Hidden Debt",
+      "owner_uid": "omi-weekly-reliability",
+      "panel": {
+        "id": 2,
+        "title": "Census stock coverage"
+      },
+      "pointer": "/panels/1/targets/1/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "(0.005 - (sum(increase(omi_translation_errors_total{project_id=\"based-hardware\",cluster=~\"prod-omi-gke|__run__\",job=~\"prod-omi-backend-listen(-bulk)?|omi-cloud-run-application-metrics\"}[30d])) / ((sum(increase(omi_translation_requests_total{project_id=\"based-hardware\",cluster=~\"prod-omi-gke|__run__\",job=~\"prod-omi-backend-listen(-bulk)?|omi-cloud-run-application-metrics\"}[30d])) + sum(increase(omi_translation_errors_total{project_id=\"based-hardware\",cluster=~\"prod-omi-gke|__run__\",job=~\"prod-omi-backend-listen(-bulk)?|omi-cloud-run-application-metrics\"}[30d]))) > 0))) / 0.005",
+      "file": "dashboards/general/omi-weekly-reliability.json",
+      "issues": [],
+      "metrics": [
+        "omi_translation_errors_total",
+        "omi_translation_requests_total"
+      ],
+      "owner_title": "Weekly Reliability & Hidden Debt",
+      "owner_uid": "omi-weekly-reliability",
+      "panel": {
+        "id": 3,
+        "title": "Translation 30d error budget"
+      },
+      "pointer": "/panels/2/targets/0/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "(sum(increase(omi_fallback_total{from_mode=\"nllb\",to_mode=\"luna\"}[$__range])) / (sum(increase(omi_translation_requests_total[$__range])) > 0)) * 100",
+      "file": "dashboards/general/omi-weekly-reliability.json",
+      "issues": [
+        "dashboard variables/macros require explicit expansion before shadow"
+      ],
+      "metrics": [
+        "omi_fallback_total",
+        "omi_translation_requests_total"
+      ],
+      "owner_title": "Weekly Reliability & Hidden Debt",
+      "owner_uid": "omi-weekly-reliability",
+      "panel": {
+        "id": 4,
+        "title": "NLLB \u2192 Luna fallback share"
+      },
+      "pointer": "/panels/3/targets/0/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum by (symptom) (max by (symptom, cause, age) (last_over_time(omi_stuck_people{cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\"}[2h]) and on (instance, symptom) (last_over_time(omi_stuck_people_observed_at_seconds{cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\"}[2h]) == on (symptom) group_left () max by (symptom) (last_over_time(omi_stuck_people_observed_at_seconds{cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\"}[2h])))))",
+      "file": "dashboards/general/omi-weekly-reliability.json",
+      "issues": [],
+      "metrics": [
+        "omi_stuck_people",
+        "omi_stuck_people_observed_at_seconds"
+      ],
+      "owner_title": "Weekly Reliability & Hidden Debt",
+      "owner_uid": "omi-weekly-reliability",
+      "panel": {
+        "id": 11,
+        "title": "People with stuck recordings"
+      },
+      "pointer": "/panels/6/targets/0/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum by (cause) (max by (symptom, cause, age) (last_over_time(omi_stuck_people{cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",symptom=\"refused_upload\"}[2h]) and on (instance, symptom) (last_over_time(omi_stuck_people_observed_at_seconds{cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",symptom=\"refused_upload\"}[2h]) == on (symptom) group_left () max by (symptom) (last_over_time(omi_stuck_people_observed_at_seconds{cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",symptom=\"refused_upload\"}[2h])))))",
+      "file": "dashboards/general/omi-weekly-reliability.json",
+      "issues": [],
+      "metrics": [
+        "omi_stuck_people",
+        "omi_stuck_people_observed_at_seconds"
+      ],
+      "owner_title": "Weekly Reliability & Hidden Debt",
+      "owner_uid": "omi-weekly-reliability",
+      "panel": {
+        "id": 11,
+        "title": "People with stuck recordings"
+      },
+      "pointer": "/panels/6/targets/1/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum by (cause) (max by (symptom, cause, age) (last_over_time(omi_stuck_people{cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",symptom=\"held_upload\"}[2h]) and on (instance, symptom) (last_over_time(omi_stuck_people_observed_at_seconds{cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",symptom=\"held_upload\"}[2h]) == on (symptom) group_left () max by (symptom) (last_over_time(omi_stuck_people_observed_at_seconds{cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",symptom=\"held_upload\"}[2h])))))",
+      "file": "dashboards/general/omi-weekly-reliability.json",
+      "issues": [],
+      "metrics": [
+        "omi_stuck_people",
+        "omi_stuck_people_observed_at_seconds"
+      ],
+      "owner_title": "Weekly Reliability & Hidden Debt",
+      "owner_uid": "omi-weekly-reliability",
+      "panel": {
+        "id": 11,
+        "title": "People with stuck recordings"
+      },
+      "pointer": "/panels/6/targets/2/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "max(omi_record_seal_oldest_age_seconds)",
+      "file": "dashboards/general/omi-weekly-reliability.json",
+      "issues": [],
+      "metrics": [
+        "omi_record_seal_oldest_age_seconds"
+      ],
+      "owner_title": "Weekly Reliability & Hidden Debt",
+      "owner_uid": "omi-weekly-reliability",
+      "panel": {
+        "id": 12,
+        "title": "Oldest waiting recording by stage"
+      },
+      "pointer": "/panels/7/targets/0/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "max(omi_record_wal_handoff_oldest_age_seconds)",
+      "file": "dashboards/general/omi-weekly-reliability.json",
+      "issues": [],
+      "metrics": [
+        "omi_record_wal_handoff_oldest_age_seconds"
+      ],
+      "owner_title": "Weekly Reliability & Hidden Debt",
+      "owner_uid": "omi-weekly-reliability",
+      "panel": {
+        "id": 12,
+        "title": "Oldest waiting recording by stage"
+      },
+      "pointer": "/panels/7/targets/1/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "(sum by (journey) (increase(omi_journey_terminal_total{outcome=\"success\"}[1h])) / sum by (journey) (increase(omi_journey_terminal_total{outcome=~\"success|failure\"}[1h]))) and on (journey) (sum by (journey) (increase(omi_journey_terminal_total{outcome=~\"success|failure\"}[1h])) > 0)",
+      "file": "dashboards/general/omi-weekly-reliability.json",
+      "issues": [],
+      "metrics": [
+        "omi_journey_terminal_total"
+      ],
+      "owner_title": "Weekly Reliability & Hidden Debt",
+      "owner_uid": "omi-weekly-reliability",
+      "panel": {
+        "id": 13,
+        "title": "Journey terminal success rate"
+      },
+      "pointer": "/panels/8/targets/0/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum by (provider) (increase(omi_live_stt_accepted_total{job=\"backend-listen-metrics\"}[1h]))",
+      "file": "dashboards/general/omi-weekly-reliability.json",
+      "issues": [],
+      "metrics": [
+        "omi_live_stt_accepted_total"
+      ],
+      "owner_title": "Weekly Reliability & Hidden Debt",
+      "owner_uid": "omi-weekly-reliability",
+      "panel": {
+        "id": 22,
+        "title": "Live STT provider mix & failures"
+      },
+      "pointer": "/panels/12/targets/0/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "(sum(increase(omi_live_stt_terminal_total{outcome=\"failure\"}[1h])) / clamp_min(sum(increase(omi_live_stt_accepted_total[1h])), 1)) and (sum(increase(omi_live_stt_accepted_total[1h])) > 0)",
+      "file": "dashboards/general/omi-weekly-reliability.json",
+      "issues": [],
+      "metrics": [
+        "omi_live_stt_accepted_total",
+        "omi_live_stt_terminal_total"
+      ],
+      "owner_title": "Weekly Reliability & Hidden Debt",
+      "owner_uid": "omi-weekly-reliability",
+      "panel": {
+        "id": 22,
+        "title": "Live STT provider mix & failures"
+      },
+      "pointer": "/panels/12/targets/1/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "(sum(increase(omi_fallback_total{job=\"backend-listen-metrics\",component=\"stt_selection\",outcome=\"exhausted\"}[1h])) / clamp_min(sum(increase(omi_listen_accepted_total{job=\"backend-listen-metrics\"}[1h])), 1)) and (sum(increase(omi_listen_accepted_total{job=\"backend-listen-metrics\"}[1h])) > 0)",
+      "file": "dashboards/general/omi-weekly-reliability.json",
+      "issues": [],
+      "metrics": [
+        "omi_fallback_total",
+        "omi_listen_accepted_total"
+      ],
+      "owner_title": "Weekly Reliability & Hidden Debt",
+      "owner_uid": "omi-weekly-reliability",
+      "panel": {
+        "id": 22,
+        "title": "Live STT provider mix & failures"
+      },
+      "pointer": "/panels/12/targets/2/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum by (outcome, platform) (rate(omi_sync_upload_total[1h]))",
+      "file": "dashboards/general/omi-weekly-reliability.json",
+      "issues": [],
+      "metrics": [
+        "omi_sync_upload_total"
+      ],
+      "owner_title": "Weekly Reliability & Hidden Debt",
+      "owner_uid": "omi-weekly-reliability",
+      "panel": {
+        "id": 23,
+        "title": "Client upload admission outcomes"
+      },
+      "pointer": "/panels/13/targets/0/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
       "expression": "100 * sum(increase(omi_live_session_transcript_outcome_total{job=\"backend-listen-metrics\",outcome=\"transcribed\"}[$__rate_interval])) / clamp_min(sum(increase(omi_live_session_transcript_outcome_total{job=\"backend-listen-metrics\",outcome=~\"transcribed|no_transcript\"}[$__rate_interval])), 1)",
       "file": "dashboards/gke/backend-listen.json",
       "issues": [
@@ -8223,7 +8456,7 @@
   ],
   "counts": {
     "explicit_bridge": 10,
-    "query_consumers": 537
+    "query_consumers": 551
   },
   "schema_version": 1,
   "source": "repository, not live Grafana export"

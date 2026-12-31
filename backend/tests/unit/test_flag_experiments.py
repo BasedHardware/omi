@@ -532,6 +532,19 @@ def stored_experiment(state):
     return json.loads(state['rule']['payload'])['experiment']
 
 
+@pytest.mark.parametrize('arms', [('control=50', 'test=50'), ('control=1', 'test=3')])
+def test_start_does_not_warn_at_or_above_quarter_share(flag_cli, capsys, arms):
+    assert start('--arms', *arms) == 0
+    assert 'Warning:' not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize('arms, multiplier', [(('control=10', 'test=90'), '2.78x'), (('a=3', 'b=1', 'c=1'), '1.30x')])
+def test_start_warns_about_uneven_split_without_blocking(flag_cli, capsys, arms, multiplier):
+    assert start('--arms', *arms) == 0
+    warning = capsys.readouterr().err
+    assert 'Warning:' in warning and multiplier in warning and '50/50' in warning
+
+
 def test_one_command_starts_an_experiment_the_server_can_serve(flag_cli):
     assert (
         start('--arms', 'control=20', 'test=80', '--audience', 'wearers', '--arm-payload', 'test={"title": "Hi"}') == 0
@@ -574,6 +587,12 @@ def test_one_command_starts_an_experiment_the_server_can_serve(flag_cli):
 def test_audience_options(flag_cli, options, audience):
     assert start(*options) == 0
     assert stored_experiment(flag_cli).get('audience', {}) == audience
+
+
+def test_expired_paywall_exclusion_warns_without_blocking_start(flag_cli, capsys):
+    assert start('--outside-paywall-test', 'hard_position=2020-01-01T00:00:00Z') == 0
+    assert 'hard_position has expired' in capsys.readouterr().err
+    assert flag_cli['rule']['active']
 
 
 def test_a_start_under_150_people_a_day_is_refused_unless_a_reason_is_given(flag_cli, capsys):

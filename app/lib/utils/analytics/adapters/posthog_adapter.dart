@@ -237,6 +237,13 @@ class PostHogAnalyticsAdapter
     await Posthog().identify(userId: userId, userProperties: properties, userPropertiesSetOnce: once);
   }
 
+  // Normalize before the manager's per-account cache and for direct SDK adapter callers.
+  static Map<String, Object> personProperties(Map<String, Object> properties) {
+    final email = properties[r'$email'];
+    if (email is! String || email.trim().isEmpty || properties.containsKey('email')) return properties;
+    return {...properties, 'email': email};
+  }
+
   @override
   void identify({required String userId, Map<String, Object>? userProperties}) {
     _identityChanged(userId);
@@ -247,7 +254,7 @@ class PostHogAnalyticsAdapter
       _background(() => _identify(userId));
     } else {
       _lastIdentifiedUserId = userId;
-      _background(() => _identify(userId, userProperties));
+      _background(() => _identify(userId, personProperties(userProperties)));
     }
   }
 

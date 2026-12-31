@@ -260,6 +260,9 @@ func (e batchComputeEndpoint) pull(w http.ResponseWriter, r *http.Request, body 
 		batchComputeError(w, batchComputeStatus(err))
 		return
 	}
+	if leases == nil {
+		leases = []batchLeaseWire{}
+	}
 	writeBatchCompute(w, http.StatusOK, map[string]any{"version": batchComputeVersion, "leases": leases})
 }
 

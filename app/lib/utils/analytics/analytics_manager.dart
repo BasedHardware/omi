@@ -474,21 +474,18 @@ class AnalyticsManager {
   void _setUserPropertiesBatch(Map<String, dynamic> properties) =>
       PlatformService.executeIfSupported(PlatformService.isAnalyticsSupported, () {
         final adapter = _adapter;
-        if (adapter == null) return;
-        // If the SDK silently drops the identify call we must not cache it as
-        // sent — that would suppress every retry once the SDK is ready.
-        if (!adapter.isInitialized) return;
+        // Only cache properties once the SDK can accept identify calls.
+        if (adapter == null || !adapter.isInitialized) return;
         final uid = _preferences.uid;
         if (!_trackingEnabled || !_identityKnown || uid.isEmpty || uid != _boundIdentity) return;
-        final coerced = <String, Object>{};
-        properties.forEach((k, v) {
-          final c = _coerceProperty(v);
-          if (c != null) coerced[k] = c;
-        });
-        if (coerced.isEmpty) return;
+        var normalized = <String, Object>{
+          for (final e in properties.entries)
+            if (_coerceProperty(e.value) case final value?) e.key: value,
+        };
         final fresh = <String, Object>{};
         final pending = <String, String>{};
-        coerced.forEach((k, v) {
+        if (adapter is PostHogAnalyticsAdapter) normalized = PostHogAnalyticsAdapter.personProperties(normalized);
+        normalized.forEach((k, v) {
           final cacheKey = '$uid:$k';
           final serialized = _serializePersonPropertyValue(v);
           if (_lastSentPersonProperty[cacheKey] == serialized) return;
@@ -496,12 +493,14 @@ class AnalyticsManager {
           pending[cacheKey] = serialized;
         });
         if (fresh.isEmpty) return;
+        // Keep this batch’s explicit email alongside a fresh $email even if the cache filtered it out.
+        if (adapter is PostHogAnalyticsAdapter && fresh.containsKey(r'$email') && normalized['email'] != null) {
+          fresh['email'] = normalized['email']!;
+        }
         try {
           adapter.identify(userId: uid, userProperties: fresh);
-          pending.forEach((cacheKey, serialized) {
-            _lastSentPersonProperty[cacheKey] = serialized;
-            _persistPersonPropertyCacheEntry(cacheKey, serialized);
-          });
+          _lastSentPersonProperty.addAll(pending);
+          pending.forEach(_persistPersonPropertyCacheEntry);
         } catch (_) {}
       });
 
