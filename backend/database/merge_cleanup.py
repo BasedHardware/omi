@@ -6,11 +6,13 @@ from google.cloud import firestore
 from prometheus_client import Counter
 
 from database import archive_links
+from database.conversation_finalization_schema import (
+    MERGE_CLEANUP_OWED_AT as SINCE,
+    MERGE_OWNER_DELETED_AT as DELETED,
+    MERGE_RESULT_MISSING_AT as MISSING,
+)
 
 OWED = 'cleanup_owed'
-DELETED = 'merge_owner_deleted_at'
-SINCE = 'merge_cleanup_owed_at'
-MISSING = 'merge_result_missing_at'
 INTERVAL = timedelta(hours=6)
 MAX_RESULTS = 16
 REASONS = ('error', 'refused_listing', 'refused_claims', 'refused_destination', 'refused_merge')

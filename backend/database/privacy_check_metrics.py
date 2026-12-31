@@ -218,10 +218,10 @@ def _merge_cleanup_unavailable() -> None:
 
 def observe_merge_cleanup(client, now) -> None:
     """Only unfinished source reviews carry this timestamp. Read the initial review time independently of the next check."""
-    from database import conversation_merge_jobs, merge_cleanup
+    from database import conversation_finalization_schema as schema
 
     def measure(field):
-        pending = client.collection(conversation_merge_jobs.COLLECTION).order_by(field)
+        pending = client.collection(schema.FINALIZATION_JOBS_COLLECTION).order_by(field)
         first = next(iter(pending.select([field]).limit(1).stream(timeout=5, retry=None)), None)
         if first is None:
             return 0, 0
@@ -229,9 +229,9 @@ def observe_merge_cleanup(client, now) -> None:
         return age, pending.count().get(timeout=5, retry=None)[0][0].value
 
     try:
-        all_work = measure(merge_cleanup.SINCE)
-        deleted = measure(merge_cleanup.DELETED) if all_work[1] else (0, 0)
-        absent = measure(merge_cleanup.MISSING) if all_work[1] else (0, 0)
+        all_work = measure(schema.MERGE_CLEANUP_OWED_AT)
+        deleted = measure(schema.MERGE_OWNER_DELETED_AT) if all_work[1] else (0, 0)
+        absent = measure(schema.MERGE_RESULT_MISSING_AT) if all_work[1] else (0, 0)
         for reason, (age, count) in [
             ('merge_cleanup', all_work),
             ('merge_owner_deleted', deleted),
