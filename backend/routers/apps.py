@@ -1614,12 +1614,14 @@ def get_app_details(
     http_request: Request = None,  # pyright: ignore[reportArgumentType]  # FastAPI injects Request; direct callers omit it
     response: Response = None,  # pyright: ignore[reportArgumentType]  # injected by FastAPI
 ):
-    app = app_for_viewer(get_available_app_by_id_with_reviews(app_id, uid), uid)
-    if not app:
+    record = get_available_app_by_id_with_reviews(app_id, uid)
+    app = app_for_viewer(record, uid)
+    if not record or not app:
         raise HTTPException(status_code=404, detail='App not found')
 
     if response is not None and app.enabled:
-        access = requested_access(app.model_dump(mode='json'))
+        # The viewer projection hides server addresses that identify the tools.
+        access = requested_access(record)
         grant = app_state.get_app_grants(uid, [app_id]).get(app_id)
         if grant is None or access - grant:
             response.headers['X-App-Access-Review'] = json.dumps(sorted(access))
@@ -2676,14 +2678,9 @@ async def mcp_oauth_callback(code: str, state: str):
 
     # A newer retry can rotate PKCE while exchange/discovery is in flight.
     # Compare and commit atomically; a stale callback must not approve or enable.
+    serialized_tools = _serialize_chat_tools_for_firestore(tools)
     committed = await run_blocking(
-        db_executor,
-        complete_mcp_oauth_authorization,
-        app_id,
-        uid,
-        oauth_tokens,
-        resolved_url,
-        _serialize_chat_tools_for_firestore(tools),
+        db_executor, complete_mcp_oauth_authorization, app_id, uid, oauth_tokens, resolved_url, serialized_tools
     )
     if not committed:
         return HTMLResponse(
@@ -2695,8 +2692,11 @@ async def mcp_oauth_callback(code: str, state: str):
     await run_blocking(db_executor, invalidate_approved_apps_cache)
     await run_blocking(db_executor, invalidate_popular_apps_cache)
 
-    # Auto-enable the app for the user
-    await run_blocking(db_executor, enable_app, uid, app_id, access=requested_access(app_data))
+    # Bind the initial grant to the discovery result this callback committed.
+    access = requested_access(
+        {**app_data, 'chat_tools': serialized_tools, 'external_integration': {**ext, 'mcp_server_url': resolved_url}}
+    )
+    await run_blocking(db_executor, enable_app, uid, app_id, access=access)
 
     tool_count = len(tools)
     tool_names = ', '.join(escape(t.name) for t in tools)
