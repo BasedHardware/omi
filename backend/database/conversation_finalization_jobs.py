@@ -57,7 +57,7 @@ from database.conversation_terminal_title import (
     kept_row_terminal_update,
     user_time_zone,
 )
-from database.firestore_transaction_retry import run_with_transaction_contention_retry
+from database.firestore_transaction_retry import run_with_transaction_contention_retry, transaction_with_safe_rollback
 from database import transcript_pointer
 from database.firestore_index_registry import (
     FINALIZATION_OLDEST_NONTERMINAL_QUERY,
@@ -72,6 +72,7 @@ from database.firestore_index_registry import (
 from database.people_stats_cache import invalidate_people_stats_cache
 from models.client_processing import PROJECTION_FAMILY_FIELDS
 from database.conversation_idle_policy import deferred_reacquirable, idle_open_available, idle_open_claim_at
+from utils.conversations import recording_state
 from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL, python_owns_finalization
 from models.conversation_continuity import continuation_timeout
 from config.finalization_notes import admit_v2_notes
@@ -3106,7 +3107,7 @@ def defer_finalization_replay(candidate: dict[str, Any], *, firestore_client: An
         transaction.update(ref, updates)
         return True
 
-    return defer(client.transaction())
+    return defer(transaction_with_safe_rollback(client.transaction()))
 
 
 def get_stale_processing_orphan_candidates(
@@ -3119,17 +3120,11 @@ def get_stale_processing_orphan_candidates(
 ) -> dict[str, Any]:
     """Return a bounded window of processing orphans, including terminal-job rows.
 
-    Eligibility is bounded by the authoritative, server-owned admission fence
-    ``processing_admitted_at`` — never caller-controlled ``created_at``. A bare
-    ``processing`` row with no job or a terminal job, which is not ``deferred``, is:
-
-    * returned with ``legacy=False`` when its admission age exceeds
-      ``stale_after`` (a genuine crash orphan ready for exactly one terminal), and
-    * returned with ``legacy=True`` when it predates the admission stamp (a
-      stranded legacy row the caller must migrate by stamping the fence, never
-      terminalized on first sight).
-
-    Fresh admissions under ``stale_after`` are filtered out and never returned.
+    Only Python-owned, non-deferred rows with no job or a terminal job qualify.
+    Use the server's processing_admitted_at fence, never caller-controlled created_at.
+    Skip fresh admissions and return stale ones with legacy=False for one terminal.
+    A missing admission stamp means legacy=True. Stamp the fence on first sight
+    before considering that row for terminalization.
 
     The cross-user sweep is a single-equality ``collection_group`` query on
     ``status == 'processing'``. A single-field equality query is served by
@@ -3192,7 +3187,11 @@ def get_stale_processing_orphan_candidates(
             if uid is None:
                 continue
             data = snapshot.to_dict() or {}
-            if not python_owns_finalization(data) or any(data.get(key) for key in ('deleted', 'discarded', 'deferred')):
+            if (
+                recording_state.owns_audio(data)
+                or not python_owns_finalization(data)
+                or any(data.get(key) for key in ('deleted', 'discarded', 'deferred'))
+            ):
                 continue
             admitted_at = parse_timestamp(data.get('processing_admitted_at'))
             if admitted_at is not None and admitted_at > cutoff:

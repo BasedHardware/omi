@@ -264,7 +264,7 @@ func TestWorkerPurgesRefusedStaging(t *testing.T) {
 		switch r.Method {
 		case http.MethodGet:
 			prefix := r.URL.Query().Get("prefix")
-			if !slices.Contains(prefixes, prefix) || r.URL.Query().Get("versions") != "true" {
+			if !slices.Contains(prefixes, strings.Replace(prefix, "/session-held/owners/", "/session-staging/owners/", 1)) || r.URL.Query().Get("versions") != "true" {
 				t.Errorf("unexpected purge scope: %q", prefix)
 				w.WriteHeader(http.StatusBadRequest)
 				return

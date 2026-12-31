@@ -156,17 +156,23 @@ func (s SessionObjects) Stored(ctx context.Context, a queue.Admitting, chunks []
 
 func (s SessionObjects) copyOf(ctx context.Context, loc address, generation int64) (session.StagedCopy, error) {
 	object, err := s.Objects.Get(loc.bucket, loc.name).Generation(generation).
-		Fields("generation", "temporaryHold", "eventBasedHold").Context(ctx).Do()
+		Fields("generation", "temporaryHold", "eventBasedHold", "metadata").Context(ctx).Do()
 	if failure, ok := errors.AsType[*googleapi.Error](err); ok && failure.Code == http.StatusNotFound {
 		return session.NoCopy, nil
 	}
 	if err != nil {
 		return session.NoCopy, ErrStorageCall
 	}
-	if underHold(object) {
+	if !underHold(object) {
+		return session.CopyStored, nil
+	}
+	// Support can add a legal hold to an existing allowance hold.
+	_, legal := object.Metadata["legal_hold_owner"]
+	_, kept := object.Metadata["mux-keep"]
+	if object.TemporaryHold && !object.EventBasedHold && object.Metadata["mux-held-audio"] == "chief-20261223" && !legal && !kept {
 		return session.CopyHeld, nil
 	}
-	return session.CopyStored, nil
+	return session.CopyBarred, nil
 }
 
 // OpenResult reads the result object for a chunk.
@@ -182,6 +188,9 @@ func (s SessionObjects) reference(a queue.Admitting, key session.IdempotencyKey,
 	if err != nil || fragment != "" || !validSessionKey(key) || ref.Generation <= 0 ||
 		s.Objects == nil || loc.bucket != s.Bucket {
 		return address{}, ErrObjectRef
+	}
+	if !result && loc.name == heldPrefix(s.audioName(a, key)) {
+		return loc, nil
 	}
 	name, ok := strings.CutPrefix(loc.name, s.prefix(a.Tenant(), key))
 	if !ok || (!result && name != "audio") || (result && !validSessionResultName(name)) {
@@ -238,5 +247,8 @@ func (s SessionObjects) deleteSessionObject(ctx context.Context, a queue.Admitti
 	if err != nil {
 		return err
 	}
+	if !result && loc.name != s.audioName(a, key) {
+		return ErrObjectRef
+	} // held copies leave only through the purge gate
 	return s.deleteGeneration(ctx, loc, ref.Generation, true)
 }

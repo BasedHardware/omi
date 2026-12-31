@@ -1,3 +1,11 @@
+GO_RECORDING_STATE_READS: "false"
+GO_OWNER_RETRY: "false"
+GO_OWNER_RETRY_DAILY_HOURS: "1"
+GO_ALLOWANCE_COLDLINE_COPY_ENABLED: "false"
+GO_RECORD_SEAL: "false"
+GO_RECORDING_SHADOW: "false"
+SYNC_PART_CUSTODY: "false"
+SYNC_PART_TRANSCRIBE: "false"
 environment: dev
 image:
   digest: ""
@@ -27,6 +35,10 @@ intake:
   tlsSecret: ""
   edgeSecret: ""
   bucket: ""
+  # Source locations only. Python controls the retained-record cohort.
+  recordPrivateBucket: ""
+  recordRegionalBucket: ""
+  recordDerivedBucket: ""
   namespace: ""
   computeAudience: ""
   computeSubject: ""

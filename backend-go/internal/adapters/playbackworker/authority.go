@@ -35,6 +35,8 @@ type Config struct {
 	Clock       clock.Clock
 	OnDemand    bool
 	MaxAttempts int
+
+	ObserveDamage func()
 }
 
 // New verifies the runtime encoder and constructs a worker for synchttp.AudioMergeUnit.
@@ -130,7 +132,7 @@ func sourceAllowed(get readVersion, j job, id string, d doc) (bool, error) {
 	return true, nil
 }
 
-func readRow(get readVersion, j job, id string) (doc, time.Time, error) {
+func (s store) readRow(get readVersion, j job, id string) (doc, time.Time, error) {
 	ref, err := docstore.Doc("users", j.UID, "conversations", id)
 	if err != nil {
 		return nil, time.Time{}, err
@@ -152,14 +154,12 @@ func readRow(get readVersion, j job, id string) (doc, time.Time, error) {
 			return nil, v, err
 		}
 	}
-	if err := audiospans.Expand(d); err != nil {
-		return nil, v, pb.ErrInvalid
-	}
+	audiospans.ForPlayback(d, s.ObserveDamage)
 	return d, v, nil
 }
 
-func loadRows(tx *docstore.Tx, j job) (snapshot, error) {
-	d, v, err := readRow(tx.GetVersion, j, j.Conversation)
+func (s store) loadRows(tx *docstore.Tx, j job) (snapshot, error) {
+	d, v, err := s.readRow(tx.GetVersion, j, j.Conversation)
 	if err != nil {
 		return snapshot{}, err
 	}
@@ -182,7 +182,7 @@ func loadRows(tx *docstore.Tx, j job) (snapshot, error) {
 		if _, ok := out.versions[rid]; ok {
 			continue
 		}
-		recording, version, err := readRow(tx.GetVersion, j, rid)
+		recording, version, err := s.readRow(tx.GetVersion, j, rid)
 		if err != nil {
 			return snapshot{}, err
 		}
@@ -213,7 +213,7 @@ func (s store) load(ctx context.Context, c apix.Call, j job) (snapshot, error) {
 			return err
 		}
 		var e error
-		out, e = loadRows(tx, j)
+		out, e = s.loadRows(tx, j)
 		return e
 	})
 	if err != nil {
@@ -245,7 +245,7 @@ func (s store) check(ctx context.Context, c apix.Call, b *build, update doc) err
 		if err := s.admit(tx, b.UID); err != nil {
 			return err
 		}
-		if e := b.checkVersions(tx); e != nil {
+		if e := s.checkVersions(tx, b); e != nil {
 			return e
 		}
 		if update == nil {
@@ -259,9 +259,9 @@ func (s store) check(ctx context.Context, c apix.Call, b *build, update doc) err
 	})
 }
 
-func (b *build) checkVersions(tx *docstore.Tx) error {
+func (s store) checkVersions(tx *docstore.Tx, b *build) error {
 	for id, v := range b.versions {
-		row, current, e := readRow(tx.GetVersion, b.job, id)
+		row, current, e := s.readRow(tx.GetVersion, b.job, id)
 		if e != nil {
 			return e
 		}

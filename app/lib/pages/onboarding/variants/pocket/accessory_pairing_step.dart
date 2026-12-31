@@ -93,6 +93,7 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
         .track('Onboarding Accessory Picker', properties: accessoryPickAnalytics(pick)),
   )..addListener(_onFlow);
   bool _left = false;
+  AccessoryPairingPhase? _lastHapticPhase;
 
   /// Read up front: leaving the step releases a pick from [dispose], where the context is gone.
   OnboardingProvider? _onboarding;
@@ -120,9 +121,15 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
   void _onFlow() {
     if (!mounted) return;
     setState(() {});
-    if (_flow.phase == AccessoryPairingPhase.connected) {
-      OmiHaptics.success();
-      Future.delayed(const Duration(milliseconds: 900), () => _leave(widget.onConnected));
+    final phase = _flow.phase;
+    if (phase != _lastHapticPhase) {
+      _lastHapticPhase = phase;
+      if (phase == AccessoryPairingPhase.connected) {
+        unawaited(OmiHaptics.success());
+        Future.delayed(const Duration(milliseconds: 900), () => _leave(widget.onConnected));
+      } else if (phase == AccessoryPairingPhase.failed) {
+        unawaited(OmiHaptics.error());
+      }
     }
   }
 

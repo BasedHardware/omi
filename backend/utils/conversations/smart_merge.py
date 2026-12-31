@@ -922,10 +922,8 @@ def _cleanup_donor(uid: str, donor_id: str, donor: Mapping[str, Any], survivor_i
             )
     if needs_copy:
         copy_sync_bridge_audio(uid, donor_id, survivor_id)
-        audio_files = conversations_db.create_audio_files_from_chunks(uid, survivor_id)
-        if audio_files:
-            files_payload = [audio_file.dict() for audio_file in audio_files]
-            conversations_db.update_conversation(uid, survivor_id, {'audio_files': files_payload})
+        files_payload = conversations_db.rebuild_playback_list(uid, survivor_id, caller='smart_merge')
+        if files_payload:
             if is_audio_merge_dispatch_enabled():
                 enqueue_conversation_artifact_build(
                     uid, survivor_id, compute_audio_files_fingerprint(files_payload), caller='smart_merge'
@@ -1096,10 +1094,7 @@ def _refresh_claimed(
             raise SmartMergeIncomplete('processing_checkpoint_fenced')
     try:
         # Reprocess never re-embeds; the merged occasion must be findable as a whole.
-        from utils.conversations.demand_processing import lazy_enrichment_enabled
-
-        if not lazy_enrichment_enabled(uid):
-            save_structured_vector(uid, processed)
+        save_structured_vector(uid, processed)
     except _DEFERRED_EXTERNAL_WRITES as error:
         record_conversation_smart_merge_refresh('deferred')
         raise processing_hold.ProcessingDeferred(

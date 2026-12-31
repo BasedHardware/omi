@@ -1556,6 +1556,7 @@ class TestVoiceMessageRuntimeErrorHandling:
         fakes['utils.retrieval.graph'].execute_graph_chat_stream = MagicMock()
         fakes['utils.log_sanitizer'].sanitize = lambda v: v
         fakes['database.redis_db'].r = MagicMock()
+        fakes['database.redis_db'].get_async_redis_client = MagicMock()
         fakes['database.chat'].add_message = MagicMock()
         fakes['database.chat'].get_messages = MagicMock(return_value=[])
         fakes['database.chat'].get_chat_session = MagicMock(return_value=None)

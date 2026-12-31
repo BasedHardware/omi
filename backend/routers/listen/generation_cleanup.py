@@ -5,7 +5,8 @@ from __future__ import annotations
 import asyncio
 import logging
 from contextlib import asynccontextmanager
-from typing import Any, AsyncIterator, Coroutine
+from datetime import timedelta
+from typing import Any, AsyncIterator, Callable, Coroutine
 
 from database.server_batch_audio import close_server_batch_audio
 from utils.conversations import lifecycle
@@ -13,6 +14,85 @@ from utils.executors import start_background_task
 from utils.observability.recording_rotation import record_rotation
 
 logger = logging.getLogger(__name__)
+
+TERMINAL_FINALIZATION_STATUSES = frozenset(
+    {
+        'missing',
+        'deferred',
+        'completed',
+        'dead_letter',
+        'terminal',
+        'duplicate_finalization',
+        'already_finalizing',
+    }
+)
+
+
+async def seal_rotated(
+    controller: Any,
+    *,
+    final: bool = False,
+    record_outcome: Callable[[str], None] = record_rotation,
+    attempts_limit: int = 3,
+    backoff_seconds: int = 30,
+    vad_rotations: Any = None,
+) -> None:
+    """Seal retired recordings until admitted, stopping on terminal or drained-empty rows."""
+    archive = getattr(getattr(controller.host, 'receiver', None), 'raw_archive', None)
+    for conversation_id, pending in list(controller._unsealed_rotations.items()):
+        if not final and controller.clock() < pending.due:
+            continue
+        sealed = False
+        controller._last_seal_disposition.pop(conversation_id, None)
+        try:
+            if archive is not None:
+                await archive.finish_recording(conversation_id)
+            if pending.timeout_rollover:
+                sealed = await controller._finalize_isolated(
+                    controller.process_conversation, conversation_id, stage='lifecycle_rollover'
+                )
+            else:
+                sealed = await controller._seal_rotated_recording(conversation_id)
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:
+            record_outcome('seal_failed')
+            logger.warning('event=v3_recording_rotation outcome=seal_failed type=%s', type(error).__name__)
+        disposition = controller._last_seal_disposition.pop(conversation_id, None)
+        if sealed:
+            controller._unsealed_rotations.pop(conversation_id, None)
+            controller._batch_producer_tokens.pop(conversation_id, None)
+            # Quiet server-batch rollovers seal here even with v3 duration rotation disabled.
+            if not pending.timeout_rollover:
+                record_outcome('rotated')
+            if (
+                vad_rotations is not None
+                and (cohort := getattr(getattr(controller.host, 'receiver', None), 'edge_vad_cohort', None)) is not None
+            ):
+                vad_rotations.labels(cohort).inc()
+            continue
+        if disposition == 'terminal':
+            # Missing, deleted, discarded, locked, deferred, foreign-owned, or already-finalized: stop retrying.
+            controller._unsealed_rotations.pop(conversation_id, None)
+            controller._batch_producer_tokens.pop(conversation_id, None)
+            continue
+        if disposition == 'teardown_empty' and not final:
+            # Drained empty server-batch row: wait for disconnect teardown instead of polling every 120s.
+            controller._unsealed_rotations.pop(conversation_id, None)
+            controller._teardown_empty_rotations[conversation_id] = pending
+            continue
+        pending.attempts += 1
+        owned_timeout = pending.timeout_rollover and controller.batch_producer_token(conversation_id) is not None
+        if final or (pending.attempts >= attempts_limit and not owned_timeout):
+            controller._unsealed_rotations.pop(conversation_id, None)
+            # Teardown still calls archive.close() and needs the token to retry a failed drain.
+            if not owned_timeout:
+                controller._batch_producer_tokens.pop(conversation_id, None)
+            record_outcome('handed_off')
+            continue
+        record_outcome('seal_retry')
+        backoff = min(pending.attempts, attempts_limit - 1)
+        pending.due = controller.clock() + timedelta(seconds=backoff_seconds * 2 ** (backoff - 1))
 
 
 async def _schedule(work: Coroutine[Any, Any, None], *, wait: bool) -> None:

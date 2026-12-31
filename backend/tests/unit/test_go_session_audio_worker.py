@@ -231,7 +231,11 @@ def test_saver_resumes_a_partial_walk_after_one_second(monkeypatch, sessions):
     monkeypatch.setattr(PAID, 'ensure_credit', lambda: events.append('credit'))
     monkeypatch.setattr(stop, 'wait', wait)
     worker.run(stop, PAID)
-    assert events[:3] == ['credit', 1, 'credit']
+    assert events[0] == 'credit' and events[2] == 'credit'
+    if sessions:
+        assert events[1] == 1
+    else:
+        assert 5 <= events[1] <= 10
     assert 60 <= events[3] <= 70
 
 

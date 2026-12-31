@@ -267,17 +267,15 @@ def test_live_window_marker_excludes_request_from_prerecorded_error_metric():
     assert mod.PRERECORDED_REQUESTS.labels(status='error')._value.get() == before + 1
 
 
-@pytest.mark.parametrize('packing,expected', [(False, 'backfill'), (True, 'live')])
-def test_legacy_stream_marker_promoted_only_with_packing(monkeypatch, packing, expected):
-    app, mod, _, engine = _make_app_with_mocks()
-    monkeypatch.setattr(mod, '_packing_enabled', packing)
+def test_legacy_stream_marker_stays_on_backfill(monkeypatch):
+    app, _, _, engine = _make_app_with_mocks()
     submitted = AsyncMock(return_value={'text': 'ok', 'timestamp': {}})
-    monkeypatch.setattr(mod, 'submit_audio', submitted)
+    monkeypatch.setattr(engine, 'submit', submitted)
     response = TestClient(app).post(
         '/v1/transcribe', files={'file': ('audio.wav', _make_wav_bytes())}, headers={'X-Omi-STT-Surface': 'live-stream'}
     )
     assert response.status_code == 200
-    assert submitted.await_args.kwargs['lane'] == expected
+    assert submitted.await_args.kwargs['lane'] == 'backfill'
 
 
 @pytest.mark.asyncio

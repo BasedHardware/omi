@@ -95,6 +95,7 @@ import 'package:omi/services/capture/lead_agent_voice_capture.dart';
 import 'package:omi/services/capture/live_finalize_gate.dart';
 import 'package:omi/services/capture/locked_uplink_park.dart';
 import 'package:omi/services/capture/optimistic_processing.dart';
+import 'package:omi/services/capture/pendant_button_mapping.dart';
 import 'package:omi/services/capture/speaker_suggestions.dart';
 import 'package:omi/services/capture/manual_live_labels.dart';
 import 'package:omi/services/services.dart';
@@ -2557,14 +2558,18 @@ class CaptureController extends ChangeNotifier
   /// the tap (end checkpoint).
   void _handleButtonEvent(String deviceId, int buttonState, {DeviceConnection? link, int? pendantEndPacket}) {
     final tutorial = deviceOnboardingProvider;
-    final doubleTapAsks = tutorial?.isOnboardingActive != true && SharedPreferencesUtil().doubleTapAsks;
-    if (doubleTapAsks && (buttonState == 1 || buttonState == 3 || buttonState == 5)) return;
+    final inTutorial = tutorial?.isOnboardingActive == true;
+    final mapping = SharedPreferencesUtil().pendantButtonMappingFor(enabled: !_omiButtonActionsDisabled);
+    if (!inTutorial && !_omiButtonActionsDisabled) {
+      if (mapping.actionForButtonState(buttonState) == PendantButtonAction.none) return;
+      if ((buttonState == 3 || buttonState == 5) && !mapping.acceptsLegacyLongPressAsk) return;
+    }
 
     unawaited(DebugLogManager.logEvent('pendant_button_event', {'state': buttonState}));
     _lockedPark.unpark('button');
     // Only an admitted capture transition may move the question UI. Raw
     // presses can be ignored (auto-submit grace / a reply already pending).
-    if (tutorial?.isOnboardingActive == true) {
+    if (inTutorial) {
       if (tutorial!.currentStep != DeviceOnboardingProvider.askQuestionStep) {
         if (buttonState == 1) _recordPendantVoiceQuestionDrop(PendantVoiceQuestionDroppedReason.tutorialConsumed);
         tutorial.onButtonEvent(buttonState);
@@ -2580,7 +2585,7 @@ class CaptureController extends ChangeNotifier
 
     // Omi button actions are disabled by the user: skip action handling but
     // onboarding (handled above) still receives button events regardless.
-    if (_omiButtonActionsDisabled && deviceOnboardingProvider?.isOnboardingActive != true) {
+    if (_omiButtonActionsDisabled && !inTutorial) {
       _recordPendantVoiceQuestionDrop(PendantVoiceQuestionDroppedReason.actionsDisabled);
       return;
     }
@@ -2590,56 +2595,10 @@ class CaptureController extends ChangeNotifier
       return;
     }
 
-    if (buttonState == (doubleTapAsks ? 2 : 1)) {
-      _toggleVoiceCommandSession(deviceId, link);
-      return;
-    }
-
-    // double tap
-    if (buttonState == 2) {
-      Logger.debug("Double tap detected");
-
-      if (_isProcessingButtonEvent) {
-        Logger.debug("Double tap: already processing, ignoring");
-        return;
-      }
-
-      final doubleTapAction = SharedPreferencesUtil().doubleTapAction;
-      // Just finished: nothing more to end, so no accepted tick.
-      if (doubleTapAction != 1 && doubleTapAction != 2 && !_finalizeGate.allowsDoubleTap) return;
-      _buttonPress++;
-      unawaited(_acknowledgeButton(deviceId, link));
-
-      if (doubleTapAction == 1) {
-        _togglePauseByDoubleTap(deviceId, link);
-      } else if (doubleTapAction == 2) {
-        // Star ongoing conversation (doesn't end it)
-        Logger.debug("Double tap: marking conversation for starring");
-        if (!isConversationMarkedForStarring) {
-          markConversationForStarring();
-          PlatformManager.instance.analytics.omiDoubleTap(feature: 'star_conversation');
-          HapticFeedback.mediumImpact();
-        } else {
-          // Toggle off if already marked
-          unmarkConversationForStarring();
-          PlatformManager.instance.analytics.omiDoubleTap(feature: 'unstar_conversation');
-          HapticFeedback.lightImpact();
-        }
-      } else {
-        // End conversation and process (default)
-        Logger.debug("Double tap: processing conversation");
-        PlatformManager.instance.analytics.omiDoubleTap(feature: 'process_conversation');
-        HapticFeedback.lightImpact(); // The tap's only feedback on the phone until the processing row.
-        unawaited(
-          forceProcessingCurrentConversation(manualFinish: true, pendantEndPacket: pendantEndPacket).catchError(
-            (Object error, StackTrace stack) => _reportDetachedCaptureError(
-              'capture_process_now',
-              error,
-              stack,
-            ),
-          ),
-        );
-      }
+    final action =
+        inTutorial && buttonState == 1 ? PendantButtonAction.askOmi : mapping.actionForButtonState(buttonState);
+    if (action != null) {
+      _dispatchPendantButtonAction(action, deviceId, link, pendantEndPacket: pendantEndPacket);
       return;
     }
 

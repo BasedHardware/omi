@@ -7,6 +7,7 @@ out of order. A piece whose audio cannot be saved gets a state on its row, never
 
 import io
 import logging
+import math
 import time
 import wave
 from collections import Counter as Tally
@@ -37,8 +38,10 @@ from database.audio_timeline import parse_span_blob_metadata
 from database.batch_account_authority_schema import account_recording_policy_denies
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed
 from database.batch_pipeline_store import FirestoreStore
+from database.conversation_disclosure import cut_windows
 from database.go_conversation_purge import GO_SESSION_BINDING
 from database.record_projection_rebuild import go_only as _go_only
+from database.recording_cuts import SEND_BLOCKED
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils import encryption
 from utils.batch_pipeline import go_session, go_session_audio_listing, piece_audio
@@ -70,16 +73,14 @@ SESSIONS = Counter(
 LISTINGS = Counter(
     'omi_go_session_audio_listings_total', 'Bucket listings made by Go Batch playable audio saves (class A operations)'
 )
-# What workerd records for a piece. ``conflict``: no free name within 5 ms; stored audio is left alone.
-# ``no_retained_text``: the conversation holds none of its words now. Both stay owed and are looked at again
-# whenever their session is saved. ``staged_missing`` is final: there is nothing left to save from.
-STATE = {'stored': 'saved', 'present': 'saved'}
+# What workerd records for a piece. ``conflict`` (no free name within 5 ms) and ``no_retained_text`` stay owed;
+# ``deleted_span`` settles as ``no_retained_text`` so permanently cut pieces never write or spin; ``send_blocked``
+# stays unsettled and owed until lifted; ``staged_missing`` is final.
+STATE = {'stored': 'saved', 'present': 'saved', 'deleted_span': 'no_retained_text'}
 # The states nobody looks at again, so every save that settles one leaves less to do.
 FINAL = ('stored', 'present', 'no_words', 'staged_missing')
-SETTLED = ('stored', 'present', 'no_words', 'no_retained_text', 'conflict', 'staged_missing')
-# The owed outcomes are asked for again; the others are final. ``merging``: a merge is running on the target.
-# ``target_changed``: the target was merged away or deleted while the audio was written.
-# ``handed_back``: the saver stored the pieces, and Cloud Run is asked to list them with the conversation's raw audio.
+SETTLED = ('stored', 'present', 'no_words', 'no_retained_text', 'deleted_span', 'conflict', 'staged_missing')
+# Owed outcomes are asked for again (``merging``, ``target_changed`` on merge/delete, ``handed_back`` to Cloud Run).
 OWED = ('blocked', 'failed', 'redirect_unresolved', 'merging', 'target_changed', 'handed_back')
 # Nothing may be saved: every piece of the session takes the outcome as its state.
 # ``row_sync_off``: the conversation itself says cloud sync is off, so audio stored there could not be played. Also one
@@ -108,7 +109,9 @@ MERGE_HOPS = 16
 BATCH = 50
 # A save ends here and workerd asks for the next one, because it holds a pool thread that may be held for 60 s.
 SAVE_SECONDS = 45
-for _outcome in (*SETTLED, 'row_sync_off', 'failed', 'erased'):
+for _outcome in ('equal', 'different', 'missing', 'gone', 'unreadable'):
+    CHECKED.labels(_outcome)
+for _outcome in (*SETTLED, 'send_blocked', 'row_sync_off', 'failed', 'erased'):
     PIECES.labels(_outcome)
 for _outcome in ('saved', 'unlisted', 'gate_busy', *REFUSED, *OWED, *(f'row_sync_off_{kind}' for kind in ROW_SYNC_OFF)):
     SESSIONS.labels(_outcome)
@@ -357,6 +360,63 @@ def _read_back(save, blob, opus, wav, start, parts, index, skipped, beside, pref
 # One look costs six document reads. The files of one recording that follow within this time share it.
 ALLOWED_SECONDS = 5
 
+CutBounds = tuple[tuple[tuple[float, float], ...], tuple[tuple[float, float], ...]]
+EMPTY_CUTS: CutBounds = ((), ())
+
+
+def _erasure_pending(row: dict | None) -> bool:
+    return bool(
+        row
+        and (row.get('v3_audio_erased') or row.get('v3_audio_purge_pending') or row.get('record_audio_removal_pending'))
+    )
+
+
+def _cut_bounds(rows: tuple[dict | None, ...]) -> CutBounds:
+    """Absolute epoch-second bounds of deleted and waiting-block spans across origin and target.
+
+    Validates every row through ``conversation_disclosure.cut_windows(..., playback=True)`` so
+    missing rows or malformed intervals in either list fail closed.
+    """
+    deleted: list[tuple[float, float]] = []
+    blocked: list[tuple[float, float]] = []
+    seen: set[int] = set()
+    for row in rows:
+        if not row:
+            raise ValueError('Missing conversation row')
+        if id(row) in seen:
+            continue
+        seen.add(id(row))
+        cut_windows(row, playback=True)
+        if row.get('deleted_spans'):
+            deleted.extend(
+                (a.timestamp(), b.timestamp())
+                for a, b in cut_windows({'deleted_spans': row['deleted_spans']}, playback=True)
+            )
+        if row.get(SEND_BLOCKED):
+            blocked.extend(
+                (a.timestamp(), b.timestamp()) for a, b in cut_windows({SEND_BLOCKED: row[SEND_BLOCKED]}, playback=True)
+            )
+    return tuple(deleted), tuple(blocked)
+
+
+def _cut_overlap(bounds: CutBounds, start: float, end: float) -> str | None:
+    """Whether half-open ``[start, end)`` overlaps a permanent deletion or waiting send-block span."""
+    deleted, blocked = bounds
+    if (deleted or blocked) and not (math.isfinite(start) and math.isfinite(end) and start < end):
+        raise BatchPrivacyBlocked('invalid_cut_spans')
+    if any(a < end and b > start for a, b in deleted):
+        return 'deleted_span'
+    if any(a < end and b > start for a, b in blocked):
+        return 'send_blocked'
+    return None
+
+
+def _assert_span_allowed(save) -> None:
+    span = getattr(save, 'current_span', None)
+    bounds = getattr(save, 'cut_bounds', None)
+    if span is not None and bounds is not None and (cut := _cut_overlap(bounds, span[0], span[1])):
+        raise BatchPrivacyBlocked(cut)
+
 
 def _allow_upload(save):
     """Check the live authorities again after staging, encoding and any wait for a slot."""
@@ -365,11 +425,13 @@ def _allow_upload(save):
         save.client, None, save.uid, conversation_ids=(save.origin, save.target), snapshots=snapshots, live=True
     )
     rows = snapshots['conversations']
-    row = rows[save.target]
+    origin_row, row = rows[save.origin], rows[save.target]
     if (
-        rows[save.origin].get(GO_SESSION_BINDING) != save.session
+        origin_row.get(GO_SESSION_BINDING) != save.session
         or not row
         or row.get('deleted')
+        or _erasure_pending(origin_row)
+        or _erasure_pending(row)
         or row.get('private_cloud_sync_enabled') is False
         or account_recording_policy_denies(snapshots['user'])
         or (
@@ -379,6 +441,12 @@ def _allow_upload(save):
         or (legal_holds.read_legal_hold(save.uid, firestore_client=save.client) or {}).get('active')
     ):
         raise BatchPrivacyBlocked('recording_privacy_changed')
+    try:
+        bounds = _cut_bounds((origin_row, row))
+    except (ValueError, OverflowError) as error:
+        raise BatchPrivacyBlocked('invalid_cut_spans') from error
+    save.cut_bounds = bounds
+    _assert_span_allowed(save)
 
 
 class SaverGuard:
@@ -406,6 +474,8 @@ class SaverGuard:
             self.before_check()
             _allow_upload(save)
             save.allowed_until = asked + ALLOWED_SECONDS
+        else:
+            _assert_span_allowed(save)
 
     def store(self, save, at, pcm, created, wav, start, parts, index):
         with self.slots:
@@ -482,8 +552,21 @@ class SaverGuard:
                 outcome = 'unreadable'
             try:
                 state, target, row = save.target_now()
+                cut_now = False
+                if target == save.target and row:
+                    origin_row = row if save.origin == save.target else _read_row(save.client, save.uid, save.origin)
+                    if _erasure_pending(origin_row) or _erasure_pending(row):
+                        cut_now = True
+                    else:
+                        try:
+                            bounds = _cut_bounds((origin_row, row))
+                            span = getattr(save, 'current_span', None)
+                            cut_now = span is not None and _cut_overlap(bounds, span[0], span[1]) is not None
+                        except (ValueError, OverflowError):
+                            cut_now = True
                 if (
                     state == 'gone'
+                    or cut_now
                     or save.policy()[0] == 'sync_off'
                     or (target == save.target and row and row.get('private_cloud_sync_enabled') is False)
                 ):
@@ -527,9 +610,26 @@ def _save_piece(save: 'Save', piece: dict) -> str | None:
     retained = piece_audio.retained_segments(save.row, save.segments, start, end, f'final:batch:{key}')
     if not retained:
         return 'no_retained_text'
+    parts = _parts(retained, piece['segments'])
+    if parts is None:
+        if cut := _cut_overlap(save.cut_bounds, start, end):
+            return cut
+    else:
+        kept_parts = []
+        saw_deleted = False
+        for a, b in parts:
+            part_cut = _cut_overlap(save.cut_bounds, start + a, start + b)
+            if part_cut == 'send_blocked':
+                return 'send_blocked'
+            if part_cut == 'deleted_span':
+                saw_deleted = True
+                continue
+            kept_parts.append((a, b))
+        if not kept_parts:
+            return 'deleted_span' if saw_deleted else 'no_retained_text'
+        parts = kept_parts
     if not piece['audio_uri']:
         return 'staged_missing'
-    parts = _parts(retained, piece['segments'])
     item = _Piece(
         segment_id=key,
         owner_id=save.uid,
@@ -552,18 +652,31 @@ def _save_piece(save: 'Save', piece: dict) -> str | None:
             return refusal
         save.level = level
         save.owe()
-        created = lambda blob: save.unchecked.append((key, blob))
         results = []
         save.reused_prefix = False
         for index, (at, pcm) in enumerate(cuts):
-            if save.guard:
-                result = save.guard.store(save, at, pcm, created, wav, start, parts, index)
-                if result is None:
-                    return None  # A partial piece stays owed. A retry will recognize the cuts already stored.
-            else:
-                result = save.store(at, pcm, created)
-                if result in REFUSED:
-                    return result
+            slice_span = (at, at + len(pcm) / 32000) if pcm else (start, end)
+            if cut := _cut_overlap(save.cut_bounds, slice_span[0], slice_span[1]):
+                if cut == 'send_blocked':
+                    return 'send_blocked'
+                continue
+
+            def created(blob, *, _span=slice_span):
+                save.unchecked.append((key, blob))
+                save.written_spans.append((key, blob, _span[0], _span[1]))
+
+            save.current_span = slice_span
+            try:
+                if save.guard:
+                    result = save.guard.store(save, at, pcm, created, wav, start, parts, index)
+                    if result is None:
+                        return None  # A partial piece stays owed. A retry will recognize the cuts already stored.
+                else:
+                    result = save.store(at, pcm, created)
+                    if result in REFUSED:
+                        return result
+            finally:
+                save.current_span = None
             results.append(result)
     except BatchPrivacyBlocked:
         raise
@@ -597,6 +710,8 @@ class Save:
     allowed_until = 0.0
     check_failed = False
     reused_prefix = False
+    cut_bounds: CutBounds = EMPTY_CUTS
+    current_span: tuple[float, float] | None = None
 
     def __init__(self, client, uid, session, origin, target, row, level, dry_run, deadline, last_try=False):
         self.last_try = last_try
@@ -608,6 +723,24 @@ class Save:
         self.obligation: str | None = None
         self.states: dict[str, str] = {}  # What is still to be recorded.
         self.unchecked: list[tuple[str, Any]] = []  # Written since the owner's settings were last read.
+        self.written_spans: list[tuple[str, Any, float, float]] = []  # Written since the last live cut check.
+
+    def allow_cut(self) -> None:
+        """Live cut-span and audio-erasure re-check for non-guard saves; fail closed on missing rows."""
+        if time.monotonic() >= self.allowed_until:
+            asked = time.monotonic()
+            origin_row = _read_row(self.client, self.uid, self.origin)
+            target_row = origin_row if self.target == self.origin else _read_row(self.client, self.uid, self.target)
+            if not origin_row or not target_row:
+                raise BatchPrivacyBlocked('recording_privacy_changed')
+            if _erasure_pending(origin_row) or _erasure_pending(target_row):
+                raise BatchPrivacyBlocked('recording_privacy_changed')
+            try:
+                self.cut_bounds = _cut_bounds((origin_row, target_row))
+            except (ValueError, OverflowError) as error:
+                raise BatchPrivacyBlocked('invalid_cut_spans') from error
+            self.allowed_until = asked + ALLOWED_SECONDS
+        _assert_span_allowed(self)
 
     def lines_of(self, row: dict) -> list[dict]:
         return _segments(self.uid, row)
@@ -619,7 +752,7 @@ class Save:
         return fetch_session_audio(self.artifacts, item)
 
     def store(self, start: float, pcm: bytes, created: Callable[[Any], None]) -> str:
-        return piece_audio.store(self.uid, self.target, start, pcm, self.level, created)
+        return piece_audio.store(self.uid, self.target, start, pcm, self.level, created, before_write=self.allow_cut)
 
     def owe(self) -> None:
         """Written before the first upload. A delete and a manual merge owe their own later erasures, but an account
@@ -671,6 +804,66 @@ class Save:
             return None
         return 'merging' if state == 'merging' else 'target_changed'
 
+    def _check_written_cuts(self, *, clear: bool = True) -> bool:
+        """Erase any generation uploaded during the cached-check window if a cut or erasure landed on origin/target.
+
+        Keeps each doomed generation in ``written_spans`` until its delete succeeds (or NotFound), and when
+        ``clear=False`` retains surviving spans until post-publish verification completes.
+        """
+        if not self.written_spans:
+            return False
+        origin_row = _read_row(self.client, self.uid, self.origin)
+        target_row = origin_row if self.target == self.origin else _read_row(self.client, self.uid, self.target)
+        if not origin_row or not target_row:
+            # A removed conversation row is erased by the session's purge obligation (respecting merges and holds).
+            return False
+        erase_all = _erasure_pending(origin_row) or _erasure_pending(target_row)
+        bounds: CutBounds = EMPTY_CUTS
+        if not erase_all:
+            try:
+                bounds = _cut_bounds((origin_row, target_row))
+            except (ValueError, OverflowError):
+                erase_all = True
+            else:
+                self.cut_bounds = bounds
+        doomed = []
+        surviving = []
+        for entry in self.written_spans:
+            _, _, start, end = entry
+            if erase_all or _cut_overlap(bounds, start, end) is not None:
+                doomed.append(entry)
+            else:
+                surviving.append(entry)
+        if not doomed:
+            if clear:
+                self.written_spans = []
+            return False
+        remaining = list(surviving)
+        erased_entries = []
+        try:
+            with storage.audio_purge_gate(self.uid):
+                for index, entry in enumerate(doomed):
+                    _, blob, _, _ = entry
+                    try:
+                        audio_purge.delete_generation(blob)
+                    except NotFound:
+                        pass
+                    except BaseException:
+                        remaining.extend(doomed[index:])
+                        raise
+                    erased_entries.append(entry)
+        finally:
+            self.written_spans = remaining if (not clear or len(erased_entries) < len(doomed)) else []
+            if erased_entries:
+                relist = 'skipped' if go_session_audio_listing.old_recording(self.row) else self._relist()
+                erased = {key for key, _, _, _ in erased_entries}
+                PIECES.labels('erased').inc(len(erased))
+                logger.info('event=go_session_audio outcome=erased_cut pieces=%d relist=%s', len(erased), relist)
+                for key in erased:
+                    if self.states.pop(key, None) == 'saved':
+                        self.counts['stored'] -= 1
+        return True
+
     def run(self, pieces) -> tuple[str, dict[str, str]]:
         """The outcome, and the piece states that are still to be recorded."""
         try:
@@ -683,9 +876,22 @@ class Save:
                     logger.error(
                         'event=go_session_audio outcome=cleanup_failed exception_type=%s', type(error).__name__
                     )
+            if self.written_spans:
+                try:
+                    self._check_written_cuts(clear=True)
+                except Exception as error:
+                    logger.error(
+                        'event=go_session_audio outcome=cleanup_failed exception_type=%s', type(error).__name__
+                    )
             raise
         if self.unchecked:
             self.check_owner()
+        if (
+            outcome not in ('merging', 'target_changed', *REFUSED)
+            and self.written_spans
+            and self._check_written_cuts(clear=True)
+        ):
+            outcome = 'blocked'
         return outcome, {} if outcome in ('merging', 'target_changed') else self.states
 
     def _run(self, pieces) -> str:
@@ -705,6 +911,8 @@ class Save:
             if result in REFUSED:
                 return self._moved() or result
             self.counts[result] += 1
+            if result == 'send_blocked':
+                continue
             if result != 'failed':
                 self.states[piece['key']] = STATE.get(result, result)
             # workerd never changes a saved piece, so one that may still be erased waits.
@@ -713,24 +921,35 @@ class Save:
             if len(ready) >= BATCH and not self.dry_run:
                 if moved := self._moved():
                     return moved
-                go_session.settle_audio(self.uid, self.session, ready, finished=False)
-                self.states = {key: state for key, state in self.states.items() if key in waiting}
+                if self._check_written_cuts(clear=False):
+                    return 'blocked'
+                ready = {key: state for key, state in self.states.items() if key not in waiting}
+                if ready:
+                    go_session.settle_audio(self.uid, self.session, ready, finished=False)
+                    self.states = {key: state for key, state in self.states.items() if key in waiting}
+                    self.written_spans = [e for e in self.written_spans if e[0] in waiting]
             advanced = advanced or result in FINAL
             if advanced and not self.dry_run and time.monotonic() >= self.deadline:
                 break
         if self.dry_run:
-            return 'saved'
+            return 'blocked' if self.counts['send_blocked'] else 'saved'
         # Every piece reads the settings before its upload, so only the last one written needs another look.
         refusal = self.check_owner()[0] if self.unchecked else None
         if moved := self._moved():
             return moved
         if refusal:
             return refusal
+        if self._check_written_cuts(clear=False):
+            return 'blocked'
         if self.check_failed:
             return 'failed'  # Keep the piece owed and leave the unchecked generation off the playback list.
+        if self.counts['send_blocked']:
+            return 'blocked'  # Keep waiting send_blocked_spans pieces unsettled and the session owed.
+        published = self._publish()
+        if self._check_written_cuts(clear=True):
+            return 'blocked'  # A cut raced _publish: erase overlapping generations and keep the session owed.
         if self.obligation is not None and not self.counts['failed']:
             session_audio_purge_jobs.retire(self.obligation)
-        published = self._publish()
         return 'failed' if self.counts['failed'] and published != 'handed_back' else published
 
     def _publish(self) -> str:
@@ -825,6 +1044,13 @@ def attempt(
         if outcome is None:
             try:
                 assert_batch_write_allowed(client, None, uid, conversation_ids=(target,), live=True)
+                origin_row = row if target == origin else _read_row(client, uid, origin)
+                if _erasure_pending(origin_row) or _erasure_pending(row):
+                    raise BatchPrivacyBlocked('recording_privacy_changed')
+                try:
+                    cut_bounds = _cut_bounds((origin_row, row))
+                except (ValueError, OverflowError) as error:
+                    raise BatchPrivacyBlocked('invalid_cut_spans') from error
                 if row.get('private_cloud_sync_enabled') is False:
                     kept, corrected = _correct(client, uid, session, origin, target, row, pieces, dry_run)
                     row = {**row, 'private_cloud_sync_enabled': True}
@@ -835,6 +1061,7 @@ def attempt(
                 else:
                     work = make(client, uid, session, origin, target, row, level, dry_run, deadline, last_try)
                     work.guard = guard
+                    work.cut_bounds = cut_bounds
                     counts = work.counts
                     outcome, states = work.run(pieces)
             except legal_holds.DestructiveOperationInProgress:

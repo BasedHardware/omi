@@ -239,6 +239,10 @@ if 'google.cloud.firestore_v1' not in sys.modules:
     # The lifecycle import now reaches FieldFilter at module scope; give the
     # google.cloud MagicMock a submodule instead of a bare attribute.
     sys.modules['google.cloud.firestore_v1'] = MagicMock()
+if 'google.cloud.exceptions' not in sys.modules:
+    _gcp_exc = ModuleType('google.cloud.exceptions')
+    _gcp_exc.NotFound = type('NotFound', (Exception,), {})
+    sys.modules['google.cloud.exceptions'] = _gcp_exc
 if not hasattr(sys.modules.setdefault('google.cloud', MagicMock()), 'tasks_v2'):
     sys.modules['google.cloud'].tasks_v2 = sys.modules['google.cloud.tasks_v2']
 sys.modules['utils.log_sanitizer'].sanitize = lambda x: x

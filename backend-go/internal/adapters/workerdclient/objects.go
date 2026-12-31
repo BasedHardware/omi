@@ -56,6 +56,10 @@ func (s *SessionObjects) prefix(owner, key string) (string, error) {
 // Fetch limits ciphertext before allocating, then verifies the authenticated chunk binding.
 func (s *SessionObjects) Fetch(ctx context.Context, owner, key string, ref Object, size int64) ([]byte, error) {
 	prefix, err := s.prefix(owner, key)
+	held := strings.Replace(prefix, "/session-staging/owners/", "/session-held/owners/", 1)
+	if ref.URI == "gs://"+s.bucket+"/"+held+"audio" {
+		prefix = held
+	}
 	if err != nil || ref.URI != "gs://"+s.bucket+"/"+prefix+"audio" || ref.Generation <= 0 || size <= 44 || size > 1800*32000+44 {
 		return nil, errors.New("invalid session audio reference")
 	}

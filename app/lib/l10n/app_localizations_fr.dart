@@ -605,6 +605,35 @@ class AppLocalizationsFr extends AppLocalizations {
       'Cela dissociera l\'appareil afin qu\'il puisse être connecté à un autre téléphone. Vous devrez aller dans Réglages > Bluetooth et oublier l\'appareil pour terminer le processus.';
 
   @override
+  String get deviceLastKnownLocation => 'Dernière position connue';
+
+  @override
+  String get deviceApproximateLocation => 'Dernière position approximative';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'Vu pour la dernière fois $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'Vu pour la dernière fois à l\'instant';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'Position enregistrée $when, avant la déconnexion';
+  }
+
+  @override
+  String get openInMaps => 'Ouvrir dans Plans';
+
+  @override
+  String get deviceSaveLastLocation => 'Enregistrer la dernière position';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'Autorisez l\'accès à la position pour voir où votre appareil se déconnectera la prochaine fois.';
+
+  @override
   String get deviceNotConnected => 'Appareil non connecté';
 
   @override
@@ -17590,6 +17619,118 @@ class AppLocalizationsFr extends AppLocalizations {
   String get cancelOfferConfirmKeep => 'Garder mon forfait';
 
   @override
+  String get cancelTrialTitle30 => '30 jours, gratuits';
+
+  @override
+  String get cancelTrialTitle45 => '15 jours de plus, gratuits';
+
+  @override
+  String get cancelTrialSub30 => 'Une semaine, ça passe vite. On vous offre le mois entier.';
+
+  @override
+  String get cancelTrialSub45 => 'Pas encore sûr ? Prenez votre temps, c\'est offert.';
+
+  @override
+  String get cancelTrialBadge => 'Offre unique';
+
+  @override
+  String get cancelTrialWas7 => '7 jours';
+
+  @override
+  String get cancelTrialWas30 => '30 jours';
+
+  @override
+  String get cancelTrialFree30 => '30 jours\ngratuits';
+
+  @override
+  String get cancelTrialFree45 => '45 jours\ngratuits';
+
+  @override
+  String get cancelTrialUnit => 'd\'Omi Pro';
+
+  @override
+  String get cancelTrialToday => '\$0 aujourd\'hui';
+
+  @override
+  String get cancelTrialTodayBody => 'Tout Pro reste débloqué.';
+
+  @override
+  String get cancelTrialReminder => 'Pas de surprise';
+
+  @override
+  String get cancelTrialReminderBody => 'Nous vous préviendrons 3 jours avant la fin.';
+
+  @override
+  String cancelTrialTermsYear(String date, String price) {
+    return 'Gratuit jusqu\'au $date, puis $price par an. Annulez à tout moment avant.';
+  }
+
+  @override
+  String cancelTrialTermsMonth(String date, String price) {
+    return 'Gratuit jusqu\'au $date, puis $price par mois. Annulez à tout moment avant.';
+  }
+
+  @override
+  String get cancelTrialAccept30 => 'Obtenir 30 jours gratuits';
+
+  @override
+  String get cancelTrialAccept45 => 'Obtenir 15 jours gratuits de plus';
+
+  @override
+  String cancelPaidTitleMonth(String price) {
+    return 'Votre prochain mois pour $price';
+  }
+
+  @override
+  String get cancelPaidTitleYear => 'Nous vous offrons la moitié de la prochaine année';
+
+  @override
+  String get cancelPaidSubtitle => 'Gardez Omi Pro et tous vos avantages.';
+
+  @override
+  String cancelPaidAcceptMonth(String price) {
+    return 'Obtenir un mois à $price';
+  }
+
+  @override
+  String get cancelPaidAcceptYear => 'Profiter de 6 mois gratuits';
+
+  @override
+  String get cancelPaidFreeYear => '6 mois\ngratuits';
+
+  @override
+  String get cancelPaidUnitYear => 'sur votre prochaine année d’abonnement';
+
+  @override
+  String get cancelPaidUnitMonth => 'pour un mois complet d’Omi Pro';
+
+  @override
+  String cancelPaidTodayYear(String date) {
+    return 'Votre abonnement est payé jusqu’au $date.';
+  }
+
+  @override
+  String cancelPaidTodayMonth(String price, String date) {
+    return 'Votre mois à $price commence le $date.';
+  }
+
+  @override
+  String get cancelPaidFact => 'Tout reste accessible';
+
+  @override
+  String get cancelPaidFactBody => 'Conservez toutes les fonctionnalités d’Omi Pro.';
+
+  @override
+  String cancelPaidTermsMonth(String price, String date, String renewal, String renewalDate) {
+    return '$price le $date, puis $renewal par mois à partir du $renewalDate. Résiliez à tout moment.';
+  }
+
+  @override
+  String cancelPaidTermsYear(String price, String date, String renewal, String renewalDate) {
+    return '$price pour l’année le $date, puis $renewal par an à partir du $renewalDate. Résiliez à tout moment.';
+  }
+
+  @override
   String get deviceCalendarTitle => 'Calendrier de l\'appareil';
 
   @override
@@ -18662,4 +18803,48 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get connectDotSetUp => 'Configurer dans Dot';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'Hors ligne · Mis à jour $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'Impossible d\'actualiser · Mis à jour $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'Dernière mise à jour : $time';
+  }
+
+  @override
+  String get batteryAfterFirstCharge => 'La batterie s\'affiche après la première charge (~20–30 min)';
+
+  @override
+  String get batteryChargingFirstReading => 'Batterie en charge · lecture dans ~20–30 min';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Lecture de la batterie';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'Le pourcentage de batterie de votre Omi devient fiable après sa première charge. D\'ici là, nous le masquons pour que vous ne voyiez pas un chiffre imprécis.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'Lecture fiable';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Environ 20 à 30 minutes sur le chargeur';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'Charge complète';
+
+  @override
+  String get batteryFirstChargeFullValue => 'Environ 45 à 60 minutes';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'Pendant la charge, la lecture peut rester masquée jusqu\'à ce que vous retiriez brièvement Omi du chargeur.';
 }

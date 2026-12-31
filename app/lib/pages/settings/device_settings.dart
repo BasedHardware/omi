@@ -11,6 +11,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/pages/capture/connect.dart';
+import 'package:omi/pages/conversation_detail/maps_util.dart';
 import 'package:omi/pages/conversations/on_the_way_page.dart';
 import 'package:omi/pages/settings/device/bee_audio_key_page.dart';
 import 'package:omi/pages/settings/device/device_catching_up_card.dart';
@@ -22,7 +23,9 @@ import 'package:omi/pages/home/omiglass_ota_update.dart';
 import 'package:omi/pages/onboarding/interactive_device_onboarding/interactive_device_onboarding_wrapper.dart';
 import 'package:omi/pages/settings/device/device_control_sheets.dart';
 import 'package:omi/pages/settings/device/device_info_groups.dart';
+import 'package:omi/pages/settings/device/device_last_seen_card.dart';
 import 'package:omi/pages/settings/device/device_live_sections.dart';
+import 'package:omi/pages/settings/device/first_charge_battery_sheet.dart';
 import 'package:omi/pages/settings/device/heard_today.dart';
 import 'package:omi/pages/episodes/episode_presentation.dart';
 import 'package:omi/pages/episodes/live_episode_page.dart';
@@ -42,6 +45,7 @@ import 'package:omi/services/capture/capture_mute_source.dart';
 import 'package:omi/services/devices.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/connectors/rayban_meta_connection.dart';
+import 'package:omi/services/capture/pendant_button_mapping.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/services/sync_health_watchdog.dart';
 import 'package:omi/ui/ui.dart';
@@ -62,10 +66,13 @@ import 'package:omi/utils/platform/platform_service.dart';
 /// the home-screen quick action, and (through the `ConnectedDevice` alias in
 /// `pages/home/device.dart`) the header battery pill.
 class DeviceSettings extends StatefulWidget {
-  const DeviceSettings({super.key, this.pendingWork});
+  const DeviceSettings({super.key, this.pendingWork, this.openMap = MapsUtil.launchMap});
 
   /// Defaults to the same shared server view used by Home and the bell.
   final PendingWorkStore? pendingWork;
+
+  /// Opens the phone's map app at the last seen location.
+  final void Function(double latitude, double longitude) openMap;
 
   @override
   State<DeviceSettings> createState() => _DeviceSettingsState();
@@ -226,13 +233,15 @@ class _DeviceSettingsState extends State<DeviceSettings> {
   }
 
   Future<void> _pickDoubleTapAction() async {
-    final action = await showDoubleTapActionSheet(context, current: SharedPreferencesUtil().doubleTapAction);
-    if (action == null || !mounted) return;
     final prefs = SharedPreferencesUtil();
-    if (prefs.doubleTapAsks != (action == 3)) {
+    final action = await showDoubleTapActionSheet(context, current: prefs.doubleTapAction);
+    if (action == null || !mounted) return;
+    final next = PendantButtonMapping.fromDoubleTapPreset(action);
+    if (prefs.pendantButtonMapping.askGesture != next.askGesture) {
       _maybeProvider<CaptureProvider>(context, listen: false)?.cancelActiveVoiceSession();
     }
-    setState(() => prefs.doubleTapAction = action);
+    await prefs.savePendantButtonMapping(next);
+    if (mounted) setState(() {});
   }
 
   Future<void> _findDevice(DeviceProvider provider) async {
@@ -760,6 +769,8 @@ class _DeviceSettingsState extends State<DeviceSettings> {
             isCharging: connected != null && provider.isCharging,
             showUnknownBattery: showUnknownBattery,
             batteryStuck: connected != null && provider.batteryReadingStuck,
+            awaitingFirstBatteryReading: connected != null && provider.awaitingFirstBatteryReading,
+            firmwareRevision: (paired ?? connected)?.firmwareRevision,
           ),
           if (deviceStreaming && canPause) ...[
             DeviceControlsGroup(paused: devicePaused, onToggle: () => _togglePause(capture)),
@@ -770,12 +781,17 @@ class _DeviceSettingsState extends State<DeviceSettings> {
           else
             OmiSettingsGroup(
               children: [
-                const DeviceDisconnectedMessage(),
-                OmiSettingsRow(
-                  key: const Key('connect_device_button'),
-                  leading: const FaIcon(FontAwesomeIcons.bluetooth),
-                  title: context.l10n.connectDevice,
-                  onTap: _openConnect,
+                DeviceLastSeenCard(deviceId: paired?.id ?? '', openMap: widget.openMap),
+                Column(
+                  children: [
+                    OmiSettingsRow(
+                      key: const Key('connect_device_button'),
+                      leading: const FaIcon(FontAwesomeIcons.bluetooth),
+                      title: context.l10n.connectDevice,
+                      onTap: _openConnect,
+                    ),
+                    if (DeviceLastSeenCard.needsLocation(paired?.id ?? '')) const DeviceLastSeenLocationRow(),
+                  ],
                 ),
               ],
             ),
@@ -816,6 +832,8 @@ extension _DeviceLiveSections on _DeviceSettingsState {
     required bool isCharging,
     required bool showUnknownBattery,
     bool batteryStuck = false,
+    bool awaitingFirstBatteryReading = false,
+    String? firmwareRevision,
   }) {
     const gap = SizedBox(height: OmiSpacing.xxl);
     return Builder(builder: (context) {
@@ -874,6 +892,14 @@ extension _DeviceLiveSections on _DeviceSettingsState {
                           isCharging: isCharging,
                           showUnknownBattery: showUnknownBattery,
                           batteryStuck: batteryStuck,
+                          awaitingFirstBatteryReading: awaitingFirstBatteryReading,
+                          onOpenFirstChargeBatteryInfo: awaitingFirstBatteryReading
+                              ? () => showFirstChargeBatterySheet(
+                                    context,
+                                    isCharging: isCharging,
+                                    firmwareRevision: firmwareRevision,
+                                  )
+                              : null,
                           heardTodaySeconds: _heardTodaySeconds(context),
                           onDeviceSeconds: local.onDeviceSeconds,
                           pipeline: pipeline,

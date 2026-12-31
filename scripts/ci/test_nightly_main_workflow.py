@@ -147,8 +147,8 @@ REMOVED_NIGHTLY_JOBS = {
 }
 ADDED_NIGHTLY_JOBS = {
     "repo-checks.yml": {"main-push-manifest"},
-    # SCA-9202: the proof job became a scope job, three shards and a slim gate.
-    "backend-emulator-proofs.yml": {"scope", "emulator-proofs-gate"},
+    # SCA-9202 split the proofs. SCA-11712 isolates the nightly release permission.
+    "backend-emulator-proofs.yml": {"scope", "emulator-proofs-gate", "publish-lifecycle"},
     # SCA-9202: pull requests and manual runs, and merge groups; neither starts in a nightly call.
     "backend-unit-tests.yml": {"backend-unit-shard-pr", "hermetic-e2e"},
 }
@@ -492,7 +492,7 @@ class WorkflowTests(unittest.TestCase):
             )
             for name in after:
                 if name in coordinators or name in added_jobs:
-                    # The job is push-only; the CI budget inventory owns its runner and frequency.
+                    # The CI budget inventory owns the runner and frequency of new jobs.
                     continue
                 for field in ("runs-on", "timeout-minutes"):
                     pattern = rf"(?m)^    {field}:.*$"

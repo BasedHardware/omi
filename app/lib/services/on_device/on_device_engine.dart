@@ -16,10 +16,21 @@ OnDeviceEngine selectOnDeviceEngine(
 }
 
 class OnDeviceWord {
-  const OnDeviceWord(this.text, this.start, this.end);
+  const OnDeviceWord(this.text, this.start, this.end, {this.join = false});
+  final bool join;
   final String text;
   final double start;
   final double end;
+}
+
+/// TinyASR marks punctuation and unspaced character units with join=true.
+String joinOnDeviceWords(Iterable<OnDeviceWord> words) {
+  final text = StringBuffer();
+  for (final word in words) {
+    if (text.isNotEmpty && !word.join) text.write(' ');
+    text.write(word.text.trim());
+  }
+  return text.toString();
 }
 
 class OnDeviceBatchResult {

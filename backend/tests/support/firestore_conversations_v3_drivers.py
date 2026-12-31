@@ -212,6 +212,7 @@ def entries():
                 'lease_token': (None, 'names the lease the allowance charge must match; adds no query shape'),
                 'lease_state': (None, 'the lease document the claim read; replaces a point read, adds no query shape'),
                 'pending_page': (None, 'rows the terminal scan read with this same pending query; adds no query shape'),
+                'interval_page': (None, 'skips deferred ids in the same ordered pending query, adds no query shape'),
                 'batch_gets': (False, 'batches indexed point reads of source rows; adds no query shape'),
                 'sibling_reads': (None, 'the pass allowance of held-sibling reads; adds no query shape'),
                 'settle_now': (None, 'the clock the held-sibling seed check reads; adds no query shape'),

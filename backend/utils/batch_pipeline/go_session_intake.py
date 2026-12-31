@@ -50,6 +50,7 @@ from utils.batch_pipeline.intake_support import (
     source_decode_context,
     sync_unavailable_response,
     start_response,
+    UnavailableBranch,
     upload_decoder,
 )
 from utils.capture.batch_coverage import covered_response
@@ -135,7 +136,7 @@ def count_record_refusal(owner):
         RECORD_REFUSALS.labels(owner).inc()
 
 
-def record_refusal(owner, branch):
+def record_refusal(owner, branch: UnavailableBranch):
     count_record_refusal(owner)
     return sync_unavailable_response(branch)
 

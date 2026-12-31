@@ -50,7 +50,7 @@ from utils.stt.live_rollout import (
 )
 from config.live_stt_gpu_fleet import parakeet_window_endpoint
 from utils.stt.live_health import health
-from utils.stt.language_policy import LiveLanguageProfile, prefer_hintable_soniox
+from utils.stt.language_policy import LiveLanguageProfile
 from utils.async_tasks import create_named_task
 from utils.byok import get_byok_key
 from utils.executors import sync_executor, run_blocking
@@ -999,15 +999,6 @@ def get_stt_service_for_language(
         multi_lang_enabled=multi_lang_enabled,
         surface=surface,
     )
-    if surface == STTServingSurface.STREAMING and prefer_hintable_soniox(
-        language_profile,
-        service_models(stt_service_models, surface=surface),
-        exclude,
-        lambda: _circuit_for_primary(STTService.soniox).cooldown_elapsed()
-        and _circuit_for_primary(STTService.soniox).account_cooldown_elapsed(),
-        preferred_service='parakeet' if prefer_window else preferred_service,
-    ):
-        return STTService.soniox, requested_language, 'soniox'
 
     def select(
         models: List[str] | Tuple[str, ...],

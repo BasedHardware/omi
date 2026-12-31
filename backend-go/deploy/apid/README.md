@@ -187,6 +187,13 @@ marks update-policy. A route graduates in the PR that deletes its handler, after
   change is made there and in Go.
 - The dev project's own Python backend and local Python return 404 or 405 for these routes.
   The public api.omiapi.com host forwards to the production load balancer.
+- Wave 2B `GET /v1/candidates/control` and `GET /v1/static-map` graduated on `2026-12-30`
+  (`SCA-10339` comment `01a2c867-16db-7574-a254-da002e67e9b9`): `6/6` ready `apid` pods serving
+  `1d988d65ba64` (`sha256:3368fcd9030b1df7a64cd9c35921ddef382a77c3e044364125e06df0257a47ed`,
+  including `#31632`) ran cleanly at 100% for over 4 hours (`2026-12-30T15:00Z`–`19:22Z`,
+  exceeding the 2 h Tier-1 window) with zero `5xx` responses (`p99 = 100 ms` on
+  `/v1/candidates/control`, `p99 = 900 ms` on `/v1/static-map`, well within Wave 2B's
+  `20000 ms` SLO) and zero matching `GET` requests on Cloud Run `backend`.
 
 ## Domain-unit waves
 
@@ -1182,3 +1189,61 @@ Only POST on `/v1/users/migration/batch-requests` splits between backend-sync an
 The original backend-sync rule remains below it for other methods and rollback. Observe
 against backend-sync at 10%, advance to 100% only after the gate passes, and plan to zero
 to remove just the POST rule.
+
+### Offline Go-default candidate (SCA-10339, R-20261230-02)
+
+Use the exact serving revisions. From the repo root, with a private scratch directory
+in `$D`, a fingerprinted Python-default URL map in `$D/saved.json`, and sanitized
+load balancer shapes in `$D/shapes.jsonl`. Active Go rules must already be method-scoped
+routeRules. A carried methodless Go path rule also takes OPTIONS, so re-plan those waves
+separately and take a fresh snapshot before attempting the inversion.
+
+```sh
+OMI_ROLE=all backend/.venv/bin/python backend-go/tools/routeburndown/python_routes.py > "$D/python.json"
+(cd backend-go && go run ./cmd/apid --dump-routes --mode=all) > "$D/go.json"
+cd backend-go/deploy/apid
+python3 wave_plan.py convert "$D/saved.json" --default-backend apid \
+  --apid "$D/go.json" --python "$D/python.json" > "$D/candidate.json"
+python3 wave_plan.py diff "$D/saved.json" "$D/candidate.json" --replay "$D/shapes.jsonl" \
+  --apid "$D/go.json" --python "$D/python.json"
+python3 graduate.py next --map "$D/saved.json" --apid "$D/go.json" --python "$D/python.json"
+```
+
+Each JSON line represents one distinct shape, e.g.
+`{"method":"GET","path":"/v1/conversations","query":"limit=1","headers":[["x-example","test"]]}`.
+Preserve routing-relevant query encoding, repeated fields and header presence. Use synthetic
+identifiers and no credentials. The replay compares weighted targets for the union of both dumps,
+rule boundaries, predicates and supplied shapes. Only an unknown path moving from the Python
+default to Go is exempt. Existing rules (including sync, integration, listen and Go slices)
+win first. One OPTIONS fallback protects preflights. Only dynamic siblings share a literal
+resource prefix, so unknown descendants of that prefix can still reach Python. Dark Go routes
+and other methods on known paths retain their old Python fallback. The generator refuses
+more than 90 templates, 900 rules or 900 predicates.
+
+This is an offline candidate only. Zero moves on samples cannot establish 24-hour coverage
+or HTTP 404 behavior. Release must verify complete 24-hour coverage, validate the map with
+Google, and retain the saved map for fingerprint-checked `restore`. Check the rendered release against the same inventories:
+
+```sh
+python3 wave_plan.py guard "$D/candidate.json" "$D/apid.yaml" --apid "$D/go.json" --python "$D/python.json"
+```
+
+For an apid default the guard regenerates the Python exceptions and checks routed units
+against the rendered allowlist. Missing dumps fail closed. The install workflow still needs
+to supply both dumps before the flip. Do not apply this candidate or bypass the guard.
+Python backfills remain open.
+
+`graduate.py list` shows every route. The weight is the highest observed slice, including
+wave query predicates. It does not prove whole-route graduation. Supply `--revision SHA`
+and `--evidence FILE` for traffic ranking and qualification. The private JSON input is
+`{"revision":"SHA","routes":{"GET /v3/memories":{"oracleGreen":true,"goRequests":10,"pythonRequests":0,"qualifiedAt":null}}}`.
+Use the merged oracle result for that revision. Registration in `parity/port_goldens/units.json`
+alone proves nothing. A UTC `qualifiedAt` attests **all** R-20261222-01 item 2 conditions,
+including the declared sample, time, safety and rollback checks. Null means checked and
+not yet qualified. Omission means unknown. At 24 hours after qualification, cleanup takes
+precedence over any new port. Set `cleanupVerified` only with evidence that both the switch
+and Python fallback are gone. The tool recommends work and grants no ramp or deletion authority.
+
+`test_prod_env.py` runs in the shared local and CI check manifest. It compares Helm output
+against the composed production overlay for backend, sync and integration, including Secret
+Manager references and versions. Live-only values still need serving-revision checks.

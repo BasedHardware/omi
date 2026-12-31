@@ -118,12 +118,6 @@ checks:
     lanes: ["local", "ci"]
     platforms: ["linux", "macos"]
     reason: "prove the worker Go compute-only primitive journals and refuses drift; fcntl keeps it POSIX-only; registered after the test sat unwired since it was added"
-  - id: worker-shadow-percent-only-tests
-    command: ["python3", ".github/scripts/test_worker_shadow_percent_only.py"]
-    triggers: [".github/scripts/worker_shadow_percent_only.py", ".github/scripts/worker_image_only.py", ".github/agent-docs/worker-shadow-percent.md", ".github/scripts/test_worker_shadow_percent_only.py", ".github/checks-manifest.yaml"]
-    lanes: ["local", "ci"]
-    platforms: ["linux", "macos"]
-    reason: "prove the worker shadow-percent primitive changes only its percent and journals the change; fcntl keeps it POSIX-only; registered after the test sat unwired since it was added"
   - id: firestore-missing-index-alert-tests
     command: ["python3", ".github/scripts/test_ensure_firestore_missing_index_alert.py"]
     triggers: [".github/scripts/ensure_firestore_missing_index_alert.py", ".github/scripts/ensure_monitoring_metric_alert_policy.py", ".github/workflows/gcp_backend.yml", ".github/scripts/test_ensure_firestore_missing_index_alert.py", ".github/checks-manifest.yaml"]
@@ -624,11 +618,34 @@ checks:
     triggers: [".github/workflows/firmware_release.yml", "omi/firmware/scripts/ci/**", ".github/scripts/check-release-process-guards.py", ".github/scripts/test_check_release_process_guards.py", ".github/scripts/git_bash.py", "codemagic.yaml", ".github/scripts/fixtures/codemagic_workflow_contract/**", "scripts/run-release-process-guard-tests.sh", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "#10351: the 94-test self-suite behind the release-process guard ran in no lane, so guard regressions accumulated silently until the suite itself was red on main"
-  - id: failure-class-retirement-author
-    command: ["python3", ".github/scripts/test_failure_class_retirement.py"]
-    triggers: [".github/scripts/failure_class_retirement.py", ".github/scripts/test_failure_class_retirement.py", ".github/workflows/repo-hygiene.yml", "scripts/failure-class", ".github/checks-manifest.yaml"]
+  # requires_pr_body below also makes main pushes judge each merged PR on its own and skips the
+  # nightly all-files run: both rules are about what one PR contains.
+  - id: oracle-judge-separation
+    command: ["python3", ".github/scripts/check_oracle_judge_separation.py", "--changed-files", "{changed_files}"]
+    triggers: ["backend-go/cmd/apidreplay/**", "backend-go/parity/port_goldens/snapshot.py", "backend-go/parity/port_goldens/test_harness.py", "backend-go/internal/api/**", "backend-go/internal/adapters/**", ".github/scripts/check_oracle_judge_separation.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
-    reason: "the weekly retirement author must refuse a truncated event feed; a short feed reports every class as instance-free, so the job would stay green while retiring nothing"
+    local: fast
+    ci_p90_s: 0.1
+    requires_pr_body: true
+    reason: "SCA-10339: a port must not edit the parity comparator in the same PR as the Go code it judges (#31283 changed replay_test.go alongside the handlers under test)"
+  - id: oracle-judge-separation-tests
+    command: ["python3", ".github/scripts/test_check_oracle_judge_separation.py"]
+    triggers: [".github/scripts/check_oracle_judge_separation.py", ".github/scripts/test_check_oracle_judge_separation.py", "backend-go/cmd/apidreplay/**", "backend-go/parity/port_goldens/*.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "the judge fence must keep refusing co-edits and keep naming files that exist"
+  - id: no-dual-backend-paired-patch
+    command: ["python3", ".github/scripts/check_dual_backend_paired_patch.py", "--base", "{base}", "--head", "{head}", "--pr-body-file", "{pr_body_file}"]
+    triggers: ["backend/routers/**", "backend-go/internal/api/**", ".github/scripts/check_dual_backend_paired_patch.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    local: fast
+    ci_p90_s: 0.8
+    requires_pr_body: true
+    reason: "R-20261230-02: no Python freeze, but one PR patches one backend per route domain (#31443 hand-patched conversations in both)"
+  - id: no-dual-backend-paired-patch-tests
+    command: ["python3", ".github/scripts/test_check_dual_backend_paired_patch.py"]
+    triggers: [".github/scripts/check_dual_backend_paired_patch.py", ".github/scripts/test_check_dual_backend_paired_patch.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "paired edits must fail while Python-only, Go-only, graduation and declared changes pass"
   - id: check-manifest-contract
     command: ["python3", ".github/scripts/test_run_checks.py"]
     triggers: ["all"]
@@ -799,27 +816,16 @@ checks:
     ci_p90_s: 0.15
     requires_pr_body: true
     reason: "changed paths determine required invariant citations"
-  - id: failure-class-protocol
-    command: ["python3", "scripts/failure-class", "validate", "--base", "{base}", "--head", "{head}", "--pr-body-file", "{pr_body_file}"]
-    triggers: ["all"]
+  - id: fix-pr-test-proof
+    command: ["python3", ".github/scripts/check_fix_pr_test_proof.py", "--base", "{base}", "--head", "{head}"]
+    triggers: ["backend/**", "backend-go/**", "app/**", "scripts/**", ".github/scripts/**"]
     lanes: ["local", "ci"]
-    local: fast
-    ci_p90_s: 0.25
-    requires_pr_body: true
-    reason: "fix commits declare a validated semantic failure class"
-  - id: failure-class-guard-artifact-ratchet
-    command: ["python3", ".github/scripts/check_failure_class_guard_ratchet.py", "--pr-body-file", "{pr_body_file}"]
-    triggers: ["all"]
+    reason: "report only, never fails: for a fix, says whether a changed test fails on an assertion once the production change is taken out. In CI this runs the unittest files; the backend, Go and mobile workflows run the rest with --runner"
+  - id: fix-pr-test-proof-tests
+    command: ["python3", ".github/scripts/test_check_fix_pr_test_proof.py"]
+    triggers: [".github/scripts/check_fix_pr_test_proof.py", ".github/scripts/test_check_fix_pr_test_proof.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
-    local: fast
-    ci_p90_s: 1.25
-    requires_pr_body: true
-    reason: "FC-split-mutation-authority was declared on 30 first-parent integration changes in the 90 days to Jul 24 2026 while its definition still listed evidence_prs [9365, 9597] and named no guard artifact; a recurring class must produce a reusable guard surface, not more paperwork"
-  - id: failure-class-guard-artifact-ratchet-tests
-    command: ["python3", ".github/scripts/test_check_failure_class_guard_ratchet.py"]
-    triggers: [".github/scripts/check_failure_class_guard_ratchet.py", ".github/scripts/test_check_failure_class_guard_ratchet.py", ".github/scripts/failure_class_guard_ratchet_allowlist.json", ".github/checks-manifest.yaml"]
-    lanes: ["local", "ci"]
-    reason: "the guard-artifact ratchet's counting window, threshold, allowlist shrink rule, and shallow-history skip must stay behaviorally covered"
+    reason: "the proof must not count compile, import or start-up errors, or write to the caller's checkout"
   - id: pr-head-repo
     command: ["python3", ".github/scripts/check_pr_head_repo.py"]
     triggers: ["all"]
@@ -831,11 +837,6 @@ checks:
     lanes: ["local", "ci"]
     platforms: ["linux", "macos"]
     reason: "the personal-fork guard must block only that fork and fail open when the head repository is unknown"
-  - id: failure-class-cli-tests
-    command: ["python3", "scripts/test_failure_class.py"]
-    triggers: ["scripts/failure-class", "scripts/test_failure_class.py", "scripts/git_test_env.py", ".github/failure-classes/**", ".github/failure-class-families.json", ".github/checks-manifest.yaml"]
-    lanes: ["local", "ci"]
-    reason: "the failure-class CLI is the registry's only schema authority; its hermetic tests had no blocking lane and had silently gone stale"
   - id: desktop-changelog-data
     command: ["python3", ".github/scripts/desktop-changelog.py", "validate"]
     triggers: ["all"]
@@ -1469,6 +1470,11 @@ checks:
     triggers: ["backend/**/*.py", "backend/scripts/check_datetime_sort_sentinel_ratchet.py"]
     lanes: ["local", "ci"]
     reason: "#9571/#9600 reject naive datetime min/max fallbacks in backend sort keys"
+  - id: backend-source-reading-test-cap
+    command: ["python3", "backend/scripts/check_source_reading_tests.py", "--base", "{base}"]
+    triggers: ["backend/tests/unit/**/*.py", "backend/scripts/check_source_reading_tests.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "814 backend unit test files read source text; such a test passes on matching words, not behavior, so the count may only fall"
   - id: backend-websocket-receive-timeout
     command: ["python3", "backend/scripts/check_websocket_receive_timeout.py"]
     triggers: ["backend/routers/**/*.py", "backend/scripts/check_websocket_receive_timeout.py"]
@@ -1604,6 +1610,11 @@ checks:
     local: fast
     ci_p90_s: 0.15
     reason: "backend tests or their isolation allowlist changed"
+  - id: apid-production-env
+    command: ["bash", "scripts/dev-harness/run-python.sh", "backend-go/deploy/apid/test_prod_env.py"]
+    triggers: ["backend-go/deploy/apid/**", "backend/deploy/runtime_env/_base.yaml", "backend/deploy/runtime_env/prod.overlay.yaml", "backend/deploy/compose_runtime_env.py", "backend/charts/backend-secrets/prod_omi_backend_secrets_values.yaml", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "SCA-10339 / #28725 compare rendered apid settings and secret references to the composed Python production services"
   - id: backend-runtime-env-compose
     command: ["bash", "backend/scripts/check_runtime_env_compose.sh"]
     triggers: ["backend/deploy/runtime_env/_base.yaml", "backend/deploy/runtime_env/dev.overlay.yaml", "backend/deploy/runtime_env/prod.overlay.yaml", "backend/deploy/compose_runtime_env.py", "backend/deploy/_generate_runtime_env_sources.py", "backend/deploy/runtime_env.yaml", "backend/scripts/check_runtime_env_compose.sh", ".github/checks-manifest.yaml"]
@@ -2029,7 +2040,7 @@ checks:
     reason: "fixture and CLI regressions prove desktop quality ratchets reject new shared defaults mutations and malformed exceptions"
   - id: desktop-chat-selection-boundary
     command: ["python3", ".github/scripts/check_chat_selection_boundary.py"]
-    triggers: ["desktop/macos/Desktop/Sources/**/*.swift", ".github/scripts/check_chat_selection_boundary.py", ".github/failure-classes/FC-selection-overlay-layout-loop.json", ".github/checks-manifest.yaml"]
+    triggers: ["desktop/macos/Desktop/Sources/**/*.swift", ".github/scripts/check_chat_selection_boundary.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "PR #10834 reopened FC-selection-overlay-layout-loop in Omi Beta 0.12.146; SwiftUI has no type-level way to exclude SelectionOverlay, so this boundary protects the authoritative render files with a blanket ban and adds a repo-wide chained-modifier rule: OmiMarkdown followed by enabled native selection fails CI on any desktop surface, which is what would have caught conversation detail when its markdown gained a SwiftUI-selection ancestor"
   - id: desktop-chat-selection-boundary-fixtures

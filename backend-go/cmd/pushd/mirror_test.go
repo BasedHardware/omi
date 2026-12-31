@@ -137,3 +137,25 @@ func TestMirrorRequiresSecretAndLiveSettings(t *testing.T) {
 		}
 	}
 }
+
+// Mirror reads live settings while Python owns all delivery.
+func TestMirrorKeepsDeliveryAdaptersDark(t *testing.T) {
+	t.Parallel()
+	values := map[string]string{"PUSHD_MODE": "mirror", "PUSHER_SHARED_SECRET": "fixture"}
+	cfg, err := readConfig(liveEnv(values))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := cfg.adapters
+	if a.appIntegrations != adapterOff || a.fcm != adapterShadow || a.speakerLearning != adapterShadow {
+		t.Fatalf("mirror defaults: apps=%q fcm=%q learning=%q", a.appIntegrations, a.fcm, a.speakerLearning)
+	}
+	for _, flag := range []string{"PUSHD_APP_INTEGRATIONS", "PUSHD_FCM", "PUSHD_SPEAKER_LEARNING"} {
+		values[flag] = "live"
+		_, err := readConfig(liveEnv(values))
+		delete(values, flag)
+		if err == nil || !strings.Contains(err.Error(), flag+"=live") {
+			t.Errorf("mirror with %s=live: %v", flag, err)
+		}
+	}
+}

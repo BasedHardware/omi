@@ -195,6 +195,11 @@ func (b *build) prepare(onDemand bool) error {
 		}
 		b.fingerprint = b.artifact
 	} else {
+		for _, file := range files {
+			if _, damaged := file["chunk_spans"].(string); damaged {
+				return pb.ErrInvalid
+			}
+		}
 		err = b.prepareLegacy(files, onDemand)
 	}
 	if err != nil {
@@ -222,6 +227,9 @@ func (b *build) prepareFile(files []doc) error {
 	i := slices.IndexFunc(files, func(file doc) bool { return file["id"] == b.FileID })
 	if i < 0 || pb.Text(files[i]["recording_id"]) != "" {
 		return errStale
+	}
+	if _, damaged := files[i]["chunk_spans"].(string); damaged {
+		return pb.ErrInvalid
 	}
 	stamps, err := pb.Timestamps(files[i])
 	if err != nil {
