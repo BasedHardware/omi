@@ -419,7 +419,7 @@ class ManifestContractTests(unittest.TestCase):
                 expected = (
                     "--changed-files /tmp/nightly-all-files.txt --skip-pr-body-checks --keep-going"
                     if name == "repo-checks.yml"
-                    else "inputs.nightly_main_sha != '' && "
+                    else "(inputs.nightly_main_sha != '' || github.event_name == 'schedule') && "
                     "'--changed-files /tmp/nightly-all-files.txt --skip-pr-body-checks --keep-going'"
                 )
                 self.assertIn(expected, workflow)
@@ -1069,12 +1069,6 @@ esac
             selected = {check.id for check in resolve_checks(manifest, changed, lane)}
             self.assertIn("backend-route-policy-baseline", selected)
 
-    def test_failure_class_protocol_runs_in_both_lanes(self) -> None:
-        manifest = load_manifest(MANIFEST_PATH)
-        for lane in ("local", "ci"):
-            selected = {check.id for check in resolve_checks(manifest, ["app/lib/example.dart"], lane)}
-            self.assertIn("failure-class-protocol", selected)
-
     def test_ci_lane_can_include_pr_body_checks_when_body_supplied(self) -> None:
         """Body-requiring checks run when a caller supplies a PR body."""
         manifest = load_manifest(MANIFEST_PATH)
@@ -1088,7 +1082,6 @@ esac
             )
         }
         self.assertIn("product-invariants", selected)
-        self.assertIn("failure-class-protocol", selected)
         self.assertIn("diff-hygiene", selected)
 
     def test_product_invariants_diffs_three_dot_from_base_not_a_changed_files_list(self) -> None:
@@ -1111,7 +1104,6 @@ esac
             )
         }
         self.assertNotIn("product-invariants", selected)
-        self.assertNotIn("failure-class-protocol", selected)
         self.assertIn("diff-hygiene", selected)
 
     def test_every_pr_body_consuming_check_is_excluded_from_post_merge_runs(self) -> None:
@@ -1330,8 +1322,7 @@ class PushRangePrBodyTests(unittest.TestCase):
     commit to its own merged PR body.
 
     Runs 47715710257 (attempt 2) and 47722645000 evaluated the whole push
-    range against the tip commit's PR body alone: #27599's fix: commits lost
-    their `Failure-Class: new` to missing_declaration and #27612's four
+    range against the tip commit's PR body alone: #27612's four
     Line-Count-Exception declarations were never read. These tests pin the
     per-commit association and the unchanged refusal of an undeclared change.
     """
@@ -2290,7 +2281,6 @@ class TierTests(unittest.TestCase):
         "plan-catalog-contract",
         "dead-code-ratchet",
         "backend-route-policy-baseline",
-        "failure-class-cli-tests",
         "record-token-lease-promql",
         "check-manifest-contract",
         "lifecycle-headers",

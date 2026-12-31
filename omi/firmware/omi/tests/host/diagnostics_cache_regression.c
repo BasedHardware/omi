@@ -88,6 +88,21 @@ static void recovery_reset_read_cache(struct bt_conn *conn)
 {
     (void) conn;
 }
+struct bt_conn_le_tx_power {
+    uint8_t phy;
+    int8_t current_level;
+};
+static int power_error;
+static bool reset_in_flight;
+static void diagnostics_reset_read_cache(struct bt_conn *conn);
+static int bt_conn_le_get_tx_power_level(struct bt_conn *conn, struct bt_conn_le_tx_power *power)
+{
+    assert(power->phy == 0);
+    if (reset_in_flight)
+        diagnostics_reset_read_cache(conn);
+    power->current_level = -4;
+    return power_error;
+}
 #include "diagnostics_gatt_block.inc"
 static uint32_t rd(const uint8_t *p)
 {
@@ -116,6 +131,18 @@ int main(void)
 {
     struct bt_conn a = {0}, b = {1}, invalid = {2};
     uint8_t av[OMI_DIAGNOSTICS_SIZE], bv[OMI_DIAGNOSTICS_SIZE], v[OMI_DIAGNOSTICS_SIZE];
+    assert(diagnostics_read_handler(&a, 0, av, 22, 0) == 22);
+    sample_tx_power(&a);
+    assert(diagnostics_read_handler(&a, 0, av, 1, 44) == 1 && av[0] == 0x80);
+    assert(diagnostics_read_handler(&a, 0, av, 45, 0) == 45 && av[44] == 0xfc);
+    reset_in_flight = true;
+    sample_tx_power(&a);
+    assert(diagnostics_read_handler(&a, 0, av, 45, 0) == 45 && av[44] == 0x80);
+    reset_in_flight = false;
+    sample_tx_power(&a);
+    power_error = -1;
+    sample_tx_power(&a);
+    assert(diagnostics_read_handler(&a, 0, av, 45, 0) == 45 && av[44] == 0x80);
     for (unsigned i = 0; i < 255; i++)
         omi_diagnostics_inc_storage_error();
     omi_diagnostics_set_temperatures(-10, -4);

@@ -32,7 +32,7 @@ from database.batch_pipeline_policy import check_unit_privacy
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason
 from database.batch_provider_dispatch import DispatchBlocked, check_dispatch
 from database.sync_capture_clock import account_created_at
-from models.playback_spans import unpack_audio_file
+from models.playback_spans import InvalidPackedSpans, unpack_audio_file
 from models.pre_pairing_quarantine import utc_datetime
 from utils.batch_pipeline.contracts import WorkItem
 from utils.conversations.pre_pairing_quarantine import earliest_pendant_paired_at
@@ -51,7 +51,7 @@ MIN_WAIT_SECONDS = 72 * 3600
 
 # Reasons that can end by themselves. Such a piece is judged again in a later pass, once the queue has been walked
 # to its end: a recent one when its three days are over, the others a day later.
-TEMPORARY = frozenset({'recent', 'not_ready', 'order', 'engine', 'allowance', 'privacy'})
+TEMPORARY = frozenset({'recent', 'not_ready', 'order', 'engine', 'allowance', 'privacy', 'damaged'})
 LOOK_AGAIN_SECONDS = 24 * 3600
 # Released pieces that may not be in a conversation yet. ``projection_refusal`` stops before there are more.
 SPANS_KEPT = 32
@@ -243,7 +243,7 @@ def before_connection(facts: Any, uid: str, user: dict, created: float, job: dic
 
 def _spans(row: dict) -> Iterable[tuple[float, float]]:
     """The stored audio's exact spans, or the whole recording when any of its files has none."""
-    files = [unpack_audio_file(f) for f in row.get('audio_files') or []]
+    files = [unpack_audio_file(f, count_damage=not row.get('deleted')) for f in row.get('audio_files') or []]
     if files and all(audio.get('chunk_spans') for audio in files):
         return [(span['start'], span['end']) for audio in files for span in audio['chunk_spans']]
     started = _epoch(row.get('started_at'))
@@ -265,20 +265,51 @@ def repeats(start: float, end: float, spans: Iterable[tuple[float, float]]) -> b
     return covered > REPEAT_SECONDS or covered > REPEAT_SHARE * (end - start)
 
 
-def already_recorded(facts: Any, uid: str, job: dict) -> bool:
+def already_recorded(facts: Any, uid: str, job: dict) -> bool | None:
+    """None leaves an overlapping piece due until its damaged recording is repaired."""
     binding, start = _binding(job), job['capture_at']
     end = start + job['duration_seconds']
     rows = facts.recordings(uid, start - LONGEST_RECORDING_SECONDS, end, MAX_RECORDINGS_READ)
     if len(rows) >= MAX_RECORDINGS_READ:
         return True  # Not every recording was read.
     own = {job.get('conversation_id'), binding.get('target_conversation_id')}
-    spans = [
-        span
-        for row in rows
-        # A derived card repeats the recordings it was built from, and those are on the page themselves.
-        if row['id'] not in own and not row.get('v3_derived') and _same_device(binding, row)
-        for span in _spans(row)
-    ]
+    spans = []
+    for row in rows:
+        # Derived cards repeat the recordings on this page.
+        if row['id'] in own or row.get('v3_derived') or not _same_device(binding, row):
+            continue
+        try:
+            spans.extend(_spans(row))
+        except InvalidPackedSpans:
+            left = _epoch(row.get('started_at'))
+            finish = _epoch(row.get('finished_at'))
+            right = max(finish or 0, _epoch(row.get('server_batch_audio_end')) or 0)
+            if right <= (left or 0):
+                right = left + LONGEST_RECORDING_SECONDS if left is not None else math.inf
+            # Like sessionstore, include late keys plus a minute, and any longer projected extent.
+            for file in row.get('audio_files') or ():
+                keys = file.get('chunk_timestamps')
+                first = _epoch(file.get('started_at'))
+                has_key = False
+                for key in keys if isinstance(keys, list) else ():
+                    if (at := _epoch(key)) is not None:
+                        has_key = True
+                        left = min(left, at) if left is not None else at
+                        right = max(right, at + 60)
+                        first = min(first, at) if first is not None else at
+                duration = file.get('duration')
+                if (
+                    first is not None
+                    and isinstance(duration, (int, float))
+                    and math.isfinite(duration)
+                    and duration > 0
+                ):
+                    left = min(left, first) if left is not None else first
+                    right = max(right, first + duration)
+                elif not has_key and finish is not None:
+                    right = max(right, finish + 60)
+            if (left is None or left < end) and start < right:
+                return None
     return repeats(start, end, spans)
 
 
@@ -322,7 +353,10 @@ def piece_refusal(
         return refusal
     if refusal := facts.input_refusal(job.get('audio_uri') or ''):
         return refusal
-    if already_recorded(facts, uid, job):
+    recorded = already_recorded(facts, uid, job)
+    if recorded is None:
+        return 'damaged'
+    if recorded:
         return 'recorded'
     # Again, and last: a delete writes its marker before the recording goes. One that lands during these checks
     # is missing from the first read and its recording from the one above, but its marker is here.

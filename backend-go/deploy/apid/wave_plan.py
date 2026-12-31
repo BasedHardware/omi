@@ -38,6 +38,7 @@ import re
 import sys
 
 import canary
+import inversion
 import urlmap
 
 CONTRACT = json.loads((Path(__file__).parent / 'waves.json').read_text())
@@ -566,31 +567,53 @@ def plan(snapshot: dict, name: str, from_weight: int, to_weight: int, low_traffi
     return {'fingerprint': snapshot['fingerprint'], 'pathMatchers': matchers}
 
 
-def routed_units(snapshot: dict) -> set[str]:
+def routed_units(snapshot: dict, apid=(), python=()) -> set[str]:
     """The units that live URL-map rules send traffic to. Refuses an apid rule it cannot attribute."""
     matcher = canary._matcher(snapshot)
-    if matcher.get('defaultService') == canary.TARGET:
-        raise ValueError('the api.omi.me default service is apid')
+    inverted = matcher.get('defaultService') == canary.TARGET
+    if inverted:
+        snapshot = inversion.verified_source(snapshot, apid, python)
+        matcher = canary._matcher(snapshot)
+        owners = {}
+        for row in apid:
+            key = row['method'], row['path']
+            if key in owners or not row.get('unit'):
+                raise ValueError(f'unproven Go route owner for {key}')
+            owners[key] = row['unit']
+
+    def require(method, path, unit):
+        if inverted and owners.get((method, path)) != unit:
+            raise ValueError(f'expected Go route {method} {path} in {unit}')
+        units.add(unit)
+
     rules = matcher.get('pathRules', []) or matcher.get('routeRules', [])
     units, claimed = set(), []
     if canary.current_weight(snapshot):
-        units.add('updates')
+        require('GET', canary.PATH, 'updates')
         claimed += urlmap.managed_rules(matcher, canary.DESCRIPTION, {canary.PATH})
     for name, w in WAVES.items():
         if current_weight(snapshot, name):
-            units |= {r['unit'] for r in w['routes']}
+            for route in w['routes']:
+                require(route['method'], route['pattern'], route['unit'])
             claimed += urlmap.managed_rules(matcher, description(name), set(paths(w)))
     for r in rules:
         if canary._to_apid(r) and r not in claimed:
             raise ValueError(f'a live rule for {r.get("paths") or r.get("matchRules")} routes to apid '
                              'outside every reviewed stage')
+    if inverted:
+        # A specific Go handler can sit under a broader reviewed template or prefix.
+        # Count even conditional splits, without assuming a sample query or header.
+        ordered = sorted(rules, key=lambda rule: rule['priority'])
+        for (method, path), unit in owners.items():
+            if unit not in units and inversion.may_route_to_go(ordered, method, inversion.pattern(path)):
+                units.add(unit)
     return units
 
 
-def guard(snapshot: dict, allowlist: list[str], manifest: str | None = None) -> dict:
+def guard(snapshot: dict, allowlist: list[str], manifest: str | None = None, *, apid=(), python=()) -> dict:
     """The one refusal for a rolling apid install or rollback: the release about to run must
     still load every unit the URL map routes to apid. Anything else may roll while serving."""
-    routed = routed_units(snapshot)
+    routed = routed_units(snapshot, apid, python)
     missing = sorted(routed - set(allowlist))
     if missing:
         raise ValueError(f'the release would drop routed units {missing}; plan their routes to 0 first')
@@ -669,6 +692,13 @@ def convert(snapshot: dict) -> dict:
     out['pathMatchers'] = [converted if m['name'] == matcher['name'] else m for m in out['pathMatchers']]
     out['tests'] = urlmap.with_tests(snapshot.get('tests', []), canary.CONTRACT['host'], converted)
     return out
+
+
+def go_default(snapshot, apid, python):
+    """Normalize describe output exactly as for the original routeRules conversion."""
+    if urlmap.mode(canary._matcher(snapshot)) == 'path':
+        snapshot = convert(snapshot)
+    return inversion.invert({k: v for k, v in snapshot.items() if k not in OUTPUT_ONLY}, apid, python)
 
 
 def restore(saved: dict, live: dict) -> dict:
@@ -1001,9 +1031,15 @@ def main(argv: list[str]) -> int:
     r = sub.add_parser('guard')
     r.add_argument('snapshot', type=Path)
     r.add_argument('manifest', type=Path)
+    r.add_argument('--apid', type=Path)
+    r.add_argument('--python', type=Path)
     k = sub.add_parser('convert')
     k.add_argument('snapshot', type=Path)
+    k.add_argument('--default-backend', choices=('backend', 'apid'), default='backend')
+    k.add_argument('--apid', type=Path)
+    k.add_argument('--python', type=Path)
     d = sub.add_parser('diff')
+    d.add_argument('--replay', type=Path, help='sanitized request shapes (JSONL) for the apid inversion')
     d.add_argument('before', type=Path)
     d.add_argument('after', type=Path)
     d.add_argument('--apid', type=Path)
@@ -1028,10 +1064,14 @@ def main(argv: list[str]) -> int:
             problems, unsafe = audit(json.loads(args.apid_routes.read_text()), json.loads(args.python_routes.read_text()))
             print(json.dumps({'clean': not problems, 'problems': problems, 'path_rule_unsafe': unsafe}, indent=2))
             return 1 if problems else 0
+        load = lambda f: json.loads(f.read_text()) if f else []
         if args.command == 'diff':
-            load = lambda f: json.loads(f.read_text()) if f else []
-            result = dry_diff(json.loads(args.before.read_text()), json.loads(args.after.read_text()),
-                              load(args.apid), load(args.python))
+            inputs = load(args.before), load(args.after), load(args.apid), load(args.python)
+            if args.replay:
+                with args.replay.open() as rows:
+                    result = inversion.replay(*inputs, rows, go_default(inputs[0], *inputs[2:]))
+            else:
+                result = dry_diff(*inputs)
             print(json.dumps(result, indent=2))
             return 0 if result['equivalent'] else 1
         if args.command == 'values':
@@ -1048,10 +1088,16 @@ def main(argv: list[str]) -> int:
         elif args.command == 'restore':
             result = restore(json.loads(args.saved.read_text()), json.loads(args.live.read_text()))
         elif args.command == 'convert':
-            result = convert(json.loads(args.snapshot.read_text()))
+            snapshot = load(args.snapshot)
+            if args.default_backend == 'apid':
+                result = go_default(snapshot, load(args.apid), load(args.python))
+                print(json.dumps(urlmap.counts(canary._matcher(result))), file=sys.stderr)
+            else:
+                result = convert(snapshot)
         elif args.command == 'guard':
             manifest = args.manifest.read_text()
-            result = guard(json.loads(args.snapshot.read_text()), manifest_allowlist(manifest), manifest)
+            result = guard(json.loads(args.snapshot.read_text()), manifest_allowlist(manifest), manifest,
+                           apid=load(args.apid), python=load(args.python))
         elif args.command == 'plan':
             backend_env = json.loads(args.backend_env.read_text()) if args.backend_env else None
             result = plan(json.loads(args.snapshot.read_text()), args.wave, args.from_weight, args.to_weight,

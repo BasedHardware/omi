@@ -3,16 +3,19 @@ package integrationstail
 import (
 	"context"
 	"encoding/json"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 )
 
 // CalendarStore owns tenant-fenced writes and coverage reads.
 type CalendarStore interface {
 	Upsert(context.Context, apix.Call, Meeting, time.Time) (string, error)
 	Reconcile(context.Context, apix.Call, Snapshot, time.Time) (int, error)
-	Onboard(context.Context, apix.Call, bool, time.Time) error
+	OnboardingStore
 	Select(context.Context, apix.Call, string, []string) error
 	Coverage(context.Context, apix.Call, time.Time, time.Time) ([]Interval, error)
 }
@@ -64,16 +67,69 @@ func (t *instant) UnmarshalJSON(b []byte) error {
 	return err
 }
 
+func calendarFields(in apix.Input, list string, required ...string) *apix.Error {
+	var fields result
+	if len(in.Body) > 0 && json.Unmarshal(in.Body, &fields) != nil {
+		return invalid()
+	}
+	if fields == nil {
+		return apix.Invalid(apix.Issue{Type: "missing", Loc: []any{"body"}, Msg: "Field required"})
+	}
+	var issues []apix.Issue
+	for _, k := range required {
+		if v, ok := fields[k]; !ok {
+			issues = append(issues, apix.Issue{Type: "missing", Loc: []any{"body", k}, Msg: "Field required", Input: fields})
+		} else if v == nil {
+			kind, msg := "string_type", "Input should be a valid string"
+			if strings.HasSuffix(k, "_time") || strings.HasPrefix(k, "window_") {
+				kind, msg = "datetime_type", "Input should be a valid datetime"
+			}
+			issues = append(issues, apix.Issue{Type: kind, Loc: []any{"body", k}, Msg: msg})
+		}
+	}
+	if raw, present := fields[list]; present {
+		values, ok := raw.([]any)
+		switch {
+		case !ok:
+			issues = append(issues, apix.Issue{Type: "list_type", Loc: []any{"body", list}, Msg: "Input should be a valid list", Input: raw})
+		case list == "live_event_ids" && len(values) > 5000:
+			issues = append(issues, apix.Issue{Type: "too_long", Loc: []any{"body", list}, Msg: "List should have at most 5000 items after validation", Input: raw, Context: result{"field_type": "List", "max_length": 5000, "actual_length": len(values)}})
+		default:
+			issues = append(issues, calendarItems(list, values)...)
+		}
+	}
+	if len(issues) > 0 {
+		return apix.Invalid(issues...)
+	}
+	return nil
+}
+
+func calendarItems(list string, values []any) []apix.Issue {
+	var issues []apix.Issue
+	for i, v := range values {
+		_, str := v.(string)
+		_, obj := v.(result)
+		issue := apix.Issue{Loc: []any{"body", list, i}, Input: v}
+		switch {
+		case list == "live_event_ids" && !str:
+			issue.Type, issue.Msg = "string_type", "Input should be a valid string"
+		case list == "participants" && !obj:
+			issue.Type, issue.Msg = "model_attributes_type", "Input should be a valid dictionary or object to extract fields from"
+		default:
+			continue
+		}
+		issues = append(issues, issue)
+	}
+	return issues
+}
+
 func decodeMeeting(in apix.Input) (Meeting, *apix.Error) {
 	m := Meeting{Participants: []Participant{}}
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(in.Body, &fields) != nil || json.Unmarshal(in.Body, &m) != nil || m.Participants == nil || m.Start.IsZero() || m.End.IsZero() {
-		return m, invalid()
+	if bad := calendarFields(in, "participants", "calendar_event_id", "calendar_source", "title", "start_time", "end_time"); bad != nil {
+		return m, bad
 	}
-	for _, k := range []string{"calendar_event_id", "calendar_source", "title"} {
-		if len(fields[k]) == 0 || string(fields[k]) == "null" {
-			return m, apix.Invalid(apix.Issue{Type: "missing", Loc: []any{"body", k}, Msg: "Field required"})
-		}
+	if json.Unmarshal(in.Body, &m) != nil || m.Start.IsZero() || m.End.IsZero() {
+		return m, invalid()
 	}
 	if !m.End.After(m.Start.Time) {
 		return m, reject(422, "end_time must be after start_time")
@@ -82,6 +138,9 @@ func decodeMeeting(in apix.Input) (Meeting, *apix.Error) {
 }
 func decodeSnapshot(in apix.Input) (Snapshot, *apix.Error) {
 	s := Snapshot{Live: []string{}}
+	if bad := calendarFields(in, "live_event_ids", "calendar_source", "window_start", "window_end"); bad != nil {
+		return s, bad
+	}
 	if json.Unmarshal(in.Body, &s) != nil || s.Start.IsZero() || s.End.IsZero() || s.Live == nil || len(s.Live) > 5000 {
 		return s, invalid()
 	}
@@ -114,15 +173,6 @@ func (p Ports) reconcile(ctx context.Context, c apix.Call, s Snapshot) (result, 
 	n, err := p.Calendar.Reconcile(ctx, c, s, now)
 	return result{"removed": n}, err
 }
-func (p Ports) onboarding(skip bool) apix.HandlerFunc {
-	return apix.NoInputJSON(func(ctx context.Context, c apix.Call) (result, error) {
-		key := "reset"
-		if skip {
-			key = "skipped"
-		}
-		return result{key: true}, p.Calendar.Onboard(ctx, c, skip, p.Clock.Now().UTC())
-	})
-}
 func (p Ports) calendarRoutes() []apix.Route {
 	selection := func(method string, h apix.HandlerFunc) apix.Route {
 		size := apix.BodyNone
@@ -136,9 +186,19 @@ func (p Ports) calendarRoutes() []apix.Route {
 	return []apix.Route{
 		route("POST", "/v1/calendar/meetings", 2<<20, apix.Typed(decodeMeeting, p.store, body[result])),
 		route("POST", "/v1/calendar/meetings/reconcile", 2<<20, apix.Typed(decodeSnapshot, p.reconcile, body[result])),
-		route("POST", "/v1/calendar/onboarding/skip", apix.BodyNone, p.onboarding(true)),
-		route("POST", "/v1/calendar/onboarding/reset", apix.BodyNone, p.onboarding(false)),
 		selection("GET", apix.NoInputJSON(p.catalog)), selection("PUT", apix.Typed(update, p.save, body[Catalog])), events,
 		route("GET", "/v1/calendar/capture-gaps", apix.BodyNone, apix.Typed(gapQuery, p.gaps, body[[]result])),
 	}
+}
+
+// MeetingUnit leaves calendar reads with integrations.
+func MeetingUnit(store CalendarStore, clk clock.Clock) apix.Unit {
+	routes := (Ports{Calendar: store, Clock: clk}).calendarRoutes()
+	routes = slices.DeleteFunc(routes, func(r apix.Route) bool {
+		return r.Pattern != "/v1/calendar/meetings" && r.Pattern != "/v1/calendar/meetings/reconcile"
+	})
+	for i := range routes {
+		routes[i].Policy.AuthActivity = apix.AuthWithActivityHooks
+	}
+	return apix.Unit{Name: "calendar-meetings", Reasons: Reasons(), Routes: routes}
 }

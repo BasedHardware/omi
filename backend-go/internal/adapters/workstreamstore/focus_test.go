@@ -48,7 +48,7 @@ func TestAttentionDismissIsOwnerScopedAndReplayable(t *testing.T) {
 	call := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Class: apix.AuthFirebaseUser, Tenant: "owner"}})
 	for _, owner := range []string{"owner", "other"} {
 		ref := bench.Raw.Doc("users/" + owner + "/processing_attention_items/item")
-		if _, err := ref.Set(t.Context(), map[string]any{"active": true, "seen": true}); err != nil {
+		if _, err := ref.Set(t.Context(), map[string]any{"active": true, "seen": true, "conversation_id": "c"}); err != nil {
 			t.Fatal(err)
 		}
 	}

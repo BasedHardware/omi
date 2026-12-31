@@ -365,6 +365,7 @@ def _desktop_transcribe_isolation():
         _api_core_exceptions = _install_module('google.api_core.exceptions')
         _api_core_exceptions.AlreadyExists = type('AlreadyExists', (Exception,), {})
         _api_core_exceptions.Conflict = type('Conflict', (Exception,), {})
+        _api_core_exceptions.FailedPrecondition = type('FailedPrecondition', (Exception,), {})
         _api_core_exceptions.NotFound = type('NotFound', (Exception,), {})
         _gcs = _install_module('google.cloud.storage')
         _gcs.Client = MagicMock
@@ -718,6 +719,9 @@ def _install_sync_router_stub():
     sync_router_stub.retrieve_file_paths = MagicMock(return_value=[])
     sync_router_stub.decode_files_to_wav = MagicMock(return_value=[])
     sys.modules['routers.sync'] = sync_router_stub
+    playback_demand_stub = ModuleType('utils.sync.playback_index_demand')
+    playback_demand_stub.derive_on_open = MagicMock(return_value=None)
+    sys.modules['utils.sync.playback_index_demand'] = playback_demand_stub
 
 
 def _make_chat_client():

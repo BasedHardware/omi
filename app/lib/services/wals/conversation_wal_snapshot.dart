@@ -99,6 +99,10 @@ extension _ConversationWalSnapshots on LocalWalSyncImpl {
       snapshot._ownerUid == _currentWalOwnerUid();
 
   bool _canStampConversationWal(Wal wal) =>
+      // Park and background cuts without a live binding are reconciled
+      // by their own capture time, never by a later socket's close.
+      !wal.parkedWithoutSession &&
+      !(wal.recordingSessionId == null && (wal.device.startsWith('omibatchpark') || isMobileStandardBatchWal(wal))) &&
       !wal.isRingMarker &&
       !wal.playbackCopy &&
       wal.conversationId == null &&

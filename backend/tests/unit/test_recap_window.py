@@ -170,11 +170,6 @@ def test_regenerate_of_an_old_calendar_day_recap_reads_its_day(rw):
     assert rw.recorded_rows('u', {'date': '2026-12-02', 'conversation_refs': [{'id': 'a'}]}) is None
 
 
-def test_public_projection_drops_screen_hours(rw):
-    public = rw.public_projection({'stats': {'watching_by_hour': [1], 'x': 1}, 'secret': 1}, {'stats'})
-    assert public == {'stats': {'x': 1}}
-
-
 def test_regenerate_drops_a_recorded_row_that_was_quietly_repaired(rw, store):
     store.conversations = [_row('a', 5), _row('b', 4)]
     _recap(rw, store, '2026-12-03', NOW)

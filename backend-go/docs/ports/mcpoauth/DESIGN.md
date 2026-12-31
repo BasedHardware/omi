@@ -1,5 +1,7 @@
 # gp-mcp-oauth
 
+> Historical design. SCA-10981 removed the non-hosted unit. See the [current route inventory](../../../internal/api/mcpoauth/README.md) for hosted reads and discovery.
+
 Dark unit on db62e6235634. The router sources below match origin/main at
 5d2aaea05af5. Paths in the source column are relative to backend/routers.
 The matching sibling is integrations.py. There is no second oauth*.py

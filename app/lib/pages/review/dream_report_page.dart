@@ -122,7 +122,7 @@ class _DreamReportPageState extends State<DreamReportPage> {
       );
     }
     return Scaffold(
-      appBar: AppBar(leading: const OmiBackButton(), title: Text(l10n.dreamReportTitle)),
+      appBar: OmiPageBar(leading: const OmiBackButton(), title: Text(l10n.dreamReportTitle)),
       body: body,
     );
   }

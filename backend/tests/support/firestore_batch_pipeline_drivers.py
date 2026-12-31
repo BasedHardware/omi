@@ -62,6 +62,12 @@ def entries():
             base={'owner_key': 'owner-hash', 'start': 2000000000.0, 'end': 2000001800.0},
         ),
         DriverEntry(
+            'utils.batch_pipeline.go_native_record._wal_bundles',
+            domains={'namespace': namespaces},
+            base={'uid': 'synthetic-owner', 'cid': 'conv-1'},
+            neutrals={'transaction': (None, 'transaction binding only')},
+        ),
+        DriverEntry(
             'utils.batch_pipeline.record_wal_cleanup._due',
             domains={'namespace': namespaces},
             neutrals={'now': (2000000000.0, 'single-field cleanup deadline only')},
@@ -279,36 +285,18 @@ def entries():
             body_digest='6abad08ce99a709aa262fa609c2c64274f92f2522a28585d3fb0dfab5633ebe4',
         ),
         DriverEntry(
+            'utils.batch_pipeline.zero_span_sample._latest_before',
+            domains={'recording': [True, False]},
+            base={'conversations': ref_collection('users/synthetic-owner/conversations'), 'end': 2000000000.0},
+            neutrals={'rpc': ({}, 'read-only transaction, RPC timeout and retry settings only')},
+        ),
+        DriverEntry(
             'utils.batch_pipeline.redrive_scope.owner_jobs',
             base={'collection': ref_collection('batch_pipeline_prod_jobs'), 'uid': 'synthetic-owner'},
             neutrals={
                 'page_size': (200, 'bounded page size only'),
                 'read_budget': (20000, 'aggregate scan bound only'),
             },
-        ),
-        DriverEntry(
-            'database.batch_pipeline_shadow.pool_busy',
-            domains={'namespace': namespaces},
-            neutrals={'now': (7200.0, 'lease, retry and recording-window timestamp operand only')},
-        ),
-        DriverEntry(
-            'database.batch_pipeline_shadow.stale_jobs',
-            domains={'namespace': namespaces},
-            neutrals={'before': (7200.0, 'cutoff operand only; single-field bounded query')},
-        ),
-        CoveredByEntry(
-            'database.batch_pipeline_shadow.ShadowStore._busy',
-            covered_by=('database.batch_pipeline_shadow.pool_busy',),
-            reason='thin adapter forwards the owning client and stage-qualified namespace unchanged',
-            expect_observed=False,
-            body_digest='bf2a9290745e8dd01ebb927b03ed67b08fac05fdb43fd76f81f2dcfa54e0b85a',
-        ),
-        CoveredByEntry(
-            'database.batch_pipeline_shadow.ShadowStore.reap',
-            covered_by=('database.batch_pipeline_shadow.stale_jobs',),
-            reason='bounded orchestration delegates its only query to stale_jobs; finish uses document transactions',
-            expect_observed=False,
-            body_digest='014a779e64fb2ab2baded6c4baef3ae9528bd080b8b7bafbd0e68948e8c418d4',
         ),
         CoveredByEntry(
             'database.batch_ramp.ramp_admission_policy',

@@ -15,6 +15,7 @@ import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/settings/device/device_control_sheets.dart';
 import 'package:omi/pages/settings/device_settings.dart';
 import 'package:omi/providers/device_provider.dart';
+import 'package:omi/services/capture/pendant_button_mapping.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/ui/ui.dart';
 
@@ -58,6 +59,8 @@ class _StubDeviceProvider extends ChangeNotifier implements DeviceProvider {
 
   @override
   bool get batteryReadingStuck => false;
+  @override
+  bool get awaitingFirstBatteryReading => false;
   @override
   int get settingsBatteryLevel => batteryLevel;
 
@@ -248,6 +251,7 @@ void main() {
     await tester.tap(ask);
     await tester.pumpAndSettle();
     expect(SharedPreferencesUtil().doubleTapAction, 3);
+    expect(SharedPreferencesUtil().pendantButtonMapping, PendantButtonMapping.doubleTapAskOnly);
     expect(ask, findsOneWidget);
     expect(find.text('Mute / Unmute'), findsNothing);
   });

@@ -170,7 +170,7 @@ from utils.stt.streaming import (
     process_audio_soniox,
     process_audio_parakeet,
 )
-from routers.listen.stt_callbacks import attach_legacy_capture_window, build_stt_callbacks
+from routers.listen.stt_callbacks import attach_clock_owners, attach_legacy_capture_window, build_stt_callbacks
 from utils.stt.speaker_identity import SpeakerProviderEpoch
 from utils.stt.speech_clock import SPEECH_THRESHOLD, SpeechClock
 from utils.stt.vad_gate import GatedSTTSocket, VADStreamingGate, VAD_GATE_MODE, is_gate_enabled
@@ -616,11 +616,7 @@ class ListenReceiver(ReplayFilterMixin):
             source_map.remember_transcripts(segments)
         _strip_capture_word_ranges(segments)
         segments = self._filter_replayed_segments(segments, provider)
-        if getattr(self, '_checkpoint_observed', False):
-            for segment in segments:
-                end = segment.get('_capture_end_sample')
-                if end is not None:
-                    segment['_checkpoint_owner'] = self._owner_for_sample(max(0, end - 1))
+        attach_clock_owners(self, segments)
         if not audio_flags.live_speaker_capture_clock_enabled():
             for segment in segments:
                 segment.pop('_capture_start_sample', None)

@@ -83,6 +83,16 @@ class CheckPostHogConfig(unittest.TestCase):
         doc = json.loads((check.ROOT / check.SOURCE).read_text())
         self.assertEqual(check.effective(doc, 'Diagnostics Opened')[0], 100)
 
+    def test_onboarding_store_funnel_has_full_coverage(self):
+        doc = json.loads((check.ROOT / check.SOURCE).read_text())
+        reader = 'contracts/analytics/consumers/onboarding-activation-funnel.sql'
+        query = (check.ROOT / reader).read_text()
+        for name in ('Onboarding Waiting Room', 'Onboarding Device Choice', 'Onboarding Order Shown', 'Omi Shop Opened'):
+            with self.subTest(event=name):
+                self.assertEqual(check.effective(doc, name)[0], 100)
+                self.assertIn(reader, doc['events'][name]['reader'])
+                self.assertIn(f"'{name}'", query)
+
     def test_home_discovery_actions_have_the_same_coverage_as_assignment(self):
         doc = json.loads((check.ROOT / check.SOURCE).read_text())
         self.assertEqual(check.effective(doc, '$feature_flag_called')[0], 100)

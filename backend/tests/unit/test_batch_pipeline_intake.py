@@ -618,13 +618,14 @@ def test_deleted_conversation_completes_cached_alias_without_ids(cohort, monkeyp
     assert status['status'] == 'completed' and status['reason_code'] == 'conversation_deleted'
     assert status['total_segments'] == status['successful_segments'] == 3
     assert status['result'] == {
+        'reason_code': 'conversation_deleted',
         'new_memories': [],
         'updated_memories': [],
         'failed_segments': 0,
         'total_segments': 3,
         'errors': [],
     }
-    assert 'deleted' not in repr(status['result']) and 'survivor' not in repr(status)
+    assert "'deleted'" not in repr(status['result']) and 'survivor' not in repr(status)
 
 
 @pytest.mark.parametrize('reason', ['account_deleted', 'privacy_generation_changed', 'conversation_redirect_missing'])
@@ -718,6 +719,7 @@ async def test_reupload_of_deleted_legacy_receipt_acks_synchronously(cohort, mon
     response = await intake.accept_upload(**upload_arguments())
     assert response is not None and response.status_code == 200
     assert json.loads(response.body) == {
+        'reason_code': 'conversation_deleted',
         'new_memories': [],
         'updated_memories': [],
         'failed_segments': 0,

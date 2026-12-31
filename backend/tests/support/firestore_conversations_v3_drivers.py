@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from tests.support.firestore_query_drivers import (
     CLIENT,
+    _MissRedis,  # pyright: ignore[reportPrivateUsage]
     CoveredByEntry,
     DriverEntry,
     SHAPE_UID,
@@ -171,6 +172,12 @@ def _decode(client):
     return patch('database.conversations_v3.decode_row', side_effect=lambda uid, snapshot: snapshot.to_dict())
 
 
+def _empty_sweep_position(client):
+    # Exercise the real cursor reader and query builders against an empty local cache.
+    sweep = import_module('utils.conversations.v3.recovery_sweep')
+    return patch.object(sweep, 'create_bounded_redis_client', return_value=_MissRedis())
+
+
 def _transaction_without_rpc(client):
     # The driver loads the target under its outbound-network guard.
     target = import_module('database.conversations_v3_live')
@@ -212,6 +219,7 @@ def entries():
                 'lease_token': (None, 'names the lease the allowance charge must match; adds no query shape'),
                 'lease_state': (None, 'the lease document the claim read; replaces a point read, adds no query shape'),
                 'pending_page': (None, 'rows the terminal scan read with this same pending query; adds no query shape'),
+                'interval_page': (None, 'skips deferred ids in the same ordered pending query, adds no query shape'),
                 'batch_gets': (False, 'batches indexed point reads of source rows; adds no query shape'),
                 'sibling_reads': (None, 'the pass allowance of held-sibling reads; adds no query shape'),
                 'settle_now': (None, 'the clock the held-sibling seed check reads; adds no query shape'),
@@ -463,6 +471,7 @@ def entries():
                 f'utils.conversations.v3.service.{phase}',
                 base={'client': CLIENT, 'now': FROZEN_NOW, 'users': set()},
                 neutrals={'attempted': (None, 'shared owner allowance only limits the number of pages')},
+                patchers=(_empty_sweep_position,),
                 setup=_full_sweep_probe if phase == '_sweep_stale_owners' else None,
             )
             for phase in ('_sweep_stale_owners', '_sweep_processing')

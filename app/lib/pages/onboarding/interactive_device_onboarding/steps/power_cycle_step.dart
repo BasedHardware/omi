@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'package:provider/provider.dart';
@@ -21,11 +23,13 @@ class _PowerCycleStepState extends State<PowerCycleStep> {
   bool _showHint = false;
   bool _showContinue = false;
   bool _continueScheduled = false;
+  PowerCycleSubState? _lastState;
 
   @override
   void initState() {
     super.initState();
     final provider = context.read<DeviceOnboardingProvider>();
+    _lastState = provider.powerCycleState;
     provider.startPowerCycleHintTimer(() {
       if (mounted) setState(() => _showHint = true);
     });
@@ -35,7 +39,16 @@ class _PowerCycleStepState extends State<PowerCycleStep> {
   Widget build(BuildContext context) {
     return Consumer<DeviceOnboardingProvider>(
       builder: (context, provider, _) {
-        if (OmiFreshScope.of(context)) return _freshPage(provider.powerCycleState);
+        final state = provider.powerCycleState;
+        if (state != _lastState) {
+          _lastState = state;
+          if (state == PowerCycleSubState.deviceOff) {
+            unawaited(OmiHaptics.medium());
+          } else if (state == PowerCycleSubState.reconnected) {
+            unawaited(OmiHaptics.success());
+          }
+        }
+        if (OmiFreshScope.of(context)) return _freshPage(state);
         if (provider.powerCycleState == PowerCycleSubState.reconnected && !_continueScheduled) {
           _continueScheduled = true;
           Future.delayed(const Duration(seconds: 1), () {

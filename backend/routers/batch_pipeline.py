@@ -20,9 +20,8 @@ from utils.batch_pipeline.contracts import PoolCapacity, WorkResult
 from utils.batch_pipeline.admission import authorize
 from utils.batch_pipeline import admission_vocabulary
 from utils.batch_pipeline.serving import serving_for_stage
-from utils.batch_pipeline.shadow_projection import run as run_shadow_projection
 from utils.db_preflight import DbPreflightExpired, db_preflight_budget
-from utils.executors import db_executor, run_blocking, sync_executor
+from utils.executors import db_executor, run_blocking
 from utils.workers.retry import firestore_retry_reason, retry_response
 from utils.observability.reasons import RetryReason
 from utils.sync.stage import current_stage, require_http_stage
@@ -65,9 +64,12 @@ class WorkerRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
     stage: Literal['prod', 'dev']
 
-    def service(self):
+    def validate_stage(self) -> None:
         if self.stage != current_stage():
             raise HTTPException(status_code=409, detail='Worker stage mismatch')
+
+    def service(self):
+        self.validate_stage()
         return serving_for_stage(self.stage)
 
 
@@ -240,16 +242,10 @@ async def requeue_record(body: RedriveRequest):
 
 
 @router.post('/shadow-recover', include_in_schema=False)
-async def shadow_recover(body: RedriveRequest):
-    from database.batch_pipeline_shadow import ShadowStore
-    from utils.batch_pipeline.artifact_policy import artifacts_for
-    from utils.batch_pipeline.shadow_recovery import recover_async
-
-    store = body.service().store
-    repository = await run_blocking(db_executor, ShadowStore, store)
-    artifacts = await run_blocking(sync_executor, artifacts_for, store)
-    outcome = await recover_async(repository, artifacts, body.segment_id)
-    return {'status': outcome}
+def shadow_recover(body: RedriveRequest):
+    # Older workers can still post a queued request. Preserve stage validation and the off response.
+    body.validate_stage()
+    return {'status': 'held'}
 
 
 class ShadowProjectionRequest(WorkerRequest):
@@ -258,8 +254,9 @@ class ShadowProjectionRequest(WorkerRequest):
 
 
 @router.post('/shadow-project', include_in_schema=False)
-async def shadow_project(body: ShadowProjectionRequest):
-    return await run_blocking(sync_executor, run_shadow_projection, body.service().store, body.segment_id, body.payload)
+def shadow_project(body: ShadowProjectionRequest):
+    body.validate_stage()
+    return {'status': 'not_eligible'}
 
 
 class CommitWakeRequest(WorkerRequest):

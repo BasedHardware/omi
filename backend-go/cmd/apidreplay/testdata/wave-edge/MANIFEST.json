@@ -1,0 +1,58 @@
+{
+  "cases": [
+    {
+      "id": "wave-edge-flags-anonymous",
+      "sha256": "f36dcb96b1e414369e0657bb41a6f7cd9d23e0d0206055d863057c2d55f98b4f"
+    },
+    {
+      "id": "wave-edge-flags-mobile",
+      "sha256": "250e764265a090634d417d2aa93d2b6bacee4061973ce723ed1d70d3094dde56"
+    },
+    {
+      "id": "wave-edge-health-get",
+      "sha256": "044044daa8126ed8b8f1c42b6ccba590af6d6ffbff7e746d5af17bc56772d83c"
+    },
+    {
+      "id": "wave-edge-health-head",
+      "sha256": "937043b2ba39a96507fb37c503fc890b4409627879b3676cb3814991c866cac8"
+    },
+    {
+      "id": "wave-edge-mirror-snapshot",
+      "sha256": "b39de1a48c365dedd6b084e70316fd360b66ca4937804876c38796c8cd1af2ae"
+    },
+    {
+      "id": "wave-edge-prompt-snapshot",
+      "sha256": "6987a7f7abed79921a1d1510c13b57c7db24b677e47423c7738259079d76d0be"
+    },
+    {
+      "id": "wave-edge-reservations",
+      "sha256": "cbfc762f552c4069459c81297fa1b9049c49d4db99fa491f2541b86bdd7f4b58"
+    },
+    {
+      "id": "wave-edge-trends",
+      "sha256": "ef97d3b0f79ee64a4cc5dfb7a4edc5cbd805628c7502144481ecef03136bc7b0"
+    },
+    {
+      "id": "wave-edge-trigger-feedback",
+      "sha256": "0ae03d1574b14e04d04794aca44881d81a9549abc68ae9484516da3563255e66"
+    },
+    {
+      "id": "wave-edge-trigger-snapshot",
+      "sha256": "d823ad668e909dc1b67597ed90037b7dd1fbd42503b91b6a743b41c9ea49a4a7"
+    }
+  ],
+  "python": {
+    "commit": "ef30904cf3d7e13d5f549d56f9343d8aaa46a9ac",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/trends.py": "9faed76a1aa912c20ffea8190383bba3cdfefd632e7012f77d95862fef1e19e4",
+    "backend/models/trend.py": "9924c5168a2592940fa9bd922f37b541bc681dbc1c7ce56554bb8e85e8f8f072",
+    "backend/routers/omi_flags.py": "d317d6de89d7e45f4c679f802a306fc56d66bf00f5458849066778246aee74d4",
+    "backend/routers/other.py": "7446ab96418f1eea1da7d37f22d72f1479fc2b44b26c28b769746292624ab3e0",
+    "backend/routers/retired_app_client_contracts.py": "d0d54b9964d2cfd28606dcec27ed09ab8519983b4ae88b7e41ad4587957eb588",
+    "backend/routers/trends.py": "9025d6966d528317b8de7326d237620782310c26e9d7709ec1057ab26c6f2779"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave-edge"
+}

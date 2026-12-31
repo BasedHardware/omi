@@ -33,6 +33,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/synchttp"
 	"github.com/BasedHardware/omi/backend-go/internal/api/userstail"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/audiospans"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -72,9 +73,11 @@ type batch struct {
 	markers           *deletionmarkercache.Cache // the shell gate's reads of docs' deletion marker
 	redis, voiceRedis *redisx.Client
 	mcpIndex          *httpx.Client
+	experimentClient  *httpx.Client
 	addMCPUnreadable  func(float64)
 	redisRequired     bool
 	metrics           *prometheus.Registry
+	observeDamage     func()
 	sampleSkipped     prometheus.Counter
 	flags             *edgestore.Flags
 	github            *githubreleases.Client
@@ -96,6 +99,9 @@ func (b *batch) close() error {
 	}
 	if b.jobs != nil {
 		b.jobs.Close()
+	}
+	if b.experimentClient != nil {
+		b.experimentClient.Close()
 	}
 	if b.mcpIndex != nil {
 		b.mcpIndex.Close()
@@ -148,10 +154,13 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 	startup, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	auth := make(apix.Authenticators)
+	damaged := audiospans.NewDamageCounter()
+	b.observeDamage = damaged.Inc
 	if err = b.openSelected(startup, opt, selected, auth); err != nil {
 		return nil, err
 	}
 	b.metrics = prometheus.NewRegistry()
+	b.metrics.MustRegister(damaged)
 	b.registerSampleCounter()
 	var records func(method, pattern string) bool
 	if readOnlyRecordingOn(opt.mode, os.Getenv) {
@@ -363,7 +372,8 @@ func (b *batch) openDocs(ctx context.Context, auth apix.Authenticators, names []
 		return err
 	}
 	receipts := slices.Contains(names, synchttp.ReceiptsWaitName)
-	if slices.Contains(names, "edge") || slices.Contains(names, "updates") || slices.Contains(names, "conversations") || slices.Contains(names, "conversation-entities") || slices.Contains(names, "entity-pages") || slices.Contains(names, "speakers") || slices.Contains(names, "speakerstail") || slices.Contains(names, "convwrite") || slices.Contains(names, "chat-data") || syncFlags || receipts {
+	if slices.Contains(names, "edge") || slices.Contains(names, "updates") || slices.Contains(names, "conversations") || slices.Contains(names, "conversation-entities") || slices.Contains(names, "entity-pages") || slices.Contains(names, "speakers") || slices.Contains(names, "speakerstail") || slices.Contains(names, "convwrite") || slices.Contains(names, "chat-data") ||
+		slices.Contains(names, "flag-experiments") || slices.Contains(names, "budget-choice") || syncFlags || receipts {
 		if err = b.openFlags(ctx, emulator, receipts); err != nil {
 			return err
 		}

@@ -1,0 +1,18 @@
+{
+  "cases": [
+    {
+      "id": "wave-control-get-control",
+      "sha256": "261cf227236260e0a1b58c2b33a86ec06ab8dcc7c9318ea7253db3d1fa2d70ab"
+    }
+  ],
+  "python": {
+    "commit": "5b15a34bae0bfcd089991df7bc67efab8d97262e",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/task_intelligence_control.py": "2fb85068941c2ebaa842ed4f9d71d4b05f8f5c9394f3c0fbd6573904f7e76562",
+    "backend/routers/candidates.py": "c688fc1f7550b228ba7e18feb4fb8f85ad8826d0276bd6a250f5b3b59cffd40b"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave-control"
+}

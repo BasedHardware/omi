@@ -3,6 +3,8 @@ name: Main Nightly Full
 # PR test workflows and backend slow timing tests use their own runners, commands and caps.
 # main.yml is issue sync and intentionally absent. Deploy/release/live-eval and
 # firmware workflows are outside this offline test run. No secrets are inherited.
+# Backend Hermetic E2E, Desktop Swift CI and Mobile App Checks run every lane from
+# their own daily schedules on main, so calling them here only repeated that work.
 on:
   schedule:
     # 11:07 UTC, the quietest measured merge window (09:00-14:00 UTC), so the
@@ -56,17 +58,11 @@ jobs:
   backend-emulator-proofs:
     needs: source
     uses: ./.github/workflows/backend-emulator-proofs.yml
-    with:
-      nightly_main_sha: ${{ needs.source.outputs.main_sha }}
-
-  backend-hermetic-e2e:
-    needs: source
-    uses: ./.github/workflows/backend-hermetic-e2e.yml
-    with:
-      nightly_main_sha: ${{ needs.source.outputs.main_sha }}
+    # Only the main-only release publisher requests this permission in the callee.
     permissions:
-      contents: read
-      issues: write
+      contents: write
+    with:
+      nightly_main_sha: ${{ needs.source.outputs.main_sha }}
 
   backend-slow-timing-tests:
     needs: source
@@ -103,32 +99,11 @@ jobs:
     with:
       nightly_main_sha: ${{ needs.source.outputs.main_sha }}
 
-  desktop-swift-ci:
-    needs: source
-    uses: ./.github/workflows/desktop-swift-ci.yml
-    with:
-      nightly_main_sha: ${{ needs.source.outputs.main_sha }}
-    permissions:
-      contents: read
-      # Permission ceiling for the merge-group-only cancel jobs in the callee.
-      actions: write
-      issues: write
-
   desktop-windows-ci:
     needs: source
     uses: ./.github/workflows/desktop-windows-ci.yml
     with:
       nightly_main_sha: ${{ needs.source.outputs.main_sha }}
-
-  mobile-app-checks:
-    needs: source
-    uses: ./.github/workflows/mobile-app-checks.yml
-    with:
-      nightly_main_sha: ${{ needs.source.outputs.main_sha }}
-    permissions:
-      contents: read
-      actions: read
-      issues: write
 
   openapi-contract:
     needs: source
@@ -220,14 +195,11 @@ jobs:
       - backend-edge
       - backend-emulator-proofs
       - backend-go-checks
-      - backend-hermetic-e2e
       - backend-slow-timing-tests
       - backend-unit-tests
       - desktop-backend-contracts
       - desktop-checks
-      - desktop-swift-ci
       - desktop-windows-ci
-      - mobile-app-checks
       - openapi-contract
       - opentofu-development-wif-pilot-validate
       - opentofu-foundation-validate

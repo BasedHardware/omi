@@ -126,7 +126,7 @@ class _IntegrationSettingsPageState extends State<IntegrationSettingsPage> {
     final app = TaskIntegrationApp.values.firstWhere((app) => app.key == widget.appKey);
     final status = context.watch<TaskIntegrationProvider>().statusOf(app);
     return Scaffold(
-      appBar: AppBar(
+      appBar: OmiPageBar(
         leading: const OmiBackButton(),
         title: Text(context.l10n.appSettings(widget.appName)),
         actions: [

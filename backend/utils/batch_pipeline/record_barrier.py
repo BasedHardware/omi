@@ -1,5 +1,7 @@
 """Shared retained-tail proof for record admission and exact-scope repair."""
 
+import hashlib
+import json
 import math
 
 
@@ -35,3 +37,33 @@ def precheck_fragment_tail(chunks, *finishes):
         upper = ceiling + 2 / 16000 + 8 * math.ulp(ceiling)
         for finish in finishes:
             validate_record_tail([(upper, 0, [])], finish)
+
+
+def tail_refusal_fingerprint(release, chunks, *finishes) -> str | None:
+    """Every input of the tail proof: listed objects, both Finish clocks and the running proof code.
+
+    The serving revision gives each row one fresh walk per deploy, so a decoder or
+    tail-proof change is never hidden behind refusals counted by older code.
+    """
+    if release == 'unknown':
+        return None
+    # A metadata-only sample rate correction changes decoded duration without
+    # changing the object generation. Unversioned walks cannot count as proof.
+    for chunk in chunks:
+        for version in (chunk.get('generation'), chunk.get('metageneration')):
+            if type(version) is not int or version <= 0:
+                return None
+    identity = [
+        [
+            chunk.get('bucket'),
+            chunk.get('path'),
+            chunk.get('generation'),
+            chunk.get('metageneration'),
+            chunk.get('size'),
+            chunk.get('timestamp'),
+            chunk.get('raw_offset_samples'),
+            (chunk.get('span') or {}).get('samples'),
+        ]
+        for chunk in chunks
+    ]
+    return hashlib.sha256(json.dumps([identity, finishes, release], default=str).encode()).hexdigest()

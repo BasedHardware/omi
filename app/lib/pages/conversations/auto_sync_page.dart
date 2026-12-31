@@ -126,7 +126,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
         return Scaffold(
           // One name for the device-storage sync screen everywhere: "Offline Sync", as Settings calls it.
           // No app bar actions: "How syncing works" lives in Sync details, Manage Storage in the Storage group.
-          appBar: AppBar(
+          appBar: OmiPageBar(
             leading: const OmiBackButton(),
             title: Text(context.l10n.offlineSync),
           ),

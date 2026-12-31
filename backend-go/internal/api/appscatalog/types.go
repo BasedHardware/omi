@@ -53,6 +53,7 @@ type App struct {
 
 // Detail is the part of an app that list views and the shared cache leave out.
 type Detail struct {
+	generated                                       bool
 	Email, MemoryPrompt, ChatPrompt, PersonaPrompt  *string
 	Twitter                                         map[string]any
 	PaymentProductID, PaymentPriceID, PaymentLinkID *string

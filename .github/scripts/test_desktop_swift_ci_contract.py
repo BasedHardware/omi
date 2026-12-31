@@ -573,7 +573,7 @@ class DesktopSwiftCIContractTests(unittest.TestCase):
                 self.assertNotIn("xcode: edge", body)
 
     def test_mobile_ios_compile_and_ship_workflows_match_the_pin(self):
-        """Required iOS CI uses stable Xcode 26.6; TestFlight uses Xcode 27."""
+        """Required iOS CI uses stable Xcode 26.6; TestFlight uses Xcode 27.2."""
         mobile = MOBILE_WORKFLOW_PATH.read_text(encoding="utf-8")
         compile_job = _job_text(mobile, "ios-compile-check")
         self.assertIn("runs-on: macos-26", compile_job)
@@ -586,7 +586,8 @@ class DesktopSwiftCIContractTests(unittest.TestCase):
             with self.subTest(workflow=workflow_id):
                 body = _job_text(codemagic, workflow_id)
                 self.assertIn("instance_type: mac_mini_m2", body)
-                self.assertRegex(body, r"(?m)^\s+xcode:\s*27\.0\s*$")
+                # The iOS 27.1 SDK is what tells iPhone Duo's side strip where the system's items end.
+                self.assertRegex(body, r"(?m)^\s+xcode:\s*27\.2\s*$")
 
     def test_optional_siri_lane_uses_xcode_27_without_gating_team_ci(self):
         text = _workflow_text()
@@ -1129,6 +1130,26 @@ class DesktopSwiftCIContractTests(unittest.TestCase):
             text=True,
         )
         self.assertEqual(passed.returncode, 0, passed.stderr)
+
+        # app/ios/** and package.json select the macOS manifest checks while
+        # should_run stays false. The gate passed without reading that verdict.
+        manifest_only = base | {"SHOULD_RUN": "false", "TESTS_REQUIRED": "false"}
+        with tempfile.TemporaryDirectory() as tmp:
+            summary = {"GITHUB_STEP_SUMMARY": str(Path(tmp) / "summary")}
+            for verdict, static, want in (
+                ("failure", "true", 1),
+                ("skipped", "true", 1),
+                ("success", "true", 0),
+                ("skipped", "false", 0),
+            ):
+                with self.subTest(verdict=verdict, static=static):
+                    result = subprocess.run(
+                        ["bash", "-e", "-c", script],
+                        env=os.environ | manifest_only | summary | {"VERIFY_RESULT": verdict, "STATIC_REQUIRED": static},
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertEqual(result.returncode, want, result.stderr)
 
     # --- adversarial: removing any guard must fail -------------------------
 

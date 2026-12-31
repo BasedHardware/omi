@@ -144,7 +144,7 @@ def load_from_gh(root: Path) -> PullRequestMetadata:
 
 # GitHub squash-merge subjects end with `(#1234)`. A merge commit starts with
 # `Merge pull request #1234`. Either form is enough to recover the PR that
-# already passed Hygiene with INV-* / Failure-Class citations in its body.
+# already passed Hygiene with INV-* citations in its body.
 _SUBJECT_PR_RE = re.compile(r"\(#(\d+)\)")
 _MERGE_PR_RE = re.compile(r"^Merge pull request #(\d+)\b")
 

@@ -329,6 +329,7 @@ def home(monkeypatch):
             truncated=False,
             exhaustion_reason=None,
             remaining_seconds=30.0,
+            remaining_documents=1000,
             observe=lambda outcome: None,
         ),
     )

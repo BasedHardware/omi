@@ -28,9 +28,19 @@ a percentage rollout can refuse. It counts uploads, not accounts, and retries co
 
 ## Funding when enabled
 
+Sync returns 429 `cloud_admission_refused` with `Retry-After: 14400` (four hours)
+on definitive refusals without the phone-first header. This bounds the wait
+after an upgrade on older clients.
+
 - A valid paid subscription funds transcription within its plan limits.
   Stripe's seven-day trial is currently stored as active paid access.
   A stored trialing status selects TRIAL.
+- An active stored paid plan without scheduled cancellation keeps its paid
+  limits when its period end is missing or less than 24 hours past.
+  The exclusive cutoff applies once an end is known. `paid_renewal_grace`
+  uses the paid cap, including Plus usage, before Free pairing checks.
+  Percentage sync accepts this answer directly. A failed stored-plan
+  lookup is transient.
 - A verified first trial charge decline can fund exactly one 48-hour window.
   The webhook transaction creates `users/{uid}.cloud_admission_grace` once.
   The Stripe event timestamp starts the window. Expiry is exclusive.

@@ -108,20 +108,26 @@ To submit one iOS version while the previous one is still in its phased rollout,
 set `IOS_SUBMIT_DURING_PHASE` to the live version, its build and the candidate
 version, for example `1.0.621/1926>1.0.622`. Then dispatch `train` with
 `platform=ios` and `pin_ios=X.Y.Z/build` of the candidate, first with
-`dry_run=true`. The value lifts only the age hold (`IOS_PHASED_JUMP_HOURS`), only for that
-pair and only in a run with that pin, so scheduled runs never use it. It needs
-`IOS_SUBMIT_IMMEDIATELY=false`, which keeps the 20 hours in TestFlight. With any other
-value, or none, it is ignored and the summary says so. A paused or
-unreadable rollout, unreadable or bad live health, a hidden paywall, unverified sampling
-and the beta soak still stop the run. The live rollout is left alone and the new
-version is submitted for `MANUAL` release. A malformed value is logged and ignored.
-Delete it once the candidate is `WAITING_FOR_REVIEW`:
+`dry_run=true`. Only that pair and a scoped pin qualify. Scheduled runs never
+use the exception. Keep `IOS_SUBMIT_IMMEDIATELY=false` for both dispatches so the
+20-hour TestFlight soak applies. The allowed-build gate, candidate health, paywall,
+sampling and `MANUAL` release rules still apply. An unreadable rollout still blocks.
+
+- **ACTIVE** — Only the age hold is lifted for submission. Live health must pass.
+  Delete the variable once the candidate is `WAITING_FOR_REVIEW`.
+- **PAUSED** — To replace a paused version, for example with
+  `1.0.622/1996>1.0.623`, leave the live rollout paused. The train skips live health
+  and never changes that rollout. Keep the variable through review. Once approved,
+  dispatch again with the same pin. The approved build must match it, and
+  `IOS_PENDING_RELEASE_HOLD` still applies. The train attaches the candidate’s
+  phased rollout before release. Delete the variable **after release**.
+  Deleting it earlier restores the pause hold.
 
 ```bash
 gh variable delete IOS_SUBMIT_DURING_PHASE --repo BasedHardware/omi
 ```
 
-An approved candidate waits while the live rollout is younger than
+An approved candidate waits while the active live rollout is younger than
 `IOS_PHASED_JUMP_HOURS`. When the rollout completes, at that age or by hand, the next
 train releases the candidate. To keep that decision with the operator, set
 `IOS_PENDING_RELEASE_HOLD` to the candidate's `X.Y.Z/build` before it is approved.
@@ -239,7 +245,7 @@ build to equal the tag build.
 
 With the platform's Shorebird switch on, a store tag must be platform-specific
 (`-mobile-cm` is refused), an iOS tag must carry an even build and an Android
-tag an odd one (`FC-mobile-shared-ota-release-identity`). The automatic lanes
+tag an odd one. The automatic lanes
 also read `shorebird releases list` and allocate above every registered
 Shorebird release, because `shorebird release` registers `version+build`
 before the store upload and a failed upload would otherwise reuse it.

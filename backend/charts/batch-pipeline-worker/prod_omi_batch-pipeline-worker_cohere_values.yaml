@@ -1,0 +1,46 @@
+# SCA-11819: release prod-omi-batch-pipeline-worker-cohere in prod-omi-backend. Runbook:
+# docs/runbooks/batch-vendor-routing-capacity.md#cohere-gpu-lane
+enabled: false
+stage: prod
+GO_RECORDING_SHADOW: "true"
+SYNC_PART_CUSTODY: "false"
+SYNC_PART_TRANSCRIBE: "false"
+image:
+  repository: gcr.io/based-hardware/batch-pipeline-worker-cohere
+  digest: ""  # Set by the deploy: the qualified Cohere image.
+serviceAccountName: batch-pipeline-worker
+bucket: based-hardware-batch-pipeline-staging
+privateCloudSyncBucket: omi-private-cloud-sync
+dataPlaneProject: based-hardware
+firestoreDatabaseId: "omi-uc1"
+namespace: batch_pipeline_prod
+secretName: prod-omi-backend-secrets
+audioDerivedBucket: "omi-audio-derived-uc1"
+audioCanonicalRegionalBucket: omi-audio-canonical-uc1
+audioCanonicalRegionalRawLiveEnabled: true
+autoscaling:
+  enabled: true
+# A pool of its own (g2-standard-8, one L4, 1 to 2 nodes). Never batch-pipeline-pool: a Cohere pod there
+# would take a node the Parakeet floor or its HPA is waiting for.
+nodeSelector:
+  node.kubernetes.io/instance-type: g2-standard-8
+  cloud.google.com/gke-nodepool: batch-cohere-pool
+  service: null  # Drops the chart default, a label of the Parakeet pool.
+tolerations:
+  - key: omi.ai/batch-cohere
+    operator: Equal
+    value: "true"
+    effect: NoSchedule
+  - key: nvidia.com/gpu
+    operator: Equal
+    value: present
+    effect: NoSchedule
+worker:
+  apiUrl: https://backend-sync-hhibjajaja-uc.a.run.app
+  audience: https://backend-sync-hhibjajaja-uc.a.run.app
+  goComputeEnabled: "1"
+  goComputeUrl: https://workerd-intake.internal.omi.me
+  goComputeAudience: https://workerd-intake.internal.omi.me
+  correctnessMetricsEnabled: true
+cohereWorker:
+  enabled: true

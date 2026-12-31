@@ -28,7 +28,7 @@ from models.conversation_enums import ConversationSource, ConversationStatus
 from models.structured import ActionItem, Structured
 from models.transcript_segment import TranscriptSegment
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreCollection
-from utils.conversations import demand_processing, process_conversation as pc
+from utils.conversations import process_conversation as pc
 from utils.conversations.processing_trigger import ProcessingTrigger
 from routers.conversation_finalization import _parse_task_payload
 import routers.conversation_finalization as finalization_router
@@ -2182,8 +2182,9 @@ async def test_finalizer_never_logs_a_provider_exception_body(monkeypatch, caplo
         ('desktop', {'conversation_role': 'meeting'}, True, None),
     ],
 )
+@pytest.mark.parametrize('quiet', [False, True])
 async def test_completed_conversation_replays_only_the_durable_fanout_boundary(
-    monkeypatch, source, external_data, discarded, expected_intent_kwargs
+    monkeypatch, quiet, source, external_data, discarded, expected_intent_kwargs
 ):
     async def inline_run_blocking(_executor, func, *args, **kwargs):
         return func(*args, **kwargs)
@@ -2209,6 +2210,7 @@ async def test_completed_conversation_replays_only_the_durable_fanout_boundary(
             'id': 'conversation-1',
             'status': ConversationStatus.completed.value,
             'discarded': False,
+            'v3_quiet_repair': quiet,
         },
     )
     monkeypatch.setattr(persisted_finalizer, 'deserialize_conversation', lambda value: conversation)
@@ -2234,14 +2236,17 @@ async def test_completed_conversation_replays_only_the_durable_fanout_boundary(
         lease_epoch=3,
     )
 
-    integrations.assert_awaited_once_with(
-        'uid-1',
-        conversation,
-        idempotency_key='conversation:conversation-1:finalization',
-        require_delivery=True,
-        last_delivery_attempt=False,
-    )
-    if discarded:
+    if quiet:
+        integrations.assert_not_awaited()
+    else:
+        integrations.assert_awaited_once_with(
+            'uid-1',
+            conversation,
+            idempotency_key='conversation:conversation-1:finalization',
+            require_delivery=True,
+            last_delivery_attempt=False,
+        )
+    if discarded or quiet:
         extracted.assert_not_called()
     else:
         extracted.assert_called_once_with('uid-1', conversation, effect_source=UndeletedConversation('conversation-1'))
@@ -2459,7 +2464,6 @@ def capture(monkeypatch):
     ):
         monkeypatch.setattr(pc, name, MagicMock())
     monkeypatch.setattr(pc.ai_profile_refresh, 'schedule_refresh', MagicMock())
-    monkeypatch.setattr(demand_processing, 'lazy_enrichment_enabled', lambda _: False)
     monkeypatch.setattr(persisted_finalizer, 'run_blocking', inline)
     monkeypatch.setattr(persisted_finalizer, 'get_cached_user_geolocation', lambda _: None)
     monkeypatch.setattr(persisted_finalizer, 'await_meeting_evidence', AsyncMock(return_value='not_applicable'))
@@ -2530,7 +2534,7 @@ class TestFinalizationTaskCapture:
         pc.upsert_action_item_vectors_batch.assert_called_once()
         persisted_finalizer.lifecycle_service.complete_finalization_fanout.assert_called_once()
 
-    async def test_lazy_rollout_cannot_take_over_eager_capture(self, capture, monkeypatch):
+    async def test_retried_eager_capture_preserves_deletion(self, capture, monkeypatch):
         persisted_finalizer.lifecycle_service.claim_finalization_fanout.side_effect = [
             RuntimeError('worker exit'),
             DEFAULT,
@@ -2538,7 +2542,6 @@ class TestFinalizationTaskCapture:
         ]
         with pytest.raises(persisted_finalizer.ConversationFinalizationError):
             await _deliver_capture(1)
-        monkeypatch.setattr(demand_processing, 'lazy_enrichment_enabled', lambda _: True)
         enqueue = MagicMock()
         monkeypatch.setattr('utils.sync.reprocess.mark_effects', enqueue)
         persisted_finalizer.trigger_external_integrations.side_effect = [RuntimeError('delivery failed'), []]

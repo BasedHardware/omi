@@ -171,10 +171,8 @@ CaptureProvider composeProductionCaptureProvider({
   if (Platform.environment.containsKey('FLUTTER_TEST') || const bool.fromEnvironment('FLUTTER_TEST')) {
     throw UnsupportedError('composeProductionCaptureProvider refuses FLUTTER_TEST');
   }
-  if (Platform.isAndroid && ForegroundUtil.lazyAndroidLocationEnabled) {
-    // Retire a surviving legacy task even if location permission was revoked
-    // and Home never requests its old foreground hold.
-    unawaited(ForegroundUtil.startForegroundTask());
+  if (Platform.isAndroid) {
+    unawaited(ForegroundUtil.stopForegroundTask(onlyIfUnowned: true));
   }
   final provider = CaptureProvider(
     calendarGapMonitor: CalendarCaptureGapMonitor(
@@ -191,13 +189,7 @@ CaptureProvider composeProductionCaptureProvider({
     ),
     sessionOwner: CaptureSessionOwner(
       coordinator: RecordingTransferCoordinator.instance,
-      startForeground: () async {
-        if (!Platform.isAndroid) {
-          return;
-        }
-        await ForegroundUtil.startForegroundTask();
-      },
-      startMicrophoneForeground: ForegroundUtil.startMicrophoneTask,
+      startForeground: ForegroundUtil.startMicrophoneTask,
       stopForeground: ForegroundUtil.stopForegroundTask,
     ),
     localSegmentStore: localSegmentStore ?? LocalSegmentStore.appSupport(),

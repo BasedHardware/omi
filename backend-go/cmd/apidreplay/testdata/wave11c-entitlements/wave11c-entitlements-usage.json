@@ -1,0 +1,91 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-three": {
+        "fields": {
+          "language": {
+            "stringValue": "es"
+          },
+          "name": {
+            "stringValue": "uid-test-three"
+          }
+        }
+      },
+      "users/uid-test-two": {
+        "fields": {
+          "language": {
+            "stringValue": "es"
+          },
+          "name": {
+            "stringValue": "uid-test-two"
+          }
+        }
+      },
+      "users/uid-test-w1": {
+        "fields": {
+          "language": {
+            "stringValue": "es"
+          },
+          "name": {
+            "stringValue": "uid-test-w1"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave11c-entitlements-usage",
+  "normalize": [],
+  "python": {
+    "commit": "d057cdd7da749418bdd72383055d14f7a6a2f084",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave11c-entitlements.usage"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "all_time": null,
+      "history": [],
+      "monthly": null,
+      "today": {
+        "insights_gained": 0,
+        "memories_created": 0,
+        "speech_seconds": 0,
+        "transcription_seconds": 0,
+        "words_transcribed": 0
+      },
+      "yearly": null
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 6,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "wave11c-entitlements",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/users/me/usage",
+    "query": []
+  }
+}

@@ -2297,23 +2297,6 @@ class TestLegacyConversationRecovery:
             'next_cursor': None,
         }
 
-    def test_released_recovery_route_is_inert_under_universal_candidate_authority(self):
-        """Released shape stays decodable without moving historical rows to action items."""
-        with patch.object(
-            staged_router.staged_tasks_db,
-            'restore_legacy_conversation_items',
-            side_effect=AssertionError('retired recovery must not bypass Candidate authority'),
-        ):
-            result = staged_router.restore_legacy_conversation_items(uid='test-uid', limit=50, cursor=None)
-
-        assert result == {
-            'status': 'ok',
-            'restored': 0,
-            'skipped_existing': 0,
-            'has_more': False,
-            'next_cursor': None,
-        }
-
 
 # ============================================================================
 # TESTER-REQUESTED: Focus-stats duration_seconds=0 boundary

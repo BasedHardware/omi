@@ -6,17 +6,17 @@ exercises it, anything else says which test does or why the mark does not matter
 """
 
 import json
-from pathlib import Path
 import re
+from pathlib import Path
 from typing import get_args
 
+import pytest
+from early_recording_fixture import UID, WORD, account
 from fastapi.dependencies.utils import get_flat_dependant
 from fastapi.routing import APIRoute
 from pydantic import BaseModel
-import pytest
 
-from early_recording_fixture import UID, WORD, account
-
+__all__ = ['account']  # Expose the shared recording fixture to pytest.
 pytestmark = pytest.mark.usefixtures('account')
 
 LISTED = json.loads((Path(__file__).parents[3] / 'contracts/recording_routes.json').read_text(encoding='utf-8'))
@@ -134,6 +134,9 @@ CALLS = [
         '',
         {'requests': [{'type': 'conversation', 'id': 'ID', 'target_level': 'enhanced'}]},
     ),
+    ('DELETE', '/v2/messages', '?conversation_id=ID', None),
+    ('GET', '/v2/messages', '?conversation_id=ID', None),
+    ('POST', '/v2/messages', '?conversation_id=ID', {'text': 'Make this shorter'}),
 ]
 # These name a recording in their body or answer, not in a parameter called conversation_id.
 OTHERS = {
@@ -174,6 +177,9 @@ def answer(account, client, auth_headers, fake_firestore):
         before = json.dumps(recording.get().to_dict(), default=str, sort_keys=True)
         with client.stream(method, path, headers=headers, json=sent) as response:
             text = response.read().decode()
+        if route == '/v2/messages':
+            assert response.status_code == 404, text
+            assert not user.collection('chat_sessions').document(f'conv_{cid}').get().exists
         assert json.dumps(recording.get().to_dict(), default=str, sort_keys=True) == before
         return response.status_code, re.sub(r'\b(frame-)?[0-9a-f]{64}\b|\d{4}-\d\d-\d\dT[\d:.]+', '*', text).replace(
             cid, 'ID'

@@ -11,8 +11,7 @@ import (
 )
 
 // PollEvery is how often the shared poller asks Postgres whether any waited Go Batch
-// session upload has finished: one query per tick per instance, whatever the number of
-// waiters.
+// session upload has finished. Each tick batches all waiters into one Finished call.
 const PollEvery = 2 * time.Second
 
 // Session names one waited Go Batch session upload.

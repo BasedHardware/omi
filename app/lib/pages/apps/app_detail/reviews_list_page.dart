@@ -166,11 +166,12 @@ class _ReviewsListPageState extends State<ReviewsListPage> {
     final distribution = _getRatingDistribution(allReviews);
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: OmiPageBar(
         backgroundColor: OmiColors.surface0,
         elevation: 0,
         leading: const OmiBackButton(),
-        title: Text(context.l10n.ratingsAndReviews, style: OmiType.callout.copyWith(fontWeight: FontWeight.w600)),
+        title: Text(context.l10n.ratingsAndReviews,
+            style: OmiSideRail.shownIn(context) ? null : OmiType.callout.copyWith(fontWeight: FontWeight.w600)),
       ),
       backgroundColor: OmiColors.surface0,
       body: SingleChildScrollView(

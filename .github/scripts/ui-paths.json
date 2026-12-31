@@ -9,6 +9,7 @@
   ],
   "test_source": "(^|/)__tests__/|\\.(test|spec)\\.(tsx|jsx|ts|js)$|^desktop/macos/Desktop/Tests/",
   "internal_ui_prefixes": ["web/admin/"],
+  "exempt_ui_prefixes": ["desktop/macos/", "desktop/windows/"],
   "non_shipped_removal_prefixes": ["desktop/macos/demo/", "desktop/macos/scripts/"],
   "l10n": {
     "english_source": "app/lib/l10n/app_en.arb",

@@ -34,26 +34,19 @@ class CaptureSessionOwner implements CaptureRecoveryRequests {
     required RecordingTransferCoordinator coordinator,
     required Future<void> Function() startForeground,
     required Future<void> Function() stopForeground,
-    Future<void> Function()? startMicrophoneForeground,
   })  : _coordinator = coordinator,
         _startForeground = startForeground,
-        _startMicrophoneForeground = startMicrophoneForeground ?? startForeground,
         _stopForeground = stopForeground;
 
   final RecordingTransferCoordinator _coordinator;
   final Future<void> Function() _startForeground;
-  final Future<void> Function() _startMicrophoneForeground;
-  bool _microphoneForeground = false;
-  bool _desiredMicrophone = false;
   final Future<void> Function() _stopForeground;
 
   int _generation = 0;
   String _identity = '';
   int _connectEpoch = 0;
   bool _closed = false;
-  bool _captureHold = false;
-  bool _homeHold = false;
-  bool get _desiredForeground => _captureHold || _homeHold;
+  bool _desiredForeground = false;
   bool _foregroundRunning = false;
   Future<void>? _foregroundOp;
   Future<void>? _recoveryJoin;
@@ -154,18 +147,11 @@ class CaptureSessionOwner implements CaptureRecoveryRequests {
   /// then stops once; a failed start stays not-running and may retry.
   /// FGS publication is the settled running flag, not session identity: a
   /// replaceSession must not drop an admitted hold, but close() must.
-  Future<void> setForegroundRequired(bool required, {bool microphone = false}) {
+  Future<void> setForegroundRequired(bool required) {
     if (_closed) {
       return required ? Future<void>.value() : _runForeground();
     }
-    _desiredMicrophone = required && microphone;
-    _captureHold = required;
-    return _runForeground();
-  }
-
-  Future<void> setHomeForegroundRequired(bool required) {
-    if (_closed) return Future.value();
-    _homeHold = required;
+    _desiredForeground = required;
     return _runForeground();
   }
 
@@ -179,16 +165,9 @@ class CaptureSessionOwner implements CaptureRecoveryRequests {
     () async {
       var failed = false;
       try {
-        while (!_closed &&
-            (_desiredForeground != _foregroundRunning ||
-                (_foregroundRunning && _desiredMicrophone != _microphoneForeground))) {
-          if (_foregroundRunning && _desiredForeground && _desiredMicrophone != _microphoneForeground) {
-            await _stopForeground();
-            _foregroundRunning = false;
-          }
+        while (!_closed && _desiredForeground != _foregroundRunning) {
           if (_desiredForeground) {
-            _microphoneForeground = _desiredMicrophone;
-            await (_microphoneForeground ? _startMicrophoneForeground : _startForeground)();
+            await _startForeground();
             if (_closed || !_desiredForeground) {
               await _stopForeground();
               _foregroundRunning = false;
@@ -272,8 +251,7 @@ class CaptureSessionOwner implements CaptureRecoveryRequests {
   Future<void> close() {
     if (_closed) return _closeFinished ?? Future<void>.value();
     _closed = true;
-    _captureHold = false;
-    _homeHold = false;
+    _desiredForeground = false;
     _generation++;
     _connectEpoch++;
     return _closeFinished ??= _drainClose();

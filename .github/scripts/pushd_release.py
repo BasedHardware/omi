@@ -86,6 +86,7 @@ def ready(deploy, minimum):
 
 
 def preflight(receipt):
+    expected_seal = "true" if receipt.get("record_seal") is True else "false"
     for name in ("record-seal-repair", "record-seal-sweeper"):
         job = get("cronjob", name)["spec"]
         (worker,) = job["jobTemplate"]["spec"]["template"]["spec"]["containers"]
@@ -96,6 +97,7 @@ def preflight(receipt):
             and worker["image"] == receipt["proof_images"][name]
             and flags.get(prefix + "_ENABLED") == "true"
             and flags.get(prefix + "_MODE") == "apply"
+            and flags.get("GO_RECORD_SEAL", "false") == expected_seal
             and flags.get("RECORD_PRODUCER_PROOF_COVERAGE") == "pusher,pushd",
             f"{name} lacks pinned dual producer proof",
         )

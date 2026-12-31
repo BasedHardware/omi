@@ -45,6 +45,7 @@ from pydub import AudioSegment
 from utils.sync import cap_recovery_provider
 from utils.sync import conversation_turn as conversation_turn_lease
 from database import conversations as conversations_db
+from utils.audio_index import warm_or_rebuild_sync
 from database import capture_end as capture_end_db
 from database.summary_processing import claim_from_snapshot
 from utils.conversations.summary_delivery import (
@@ -1729,11 +1730,9 @@ def _finalize_sync_audio_files(uid: str, response: dict):
     conversation_ids = set(response.get('new_memories', set())) | set(response.get('updated_memories', set()))
     for conversation_id in conversation_ids:
         try:
-            audio_files = conversations_db.create_audio_files_from_chunks(uid, conversation_id)
-            if not audio_files:
+            files_payload = warm_or_rebuild_sync(uid, conversation_id, db=conversations_db)
+            if not files_payload:
                 continue
-            files_payload = [af.model_dump() for af in audio_files]
-            conversations_db.update_conversation(uid, conversation_id, {'audio_files': files_payload})
             precache_conversation_audio(uid, conversation_id, files_payload)
             if is_audio_merge_dispatch_enabled():
                 enqueue_conversation_artifact_build(

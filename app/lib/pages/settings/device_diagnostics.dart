@@ -462,7 +462,7 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
   Widget build(BuildContext context) {
     return PostHogMaskWidget(
         child: Scaffold(
-      appBar: AppBar(
+      appBar: OmiPageBar(
         leading: const OmiBackButton(),
         title: Text(context.l10n.deviceDiagnostics),
         actions: [

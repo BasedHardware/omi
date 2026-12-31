@@ -21,14 +21,6 @@ from models.workstream import TaskOriginWorkIntent, WorkIntentReceipt, Workstrea
 from config.what_matters_now_smoke_fixture import WHAT_MATTERS_NOW_SMOKE_UID
 
 
-def _canonical_task_router_client() -> TestClient:
-    app = FastAPI()
-    app.include_router(goals_router.router)
-    app.include_router(workstreams_router.router)
-    app.dependency_overrides[goals_router.auth.get_current_user_uid] = lambda: 'not-enrolled'
-    return TestClient(app)
-
-
 def test_openapi_exposes_intent_and_thread_resources_without_manual_workstream_create():
     app = FastAPI()
     app.include_router(goals_router.router)
@@ -322,30 +314,6 @@ def test_qualitative_goal_create_forwards_canonical_shape_without_numeric_defaul
     assert 'metric' not in captured
     assert result['metric'] is None
     assert result['target_value'] == 0
-
-
-def test_canonical_goal_list_reads_the_shared_goal_store(monkeypatch):
-    calls = []
-    monkeypatch.setattr(
-        goals_router.goals_db,
-        'get_all_goals',
-        lambda uid, include_inactive=False: calls.append((uid, include_inactive)) or [],
-    )
-    client = _canonical_task_router_client()
-
-    strict = client.get('/v1/goals/canonical/list')
-
-    assert strict.status_code == 200
-    assert strict.json() == []
-    assert calls == [('not-enrolled', False)]
-
-
-def test_canonical_goal_list_projects_enrolled_users(monkeypatch):
-    expected = [{'goal_id': 'goal_1'}]
-    monkeypatch.setattr(goals_router.goals_db, 'get_all_goals', lambda uid, include_inactive=False: expected)
-    monkeypatch.setattr(goals_router, 'normalize_goal_response', lambda goal: goal)
-
-    assert goals_router.get_canonical_goals(include_ended=True, uid='enrolled') == expected
 
 
 def test_goal_update_rejects_null_required_fields():

@@ -174,9 +174,14 @@ def test_policy_reload_preserves_outcome_counts():
 
     hold.record('ready')
     before = REGISTRY.get_sample_value('omi_sync_processing_hold_total', {'outcome': 'ready'})
-    importlib.reload(hold)
-    hold.record('ready')
-    assert REGISTRY.get_sample_value('omi_sync_processing_hold_total', {'outcome': 'ready'}) == before + 1
+    original = dict(vars(hold))
+    try:
+        importlib.reload(hold)
+        hold.record('ready')
+        assert REGISTRY.get_sample_value('omi_sync_processing_hold_total', {'outcome': 'ready'}) == before + 1
+    finally:
+        # Modules already loaded catch the first ProcessingDeferred; a second class would escape them in later tests.
+        vars(hold).update(original)
 
 
 def test_merged_held_piece_transfers_to_parent_without_full_run(state, monkeypatch):
@@ -592,7 +597,7 @@ def test_lazy_effects_near_deadline_wait_for_late_hold_receipt(state, monkeypatc
     monkeypatch.setattr(processor, 'apply_settled_enrichment', apply)
     monkeypatch.setattr(lazy_enrichment.conversations_db, 'record_demand_enrichment_checkpoint', checkpoint)
     monkeypatch.setenv('DEMAND_PROCESSING_ENABLED', 'true')
-    monkeypatch.setenv('DEMAND_PROCESSING_PERCENT', '100')
+    monkeypatch.setenv('DEMAND_PROCESSING_UID_ALLOWLIST', 'user-1')
     from utils.conversations import demand_processing
 
     monkeypatch.setattr(demand_processing, 'admit', lambda *_a, **_k: True)

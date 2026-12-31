@@ -162,70 +162,11 @@ security guards to make a benchmark pass. The harness also indexes source files
 and reads its budgets from checkout paths, which a device app cannot assume.
 Changing `--profile` alone does not make the seeded scenarios supported.
 
-`device_smoke_main.dart` is a separate profile-safe shell smoke: a standalone
-MaterialApp scrolls deterministic rows, captures engine `FrameTiming` build,
-raster and total durations, and returns them through the existing
-`test_driver/integration_test_driver.dart`. It imports no Omi app bootstrap,
-production shell, auth, network client, providers or fixture backend. It does not
-write host paths from the device. This proves only engine sampling and driver
-transport once run. It does **not** measure Home/detail/Memories/chat, production
-builder overhead, or satisfy a product performance gate. No budget is inferred
-from this synthetic list.
-
 To port the full scenarios later: provide a reviewed profile-safe fixture/auth
 boundary without weakening production trust, package budgets without host file
 reads, replace source indexing with bundled/static hints, and wire the parent's
 source-derived production shell after it lands. Those changes are prerequisites,
 not implemented or claimed by this prototype.
-
-### Plan now; execute only on a specifically approved device
-
-Inventory is read-only. Keep local inventories, plans, reports and logs outside
-Git, preferably on the scratch volume. From `app/`, on the device's host:
-
-```bash
-flutter devices --machine > /Volumes/Ephemeral/scratch/perf-devices.json
-python3 tool/perf_device.py plan \
-  --inventory /Volumes/Ephemeral/scratch/perf-devices.json \
-  --device-id '<exact physical ID from inventory>' \
-  --output-dir /Volumes/Ephemeral/scratch/perf-device-run-001 \
-  --plan-file /Volumes/Ephemeral/scratch/perf-device-plan-001.json
-```
-
-`plan` never starts a subprocess or accesses a device. It requires one exact
-supported physical mobile entry (`emulator: false`), profile mode and the
-`dev/local_dev` pair, refuses seeded mode and existing output directories, and
-prints the exact validator + Flutter command with a unique run ID. The printed
-validator checks the prepared `.dev.env` before any future build. Prepare this
-lane's dependencies and supported dev environment through the documented setup
-first; iOS needs the existing development signing/provisioning for this phone.
-Native project/plugin build feasibility has not been tested here.
-
-**Stop before copying the printed command into a shell.** David must name the
-host and device and approve installing/replacing the dev app and launching this
-smoke. Refresh inventory immediately before that approved run. No access is
-implied by an inventory entry or a saved plan. The script intentionally has no
-`run` action. Run IDs and hashes detect accidental stale/mismatched artifacts;
-they are not device attestations or proof of approval.
-
-After a separately approved execution, preserve its log and actual exit code.
-The driver writes `integration_response_data.json` into the unique output
-directory via `OMI_PERF_DEVICE_OUTPUT_DIR` (otherwise its normal default applies).
-Collect offline; pass the actual Flutter exit code, including failures:
-
-```bash
-python3 tool/perf_device.py collect \
-  --plan-file /Volumes/Ephemeral/scratch/perf-device-plan-001.json \
-  --drive-exit-code '<actual flutter drive exit code>' \
-  --output /Volumes/Ephemeral/scratch/perf-device-collected-001.json
-nice -n 10 python3 -m unittest discover -s tool -p test_perf_device.py -v
-```
-
-Collection requires exit 0, the matching run ID/platform, profile metadata,
-completion, and at least ten finite engine samples with nonzero raster work.
-Host scorecards, debug results and failed/incomplete runs cannot become successful
-device smoke evidence. Failed driver responses remain available for diagnosis.
-The tool creates output files exclusively, preserving earlier evidence.
 
 ### Availability and cheapest route
 

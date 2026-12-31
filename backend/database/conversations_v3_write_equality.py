@@ -12,6 +12,7 @@ from config.conversations_v3 import SPEECH_LANDED_FIELD
 from config.speaker_match_scores import FIELD as MATCH_SCORES
 from database import conversations, firestore_write_equality
 from database.home_feed_fields import LIST_TRANSCRIPT, LIST_TRANSCRIPT_SOURCE_VERSION
+from models.playback_spans import InvalidPackedSpans, unpack_audio_file
 from utils.conversations.v3 import metrics
 from utils.conversations.speaker_grouping_storage import FIELD as SPEAKER_GROUPING, reveal_segments
 from utils.encryption import decrypt
@@ -347,6 +348,12 @@ def same_conversation(uid: str, stored: dict, planned: dict) -> bool:
             continue
         if same_value(old, value) or field == DISPLAY:
             continue
+        if field == 'audio_files' and isinstance(old, list) and isinstance(value, list):
+            try:
+                if same_value([unpack_audio_file(f) for f in old], [unpack_audio_file(f) for f in value]):
+                    continue
+            except InvalidPackedSpans:
+                return False
         if field == VERSION and DISPLAY in after and _generated_version(old) and _generated_version(value):
             continue
         return False

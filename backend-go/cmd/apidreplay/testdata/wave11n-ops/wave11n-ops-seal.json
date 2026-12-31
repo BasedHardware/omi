@@ -1,0 +1,133 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "client_telemetry_channel_roster/uid-test-center": {
+        "fields": {
+          "channel": {
+            "stringValue": "production"
+          },
+          "owner": {
+            "stringValue": "uid-test-center"
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-01T08:30:00Z"
+          }
+        }
+      },
+      "client_telemetry_channel_roster/uid-test-left": {
+        "fields": {
+          "channel": {
+            "stringValue": "production"
+          },
+          "owner": {
+            "stringValue": "uid-test-left"
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-01T08:30:00Z"
+          }
+        }
+      },
+      "client_telemetry_channel_roster/uid-test-right": {
+        "fields": {
+          "channel": {
+            "stringValue": "production"
+          },
+          "owner": {
+            "stringValue": "uid-test-right"
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-01T08:30:00Z"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave11n-ops-seal",
+  "normalize": [],
+  "python": {
+    "commit": "06d1bfd6774067591ade4a7a0cbef2fd478454bd",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave11n-ops.seal"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "accepted_batches": 0,
+      "accepted_observations": 0,
+      "day": "2025-12-28",
+      "last_accepted_at": null,
+      "rollup_sealed": true,
+      "schema_version": 1,
+      "sealed_at": "2026-01-02T03:04:05Z",
+      "series": {},
+      "voice": {}
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 1,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "client_telemetry_days/2025-12-28": {
+        "fields": {
+          "accepted_batches": {
+            "integerValue": "0"
+          },
+          "accepted_observations": {
+            "integerValue": "0"
+          },
+          "day": {
+            "stringValue": "2025-12-28"
+          },
+          "last_accepted_at": {
+            "nullValue": null
+          },
+          "rollup_sealed": {
+            "booleanValue": true
+          },
+          "schema_version": {
+            "integerValue": "1"
+          },
+          "sealed_at": {
+            "stringValue": "2026-01-02T03:04:05Z"
+          },
+          "series": {
+            "mapValue": {}
+          },
+          "voice": {
+            "mapValue": {}
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "wave11n-ops",
+  "when": {
+    "headers": [
+      [
+        "X-Admin-Key",
+        "apitest-admin-key-0123456789abcdef"
+      ]
+    ],
+    "json": {
+      "day": "2025-12-28"
+    },
+    "method": "POST",
+    "path": "/v1/telemetry/client/ops/seal-day",
+    "query": []
+  }
+}

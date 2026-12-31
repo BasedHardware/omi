@@ -417,3 +417,35 @@ func TestMCPPostSearchForwardNeverReentersApid(t *testing.T) {
 		t.Fatal("Go admitted a forwarded search", found, f.calls.Load(), e)
 	}
 }
+
+func TestMCPRoutedEventDiscovery(t *testing.T) {
+	f := newRPC(t)
+	f.routed(t, func(*http.Request) (*http.Response, error) {
+		t.Fatal("forwarded discovery")
+		return nil, errors.New("unexpected fallback")
+	})
+	grant := rpcDoc{"uid": f.uid, "client_id": "omi-chatgpt-prod", "id": f.uid, "resource": "https://api.omi.me/v1/mcp", "scopes": []string{"chat.read"}, "status": "active", "revoked_at": nil}
+	f.write("mcp_oauth_grants/"+f.uid, grant)
+	grant["grant_id"] = f.uid
+	grant["expires_at"] = time.Now().Add(time.Hour)
+	f.write(fmt.Sprintf("mcp_oauth_access_tokens/%x", sha256.Sum256([]byte(f.oauth))), grant)
+	const handshake = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"openai-mcp"}}}`
+	const list = `{"jsonrpc":"2.0","id":2,"method":"events/list"}`
+	for _, path := range []string{"/v1/mcp", "/v1/mcp/sse"} {
+		if got := f.post(f.oauth, path, handshake, "application/json", 200); !strings.Contains(got, "io.modelcontextprotocol/events") {
+			t.Fatal("missing event capability")
+		}
+		if got := f.post(f.oauth, path, list, "text/event-stream", 200); !strings.Contains(got, "button.pressed") {
+			t.Fatal(got)
+		}
+		if got := f.post(f.key, path, handshake, "application/json", 200); strings.Contains(got, "io.modelcontextprotocol/events") {
+			t.Fatal("trusted clientInfo")
+		}
+		if got := f.post(f.key, path, list, "application/json", 200); !strings.Contains(got, "Method not found: events/list") {
+			t.Fatal(got)
+		}
+	}
+	grant["status"] = "revoked"
+	f.write("mcp_oauth_grants/"+f.uid, grant)
+	f.post(f.oauth, "/v1/mcp", list, "application/json", 401)
+}

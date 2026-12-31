@@ -1,6 +1,6 @@
 """Staging audio, speech-profile discovery/decryption, and UTC audio manifest for ``dsar export``.
 
-Owns optional batch-staging (``owners/{owner_key}/audio/`` and ``session-staging/``) and
+Owns optional batch-staging (``owners/{owner_key}/audio/`` and both session audio roots) and
 ``speech-profiles/`` inclusion plus ``audio/audio_manifest.json`` generation for DSAR exports.
 Upholds three constraints:
 1. No import-time dependency on ``utils.encryption``, ``ENCRYPTION_SECRET``, or Prometheus
@@ -29,6 +29,7 @@ from typing import Any
 DEFAULT_STAGING_BUCKET = "based-hardware-batch-pipeline-staging"
 STAGING_BUCKET_ENV = "BUCKET_BATCH_PIPELINE"
 STAGING_NAMESPACES = ("batch_pipeline_prod", "batch_pipeline_dev")
+SESSION_AUDIO_ROOTS = ("session-staging", "session-held")
 DEFAULT_SPEECH_PROFILES_BUCKET = "speech-profiles"
 SPEECH_PROFILES_BUCKET_ENV = "BUCKET_SPEECH_PROFILES"
 SPEECH_PROFILE_EXTENSIONS = (".wav", ".opus", ".bin", ".enc")
@@ -286,14 +287,14 @@ def parse_staging_owner_audio_path(blob_name: str, owner_key: str) -> tuple[str,
 
 
 def parse_session_staging_audio_path(blob_name: str, owner_key: str) -> tuple[str, str] | None:
-    """Return ``(namespace, segment_id)`` for ``batch-pipeline/{ns}/session-staging/owners/{ok}/{seg}/audio``."""
+    """Parse a staged or preserved session chunk under the exact owner prefix."""
     for ns in STAGING_NAMESPACES:
-        prefix = f"batch-pipeline/{ns}/session-staging/owners/{owner_key}/"
-        if blob_name.startswith(prefix):
-            rest = blob_name[len(prefix) :]
-            parts = rest.split("/")
-            if len(parts) == 2 and parts[0] and parts[1] == "audio":
-                return ns, parts[0]
+        for root in SESSION_AUDIO_ROOTS:
+            prefix = f"batch-pipeline/{ns}/{root}/owners/{owner_key}/"
+            if blob_name.startswith(prefix):
+                parts = blob_name[len(prefix) :].split("/")
+                if len(parts) == 2 and parts[0] and parts[1] == "audio":
+                    return ns, parts[0]
     return None
 
 
@@ -408,7 +409,7 @@ def select_staging_audio(
     )
 
     owners_candidates: list[tuple[str, str, str, Any]] = []
-    session_items: list[dict[str, Any]] = []
+    session_chunks: dict[tuple[str, str], dict[str, Any]] = {}
 
     for ns in STAGING_NAMESPACES:
         audio_prefix = f"batch-pipeline/{ns}/owners/{owner_key}/audio/"
@@ -417,13 +418,15 @@ def select_staging_audio(
             if parsed is not None:
                 owners_candidates.append((*parsed, blob))
 
-        ss_prefix = f"batch-pipeline/{ns}/session-staging/owners/{owner_key}/"
-        for blob in storage_client.list_blobs(bucket, prefix=ss_prefix):
-            parsed_ss = parse_session_staging_audio_path(blob.name, owner_key)
-            if parsed_ss is not None:
-                ss_ns, seg_id = parsed_ss
-                session_items.append(
-                    {
+        # Both copies share an archive member name. Prefer the preserved
+        # generation when both exist, since staging can expire during export.
+        for root in SESSION_AUDIO_ROOTS:
+            ss_prefix = f"batch-pipeline/{ns}/{root}/owners/{owner_key}/"
+            for blob in storage_client.list_blobs(bucket, prefix=ss_prefix):
+                parsed_ss = parse_session_staging_audio_path(blob.name, owner_key)
+                if parsed_ss is not None:
+                    ss_ns, seg_id = parsed_ss
+                    session_chunks[parsed_ss] = {
                         "kind": "session_staging",
                         "namespace": ss_ns,
                         "segment_id": seg_id,
@@ -431,7 +434,6 @@ def select_staging_audio(
                         "job": None,
                         "artifact": None,
                     }
-                )
 
     jobs_by_ns: dict[str, dict[str, dict[str, Any]]] = {}
     results_by_ns: dict[str, dict[str, dict[str, Any]]] = {}
@@ -497,7 +499,7 @@ def select_staging_audio(
             }
         )
 
-    session_items.sort(key=lambda item: item["blob"].name)
+    session_items = sorted(session_chunks.values(), key=lambda item: item["blob"].name)
     return {
         "staging_items": staging_items,
         "session_staging_items": session_items,

@@ -1,0 +1,31 @@
+{
+  "cases": [
+    {
+      "id": "wave-profile-delete-ai-profile",
+      "sha256": "ecf9205d3e8e805536e7c8f863170b984e08b9125c2554a85569ce37a71fc80c"
+    },
+    {
+      "id": "wave-profile-get-ai-profile",
+      "sha256": "03fe3fe710296f3634fd5b6962bf5ec4aa06afd67e273fba3ccfdd7bdae9561d"
+    },
+    {
+      "id": "wave-profile-get-memory_summary",
+      "sha256": "6474425dddf218eb488be4730da3fe532463ec68386c853fea6e985cc7515270"
+    },
+    {
+      "id": "wave-profile-patch-ai-profile",
+      "sha256": "31c9bd75038160d99ea2c72d7c8e2fa2eed8bdd8313b60fdcc79385916d0eaa7"
+    }
+  ],
+  "python": {
+    "commit": "a27b176a4c5ddafddbb0b1fad3e4fe752139f668",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/users.py": "95cab966903b7e264640227aadd7447711b4fb10defdea87ce3553dc948258b4",
+    "backend/models/users.py": "66c6ae107919be3e67e617e6018c4c9c56faad107fad80baa6441682ca33116f",
+    "backend/routers/users.py": "142017b70e77bdd12ac30d890e52535f4baa5259db03f366efab0c2b6101ba7e"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave-profile"
+}
