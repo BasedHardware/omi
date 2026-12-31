@@ -14,6 +14,10 @@ plans fixed across arms.
 | `hard_after_connect` | 50 | Show the non-closable paywall immediately after Omi pairing, before training. Non-owners enter the Waiting Room without a paywall until they pair later. |
 | `hard_start`, `soft_end`, `hard_end` | 0 each | No new assignments. |
 
+Weights describe new enrollment. Omit the three zero-weight arms from the launch payload
+because naming them at zero can still serve stored assignments. Verify that returning accounts
+cannot re-enter the test and that Connect-first keeps non-owners in the Waiting Room until pairing.
+
 ### Launch gates and enrollment
 
 Before launch (`T0`), verify all three gates.
@@ -22,13 +26,16 @@ Before launch (`T0`), verify all three gates.
 2. Superwall test `224965` is explicitly confirmed closed and the onboarding creative is fixed.
    Settlement of first charges alone does not establish closure.
 3. Reserve Lane 2 for this test. Exclude entrants from `pro-moments` and `free-history-30d`
-   and keep the Superwall onboarding creative unchanged through `T_read`.
+   through `T_read`. Keep conflicting tests off if mutual exclusion cannot be enforced.
+   Keep the Superwall onboarding creative unchanged through `T_read`.
 
-Enroll only eligible new signups first assigned after consent from `T0` until enrollment closes
-(`T_end`). Exclude all prior assignments, including v448 and the Dec 22–31, 2026 cohorts.
-Require both `paywall_plan=true` and `paywall_after_connect=true` within released `max_version`
-limits. PostHog derives `$experiment_exposure` from the single `$feature_flag_called` at entry
-with the exact arm name. Count every assigned entrant even if they never pair or pay.
+Include every eligible new signup who consents and whose first stored server assignment
+satisfies `T0 <= assigned_at < T_end`, where `T_end` closes enrollment. Require both
+`paywall_plan=true` and `paywall_after_connect=true` within released `max_version` limits.
+Exclude prior assignments, including v448 and the Dec 22–31, 2026 cohorts, even if first
+seen in PostHog after launch. Count assigned accounts even if they never enter onboarding
+steps, pair or pay. Use PostHog exposure only for diagnostics. The app logs `soft_start` as
+`control` at step entry, so an event may arrive late or never appear.
 
 Target `T0` is Jan 5, 2027 at 18:00 UTC, subject to approval and the gates above. Enroll for
 14 days. Allow at most one extension based solely on enrollment counts, capped at Day 21.
