@@ -111,9 +111,9 @@ function fixture() {
       if (!comment) throw Object.assign(new Error('Not Found'),{status:404});
       comment.body = body;
     }},git:{
-      createTag:async ({tagger}) => {
+      createTag:async ({tagger,object}) => {
         const sha = require('node:crypto').randomBytes(20).toString('hex');
-        tagObjects.set(sha,{tagger});
+        tagObjects.set(sha,{tagger,object});
         return {data:{sha}};
       },
       getTag:async ({tag_sha}) => {
@@ -127,6 +127,7 @@ function fixture() {
         refShas.set(key,sha);
       },
       getRef:async ({ref}) => {
+        if (ref === 'heads/main') return {data:{object:{sha:p.base.sha,type:'commit'}}};
         if (!refs.has(ref)) throw Object.assign(new Error('Reference not found'),{status:404});
         const sha = refShas.get(ref) || 'e'.repeat(40);
         return {data:{object:{sha,type:tagObjects.has(sha) ? 'tag' : 'commit'}}};
@@ -157,7 +158,7 @@ function fixture() {
 }
 function mergeGroupContext(f, tail = 1) {
   const headSha = 'f'.repeat(40);
-  return {...f.context,sha:headSha,payload:{action:'checks_requested',merge_group:{
+  return {...f.context,eventName:'merge_group',sha:headSha,payload:{action:'checks_requested',merge_group:{
     base_sha:'b'.repeat(40),base_ref:'refs/heads/main',head_sha:headSha,
     head_ref:`refs/heads/gh-readonly-queue/main/pr-${tail}`,
   }}};
@@ -461,6 +462,30 @@ test('the dispatched worker rejects invalid routing inputs before writing status
   await assert.rejects(dispatch({pull_number:'1',head_sha:'main'}),/Invalid UI approval evaluation inputs/);
   await assert.rejects(dispatch({pull_number:'0',head_sha:pr.head.sha}),/Invalid UI approval evaluation inputs/);
   assert.deepEqual(statuses,[]);
+});
+test('merge-group workflow edits lock on main while publishing under the group SHA', async () => {
+  const f = fixture();
+  const context = mergeGroupContext(f);
+  f.comments[1].push(approve);
+  const git = f.github.rest.git;
+  const createRef = git.createRef;
+  git.createRef = async args => {
+    // The queue head and its predecessor can both contain unmerged workflows.
+    if (f.tagObjects.get(args.sha).object !== f.p.base.sha) {
+      throw Object.assign(new Error('Resource not accessible by integration'),{status:403});
+    }
+    return createRef(args);
+  };
+  const ref = `tags/ui-author-approval-lock/${context.sha}`;
+  const publish = f.github.rest.repos.createCommitStatus;
+  f.github.rest.repos.createCommitStatus = async status => {
+    assert.ok(f.refs.has(ref));
+    assert.equal(status.sha,context.sha);
+    return publish(status);
+  };
+  await run.evaluateMergeGroup({github:f.github,context});
+  assert.deepEqual(f.statuses.map(s => s.state),['pending','success']);
+  assert.equal(f.refs.has(ref),false);
 });
 test('merge-group status requires UI approval from every PR represented in the group', async () => {
   const f = fixture();
