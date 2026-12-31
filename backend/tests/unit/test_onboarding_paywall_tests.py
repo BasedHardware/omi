@@ -9,7 +9,7 @@ import os
 import sys
 from datetime import datetime, timezone
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import pytest
 from fastapi import BackgroundTasks, HTTPException
@@ -18,6 +18,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..'))
 
 from database import onboarding_paywall_tests as paywall_db  # noqa: E402
 import routers.payment as payment  # noqa: E402
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore  # noqa: E402
 from models.users import PlanType  # noqa: E402
 import routers.paywall_tests as paywall_tests_router  # noqa: E402
 from routers.payment import CreateCheckoutRequest  # noqa: E402
@@ -673,21 +674,15 @@ def test_new_hard_position_captures_stored_timestamp_once_after_response(monkeyp
     assert (props['platform'], props['app_version'], props['app_build']) == ('ios', '1.0.700', '1000')
 
 
-def test_hard_position_transaction_preserves_first_timestamp(monkeypatch):
-    db = paywall_db
-    client = Mock()
-    ref = client.collection.return_value.document.return_value
-    transaction = Mock()
-    monkeypatch.setattr(db, 'transactional', lambda fn: fn)
-    monkeypatch.setattr(db, 'run_transactional', lambda client, fn: fn(transaction))
+def test_hard_position_transaction_preserves_first_timestamp():
+    key = ('users', 'uid')
+    client = StrictFirestore({key: {'paywall_tests': {'placement': {'arm': 'both'}}}}, require_begun=True)
     first = {'arm': 'hard_start', 'assigned_at': NOW}
-    ref.get.return_value.to_dict.return_value = {}
-    assert db.claim_hard_position('uid', first, firestore_client=client) is None
-    ref.get.assert_called_once_with(transaction=transaction, field_paths=['paywall_tests'])
-    ref.get.return_value.to_dict.return_value = {'paywall_tests': {'hard_position': first}}
+    assert paywall_db.claim_hard_position('uid', first, firestore_client=client) is None
     later = {'arm': 'soft_start', 'assigned_at': NOW.replace(hour=1)}
-    assert db.claim_hard_position('uid', later, firestore_client=client) == 'hard_start'
-    transaction.update.assert_called_once_with(ref, {'paywall_tests.hard_position': first})
+    assert paywall_db.claim_hard_position('uid', later, firestore_client=client) == 'hard_start'
+    assert client.rows[key]['paywall_tests'] == {'placement': {'arm': 'both'}, 'hard_position': first}
+    assert not client.transactions[-1].updates
 
 
 def test_concurrent_assignment_returns_winner_without_capture(monkeypatch):
