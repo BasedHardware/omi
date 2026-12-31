@@ -1,13 +1,25 @@
-"""Maintenance notice payload and announcement shape for the Go telemetry parity vectors."""
+"""Reference flag evaluation and payloads for maintenance notice parity.
+
+The telemetry vector generator imports the parser and mobile announcement shape.
+The flag remains active for the Go desktop update-policy reader.
+"""
 
 from __future__ import annotations
 
 import json
+import logging
 from dataclasses import dataclass
+from functools import lru_cache
 from datetime import datetime, timezone
 from typing import Any
 
 from models.announcement import Announcement, AnnouncementType, Display, Targeting, TriggerType
+from utils import omi_flags
+from utils.observability.fallback import record_fallback
+
+logger = logging.getLogger(__name__)
+
+MAINTENANCE_NOTICE_FLAG_KEY = 'maintenance_notice'
 
 
 @dataclass(frozen=True)
@@ -79,6 +91,47 @@ def parse_notice(payload: str | None) -> MaintenanceNotice:
         cta_text=_text(data, 'cta_text', DEFAULT_NOTICE.cta_text),
         cta_url=cta_url,
     )
+
+
+@lru_cache(maxsize=8)
+def _parsed(payload: str | None) -> MaintenanceNotice | None:
+    """Parse once per stored payload, so a bad payload is logged and counted once per process."""
+    try:
+        return parse_notice(payload)
+    except InvalidNoticePayload as exc:
+        logger.warning('maintenance_notice invalid payload field=%s', exc)
+        record_fallback(
+            component='feature_flags',
+            from_mode='maintenance_notice',
+            to_mode='disabled',
+            reason='other',
+            outcome='degraded',
+            log=logger,
+        )
+        return None
+
+
+def _notice_from_payload(payload: str | None, now: datetime) -> MaintenanceNotice | None:
+    notice = _parsed(payload)
+    return notice if notice is not None and now < notice.show_until else None
+
+
+def notice_for_uid(uid: str, *, now: datetime | None = None) -> MaintenanceNotice | None:
+    """The notice when the rule admits ``uid``; None when off, absent, unreadable or past its stop."""
+    resolved = omi_flags.resolve(MAINTENANCE_NOTICE_FLAG_KEY, uid)
+    if resolved is None or not resolved.enabled:
+        return None
+    return _notice_from_payload(resolved.payload, now or datetime.now(timezone.utc))
+
+
+def notice_ids() -> set[str]:
+    """Ids the dismiss route accepts without an ``announcements`` doc: the default and the current payload's."""
+    ids = {DEFAULT_NOTICE.id}
+    rule = omi_flags.snapshot().rules.get(MAINTENANCE_NOTICE_FLAG_KEY)
+    notice = _parsed(rule.payload) if rule is not None and rule.payload else None
+    if notice is not None:
+        ids.add(notice.id)
+    return ids
 
 
 def as_announcement(notice: MaintenanceNotice) -> Announcement:
