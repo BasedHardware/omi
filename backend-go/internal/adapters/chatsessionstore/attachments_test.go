@@ -183,8 +183,8 @@ func TestDeleteSessionPreservesSharedAttachment(t *testing.T) {
 		t.Fatalf("shared file damaged: %v", row)
 	}
 	row := get(t, b, "/files/shared-provider")
-	video, _ := row["video"].(map[string]any)
-	if row["document_text"] != "keep-provider-text" || video["transcript"] != "keep-transcript" {
+	video, ok := row["video"].(map[string]any)
+	if !ok || row["document_text"] != "keep-provider-text" || video["transcript"] != "keep-transcript" {
 		t.Fatalf("shared provider file damaged: %v", row)
 	}
 }

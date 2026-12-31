@@ -82,7 +82,7 @@ func unlinkAttachments(tx *docstore.Tx, owner, sessionID string, parent, session
 
 func sharedAttachmentIDs(tx *docstore.Tx, parent docstore.Ref, sessionID string, batch []any) (map[string]bool, error) {
 	if len(batch) == 0 {
-		return nil, nil
+		return map[string]bool{}, nil
 	}
 	sessions, err := tx.ScanChildren(parent, docstore.GroupScan{
 		Collection: "chat_sessions", Limit: 100, Fields: []string{"file_ids"},
