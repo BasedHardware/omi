@@ -663,8 +663,20 @@ mkdir -p "$suite_log_dir"
 trap 'rm -rf "$suite_worker_dir"' EXIT
 suite_map="$suite_worker_dir/suite-map.tsv"
 : >"$suite_map"
+# Package.swift drops some test files from the target below Swift 6.4, and a
+# suite that is not compiled trips the zero-test guard in run_swift_test. Read
+# the list from the manifest so the two cannot drift.
+excluded_tests=""
+swift_version="$(xcrun swift --version 2>/dev/null || true)"
+if ! grep -Eq 'Swift version (6\.([4-9]|[1-9][0-9])|([7-9]|[1-9][0-9]+)\.)' <<<"$swift_version"; then
+  excluded_tests="$(sed -nE 's/^[[:space:]]*let [A-Za-z]*TestExclusions = \[(.*)\]$/\1/p' \
+    "$MACOS_DIR/Desktop/Package.swift" | tr -d '",' | tr '\n' ' ')"
+fi
 while IFS= read -r file; do
   relative="${file#"$TESTS_ROOT"/}"
+  case " $excluded_tests " in
+    *" $relative "*) continue ;;
+  esac
   grep -E "$suite_class_pattern" "$file" 2>/dev/null \
     | sed -E "$suite_class_name" \
     | while IFS= read -r suite; do

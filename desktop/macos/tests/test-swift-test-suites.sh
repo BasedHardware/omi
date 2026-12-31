@@ -84,6 +84,10 @@ cat >"$TMPDIR/bin/xcrun" <<'SH'
 set -euo pipefail
 
 echo "$*" >>"$FAKE_XCRUN_LOG"
+if [ "$*" = "swift --version" ]; then
+  echo "Apple Swift version ${FAKE_SWIFT_VERSION:-6.3.3} (fixture)"
+  exit 0
+fi
 # The runner batches suites into ONE invocation carrying a repeated `--filter`,
 # so this fixture must behave like SwiftPM: collect every filtered suite, and
 # let any one of them decide the invocation's verdict.
@@ -1052,5 +1056,40 @@ if grep -q "FAILED slow-suite ratchet" "$TMPDIR/ratchet-exempt-runner.err"; then
 fi
 unset FAKE_XCRUN_SLOW_TIMING_SUITE OMI_SWIFT_TEST_SLOW_RATCHET_SECONDS OMI_SWIFT_TEST_CHANGED_FILES
 unset FAKE_XCRUN_XCTEST_TIMING OMI_SWIFT_TEST_SLOW_SUITES_FILE OMI_SWIFT_TEST_LANE
+
+# --- Swift-version test exclusions and the zero-test guard ---
+#
+# Package.swift leaves SiriIntentServiceTests.swift out of the test target below
+# Swift 6.4, so discovery must not select it there.
+cp -R "$TMPDIR/green-tests" "$TMPDIR/siri-tests"
+export OMI_SWIFT_TEST_DISCOVERY_ROOT="$TMPDIR/siri-tests"
+cat >"$TMPDIR/siri-tests/SiriIntentServiceTests.swift" <<'SWIFT'
+import XCTest
+final class SiriIntentServiceTests: XCTestCase {
+    func testOne() {}
+}
+SWIFT
+for swift_version in 6.3.3 6.4 6.4.4 6.10 7.0; do
+  : >"$FAKE_XCRUN_LOG"
+  if ! FAKE_SWIFT_VERSION="$swift_version" "$RUNNER" >"$TMPDIR/siri-runner.out" 2>"$TMPDIR/siri-runner.err"; then
+    fail "runner failed under Swift $swift_version"
+  fi
+  selected=0
+  grep -q -- "--filter SiriIntentServiceTests/" "$FAKE_XCRUN_LOG" && selected=1
+  expected=1
+  [ "$swift_version" = 6.3.3 ] && expected=0
+  if [ "$selected" != "$expected" ]; then
+    fail "Swift $swift_version: SiriIntentServiceTests selected=$selected, expected $expected"
+  fi
+done
+
+# A selected suite that runs no test still fails the run.
+if FAKE_SWIFT_VERSION=6.4 FAKE_XCRUN_EMPTY_SUITE=SiriIntentServiceTests \
+  OMI_SWIFT_TEST_SUITE_BATCH_SIZE=1 "$RUNNER" >"$TMPDIR/empty-runner.out" 2>"$TMPDIR/empty-runner.err"; then
+  fail "runner passed a selected suite that executed no tests"
+fi
+if ! grep -q "executed no tests for: SiriIntentServiceTests" "$TMPDIR/empty-runner.out"; then
+  fail "zero-test guard did not name the empty suite"
+fi
 
 echo "swift-test-suites tests passed"

@@ -1514,6 +1514,8 @@ def test_merge_group_gate_fails_closed_on_cancelled_work(
     document = yaml.safe_load(path.read_text(encoding="utf-8"))
     assert "write" not in document["permissions"].values()
     jobs = document["jobs"]
+    for job in jobs.values():
+        assert job.get("permissions", {}) != "write-all" and job.get("permissions", {}).get("actions") != "write"
     gate = jobs[gate_id]
     assert gate["name"] == gate_name
     assert "always()" in gate["if"]
