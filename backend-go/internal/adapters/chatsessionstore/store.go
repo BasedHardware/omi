@@ -40,6 +40,10 @@ type Store struct {
 	results            *redisx.Client
 	directory          *identitytoolkit.Service
 	shareBase, project string
+	// DeleteProviderFile returns the provider HTTP status (zero on transport failure).
+	// A nil operation keeps scrubbed records for account wipe, as a missing client does in Python.
+	DeleteProviderFile func(context.Context, string) int
+	SessionCohort      func(docstore.TenantReadTx, string) bool
 	HistoryHidden      func(docstore.TenantReadTx, map[string]any, string, string, string, time.Time) bool
 	HistoryPayload     func(context.Context, apix.Call) string
 }
