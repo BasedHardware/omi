@@ -514,6 +514,14 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
                     'payload': {'stringValue': given['history_payload']},
                 }},
             })
+        if unit == 'budget-choice':
+            from utils import held_content_cohort
+
+            # Complete the initial cohort refresh before the request, using the seeded emulator.
+            held_content_cohort.runtime_cohort = held_content_cohort.RuntimeCohort(
+                submit=lambda fn, *args: fn(*args)
+            )
+            held_content_cohort.runtime_cohort.tokens()
         _seed_side_stores(given, fake_redis, project)
         before = emulator.dump()
         run = Run(case=case, project=project, app=app, fake_redis=fake_redis, emulator=emulator)

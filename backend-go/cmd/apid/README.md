@@ -125,6 +125,8 @@ allowlist before any client opens.
 | app-tasks | 1 | 1 | 1 | 1 | 1 |
 | appscatalog | 15 | 15 | 15 | 15 | 15 |
 | authsession | 5 | 0 | 0 | 0 | 0 |
+| budget-choice | 2 | 1 | 1 | 0 | 0 |
+| calendar-meetings | 2 | 0 | 0 | 0 | 0 |
 | calendar-onboarding | 2 | 0 | 0 | 0 | 0 |
 | candidate-accept | 1 | 0 | 0 | 0 | 0 |
 | candidate-create | 2 | 0 | 0 | 0 | 0 |
@@ -148,6 +150,7 @@ allowlist before any client opens.
 | entitlements | 6 | 6 | 6 | 6 | 6 |
 | entity-pages | 1 | 0 | 0 | 0 | 0 |
 | fair-use | 3 | 2 | 2 | 2 | 2 |
+| flag-experiments | 1 | 0 | 0 | 0 | 0 |
 | folders | 9 | 2 | 2 | 2 | 2 |
 | goals | 18 | 9 | 9 | 9 | 9 |
 | import-jobs | 2 | 0 | 0 | 0 | 0 |

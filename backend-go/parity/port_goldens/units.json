@@ -1934,6 +1934,43 @@
       ],
       "rules": []
     },
+    "calendar-meetings": {
+      "python_sources": [
+        "backend/routers/calendar_meetings.py",
+        "backend/database/calendar_meetings.py",
+        "backend/database/document_ids.py",
+        "backend/models/calendar_context.py"
+      ],
+      "routes": [
+        "POST /v1/calendar/meetings",
+        "POST /v1/calendar/meetings/reconcile"
+      ]
+    },
+    "flag-experiments": {
+      "python_sources": [
+        "backend/routers/flag_experiments.py",
+        "backend/utils/flag_experiments.py",
+        "backend/utils/omi_flags.py"
+      ],
+      "routes": [
+        "POST /v1/experiments/assignments"
+      ]
+    },
+    "budget-choice": {
+      "python_sources": [
+        "backend/routers/budget_choice.py",
+        "backend/database/budget_choice.py",
+        "backend/config/held_content.py",
+        "backend/utils/held_content_cohort.py",
+        "backend/utils/held_content_flags.py",
+        "backend/utils/subscription.py",
+        "backend/database/rollout_cohorts.py"
+      ],
+      "routes": [
+        "GET /v1/users/budget-choice",
+        "PUT /v1/users/budget-choice"
+      ]
+    },
     "calendar-onboarding": {
       "python_sources": [
         "backend/routers/calendar_onboarding.py",
