@@ -54,24 +54,9 @@ func (s *Service) search(ctx context.Context, call apix.Call, request searchRequ
 		}
 		return hasQuery && !rules.Matches(rules.Item{Name: app.Name, Description: app.Description}, query)
 	})
-	var tester bool
-	if surface == rules.SurfaceSearchPublic {
-		current, err := s.current(ctx, call, candidates, nil)
-		if err != nil {
-			return searchPage{}, refused(err)
-		}
-		candidates = pointers(current)
-	} else if surface == rules.SurfaceSearchInstalled || surface == rules.SurfaceSearchInstalledMany {
-		for _, app := range candidates {
-			if app.owner() != call.Tenant() && (app.Private || !app.Approved) {
-				grant, err := s.ports.Viewer.Tester(ctx, call)
-				if err != nil {
-					return searchPage{}, refused(err)
-				}
-				tester = grant.Is
-				break
-			}
-		}
+	candidates, tester, err := s.resolveSearchVisibility(ctx, call, surface, candidates)
+	if err != nil {
+		return searchPage{}, refused(err)
 	}
 	deleting, err := s.deleting(ctx, call, candidateApps(candidates))
 	if err != nil {
@@ -101,6 +86,28 @@ func (s *Service) search(ctx context.Context, call apix.Call, request searchRequ
 		data: pick(views, sorted[from:to]), page: rules.Paginate(len(sorted), request.offset, request.limit, ""),
 		request: request,
 	}, nil
+}
+
+func (s *Service) resolveSearchVisibility(ctx context.Context, call apix.Call, surface rules.Surface, candidates []*App) ([]*App, bool, error) {
+	if surface == rules.SurfaceSearchPublic {
+		current, err := s.current(ctx, call, candidates, nil)
+		if err != nil {
+			return nil, false, err
+		}
+		return pointers(current), false, nil
+	}
+	if surface == rules.SurfaceSearchInstalled || surface == rules.SurfaceSearchInstalledMany {
+		for _, app := range candidates {
+			if app.owner() != call.Tenant() && (app.Private || !app.Approved) {
+				grant, err := s.ports.Viewer.Tester(ctx, call)
+				if err != nil {
+					return nil, false, err
+				}
+				return candidates, grant.Is, nil
+			}
+		}
+	}
+	return candidates, false, nil
 }
 
 // searchFilter applies the category and capability parameters; an empty one filters nothing.

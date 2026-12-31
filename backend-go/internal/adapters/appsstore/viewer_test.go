@@ -245,8 +245,8 @@ func TestDeletingRemembersAMarkerForItsLifetimeAndTreatsRestoredAsNotDeleting(t 
 		t.Fatalf("inside its lifetime a marker is remembered: %v after %d reads, %v", blocked, warm, err)
 	}
 	b.put(docstore.MarkerCollection, staying, map[string]any{"wipe_status": "wipe_in_progress"})
-	if live, err := b.store.CurrentDeleting(t.Context(), b.call(""), uids); err != nil || live[leaving] || !live[staying] {
-		t.Fatalf("live markers = %v, %v", live, err)
+	if live, liveErr := b.store.CurrentDeleting(t.Context(), b.call(""), uids); liveErr != nil || live[leaving] || !live[staying] {
+		t.Fatalf("live markers = %v, %v", live, liveErr)
 	}
 	b.clock.advance(2 * time.Second)
 	if blocked, err = b.store.Deleting(t.Context(), b.call(""), uids); err != nil || blocked[leaving] {

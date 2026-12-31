@@ -90,9 +90,9 @@ func (s *Service) detailSignals(ctx context.Context, call apix.Call, detail *app
 	}
 	detail.view.enabled = set(enabled)[app.ID]
 	if detail.view.enabled {
-		grant, err := s.ports.Viewer.Access(ctx, call, app.ID)
-		if err != nil {
-			return refused(err)
+		grant, accessErr := s.ports.Viewer.Access(ctx, call, app.ID)
+		if accessErr != nil {
+			return refused(accessErr)
 		}
 		detail.accessReview = accessReview(app, grant)
 	}
@@ -138,8 +138,9 @@ func accessReview(app *App, grant []string) string {
 		return ""
 	}
 	for i, key := range requested {
-		raw, _ := json.Marshal(key)
-		requested[i] = string(raw)
+		if raw, err := json.Marshal(key); err == nil {
+			requested[i] = string(raw)
+		}
 	}
 	return "[" + strings.Join(requested, ", ") + "]"
 }
