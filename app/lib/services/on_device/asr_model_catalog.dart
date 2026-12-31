@@ -1,26 +1,28 @@
 import 'package:flutter/foundation.dart';
 
-/// Where Android on-device speech models are downloaded from: the sherpa-onnx maintainer's
-/// Hugging Face model repositories, pinned per model to a commit below. Change this one constant to
-/// move hosting (for example to an Omi CDN that mirrors `<repo>/resolve/<revision>/<file>`).
+part 'tiny_asr_packs.dart';
+
+/// Parakeet's pinned sherpa-onnx repository owner.
 const String asrModelBaseUrl = 'https://huggingface.co/csukuangfj';
 
 /// Phones reporting less total memory than this run only the small models. A phone sold as 6 GB
 /// reports roughly 5.2–5.7 GiB in `ActivityManager.MemoryInfo.totalMem` (the kernel and modem keep
 /// the rest); a 4 GB phone reports at most about 3.8 GiB. 4.5 GiB separates the two classes.
-/// Parakeet's encoder alone is 622 MiB of int8 weights, and Whisper small's encoder plus decoder
-/// is 358 MiB; both also need working memory while a 30-second window decodes.
+/// Parakeet's encoder alone is 622 MiB.
 const int asrLargeModelMinRamMiB = 4608;
 
-/// The Android on-device speech models. Every one runs through sherpa-onnx (offline recognizer).
-enum AsrModelId { parakeetV3, senseVoice, whisperSmall, whisperBase }
+enum AsrModelId { parakeetV3, tinyAsr, whisperTiny }
+
+const retiredAsrModels = {'senseVoice', 'whisperSmall', 'whisperBase'};
+String migrateAsrModel(String raw) => retiredAsrModels.contains(raw) ? AsrModelId.tinyAsr.name : raw;
 
 /// Stored in [OnDeviceSettings.asrModel] when the reader has not picked a model.
 const String asrModelAuto = 'auto';
 
 @immutable
 class AsrModelFile {
-  const AsrModelFile(this.name, this.sizeBytes, this.sha256);
+  const AsrModelFile(this.name, this.sizeBytes, this.sha256, {this.unpacked});
+  final AsrModelFile? unpacked;
   final String name;
   final int sizeBytes;
 
@@ -54,7 +56,7 @@ class AsrModelSpec {
   final String revision;
   final List<AsrModelFile> files;
 
-  /// Base language codes this model is chosen for automatically. Empty means multilingual fallback.
+  /// Decoder codes this model is chosen for automatically.
   final Set<String> languages;
 
   /// Needs at least [asrLargeModelMinRamMiB] of reported memory.
@@ -62,7 +64,11 @@ class AsrModelSpec {
 
   int get sizeBytes => files.fold(0, (sum, f) => sum + f.sizeBytes);
 
-  Uri urlFor(AsrModelFile file) => Uri.parse('$asrModelBaseUrl/$repo/resolve/$revision/${file.name}');
+  String get directoryName => files.first.unpacked == null ? id.name : '${id.name}-${files.single.unpacked!.name}';
+
+  Uri urlFor(AsrModelFile file) => id == AsrModelId.tinyAsr
+      ? Uri.parse('https://huggingface.co/$repo/resolve/$revision/models/${file.name}')
+      : Uri.parse('$asrModelBaseUrl/$repo/resolve/$revision/${file.name}');
 
   AsrModelFile file(String suffix) => files.firstWhere((f) => f.name.endsWith(suffix));
 }
@@ -71,21 +77,6 @@ class AsrModelSpec {
 const Set<String> parakeetV3Languages = {
   'bg', 'hr', 'cs', 'da', 'nl', 'en', 'et', 'fi', 'fr', 'de', 'el', 'hu', 'it', //
   'lv', 'lt', 'mt', 'pl', 'pt', 'ro', 'sk', 'sl', 'es', 'sv', 'ru', 'uk',
-};
-
-/// SenseVoice-small covers zh, yue, ja, ko and en; English is chosen for Parakeet.
-const Set<String> senseVoiceLanguages = {'zh', 'yue', 'ja', 'ko'};
-const Set<String> senseVoiceHints = {'zh', 'yue', 'ja', 'ko', 'en'};
-
-/// Whisper small/base language codes (openai/whisper tokenizer.py LANGUAGES, without `yue`,
-/// which only large-v3 knows).
-const Set<String> whisperLanguages = {
-  'en', 'zh', 'de', 'es', 'ru', 'ko', 'fr', 'ja', 'pt', 'tr', 'pl', 'ca', 'nl', 'ar', 'sv', 'it', 'id', //
-  'hi', 'fi', 'vi', 'he', 'uk', 'el', 'ms', 'cs', 'ro', 'da', 'hu', 'ta', 'no', 'th', 'ur', 'hr', 'bg',
-  'lt', 'la', 'mi', 'ml', 'cy', 'sk', 'te', 'fa', 'lv', 'bn', 'sr', 'az', 'sl', 'kn', 'et', 'mk', 'br',
-  'eu', 'is', 'hy', 'ne', 'mn', 'bs', 'kk', 'sq', 'sw', 'gl', 'mr', 'pa', 'si', 'km', 'sn', 'yo', 'so',
-  'af', 'oc', 'ka', 'be', 'tg', 'sd', 'gu', 'am', 'yi', 'lo', 'uz', 'fo', 'ht', 'ps', 'tk', 'nn', 'mt',
-  'sa', 'lb', 'my', 'bo', 'tl', 'mg', 'as', 'tt', 'haw', 'ln', 'ha', 'ba', 'jw', 'su',
 };
 
 const _parakeetV3 = AsrModelSpec(
@@ -104,70 +95,41 @@ const _parakeetV3 = AsrModelSpec(
   needsLargeRam: true,
 );
 
-const _senseVoice = AsrModelSpec(
-  id: AsrModelId.senseVoice,
-  engine: 'sense_voice',
-  displayName: 'SenseVoice',
-  repo: 'sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09',
-  revision: '355f4d4884d8afd08aef04b9007a8556d7b463b2',
+// The pinned Telegram catalog has no pack for these previously supported
+// languages, including Catalan and Tagalog in the bundled language picker.
+// Keep local audio transcribable on ONNX-capable phones. Never use this for
+// a failed TinyASR download or offer it in place of an available pack.
+const _whisperTiny = AsrModelSpec(
+  id: AsrModelId.whisperTiny,
+  engine: 'whisper_tiny',
+  displayName: 'Whisper tiny',
+  repo: 'sherpa-onnx-whisper-tiny',
+  revision: '65176e2deb88badc814a94058666cadccc29b61c',
   files: [
-    AsrModelFile('model.int8.onnx', 237115547, '12ca1a2ae7ecf3e0019ef2822307ee0b5cadc9196569e379b4c4026f8205276d'),
-    AsrModelFile('tokens.txt', 315894, 'f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc'),
+    AsrModelFile(
+        'tiny-encoder.int8.onnx', 12937772, 'd24fb083ae3b1041fc24e97971d60e280c9342201fbb67b0ab428a8b4a51a434'),
+    AsrModelFile(
+        'tiny-decoder.int8.onnx', 89855401, 'd2fece8dd42771f1df975c6c0445770d0c292bf7547c2cae04a6c0cc57540925'),
+    AsrModelFile('tiny-tokens.txt', 816730, 'b34b360dbb493e781e479794586d661700670d65564001f23024971d1f2fa126'),
   ],
-  languages: senseVoiceLanguages,
+  languages: {
+    'bo', 'br', 'ca', 'cy', 'eu', 'fo', 'gl', 'ha', 'haw', 'ht', 'jw', 'la', 'lb', 'ln', 'mg', //
+    'mi', 'mt', 'ne', 'oc', 'ps', 'sa', 'sd', 'sn', 'so', 'su', 'sw', 'tl', 'yi', 'yo',
+  },
   needsLargeRam: false,
 );
 
-const _whisperSmall = AsrModelSpec(
-  id: AsrModelId.whisperSmall,
-  engine: 'whisper_small',
-  displayName: 'Whisper small',
-  repo: 'sherpa-onnx-whisper-small',
-  revision: '8f3c18b358db4d1f2fc1eae49d75cd20989e4309',
-  files: [
-    AsrModelFile(
-        'small-encoder.int8.onnx', 112442483, '4cbe7b22fa9026b843b60a68640c747de05bafb1a11b57edc0e66c232d9f33a9'),
-    AsrModelFile(
-        'small-decoder.int8.onnx', 262226114, 'acad50b5c782696e91b55914cc5ab4f756f1532f76e22aa6fc615f39fb69a8ee'),
-    AsrModelFile('small-tokens.txt', 816730, 'b34b360dbb493e781e479794586d661700670d65564001f23024971d1f2fa126'),
-  ],
-  languages: {},
-  needsLargeRam: true,
-);
+AsrModelSpec? tinyAsrPack(String language) => _packsByLanguage[language];
 
-const _whisperBase = AsrModelSpec(
-  id: AsrModelId.whisperBase,
-  engine: 'whisper_base',
-  displayName: 'Whisper base',
-  repo: 'sherpa-onnx-whisper-base',
-  revision: 'bb53ee204431c90d314c1cc08d28d23e5b7927cc',
-  files: [
-    AsrModelFile(
-        'base-encoder.int8.onnx', 29120534, '0b8fb1304b6109976038efff5ace81720e00386f3ff6b54ee8c75291ca0a1e11'),
-    AsrModelFile(
-        'base-decoder.int8.onnx', 130672026, '9759d217388a01b3a4c7c15533201067b48ae819c4daafc8624e64b9409dc02d'),
-    AsrModelFile('base-tokens.txt', 816730, 'b34b360dbb493e781e479794586d661700670d65564001f23024971d1f2fa126'),
-  ],
-  languages: {},
-  needsLargeRam: false,
-);
-
-/// Every model, in the order the chooser lists them.
-const List<AsrModelSpec> asrModels = [_parakeetV3, _senseVoice, _whisperSmall, _whisperBase];
-
-AsrModelSpec asrModelSpec(AsrModelId id) => asrModels.firstWhere((m) => m.id == id);
-
-AsrModelId? asrModelIdFromStorage(String? raw) {
-  for (final id in AsrModelId.values) {
-    if (id.name == raw) return id;
-  }
-  return null;
-}
+final _packsByLanguage = {
+  for (final pack in tinyAsrPacks)
+    for (final language in pack.languages) language: pack,
+};
 
 /// What the phone can run.
 @immutable
 class AsrDevice {
-  const AsrDevice({required this.androidSdk, required this.arm64, required this.ramMiB});
+  const AsrDevice({required this.androidSdk, required this.arm64, required this.ramMiB, this.onnxCompatible = true});
 
   /// Unknown until the Android version can be read.
   final int? androidSdk;
@@ -178,18 +140,22 @@ class AsrDevice {
   /// `ActivityManager.MemoryInfo.totalMem` in MiB, or null when unknown (treated as small).
   final int? ramMiB;
 
-  // On Android 17 the native offline decoder can abort the process before Dart can recover.
-  // All four models share that entry point. Do not guess the OS from cached hardware data.
-  bool get supportsSherpa => arm64 && androidSdk != null && androidSdk != 37;
+  final bool onnxCompatible;
+  bool get supportsTinyAsr => arm64 && androidSdk != null;
+  bool get supportsSherpa => supportsTinyAsr && onnxCompatible;
 
   bool get runsLargeModels => ramMiB != null && ramMiB! >= asrLargeModelMinRamMiB;
 
   @override
   bool operator ==(Object other) =>
-      other is AsrDevice && other.androidSdk == androidSdk && other.arm64 == arm64 && other.ramMiB == ramMiB;
+      other is AsrDevice &&
+      other.androidSdk == androidSdk &&
+      other.arm64 == arm64 &&
+      other.ramMiB == ramMiB &&
+      other.onnxCompatible == onnxCompatible;
 
   @override
-  int get hashCode => Object.hash(androidSdk, arm64, ramMiB);
+  int get hashCode => Object.hash(androidSdk, arm64, ramMiB, onnxCompatible);
 }
 
 enum AsrChoiceReason {
@@ -199,18 +165,19 @@ enum AsrChoiceReason {
   /// The reader picked this model.
   picked,
 
-  /// The language's (or picked) model needs more memory; Whisper base runs instead.
+  /// The language's (or picked) model needs more memory; a compact model runs instead.
   lowMemory,
 
   /// The OS or process ABI cannot run the offline decoder.
   unsupportedDevice,
+  unsupportedLanguage,
 }
 
 @immutable
 class AsrChoice {
   const AsrChoice(this.spec, this.reason, {required this.language});
 
-  /// Null only for [AsrChoiceReason.unsupportedDevice].
+  /// Null when the device or language has no compatible model.
   final AsrModelSpec? spec;
   final AsrChoiceReason reason;
 
@@ -225,7 +192,7 @@ class AsrChoice {
   int get hashCode => Object.hash(spec?.id, reason, language);
 }
 
-/// The base language code for model choice. `multi` or empty falls back to the phone's locale.
+/// The decoder code for model choice. `multi` or empty falls back to the phone's locale.
 /// Cantonese variants (`zh-HK`, `zh-yue`, `yue`) become `yue`; a few legacy aliases are mapped to
 /// the codes the models use.
 String normalizeAsrLanguage(String raw, {String deviceLocale = ''}) {
@@ -233,38 +200,49 @@ String normalizeAsrLanguage(String raw, {String deviceLocale = ''}) {
   if (code.isEmpty || code == 'multi') code = deviceLocale.trim().toLowerCase();
   final parts = code.split(RegExp('[-_]'));
   final base = parts.first;
-  if (base == 'yue' || (base == 'zh' && parts.length > 1 && (parts[1] == 'hk' || parts[1] == 'yue'))) return 'yue';
-  const aliases = {'iw': 'he', 'nb': 'no', 'jv': 'jw', 'fil': 'tl', 'in': 'id'};
+  if (base == 'zh') {
+    if (parts.contains('hk') || parts.contains('yue')) return 'yue';
+    if (parts.contains('tw') || parts.contains('hant') || parts.contains('mo')) return 'zh-Hant';
+    return 'zh-Hans';
+  }
+  if (base == 'uz') return parts.contains('cyrl') ? 'uz-Cyrl' : 'uz-Latn';
+  if (base == 'ku') return parts.contains('sorani') || parts.contains('arab') ? 'ku-Sorani' : 'ku-Kurmanji';
+  if (base == 'sr' && parts.contains('latn')) return 'sr_latn';
+  if (base == 'no' && parts.contains('nynorsk')) return 'no-Nynorsk';
+  const aliases = {
+    'fil': 'tl',
+    'iw': 'he',
+    'in': 'id',
+    'nb': 'no-Bokmål',
+    'no': 'no-Bokmål',
+    'nn': 'no-Nynorsk',
+    'ckb': 'ku-Sorani',
+    'kmr': 'ku-Kurmanji'
+  };
   return aliases[base] ?? base;
 }
 
-/// The model this phone uses for [language] (a normalized base code), honouring a picked model
-/// ([picked] is [asrModelAuto] or an [AsrModelId] name).
+/// A pick cannot force the wrong language, architecture, instruction set or memory tier.
 AsrChoice chooseAsrModel({required String language, required String picked, required AsrDevice device}) {
-  if (!device.supportsSherpa) return AsrChoice(null, AsrChoiceReason.unsupportedDevice, language: language);
-  final pickedId = asrModelIdFromStorage(picked);
-  final AsrModelSpec preferred;
-  if (pickedId != null) {
-    preferred = asrModelSpec(pickedId);
-  } else if (parakeetV3Languages.contains(language)) {
-    preferred = _parakeetV3;
-  } else if (senseVoiceLanguages.contains(language)) {
-    preferred = _senseVoice;
-  } else {
-    preferred = _whisperSmall;
-  }
-  if (preferred.needsLargeRam && !device.runsLargeModels) {
-    return AsrChoice(_whisperBase, AsrChoiceReason.lowMemory, language: language);
-  }
-  return AsrChoice(preferred, pickedId != null ? AsrChoiceReason.picked : AsrChoiceReason.auto, language: language);
+  if (!device.supportsTinyAsr) return AsrChoice(null, AsrChoiceReason.unsupportedDevice, language: language);
+  final tiny = tinyAsrPack(language);
+  final parakeet = parakeetV3Languages.contains(language) && device.supportsSherpa;
+  final preferTiny = migrateAsrModel(picked) == AsrModelId.tinyAsr.name && tiny != null;
+  final compact = tiny ?? (device.supportsSherpa && _whisperTiny.languages.contains(language) ? _whisperTiny : null);
+  final spec = parakeet && device.runsLargeModels && !preferTiny ? _parakeetV3 : compact;
+  final reason = spec == null
+      ? AsrChoiceReason.unsupportedLanguage
+      : migrateAsrModel(picked) == spec.id.name
+          ? AsrChoiceReason.picked
+          : parakeet && !device.runsLargeModels
+              ? AsrChoiceReason.lowMemory
+              : AsrChoiceReason.auto;
+  return AsrChoice(spec, reason, language: language);
 }
 
-/// The models a reader may pick on [device] (large ones are hidden on small phones).
-List<AsrModelSpec> pickableAsrModels(AsrDevice device) =>
-    device.supportsSherpa ? asrModels.where((m) => !m.needsLargeRam || device.runsLargeModels).toList() : const [];
-
-/// Language hint for SenseVoice: its own codes, otherwise auto-detect.
-String senseVoiceLanguageHint(String language) => senseVoiceHints.contains(language) ? language : 'auto';
-
-/// Language for Whisper: a Whisper code, otherwise '' (Whisper detects the language).
-String whisperLanguageHint(String language) => whisperLanguages.contains(language) ? language : '';
+List<AsrModelSpec> pickableAsrModels(AsrDevice device, String language) => [
+      if (device.supportsSherpa && device.runsLargeModels && parakeetV3Languages.contains(language)) _parakeetV3,
+      if (device.supportsTinyAsr)
+        if (tinyAsrPack(language) case final pack?) pack,
+      if (chooseAsrModel(language: language, picked: asrModelAuto, device: device).spec == _whisperTiny) _whisperTiny,
+    ];

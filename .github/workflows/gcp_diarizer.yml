@@ -1158,20 +1158,28 @@ jobs:
             --rollback-digest "$ROLLBACK_DIGEST" \
             --receipt "$RUNNER_TEMP/worker-image-receipt.json"
 
-      # Fail distinctly only after the image, fallback and sibling checks pass.
-      - name: Batch rollout held for GPU capacity
-        if: steps.rollout.outputs.gpu_hold == 'true' && inputs.worker_dry_run != true
-        run: |
-          echo "::error::Batch rollout held for GPU capacity"
-          exit 1
-
       - name: Verify worker rollback pod images and health
-        if: inputs.mode != 'publish-only' && inputs.preserve_live_worker == true && inputs.worker_rollback_receipt != '' && inputs.worker_dry_run != true
+        id: rollback_health
+        if: steps.rollout.outputs.gpu_hold != 'true' && inputs.mode != 'publish-only' && inputs.preserve_live_worker == true && inputs.worker_rollback_receipt != '' && inputs.worker_dry_run != true
         env:
           IMAGE_DIGEST: ${{ steps.promote.outputs.image_digest }}
         run: |
           timeout 1440 python3 .github/firestore-workflow/backend/scripts/deploy_status_report.py \
             --env prod --include-gke --gke-service batch-pipeline-worker --worker-rollback-digest "${IMAGE_DIGEST:?}"
+
+      # Jobs API consumers can read this step's success independently of the run conclusion.
+      # A deadline hold alone permits mixed running images and cannot prove restoration.
+      - name: restored_capacity_held
+        if: steps.rollback_health.outputs.gpu_hold == 'true' && inputs.worker_dry_run != true
+        run: echo "Rollback restored on every scheduled worker. Remaining replicas await GPU capacity." >> "$GITHUB_STEP_SUMMARY"
+
+      # omi-deployer requires this exact sole failed step, then rechecks live pods
+      # before returning a restored rollback to idle without a trip or quarantine.
+      - name: Batch rollout held for GPU capacity
+        if: (steps.rollout.outputs.gpu_hold == 'true' || steps.rollback_health.outputs.gpu_hold == 'true') && inputs.worker_dry_run != true
+        run: |
+          echo "::error::Batch rollout held for GPU capacity"
+          exit 1
 
       - name: Dry-run the dormant T4 image repin
         if: inputs.mode == 'worker-t4-repin' && inputs.t4_operation != 'apply' && steps.proof.outcome == 'success'

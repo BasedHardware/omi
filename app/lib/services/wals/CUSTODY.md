@@ -258,10 +258,11 @@ The boundary is fixed per load (`WalFileManager.sqliteColdBefore`); the JSON ind
 always loads every row. `wal_working_set.dart` owns it.
 
 - **A launch reads in parts.** Someone whose recordings never leave the phone can have a hundred
-  thousand resident rows. `eachRow` decodes one row at a time and the load asks for
+  thousand resident rows. `visitRows` decodes one row at a time and the load asks for
   `WalFileManager.ledgerPartRows` rows per message, so their text, the decoded rows and the copies
   between isolates are never all in memory. Parts are one load only while the store's generation
-  stays unchanged. The first concurrent commit discards the partial load. One read-only SQLite
+  stays unchanged. A concurrent commit or saved conversation before the last page switches to
+  a snapshot so equal texts can share immutable data within each owner. One read-only SQLite
   transaction then reads the same bounded pages on a separate isolate. Later commits remain
   visible to the next load. The isolate transfers the final list on exit without copying it.
 - **An unreadable row still reserves its file.** Before loading a page, check the indexed paths
@@ -527,10 +528,12 @@ The upload gate applies the response body's `retry_after_seconds` to that record
 using the WAL upload group (conversation, session, batch family, location).
 Each refused file uses the larger of Retry-After and the body hint, doubling
 on repeated refusals up to 24 hours. The signed-in account's waits survive
-restart. A typed 409 privacy or BYOK refusal parks the file immediately. A new
-409 `record_capture_conflict` instead allows one retry of the submitted file
-after 24 hours. The server checks ownership and coverage again on every attempt.
-Only those explicit 409 refusals park a file. A 503 is temporary: at least 72 hours
+restart. A typed 409 privacy refusal parks the file immediately. A new
+409 `record_capture_conflict` or `record_capture_byok_conflict` instead allows one
+retry of the submitted file after 24 hours: the owner can turn their own key off.
+The server checks ownership, keys and coverage again on every attempt.
+Only an explicit privacy 409 parks a file. An own-key park
+left by an earlier build stays. A 503 is temporary: at least 72 hours
 after the first refusal it moves the submitted file to one retry every 24 hours.
 Any subsequent 503 keeps that
 daily delay. A request consisting entirely of daily probes does not extend

@@ -588,6 +588,35 @@ class AppLocalizationsTr extends AppLocalizations {
       'Bu, cihazın eşleştirilmesini kaldıracak ve başka bir telefona bağlanabilecek. İşlemi tamamlamak için Ayarlar > Bluetooth\'a gidip cihazı unutmanız gerekecek.';
 
   @override
+  String get deviceLastKnownLocation => 'Bilinen son konum';
+
+  @override
+  String get deviceApproximateLocation => 'Yaklaşık son konum';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'Son görülme $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'Son görülme az önce';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'Konum $when kaydedildi, bağlantı kesilmeden önce';
+  }
+
+  @override
+  String get openInMaps => 'Haritalar\'da aç';
+
+  @override
+  String get deviceSaveLastLocation => 'Son Konumu Kaydet';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'Cihazınızın bir dahaki sefer nerede bağlantısının kesileceğini görmek için konum erişimine izin verin.';
+
+  @override
   String get deviceNotConnected => 'Cihaz Bağlı Değil';
 
   @override
@@ -17425,6 +17454,118 @@ class AppLocalizationsTr extends AppLocalizations {
   String get cancelOfferConfirmKeep => 'Planımı koru';
 
   @override
+  String get cancelTrialTitle30 => '30 gün ücretsiz';
+
+  @override
+  String get cancelTrialTitle45 => '15 gün daha ücretsiz';
+
+  @override
+  String get cancelTrialSub30 => 'Bir hafta çabuk geçer. Tüm ay bizden.';
+
+  @override
+  String get cancelTrialSub45 => 'Henüz emin değil misiniz? Acele etmeyin, bizden.';
+
+  @override
+  String get cancelTrialBadge => 'Tek seferlik teklif';
+
+  @override
+  String get cancelTrialWas7 => '7 gün';
+
+  @override
+  String get cancelTrialWas30 => '30 gün';
+
+  @override
+  String get cancelTrialFree30 => '30 gün\nücretsiz';
+
+  @override
+  String get cancelTrialFree45 => '45 gün\nücretsiz';
+
+  @override
+  String get cancelTrialUnit => 'Omi Pro';
+
+  @override
+  String get cancelTrialToday => 'Bugün \$0';
+
+  @override
+  String get cancelTrialTodayBody => 'Pro\'daki her şey açık kalır.';
+
+  @override
+  String get cancelTrialReminder => 'Sürpriz yok';
+
+  @override
+  String get cancelTrialReminderBody => 'Bitmeden 3 gün önce hatırlatacağız.';
+
+  @override
+  String cancelTrialTermsYear(String date, String price) {
+    return '$date tarihine kadar ücretsiz, sonra yılda $price. Öncesinde istediğiniz zaman iptal edin.';
+  }
+
+  @override
+  String cancelTrialTermsMonth(String date, String price) {
+    return '$date tarihine kadar ücretsiz, sonra ayda $price. Öncesinde istediğiniz zaman iptal edin.';
+  }
+
+  @override
+  String get cancelTrialAccept30 => '30 Ücretsiz Günü Al';
+
+  @override
+  String get cancelTrialAccept45 => '15 Ücretsiz Gün Daha Al';
+
+  @override
+  String cancelPaidTitleMonth(String price) {
+    return 'Gelecek ay yalnızca $price';
+  }
+
+  @override
+  String get cancelPaidTitleYear => 'Gelecek yılın yarısı bizden';
+
+  @override
+  String get cancelPaidSubtitle => 'Omi Pro ile devam edin ve tüm avantajlarınızı koruyun.';
+
+  @override
+  String cancelPaidAcceptMonth(String price) {
+    return '$price karşılığında bir ay al';
+  }
+
+  @override
+  String get cancelPaidAcceptYear => '6 ay ücretsiz kullan';
+
+  @override
+  String get cancelPaidFreeYear => '6 ay\nücretsiz';
+
+  @override
+  String get cancelPaidUnitYear => 'bir sonraki abonelik yılınızda';
+
+  @override
+  String get cancelPaidUnitMonth => 'bir aylık Omi Pro için';
+
+  @override
+  String cancelPaidTodayYear(String date) {
+    return 'Aboneliğiniz $date tarihine kadar ödendi.';
+  }
+
+  @override
+  String cancelPaidTodayMonth(String price, String date) {
+    return '$price tutarındaki indirimli ayınız $date tarihinde başlıyor.';
+  }
+
+  @override
+  String get cancelPaidFact => 'Tüm özellikler açık kalır';
+
+  @override
+  String get cancelPaidFactBody => 'Omi Pro’nun tüm özelliklerini kullanmaya devam edin.';
+
+  @override
+  String cancelPaidTermsMonth(String price, String date, String renewal, String renewalDate) {
+    return '$price tutarı $date tarihinde alınır. Ardından aylık $renewal ücret $renewalDate tarihinden itibaren geçerlidir. İstediğiniz zaman iptal edin.';
+  }
+
+  @override
+  String cancelPaidTermsYear(String price, String date, String renewal, String renewalDate) {
+    return 'Yıllık $price tutarı $date tarihinde alınır. Ardından yıllık $renewal ücret $renewalDate tarihinden itibaren geçerlidir. İstediğiniz zaman iptal edin.';
+  }
+
+  @override
   String get deviceCalendarTitle => 'Cihaz Takvimi';
 
   @override
@@ -18488,4 +18629,48 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get connectDotSetUp => 'Dot\'ta Kurulum Yap';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'Çevrimdışı · $time güncellendi';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'Yenilenemedi · $time güncellendi';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'Son güncelleme $time';
+  }
+
+  @override
+  String get batteryAfterFirstCharge => 'İlk şarjdan sonra pil gösterilir (~20–30 dk)';
+
+  @override
+  String get batteryChargingFirstReading => 'Pil şarj oluyor · okuma ~20–30 dk içinde';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Pil okuması';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'Omi\'nizin pil yüzdesi ilk şarjından sonra güvenilir hale gelir. O zamana kadar, hatalı bir sayı görmemeniz için onu gizliyoruz.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'Güvenilir okuma';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Şarjda yaklaşık 20–30 dakika';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'Tam şarj';
+
+  @override
+  String get batteryFirstChargeFullValue => 'Yaklaşık 45–60 dakika';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'Şarj sırasında, Omi\'yi kısa bir süre şarj cihazından çıkarana kadar okuma gizli kalabilir.';
 }

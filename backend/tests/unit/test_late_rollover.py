@@ -206,6 +206,7 @@ def test_only_the_missing_part_is_sent_at_its_own_time(late, manifest):
 def test_a_switched_off_account_gets_the_same_answer_with_no_added_read(late, monkeypatch, manifest):
     late.manifest = manifest
     late.switches.clear()
+    monkeypatch.setenv('SYNC_PART_CUSTODY', 'false')
     late.queried.clear()
     work = MagicMock(side_effect=AssertionError('work for a switched-off account'))
     monkeypatch.setattr(late_rollover, '_accept', work)

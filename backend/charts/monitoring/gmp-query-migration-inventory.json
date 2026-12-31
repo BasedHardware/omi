@@ -237,6 +237,19 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
+      "expression": "sum(increase(omi_sync_held_replay_refusals_total{project_id=\"based-hardware\",cluster=\"__run__\"}[24h])) or vector(0)",
+      "file": "alerts/backend-sync.json",
+      "issues": [],
+      "metrics": [
+        "omi_sync_held_replay_refusals_total"
+      ],
+      "owner_title": "Held audio replay repeatedly deferred",
+      "owner_uid": "omi-held-replay-refusals",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
       "expression": "sum(increase(omi_capture_retry_cap_total{outcome=\"quarantine\"}[30m])) or vector(0)",
       "file": "alerts/backlog-state-machine.json",
       "issues": [],
@@ -1680,6 +1693,19 @@
       ],
       "owner_title": "The playback saver has made no progress for 30 minutes with overdue audio",
       "owner_uid": "omi-go-audio-saver-stalled",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum((increase(omi_go_batch_session_audio_damaged_total{project_id=\"based-hardware\"}[30m]) > 0) or (max_over_time(omi_go_batch_session_audio_damaged_total{project_id=\"based-hardware\"}[30m]) unless max_over_time(omi_go_batch_session_audio_damaged_total{project_id=\"based-hardware\"}[30m] offset 30m))) or vector(0)",
+      "file": "alerts/go-batch.json",
+      "issues": [],
+      "metrics": [
+        "omi_go_batch_session_audio_damaged_total"
+      ],
+      "owner_title": "Damaged playback spans read",
+      "owner_uid": "omi-go-session-audio-damaged",
       "panel": null,
       "pointer": "/data/0/model/expr",
       "scope": "normalized-omi-consumer-source-review"
@@ -8118,7 +8144,7 @@
   ],
   "counts": {
     "explicit_bridge": 10,
-    "query_consumers": 529
+    "query_consumers": 530
   },
   "schema_version": 1,
   "source": "repository, not live Grafana export"

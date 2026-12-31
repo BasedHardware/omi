@@ -46,6 +46,12 @@ SETTLEMENT_PATH = "config/feature-flag-settlements.json"
 SHADOW_KEY = re.compile(r"_MODE$")
 SHADOW_METRIC = re.compile(r"^[A-Za-z_][A-Za-z0-9_:.]*$")
 SHADOW_EXPIRY_PATH = "backend/config/shadow_expiry.py"
+# R-20261230-06: a backend-only reliability experiment names its test up front and stops at expires_at.
+# Only names that module reads can stop by themselves, so experiments with other readers keep their own rules.
+RELIABILITY_EXPERIMENTS_PATH = "backend/config/reliability_experiments.py"
+RELIABILITY_NAME = re.compile(r"""^[A-Z0-9_]+_FLAG_KEY = ['"]([^'"]+)['"]$""", re.M)
+SCORED_EXPERIMENT_FROM = date(2026, 12, 31)
+EXPERIMENT_MAX_DAYS = 14
 # DEC-BTR-001 keeps these two fail-closed allocation controls as permanent
 # ops_kill flags: production declares 100 explicitly and zero withdraws the leg.
 OPS_KILL_DEFAULT_OFF_ALLOWLIST = frozenset({
@@ -312,15 +318,76 @@ def shadow_expiry(registry: dict[str, list[dict[str, Any]]]) -> dict[str, str]:
     return dict(sorted(table.items()))
 
 
-def render_shadow_expiry(registry: dict[str, list[dict[str, Any]]]) -> str:
-    rows = "".join(f"    {key!r}: {value!r},\n" for key, value in shadow_expiry(registry).items())
-    body = "{\n" + rows + "}" if rows else "{}"
+def reliability_names(root: Path) -> frozenset[str]:
+    """The experiment names config.reliability_experiments reads, and can therefore turn off."""
+    path = root / RELIABILITY_EXPERIMENTS_PATH
+    return frozenset(RELIABILITY_NAME.findall(path.read_text(encoding="utf-8"))) if path.is_file() else frozenset()
+
+
+def _scored_experiment(entry: dict[str, Any], names: frozenset[str]) -> bool:
+    """A backend-only reliability experiment created since the rule. Only a win lifts the end date: a killed
+    one keeps it, or settling the row would turn it back on while its flag store rule is still active."""
+    created = _iso_date(entry.get("created"))
+    return (
+        entry.get("key") in names
+        and entry.get("lifecycle") == "experiment"
+        and entry.get("surfaces") == ["backend"]
+        and entry.get("decision") not in {"graduate", "ship"}
+        and created is not None
+        and created >= SCORED_EXPERIMENT_FROM
+    )
+
+
+def _validate_experiment(entry: dict[str, Any], label: str, names: frozenset[str], errors: list[str]) -> None:
+    if not _scored_experiment(entry, names):
+        return
+
+    def positive(value: object, kinds: tuple[type, ...]) -> bool:
+        return type(value) in kinds and 0 < value < float("inf")  # type: ignore[operator]
+
+    def named(value: object) -> bool:
+        return isinstance(value, str) and bool(value.strip())
+
+    guardrails = entry.get("guardrails")
+    checks = {
+        "intent: experiment": entry.get("intent") == "experiment",
+        "approval_ref": named(entry.get("approval_ref")),
+        "prereg": named(entry.get("prereg")),
+        "metric": named(entry.get("metric")),
+        "min_effect (points, above 0)": positive(entry.get("min_effect"), (int, float)),
+        "sample_per_arm (whole number, above 0)": positive(entry.get("sample_per_arm"), (int,)),
+        "guardrails (a list of names)": isinstance(guardrails, list) and bool(guardrails) and all(map(named, guardrails)),
+    }
+    errors.extend(f"{label}: a reliability experiment needs {need}" for need, ok in checks.items() if not ok)
+    created, expires = _iso_date(entry.get("created")), _iso_date(entry.get("expires_at"))
+    if created is None or expires is None or not 0 < (expires - created).days <= EXPERIMENT_MAX_DAYS:
+        errors.append(f"{label}: a reliability experiment needs expires_at 1 to {EXPERIMENT_MAX_DAYS} days after created")
+
+
+def experiment_expiry(registry: dict[str, list[dict[str, Any]]], root: Path = ROOT) -> dict[str, str]:
+    """Every scored experiment, mapped to the first UTC date it no longer runs."""
+    names = reliability_names(root)
+    return {
+        entry["key"]: expires.isoformat()
+        for entry in sorted(registry.get("flags", []), key=lambda row: row["key"])
+        if _scored_experiment(entry, names) and (expires := _iso_date(entry.get("expires_at"))) is not None
+    }
+
+
+def _render_table(table: dict[str, str]) -> str:
+    rows = "".join(f"    {key!r}: {value!r},\n" for key, value in table.items())
+    return "{\n" + rows + "}" if rows else "{}"
+
+
+def render_shadow_expiry(registry: dict[str, list[dict[str, Any]]], root: Path = ROOT) -> str:
     return (
         '"""Generated from config/feature-flags.yaml by scripts/render_shadow_expiry.py; do not edit.\n\n'
         "A shadow row stops by itself: from the date here, config.refactor_modes.mode() reads a\n"
-        "``shadow`` binding as ``off`` (created + 7 days by default, R-20261222-04).\n"
+        "``shadow`` binding as ``off`` (created + 7 days by default, R-20261222-04). A backend-only\n"
+        "reliability experiment does too: from its date, config.reliability_experiments reads it as off for every account.\n"
         '"""\n\n'
-        f"SHADOW_EXPIRES: dict[str, str] = {body}\n"
+        f"SHADOW_EXPIRES: dict[str, str] = {_render_table(shadow_expiry(registry))}\n\n"
+        f"EXPERIMENT_EXPIRES: dict[str, str] = {_render_table(experiment_expiry(registry, root))}\n"
     )
 
 
@@ -632,6 +699,7 @@ def validate_registry(
     default_off_ops: set[str] = set()
     names: dict[str, str] = {}
     resolved_root = root.resolve()
+    experiment_names = reliability_names(resolved_root)
     if set(registry) != {"flags", "ignore", "retired"}:
         errors.append("registry must contain exactly flags:, ignore:, and retired: sections")
     for section in ("flags", "ignore", "retired"):
@@ -694,6 +762,7 @@ def validate_registry(
                 if "partial" in entry and entry["partial"] is not True:
                     errors.append(f"{label}: partial must be true when present")
                 _validate_shadow(entry, label, errors)
+                _validate_experiment(entry, label, experiment_names, errors)
                 _validate_extension(entry, key, errors, current_date)
                 if lifecycle == "ops_kill" and entry.get("fail") == "closed":
                     default_off_ops.add(key)

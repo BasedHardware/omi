@@ -381,7 +381,7 @@ class WalSqliteStore {
     });
   }
 
-  /// Replaces the working set only (see [eachRow]): cold rows stay as stored.
+  /// Replaces the working set only (see [visitRows]): cold rows stay as stored.
   /// For full-snapshot writers whose ledger loaded only the working set.
   int replaceWarm(Iterable<Map<String, dynamic>> rows, int coldBefore, {bool requireAuthority = false, int? nowMs}) {
     final now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
@@ -504,55 +504,6 @@ class WalSqliteStore {
     }
   }
 
-  /// Every row in insertion order, or, with [coldBefore], only the UI isolate's working set: every
-  /// resident row plus every other one at or after it. A row whose text cannot be read is passed as
-  /// null: it stays stored and hides no other. [limit] reads one part, after the row [after]; the
-  /// answer is the last row's place when there may be more.
-  WalRowPlace? eachRow(void Function(String key, Map<String, dynamic>? row) visit,
-      {int? coldBefore, WalRowPlace? after, int? limit}) {
-    final from = after ?? (seq: -1 << 62, rowKey: '');
-    final max = limit ?? -1;
-    WalRowPlace? last;
-    final blocked = reservedFiles;
-    var visited = 0;
-    void decoded(Row row) {
-      visited++;
-      last = (seq: row['seq'] as int, rowKey: row['row_key'] as String);
-      final hidden = WalFileReservations.reserved(blocked, row['file_path']);
-      visit(row['row_key'] as String, hidden ? null : _decode(row['payload_json']));
-    }
-
-    if (coldBefore != null && after == null) {
-      // Most ledgers fit in one page behind years of finished recordings.
-      // Seek both ranges in wals_terminal_recent and sort only keys. Looking
-      // up each payload by sequence instead would visit the entire history.
-      final keys = _db.select(
-          'SELECT row_key, seq FROM wals INDEXED BY wals_terminal_recent WHERE resident=1 '
-          'UNION ALL SELECT row_key, seq FROM wals INDEXED BY wals_terminal_recent '
-          'WHERE resident=0 AND timer_start >= ? '
-          'ORDER BY seq, row_key LIMIT ?',
-          [coldBefore, max]);
-      final byKey = _db.prepare('SELECT row_key, seq, file_path, payload_json FROM wals WHERE row_key=?');
-      try {
-        for (final key in keys) {
-          decoded(byKey.select([key['row_key']]).single);
-        }
-      } finally {
-        byKey.dispose();
-      }
-    } else {
-      // A large pending list seeks forward in wals_seq instead of sorting
-      // all remaining keys again on every page.
-      final warm = coldBefore == null ? '' : ' AND (resident=1 OR timer_start >= ?)';
-      _eachRow(
-          'SELECT row_key, seq, file_path, payload_json FROM wals WHERE (seq, row_key) > (?, ?)$warm '
-          'ORDER BY seq, row_key LIMIT ?',
-          [from.seq, from.rowKey, if (coldBefore != null) coldBefore, max],
-          decoded);
-    }
-    return visited == limit ? last : null;
-  }
-
   static Map<String, dynamic>? _decode(Object? payload) {
     try {
       return jsonDecode(payload as String) as Map<String, dynamic>;
@@ -566,9 +517,15 @@ class WalSqliteStore {
   /// index must not remove them.
   List<String> _unreadableKeys() {
     final keys = <String>[];
-    eachRow((key, row) {
+    final blocked = reservedFiles;
+    _eachRow('SELECT row_key, file_path, payload_json FROM wals', const [], (row) {
+      final key = row['row_key'] as String;
+      if (WalFileReservations.reserved(blocked, row['file_path'])) {
+        keys.add(key);
+        return;
+      }
       try {
-        decodeWalIndexRow(row);
+        decodeWalIndexRow(_decode(row['payload_json']));
       } catch (_) {
         keys.add(key);
       }
@@ -628,6 +585,104 @@ class WalSqliteStore {
     return older.isEmpty ? null : boundary;
   }
 
+  /// Walk one snapshot without materializing a ResultSet. The cursor holds just
+  /// the current row. Account for the decoded Dart strings (at most two bytes
+  /// per UTF-16 code unit), including the detached conversation. An oversized
+  /// row runs alone. Only the caller's final projection survives a page.
+  /// [limit] bounds a worker reply. Count even hidden rows toward the cursor.
+  /// Only display reads can skip damaged rows. Inventory must see all references.
+  WalRowPlace? visitRows(
+    void Function(Map<String, dynamic>, String?) visit, {
+    int? coldBefore,
+    bool inventory = false,
+    WalRowPlace? after,
+    int? limit,
+    void Function()? onSkipped,
+    int pageBytes = 1024 * 1024,
+    int pageRows = 1000,
+    void Function(int rows, int bytes)? onPage,
+  }) {
+    if (pageBytes <= 0 || pageRows <= 0) throw ArgumentError('Invalid recording page budget');
+    // Separate the large value before Dart decodes it. Never repair broken
+    // JSON here: feed the original to the decoder so the snapshot fails closed.
+    const field = r'$.on_device_conversation';
+    const hasText = "CASE WHEN json_valid(payload_json) THEN json_type(payload_json, '$field') = 'object' ELSE 0 END";
+    final text = inventory ? 'NULL' : "CASE WHEN $hasText THEN json_extract(payload_json, '$field') END";
+    final projection =
+        "CASE WHEN $hasText THEN json_remove(payload_json, '$field') ELSE payload_json END AS metadata, $text AS conversation";
+    final blocked = inventory ? const <String>{} : reservedFiles;
+    WalRowPlace? last;
+    var visited = 0, count = 0, bytes = 0;
+    void read(Row record) {
+      if (limit != null) {
+        visited++;
+        last = (seq: record['seq'] as int, rowKey: record['row_key'] as String);
+      }
+      if (WalFileReservations.reserved(blocked, record['file_path'])) {
+        if (onSkipped == null) throw const FormatException('Unresolved shared recording');
+        onSkipped();
+        return;
+      }
+      final raw = record['metadata'] as String;
+      final conversation = record['conversation'] as String?;
+      final size = 2 * (raw.length + (conversation?.length ?? 0));
+      if (count > 0 && (bytes + size > pageBytes || count >= pageRows)) {
+        onPage?.call(count, bytes);
+        count = bytes = 0;
+      }
+      bytes += size;
+      count++;
+      final row = _decode(raw);
+      if (row == null) {
+        if (onSkipped == null) throw const FormatException('Unreadable recording');
+        onSkipped();
+        return;
+      }
+      visit(row, conversation);
+    }
+
+    final columns = 'row_key, seq, file_path, $projection';
+    if (coldBefore == null || after != null) {
+      final seek = after == null ? '1' : '(seq, row_key) > (?, ?)';
+      final warm = coldBefore == null ? '' : ' AND (resident=1 OR timer_start >= ?)';
+      _eachRow(
+          'SELECT $columns FROM wals WHERE $seek$warm ORDER BY seq, row_key LIMIT ?',
+          [
+            if (after != null) ...[after.seq, after.rowKey],
+            if (coldBefore != null) coldBefore,
+            limit ?? -1
+          ],
+          read);
+    } else {
+      // Seek both ranges and order only keys. Scanning in sequence order
+      // would visit all retired history, even on a small active ledger.
+      // The first released stores lacked this index, and a read-only connection cannot add it.
+      const index = 'wals_terminal_recent';
+      final indexed = _db.select("SELECT 1 FROM sqlite_master WHERE type='index' AND name='$index'").isNotEmpty;
+      final from = indexed ? 'wals INDEXED BY $index' : 'wals';
+      final keys = _db.prepare(
+        'SELECT row_key, seq FROM $from WHERE resident=1 '
+        'UNION ALL SELECT row_key, seq FROM $from '
+        'WHERE resident=0 AND timer_start >= ? ORDER BY seq, row_key LIMIT ?',
+      );
+      try {
+        final cursor = keys.selectCursor([coldBefore, limit ?? -1]);
+        final byKey = _db.prepare('SELECT $columns FROM wals WHERE row_key=?');
+        try {
+          while (cursor.moveNext()) {
+            read(byKey.select([cursor.current['row_key']]).single);
+          }
+        } finally {
+          byKey.dispose();
+        }
+      } finally {
+        keys.dispose();
+      }
+    }
+    if (count > 0) onPage?.call(count, bytes);
+    return visited == limit ? last : null;
+  }
+
   /// Consume each payload inside the statement lifetime. Census and totals need
   /// one consistent snapshot, but neither needs a list of every payload.
   T withPayloads<T>(
@@ -643,7 +698,7 @@ class WalSqliteStore {
     final blocked = coldBefore == null ? const <String>{} : reservedFiles;
     final columns = keys ? 'row_key, file_path, payload_json' : 'file_path, payload_json';
     final statement = _db.prepare(coldBefore == null
-        ? 'SELECT payload_json FROM wals ORDER BY seq'
+        ? 'SELECT $columns FROM wals ORDER BY seq'
         : 'SELECT $columns FROM wals WHERE resident=0 AND timer_start < ?$notExcluded'
             "${where.isEmpty ? '' : ' AND ($where)'} ORDER BY timer_start DESC, row_key DESC");
     try {
@@ -656,6 +711,11 @@ class WalSqliteStore {
           if (payload == null) {
             if (coldBefore == null) throw const FormatException('Unreadable inventory row');
             continue;
+          }
+          // Custody checks use the decoded path but reservations use the indexed one.
+          // A disagreement must not let a held row pass under a different name.
+          if (keys && coldBefore == null && row['file_path'] != payload['file_path']) {
+            throw const FormatException('Recording file reference changed');
           }
           yield (keys ? row['row_key'] as String : '', payload);
         }
@@ -836,6 +896,15 @@ class WalSqliteStore {
 
   /// Every row in insertion order, as the JSON index held them.
   List<Map<String, dynamic>> allRows() => _payloads(_db.select('SELECT payload_json FROM wals ORDER BY seq'));
+
+  /// Visit in [allRows] order. A bad payload aborts the entire projection.
+  void visitKeyedRows(void Function(String, Map<String, dynamic>) visit) {
+    withPayloads((rows) {
+      for (final (key, row) in rows) {
+        visit(key, row);
+      }
+    }, keys: true);
+  }
 
   List<Map<String, dynamic>> byWalId(String walId) =>
       _payloads(_db.select('SELECT payload_json FROM wals WHERE wal_id=?', [walId]));

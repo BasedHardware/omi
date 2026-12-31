@@ -650,10 +650,9 @@ async def get_conversations(
     include_transcript: bool = False,
     uid: str = Depends(get_uid_with_mcp_conversations_list_read),
 ):
-    logger.info(
-        f"get_conversations {uid} {limit} {offset} {start_date} {end_date} {categories} "
-        f"include_transcript={include_transcript}"
-    )
+    if request is not None:
+        request.state.mcp_list_entered = True
+    logger.info('get_conversations include_transcript=%s', include_transcript)
     if _parse_updated_since(updated_since) is not None:
         # Generic writes do not persist a queryable updated_at on conversations,
         # so a revision-ordered feed would silently drop updates — a permanent
@@ -712,11 +711,11 @@ async def get_conversations(
     try:
         payload, next_cursor = await _read_within_budget(read_page, budget)
     except ToolExecutionError as e:
-        raise _http_error_from_tool_error(e)
-    except (ConversationMarkersUnavailable, DeadlineExceeded):
+        raise _http_error_from_tool_error(e) from e
+    except (ConversationMarkersUnavailable, DeadlineExceeded) as exc:
         raise _http_error_from_tool_error(
             ToolExecutionError("Conversation list temporarily unavailable. Retry shortly.", code=-32009)
-        ) from None
+        ) from exc
     except ListReadBudgetExhausted:
         # No cards were admitted. Return a truncated 200 at the caller's position.
         payload = []

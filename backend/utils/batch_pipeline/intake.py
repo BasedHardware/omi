@@ -87,6 +87,7 @@ from utils.batch_pipeline.erased_receipt import batch_receipt_response
 from utils.batch_pipeline.intake_outcome import IntakeRouteEvidence
 from utils.batch_pipeline.go_session_intake import admit_session_upload
 from utils.batch_pipeline.intake_support import (
+    UnavailableBranch,
     next_unit,
     select_intake_route,
     source_decode_context,
@@ -2224,9 +2225,8 @@ def _expired_go_receipt(previous, repair_job_id) -> bool:
     return repair_job_id is None and previous.get('engine') == 'go' and previous.get('status') == 'go_session_receipt'
 
 
-def _python_intake_refused_code(previous, decode, conversation_id, target, routed) -> str | None:
-    # Go never adopts content a prior owner holds; held audio stays server-side.
-    # A helper keeps accept_upload under Pyright's code-flow complexity limit.
+def _python_intake_refused_code(previous, decode, conversation_id, target, routed) -> UnavailableBranch | None:
+    # Go never adopts prior content. Keep this decision outside accept_upload for Pyright's flow limit.
     if not (previous or decode is not None) or not python_intake_refused():
         return None
     if decode is not None:
@@ -2240,7 +2240,7 @@ def _python_intake_refused_code(previous, decode, conversation_id, target, route
     return 'python_intake_refused'
 
 
-def _python_intake_refusal(code: str = 'python_intake_refused') -> JSONResponse:
+def _python_intake_refusal(code: UnavailableBranch = 'python_intake_refused') -> JSONResponse:
     # Intentional (BATCH_PIPELINE_PYTHON_INTAKE_REFUSE): the rollout guard must not count it as an error.
     designed_refusal.mark_designed_refusal(code)
     return sync_unavailable_response(code)

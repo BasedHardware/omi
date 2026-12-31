@@ -44,6 +44,7 @@ from utils.audio_timeline import CaptureTimeline, ProviderEpochTranslator, SendM
 from utils.stt.socket import STTSocket
 from utils.stt.soniox import SafeSonioxSocket
 from utils.stt.live_session import LiveLegSocket
+from utils.stt.language_policy import LiveLanguageObservations, LiveLanguageProfile, soniox_hints
 from utils.stt.vad_gate import GatedSTTSocket
 
 RATE = 16000
@@ -595,6 +596,42 @@ class TestTranslatorDegenerateIntervals:
 # ---------------------------------------------------------------------------
 # LIVE_SPEAKER_CAPTURE_CLOCK: runtime kill switch for the always-on §9 path
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('clock', ['true', 'false'])
+async def test_clock_only_votes_require_audio_owned_by_current_conversation(monkeypatch, clock):
+    monkeypatch.setenv('LIVE_SPEAKER_CAPTURE_CLOCK', clock)
+    receiver = _receiver(monkeypatch, v2=False, conversation='first')
+    host = receiver.host
+    host.language_profile = LiveLanguageProfile.create(
+        'en', multi=True, uid='u', current_conversation_id=lambda: host.state.current_conversation_id
+    )
+    host.language_observations = LiveLanguageObservations(host.language_profile)
+    receiver.capture_timeline.accept(b'\x01\x00' * (2 * RATE), arrival_wall=T0, arrival_monotonic=0.0)
+    receiver._note_accepted_frame(0, RATE)
+    host.state.current_conversation_id = 'second'
+    receiver._note_accepted_frame(RATE, 2 * RATE)
+
+    def deliver(start):
+        words = []
+        for i in range(5):
+            word = dict(text='пример', start=i / 10, end=(i + 1) / 10, _provider_language='ru')
+            if start is not None:
+                sample = start + i * 100
+                word.update(_capture_start_sample=sample, _capture_end_sample=sample + 100)
+            words.append(word)
+        receiver._enqueue_clock_positioned_segments(words, provider='soniox')
+
+    deliver(0)  # Delayed finals from before rotation.
+    deliver(None)  # No capture proof.
+    deliver(RATE - 450)  # The last word straddles the cut.
+    assert soniox_hints('multi', host.language_profile) == ['en']
+    assert not host.language_profile.conversation.recent
+    deliver(RATE)
+    assert soniox_hints('multi', host.language_profile) == ['en', 'ru']
+    assert len(receiver.collected) == 20
+    assert all('_language_owner' not in word and '_conversation_id' not in word for word in receiver.collected)
 
 
 class TestSpeakerCaptureClockKillSwitch:

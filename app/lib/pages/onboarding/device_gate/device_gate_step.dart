@@ -208,6 +208,9 @@ class _DeviceGateStepState extends State<DeviceGateStep> with WidgetsBindingObse
     // A connect that settles after the reader left must not advance twice.
     if (_done || !mounted) return;
     setState(() => _done = true);
+    // AccessoryPairingStep fires its own success haptic when the sheet confirms; cover all other
+    // connection paths (BLE list, auto-reconnect, Android) here.
+    if (connected && _view != _GateView.accessory) unawaited(OmiHaptics.success());
     _uncover();
     if (connected && _wait != DeviceWait.none) _track(OnboardingWaitingRoomAction.connected);
     unawaited(DeviceWait.none.save(_uid));

@@ -44,6 +44,7 @@ from utils.sync.repeat_work_metrics import (
 
 import database._client as db_client_module
 from database import redis_db
+from database import recording_writes
 from database.conversation_markers import deleted_ids
 from database.conversation_effect_fence import (
     ConversationEffectFenced,
@@ -91,6 +92,7 @@ from models.product_memory import MemoryTier
 from models.calendar_context import CalendarMeetingContext
 from models.client_processing import ClientProcessing
 from models.finalization_owner import FinalizationOwnedElsewhere
+from models.audio_file import AudioFile
 from models.conversation import AppResult, Conversation, CreateConversation, ExternalIntegrationCreateConversation
 from models.conversation_enums import ConversationSource, ConversationStatus, ExternalIntegrationConversationSource
 from config.llm_spend import pinecone_enabled
@@ -175,7 +177,7 @@ from utils.conversations.projection_payload import (
     omit_null_processing_state,
     strip_client_processing,
 )
-from utils.conversations import demand_processing, task_dates
+from utils.conversations import task_dates
 from utils.conversations import lifecycle as lifecycle_service
 from utils.conversations.subjects import infer_subject_from_segments
 from utils.conversations.owner_attribution import (
@@ -278,7 +280,7 @@ from utils.other.request_deadline import (
     future_result_within_request_deadline,
     require_request_budget,
 )
-from utils.webhooks import conversation_created_webhook
+from utils.webhooks import announce_conversation_ready, conversation_created_webhook
 from utils.notifications import send_action_item_data_message, sync_action_item_reminder
 from utils.task_sync import auto_sync_action_items_batch
 from utils.conversations.export_marker import deleted_after_wait, known_deleted, may_send_tasks
@@ -324,6 +326,8 @@ from utils.conversations.meeting_notes_wiring import (
     rich_roster_inputs,
 )
 from utils.conversations.meeting_participants import MeetingRoster
+from config.playback_index import read_mode
+from utils.audio_index import warm
 from utils.cloud_tasks import is_audio_merge_dispatch_enabled
 from utils.other.storage import (
     compute_audio_files_fingerprint,
@@ -3353,6 +3357,13 @@ def _process_conversation_steps(
     try:
         if not is_initial_creation and _deleted(uid, conversation):
             raise ConversationEffectSourceChanged('conversation deleted')
+        if recording_writes.admission.get() is not None:
+            fields = ['recording', 'deleted']
+            current = conversations_db.get_conversation_raw_snapshot(uid, conversation.id, field_paths=fields)
+            if current is None or current.get('deleted'):
+                raise recording_writes.SourceChanged
+            if recording_writes.recording_refused(current, 'before_model'):
+                raise recording_writes.SourceChanged
         structured, discarded = _get_structured(uid, language_code, conversation, **structure_inputs)
     except ConversationEffectSourceChanged:
         # Same outcome as a delete that lands before the save: nothing is stored and no effect runs. No row
@@ -3496,18 +3507,11 @@ def _process_conversation_steps(
         payload[RELEVANCE_DECISION_FIELD] = relevance.as_record()
     if recovery_minimum_fallback or historical or empty_structure_minimum_applied:
         payload[TERMINAL_NO_DERIVED_EFFECTS_FIELD] = True
-    lazy_effects = (
-        not discarded
-        and not is_server_minimum(conversation)
-        and not getattr(conversation, '_pending_task_capture', None)
-        and demand_processing.lazy_enrichment_enabled(uid)
-    )
     # Persist the obligation with the notes. An unmarked completed row may be
     # an older capture whose tasks the user already deleted.
     if (
         finalization_fence is not None
         and not is_reprocess
-        and not lazy_effects
         and not conversation.discarded
         and not payload.get(TERMINAL_NO_DERIVED_EFFECTS_FIELD)
         and conversation.structured
@@ -3567,19 +3571,6 @@ def _process_conversation_steps(
 
     user_reprocess = trigger is ProcessingTrigger.USER_REPROCESS
     explicit_reprocess = user_reprocess and bool(app_id)
-
-    def mark_lazy_effects() -> None:
-        from utils.sync.reprocess import mark_effects
-
-        mark_effects(
-            uid,
-            conversation.id,
-            language_code,
-            immediate=trigger in {ProcessingTrigger.USER_REPROCESS, ProcessingTrigger.FIRST_OPEN},
-        )
-
-    if lazy_effects and not defer_derived_effects and not explicit_reprocess:
-        mark_lazy_effects()
 
     if relevance is not None:
         emit_recorded_decision(uid, conversation.id, relevance)
@@ -3714,15 +3705,8 @@ def _process_conversation_steps(
                     return
                 if insights_gained > 0:
                     record_usage(uid, insights_gained=insights_gained)
-                if lazy_effects and not defer_derived_effects:
-                    mark_lazy_effects()
             # Durable finalization owns indexing for deferred work and replays.
-            if (
-                not lazy_effects
-                and not defer_derived_effects
-                and not is_reprocess
-                and not is_server_minimum(conversation)
-            ):
+            if not defer_derived_effects and not is_reprocess and not is_server_minimum(conversation):
                 submit_with_context(postprocess_executor, save_structured_vector, uid, conversation)
             effects_transcript = (
                 derived_effects_transcript_digest(conversation.transcript_segments) if is_reprocess else None
@@ -3744,7 +3728,7 @@ def _process_conversation_steps(
                     'template-only reprocess: keeping derived effects uid=%s conversation=%s', uid, conversation.id
                 )
             memories_ran = False
-            owed = not lazy_effects and trigger is not ProcessingTrigger.FIRST_WEEK_FORCED_CLOSE and not template_only
+            owed = trigger is not ProcessingTrigger.FIRST_WEEK_FORCED_CLOSE and not template_only
             if owed and defer_memory_extraction and memory_deferred_observer is not None:
                 memory_deferred_observer()  # the caller runs memory extraction as its own stage and owes it now
             if owed and not defer_memory_extraction:
@@ -3761,9 +3745,7 @@ def _process_conversation_steps(
                         return  # Deleted while its memories were being made; none was stored.
                     raise SyncConversationPersistenceFenced(str(error)) from error
                 memories_ran = True
-            if lazy_effects:
-                pass  # Coalesced memory, vector and task work is durably owned above.
-            elif template_only or app_failed:
+            if template_only or app_failed:
                 pass
             elif is_reprocess:
                 # Same fail-closed idea as memory source replacement: a transient
@@ -3790,14 +3772,14 @@ def _process_conversation_steps(
         capture_audio = not is_recovery_trigger(trigger) and not v3_policy.flag(conversation, 'v3_derived')
         if not is_reprocess and conversation.private_cloud_sync_enabled and capture_audio:
             try:
-                audio_files = conversations_db.create_audio_files_from_chunks(uid, conversation.id)
-                if audio_files:
-                    conversation.audio_files = audio_files
-                    files_payload = [af.dict() for af in audio_files]
-                    conversations_db.update_conversation(uid, conversation.id, {'audio_files': files_payload})
-                    # Pre-cache audio files in background
+                files_payload = (
+                    warm(uid, conversation.id, 'completion')
+                    if read_mode() == 'serve'
+                    else conversations_db.rebuild_playback_list(uid, conversation.id, caller='process_conversation')
+                )
+                if files_payload:
+                    conversation.audio_files = [AudioFile.model_validate(file) for file in files_payload]
                     precache_conversation_audio(uid, conversation.id, files_payload)
-                    # Build the conversation-level playback artifact (dense MP3 + spans)
                     if is_audio_merge_dispatch_enabled():
                         enqueue_conversation_artifact_build(
                             uid,
@@ -3819,6 +3801,13 @@ def _process_conversation_steps(
                 asyncio.run(conversation_created_webhook(uid, conversation))
 
             submit_when_permanent(_run_webhook)
+
+            @no_provider_call
+            def _wake_agents():
+                announce_conversation_ready(uid, conversation)
+
+            if not v3_policy.flag(conversation, 'v3_derived'):  # v3/created.py does it, once its notes are settled.
+                submit_when_permanent(_wake_agents)
 
     if defer_derived_effects:
         if derived_effects_observer is not None:

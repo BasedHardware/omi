@@ -123,8 +123,9 @@ def read_transcript_search_page(
                         with budget.reserve_time(1 if batch and not owner_view else 0), budget.reserve_documents(
                             markers
                         ):
+                            raw['id'] = doc.id
                             conversation = prepare_conversation_for_read(
-                                {**raw, 'id': doc.id}, uid, firestore_client=client, read_budget=budget
+                                raw, uid, firestore_client=client, read_budget=budget
                             )
                             unreadable = conversation is None
                             budget.check()

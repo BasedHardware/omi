@@ -23,6 +23,7 @@ from pydantic import (
 
 from models.recorded_span import RecordedClock
 from models.audio_file import AudioFile
+from models.playback_spans import display_audio
 from models.calendar_context import CalendarMeetingContext
 from models.chat import Message
 from models.client_processing import ClientProcessing
@@ -601,6 +602,7 @@ class Conversation(BaseModel):
     geolocation: Optional[Geolocation] = None
     photos: List[ConversationPhoto] = []
     audio_files: List[AudioFile] = []
+    audio_status: Optional[Literal['sound unavailable']] = None
     conversation_audio: Optional[ConversationAudio] = None
     private_cloud_sync_enabled: bool = False
     # Audio-timeline v2 provenance (absent on legacy and ineligible rows).
@@ -691,6 +693,12 @@ class Conversation(BaseModel):
     @model_serializer(mode='wrap')
     def _serialize_match_scores(self, handler, info):
         data = handler(self)
+        if self.audio_status is None or info.mode == 'python':
+            data.pop('audio_status', None)
+        if self.audio_status is not None and info.mode == 'python':
+            # Never persist an incomplete playback list from a display model.
+            data.pop('audio_files', None)
+            data.pop('conversation_audio', None)
         if not self.processing_deferred and 'processing_deferred' not in self.model_fields_set:
             data.pop('processing_deferred', None)
         if self.live_summary is None:
@@ -800,6 +808,7 @@ class Conversation(BaseModel):
     meeting_dedup_speech_s: Optional[float] = None
 
     def __init__(self, **data):
+        data = display_audio(data)
         raw_segments = data.get('transcript_segments')
         conversation_id = data.get('id')
         if isinstance(raw_segments, list) and conversation_id:

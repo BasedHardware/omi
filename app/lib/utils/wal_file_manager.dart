@@ -1099,13 +1099,17 @@ class WalFileManager {
     do {
       final part = await _sqliteIsolate<WalSqliteRead>(
           WalSqliteOp.read, path, [false, warmTerminal, read?.next, read?.coldBefore, rows.length, limit]);
-      if (read != null && part.generation != read.generation) {
+      // A shared conversation must be decoded only once across page boundaries.
+      // Keep that cache on the snapshot isolate, never on the UI or a persistent worker.
+      final page = part.value as List<Wal>;
+      if ((read != null && part.generation != read.generation) ||
+          (part.next != null && page.any((wal) => wal.onDeviceConversation != null))) {
         rows.clear();
         return compute(_pinnedLoad, (path, warmTerminal, limit), debugLabel: 'wal_launch_snapshot');
       }
       read = part;
       skipped += part.skipped;
-      rows.addAll(part.value as List<Wal>);
+      rows.addAll(page);
     } while (read.next != null);
     return (generation: read.generation, value: rows, skipped: skipped, coldBefore: read.coldBefore, next: null);
   }

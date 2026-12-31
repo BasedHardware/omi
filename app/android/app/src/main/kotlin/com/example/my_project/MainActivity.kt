@@ -36,7 +36,9 @@ class MainActivity: FlutterActivity() {
 
     override fun configureFlutterEngine(@NonNull flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        PlayInstallReferrer.register(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
         OmiPostHogSetup.register(this, flutterEngine.dartExecutor.binaryMessenger)
+        OmiHapticsPlugin.register(applicationContext, flutterEngine)
         com.friend.ios.ondevice.OnDeviceBackgroundWorker.attach(this, flutterEngine)
         LiveWalReceiptDurabilityChannel.register(applicationContext, flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.omi/device_health_policy").setMethodCallHandler { call, result ->

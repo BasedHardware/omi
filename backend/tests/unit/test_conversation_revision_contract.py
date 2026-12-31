@@ -78,7 +78,7 @@ class _DocumentPath:
         self.id = 'user-1'
 
     def collection(self, name):
-        if name in ('pipeline_ledger', 'deleted_conversations'):
+        if name in ('pipeline_ledger', 'deleted_conversations', 'recording_facts'):
             return _DocumentPath(_ConversationRef(_Snapshot(None, exists=False)), account=False)
         return self
 

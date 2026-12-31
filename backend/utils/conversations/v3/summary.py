@@ -21,12 +21,14 @@ from fastapi import HTTPException
 from config.conversations_v3 import live_recap_enabled
 from config.llm_spend import background_flex_retry_enabled
 from database import conversations_v3 as store
+from database.conversations_v3_fence import ProcessingPersistenceFenced
 from models.conversation import Conversation
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.conversations.admission import excluded_by_r20261026_02
-from utils.conversations import quality_levers
+from utils.conversations import media_disclosure, quality_levers
 from utils.conversations.llm_input_dedupe import observe_foreground_completion
 from utils.conversations.v3 import Conflict, models, planner, policy, recap_telemetry, visibility
+from utils.conversations.v3.processing import settle_deleted_text
 from utils.conversations.v3.triggers import enqueue
 from utils.observability.fallback import record_fallback
 from utils.executors import run_blocking, db_executor, llm_executor, start_background_task
@@ -329,6 +331,7 @@ async def _frames(
         ):
             yield 'error: {"detail":"Summary unavailable; poll conversation detail"}\n\n'
             return
+        card = await run_blocking(db_executor, media_disclosure.admit_text, uid, cid, row)
         # run_blocking is awaited by a tracked task and never holds a DB worker
         # while waiting on a model. Request cancellation cannot authorize a write.
         if not live:
@@ -356,6 +359,7 @@ async def _frames(
             return
         if not live:
             yield 'stage: finalizing\n\n'
+        await run_blocking(db_executor, media_disclosure.refuse_deleted_text(uid, cid, row, admitted=card), structured)
         armed = await run_blocking(
             db_executor,
             writers.store_summary,
@@ -392,6 +396,18 @@ async def _frames(
             await asyncio.shield(worker)
         raise
     except (models.BackfillNotesDeletionBlocked, models.BackfillNotesAdmissionTimeout):
+        yield 'error: {"detail":"Summary unavailable; poll conversation detail"}\n\n'
+    except (media_disclosure.CardUnreadable, ProcessingPersistenceFenced) as error:
+        _record(observation, 'stream_failed')
+        if (
+            str(error) == media_disclosure.PIECE_DELETED
+            and row.get('v3_derived')
+            and not policy.needs_open_reconcile(row)
+        ):
+            try:
+                await run_blocking(db_executor, settle_deleted_text, uid, row, token)
+            except store.Conflict:
+                pass  # A newer owner/content revision settles itself.
         yield 'error: {"detail":"Summary unavailable; poll conversation detail"}\n\n'
     except Exception:
         _record(observation, 'stream_failed')

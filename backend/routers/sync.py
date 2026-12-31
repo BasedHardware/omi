@@ -46,12 +46,17 @@ from google.api_core.exceptions import (
 )
 from pydantic import BaseModel
 
-from config.policy import resolve_batch_policy
+from config.policy import kill_switch, resolve_batch_policy
 from config.policy.ramp import audio_span
 from database.batch_ramp import ramp_admission_policy
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_store import FirestoreStore
-from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactReadDeadline, status_read_scope
+from utils.batch_pipeline.artifact_reads import (
+    ArtifactReadBudget,
+    ArtifactReadDeadline,
+    make_status_read_budget,
+    status_read_scope,
+)
 from utils.sync.resume_policy import ResumeCheck, may_resume
 from utils.sync.recovery_source import recovery_source_conversation
 from utils.sync.deleted_conversation import deleted_conversation_result, is_conversation_deleted
@@ -67,6 +72,7 @@ from utils.batch_pipeline.intake import (
 )
 from utils.batch_pipeline.intake_outcome import IntakeRouteEvidence, record_upload_outcome
 from models.sync_job_status import (
+    RECORDING_PART_PREFIX,
     SyncJobStartResponse,
     SyncJobStatusResponse,
     SyncCaptureManifestRequest,
@@ -282,6 +288,7 @@ from utils.batch_pipeline.live_upload import (
     RecordUploadRoute,
     has_conversation_wait_hint,
     memoized_record_wait,
+    pace_legacy_conflict,
     record_wait_expired,
     registered_record_response,
 )
@@ -346,16 +353,6 @@ def _enrolled_upload_allowance(uid: str, scope: str, byok_request: bool = False)
         if scope == 'percent':
             return None
     return resolve_transcription_allowance(uid, enforce=True)
-
-
-async def _offer_shadow_upload(**kwargs) -> None:
-    # The shadow is best effort: its import or handoff must never fail a legacy upload.
-    try:
-        from utils.batch_pipeline.shadow_intake import offer_upload
-
-        await offer_upload(**kwargs)
-    except Exception as error:
-        logger.info('event=batch_shadow_intake outcome=error exception_type=%s', type(error).__name__)
 
 
 router = APIRouter(route_class=MultipartMaxPartSizeRoute, dependencies=[Depends(sync_stage.require_http_stage)])
@@ -1285,6 +1282,12 @@ async def sync_local_files_v2(
     byok_enabled = has_byok_keys()
 
     measurement_clock = (request.headers.get('x-request-start-time'), upload_arrived_at) if request else None
+    # Snapshot the response policy before either admission path can answer.
+    legacy_wait = kill_switch('SYNC_LEGACY_CONFLICT_WAIT_ENABLED')
+
+    def pace_conflict(response):
+        return pace_legacy_conflict(response, x_app_platform, x_app_build, enabled=legacy_wait)
+
     # Every gate above has answered. Most late uploads end in one certain 409: give it before staging and hashing.
     refusal = await early_session_conflict.refusal(
         request_skip=route_skip(
@@ -1304,7 +1307,7 @@ async def sync_local_files_v2(
     )
     if refusal is not None:
         record_wal_metrics.observe_phone_clock(measurement_clock)
-        return refusal
+        return pace_conflict(refusal)
 
     # Create job_id early so we have it for the directory
     job_id = str(_uuid.uuid4())
@@ -1878,7 +1881,7 @@ async def sync_local_files_v2(
                     conversation_id,
                     audio_end_seconds if isinstance(audio_end_seconds, (float, int)) else None,
                 )
-            return track_archive_answer(record_response)
+            return pace_conflict(track_archive_answer(record_response))
 
         if intake_evidence.detached_record:
             # Keep the old target as a deletion fence only. The normal content
@@ -2045,7 +2048,7 @@ async def sync_local_files_v2(
                         conversation_id,
                         audio_end_seconds if isinstance(audio_end_seconds, (float, int)) else None,
                     )
-                return track_archive_answer(batch_response)
+                return pace_conflict(track_archive_answer(batch_response))
             if session_pin is not None:
                 raise sync_finalization_retrying()
             sequencer_registration_started = False
@@ -2161,7 +2164,7 @@ def release_sync_upload_hold(job_id: str, uid: str = Depends(auth.get_current_us
 async def _sync_status_deadline(request: Request):
     # Set the context before FastAPI copies it into the synchronous auth worker.
     start = getattr(request.state, 'omi_request_started_monotonic', None)
-    budget = _status_read_budget(start)
+    budget = make_status_read_budget(start)
     if budget is None:
         yield None
         return
@@ -2192,21 +2195,15 @@ def get_sync_job_status(
     return status_receipt(_read_sync_job_status(job_id, uid, x_omi_custody_repair_protocol, budget=budget))
 
 
-def _status_read_budget(start: float | None) -> ArtifactReadBudget | None:
-    # ops_kill: 0 restores the SDK defaults. Keep configuration below the 30s GET cutoff.
-    try:
-        seconds = float(os.getenv('SYNC_STATUS_READ_DEADLINE_SECONDS', '8'))
-    except ValueError:
-        seconds = 8
-    if seconds == 0:
-        return None
-    if not 0 < seconds < 30:
-        seconds = 8
-    return ArtifactReadBudget((start if start is not None else time.monotonic()) + seconds, 0, 0)
-
-
 def _read_sync_job_status(job_id: str, uid: str, x_omi_custody_repair_protocol: Optional[str], *, budget=None):
     try:
+        if job_id.startswith(RECORDING_PART_PREFIX):
+            from utils.batch_pipeline import recording_parts
+
+            receipt = recording_parts.status(uid, job_id)
+            if receipt is None:
+                raise HTTPException(status_code=404, detail='Recording unavailable')
+            return receipt
         if job_id.startswith(GO_BATCH_STATUS_PREFIX):
             return read_go_sync_job_status(job_id, uid, artifact_retry=x_omi_custody_repair_protocol == '1')
         if not job_id.startswith('bp_'):

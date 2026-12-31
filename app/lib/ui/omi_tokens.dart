@@ -457,21 +457,104 @@ class OmiMotion {
   }
 }
 
+/// Semantic haptic styles backed by [OmiHaptics].
+enum OmiHaptic {
+  /// Silent (explicitly suppress a default haptic).
+  none,
+
+  /// Moving between places: a tab, a segment, a picker value.
+  selection,
+
+  /// Gentle, rounded pulse for soft acknowledgements.
+  soft,
+
+  /// Subtle crisp tap: primary buttons, flipping a custom toggle.
+  light,
+
+  /// Sharp mechanical detent: choice chips, preference rows, mode cards.
+  rigid,
+
+  /// Firm confirmation: onboarding forward CTAs, starting or stopping a recording.
+  medium,
+
+  /// Strong physical impact for weighty moments.
+  heavy,
+
+  /// Native double-tap confirmation (saved, permission granted, connected, first memory).
+  success,
+
+  /// Native two-beat warning cue.
+  warning,
+
+  /// Native triple-tap failure/refusal cue.
+  error,
+
+  /// 3-beat rising tactile crescendo for onboarding complete and major wins.
+  celebration,
+}
+
 /// The haptic vocabulary. Use these instead of calling [HapticFeedback] directly so each kind of
 /// moment always feels the same.
+///
+/// Backed by native iOS (`UINotificationFeedbackGenerator`, `UIImpactFeedbackGenerator`,
+/// `CoreHaptics`) and Android (`VibrationEffect`) over `com.omi/haptics`, with graceful fallback
+/// to Flutter's [HapticFeedback] when the native plugin is absent (tests, desktop, web).
 abstract final class OmiHaptics {
+  @visibleForTesting
+  static const MethodChannel channel = MethodChannel('com.omi/haptics');
+
+  /// Plays [haptic], or does nothing for [OmiHaptic.none].
+  static Future<void> play(OmiHaptic haptic) => switch (haptic) {
+        OmiHaptic.none => Future<void>.value(),
+        OmiHaptic.selection => selection(),
+        OmiHaptic.soft => soft(),
+        OmiHaptic.light => light(),
+        OmiHaptic.rigid => rigid(),
+        OmiHaptic.medium => medium(),
+        OmiHaptic.heavy => heavy(),
+        OmiHaptic.success => success(),
+        OmiHaptic.warning => warning(),
+        OmiHaptic.error => error(),
+        OmiHaptic.celebration => celebration(),
+      };
+
+  static Future<void> _invoke(String method, Future<void> Function() fallback) async {
+    try {
+      await channel.invokeMethod<void>(method);
+    } on MissingPluginException {
+      await fallback();
+    } on PlatformException {
+      await fallback();
+    }
+  }
+
   /// Moving between places: a tab, a segment, a picker value.
-  static Future<void> selection() => HapticFeedback.selectionClick();
+  static Future<void> selection() => _invoke('selection', HapticFeedback.selectionClick);
 
-  /// Flipping a custom toggle or checking an item. (Platform switches give their own feedback.)
-  static Future<void> light() => HapticFeedback.lightImpact();
+  /// Gentle, rounded pulse for soft acknowledgements.
+  static Future<void> soft() => _invoke('soft', HapticFeedback.lightImpact);
 
-  /// Starting or stopping a recording, finishing a long action.
-  static Future<void> medium() => HapticFeedback.mediumImpact();
+  /// Subtle crisp tap: primary buttons, flipping a custom toggle. (Platform switches give their own feedback.)
+  static Future<void> light() => _invoke('light', HapticFeedback.lightImpact);
 
-  /// An action completed and the user should notice (saved, sent, connected).
-  static Future<void> success() => HapticFeedback.mediumImpact();
+  /// Sharp mechanical detent: choice chips, preference rows, mode cards.
+  static Future<void> rigid() => _invoke('rigid', HapticFeedback.lightImpact);
+
+  /// Starting or stopping a recording, finishing a long action, or committing a forward onboarding step.
+  static Future<void> medium() => _invoke('medium', HapticFeedback.mediumImpact);
+
+  /// Strong physical impact.
+  static Future<void> heavy() => _invoke('heavy', HapticFeedback.heavyImpact);
+
+  /// An action completed and the user should notice (saved, sent, permission granted, connected).
+  static Future<void> success() => _invoke('success', HapticFeedback.mediumImpact);
+
+  /// A recoverable caution state.
+  static Future<void> warning() => _invoke('warning', HapticFeedback.mediumImpact);
 
   /// An action failed or was refused.
-  static Future<void> error() => HapticFeedback.heavyImpact();
+  static Future<void> error() => _invoke('error', HapticFeedback.heavyImpact);
+
+  /// A rising 3-beat tactile crescendo for grand-finale completions (e.g., finishing onboarding).
+  static Future<void> celebration() => _invoke('celebration', HapticFeedback.heavyImpact);
 }

@@ -142,7 +142,6 @@ test_firestore_fake_contract.py
 test_firestore_iam_deployment_doc.py
 test_firestore_index_config.py
 test_firestore_index_selector_contract.py
-test_firestore_indexes.py
 test_firestore_reconcile_workflow_contract.py
 test_firestore_rules_iam_proof.py
 test_firestore_security_rules.py
@@ -251,7 +250,6 @@ test_owner_lab_final_pass_repro.py
 test_p1_5_tools_fastapi_testclient_readiness.py
 test_parakeet_batch_engine.py
 test_parakeet_batch_routing.py
-test_parakeet_bounded_audio.py
 test_parakeet_builtin_embedding.py
 test_parakeet_gpu_worker.py
 test_parakeet_helm_contract.py

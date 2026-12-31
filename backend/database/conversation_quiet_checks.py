@@ -12,10 +12,12 @@ from typing import Any
 
 from database.quiet_check_retirement import quiet_done_fields, stage_quiet_retirement
 from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
+from google.api_core.exceptions import Cancelled, ServiceUnavailable
 from google.cloud import firestore
 from prometheus_client import Counter
 
 from database.account_deletion_policy import account_deletion_marker_blocks_access
+from database.firestore_transaction_retry import transaction_with_safe_rollback
 from database.conversation_epoch import EpochWriter, bump_conversation_epochs
 from database.quiet_check_retirement import (
     quiet_check_id,
@@ -201,7 +203,7 @@ def arm_quiet_check(
             stage_queue_rows(transaction, 'conversation_finalization', 'in')
         return updated | {'job_id': job_id, '_arm_outcome': 'rearmed' if job else 'created'}
 
-    result = arm(client.transaction())
+    result = arm(transaction_with_safe_rollback(client.transaction()))
     outcome = result.pop('_arm_outcome') if result is not None else 'refused'
     ARM_METRICS[outcome].inc()
     if result is None:
@@ -229,6 +231,10 @@ def evaluate_quiet_check(
         result = _evaluate_quiet_check(
             job_id, generation, firestore_client=firestore_client, empty_storage_proof=empty_storage_proof
         )
+    except (Cancelled, ServiceUnavailable):
+        # Preserve the original RPC failure. Repair would start another transaction
+        # during the outage and could advance the generation before redelivery.
+        raise
     except Exception:
         ensure_quiet_check_progress(job_id, firestore_client=firestore_client)
         raise
@@ -410,7 +416,7 @@ def _evaluate_quiet_check(
 
     # The owner is read inside the commit, so the epoch is marked once it lands (no pending window).
     with bump_conversation_epochs(None, (), writer=EpochWriter.SERVER_BATCH_AUDIO_CLOSE) as bump:
-        result = evaluate(client.transaction())
+        result = evaluate(transaction_with_safe_rollback(client.transaction()))
         bump.bind_uid(closed_row.get('uid'))
         bump.add(closed_row.get('conversation_id'))
     if marked_pending:
@@ -474,4 +480,4 @@ def ensure_quiet_check_progress(job_id: str, *, firestore_client: Any = None) ->
         transaction.update(ref, updates)
         return True
 
-    return repair(client.transaction())
+    return repair(transaction_with_safe_rollback(client.transaction()))

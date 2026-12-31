@@ -4,6 +4,7 @@ import com.friend.ios.BleBatteryPoint
 import com.friend.ios.BleFlutterApi
 import com.friend.ios.BlePeripheral
 import com.friend.ios.BleService
+import com.friend.ios.FlutterError
 import com.friend.ios.ble.BleTransferPriority.Transfer
 import com.friend.ios.sync.SyncTransferForegroundService
 
@@ -289,10 +290,11 @@ class OmiBleManager private constructor(private val application: Application) {
 
     // ── Scanning ──
 
-    private fun reportScanBlocked(reason: String) {
+    private fun reportScanBlocked(reason: String): Nothing {
         Log.w(TAG, "startScan blocked: $reason")
-        if (!isFlutterAlive) return
-        mainHandler.post { flutterApi?.onScanBlocked(reason) {} }
+        if (isFlutterAlive) mainHandler.post { flutterApi?.onScanBlocked(reason) {} }
+        // A successful Pigeon reply means startScan actually reached the scanner.
+        throw FlutterError("scan_blocked", reason)
     }
 
     fun startScan(timeout: Int, serviceUuids: List<String>) {
@@ -302,19 +304,16 @@ class OmiBleManager private constructor(private val application: Application) {
         val adapter = bluetoothAdapter
         if (adapter == null) {
             reportScanBlocked("no_adapter")
-            return
         }
         if (!adapter.isEnabled) {
             Log.w(TAG, "Bluetooth not enabled, cannot scan")
             reportScanBlocked("bluetooth_off")
-            return
         }
 
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S &&
             ContextCompat.checkSelfPermission(application, android.Manifest.permission.BLUETOOTH_SCAN) != PackageManager.PERMISSION_GRANTED) {
             Log.w(TAG, "BLUETOOTH_SCAN permission not granted, cannot scan")
             reportScanBlocked("nearby_devices_denied")
-            return
         }
 
         stopScan()
@@ -322,7 +321,6 @@ class OmiBleManager private constructor(private val application: Application) {
         val scanner = adapter.bluetoothLeScanner
         if (scanner == null) {
             reportScanBlocked("scanner_unavailable")
-            return
         }
 
         val filters = if (serviceUuids.isNotEmpty()) {
@@ -340,6 +338,16 @@ class OmiBleManager private constructor(private val application: Application) {
             .build()
 
         val callback = object : ScanCallback() {
+            override fun onScanFailed(errorCode: Int) {
+                mainHandler.post {
+                    // Android may deliver a callback after stop or a manual retry.
+                    if (scanCallback !== this) return@post
+                    Log.w(TAG, "BLE scan failed: $errorCode")
+                    stopScan()
+                    if (isFlutterAlive) flutterApi?.onScanFailed(errorCode.toLong()) {}
+                }
+            }
+
             override fun onScanResult(callbackType: Int, result: ScanResult) {
                 val device = result.device
                 val address = device.address.uppercase()
@@ -359,17 +367,18 @@ class OmiBleManager private constructor(private val application: Application) {
                     serviceUuids = advServiceUuids
                 )
                 mainHandler.post {
-                    flutterApi?.onPeripheralDiscovered(peripheral) {}
+                    if (scanCallback === this) flutterApi?.onPeripheralDiscovered(peripheral) {}
                 }
             }
         }
         scanCallback = callback
         isScanning = true
 
-        if (filters != null) {
+        try {
             scanner.startScan(filters, settings, callback)
-        } else {
-            scanner.startScan(null, settings, callback)
+        } catch (e: RuntimeException) {
+            stopScan()
+            throw FlutterError("scan_failed", e.message)
         }
 
         if (timeout > 0) {

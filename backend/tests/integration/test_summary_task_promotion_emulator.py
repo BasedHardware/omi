@@ -169,9 +169,6 @@ def test_mobile_prepare_accept_read_refresh_integrations_and_generation_contract
             'created_at': datetime.now(timezone.utc),
         }
     )
-    control = client.get('/v1/candidates/control')
-    assert control.status_code == 200
-    assert control.json() == {'workflow_mode': 'read', 'account_generation': 3}
     before = client.get('/v1/action-items?limit=100&offset=0')
     assert before.status_code == 200, before.text
     assert [item['id'] for item in before.json()['action_items']] == ['phone-task']

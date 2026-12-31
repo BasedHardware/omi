@@ -29,7 +29,6 @@ class _AboutYouStepState extends State<AboutYouStep> {
   void _next({required bool answered}) {
     if (_left) return;
     _left = true;
-    OmiHaptics.selection();
     if (answered) {
       (widget.emit ?? const TypedEvents().emit)(OnboardingAboutYouAnswered(
         work: _work ?? OnboardingAboutYouAnsweredWork.unanswered,
@@ -48,7 +47,7 @@ class _AboutYouStepState extends State<AboutYouStep> {
         label: label,
         selected: selected,
         onTap: () {
-          OmiHaptics.light();
+          OmiHaptics.rigid();
           setState(pick);
         },
       );
@@ -97,6 +96,7 @@ class _AboutYouStepState extends State<AboutYouStep> {
           label: l10n.continueButton,
           expand: true,
           maxLines: null,
+          haptic: OmiHaptic.medium,
           onPressed: _work == null && _reasons.isEmpty ? null : () => _next(answered: true),
         ),
         const SizedBox(height: 6),

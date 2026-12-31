@@ -419,7 +419,7 @@ def test_model_postprocess_work_is_never_marked_as_a_non_provider_tail():
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
         and any('no_provider_call' in ast.unparse(d) for d in node.decorator_list)
     ]
-    assert set(marked) | set(decorated) == {'_run_auto_sync', '_run_webhook'}
+    assert set(marked) | set(decorated) == {'_run_auto_sync', '_run_webhook', '_wake_agents'}
     submitted = {
         ast.unparse(node.args[1])
         for node in ast.walk(tree)

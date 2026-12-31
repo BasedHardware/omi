@@ -587,6 +587,35 @@ class AppLocalizationsCs extends AppLocalizations {
       'Tím se zruší párování zařízení, aby mohlo být připojeno k jinému telefonu. Budete muset přejít do Nastavení > Bluetooth a zapomenout zařízení pro dokončení procesu.';
 
   @override
+  String get deviceLastKnownLocation => 'Poslední známá poloha';
+
+  @override
+  String get deviceApproximateLocation => 'Přibližná poslední poloha';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'Naposledy viděno $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'Naposledy viděno právě teď';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'Poloha uložena $when, před odpojením zařízení';
+  }
+
+  @override
+  String get openInMaps => 'Otevřít v Mapách';
+
+  @override
+  String get deviceSaveLastLocation => 'Uložit poslední polohu';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'Povolte přístup k poloze, abyste příště viděli, kde se vaše zařízení odpojí.';
+
+  @override
   String get deviceNotConnected => 'Zařízení není připojeno';
 
   @override
@@ -17404,6 +17433,118 @@ class AppLocalizationsCs extends AppLocalizations {
   String get cancelOfferConfirmKeep => 'Ponechat můj plán';
 
   @override
+  String get cancelTrialTitle30 => 'Získejte 30 dní zdarma';
+
+  @override
+  String get cancelTrialTitle45 => 'Získejte dalších 15 dní zdarma';
+
+  @override
+  String get cancelTrialSub30 => 'Týden uteče rychle. Celý měsíc je na nás.';
+
+  @override
+  String get cancelTrialSub45 => 'Ještě si nejste jistí? Nespěchejte, je to na nás.';
+
+  @override
+  String get cancelTrialBadge => 'Jednorázová nabídka';
+
+  @override
+  String get cancelTrialWas7 => '7 dní';
+
+  @override
+  String get cancelTrialWas30 => '30 dní';
+
+  @override
+  String get cancelTrialFree30 => '30 dní\nzdarma';
+
+  @override
+  String get cancelTrialFree45 => '45 dní\nzdarma';
+
+  @override
+  String get cancelTrialUnit => 'Omi Pro';
+
+  @override
+  String get cancelTrialToday => 'Dnes \$0';
+
+  @override
+  String get cancelTrialTodayBody => 'Vše v Pro zůstává odemčené.';
+
+  @override
+  String get cancelTrialReminder => 'Žádná překvapení';
+
+  @override
+  String get cancelTrialReminderBody => 'Připomeneme se 3 dny před koncem.';
+
+  @override
+  String cancelTrialTermsYear(String date, String price) {
+    return 'Zdarma do $date, poté $price ročně. Do té doby můžete kdykoli zrušit.';
+  }
+
+  @override
+  String cancelTrialTermsMonth(String date, String price) {
+    return 'Zdarma do $date, poté $price měsíčně. Do té doby můžete kdykoli zrušit.';
+  }
+
+  @override
+  String get cancelTrialAccept30 => 'Získat 30 dní zdarma';
+
+  @override
+  String get cancelTrialAccept45 => 'Získat dalších 15 dní zdarma';
+
+  @override
+  String cancelPaidTitleMonth(String price) {
+    return 'Další měsíc za $price';
+  }
+
+  @override
+  String get cancelPaidTitleYear => 'Polovinu dalšího roku zaplatíme za vás';
+
+  @override
+  String get cancelPaidSubtitle => 'Zůstaňte u Omi Pro a ponechte si vše, co máte.';
+
+  @override
+  String cancelPaidAcceptMonth(String price) {
+    return 'Získat měsíc za $price';
+  }
+
+  @override
+  String get cancelPaidAcceptYear => 'Získat 6 měsíců zdarma';
+
+  @override
+  String get cancelPaidFreeYear => '6 měsíců\nzdarma';
+
+  @override
+  String get cancelPaidUnitYear => 'v dalším roce předplatného';
+
+  @override
+  String get cancelPaidUnitMonth => 'za celý měsíc s Omi Pro';
+
+  @override
+  String cancelPaidTodayYear(String date) {
+    return 'Předplatné máte zaplacené do $date.';
+  }
+
+  @override
+  String cancelPaidTodayMonth(String price, String date) {
+    return 'Váš měsíc za $price začne $date.';
+  }
+
+  @override
+  String get cancelPaidFact => 'Vše zůstane dostupné';
+
+  @override
+  String get cancelPaidFactBody => 'Ponechte si všechny funkce Omi Pro.';
+
+  @override
+  String cancelPaidTermsMonth(String price, String date, String renewal, String renewalDate) {
+    return '$price dne $date, poté $renewal měsíčně od $renewalDate. Zrušit můžete kdykoli.';
+  }
+
+  @override
+  String cancelPaidTermsYear(String price, String date, String renewal, String renewalDate) {
+    return '$price za rok dne $date, poté $renewal ročně od $renewalDate. Zrušit můžete kdykoli.';
+  }
+
+  @override
   String get deviceCalendarTitle => 'Kalendář zařízení';
 
   @override
@@ -18463,4 +18604,48 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get connectDotSetUp => 'Nastavit v Dotu';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'Offline · Aktualizováno $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'Obnovení se nezdařilo · Aktualizováno $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'Naposledy aktualizováno $time';
+  }
+
+  @override
+  String get batteryAfterFirstCharge => 'Baterie se zobrazí po prvním nabití (~20–30 min)';
+
+  @override
+  String get batteryChargingFirstReading => 'Nabíjení baterie · odečet za ~20–30 min';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Odečet baterie';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'Procento nabití baterie vašeho Omi se po prvním nabití stane spolehlivým. Do té doby ho skrýváme, abyste neviděli nepřesnou hodnotu.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'Spolehlivý odečet';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Zhruba 20–30 minut na nabíječce';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'Plné nabití';
+
+  @override
+  String get batteryFirstChargeFullValue => 'Zhruba 45–60 minut';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'Během nabíjení může odečet zůstat skrytý, dokud Omi na chvíli nesundáte z nabíječky.';
 }

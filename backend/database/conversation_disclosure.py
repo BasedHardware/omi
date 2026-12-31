@@ -2,13 +2,15 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import math
 from typing import Any
 
+from prometheus_client import Counter
 from google.api_core.exceptions import GoogleAPICallError, RetryError
 
 from database import conversation_tombstones
+from database.recording_cuts import SEND_BLOCKED
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 
 # The title of the row a Finish without speech leaves (utils/conversations/v3/silent_finish.py).
@@ -19,6 +21,7 @@ NO_SPEECH_TITLE = 'No speech detected'
 class Disclosure:
     row: dict[str, Any] | None
     incomplete: bool = False
+    ranges: tuple = ()
 
 
 def instant(value):
@@ -72,6 +75,63 @@ def recorded_no_speech(row: Mapping[str, Any]) -> bool:
     )
 
 
+def cut_windows(row, *, playback=False):
+    """Both range lists use the absolute recording clock. Invalid input is never an empty selection."""
+    result = []
+    for name in ('deleted_spans', SEND_BLOCKED):
+        spans = row.get(name, [])
+        if not isinstance(spans, list):
+            raise ValueError('Invalid recording intervals')
+        for span in spans:
+            if not isinstance(span, Mapping):
+                raise ValueError('Invalid recording interval')
+            start, end = instant(span.get('start')), instant(span.get('end'))
+            if start > end or (playback and name == 'deleted_spans' and start == end):
+                raise ValueError('Invalid recording interval bounds')
+            # A single-instant claim is one tick of the Firestore clock.
+            result.append((start, end if end > start else start + timedelta(microseconds=1)))
+    return result
+
+
+DECISIONS = Counter('omi_recording_interval_decisions_total', 'Recording interval decisions', ['result'])
+
+
+def subtract(ranges, protected):
+    """Half-open subtraction, on the absolute recording clock."""
+    for start, end in protected:
+        if start > end:
+            raise ValueError('Invalid claim')
+        if start < end:
+            ranges = [(x, y) for a, b in ranges for x, y in ((a, min(b, start)), (max(a, end), b)) if x < y]
+    return ranges
+
+
+def _bounded(claim):
+    return claim.get('start') is not None and claim.get('end') is not None
+
+
+def own_windows(row, cid):
+    if not row.get('claims') or not (row.get('deleted_spans') or row.get(SEND_BLOCKED)):
+        return cut_windows(row)
+    protected = [
+        (instant(c.get('start')), instant(c.get('end')))
+        for c in row['claims']
+        if isinstance(c, Mapping) and c.get('conversation_id') == cid and _bounded(c)
+    ]
+    return protected_windows(row, protected, applied=True)
+
+
+def protected_windows(row, protected, *, applied=False):
+    ranges = cut_windows(row)
+    n = len(row.get('deleted_spans', [])) if applied else 0
+    if subtract(ranges[:n], protected) != ranges[:n]:
+        DECISIONS.labels('applied_overlap').inc()
+    remaining = subtract(ranges[n:], protected)
+    if remaining != ranges[n:]:
+        DECISIONS.labels('claim_overlap').inc()
+    return ranges[:n] + remaining
+
+
 def disclose(uid: str, row: dict[str, Any] | None, *, capture: bool = False, strict: bool = False) -> Disclosure:
     """Only for output. Never feed a reduced recording back into a writer or projection.
 
@@ -79,12 +139,16 @@ def disclose(uid: str, row: dict[str, Any] | None, *, capture: bool = False, str
     """
     if not row or row.get('deleted') or row.get('v3_audio_erased') or is_pre_pairing_quarantined(row):
         return Disclosure(None)
-    spans = row.get('deleted_spans', [])
+    try:
+        spans = cut_windows(row)
+        protected, marked = [], []
+    except (ValueError, OverflowError):
+        return Disclosure(None, True)
     # Pending alone is normal at End. A capture still checks deletion intent,
     # purge state and deleted intervals before admitting a late projection.
     pending = bool(row.get('v3_pending')) and not capture
     claims = []
-    if row.get('recording') or pending:
+    if row.get('recording') or pending or row.get('claims'):
         if row.get('v3_audio_purge_pending'):
             return Disclosure(None, True)
         # Delete intent precedes removal of the claim and publication of deleted_spans.
@@ -102,16 +166,31 @@ def disclose(uid: str, row: dict[str, Any] | None, *, capture: bool = False, str
                     raise
                 return Disclosure(None, True)
             if deleted:
-                return Disclosure(None, True)
+                if row.get('recording') or pending:
+                    return Disclosure(None, True)
+                marked.append(claim)
+            elif spans and not pending and _bounded(claim):
+                protected.append(claim)
         # A pending projection without stable ownership cannot certify a surviving interval.
         if pending and not claims:
             return Disclosure(None, True)
-    if spans == [] and not pending:
+    try:
+        if protected:
+            spans = protected_windows(
+                row, [(instant(c.get('start')), instant(c.get('end'))) for c in protected], applied=True
+            )
+        spans.extend((instant(c.get('start')), instant(c.get('end'))) for c in marked)
+    except (ValueError, OverflowError):
+        return Disclosure(None, True)
+    if not spans and not pending:
         return Disclosure(row)
-    return project_intervals(row, spans, claims=claims if pending else None)
+    visible = project_intervals(row, [dict(start=a, end=b) for a, b in spans], claims=claims if pending else None)
+    return Disclosure(visible.row, visible.incomplete, tuple(spans))
 
 
-def project_intervals(row: dict[str, Any], spans: object, *, claims: list[dict[str, Any]] | None = None) -> Disclosure:
+def project_intervals(
+    row: dict[str, Any], spans: object, *, claims: list[dict[str, Any]] | None = None, translations=False
+) -> Disclosure:
     """Filter a decoded transcript after the reader has verified deletion intent on every claim."""
     pending = claims is not None
     if not isinstance(spans, list) or not isinstance(row.get('transcript_segments'), list):
@@ -136,6 +215,8 @@ def project_intervals(row: dict[str, Any], spans: object, *, claims: list[dict[s
     for segment in row['transcript_segments']:
         try:
             start, end = _interval(segment)
+            if segment.get('audio_alignment') == 'unplaced':
+                raise ValueError('Unplaced segment')
         except (ValueError, OverflowError):
             incomplete = True
             continue
@@ -144,7 +225,8 @@ def project_intervals(row: dict[str, Any], spans: object, *, claims: list[dict[s
         if pending and not any(left <= start < end <= right for left, right in active):
             incomplete = True
             continue
-        kept.append({k: segment[k] for k in ('id', 'start', 'end', 'text', 'speaker', 'is_user') if k in segment})
+        fields = ('id', 'start', 'end', 'text', 'speaker', 'is_user') + (('translations',) if translations else ())
+        kept.append({k: segment[k] for k in fields if k in segment})
     if not kept:
         return Disclosure(None, incomplete)
     safe = {k: row[k] for k in ('id', 'recording', 'started_at', 'created_at', 'finished_at', 'status') if k in row}

@@ -3,7 +3,8 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Mapping, Optional, Sequence
 
-from models.conversation_enums import ConversationSource
+from config.server_batch import owned as server_batch_owned
+from models.conversation_enums import ConversationSource, ConversationStatus
 from models import conversation_continuity
 
 MAX_CONVERSATION_TIMEOUT_SECONDS = conversation_continuity.MAX_CONVERSATION_TIMEOUT_SECONDS
@@ -215,19 +216,26 @@ def should_attach_to_existing_in_progress(
 
 def decide_lifecycle_action(
     *,
-    conversation_exists: bool,
-    status: Any,
-    in_progress_status: Any,
+    conversation: Optional[Mapping[str, Any]],
     seconds_since_last_update: Optional[float],
     conversation_creation_timeout: float,
 ) -> ConversationLifecycleAction:
-    if not conversation_exists:
-        return ConversationLifecycleAction.create_new
-    if status != in_progress_status:
+    if not conversation or conversation.get('status') != ConversationStatus.in_progress:
         return ConversationLifecycleAction.create_new
     if seconds_since_last_update is not None and conversation_continuity.gap_splits(
         seconds_since_last_update, conversation_creation_timeout
     ):
+        # Windows keeps the desktop socket alive before its first words. Its initial
+        # end time is the creation time, and even a keepalive can register audio
+        # that prevents empty deletion. Keep the same target for delayed speech.
+        if (
+            conversation.get('source') == ConversationSource.desktop
+            and conversation.get('client_platform') == 'windows'
+            and not server_batch_owned(conversation)
+            and not any(conversation.get(key) for key in ('transcript_segments', 'photos', 'has_content'))
+            and not any(conversation.get(key) for key in ('deleted', 'discarded', 'is_locked', 'deferred'))
+        ):
+            return ConversationLifecycleAction.continue_current
         return ConversationLifecycleAction.process_and_create_new
     return ConversationLifecycleAction.continue_current
 

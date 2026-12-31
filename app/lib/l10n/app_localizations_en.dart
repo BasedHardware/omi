@@ -585,6 +585,34 @@ class AppLocalizationsEn extends AppLocalizations {
       'This will unpair the device so it can be connected to another phone. You will need to go to Settings > Bluetooth and forget the device to complete the process.';
 
   @override
+  String get deviceLastKnownLocation => 'Last known location';
+
+  @override
+  String get deviceApproximateLocation => 'Approximate last location';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'Last seen $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'Last seen just now';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'Location saved $when, before it disconnected';
+  }
+
+  @override
+  String get openInMaps => 'Open in Maps';
+
+  @override
+  String get deviceSaveLastLocation => 'Save Last Location';
+
+  @override
+  String get deviceSaveLastLocationDesc => 'Allow location access to see where your device disconnects next time.';
+
+  @override
   String get deviceNotConnected => 'Device Not Connected';
 
   @override
@@ -17382,6 +17410,118 @@ class AppLocalizationsEn extends AppLocalizations {
   String get cancelOfferConfirmKeep => 'Keep My Plan';
 
   @override
+  String get cancelTrialTitle30 => 'Take 30 days, free';
+
+  @override
+  String get cancelTrialTitle45 => 'Take 15 more days, free';
+
+  @override
+  String get cancelTrialSub30 => 'A week goes by fast. Have the whole month on us.';
+
+  @override
+  String get cancelTrialSub45 => 'Not sure yet? Take your time, it\'s on us.';
+
+  @override
+  String get cancelTrialBadge => 'One-time offer';
+
+  @override
+  String get cancelTrialWas7 => '7 days';
+
+  @override
+  String get cancelTrialWas30 => '30 days';
+
+  @override
+  String get cancelTrialFree30 => '30 days\nfree';
+
+  @override
+  String get cancelTrialFree45 => '45 days\nfree';
+
+  @override
+  String get cancelTrialUnit => 'of Omi Pro';
+
+  @override
+  String get cancelTrialToday => '\$0 today';
+
+  @override
+  String get cancelTrialTodayBody => 'Everything in Pro stays unlocked.';
+
+  @override
+  String get cancelTrialReminder => 'No surprises';
+
+  @override
+  String get cancelTrialReminderBody => 'We\'ll remind you 3 days before it ends.';
+
+  @override
+  String cancelTrialTermsYear(String date, String price) {
+    return 'Free until $date, then $price/year. Cancel anytime before.';
+  }
+
+  @override
+  String cancelTrialTermsMonth(String date, String price) {
+    return 'Free until $date, then $price/month. Cancel anytime before.';
+  }
+
+  @override
+  String get cancelTrialAccept30 => 'Claim 30 Free Days';
+
+  @override
+  String get cancelTrialAccept45 => 'Claim 15 More Free Days';
+
+  @override
+  String cancelPaidTitleMonth(String price) {
+    return 'Your next month for $price';
+  }
+
+  @override
+  String get cancelPaidTitleYear => 'Half of next year is on us';
+
+  @override
+  String get cancelPaidSubtitle => 'Stay with Omi Pro and keep everything you have.';
+
+  @override
+  String cancelPaidAcceptMonth(String price) {
+    return 'Claim My $price Month';
+  }
+
+  @override
+  String get cancelPaidAcceptYear => 'Claim 6 Months Free';
+
+  @override
+  String get cancelPaidFreeYear => '6 months\nfree';
+
+  @override
+  String get cancelPaidUnitYear => 'on your next year';
+
+  @override
+  String get cancelPaidUnitMonth => 'for a full month of Omi Pro';
+
+  @override
+  String cancelPaidTodayYear(String date) {
+    return 'You\'re covered until $date.';
+  }
+
+  @override
+  String cancelPaidTodayMonth(String price, String date) {
+    return 'Your $price month starts $date.';
+  }
+
+  @override
+  String get cancelPaidFact => 'Everything stays unlocked';
+
+  @override
+  String get cancelPaidFactBody => 'Keep all of Omi Pro.';
+
+  @override
+  String cancelPaidTermsMonth(String price, String date, String renewal, String renewalDate) {
+    return '$price on $date, then $renewal/month from $renewalDate. Cancel anytime.';
+  }
+
+  @override
+  String cancelPaidTermsYear(String price, String date, String renewal, String renewalDate) {
+    return '$price for the year on $date, then $renewal/year from $renewalDate. Cancel anytime.';
+  }
+
+  @override
   String get deviceCalendarTitle => 'Device Calendar';
 
   @override
@@ -18438,4 +18578,48 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get connectDotSetUp => 'Set Up in Dot';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'Offline · Updated $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'Couldn\'t refresh · Updated $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'Last updated $time';
+  }
+
+  @override
+  String get batteryAfterFirstCharge => 'Battery shows after first charge (~20–30 min)';
+
+  @override
+  String get batteryChargingFirstReading => 'Battery charging · reading in ~20–30 min';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Battery reading';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'Your Omi\'s battery percentage becomes reliable after its first charge. Before then, we hide it so you don\'t see an inaccurate number.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'Reliable reading';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'About 20–30 minutes on the charger';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'Full charge';
+
+  @override
+  String get batteryFirstChargeFullValue => 'About 45–60 minutes';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'While charging, the reading may stay hidden until you briefly take Omi off the charger.';
 }

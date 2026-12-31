@@ -71,6 +71,7 @@ func conversationSchema() *model {
 		{name: "geolocation", t: &typ{kind: kindOptional, elem: &typ{kind: kindModel, model: "Geolocation"}}, def: "null"},
 		{name: "photos", t: &typ{kind: kindList, elem: &typ{kind: kindModel, model: "ConversationPhoto"}}, def: "[]"},
 		{name: "audio_files", t: &typ{kind: kindList, elem: &typ{kind: kindModel, model: "AudioFile"}}, def: "[]"},
+		{name: "audio_status", t: &typ{kind: kindOptional, elem: &typ{kind: kindLiteral, lits: []any{"sound unavailable"}}}, def: "null"},
 		{name: "conversation_audio", t: &typ{kind: kindOptional, elem: &typ{kind: kindModel, model: "ConversationAudio"}}, def: "null"},
 		{name: "private_cloud_sync_enabled", t: &typ{kind: kindBool}, def: "false"},
 		{name: "audio_timeline", t: &typ{kind: kindOptional, elem: &typ{kind: kindModel, model: "AudioTimelineProvenance"}}, def: "null"},

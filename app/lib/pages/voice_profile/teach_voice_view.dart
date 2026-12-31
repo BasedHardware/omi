@@ -170,7 +170,6 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
       !widget.deviceConnected && !_connectedHere && widget.capture == null && !DemoActivationCapture.enabled;
 
   Future<void> _connectDevice() async {
-    OmiHaptics.selection();
     final connected = await Navigator.of(context).push<bool>(omiPageRoute(
       builder: (routeContext) => ConnectDevicePage(onConnected: () => Navigator.of(routeContext).pop(true)),
     ));
@@ -220,7 +219,6 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
   Future<void> _endAndTeach() async {
     final endable = _endable;
     if (_ending || _left || endable == null) return;
-    OmiHaptics.selection();
     setState(() => _ending = true);
     final ended = await endable.endRecordingInProgress();
     if (!mounted || _left) return;
@@ -245,7 +243,6 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
   Future<void> _resumeRecording() async {
     final resumable = _resumable;
     if (_resuming || _left || _phase != _Phase.paused || resumable == null) return;
-    OmiHaptics.medium();
     setState(() => _resuming = true);
     var resumed = false;
     try {
@@ -263,10 +260,10 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
   }
 
   Future<void> _allowMicrophone() async {
-    OmiHaptics.selection();
     final status = await Permission.microphone.request();
     if (!mounted) return;
     if (status.isGranted) {
+      unawaited(OmiHaptics.success());
       await _start();
     } else {
       await openAppSettings();
@@ -277,7 +274,6 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
     if (_left) return;
     _left = true;
     _autoAdvance?.cancel();
-    if (!auto) OmiHaptics.selection();
     _track(widget.events.completed, {
       'words': _wordCount(_capture.heardText.value),
       'source': _capture.usesDevice ? 'device' : 'phone',
@@ -397,6 +393,7 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
             key: const Key('first_memory_allow_microphone'),
             label: l10n.firstMemoryAllowMicrophone,
             expand: true,
+            haptic: OmiHaptic.medium,
             onPressed: _allowMicrophone,
           )
         else if (_phase == _Phase.needsDevice)
@@ -404,6 +401,7 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
             key: const Key('voice_profile_connect_device'),
             label: l10n.connectDevice,
             expand: true,
+            haptic: OmiHaptic.medium,
             onPressed: _connectDevice,
           )
         else if (_phase == _Phase.paused)
@@ -412,6 +410,7 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
             label: l10n.resumeRecording,
             expand: true,
             maxLines: null,
+            haptic: OmiHaptic.medium,
             isLoading: _resuming,
             onPressed: _resumable == null ? null : _resumeRecording,
           )
@@ -423,6 +422,7 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
                   key: const Key('voice_profile_end_and_teach'),
                   label: l10n.voiceProfileEndAndTeach,
                   expand: true,
+                  haptic: OmiHaptic.medium,
                   isLoading: _ending,
                   onPressed: _endAndTeach,
                 )
@@ -435,6 +435,7 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
               label: l10n.continueButton,
               expand: true,
               maxLines: null,
+              haptic: OmiHaptic.medium,
               onPressed: _canContinue() ? _continue : null,
             ),
           ),

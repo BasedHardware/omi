@@ -143,6 +143,25 @@ void main() {
     });
   }
 
+  test('saved edits are shared across pages only within the same owner and revision', () async {
+    WalFileManager.ledgerPartRows = 2;
+    final rows = [for (var i = 0; i < 5; i++) _row(i)];
+    for (final (i, wal) in rows.indexed) {
+      wal.onDeviceConversation = {
+        'id': 'shared',
+        'text': [i == 3 ? 'edit' : 'first']
+      };
+    }
+    rows[2].ownerUid = 'owner-b';
+    await seed(rows);
+    final loaded = await WalFileManager.loadWals();
+    final texts = [for (final wal in loaded) wal.onDeviceConversation!['text'] as List];
+    expect(texts.map((text) => text.single), ['first', 'first', 'first', 'edit', 'first']);
+    expect(texts.first, same(texts.last));
+    expect(texts.first, isNot(same(texts[2])));
+    expect(() => texts.first.clear(), throwsUnsupportedError);
+  });
+
   test('rows that share a place in the order are not lost between two parts', () async {
     await seed([for (var i = 0; i < 20; i++) _row(i)]);
     raw('UPDATE wals SET seq=5');
@@ -287,9 +306,7 @@ void main() {
       expect((await census()).complete, isTrue);
       damage(1);
       expect((await census()).complete, isFalse);
-      final projections = walSqliteProjectionsSync(walSqlitePath(dir.path));
-      expect(projections.keys, hasLength(3));
-      expect(projections.rows.where((row) => row.custody == null), hasLength(1));
+      expect(() => walSqliteProjectionsSync(walSqlitePath(dir.path)), throwsFormatException);
     });
   });
 
@@ -342,8 +359,7 @@ void main() {
         final path = walSqlitePath(dir.path);
         final pinned = walSqlitePinnedLoad(path, 200, 7);
         expect(starts(pinned.value as List<Wal>), [for (var i = 2; i < 201; i++) i]);
-        final projections = walSqliteProjectionsSync(path);
-        expect(projections.rows.where((r) => r.custody == null), hasLength(2));
+        expect(() => walSqliteProjectionsSync(path), throwsFormatException);
         expect(store((s) => s.retainedCopies(_t0 + 50000)), hasLength(200));
         await launch();
         final cold = (await WalFileManager.readColdRows(const WalColdQuery())).rows;
@@ -351,6 +367,19 @@ void main() {
         expect(store((s) => s.referencedBasenames(exceptOwners: {'owner-a', 'owner-b'})), {rows[201].filePath});
       });
     }
+
+    test('a different payload path cannot bypass the shared file reservation in a custody scan', () async {
+      final mine = _row(0);
+      await seed([
+        mine,
+        _row(1)
+          ..ownerUid = 'owner-b'
+          ..filePath = mine.filePath
+      ]);
+      raw("UPDATE wals SET payload_json=json_set(payload_json, '\$.file_path', 'other.bin') WHERE timer_start=${_t0 + 60}");
+      expect(store((s) => s.reservedFiles), {mine.filePath});
+      expect(() => walSqliteProjectionsSync(walSqlitePath(dir.path)), throwsFormatException);
+    });
 
     test('a previously visible row loses deletion authority after another writer damages its sibling', () async {
       final a = _row(1);

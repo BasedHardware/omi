@@ -1,5 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { computeWall, WALL_DEFINITIONS, WallSources } from "../wall-metrics";
+import {
+  aggregatePeriod,
+  computeWall,
+  WALL_DEFINITIONS,
+  WallSources,
+} from "../wall-metrics";
 import type { PlanCostHistory } from "../wall-finops";
 import { INFRA_AS_OF, INFRA_MONTHLY_USD } from "../wall-cost";
 import { resetWallCache, wallPayload } from "../wall-cache";
@@ -1164,4 +1169,21 @@ it("uses the average of daily paying customers over the cost window (Luna P1)", 
   expect(perCustomer.reason).toContain(
     "denominator = average of 3 daily paying-customer snapshots inside the window"
   );
+});
+
+it("clamps sampled cohort proportions to 100% while keeping raw counts intact", () => {
+  // 2%-sampled capture numerator can overshoot denominator on small platform cohorts.
+  const agg = aggregatePeriod(
+    [
+      [0, "macos", 50, 10, 0, 0, 0, 0, 150],
+      [0, "ios", 200, 80, 0, 0, 0, 0, 100],
+    ],
+    0,
+    8,
+    2
+  );
+  expect(agg.split.macos).toBe(100);
+  expect(agg.split.mobile).toBe(50);
+  expect(agg.value).toBe(100);
+  expect(agg.counts.macos).toEqual({ numerator: 150, denominator: 50 });
 });

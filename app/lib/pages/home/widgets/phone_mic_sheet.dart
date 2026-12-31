@@ -190,7 +190,6 @@ class _PhoneMicSheetState extends State<PhoneMicSheet> {
     if (_attempting) return;
     if (!mounted) return;
     if (!_deviceCurrent) return setState(() {});
-    OmiHaptics.medium();
     setState(() {
       _attempting = true;
       _notNearby = false;
@@ -268,6 +267,7 @@ class _PhoneMicSheetState extends State<PhoneMicSheet> {
               label: l10n.recordWithPhoneMic,
               icon: Icons.mic_rounded,
               expand: true,
+              haptic: OmiHaptic.none,
               onPressed: widget.onStart,
             ),
           const SizedBox(height: OmiSpacing.xs),
@@ -354,6 +354,7 @@ class _PhoneMicSheetState extends State<PhoneMicSheet> {
             key: const Key('phone_mic_sheet_reconnect'),
             label: link == _Link.notNearby ? l10n.tryAgain : l10n.connect,
             expand: true,
+            haptic: OmiHaptic.medium,
             isLoading: link == _Link.connecting,
             onPressed: link == _Link.back ? null : _connect,
           ),

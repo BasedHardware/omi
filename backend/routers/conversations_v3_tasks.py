@@ -7,8 +7,10 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import AwareDatetime, BaseModel, Field, ValidationInfo, ValidatorFunctionWrapHandler, field_validator
+from starlette.responses import JSONResponse
 
-from database import conversations_v3 as store, early_name_budget
+from database import conversations_v3 as store, conversations_v3_leases as leases, early_name_budget
+from utils.other.firestore_transient import is_firestore_transient
 from database.conversations_v3_fence import ProcessingPersistenceFenced
 from database.firestore_write_probe import count_delivery_writes
 from utils.cloud_tasks import verify_cloud_tasks_oidc
@@ -101,6 +103,13 @@ def _refuse(seen: dict, reason: RetryReason):
     return retry_response(reason)
 
 
+async def chase_recording(uid, cid):
+    if not await run_blocking(db_executor, leases.go_chase_allowed, uid, cid):
+        return JSONResponse({'status': 'held'})
+    result = await _builder_task(ReconcileRequest(uid=uid))
+    return JSONResponse(result) if isinstance(result, dict) else result
+
+
 async def _builder_task(body: ReconcileRequest, seen: dict | None = None):
     seen = {} if seen is None else seen
     if body.stage == 'outline_open':
@@ -180,8 +189,10 @@ async def early_name(body: EarlyNameRequest, _retry: int = Depends(verify_cloud_
                     metrics.safe_metric(lambda: metrics.EARLY_NAME_DELAY.observe(saved['delay']))
                     outcome = 'first' if saved['first'] else 'rewrite'
                     metrics.safe_metric(lambda: metrics.EARLY_NAME_TASKS.labels(outcome).inc())
-    except Exception:
+    except Exception as error:
         metrics.safe_metric(lambda: metrics.EARLY_NAME_TASKS.labels('retry').inc())
+        if is_firestore_transient(error):
+            return retry_response(RetryReason.DEPENDENCY_WARMING)
         raise HTTPException(status_code=500, detail='early_name_unavailable') from None
     return {}
 
@@ -279,6 +290,9 @@ async def _reconcile(body: ReconcileRequest, request: Request, _retry: int, seen
                 seen['outcome'] = 'retry'
                 return _refuse(seen, RetryReason.DEPENDENCY_WARMING)
             raise
+        if is_firestore_transient(error):
+            seen['outcome'] = 'retry'
+            return _refuse(seen, RetryReason.DEPENDENCY_WARMING)
         if os.getenv('CONVERSATIONS_V3_RECONCILE_RETRY_RESPONSE', 'on').strip().lower() != 'off':
             retry_class = exhausted_transaction_retry_class(error)
             reason = RetryReason.DEPENDENCY_WARMING

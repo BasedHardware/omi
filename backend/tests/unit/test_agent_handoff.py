@@ -150,8 +150,10 @@ def _turn(asked, *, can_ask=True):
     turn = SimpleNamespace(gate=DeviceToolGate(), blocks=[])
     [tool] = agent_handoff.build_handoff_tools(UID, [asked], asked.id, turn.gate, turn.blocks, can_ask=can_ask)
 
-    async def call(request=True, follow_up=False):
-        return await tool.ainvoke({'wants_something_done': request, 'needs_earlier_messages': follow_up})
+    async def call(request=True, follow_up=False, named=''):
+        return await tool.ainvoke(
+            {'wants_something_done': request, 'needs_earlier_messages': follow_up, 'named_agent': named}
+        )
 
     turn.call = call
     return turn
@@ -416,9 +418,9 @@ def answer(db, agents, api):
     return post
 
 
-def _ask(db, message_id='m1', text='Text Anna that I am late', *, follow_up=False, **turn):
+def _ask(db, message_id='m1', text='Text Anna that I am late', *, follow_up=False, named='', **turn):
     turn = _turn(_say(db, message_id, text), **turn)
-    return asyncio.run(turn.call(follow_up=follow_up)), turn
+    return asyncio.run(turn.call(follow_up=follow_up, named=named)), turn
 
 
 def test_omi_asks_once_and_remembers_the_yes(db, agents, answer):
@@ -522,8 +524,10 @@ def test_a_yes_changes_nothing_after_another_choice_for_the_button(db, agents, a
 
 
 @pytest.mark.parametrize('omi_has_the_button', [True, False])
-@pytest.mark.parametrize('change', ['address', 'permissions', 'connected again'])
-def test_a_yes_is_for_the_agent_as_it_was_on_the_card(db, api, agents, answer, choose, change, omi_has_the_button):
+@pytest.mark.parametrize('change', ['name', 'address', 'permissions', 'connected again'])
+def test_a_yes_sends_only_to_the_agent_as_it_was_on_the_card(
+    db, api, agents, answer, choose, change, omi_has_the_button
+):
     if change == 'connected again':
         _connect_claude(agreed=False)
     else:
@@ -537,10 +541,12 @@ def test_a_yes_is_for_the_agent_as_it_was_on_the_card(db, api, agents, answer, c
         _connect_claude(agreed=False)
     elif change == 'address':
         db.docs['mcp_api_keys/key-1']['voice_inbox'] = _webhook('https://two.example.com/omi')
+    elif change == 'name':
+        db.docs['mcp_api_keys/key-1']['name'] = 'Work laptop'
     else:
         db.docs['mcp_api_keys/key-1']['scopes'] = ['memories:write']
-    sent = answer(True, block['agentId']).json()
-    assert (sent['delivery_status'] in ('pending', 'delivered'), sent['took_button']) == (True, False)
+    assert answer(True, block['agentId']).status_code == 409
+    assert not agents.got and 'routed_to_agent_key_id' not in _row(db)
     assert (_button(), lead_agent_db.read_request_consent(UID).agreed) == (None, [])
     assert _ask(db, 'm2')[1].blocks[0]['type'] == 'askAgent'
 
@@ -551,7 +557,8 @@ def test_a_yes_about_an_old_connection_leaves_the_one_for_the_new_connection(db,
     assert api.delete('/v1/users/button-agents/claude').status_code == 200
     _connect_claude(agreed=False)
     _ask(db, 'm2')
-    assert answer(True, message_id='m2').status_code == answer(True, message_id='m1').status_code == 200
+    assert answer(True, message_id='m1').status_code == 409
+    assert answer(True, message_id='m2').status_code == 200 and len(agents.got) == 1
     assert lead_agent_db.read_request_consent(UID).agreed == [CLAUDE]
 
 
@@ -584,6 +591,88 @@ def test_a_yes_counts_only_for_the_question_that_was_asked(db, agents, answer):
     assert answer(True, other).status_code == 409
     assert not agents.got and lead_agent_db.read_request_consent(UID).agreed == []
     assert answer(True, asked_about).status_code == 200
+
+
+def test_a_request_goes_to_the_agent_they_name(db, agents, answer, choose):
+    _connect_key(db, agreed=False)
+    _connect_chatgpt(agreed=False)
+    choose('key-1')
+
+    told, turn = _ask(db, 'm1', 'Ask ChatGPT for a cat name', named='ChatGPT')
+    assert '"Send this to ChatGPT?"' in told and turn.blocks[0]['agentId'] == CHATGPT
+    assert not agents.got and _button() == 'key-1'
+    assert answer(True, CHATGPT).json()['routed_to_agent_name'] == 'ChatGPT'
+    assert _button() == 'key-1'  # The pendant button stays where it was.
+
+    told, turn = _ask(db, 'm2', 'Let chat gpt order coffee', named='chat gpt')
+    assert told.startswith('ChatGPT has it') and len(agents.got) == 2
+    told, turn = _ask(db, 'm3', 'Order coffee')
+    assert told.startswith('It waits for Hermes') and len(agents.got) == 2
+
+
+@pytest.mark.parametrize('can_ask', [True, False])
+def test_nobody_gets_a_request_for_an_agent_that_is_not_connected(db, agents, answer, choose, can_ask):
+    _connect_claude()
+    choose(CLAUDE)
+    told, turn = _ask(db, named='ChatGPT', can_ask=can_ask)
+    assert '"ChatGPT is not connected to Omi, so I did not send this.' in told and 'tell me to ask Claude' in told
+    assert not turn.blocks and not agents.got and 'routed_to_agent_key_id' not in _row(db)
+    assert answer(True).status_code == 409
+    assert _ask(db, 'm2', named='Claude')[0].startswith('Claude has it')
+
+
+def test_two_agents_with_the_name_they_say(db, agents, choose):
+    _connect_key(db)
+    db.docs['mcp_api_keys/key-2'] = {**db.docs['mcp_api_keys/key-1'], 'created_at': NOW + timedelta(minutes=1)}
+    _connect_claude()
+    choose(CLAUDE)
+    assert _ask(db, named='Hermes')[1].blocks[0]['type'] == 'askAgent'  # A yes was for one of them only.
+    assert 'routed_to_agent_key_id' not in _row(db)
+    choose('key-1')
+    assert _ask(db, 'm2', named='Hermes')[0].startswith('It waits for Hermes')
+    assert _row(db, 'm2')['routed_to_agent_key_id'] == 'key-1'  # The one with the button.
+
+
+def test_omi_asks_when_the_text_has_another_agents_name_and_the_model_found_none(db, agents, choose):
+    _connect_key(db, agreed=False)
+    _connect_chatgpt()
+    choose('key-1')
+    told, turn = _ask(db, text='Cancel my ChatGPT plan')
+    assert '"Send this to Hermes?"' in told and turn.blocks[0]['type'] == 'askAgent' and not agents.got
+    assert _ask(db, 'm2', 'Ask my agent to chat with Anna')[0].startswith('It waits for Hermes')
+    db.docs['mcp_api_keys/key-2'] = {**db.docs['mcp_api_keys/key-1'], 'name': 'Agent'}
+    assert _ask(db, 'm3', 'Ask my agent to order coffee')[0].startswith('It waits for Hermes')
+
+
+@pytest.mark.parametrize(
+    'named, found',
+    [
+        ('ChatGPT', 'ChatGPT'),
+        ('chat gpt', 'ChatGPT'),
+        ('claude', 'Claude'),
+        ('T3', 'T3 Code laptop'),
+        ('t3 code', 'T3 Code laptop'),
+        ('Claude Code', None),  # Not the same product as Claude.
+        ('GPT', None),
+        ('Hermes', None),
+    ],
+)
+def test_which_agent_a_name_means(named, found):
+    names = ['🤖', 'T3 Code laptop', 'Claude', 'ChatGPT']
+    agents = [voice_inbox.LeadAgent(str(i), name) for i, name in enumerate(names)]
+    assert [agent.name for agent in agent_handoff._agents_by_name(agents, named)] == ([found] if found else [])
+
+
+def test_a_retry_stays_with_the_agent_they_named(db, agents, retry, choose):
+    _connect_claude()
+    _connect_chatgpt()
+    choose(CHATGPT)
+    agents.answers = [429, 429]
+    _ask(db, named='Claude')
+    assert retry().status_code == 200 and _row(db)['routed_to_agent_key_id'] == CLAUDE
+    _ask(db, 'm2')
+    choose(CLAUDE)
+    assert agent_handoff._retry_agent(UID, 'm2').key_id == CLAUDE  # They named none, so it follows their choice.
 
 
 @pytest.mark.parametrize('chosen', [False, True])

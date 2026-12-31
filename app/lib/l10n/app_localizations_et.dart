@@ -587,6 +587,35 @@ class AppLocalizationsEt extends AppLocalizations {
       'See tühistab seadme sidumise, et seda saaks ühendada teise telefoniga. Protsessi lõpetamiseks peate minema Seaded > Bluetooth ja unustama seadme.';
 
   @override
+  String get deviceLastKnownLocation => 'Viimane teadaolev asukoht';
+
+  @override
+  String get deviceApproximateLocation => 'Ligikaudne viimane asukoht';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'Viimati nähtud $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'Viimati nähtud just praegu';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'Asukoht salvestati $when, enne ühenduse katkemist';
+  }
+
+  @override
+  String get openInMaps => 'Ava kaardirakenduses';
+
+  @override
+  String get deviceSaveLastLocation => 'Salvesta viimane asukoht';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'Lubage asukoha juurdepääs, et näha, kuhu teie seade järgmine kord ühenduse kaotab.';
+
+  @override
   String get deviceNotConnected => 'Seade pole ühendatud';
 
   @override
@@ -17407,6 +17436,118 @@ class AppLocalizationsEt extends AppLocalizations {
   String get cancelOfferConfirmKeep => 'Säilita minu plaan';
 
   @override
+  String get cancelTrialTitle30 => 'Võta 30 päeva tasuta';
+
+  @override
+  String get cancelTrialTitle45 => 'Võta veel 15 päeva tasuta';
+
+  @override
+  String get cancelTrialSub30 => 'Nädal möödub kiiresti. Terve kuu on meie poolt.';
+
+  @override
+  String get cancelTrialSub45 => 'Pole veel kindel? Võta aega, see on meie poolt.';
+
+  @override
+  String get cancelTrialBadge => 'Ühekordne pakkumine';
+
+  @override
+  String get cancelTrialWas7 => '7 päeva';
+
+  @override
+  String get cancelTrialWas30 => '30 päeva';
+
+  @override
+  String get cancelTrialFree30 => '30 päeva\ntasuta';
+
+  @override
+  String get cancelTrialFree45 => '45 päeva\ntasuta';
+
+  @override
+  String get cancelTrialUnit => 'Omi Pro';
+
+  @override
+  String get cancelTrialToday => 'Täna \$0';
+
+  @override
+  String get cancelTrialTodayBody => 'Kõik Pro võimalused jäävad avatuks.';
+
+  @override
+  String get cancelTrialReminder => 'Ei mingeid üllatusi';
+
+  @override
+  String get cancelTrialReminderBody => 'Tuletame meelde 3 päeva enne lõppu.';
+
+  @override
+  String cancelTrialTermsYear(String date, String price) {
+    return 'Tasuta kuni $date, seejärel $price aastas. Tühista enne seda igal ajal.';
+  }
+
+  @override
+  String cancelTrialTermsMonth(String date, String price) {
+    return 'Tasuta kuni $date, seejärel $price kuus. Tühista enne seda igal ajal.';
+  }
+
+  @override
+  String get cancelTrialAccept30 => 'Võta 30 tasuta päeva';
+
+  @override
+  String get cancelTrialAccept45 => 'Võta veel 15 tasuta päeva';
+
+  @override
+  String cancelPaidTitleMonth(String price) {
+    return 'Järgmine kuu hinnaga $price';
+  }
+
+  @override
+  String get cancelPaidTitleYear => 'Maksame poole sinu järgmise aasta eest';
+
+  @override
+  String get cancelPaidSubtitle => 'Jätka Omi Proga ja säilita kõik oma võimalused.';
+
+  @override
+  String cancelPaidAcceptMonth(String price) {
+    return 'Võta kuu hinnaga $price';
+  }
+
+  @override
+  String get cancelPaidAcceptYear => 'Võta 6 kuud tasuta';
+
+  @override
+  String get cancelPaidFreeYear => '6 kuud\ntasuta';
+
+  @override
+  String get cancelPaidUnitYear => 'järgmisel tellimusaastal';
+
+  @override
+  String get cancelPaidUnitMonth => 'terve kuu Omi Pro eest';
+
+  @override
+  String cancelPaidTodayYear(String date) {
+    return 'Sinu tellimus kehtib kuni $date.';
+  }
+
+  @override
+  String cancelPaidTodayMonth(String price, String date) {
+    return 'Sinu kuu hinnaga $price algab $date.';
+  }
+
+  @override
+  String get cancelPaidFact => 'Kõik jääb kättesaadavaks';
+
+  @override
+  String get cancelPaidFactBody => 'Säilita kõik Omi Pro võimalused.';
+
+  @override
+  String cancelPaidTermsMonth(String price, String date, String renewal, String renewalDate) {
+    return '$price kuupäeval $date, seejärel $renewal kuus alates $renewalDate. Tühista igal ajal.';
+  }
+
+  @override
+  String cancelPaidTermsYear(String price, String date, String renewal, String renewalDate) {
+    return 'Aasta eest $price kuupäeval $date, seejärel $renewal aastas alates $renewalDate. Tühista igal ajal.';
+  }
+
+  @override
   String get deviceCalendarTitle => 'Seadme kalender';
 
   @override
@@ -18470,4 +18611,48 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get connectDotSetUp => 'Seadista Dot-is';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'Võrguühenduseta · Uuendatud $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'Värskendamine nurjus · Uuendatud $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'Viimati uuendatud $time';
+  }
+
+  @override
+  String get batteryAfterFirstCharge => 'Aku kuvatakse pärast esimest laadimist (~20–30 min)';
+
+  @override
+  String get batteryChargingFirstReading => 'Aku laadimine · näit ~20–30 min pärast';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Aku näit';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'Teie Omi akuprotsendi näit muutub usaldusväärseks pärast esimest laadimist. Seni hoiame seda peidus, et te ei näeks ebatäpset numbrit.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'Usaldusväärne näit';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Ligikaudu 20–30 minutit laadijal';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'Täislaadimine';
+
+  @override
+  String get batteryFirstChargeFullValue => 'Ligikaudu 45–60 minutit';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'Laadimise ajal võib näit jääda peidetuks, kuni võtate Omi hetkeks laadijalt maha.';
 }

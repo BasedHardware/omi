@@ -64,13 +64,16 @@ async def test_reconnect_finalize_without_audio_seals_persisted_batch_owner(reco
     assert records.rows[PATH]['opaque_content'] == 'preserved'
     # The in-flight ledger may join the seal transaction; the conversation row
     # itself must still be updated, never replaced or recreated. Every
-    # non-conversation set/create must target the sibling ledger collection.
+    # non-conversation set/create must target the sibling ledger or immutable recording outbox.
     assert all(
         not any(path == PATH for path, _ in tx.sets) and not any(path == PATH for path, _ in tx.creates)
         for tx in records.transactions
     )
     non_path_writes = [path for tx in records.transactions for path, _ in (*tx.sets, *tx.creates) if path != PATH]
-    assert all(path[:3] == ('users', 'uid-at', 'pipeline_ledger') for path in non_path_writes)
+    assert all(
+        path[:2] == ('users', 'uid-at') and path[2] in ('pipeline_ledger', 'recording_facts')
+        for path in non_path_writes
+    )
 
 
 @pytest.mark.parametrize('owner', [None, 'legacy_final_pass_v1'])
@@ -762,3 +765,17 @@ async def test_close_capability_requires_opt_in_and_kill_switch(records, monkeyp
     ws.send_bytes = send
     await pusher._websocket_util_trigger(ws, 'uid-at', RATE, record_close_protocol=3)
     assert any(struct.unpack('<I', f[:4])[0] == PUSHER_RECORD_CLOSE_ACK_OPCODE for f in ws.sent) is (enabled == 'true')
+
+
+def test_dark_seal_emits_one_fact_and_respects_go_ownership(records, monkeypatch):
+    monkeypatch.setenv('GO_RECORDING_SHADOW', 'true')
+    records.rows[PATH]['record_seal_engine'] = 'go'
+    assert seal_record_audio('uid-at', 'record') == 'not_batch_owner'
+    assert not records.rows[PATH].get('record_audio_closed')
+    records.rows[PATH]['record_seal_engine'] = 'python'
+    assert seal_record_audio('uid-at', 'record') is None
+    assert seal_record_audio('uid-at', 'record') is None
+    facts = [v for k, v in records.rows.items() if k[:3] == ('users', 'uid-at', 'recording_facts')]
+    assert len(facts) == 1
+    assert facts[0]['state'] == 'sealed'
+    assert facts[0]['conversation_id'] == 'record'

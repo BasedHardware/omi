@@ -88,6 +88,10 @@ def cancel_sync_upload(job_id: str, uid: str = Depends(auth.get_current_user_uid
         with destructive_operation_gate(
             uid, kind='audio_conversation_deletion', wait_seconds=OWNER_CANCEL_GATE_WAIT_SECONDS
         ):
+            if job_id.startswith('part_'):
+                from utils.batch_pipeline.recording_parts import cancel
+
+                return cancel(uid, job_id)
             result = owner_cancel.cancel_owner_upload(
                 uid,
                 job_id,

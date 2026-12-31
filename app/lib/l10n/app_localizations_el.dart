@@ -590,6 +590,35 @@ class AppLocalizationsEl extends AppLocalizations {
       'Αυτό θα καταργήσει τη σύζευξη της συσκευής ώστε να μπορεί να συνδεθεί σε άλλο τηλέφωνο. Θα χρειαστεί να μεταβείτε στις Ρυθμίσεις > Bluetooth και να διαγράψετε τη συσκευή για να ολοκληρώσετε τη διαδικασία.';
 
   @override
+  String get deviceLastKnownLocation => 'Τελευταία γνωστή τοποθεσία';
+
+  @override
+  String get deviceApproximateLocation => 'Τελευταία τοποθεσία κατά προσέγγιση';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'Τελευταία σύνδεση $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'Τελευταία σύνδεση μόλις τώρα';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'Η τοποθεσία αποθηκεύτηκε $when, πριν αποσυνδεθεί η συσκευή';
+  }
+
+  @override
+  String get openInMaps => 'Άνοιγμα στους Χάρτες';
+
+  @override
+  String get deviceSaveLastLocation => 'Αποθήκευση τελευταίας τοποθεσίας';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'Επιτρέψτε την πρόσβαση στην τοποθεσία για να δείτε πού θα αποσυνδεθεί η συσκευή σας την επόμενη φορά.';
+
+  @override
   String get deviceNotConnected => 'Η Συσκευή Δεν Είναι Συνδεδεμένη';
 
   @override
@@ -17548,6 +17577,118 @@ class AppLocalizationsEl extends AppLocalizations {
   String get cancelOfferConfirmKeep => 'Διατήρηση του προγράμματός μου';
 
   @override
+  String get cancelTrialTitle30 => 'Πάρτε 30 ημέρες δωρεάν';
+
+  @override
+  String get cancelTrialTitle45 => 'Πάρτε 15 ακόμη ημέρες δωρεάν';
+
+  @override
+  String get cancelTrialSub30 => 'Μια εβδομάδα περνά γρήγορα. Όλος ο μήνας κερασμένος από εμάς.';
+
+  @override
+  String get cancelTrialSub45 => 'Δεν είστε σίγουροι ακόμη; Πάρτε τον χρόνο σας, κερνάμε εμείς.';
+
+  @override
+  String get cancelTrialBadge => 'Προσφορά μίας φοράς';
+
+  @override
+  String get cancelTrialWas7 => '7 ημέρες';
+
+  @override
+  String get cancelTrialWas30 => '30 ημέρες';
+
+  @override
+  String get cancelTrialFree30 => '30 ημέρες\nδωρεάν';
+
+  @override
+  String get cancelTrialFree45 => '45 ημέρες\nδωρεάν';
+
+  @override
+  String get cancelTrialUnit => 'Omi Pro';
+
+  @override
+  String get cancelTrialToday => '\$0 σήμερα';
+
+  @override
+  String get cancelTrialTodayBody => 'Όλα στο Pro παραμένουν ξεκλείδωτα.';
+
+  @override
+  String get cancelTrialReminder => 'Χωρίς εκπλήξεις';
+
+  @override
+  String get cancelTrialReminderBody => 'Θα σας το υπενθυμίσουμε 3 ημέρες πριν λήξει.';
+
+  @override
+  String cancelTrialTermsYear(String date, String price) {
+    return 'Δωρεάν έως $date, μετά $price τον χρόνο. Ακύρωση οποτεδήποτε πριν από τότε.';
+  }
+
+  @override
+  String cancelTrialTermsMonth(String date, String price) {
+    return 'Δωρεάν έως $date, μετά $price τον μήνα. Ακύρωση οποτεδήποτε πριν από τότε.';
+  }
+
+  @override
+  String get cancelTrialAccept30 => 'Λήψη 30 δωρεάν ημερών';
+
+  @override
+  String get cancelTrialAccept45 => 'Λήψη 15 ακόμη δωρεάν ημερών';
+
+  @override
+  String cancelPaidTitleMonth(String price) {
+    return 'Ο επόμενος μήνας με $price';
+  }
+
+  @override
+  String get cancelPaidTitleYear => 'Καλύπτουμε το μισό κόστος του επόμενου έτους';
+
+  @override
+  String get cancelPaidSubtitle => 'Μείνετε στο Omi Pro και κρατήστε όλα όσα έχετε.';
+
+  @override
+  String cancelPaidAcceptMonth(String price) {
+    return 'Αποκτήστε έναν μήνα με $price';
+  }
+
+  @override
+  String get cancelPaidAcceptYear => 'Αποκτήστε 6 μήνες δωρεάν';
+
+  @override
+  String get cancelPaidFreeYear => '6 μήνες\nδωρεάν';
+
+  @override
+  String get cancelPaidUnitYear => 'στο επόμενο έτος της συνδρομής σας';
+
+  @override
+  String get cancelPaidUnitMonth => 'για έναν ολόκληρο μήνα Omi Pro';
+
+  @override
+  String cancelPaidTodayYear(String date) {
+    return 'Η συνδρομή σας ισχύει έως τις $date.';
+  }
+
+  @override
+  String cancelPaidTodayMonth(String price, String date) {
+    return 'Ο μήνας σας με $price ξεκινά στις $date.';
+  }
+
+  @override
+  String get cancelPaidFact => 'Όλα παραμένουν διαθέσιμα';
+
+  @override
+  String get cancelPaidFactBody => 'Κρατήστε όλες τις λειτουργίες του Omi Pro.';
+
+  @override
+  String cancelPaidTermsMonth(String price, String date, String renewal, String renewalDate) {
+    return '$price στις $date, έπειτα $renewal τον μήνα από $renewalDate. Ακύρωση οποιαδήποτε στιγμή.';
+  }
+
+  @override
+  String cancelPaidTermsYear(String price, String date, String renewal, String renewalDate) {
+    return '$price για το έτος στις $date, έπειτα $renewal τον χρόνο από $renewalDate. Ακύρωση οποιαδήποτε στιγμή.';
+  }
+
+  @override
   String get deviceCalendarTitle => 'Ημερολόγιο συσκευής';
 
   @override
@@ -18623,4 +18764,48 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get connectDotSetUp => 'Ρύθμιση στο Dot';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'Εκτός σύνδεσης · Ενημερώθηκε $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'Δεν ήταν δυνατή η ανανέωση · Ενημερώθηκε $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'Τελευταία ενημέρωση $time';
+  }
+
+  @override
+  String get batteryAfterFirstCharge => 'Η μπαταρία εμφανίζεται μετά την πρώτη φόρτιση (~20–30 λεπτά)';
+
+  @override
+  String get batteryChargingFirstReading => 'Φόρτιση μπαταρίας · ένδειξη σε ~20–30 λεπτά';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Ένδειξη μπαταρίας';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'Το ποσοστό της μπαταρίας του Omi γίνεται αξιόπιστο μετά την πρώτη φόρτιση. Έως τότε το αποκρύπτουμε, ώστε να μη βλέπετε ανακριβή αριθμό.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'Αξιόπιστη ένδειξη';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Περίπου 20–30 λεπτά στον φορτιστή';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'Πλήρης φόρτιση';
+
+  @override
+  String get batteryFirstChargeFullValue => 'Περίπου 45–60 λεπτά';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'Κατά τη φόρτιση, η ένδειξη μπορεί να παραμείνει κρυφή έως ότου αφαιρέσετε για λίγο το Omi από τον φορτιστή.';
 }

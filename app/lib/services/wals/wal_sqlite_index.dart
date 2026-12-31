@@ -89,7 +89,6 @@ enum WalSqliteOp {
   import,
   projections,
   basenames,
-  read,
   retainedCopies,
   retentionFence,
   cleanupPlan,
@@ -101,6 +100,7 @@ enum WalSqliteOp {
   // Read-only cold-history ops: WalFileManager runs these on its second
   // (reader) worker, so a long history summary never delays a commit.
   coldRows,
+  read,
   batchJournals,
   coldSummary,
   coldPage,
@@ -151,6 +151,7 @@ Object? walSqliteWorkerHandle(Object? message) {
     case WalSqliteOp.read:
       return walSqliteReadSync(path,
           custody: m[2] as bool,
+          skipUnreadable: !(m[2] as bool),
           warmTerminal: m[3] as int?,
           part: m.length < 5
               ? null
@@ -298,43 +299,65 @@ Map<String, dynamic> _shareStrings(Map<String, dynamic> row, Map<String, String>
   return row;
 }
 
-/// Every row decoded in one snapshot, with the generation it was read at, as
-/// WALs or (when [custody]) as their custody index. Tokens number the rows
-/// like a JSON snapshot's positions, so a fresh ledger adopts them without
-/// rewriting any row.
-/// [warmTerminal]: a ledger load reads only the working set (see
-/// [WalSqliteStore.coldBefore]) and returns its cold boundary.
-/// [part] reads the next `limit` rows of such a load: after the first, `after`, the boundary and the
-/// next token come from the part before it. Parts make one load only while the generation stays.
-WalSqliteRead walSqliteReadSync(String path, {required bool custody, int? warmTerminal, WalSqlitePart? part}) =>
-    withWalSqliteStore(
-        path,
-        (store) => store.snapshot(() {
-              final boundary = part?.after != null
-                  ? part!.coldBefore
-                  : warmTerminal == null
-                      ? null
-                      : store.coldBefore(warmTerminal);
-              return _readRows(store, path, custody, boundary, part);
-            }));
+Object? _immutableJson(Object? value) {
+  if (value is Map<String, dynamic>) {
+    return Map<String, dynamic>.unmodifiable(value.map((key, item) => MapEntry(key, _immutableJson(item))));
+  }
+  if (value is List) return List<dynamic>.unmodifiable(value.map(_immutableJson));
+  return value;
+}
 
-WalSqliteRead _readRows(WalSqliteStore store, String path, bool custody, int? coldBefore, WalSqlitePart? part) {
+/// A standalone read never upgrades the schema. The worker reuses its read-only connection.
+WalSqliteRead walSqliteReadSync(String path,
+    {required bool custody, int? warmTerminal, WalSqlitePart? part, bool skipUnreadable = false}) {
+  WalSqliteRead read(WalSqliteStore store) => store.snapshot(() {
+        final boundary = part?.after != null
+            ? part!.coldBefore
+            : warmTerminal == null
+                ? null
+                : store.coldBefore(warmTerminal);
+        return _readRows(store, path, custody, boundary, part, {}, skipUnreadable: skipUnreadable);
+      });
+  if (_workerConnection case final connection?) return connection.use(path, read, create: false);
+  final store = WalSqliteStore.openReader(path);
+  try {
+    return read(store);
+  } finally {
+    store.dispose();
+  }
+}
+
+WalSqliteRead _readRows(WalSqliteStore store, String path, bool custody, int? coldBefore, WalSqlitePart? part,
+    Map<(String, String), Map<String, dynamic>> conversations,
+    {required bool skipUnreadable}) {
   final wals = <Wal>[];
   var skipped = 0;
   final shared = <String, String>{};
-  final next = store.eachRow(coldBefore: coldBefore, after: part?.after, limit: part?.limit, (_, row) {
+  final next = store.visitRows((row, text) {
+    // SQLite removes the first occurrence. For duplicate keys keep Dart's last value.
+    // An ID alone cannot distinguish revisions or owners.
+    if (text != null && !row.containsKey('on_device_conversation')) {
+      final owner = row['owner_uid'];
+      Map<String, dynamic> decode() => _immutableJson(jsonDecode(text)) as Map<String, dynamic>;
+      row['on_device_conversation'] = owner is String && owner.trim().isNotEmpty && owner != 'legacy'
+          ? conversations.putIfAbsent((owner, text), decode)
+          : decode();
+    }
     try {
-      final wal = decodeWalIndexRow(_shareStrings(row!, shared))
+      final wal = decodeWalIndexRow(_shareStrings(row, shared))
         ..loadedIndexToken = (part?.token ?? 0) + wals.length
         ..loadedIndexSource = path;
-      // Only rows started before the boundary shadow cold reads: build their keys here, off the UI isolate.
       if (coldBefore != null && wal.timerStart < coldBefore) walRowKey(wal);
       wals.add(wal);
     } catch (_) {
-      // Never written by this store's writers; the row stays stored.
       skipped++;
     }
-  });
+  },
+      coldBefore: coldBefore,
+      after: part?.after,
+      limit: part?.limit,
+      onPage: (_, __) => shared.clear(),
+      onSkipped: skipUnreadable ? () => skipped++ : null);
   return (
     generation: store.generation,
     value: custody ? CustodyIndex(wals) : wals,
@@ -356,10 +379,12 @@ WalSqliteRead walSqlitePinnedLoad(String path, int warmTerminal, int limit, {voi
       final boundary = store.coldBefore(warmTerminal);
       final rows = <Wal>[];
       var skipped = 0;
+      final conversations = <(String, String), Map<String, dynamic>>{};
       WalRowPlace? after;
       do {
-        final part = _readRows(
-            store, path, false, boundary, (after: after, coldBefore: boundary, token: rows.length, limit: limit));
+        final part = _readRows(store, path, false, boundary,
+            (after: after, coldBefore: boundary, token: rows.length, limit: limit), conversations,
+            skipUnreadable: true);
         final page = part.value as List<Wal>;
         rows.addAll(page);
         skipped += part.skipped;
@@ -463,10 +488,14 @@ typedef WalSqliteProjections = ({int generation, List<String> keys, List<WalRowP
 /// Every row's projection, read in one snapshot with the generation it reflects.
 WalSqliteProjections walSqliteProjectionsSync(String path) => withWalSqliteStore(path, (store) {
       return store.snapshot(() {
-        final keys = <String>[], rows = <WalRowProjection>[];
-        store.eachRow((key, row) {
+        final keys = <String>[];
+        final rows = <WalRowProjection>[];
+        final blocked = store.reservedFiles;
+        store.visitKeyedRows((key, row) {
           keys.add(key);
-          rows.add(row == null ? (custody: null, receipt: null) : projectWalSqliteRow(row));
+          rows.add(WalFileReservations.reserved(blocked, row['file_path'])
+              ? (custody: null, receipt: null)
+              : projectWalSqliteRow(row));
         });
         return (generation: store.generation, keys: keys, rows: rows);
       });

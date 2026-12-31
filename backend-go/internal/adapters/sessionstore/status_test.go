@@ -1,11 +1,17 @@
 package sessionstore
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
@@ -125,7 +131,7 @@ func TestStatusReportsAllowanceExpiry(t *testing.T) {
 	}
 }
 
-// A shared chunk can match handles from different GIN groups. Check the
+// A shared chunk can match handles from different batches. Check the
 // original owner/handle pairs and every state that can hold back a wake.
 func TestFinishedSharedChunks(t *testing.T) {
 	s, q := testStore(t)
@@ -164,6 +170,13 @@ func TestFinishedSharedChunks(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// The same chunk matches positions 64 and 65. The final duplicate
+	// must not wake twice, even across queries.
+	var prefix []Upload
+	for i := range 63 {
+		prefix = append(prefix, Upload{"a", "missing-" + strconv.Itoa(i)})
+	}
+	waited = append(prefix, waited...)
 	if got, err := s.Finished(ctx, waited); err != nil || !slices.Equal(got, want) {
 		t.Fatalf("finished = %v, %v; want %v", got, err, want)
 	}
@@ -251,6 +264,128 @@ func TestStatusChunkAudioEvidence(t *testing.T) {
 				t.Fatalf("%s: %+v %v", handle, got, err)
 			}
 		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A private view makes the actual Finished read observe its own setting.
+// The second view models a tenant disappearing while a stale wait remains.
+func TestFinishedTransaction(t *testing.T) {
+	s, q := testStore(t)
+	ctx := t.Context()
+	cfg := s.pool.Config()
+	cfg.MaxConns = 1
+	cfg.ConnConfig.RuntimeParams["jit"] = "on"
+	cfg.ConnConfig.RuntimeParams["max_parallel_workers_per_gather"] = "2"
+	cfg.ConnConfig.OnNotice = func(_ *pgconn.PgConn, notice *pgconn.Notice) {
+		if notice.Severity == "WARNING" {
+			t.Errorf("Finished warning: %s", notice.Message)
+		}
+	}
+	pool, poolErr := pgxpool.NewWithConfig(ctx, cfg)
+	if poolErr != nil {
+		t.Fatal(poolErr)
+	}
+	defer pool.Close()
+	reader := New(pool, q)
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO queue_tenants(uid) VALUES ('a'),('gone');
+		INSERT INTO session_chunks(uid,chunk_key,capture_start_s,capture_end_s,state,upload_ids)
+			SELECT uid,'chunk',0,1,'silent',ARRAY['h'] FROM queue_tenants WHERE uid IN ('a','gone');
+		CREATE TEMP VIEW session_chunks AS
+			SELECT uid,session_id,state,upload_ids,allowance_deadline,authorized_at,result,metadata
+			FROM public.session_chunks WHERE current_setting('jit')='off'
+				AND current_setting('max_parallel_workers_per_gather')='0'
+				AND current_setting('transaction_read_only')='on';
+		CREATE TEMP VIEW queue_tenants AS SELECT uid FROM public.queue_tenants WHERE uid<>'gone';
+		SET statement_timeout='500ms'`); err != nil {
+		t.Fatal(err)
+	}
+	var pid int
+	if err := pool.QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	waited := []Upload{{"a", "h"}, {"gone", "h"}}
+	check := func() {
+		t.Helper()
+		var clean bool
+		if err := pool.QueryRow(ctx, `SELECT pg_backend_pid()=$1 AND current_setting('jit')='on'
+			AND current_setting('max_parallel_workers_per_gather')='2' AND current_setting('transaction_read_only')='off'`, pid).Scan(&clean); err != nil || !clean {
+			t.Fatalf("pool did not return the original clean connection: %v", err)
+		}
+	}
+	poll := func() {
+		t.Helper()
+		if got, err := reader.Finished(ctx, waited); err != nil || !slices.Equal(got, waited[:1]) {
+			t.Fatalf("Finished with local settings = %v, %v", got, err)
+		}
+		check()
+	}
+	poll()
+	checkLaterBatchFailure(t, reader)
+	poll()
+	withChunksLocked(t, s, func() {
+		got, err := reader.Finished(ctx, waited)
+		if pgErr, ok := errors.AsType[*pgconn.PgError](err); !ok || pgErr.Code != "57014" || len(got) != 0 {
+			t.Fatalf("blocked Finished = %v, %v", got, err)
+		}
+		check()
+	})
+	poll()
+
+	// A caller deadline can close the physical connection and drop its views.
+	// The next poll must still get a clean connection and find the live upload.
+	withChunksLocked(t, s, func() {
+		call, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+		defer cancel()
+		if _, err := reader.Finished(call, waited); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("cancelled Finished = %v", err)
+		}
+	})
+	var jit string
+	if err := pool.QueryRow(ctx, "SHOW jit").Scan(&jit); err != nil || jit != "on" {
+		t.Fatalf("jit after cancellation = %q, %v", jit, err)
+	}
+	if got, err := reader.Finished(ctx, waited[:1]); err != nil || !slices.Equal(got, waited[:1]) {
+		t.Fatalf("Finished after cancellation = %v, %v", got, err)
+	}
+}
+
+// A malformed set-aside marker fails only when the second query reads it.
+// The caller must get no partial wake and the next poll must still succeed.
+func checkLaterBatchFailure(t *testing.T, reader *Store) {
+	t.Helper()
+	ctx := t.Context()
+	if _, err := reader.pool.Exec(ctx, `
+		INSERT INTO sessions(uid,session_id,capture_start_s,capture_end_s) VALUES ('a','s',0,1);
+		INSERT INTO public.session_chunks
+			(uid,session_id,chunk_key,capture_start_s,capture_end_s,state,upload_ids,allowance_deadline,metadata)
+		VALUES ('a','s','broken',0,1,'failed',ARRAY['broken'],now(),'{"already_recorded":"invalid"}')`); err != nil {
+		t.Fatal(err)
+	}
+	waited := []Upload{{"a", "h"}}
+	for i := range 63 {
+		waited = append(waited, Upload{"a", "missing-" + strconv.Itoa(i)})
+	}
+	if got, err := reader.Finished(ctx, waited); err != nil || !slices.Equal(got, waited[:1]) {
+		t.Fatalf("first 64 = %v, %v", got, err)
+	}
+	got, err := reader.Finished(ctx, append(waited, Upload{"a", "broken"}))
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); !ok || pgErr.Code != "22P02" || got != nil {
+		t.Fatalf("error on handle 65 = %v, %v", got, err)
+	}
+}
+
+func withChunksLocked(t *testing.T, s *Store, poll func()) {
+	t.Helper()
+	ctx := t.Context()
+	if err := pgx.BeginFunc(ctx, s.pool, func(lock pgx.Tx) error {
+		if _, err := lock.Exec(ctx, "LOCK TABLE session_chunks IN ACCESS EXCLUSIVE MODE"); err != nil {
+			return err
+		}
+		poll()
 		return nil
 	}); err != nil {
 		t.Fatal(err)
