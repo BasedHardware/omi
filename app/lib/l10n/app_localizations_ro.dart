@@ -16001,6 +16001,15 @@ class AppLocalizationsRo extends AppLocalizations {
   String get pairingConnected => 'Conectat';
 
   @override
+  String get pairingEmptyWake => 'Nicio lumină? Apasă o dată butonul lui Omi. Încă stins? Încarcă pandantivul.';
+
+  @override
+  String get pairingEmptyBlue => 'Lumină albastră? Deconectează Omi de la celălalt telefon.';
+
+  @override
+  String get pairingEmptyRed => 'Lumină roșie fixă sau intermitentă? Ține Omi aproape de iPhone-ul tău.';
+
+  @override
   String get pairingClosedCheckLight => 'Nicio lumină? Apasă butonul o dată ca să-l pornești.';
 
   @override

@@ -54,8 +54,9 @@ ARTIFACT_CLEANUP = 'artifact_cleanup'
 # Only sampling children contend. The pump lease can be held by a non-sampling sibling.
 CLAIMABLE_CENSUS = 'claimable_census'
 ARCHIVE_FOLLOWUP = 'archive_followup'
+STAGING_REAP = 'staging_reap'
 STRICT_ROLES = frozenset(
-    {ARCHIVE_FOLLOWUP, UPLOAD_COALESCING_SCAN, PROJECTION_OUTBOX_SCAN, ARTIFACT_CLEANUP, CLAIMABLE_CENSUS}
+    {ARCHIVE_FOLLOWUP, UPLOAD_COALESCING_SCAN, PROJECTION_OUTBOX_SCAN, ARTIFACT_CLEANUP, CLAIMABLE_CENSUS, STAGING_REAP}
 )
 # Cover supervised tick jitter and sample RPCs between configured samples;
 # the default sampling cadence remains 300s.

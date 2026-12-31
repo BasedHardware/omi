@@ -57,6 +57,8 @@
 {"method": "PUT", "path": "/v1/users/budget-choice", "python": "served", "records": "get_current_user_uid_no_byok_validation"}
 {"method": "POST", "path": "/v1/calendar/meetings", "python": "served", "records": "get_current_user_uid"}
 {"method": "POST", "path": "/v1/calendar/meetings/reconcile", "python": "served", "records": "get_current_user_uid"}
+{"method": "POST", "path": "/v1/calendar/onboarding/reset", "python": "served", "records": "get_current_user_uid"}
+{"method": "POST", "path": "/v1/calendar/onboarding/skip", "python": "served", "records": "get_current_user_uid"}
 {"method": "POST", "path": "/v1/candidates/{candidate_id}/accept", "python": "served", "records": "get_current_user_uid"}
 {"method": "POST", "path": "/v1/candidates", "python": "served", "records": "get_current_user_uid"}
 {"method": "POST", "path": "/v1/candidates/from-conversation", "python": "served", "records": "get_current_user_uid"}

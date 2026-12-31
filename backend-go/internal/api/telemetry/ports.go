@@ -54,6 +54,7 @@ type Aggregates interface {
 type Purged struct {
 	Dedup        int
 	Observations int
+	Attempts     int
 }
 
 // Operations are the cron-invoked maintenance writes.
@@ -61,7 +62,7 @@ type Operations interface {
 	// SealDay rechecks rules.SealCheck against the day read in the sealing transaction and
 	// writes rules.Seal. A refusal is a *rules.ContractError.
 	SealDay(ctx context.Context, call apix.Call, day string, now time.Time) (*rules.Day, error)
-	// PurgeExpired deletes a bounded number of expired dedup and observation documents.
+	// PurgeExpired deletes a bounded number of expired dedup, observation and attempt documents.
 	PurgeExpired(ctx context.Context, call apix.Call, now time.Time) (Purged, error)
 	// Enroll writes one roster entry.
 	Enroll(ctx context.Context, call apix.Call, entry rules.Enrollment, now time.Time) error

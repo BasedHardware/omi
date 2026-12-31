@@ -1,6 +1,8 @@
 package appscatalog
 
 import (
+	"strings"
+
 	"github.com/BasedHardware/omi/backend-go/internal/api/appscatalog/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
@@ -186,13 +188,25 @@ func chatTools(tools []ChatTool) []chatToolWire {
 	return out
 }
 
+// Project only the response copy. The shared snapshot must retain the author's addresses.
+func (v view) integration() *integrationWire {
+	wire := integration(v.app.Integration)
+	if wire != nil && !v.owner {
+		wire.ChatToolsManifestURL, wire.MCPServerURL = nil, nil
+		if text(wire.WebhookURL) != "" {
+			wire.WebhookURL = new("")
+		}
+	}
+	return wire
+}
+
 func base(v view) baseWire {
 	app := v.app
 	wire := baseWire{
 		ID: app.ID, Name: app.Name, UID: app.Owner, Private: app.Private, Approved: app.Approved, Status: app.Status,
 		Category: app.Category, Author: app.Author, Description: app.Description, Image: app.Image,
 		Capabilities: app.Capabilities, Username: app.Username, ConnectedAccounts: app.ConnectedAccounts,
-		ExternalIntegration: integration(app.Integration), RatingAvg: float(v.ratingAvg()),
+		ExternalIntegration: v.integration(), RatingAvg: float(v.ratingAvg()),
 		RatingCount: v.ratingCount(), Enabled: v.isEnabled(), TriggerWorkflowMemories: app.TriggerWorkflowMemories,
 		Installs: v.installs, Score: float(app.Score), CreatedAt: stamp(app.CreatedAt), IsPaid: app.IsPaid,
 		Price: float(app.Price), PaymentPlan: app.PaymentPlan, PaymentLink: app.PaymentLink,
@@ -200,6 +214,12 @@ func base(v view) baseWire {
 		IsInfluencer: app.IsInfluencer, IsPopular: app.IsPopular, Official: app.Official,
 		ChatTools: chatTools(app.ChatTools), SourceCodeURL: app.SourceCodeURL, Disabled: app.Disabled,
 		DisabledReason: app.DisabledReason, DisabledAt: app.DisabledAt, DisabledError: app.DisabledError,
+	}
+	if !v.owner {
+		wire.DisabledError = nil
+		for i := range wire.ChatTools {
+			wire.ChatTools[i].Endpoint = ""
+		}
 	}
 	if app.Notification != nil {
 		wire.ProactiveNotification = &notificationWire{Scopes: app.Notification.Scopes}
@@ -215,7 +235,7 @@ func catalogItems(views []view) []itemWire {
 			ID: app.ID, Name: app.Name, Description: app.Description, Image: app.Image, Category: app.Category,
 			Author: app.Author, Capabilities: app.Capabilities, Approved: app.Approved, Status: app.Status,
 			Private: app.Private, Installs: v.installs, RatingAvg: float(v.ratingAvg()), RatingCount: v.ratingCount(),
-			ExternalIntegration: integration(app.Integration), IsPaid: app.IsPaid, Price: float(app.Price),
+			ExternalIntegration: v.integration(), IsPaid: app.IsPaid, Price: float(app.Price),
 			Enabled: v.isEnabled(),
 		})
 	}
@@ -242,18 +262,27 @@ func encodeReviews(list []rules.Review) apix.Output { return apix.Output{Body: r
 func encodeDetail(d appDetail) apix.Output {
 	app := d.view.app
 	wire := detailWire{
-		baseWire: base(d.view), Email: app.Detail.Email, MemoryPrompt: app.Detail.MemoryPrompt,
-		ChatPrompt: app.Detail.ChatPrompt, PersonaPrompt: app.Detail.PersonaPrompt, Twitter: app.Detail.Twitter,
-		Reviews: reviews(d.reviews), PaymentProductID: app.Detail.PaymentProductID,
-		PaymentPriceID: app.Detail.PaymentPriceID, PaymentLinkID: app.Detail.PaymentLinkID,
+		baseWire: base(d.view), ChatPrompt: app.Detail.ChatPrompt, PersonaPrompt: app.Detail.PersonaPrompt,
+		Twitter: app.Detail.Twitter, Reviews: reviews(d.reviews),
+	}
+	if d.view.owner {
+		wire.MemoryPrompt = app.Detail.MemoryPrompt
+	} else {
+		if strings.Contains(text(wire.ChatPrompt), generatedPromptMark) {
+			wire.ChatPrompt = nil
+		}
+		if text(wire.PersonaPrompt) != "" && app.Detail.generated {
+			wire.PersonaPrompt = new("You are " + app.Name + " AI, a persona created by " + app.Name + ". Be friendly and brief. You have no facts about " + app.Name + " yet: say so when asked, and never make any up.")
+		}
 	}
 	wire.PaymentLink, wire.IsUserPaid, wire.ThumbnailURLs = d.link, &d.paid, d.thumbnails
 	if d.userReview != nil {
 		own := review(*d.userReview)
 		wire.UserReview = &own
 	}
-	if d.usage != nil {
-		wire.MoneyMade, wire.UsageCount = float(&d.usage.MoneyMade), &d.usage.Count
+	out := apix.Output{Body: wire}
+	if d.accessReview != "" {
+		out.Header = map[string]string{"X-App-Access-Review": d.accessReview}
 	}
-	return apix.Output{Body: wire}
+	return out
 }

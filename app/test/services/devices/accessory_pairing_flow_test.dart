@@ -15,6 +15,50 @@ AccessoryPick _picked(String id, {bool known = false, DeviceType type = DeviceTy
     AccessoryPick(AccessoryPickOutcome.picked, device: _device(id, type: type), known: known);
 
 void main() {
+  setUp(AccessoryPickerSession.current.reset);
+
+  test('cancellation rechecks even an empty list and probes only the newly authorized device', () async {
+    for (final discovery in [null, const AccessoryDiscovery(filtered: true)]) {
+      var loads = 0;
+      final flow = AccessoryPairingFlow(
+        devices: () async => ++loads == 1 ? [] : [_device('AUTHORIZED')],
+        nearby: (ids) async {
+          expect(ids, ['AUTHORIZED']);
+          return {'AUTHORIZED': -55};
+        },
+        pick: (_) async => AccessoryPick(AccessoryPickOutcome.cancelled, discovery: discovery),
+        connect: (_) async => fail('must wait for a tap'),
+      );
+      await flow.start();
+      await pumpEventQueue();
+      expect(loads, 2);
+      expect(flow.choices.single.device.id, 'AUTHORIZED');
+      expect(flow.choices.single.nearby, isTrue);
+      expect(flow.showConnectionGuide, isFalse);
+      flow.dispose();
+    }
+  });
+
+  test('only observed empty cancellations count across screens and only the current one shows help', () async {
+    const empty = AccessoryPick(AccessoryPickOutcome.cancelled, discovery: AccessoryDiscovery(filtered: true));
+    final picks = [
+      empty,
+      const AccessoryPick(AccessoryPickOutcome.cancelled, discovery: AccessoryDiscovery(filtered: false)),
+      const AccessoryPick(AccessoryPickOutcome.cancelled, discovery: AccessoryDiscovery(filtered: true, rows: 1)),
+      empty,
+      const AccessoryPick(AccessoryPickOutcome.failed, discovery: AccessoryDiscovery(filtered: true)),
+    ];
+    final reports = <Map<String, Object>>[];
+    for (final pick in picks) {
+      final flow = AccessoryPairingFlow(pick: (_) async => pick, connect: (_) async => false, onPick: reports.add);
+      await flow.start();
+      expect(flow.showConnectionGuide, reports.length == 4);
+      flow.dispose();
+    }
+    expect(reports.map((event) => event['empty_attempt_count']), [1, 1, 1, 2, 2]);
+    expect(reports.map((event) => event['duration_ms']), everyElement(inInclusiveRange(0, 300000)));
+  });
+
   test('a picked device connects directly by its identifier, with no scan step', () async {
     final connected = <BtDevice>[];
     final flow = AccessoryPairingFlow(
@@ -93,7 +137,7 @@ void main() {
       }),
       _picked('ID-1'),
     ];
-    final reported = <AccessoryPick>[];
+    final reported = <Map<String, Object>>[];
     final connected = <String>[];
     final flow = AccessoryPairingFlow(
       pick: (_) async => picks.removeAt(0),
@@ -108,8 +152,8 @@ void main() {
     expect(flow.failure, AccessoryPairingFailure.pickerUnavailable);
     expect(flow.canRetrySame, isFalse, reason: 'nothing was picked, so Try again opens the picker');
     expect(connected, isEmpty);
-    expect(reported.single.analyticsProperties['error'], 'ASErrorDomain:550');
-    expect(reported.single.analyticsProperties['picker_retry'], 'failed');
+    expect(reported.single['error'], 'ASErrorDomain:550');
+    expect(reported.single['picker_retry'], 'failed');
 
     await flow.start();
     expect(flow.phase, AccessoryPairingPhase.connected);
@@ -669,7 +713,7 @@ void main() {
       expect(flow.choices.single.rssi, -55, reason: 'the device in hand now shows as nearby');
     });
 
-    test('closing the sheet with nothing set up does not reload anything', () async {
+    test('a still-empty list reloads once after a close without probing nearby', () async {
       var loads = 0;
       final flow = AccessoryPairingFlow(
         pick: (_) async => _picked('X'),
@@ -679,12 +723,12 @@ void main() {
           loads++;
           return const [];
         },
-        nearby: (_) async => const {},
+        nearby: (_) async => fail('no authorized identifiers to probe'),
       );
       await flow.start();
       await pumpEventQueue();
       expect(flow.phase, AccessoryPairingPhase.cancelled);
-      expect(loads, 1);
+      expect(loads, 2);
     });
   });
 }

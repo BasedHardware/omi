@@ -127,6 +127,7 @@ allowlist before any client opens.
 | authsession | 5 | 0 | 0 | 0 | 0 |
 | budget-choice | 2 | 1 | 1 | 0 | 0 |
 | calendar-meetings | 2 | 0 | 0 | 0 | 0 |
+| calendar-onboarding | 2 | 0 | 0 | 0 | 0 |
 | candidate-accept | 1 | 0 | 0 | 0 | 0 |
 | candidate-create | 2 | 0 | 0 | 0 | 0 |
 | chat-data | 10 | 6 | 2 | 6 | 2 |

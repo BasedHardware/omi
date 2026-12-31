@@ -79,6 +79,7 @@ func registeredUnits() registry {
 		readUnit(catalogDeclaration(), (*batch).catalog, catalogCachePaths()...),
 		full((*batch).sessions),
 		full((*batch).budgetChoice), full((*batch).calendarMeetings),
+		full((*batch).calendarOnboarding),
 		full((*batch).acceptCandidate), full((*batch).createCandidate),
 		mixed((*batch).chatData, "/v2/messages"),
 		mixed((*batch).chats, "/v2/desktop/messages", "/v2/desktop/messages/reconcile"),

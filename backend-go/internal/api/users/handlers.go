@@ -16,6 +16,13 @@ func (p Ports) write(ctx context.Context, call apix.Call, patch Patch) (answer, 
 }
 
 func (p Ports) setLanguage(ctx context.Context, call apix.Call, patch Patch) (answer, error) {
+	if patch.Language != "multi" && !*patch.Single {
+		settings, err := p.Store.Read(ctx, call)
+		if err != nil {
+			return nil, err
+		}
+		patch.Single = &settings.Preferences.Single
+	}
 	result, err := p.write(ctx, call, patch)
 	if err != nil {
 		return nil, err

@@ -23,7 +23,7 @@ import urllib.error
 import urllib.request
 
 from omi_logging import configure_logging
-from prometheus_client import CollectorRegistry, CONTENT_TYPE_LATEST, generate_latest
+from prometheus_client import CollectorRegistry, CONTENT_TYPE_LATEST, Gauge, generate_latest
 from prometheus_client.metrics_core import Metric
 from prometheus_client.parser import text_string_to_metric_families
 from prometheus_client.registry import Collector
@@ -387,14 +387,23 @@ async def run_process(store: Any, artifacts: Any, registry: CollectorRegistry, s
         # quiescence and the pump; samples land on the worker's own registry.
         timings = StageTimings(registry)
         worker.timings = timings
+        # The scheduled floor needs fleet identity even without a Python queue sampler.
+        release = os.environ.get('BATCH_PIPELINE_WORKER_RELEASE', 'unscoped')
+        namespace = os.environ.get('POD_NAMESPACE', 'unscoped')
+        Gauge(
+            'omi_batch_pipeline_worker_present',
+            'Loaded GPU worker process',
+            ['worker_release', 'namespace'],
+            registry=registry,
+        ).labels(release, namespace).set(1)
         pump_leader = worker_sampler_lease = metrics = None
         if local:
             pump_leader = LeaderLease(store, PUMP_RECOVERY, ttl_seconds=30)
             worker_sampler_lease = LeaderLease(store, WORKER_QUEUE_METRICS, ttl_seconds=30)
             metrics = QueueMetrics(
                 registry,
-                worker_release=os.environ.get('BATCH_PIPELINE_WORKER_RELEASE', 'unscoped'),
-                namespace=os.environ.get('POD_NAMESPACE', 'unscoped'),
+                worker_release=release,
+                namespace=namespace,
                 capacity_sampling=True,
                 live_ready_leader=pump_leader,
                 worker_sampler_leader=worker_sampler_lease,

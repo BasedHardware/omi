@@ -15,7 +15,7 @@ import (
 type CalendarStore interface {
 	Upsert(context.Context, apix.Call, Meeting, time.Time) (string, error)
 	Reconcile(context.Context, apix.Call, Snapshot, time.Time) (int, error)
-	Onboard(context.Context, apix.Call, bool, time.Time) error
+	OnboardingStore
 	Select(context.Context, apix.Call, string, []string) error
 	Coverage(context.Context, apix.Call, time.Time, time.Time) ([]Interval, error)
 }
@@ -173,15 +173,6 @@ func (p Ports) reconcile(ctx context.Context, c apix.Call, s Snapshot) (result, 
 	n, err := p.Calendar.Reconcile(ctx, c, s, now)
 	return result{"removed": n}, err
 }
-func (p Ports) onboarding(skip bool) apix.HandlerFunc {
-	return apix.NoInputJSON(func(ctx context.Context, c apix.Call) (result, error) {
-		key := "reset"
-		if skip {
-			key = "skipped"
-		}
-		return result{key: true}, p.Calendar.Onboard(ctx, c, skip, p.Clock.Now().UTC())
-	})
-}
 func (p Ports) calendarRoutes() []apix.Route {
 	selection := func(method string, h apix.HandlerFunc) apix.Route {
 		size := apix.BodyNone
@@ -195,8 +186,6 @@ func (p Ports) calendarRoutes() []apix.Route {
 	return []apix.Route{
 		route("POST", "/v1/calendar/meetings", 2<<20, apix.Typed(decodeMeeting, p.store, body[result])),
 		route("POST", "/v1/calendar/meetings/reconcile", 2<<20, apix.Typed(decodeSnapshot, p.reconcile, body[result])),
-		route("POST", "/v1/calendar/onboarding/skip", apix.BodyNone, p.onboarding(true)),
-		route("POST", "/v1/calendar/onboarding/reset", apix.BodyNone, p.onboarding(false)),
 		selection("GET", apix.NoInputJSON(p.catalog)), selection("PUT", apix.Typed(update, p.save, body[Catalog])), events,
 		route("GET", "/v1/calendar/capture-gaps", apix.BodyNone, apix.Typed(gapQuery, p.gaps, body[[]result])),
 	}

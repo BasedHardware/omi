@@ -2,6 +2,9 @@ package sessionstore
 
 import (
 	"context"
+	"errors"
+	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/prometheus/client_golang/prometheus"
@@ -120,4 +123,73 @@ func (s *Store) ObserveGPUFailure() {
 	if s.observeRoute != nil {
 		s.observeRoute(session.GPU, "failed")
 	}
+}
+
+// Limit the index range BEFORE any due, duration, lease or owner checks.
+// Both freshness classes are foreground. The extra row detects an incomplete
+// prefix. Keep the authority checks correlated to each candidate.
+const foregroundSQL = `SELECT count(*), LEAST($2::bigint,count(*) FILTER (WHERE EXISTS (
+ SELECT FROM sessions s JOIN queue_tenants t ON t.uid=s.uid COLLATE "default"
+ WHERE s.uid=c.uid AND s.session_id=c.session_id AND ` + claimable + unusedClaimArgs + `
+ OFFSET 0)))
+ FROM (
+ SELECT c.* FROM session_chunks c
+ WHERE c.route='gpu' AND ` + foreground + ` IS TRUE
+ AND c.state IN ('pending','reserved') AND c.ready_at<'infinity'
+ AND c.allowance_deadline IS NULL AND c.authorized_at IS NULL
+ ORDER BY ` + fresh + ` DESC,c.received_at,c.chunk_key LIMIT 4097
+ ) c`
+
+const foregroundSettings = `SET LOCAL statement_timeout='750ms';
+ SET LOCAL plan_cache_mode=force_generic_plan; SET LOCAL jit=off;
+ SET LOCAL enable_seqscan=off; SET LOCAL enable_bitmapscan=off; SET LOCAL enable_sort=off`
+
+const foregroundPlan = "sample_foreground"
+
+// Inspect the same prepared plan we execute. Planner preferences alone
+// cannot prevent a table scan if the partial index becomes unavailable.
+func checkForegroundPlan(ctx context.Context, tx pgx.Tx) error {
+	if _, err := tx.Prepare(ctx, foregroundPlan, foregroundSQL); err != nil {
+		return err
+	}
+	rows, err := tx.Query(ctx, "EXPLAIN EXECUTE "+foregroundPlan+"('gpu',1024,3600,0,0,3)")
+	if err != nil {
+		return err
+	}
+	lines, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	for i, line := range lines {
+		if strings.Contains(line, "Index Scan using session_claim_priority on session_chunks") && i+1 < len(lines) &&
+			strings.Contains(lines[i+1], "Index Cond:") && strings.Contains(lines[i+1], "untrusted_capture") {
+			return nil
+		}
+	}
+	return errors.New("foreground index range unavailable")
+}
+
+// ForegroundUnits counts claimable GPU seeds at the deployed pool ceiling
+// (worker.unitSeconds plus the same half-frame tolerance as Pull).
+func (s *Store) ForegroundUnits(ctx context.Context, attempts int) (int, error) {
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	const capUnits = 1024
+	var seen, units int
+	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, foregroundSettings); err != nil {
+			return err
+		}
+		if err := checkForegroundPlan(ctx, tx); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, foregroundPlan, session.GPU, capUnits, 3600+0.5/16000, 0, 0, attempts).Scan(&seen, &units)
+	})
+	if err != nil {
+		return 0, err
+	}
+	if seen > 4096 && units < capUnits {
+		return 0, errors.New("incomplete foreground sample")
+	}
+	return units, nil
 }

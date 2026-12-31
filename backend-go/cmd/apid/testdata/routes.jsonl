@@ -57,6 +57,8 @@
 {"unit":"budget-choice","method":"PUT","path":"/v1/users/budget-choice","effect":"mutation","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}
 {"unit":"calendar-meetings","method":"POST","path":"/v1/calendar/meetings","effect":"mutation","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}
 {"unit":"calendar-meetings","method":"POST","path":"/v1/calendar/meetings/reconcile","effect":"mutation","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}
+{"unit":"calendar-onboarding","method":"POST","path":"/v1/calendar/onboarding/reset","effect":"mutation","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}
+{"unit":"calendar-onboarding","method":"POST","path":"/v1/calendar/onboarding/skip","effect":"mutation","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}
 {"unit":"candidate-accept","method":"POST","path":"/v1/candidates/{candidate_id}/accept","effect":"mutation","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}
 {"unit":"candidate-create","method":"POST","path":"/v1/candidates","effect":"mutation","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}
 {"unit":"candidate-create","method":"POST","path":"/v1/candidates/from-conversation","effect":"mutation","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}
