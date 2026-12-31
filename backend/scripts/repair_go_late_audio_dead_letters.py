@@ -62,6 +62,7 @@ from database.firestore_index_registry import FINALIZATION_BYOK_ABANDONED_WINDOW
 from database.conversations_v3_processing import MEMORY_MAX_ATTEMPTS
 from database.conversations_v3_row_codec import decode_row
 from database.go_conversation_purge import GO_SESSION_BINDING
+from database.recording_cuts import SEND_BLOCKED
 from models.finalization_owner import python_owns_finalization
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.conversations.finalizer import _go_holds_only_audio  # pyright: ignore[reportPrivateUsage] -- the fix's rule
@@ -123,8 +124,6 @@ def recording_skip(row, job_id, job):
 
 def deleted_part_inside(card, recordings):
     """The owner deleted or send-blocked part of one of the card's recordings during the card (unknown times count)."""
-    from database.recording_cuts import SEND_BLOCKED
-
     start, end = utc(card.get('started_at')), utc(card.get('finished_at'))
     for span in [span for row in recordings for key in ('deleted_spans', SEND_BLOCKED) for span in row.get(key) or []]:
         a, b = utc(span.get('start')), utc(span.get('end'))
