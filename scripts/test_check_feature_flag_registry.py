@@ -682,6 +682,15 @@ class RegistryFixture(unittest.TestCase):
         )
         self.assertIn("stale registry entry: delete it or restore the read: " + key, self.errors())
 
+    def test_go_flag_store_rule_is_a_read_only_when_the_code_evaluates_it(self) -> None:
+        rule = flag("go_store_lane", kind="posthog", surfaces=["backend"], posthog={"row": "absent", "role": "enable"})
+        self.write("config/feature-flags.yaml", self.yaml([flag(), rule]))
+        source = 'package main\n\nconst laneFlag = "go_store_lane"\n\nvar on = syncreceipts.FlagEnabled(s, uid, laneFlag)\n'
+        self.write("backend-go/cmd/workerd/lane.go", source)
+        self.assertEqual([], self.errors())
+        self.write("backend-go/cmd/workerd/lane.go", source.replace("FlagEnabled(s, uid, laneFlag)", "Other()"))
+        self.assertIn("stale registry entry: delete it or restore the read: go_store_lane", self.errors())
+
     def test_cataloged_node_runtime_gate_is_not_stale(self) -> None:
         self.write("config/feature-flags.yaml", self.yaml([flag(), flag("ADMIN_GATE_ENABLED", surfaces=["web-admin"])]))
         self.write("web/admin/lib/flags.ts", "process.env.ADMIN_GATE_ENABLED !== '1'\n")

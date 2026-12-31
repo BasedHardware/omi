@@ -17,7 +17,7 @@ func (s *Store) RegisterRouteEvents(reg *prometheus.Registry) {
 		Help: "New compute admissions and committed compute reports by route. Excludes maintenance expiry and privacy fences. " +
 			"A chunk the GPU hands to a vendor stays under gpu until it settles or fails.",
 	}, []string{"route", "outcome"})
-	for _, route := range []session.Route{session.GPU, session.Modulate, session.Soniox} {
+	for _, route := range []session.Route{session.GPU, session.Modulate, session.Soniox, session.Cohere} {
 		for _, outcome := range []string{"admitted", "settled", "failed"} {
 			events.WithLabelValues(string(route), outcome)
 		}
@@ -51,7 +51,7 @@ func (s *Store) RegisterRouteEvents(reg *prometheus.Registry) {
 	}
 	s.observeHandover = func(to string) { handovers.WithLabelValues(to).Inc() }
 	s.observeRoute = func(route session.Route, outcome string) {
-		if route == session.GPU || route == session.Modulate || route == session.Soniox {
+		if route == session.GPU || route == session.Modulate || route == session.Soniox || route == session.Cohere {
 			events.WithLabelValues(string(route), outcome).Inc()
 		}
 	}
@@ -94,7 +94,7 @@ const routeDepthSQL = `SELECT d.route,d.pending,d.reserved,d.live,
  AND c.ready_at < 'infinity' AND c.ready_at<=statement_timestamp()
  AND c.allowance_deadline IS NULL AND c.authorized_at IS NULL
  AND (c.state='pending' OR c.lease_until<=statement_timestamp())
- AND c.attempts < CASE WHEN c.route='gpu' THEN $1::int ELSE $2::int END
+ AND c.attempts < CASE c.route WHEN 'gpu' THEN $1::int WHEN 'cohere' THEN $3::int ELSE $2::int END
  AND EXISTS (SELECT FROM sessions s WHERE s.uid=c.uid AND s.session_id=c.session_id AND s.deleted_at IS NULL)
  AND NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid=c.uid AND p.refused)
  AND ((c.route<>'gpu' AND NOT ` + failedOnce + `) OR c.metadata->>'funding'='byok' OR EXISTS (
@@ -108,7 +108,7 @@ const routeDepthSQL = `SELECT d.route,d.pending,d.reserved,d.live,
 
 // RouteDepths returns one aggregate per active route, without owner or chunk identifiers.
 func (s *Store) RouteDepths(ctx context.Context, gpuAttempts int) ([]RouteDepth, error) {
-	rows, err := s.pool.Query(ctx, routeDepthSQL, gpuAttempts, DefaultMaxAttempts)
+	rows, err := s.pool.Query(ctx, routeDepthSQL, gpuAttempts, DefaultMaxAttempts, cohereAttempts)
 	if err != nil {
 		return nil, err
 	}

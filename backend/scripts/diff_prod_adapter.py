@@ -336,6 +336,26 @@ SCHEDULED_FLOOR_RULE: dict[str, Any] = {
   {SCHEDULED_FLOOR_STATIC}
 )""",
 }
+# SCA-11819: inputs of the Cohere worker HPA, pinned additions no other HPA reads.
+COHERE_RULES: list[dict[str, Any]] = [
+    {
+        'seriesQuery': 'omi_go_batch_route_oldest_runnable_age_seconds{namespace!="",route="cohere"}',
+        'resources': {'overrides': {'namespace': {'resource': 'namespace'}}},
+        'name': {
+            'matches': '^omi_go_batch_route_oldest_runnable_age_seconds$',
+            'as': 'omi_batch_cohere_queue_age_seconds',
+        },
+        'metricsQuery': 'max by (namespace) (omi_go_batch_route_oldest_runnable_age_seconds'
+        '{<<.LabelMatchers>>,route="cohere"})',
+    },
+    {
+        'seriesQuery': 'omi_batch_cohere_stage_seconds_sum{namespace!="",stage="worker_flight"}',
+        'resources': {'overrides': {'namespace': {'resource': 'namespace'}}},
+        'name': {'matches': '^omi_batch_cohere_stage_seconds_sum$', 'as': 'omi_batch_cohere_gpu_busy_seconds'},
+        'metricsQuery': 'sum by (namespace) (rate(omi_batch_cohere_stage_seconds_sum'
+        '{<<.LabelMatchers>>,stage="worker_flight"}[5m]))',
+    },
+]
 # Listen HPA request guard: the 101-only form (BasedHardware/omi#27963) served from
 # 2026-12-13, and the SCA-8045 revert restores the all-codes form. Either may be
 # live; the last entry is the reviewed target.
@@ -417,6 +437,12 @@ def expected_config(live):
         floor[0].update(copy.deepcopy(SCHEDULED_FLOOR_RULE))
     elif floor != [SCHEDULED_FLOOR_RULE]:
         raise ValueError('Unexpected live scheduled floor rule: reconcile and review first')
+    for cohere_rule in COHERE_RULES:
+        found = [r for r in expected['externalRules'] if r['name']['as'] == cohere_rule['name']['as']]
+        if not found:
+            expected['externalRules'].append(copy.deepcopy(cohere_rule))
+        elif found != [cohere_rule]:
+            raise ValueError('Unexpected live Cohere rule: reconcile and review first')
     for slot_b_rule in SLOT_B_LISTEN_RULES:
         name = slot_b_rule['name']['as']
         existing = [rule for rule in expected['externalRules'] if rule['name']['as'] == name]

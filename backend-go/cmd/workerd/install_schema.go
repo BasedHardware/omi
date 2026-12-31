@@ -66,9 +66,9 @@ func installSchema(ctx context.Context, command string, lookup lookupEnv, out io
 }
 
 func migrationSatisfied(name, got, checksum string, err error) bool {
-	// Retry is optional. Only the manual migrator installs its budget.
+	// Retry and the Cohere lane are optional. Only the manual migrator installs them.
 	if errors.Is(err, pgx.ErrNoRows) {
-		return name == "029_owner_retry.sql"
+		return name == "029_owner_retry.sql" || name == "030_cohere_route.sql"
 	}
 	return err == nil && got == checksum
 }
@@ -183,7 +183,7 @@ func manualOnly(name string) bool {
 		"025_upload_lookup_fastupdate.sql",
 		"026_audio_saver.sql",
 		"027_cover_due.sql",
-		"028_recording.sql", "029_owner_retry.sql":
+		"028_recording.sql", "029_owner_retry.sql", "030_cohere_route.sql":
 		return true
 	}
 	return false

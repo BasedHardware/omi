@@ -476,3 +476,21 @@ audioSaver:
   checkShare: "0.01"
   serviceAccountName: go-playback-saver
   keySecret: go-playback-saver
+
+# SCA-11819: the Cohere GPU lane (ja, ko, zh, ar, vi), a release of its own from
+# <env>_omi_batch-pipeline-worker_cohere_values.yaml. workerd decides what enters the lane
+# (flag batch_cohere_lane) and sends back to a vendor what this pool does not finish.
+cohereWorker:
+  enabled: false
+  minReplicas: 1
+  maxReplicas: 2
+  targetQueueAgeSeconds: "60"
+  targetGpuBusyPerWorker: "0.7"
+  command: [python, -m, diarizer.batch_pipeline_runtime]
+  # The engine's own settings (in-process or vLLM). They win over the shared worker env, except the five
+  # values that keep this worker off Parakeet work.
+  env: {}
+  # A g2-standard-8 has 8 vCPU and 32 GB; the rest is for node daemons.
+  resources:
+    requests: {cpu: "6", memory: 24Gi, nvidia.com/gpu: 1}
+    limits: {memory: 28Gi, nvidia.com/gpu: 1}

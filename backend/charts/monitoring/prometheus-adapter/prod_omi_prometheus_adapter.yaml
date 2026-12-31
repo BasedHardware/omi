@@ -26,6 +26,8 @@ rules:
   # (SCA-5987); no live HPA reads it until batch-pipeline-worker sets useGpuStageBusy.
   # Pinned addition: omi_batch_pipeline_scheduled_floor_replicas (SCA-5987); read only
   # when batch-pipeline-worker sets autoscaling.scheduledFloor.
+  # Pinned additions: omi_batch_cohere_queue_age_seconds and omi_batch_cohere_gpu_busy_seconds
+  # (SCA-11819); read only by the prod-omi-batch-pipeline-worker-cohere HPA.
   external:
     - name:
         as: "backend_listen_active_ws_connections_per_pod"
@@ -424,6 +426,23 @@ rules:
             + (day_of_week() >= bool 2) * (day_of_week() <= bool 6) * (hour() < bool 4)
           )
         )
+    # SCA-11819. No sample means workerd has no sampling leader: the HPA then holds its count.
+    - seriesQuery: 'omi_go_batch_route_oldest_runnable_age_seconds{namespace!="",route="cohere"}'
+      resources:
+        overrides:
+          namespace: {resource: namespace}
+      name:
+        matches: '^omi_go_batch_route_oldest_runnable_age_seconds$'
+        as: omi_batch_cohere_queue_age_seconds
+      metricsQuery: 'max by (namespace) (omi_go_batch_route_oldest_runnable_age_seconds{<<.LabelMatchers>>,route="cohere"})'
+    - seriesQuery: 'omi_batch_cohere_stage_seconds_sum{namespace!="",stage="worker_flight"}'
+      resources:
+        overrides:
+          namespace: {resource: namespace}
+      name:
+        matches: '^omi_batch_cohere_stage_seconds_sum$'
+        as: omi_batch_cohere_gpu_busy_seconds
+      metricsQuery: 'sum by (namespace) (rate(omi_batch_cohere_stage_seconds_sum{<<.LabelMatchers>>,stage="worker_flight"}[5m]))'
   custom:
     # Direct pod scrape below owns namespace/pod labels; do not aggregate the
     # batch queue into one global value or silently fall back to zero.

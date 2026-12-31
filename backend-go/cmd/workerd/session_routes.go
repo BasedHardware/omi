@@ -116,7 +116,7 @@ func (c *routeCollector) Collect(ch chan<- prometheus.Metric) {
 	for _, row := range rows {
 		depth[row.Route] = row
 	}
-	for _, route := range []session.Route{session.Soniox, session.Modulate, session.GPU} {
+	for _, route := range []session.Route{session.Soniox, session.Modulate, session.GPU, session.Cohere} {
 		v := depth[route]
 		ch <- prometheus.MustNewConstMetric(c.pending, prometheus.GaugeValue, float64(v.Pending), string(route))
 		ch <- prometheus.MustNewConstMetric(c.reserved, prometheus.GaugeValue, float64(v.Reserved), string(route))
