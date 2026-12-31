@@ -64,8 +64,6 @@ backend-main:http:GET:/v1/action-items/pending-sync
 backend-main:http:GET:/v1/action-items/search
 backend-main:http:GET:/v1/action-items/shared/{token}
 backend-main:http:GET:/v1/action-items/{action_item_id}
-backend-main:http:GET:/v1/admin/fair-use/case/{case_ref}
-backend-main:http:GET:/v1/admin/fair-use/flagged
 backend-main:http:GET:/v1/admin/fair-use/user/{uid}
 backend-main:http:GET:/v1/agent/tools
 backend-main:http:GET:/v1/announcements/pending
@@ -113,7 +111,6 @@ backend-main:http:GET:/v1/dev/user/goals/{goal_id}/history
 backend-main:http:GET:/v1/dev/user/memories
 backend-main:http:GET:/v1/dev/user/memories/vector/search
 backend-main:http:GET:/v1/fair-use/case/{case_ref}/status
-backend-main:http:GET:/v1/fair-use/status
 backend-main:http:GET:/v1/focus-sessions
 backend-main:http:GET:/v1/focus-stats
 backend-main:http:GET:/v1/folders
@@ -196,7 +193,6 @@ backend-main:http:GET:/v1/users/people
 backend-main:http:GET:/v1/users/people/{person_id}
 backend-main:http:GET:/v1/wrapped/{year}
 backend-main:http:GET:/v1/x/connection-status
-backend-main:http:GET:/v1/x/oauth-url
 backend-main:http:GET:/v1/x/oauth/callback
 backend-main:http:GET:/v1/x/posts
 backend-main:http:GET:/v2/apps
@@ -397,7 +393,6 @@ backend-main:http:POST:/v1/users/private-cloud-sync
 backend-main:http:POST:/v1/users/store-recording-permission
 backend-main:http:POST:/v1/users/training-data-opt-in
 backend-main:http:POST:/v1/wrapped/{year}/generate
-backend-main:http:POST:/v1/x/disconnect
 backend-main:http:POST:/v1/x/sync
 backend-main:http:POST:/v2/audio-merge-jobs/run
 backend-main:http:POST:/v2/chat-sessions

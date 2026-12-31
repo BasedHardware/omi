@@ -1402,7 +1402,6 @@ tests/unit/test_conversation_tools_sanitization.py	2.0
 tests/unit/test_cutover_evidence_readiness.py	2.0
 tests/unit/test_daily_notification_timezone_selection.py	2.0
 tests/unit/test_daily_summary_visibility_guard.py	2.0
-tests/unit/test_fair_use_flagged_limit_clamp.py	2.0
 tests/unit/test_firestore_fake_contract.py	2.0
 tests/unit/test_firestore_read_ops_cache.py	2.0
 tests/unit/test_focus_session_delete_guard.py	2.0

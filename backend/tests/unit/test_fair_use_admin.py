@@ -1,5 +1,4 @@
 import inspect
-from unittest.mock import MagicMock
 
 import pytest
 from fastapi import HTTPException
@@ -45,18 +44,3 @@ def test_verify_admin_key_header_is_required_in_signature():
     assert isinstance(param.default, Header)
     assert param.default.alias == 'X-Admin-Key'
     assert param.default.default is PydanticUndefined or param.default.default is ...
-
-
-def test_get_flagged_users_clamps_limits(monkeypatch):
-    """Confirm in-function clamping of limit to [1, 200]."""
-    mock_get_flagged = MagicMock(return_value=[{'uid': 'u1', 'stage': 'warning'}])
-    monkeypatch.setattr(fua.fair_use_db, 'get_flagged_users', mock_get_flagged)
-
-    # Test limit > 200 clamped to 200
-    res = fua.get_flagged_users(admin_id='admin:test', stage='warning', limit=500)
-    mock_get_flagged.assert_called_with(stage_filter='warning', limit=200)
-    assert res['users'] == [{'uid': 'u1', 'stage': 'warning'}]
-
-    # Test limit < 1 clamped to 1
-    fua.get_flagged_users(admin_id='admin:test', stage=None, limit=-10)
-    mock_get_flagged.assert_called_with(stage_filter=None, limit=1)

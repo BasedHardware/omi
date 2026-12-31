@@ -18,11 +18,6 @@ import pytest
 _state_store = {}
 _events = []
 
-# Stand-in for ``database._client.db`` consumed by the admin router's case-lookup
-# endpoints. The autouse fixture patches ``routers.fair_use_admin.db`` to this mock
-# so individual tests can drive ``collection_group`` via ``patch.object``.
-_fake_db = MagicMock()
-
 os.environ['FAIR_USE_ENABLED'] = 'true'
 os.environ['FAIR_USE_DAILY_SPEECH_MS'] = '10000'
 os.environ['FAIR_USE_3DAY_SPEECH_MS'] = '20000'
@@ -38,7 +33,6 @@ import utils.fair_use as fair_use
 
 # Import the router
 from routers.fair_use_admin import router as admin_router
-from utils.other.endpoints import get_current_user_uid
 
 app = FastAPI()
 app.include_router(admin_router)
@@ -64,12 +58,6 @@ def _cleanup():
 
 @pytest.fixture(autouse=True)
 def cleanup(monkeypatch):
-    """Install in-memory fakes for ``database.fair_use`` and patch the admin router's ``db``.
-
-    Replaces the former module-scope ``sys.modules`` stubs with fixture-scoped
-    ``monkeypatch.setattr`` (the sanctioned Tier-2 seam). Test bodies and assertions
-    are unchanged.
-    """
     monkeypatch.setattr(_fair_use_db_module, 'get_fair_use_state', lambda uid: _state_store.get(uid, {}))
     monkeypatch.setattr(
         _fair_use_db_module, 'update_fair_use_state', lambda uid, u: _state_store.setdefault(uid, {}).update(u)
@@ -93,8 +81,6 @@ def cleanup(monkeypatch):
     monkeypatch.setattr(
         _fair_use_db_module, 'reset_fair_use_state', lambda uid, admin_uid='': _state_store.pop(uid, None)
     )
-    monkeypatch.setattr(_fair_use_db_module, 'get_flagged_users', lambda stage_filter=None, limit=50: [])
-    monkeypatch.setattr(_admin_module, 'db', _fake_db)
 
     _cleanup()
     yield
@@ -104,23 +90,14 @@ def cleanup(monkeypatch):
 class TestAdminEndpoints:
     """Test admin fair-use endpoints."""
 
-    def test_get_flagged_users(self):
-        """GET /v1/admin/fair-use/flagged returns users list."""
-        resp = client.get('/v1/admin/fair-use/flagged', headers=ADMIN_HEADERS)
-        assert resp.status_code == 200
-        data = resp.json()
-        assert 'users' in data
-        assert 'fair_use_enabled' in data
-        assert data['fair_use_enabled'] is True
-
-    def test_flagged_users_requires_admin_key(self):
+    def test_user_detail_requires_admin_key(self):
         """GET without admin key should 422 (missing header)."""
-        resp = client.get('/v1/admin/fair-use/flagged')
+        resp = client.get(f'/v1/admin/fair-use/user/{TEST_UID}')
         assert resp.status_code == 422
 
-    def test_flagged_users_rejects_bad_key(self):
+    def test_user_detail_rejects_bad_key(self):
         """GET with wrong admin key should 403."""
-        resp = client.get('/v1/admin/fair-use/flagged', headers={'X-Admin-Key': 'wrong'})
+        resp = client.get(f'/v1/admin/fair-use/user/{TEST_UID}', headers={'X-Admin-Key': 'wrong'})
         assert resp.status_code == 403
 
     def test_get_user_detail(self):
@@ -177,88 +154,6 @@ class TestAdminEndpoints:
         assert state['restrict_until'] is None
 
 
-class TestUserFacingEndpoint:
-    """Test the user-facing /v1/fair-use/status endpoint."""
-
-    def test_status_returns_speech_hours(self):
-        """User can see their own fair-use status."""
-        fair_use.record_speech_ms(TEST_UID, 5000)
-
-        # Patch get_current_user_uid to return our test uid
-        app.dependency_overrides[get_current_user_uid] = lambda: TEST_UID
-        resp = client.get('/v1/fair-use/status')
-        app.dependency_overrides.pop(get_current_user_uid, None)
-
-        assert resp.status_code == 200
-        data = resp.json()
-        assert data['stage'] == 'none'
-        assert 'speech_hours_today' in data
-        assert 'message' in data
-        assert 'normal limits' in data['message']
-
-    def test_status_shows_warning_message(self):
-        """Warning stage shows appropriate message."""
-        _state_store[TEST_UID] = {'stage': 'warning'}
-
-        app.dependency_overrides[get_current_user_uid] = lambda: TEST_UID
-        resp = client.get('/v1/fair-use/status')
-        app.dependency_overrides.pop(get_current_user_uid, None)
-
-        assert resp.status_code == 200
-        data = resp.json()
-        assert data['stage'] == 'warning'
-        assert 'personal conversations' in data['message']
-
-    def test_status_includes_dg_budget(self):
-        """Status response includes dg_budget fields."""
-        app.dependency_overrides[get_current_user_uid] = lambda: TEST_UID
-        resp = client.get('/v1/fair-use/status')
-        app.dependency_overrides.pop(get_current_user_uid, None)
-
-        assert resp.status_code == 200
-        data = resp.json()
-        assert 'dg_budget' in data
-        budget = data['dg_budget']
-        assert 'daily_limit_ms' in budget
-        assert 'used_ms' in budget
-        assert 'remaining_ms' in budget
-        assert 'exhausted' in budget
-        assert 'resets_at' in budget
-
-    def test_status_shows_restrict_message(self):
-        """Restrict stage shows support contact info."""
-        _state_store[TEST_UID] = {
-            'stage': 'restrict',
-            'restrict_until': datetime.utcnow() + timedelta(days=1),
-        }
-
-        app.dependency_overrides[get_current_user_uid] = lambda: TEST_UID
-        resp = client.get('/v1/fair-use/status')
-        app.dependency_overrides.pop(get_current_user_uid, None)
-
-        assert resp.status_code == 200
-        data = resp.json()
-        assert data['stage'] == 'restrict'
-        assert 'team@basedhardware.com' in data['message']
-
-    def test_status_naturally_expired_restriction_reports_throttle(self):
-        _state_store[TEST_UID] = {
-            'stage': 'restrict',
-            'restrict_until': datetime.utcnow() - timedelta(seconds=1),
-        }
-
-        app.dependency_overrides[get_current_user_uid] = lambda: TEST_UID
-        resp = client.get('/v1/fair-use/status')
-        app.dependency_overrides.pop(get_current_user_uid, None)
-
-        assert resp.status_code == 200
-        data = resp.json()
-        assert data['stage'] == 'throttle'
-        assert 'not limited right now' in data['message']
-        assert _state_store[TEST_UID]['stage'] == 'throttle'
-        assert _state_store[TEST_UID]['restrict_until'] is None
-
-
 class TestPublicCaseStatusEndpoint:
     """Test the unauthenticated public case status lookup."""
 
@@ -273,7 +168,7 @@ class TestPublicCaseStatusEndpoint:
             }
         )
 
-        # Mock the Firestore collection_group query
+        # Mock the case snapshot returned by the query helper
         mock_doc = MagicMock()
         mock_doc.to_dict.return_value = {
             'case_ref': 'FU-AABBCCDDEEFF',
@@ -281,8 +176,8 @@ class TestPublicCaseStatusEndpoint:
         }
         mock_doc.reference.path = f'users/{TEST_UID}/fair_use_events/evt-1'
 
-        with patch.object(_fake_db, 'collection_group') as mock_cg:
-            mock_cg.return_value.where.return_value.limit.return_value.stream.return_value = [mock_doc]
+        with patch.object(_admin_module, 'find_fair_use_case_snapshots') as find_cases:
+            find_cases.return_value = [mock_doc]
             resp = client.get('/v1/fair-use/case/FU-AABBCCDDEEFF/status')
 
         assert resp.status_code == 200
@@ -300,16 +195,16 @@ class TestPublicCaseStatusEndpoint:
 
     def test_invalid_case_ref_returns_404(self):
         """Unknown case ref returns 404."""
-        with patch.object(_fake_db, 'collection_group') as mock_cg:
-            mock_cg.return_value.where.return_value.limit.return_value.stream.return_value = []
+        with patch.object(_admin_module, 'find_fair_use_case_snapshots') as find_cases:
+            find_cases.return_value = []
             resp = client.get('/v1/fair-use/case/FU-DOESNOTEXIST/status')
 
         assert resp.status_code == 404
 
     def test_no_auth_required(self):
         """Public endpoint works without any auth headers."""
-        with patch.object(_fake_db, 'collection_group') as mock_cg:
-            mock_cg.return_value.where.return_value.limit.return_value.stream.return_value = []
+        with patch.object(_admin_module, 'find_fair_use_case_snapshots') as find_cases:
+            find_cases.return_value = []
             resp = client.get('/v1/fair-use/case/FU-ANYTHING/status')
 
         # Should get 404 (not found), NOT 401/403/422 (auth error)
@@ -382,8 +277,8 @@ class TestPublicEndpointRateLimit:
 
         ep_mod.cached.clear()
 
-        with patch.object(_fake_db, 'collection_group') as mock_cg:
-            mock_cg.return_value.where.return_value.limit.return_value.stream.return_value = []
+        with patch.object(_admin_module, 'find_fair_use_case_snapshots') as find_cases:
+            find_cases.return_value = []
             # First 10 should succeed (404 = not found, but not rate-limited)
             for i in range(10):
                 resp = client.get(f'/v1/fair-use/case/FU-BURST{i:04d}/status')

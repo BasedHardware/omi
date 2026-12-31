@@ -34,12 +34,6 @@ DEFAULT_DEEP_LINK = 'omi://x/callback'
 X_POST_KINDS = (x_posts_db.KIND_TWEET, x_posts_db.KIND_BOOKMARK, x_posts_db.KIND_LIKE)
 
 
-class OAuthUrlResponse(BaseModel):
-    success: bool
-    auth_url: Optional[str] = None
-    error: Optional[str] = None
-
-
 class XConnectionStatusResponse(BaseModel):
     """X integration connection status for the current user."""
 
@@ -63,34 +57,10 @@ class XSyncResponse(BaseModel):
     error: Optional[str] = Field(default=None, description='Error code on failure (not_connected|fetch_failed).')
 
 
-class XDisconnectResponse(BaseModel):
-    """Ack for disconnecting the X integration."""
-
-    success: bool = Field(description='Whether the disconnect succeeded.')
-
-
 class XPostsResponse(BaseModel):
     """List of the user's synced X posts."""
 
     posts: List[Dict[str, Any]] = Field(description='Synced X posts, newest first.')
-
-
-@router.get('/v1/x/oauth-url', response_model=OAuthUrlResponse, tags=['x'])
-def x_oauth_url(
-    success_redirect_url: Optional[str] = Query(None),
-    uid: str = Depends(auth.get_current_user_uid),
-):
-    if not x_connector.is_oauth_configured():
-        return OAuthUrlResponse(success=False, error='x_oauth_not_configured')
-    try:
-        url = x_connector.build_authorize_url(uid, success_redirect_url=success_redirect_url)
-        return OAuthUrlResponse(success=True, auth_url=url)
-    except ValueError:
-        # A rejected redirect target is a client error, not an internal one.
-        return OAuthUrlResponse(success=False, error='invalid_redirect_url')
-    except Exception as e:
-        logger.error(f'x_oauth_url failed for uid={uid} error_class={type(e).__name__}')
-        return OAuthUrlResponse(success=False, error='internal_error')
 
 
 def _redirect_html(deep_link: str, ok: bool, message: str) -> HTMLResponse:
@@ -178,9 +148,3 @@ def list_x_posts(
 @router.post('/v1/x/sync', tags=['x'], response_model=XSyncResponse)
 async def x_sync(uid: str = Depends(auth.get_current_user_uid)):
     return await x_connector.sync_x_for_user(uid)
-
-
-@router.post('/v1/x/disconnect', tags=['x'], response_model=XDisconnectResponse)
-def x_disconnect(uid: str = Depends(auth.get_current_user_uid)):
-    x_connector.disconnect(uid)
-    return {'success': True}

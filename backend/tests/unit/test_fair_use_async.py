@@ -9,7 +9,6 @@ import pytest
 import routers.fair_use_admin as fair_use_admin_mod
 import utils.fair_use as fair_use_mod
 from models.fair_use import SoftCapTrigger
-from models.users import PlanType
 
 # Fake database.fair_use module. Referenced directly by some test bodies, and
 # patched onto the real fair_use module per-test by the autouse fixture below.
@@ -19,7 +18,6 @@ _fair_use_db.get_fair_use_state = MagicMock(return_value={})
 _fair_use_db.update_fair_use_state = MagicMock()
 _fair_use_db.create_fair_use_event = MagicMock(return_value='evt-1')
 _fair_use_db.get_violation_counts = MagicMock(return_value={'violation_count_7d': 0, 'violation_count_30d': 0})
-_fair_use_db.get_flagged_users = MagicMock(return_value=[])
 _fair_use_db.get_fair_use_events = MagicMock(return_value=[{'case_ref': 'FU-TEST01'}])
 _fair_use_db.resolve_fair_use_event = MagicMock()
 _fair_use_db.reset_fair_use_state = MagicMock()
@@ -271,119 +269,6 @@ class TestHardRestrictBoundary:
         mock_speech.return_value = {'daily_ms': 7200000, 'three_day_ms': 28800000, 'weekly_ms': 36000000}
 
         assert fair_use_mod.is_hard_restricted('user1') is False
-
-
-class TestFairUseStatusRestrictionExpiry:
-    def setup_method(self):
-        _reset()
-        _fair_use_db.get_fair_use_state.reset_mock()
-        _fair_use_db.update_fair_use_state.reset_mock()
-
-    @staticmethod
-    def _dg_budget():
-        return {
-            'daily_limit_ms': 0,
-            'used_ms': 0,
-            'remaining_ms': 0,
-            'exhausted': False,
-            'resets_at': None,
-        }
-
-    def test_status_normalizes_naturally_expired_restriction_with_one_state_read(self):
-        _fair_use_db.get_fair_use_state.return_value = {
-            'stage': 'restrict',
-            'restrict_until': datetime.utcnow() - timedelta(seconds=1),
-            'last_case_ref': 'FU-EXPIRED',
-        }
-
-        with patch.object(fair_use_admin_mod, 'fair_use_db', _fair_use_db), patch.object(
-            fair_use_admin_mod,
-            'get_rolling_speech_ms',
-            return_value={'daily_ms': 0, 'three_day_ms': 0, 'weekly_ms': 0},
-        ), patch.object(fair_use_admin_mod, 'get_dg_budget_status', return_value=self._dg_budget()):
-            result = fair_use_admin_mod.get_my_fair_use_status('user1')
-
-        assert result['stage'] == 'throttle'
-        assert 'not limited right now' in result['message']
-        _fair_use_db.get_fair_use_state.assert_called_once_with('user1')
-        _fair_use_db.update_fair_use_state.assert_called_once()
-        uid, updates = _fair_use_db.update_fair_use_state.call_args.args
-        assert uid == 'user1'
-        assert updates['stage'] == 'throttle'
-        assert updates['restrict_until'] is None
-        assert updates['throttle_until'] == updates['stage_entered_at'] + timedelta(days=7)
-
-    def test_status_preserves_active_restriction_with_one_state_read(self):
-        _fair_use_db.get_fair_use_state.return_value = {
-            'stage': 'restrict',
-            'restrict_until': datetime.utcnow() + timedelta(days=1),
-            'last_case_ref': 'FU-ACTIVE',
-        }
-
-        with patch.object(fair_use_admin_mod, 'fair_use_db', _fair_use_db), patch.object(
-            fair_use_admin_mod,
-            'get_rolling_speech_ms',
-            return_value={'daily_ms': 0, 'three_day_ms': 0, 'weekly_ms': 0},
-        ), patch.object(fair_use_admin_mod, 'get_dg_budget_status', return_value=self._dg_budget()):
-            result = fair_use_admin_mod.get_my_fair_use_status('user1')
-
-        assert result['stage'] == 'restrict'
-        assert 'temporarily limited' in result['message']
-        _fair_use_db.get_fair_use_state.assert_called_once_with('user1')
-        _fair_use_db.update_fair_use_state.assert_not_called()
-
-
-class TestFairUseStatusPlanLimits:
-    """The status screen must show the limits the account is held to, and those depend on its plan."""
-
-    HOUR = 3600000
-
-    def setup_method(self):
-        _reset()
-        _fair_use_db.get_fair_use_state.return_value = {'stage': 'none'}
-
-    def _status(self, subscription):
-        lookup = (
-            {'side_effect': subscription} if isinstance(subscription, Exception) else {'return_value': subscription}
-        )
-        speech = {'daily_ms': self.HOUR, 'three_day_ms': 4 * self.HOUR, 'weekly_ms': 12 * self.HOUR}
-        with patch.object(fair_use_admin_mod, 'fair_use_db', _fair_use_db), patch.object(
-            fair_use_mod.users_db, 'get_existing_user_subscription', **lookup
-        ), patch.object(fair_use_admin_mod, 'get_rolling_speech_ms', return_value=speech), patch.object(
-            fair_use_admin_mod, 'get_dg_budget_status', return_value=TestFairUseStatusRestrictionExpiry._dg_budget()
-        ):
-            return fair_use_admin_mod.get_my_fair_use_status('user1')
-
-    def _assert_limits(self, result, caps_ms):
-        daily, three_day, weekly = (cap / self.HOUR for cap in caps_ms)
-        assert result['limits'] == {'daily_hours': daily, 'three_day_hours': three_day, 'weekly_hours': weekly}
-        assert result['usage_pct'] == {
-            'daily': round(1 / daily * 100, 1),
-            'three_day': round(4 / three_day * 100, 1),
-            'weekly': round(12 / weekly * 100, 1),
-        }
-
-    @pytest.mark.parametrize('plan', [PlanType.unlimited, PlanType.unlimited_v2])
-    def test_unlimited_plans_see_their_raised_limits(self, plan):
-        self._assert_limits(
-            self._status(SimpleNamespace(plan=plan)),
-            (
-                fair_use_mod.FAIR_USE_DAILY_SPEECH_MS_UNLIMITED,
-                fair_use_mod.FAIR_USE_3DAY_SPEECH_MS_UNLIMITED,
-                fair_use_mod.FAIR_USE_WEEKLY_SPEECH_MS_UNLIMITED,
-            ),
-        )
-
-    @pytest.mark.parametrize('subscription', [SimpleNamespace(plan=PlanType.basic), None, RuntimeError('unavailable')])
-    def test_everyone_else_sees_the_default_limits(self, subscription):
-        self._assert_limits(
-            self._status(subscription),
-            (
-                fair_use_mod.FAIR_USE_DAILY_SPEECH_MS,
-                fair_use_mod.FAIR_USE_3DAY_SPEECH_MS,
-                fair_use_mod.FAIR_USE_WEEKLY_SPEECH_MS,
-            ),
-        )
 
 
 class TestAdminSetStageRestrictExpiry:

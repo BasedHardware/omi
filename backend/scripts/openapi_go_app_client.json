@@ -1144,6 +1144,141 @@
         "title": "EvidenceScope",
         "type": "string"
       },
+      "FairUseDailyGenerationsBudgetResponse": {
+        "properties": {
+          "daily_limit_ms": {
+            "title": "Daily Limit Ms",
+            "type": "integer"
+          },
+          "exhausted": {
+            "title": "Exhausted",
+            "type": "boolean"
+          },
+          "remaining_ms": {
+            "title": "Remaining Ms",
+            "type": "integer"
+          },
+          "resets_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resets At"
+          },
+          "used_ms": {
+            "title": "Used Ms",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "daily_limit_ms",
+          "used_ms",
+          "remaining_ms",
+          "exhausted"
+        ],
+        "title": "FairUseDailyGenerationsBudgetResponse",
+        "type": "object"
+      },
+      "FairUseLimitsResponse": {
+        "properties": {
+          "daily_hours": {
+            "title": "Daily Hours",
+            "type": "number"
+          },
+          "three_day_hours": {
+            "title": "Three Day Hours",
+            "type": "number"
+          },
+          "weekly_hours": {
+            "title": "Weekly Hours",
+            "type": "number"
+          }
+        },
+        "required": [
+          "daily_hours",
+          "three_day_hours",
+          "weekly_hours"
+        ],
+        "title": "FairUseLimitsResponse",
+        "type": "object"
+      },
+      "FairUseStatusResponse": {
+        "properties": {
+          "case_ref": {
+            "title": "Case Ref",
+            "type": "string"
+          },
+          "dg_budget": {
+            "$ref": "#/components/schemas/FairUseDailyGenerationsBudgetResponse"
+          },
+          "limits": {
+            "$ref": "#/components/schemas/FairUseLimitsResponse"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "speech_hours_3day": {
+            "title": "Speech Hours 3Day",
+            "type": "number"
+          },
+          "speech_hours_today": {
+            "title": "Speech Hours Today",
+            "type": "number"
+          },
+          "speech_hours_weekly": {
+            "title": "Speech Hours Weekly",
+            "type": "number"
+          },
+          "stage": {
+            "title": "Stage",
+            "type": "string"
+          },
+          "usage_pct": {
+            "$ref": "#/components/schemas/FairUseUsagePctResponse"
+          }
+        },
+        "required": [
+          "stage",
+          "case_ref",
+          "speech_hours_today",
+          "speech_hours_3day",
+          "speech_hours_weekly",
+          "limits",
+          "usage_pct",
+          "dg_budget",
+          "message"
+        ],
+        "title": "FairUseStatusResponse",
+        "type": "object"
+      },
+      "FairUseUsagePctResponse": {
+        "properties": {
+          "daily": {
+            "title": "Daily",
+            "type": "number"
+          },
+          "three_day": {
+            "title": "Three Day",
+            "type": "number"
+          },
+          "weekly": {
+            "title": "Weekly",
+            "type": "number"
+          }
+        },
+        "required": [
+          "daily",
+          "three_day",
+          "weekly"
+        ],
+        "title": "FairUseUsagePctResponse",
+        "type": "object"
+      },
       "FirmwareVersionResponse": {
         "properties": {
           "changelog": {
@@ -4404,6 +4539,84 @@
         "summary": "Get Entities",
         "tags": [
           "entity_pages"
+        ]
+      }
+    },
+    "/v1/fair-use/status": {
+      "get": {
+        "description": "User-facing endpoint: see your own fair-use status and speech usage.",
+        "operationId": "get_my_fair_use_status_v1_fair_use_status_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FairUseStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Get My Fair Use Status",
+        "tags": [
+          "fair_use"
         ]
       }
     },

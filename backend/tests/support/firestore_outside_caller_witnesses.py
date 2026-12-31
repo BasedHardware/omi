@@ -42,10 +42,6 @@ def _run_release_models(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture)
     trial(capture, desktop_tts_updates_router._release_models)
 
 
-def _run_lookup_case(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
-    trial(capture, fair_use_admin_router.lookup_case, 'case-1', admin_id='admin-1')
-
-
 def _run_public_case_status(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
     trial(capture, fair_use_admin_router.get_public_case_status, 'case-1')
 
@@ -100,14 +96,6 @@ WITNESSES: dict[str, CallerWitness] = {
             ('request',),
             1,
             _run_release_models,
-        ),
-        CallerWitness(
-            'routers/fair_use_admin.py:lookup_case:database.serving_query_reads.find_fair_use_case_snapshots',
-            'database.serving_query_reads.find_fair_use_case_snapshots',
-            'routers.fair_use_admin.find_fair_use_case_snapshots',
-            ('request',),
-            1,
-            _run_lookup_case,
         ),
         CallerWitness(
             'routers/fair_use_admin.py:get_public_case_status:database.serving_query_reads.find_fair_use_case_snapshots',

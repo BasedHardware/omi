@@ -151,17 +151,14 @@ def test_dwell_and_decay_metrics_on_read(state_store):
 )
 def test_status_endpoint_returns_persisted_decayed_stage(state_store, monkeypatch, stage, expected, message):
     state_store[PATH] = {'stage': stage, f'{stage}_until': datetime.now(timezone.utc) - PERIOD}
-    monkeypatch.setattr(admin, 'get_rolling_speech_ms', lambda uid: {})
-    monkeypatch.setattr(
-        admin,
-        'get_dg_budget_status',
-        lambda uid: {'daily_limit_ms': 0, 'used_ms': 0, 'remaining_ms': 0, 'exhausted': False},
-    )
+    doc = MagicMock()
+    doc.reference.path = 'users/decay-user/fair_use_events/event'
+    doc.to_dict.return_value = {}
+    monkeypatch.setattr(admin, 'find_fair_use_case_snapshots', lambda case_ref: [doc])
     app = FastAPI()
     app.include_router(admin.router)
-    app.dependency_overrides[admin.get_current_user_uid] = lambda: 'decay-user'
     with TestClient(app) as http:
-        response = http.get('/v1/fair-use/status')
+        response = http.get('/v1/fair-use/case/FU-DECAY/status')
         assert response.status_code == 200
         assert response.json()['stage'] == expected
         assert message in response.json()['message']

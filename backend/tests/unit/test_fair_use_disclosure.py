@@ -1,7 +1,5 @@
 """Support reads of a fair-use event never return what the classifier wrote about a conversation."""
 
-from types import SimpleNamespace
-
 import pytest
 
 import routers.fair_use_admin as fua
@@ -11,24 +9,16 @@ SCORES = dict(misuse_score=0.8, usage_type='audiobook', confidence=0.9, model='f
 CASE = dict(case_ref='FU-1', previous_stage='none', new_stage='warning', admin_notes='checked')
 
 
-@pytest.fixture(params=['user', 'case'])
-def read(request, monkeypatch):
+@pytest.fixture
+def read(monkeypatch):
     """Store one event with this classifier output, then read it through a real endpoint."""
 
     def run(classifier):
         event = {**CASE, 'classifier': classifier}
-        if request.param == 'user':
-            monkeypatch.setattr(fua.fair_use_db, 'get_fair_use_state', lambda uid: {})
-            monkeypatch.setattr(fua.fair_use_db, 'get_fair_use_events', lambda uid, limit: [event])
-            monkeypatch.setattr(fua, 'get_rolling_speech_ms', lambda uid: {})
-            [result] = fua.get_user_fair_use_detail(UID, admin_id='admin:test')['events']
-        else:
-            doc = SimpleNamespace(
-                id='e1', to_dict=lambda: event, reference=SimpleNamespace(path=f'users/{UID}/fair_use_events/e1')
-            )
-            monkeypatch.setattr(fua, 'find_fair_use_case_snapshots', lambda case_ref: [doc])
-            result = fua.lookup_case('FU-1', admin_id='admin:test')
-            assert (result.pop('uid'), result.pop('event_id')) == (UID, 'e1')
+        monkeypatch.setattr(fua.fair_use_db, 'get_fair_use_state', lambda uid: {})
+        monkeypatch.setattr(fua.fair_use_db, 'get_fair_use_events', lambda uid, limit: [event])
+        monkeypatch.setattr(fua, 'get_rolling_speech_ms', lambda uid: {})
+        [result] = fua.get_user_fair_use_detail(UID, admin_id='admin:test')['events']
         assert 'SECRET' not in str(result)
         classifier = result.pop('classifier')
         assert result == CASE
