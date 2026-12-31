@@ -2,6 +2,8 @@ package memorystore
 
 import (
 	"encoding/json"
+	"errors"
+	"slices"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
@@ -111,4 +113,50 @@ func blockLinks(row fields, add func(any)) {
 			}
 		})
 	}
+}
+
+type markerReader interface {
+	ScanChildren([]string, docstore.GroupScan) ([]docstore.ScanRow, error)
+	GetMasked(string, []string, []string) ([]docstore.Snapshot, error)
+}
+
+// An empty collection proves absence for the page. Otherwise GetMasked
+// groups up to 30 IDs per query in the same fenced snapshot.
+func (w *reviewWalk) deletedLinks(tx markerReader, ids []string) (docstore.DeletedSet, error) {
+	const collection = "deleted_conversations"
+	ids = slices.DeleteFunc(ids, func(id string) bool { return !docstore.StorableID(id) })
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+	if len(ids) == 0 {
+		return docstore.DeletedSet{}, nil
+	}
+	mask := []string{"id"}
+	if len(ids) > 1 {
+		if w.markerReadsLeft < 1 {
+			return nil, docstore.ErrDeletionsUnread
+		}
+		w.markerReadsLeft--
+		probe, err := tx.ScanChildren(nil, docstore.GroupScan{Collection: collection, Fields: mask, Limit: 1})
+		if err != nil {
+			return nil, errors.Join(docstore.ErrDeletionsUnread, err)
+		}
+		if len(probe) == 0 {
+			return docstore.DeletedSet{}, nil
+		}
+	}
+	if len(ids) > w.markerReadsLeft {
+		return nil, docstore.ErrDeletionsUnread
+	}
+	w.markerReadsLeft -= len(ids)
+	markers, err := tx.GetMasked(collection, ids, mask)
+	if err != nil {
+		return nil, errors.Join(docstore.ErrDeletionsUnread, err)
+	}
+	removed := make(docstore.DeletedSet)
+	for i, marker := range markers {
+		if marker.Exists {
+			removed[ids[i]] = true
+		}
+	}
+	return removed, nil
 }

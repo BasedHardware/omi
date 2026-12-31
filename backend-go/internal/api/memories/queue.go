@@ -18,24 +18,18 @@ type ReviewQueue interface {
 	ListReviews(context.Context, apix.Call, ReviewQuery) ([]map[string]any, error)
 }
 
+// ReviewUnavailable identifies retryable queue projection failures.
+const ReviewUnavailable apix.Reason = "review_queue_unavailable"
+
 // ReviewQueueUnit repairs stale candidates and tracks sparse rows even on GET.
 func ReviewQueueUnit(store ReviewQueue) apix.Unit {
 	p := apix.FirstPartyReadPolicy(apix.DomainMemories, []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID},
 		apix.RateLimit{Name: "memories:review", Subject: apix.SubjectUID, Max: 120, Window: time.Hour, Outage: apix.OutageAllow})
 	p.Effect = apix.EffectMutation
 	p.AuthActivity = apix.AuthWithActivityHooks
-	const unavailable apix.Reason = "review_queue_unavailable"
-	list := func(ctx context.Context, call apix.Call, q ReviewQuery) ([]map[string]any, error) {
-		rows, err := store.ListReviews(ctx, call, q)
-		if err != nil {
-			return nil, &apix.Error{Status: 503, Reason: unavailable, Header: map[string]string{"Retry-After": "2"},
-				Detail: map[string]string{"code": "conversation_processing_retryable", "message": "Conversation processing is temporarily unavailable. Please retry."}}
-		}
-		return rows, nil
-	}
 	r := apix.Route{Method: "GET", Pattern: "/v3/memories/review-queue", Policy: p,
-		Handle: apix.Typed(reviewQuery, list, func(rows []map[string]any) apix.Output { return apix.Output{Body: rows} })}
-	return apix.Unit{Name: "memory-review-writes", Reasons: []apix.Reason{unavailable}, Routes: []apix.Route{r}}
+		Handle: apix.Typed(reviewQuery, store.ListReviews, func(rows []map[string]any) apix.Output { return apix.Output{Body: rows} })}
+	return apix.Unit{Name: "memory-review-writes", Reasons: []apix.Reason{ReviewUnavailable}, Routes: []apix.Route{r}}
 }
 
 func reviewQuery(in apix.Input) (ReviewQuery, *apix.Error) {

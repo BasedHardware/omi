@@ -4,7 +4,9 @@ import (
 	"cmp"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
+	"iter"
 	"maps"
 	"path"
 	"slices"
@@ -20,6 +22,9 @@ const (
 	queueCollection = "memory_review_queue"
 	cursorSchema    = "memory_review_legacy_scan_cursor.v1"
 	reviewPage      = 100
+	repairBatch     = 200
+	// Share the existing deletion lookup ceiling across all ranked and legacy pages.
+	reviewMarkerBudget = 5000
 )
 
 // Queue reads the owner’s ranked and legacy review pages and repairs stale projections.
@@ -36,23 +41,33 @@ type repair struct {
 
 type reviewWalk struct {
 	memories.ReviewQuery
-	owner, cursor string
-	now           time.Time
-	rows          []map[string]any
-	seen          map[string]bool
-	repairs       []repair
-	clear         bool
-	next          string
+	owner, cursor   string
+	now             time.Time
+	rows            []map[string]any
+	seen            map[string]bool
+	repairs         []repair
+	markerReadsLeft int
+	clear           bool
+	next            string
 }
 
 // ListReviews fences writes and conditions each repair on the version that was projected.
 func (q Queue) ListReviews(ctx context.Context, call apix.Call, query memories.ReviewQuery) ([]map[string]any, error) {
+	rows, err := q.listReviews(ctx, call, query)
+	if err != nil && !errors.Is(err, docstore.ErrOwnerDeleting) && !errors.Is(err, context.Canceled) {
+		return nil, &apix.Error{Status: 503, Reason: memories.ReviewUnavailable, Header: map[string]string{"Retry-After": "2"},
+			Detail: map[string]string{"code": "conversation_processing_retryable", "message": "Conversation processing is temporarily unavailable. Please retry."}}
+	}
+	return rows, err
+}
+
+func (q Queue) listReviews(ctx context.Context, call apix.Call, query memories.ReviewQuery) ([]map[string]any, error) {
 	digest := sha256.Sum256([]byte(query.Status))
 	owner := call.Tenant()
 	var w reviewWalk
 	err := q.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
 		w = reviewWalk{
-			ReviewQuery: query, owner: owner, cursor: fmt.Sprintf("review_queue_legacy_scan_%x", digest[:8]),
+			ReviewQuery: query, markerReadsLeft: reviewMarkerBudget, owner: owner, cursor: fmt.Sprintf("review_queue_legacy_scan_%x", digest[:8]),
 			now: q.Clock.Now().UTC(), seen: map[string]bool{}, rows: []map[string]any{},
 		}
 		if err := w.ranked(tx); err != nil {
@@ -63,8 +78,8 @@ func (q Queue) ListReviews(ctx context.Context, call apix.Call, query memories.R
 	if err != nil {
 		return nil, err
 	}
-	if len(w.repairs) > 0 || w.clear || w.next != "" {
-		if err = q.docs.Fenced(ctx, call, w.owner, w.commit); err != nil {
+	for batch := range reviewBatches(w) {
+		if err = q.docs.Fenced(ctx, call, w.owner, batch.commit); err != nil {
 			return nil, err
 		}
 	}
@@ -171,6 +186,24 @@ func (w *reviewWalk) legacyPage(tx docstore.TenantReadTx, scan docstore.GroupSca
 	return page, nil
 }
 
+// Leave room for the cursor in the final transaction. Earlier chunks
+// can safely survive a later failure because each repair checks its version.
+func reviewBatches(w reviewWalk) iter.Seq[reviewWalk] {
+	return func(yield func(reviewWalk) bool) {
+		for len(w.repairs) >= repairBatch {
+			batch := w
+			batch.repairs, w.repairs = w.repairs[:repairBatch], w.repairs[repairBatch:]
+			batch.clear, batch.next = false, ""
+			if !yield(batch) {
+				return
+			}
+		}
+		if len(w.repairs) > 0 || w.clear || w.next != "" {
+			yield(w)
+		}
+	}
+}
+
 func (w *reviewWalk) commit(tx *docstore.Tx) error {
 	for _, r := range w.repairs {
 		ref, err := docstore.Doc("users", w.owner, queueCollection, r.id)
@@ -205,7 +238,7 @@ func (w *reviewWalk) project(tx docstore.TenantReadTx, rows []docstore.ScanRow, 
 		links[i] = append(reviewLinks(r.Fields), reviewLinks(sources[reviewID(r.Fields["fact_id"])].Fields)...)
 		ids = append(ids, links[i]...)
 	}
-	removed, err := tx.DeletedConversations(ids)
+	removed, err := w.deletedLinks(tx, ids)
 	if err != nil {
 		return err
 	}
