@@ -15955,7 +15955,7 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'Omi отмечает место каждого разговора, чтобы позже вы могли найти его по месту. Это можно изменить в настройках в любое время.';
+      'Omi использует ваше местоположение, чтобы отмечать, где проходили разговоры, и давать в чате локальные ответы (например, о погоде и местах рядом) с помощью ИИ и веб-поиска. Вы можете изменить это в любой момент в Настройках.';
 
   @override
   String get permissionPrimingLocationCta => 'Разрешить доступ к геопозиции';
@@ -18688,4 +18688,11 @@ class AppLocalizationsRu extends AppLocalizations {
   String homeLastUpdated(String time) {
     return 'Последнее обновление $time';
   }
+
+  @override
+  String get useLocationInChat => 'Использовать местоположение в чате';
+
+  @override
+  String get useLocationInChatDesc =>
+      'Делитесь своим местоположением с чатом Omi и веб-поиском, чтобы получать локальные ответы, например о погоде и местах рядом.';
 }

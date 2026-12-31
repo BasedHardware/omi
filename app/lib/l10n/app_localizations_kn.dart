@@ -15957,7 +15957,7 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'ಪ್ರತಿಯೊಂದು ಸಂಭಾಷಣೆ ನಡೆದ ಸ್ಥಳವನ್ನು Omi ದಾಖಲಿಸುತ್ತದೆ, ಹಾಗಾಗಿ ನಂತರ ಸ್ಥಳದ ಆಧಾರದಲ್ಲಿ ಅದನ್ನು ಹುಡುಕಬಹುದು. ಇದನ್ನು ಯಾವಾಗ ಬೇಕಾದರೂ ಸೆಟ್ಟಿಂಗ್‌ಗಳಲ್ಲಿ ಬದಲಾಯಿಸಬಹುದು.';
+      'Omi ನಿಮ್ಮ ಸ್ಥಳವನ್ನು ಸಂವಾದಗಳು ಎಲ್ಲಿ ನಡೆದವು ಎಂಬುದನ್ನು ಗುರುತಿಸಲು ಮತ್ತು AI ಮತ್ತು ವೆಬ್ ಹುಡುಕಾಟ ಬಳಸಿ ಚಾಟ್‌ನಲ್ಲಿ ಸ್ಥಳೀಯ ಉತ್ತರಗಳನ್ನು ನೀಡಲು (ಹವಾಮಾನ ಮತ್ತು ಹತ್ತಿರದ ಸ್ಥಳಗಳಂತಹವು) ಬಳಸುತ್ತದೆ. ಇದನ್ನು ನೀವು ಯಾವಾಗ ಬೇಕಾದರೂ ಸೆಟ್ಟಿಂಗ್‌ಗಳಲ್ಲಿ ಬದಲಾಯಿಸಬಹುದು.';
 
   @override
   String get permissionPrimingLocationCta => 'ಸ್ಥಳಕ್ಕೆ ಅನುಮತಿ ನೀಡಿ';
@@ -18688,4 +18688,11 @@ class AppLocalizationsKn extends AppLocalizations {
   String homeLastUpdated(String time) {
     return 'ಕೊನೆಯ ನವೀಕರಣ $time';
   }
+
+  @override
+  String get useLocationInChat => 'ಚಾಟ್‌ನಲ್ಲಿ ಸ್ಥಳವನ್ನು ಬಳಸಿ';
+
+  @override
+  String get useLocationInChatDesc =>
+      'ಹವಾಮಾನ ಮತ್ತು ಹತ್ತಿರದ ಸ್ಥಳಗಳಂತಹ ಸ್ಥಳೀಯ ಉತ್ತರಗಳಿಗಾಗಿ ನಿಮ್ಮ ಸ್ಥಳವನ್ನು Omi ಚಾಟ್ ಮತ್ತು ವೆಬ್ ಹುಡುಕಾಟದೊಂದಿಗೆ ಹಂಚಿಕೊಳ್ಳಿ.';
 }

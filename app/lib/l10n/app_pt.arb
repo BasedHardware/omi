@@ -4894,7 +4894,7 @@
     "localAudioKeepDays": "{days} dias",
     "permissionPrimingNotificationsSample": "A sua conversa com Sam: 3 ações de acompanhamento para enviar",
     "pairingConnectFailed": "Não foi possível ligar. Verifique se a luz está vermelha e se está junto ao telemóvel, ou escolha outro dispositivo.",
-    "permissionPrimingLocationBody": "O Omi regista onde decorreu cada conversa, para que a possa encontrar mais tarde pelo local. Pode alterar isto a qualquer momento nas Definições.",
+    "permissionPrimingLocationBody": "O Omi usa sua localização para registrar onde as conversas aconteceram e para dar respostas locais no chat (como clima e lugares próximos) usando IA e pesquisa na web. Você pode alterar isso a qualquer momento nas Configurações.",
     "firstMemoryListeningDevice": "A ouvir através do seu Omi",
     "deviceOnboardingEndConversationSaved": "Salvo. Nova conversa iniciada.",
     "permissionPrimingNotificationsCta": "Permitir notificações",
@@ -5578,5 +5578,7 @@
     "connectDotSetUp": "Configurar no Dot",
     "homeOfflineUpdated": "Offline · Atualizado em {time}",
     "homeCouldNotRefreshUpdated": "Não foi possível atualizar · Atualizado em {time}",
-    "homeLastUpdated": "Última atualização {time}"
+    "homeLastUpdated": "Última atualização {time}",
+    "useLocationInChat": "Usar localização no chat",
+    "useLocationInChatDesc": "Compartilhe sua localização com o chat do Omi e a pesquisa na web para obter respostas locais, como clima e lugares próximos."
 }

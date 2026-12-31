@@ -28020,7 +28020,7 @@ abstract class AppLocalizations {
   /// Body of the first-run location permission screen: why Omi uses location.
   ///
   /// In en, this message translates to:
-  /// **'Omi notes where each conversation happened, so you can find it later by place. You can change this anytime in Settings.'**
+  /// **'Omi uses your location to note where conversations happened and to give local answers in chat (like weather and nearby places) using AI and web search. You can change this anytime in Settings.'**
   String get permissionPrimingLocationBody;
 
   /// Button on the first-run location screen that opens the system permission prompt.
@@ -32456,6 +32456,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Last updated {time}'**
   String homeLastUpdated(String time);
+
+  /// Settings toggle label enabling device location in Omi chat.
+  ///
+  /// In en, this message translates to:
+  /// **'Use location in chat'**
+  String get useLocationInChat;
+
+  /// Settings toggle subtitle explaining how chat uses device location.
+  ///
+  /// In en, this message translates to:
+  /// **'Share your location with Omi chat and web search for local answers like weather and nearby places.'**
+  String get useLocationInChatDesc;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

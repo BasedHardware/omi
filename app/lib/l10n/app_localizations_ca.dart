@@ -15986,7 +15986,7 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'Omi anota on ha tingut lloc cada conversa perquè després la puguis trobar per lloc. Pots canviar-ho en qualsevol moment a Configuració.';
+      'Omi utilitza la vostra ubicació per prendre nota d\'on han tingut lloc les converses i per donar respostes locals al xat (com el temps i llocs propers) amb IA i cerques web. Podeu canviar-ho en qualsevol moment a Configuració.';
 
   @override
   String get permissionPrimingLocationCta => 'Permet l\'accés a la ubicació';
@@ -18733,4 +18733,11 @@ class AppLocalizationsCa extends AppLocalizations {
   String homeLastUpdated(String time) {
     return 'Darrera actualització $time';
   }
+
+  @override
+  String get useLocationInChat => 'Utilitza la ubicació al xat';
+
+  @override
+  String get useLocationInChatDesc =>
+      'Compartiu la vostra ubicació amb el xat d\'Omi i la cerca web per obtenir respostes locals com el temps i llocs propers.';
 }

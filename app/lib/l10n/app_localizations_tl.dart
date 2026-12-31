@@ -16037,7 +16037,7 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'Itinatala ng Omi kung saan naganap ang bawat pag-uusap para mahanap mo ito sa ibang pagkakataon ayon sa lugar. Puwede mo itong baguhin anumang oras sa Mga Setting.';
+      'Ginagamit ng Omi ang iyong lokasyon para itala kung saan naganap ang mga pag-uusap at para magbigay ng mga lokal na sagot sa chat (tulad ng panahon at mga kalapit na lugar) gamit ang AI at web search. Maaari mo itong palitan anumang oras sa Mga Setting.';
 
   @override
   String get permissionPrimingLocationCta => 'Payagan ang lokasyon';
@@ -18789,4 +18789,11 @@ class AppLocalizationsTl extends AppLocalizations {
   String homeLastUpdated(String time) {
     return 'Huling na-update $time';
   }
+
+  @override
+  String get useLocationInChat => 'Gamitin ang lokasyon sa chat';
+
+  @override
+  String get useLocationInChatDesc =>
+      'Ibahagi ang iyong lokasyon sa Omi chat at web search para sa mga lokal na sagot tulad ng panahon at mga kalapit na lugar.';
 }

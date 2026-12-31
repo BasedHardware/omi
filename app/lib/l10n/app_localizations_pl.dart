@@ -15952,7 +15952,7 @@ class AppLocalizationsPl extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'Omi zapisuje miejsce każdej rozmowy, aby można ją było później znaleźć według lokalizacji. Możesz to zmienić w dowolnym momencie w Ustawieniach.';
+      'Omi używa Twojej lokalizacji, aby zapisywać, gdzie odbywały się rozmowy, i udzielać lokalnych odpowiedzi na czacie (np. o pogodzie i pobliskich miejscach) za pomocą AI i wyszukiwania w internecie. Możesz to zmienić w każdej chwili w Ustawieniach.';
 
   @override
   String get permissionPrimingLocationCta => 'Zezwól na lokalizację';
@@ -18682,4 +18682,11 @@ class AppLocalizationsPl extends AppLocalizations {
   String homeLastUpdated(String time) {
     return 'Ostatnia aktualizacja $time';
   }
+
+  @override
+  String get useLocationInChat => 'Używaj lokalizacji na czacie';
+
+  @override
+  String get useLocationInChatDesc =>
+      'Udostępniaj swoją lokalizację czatowi Omi i wyszukiwaniu w internecie, aby otrzymywać lokalne odpowiedzi, takie jak pogoda i pobliskie miejsca.';
 }

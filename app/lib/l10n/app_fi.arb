@@ -4859,7 +4859,7 @@
     "localAudioKeepDays": "{days} päivää",
     "permissionPrimingNotificationsSample": "Keskustelusi Samin kanssa: 3 jatkotoimea lähetettävänä",
     "pairingConnectFailed": "Yhdistäminen epäonnistui. Tarkista, että valo on punainen ja laite on puhelimen vieressä, tai valitse toinen laite.",
-    "permissionPrimingLocationBody": "Omi merkitsee jokaisen keskustelun paikan, jotta löydät sen myöhemmin sijainnin perusteella. Voit muuttaa tätä milloin tahansa asetuksissa.",
+    "permissionPrimingLocationBody": "Omi käyttää sijaintiasi merkitsemään, missä keskustelut käytiin, ja antamaan chatissa paikallisia vastauksia (kuten sään ja lähipaikkoja) tekoälyn ja verkkohaun avulla. Voit muuttaa tämän milloin tahansa asetuksissa.",
     "firstMemoryListeningDevice": "Kuunnellaan Omin kautta",
     "deviceOnboardingEndConversationSaved": "Tallennettu. Uusi keskustelu alkoi.",
     "permissionPrimingNotificationsCta": "Salli ilmoitukset",
@@ -5543,5 +5543,7 @@
     "connectDotSetUp": "Määritä Dotissa",
     "homeOfflineUpdated": "Offline · Päivitetty {time}",
     "homeCouldNotRefreshUpdated": "Päivitys ei onnistunut · Päivitetty {time}",
-    "homeLastUpdated": "Viimeksi päivitetty {time}"
+    "homeLastUpdated": "Viimeksi päivitetty {time}",
+    "useLocationInChat": "Käytä sijaintia chatissa",
+    "useLocationInChatDesc": "Jaa sijaintisi Omi chatin ja verkkohaun kanssa, jotta saat paikallisia vastauksia, kuten sään ja lähipaikkoja."
 }

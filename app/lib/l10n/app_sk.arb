@@ -4859,7 +4859,7 @@
     "localAudioKeepDays": "{days} dní",
     "permissionPrimingNotificationsSample": "Vaša konverzácia so Samom: 3 následné kroky na odoslanie",
     "pairingConnectFailed": "Nepodarilo sa pripojiť. Skontrolujte, či svetlo svieti načerveno a či je zariadenie vedľa telefónu, alebo vyberte iné zariadenie.",
-    "permissionPrimingLocationBody": "Omi zaznamenáva, kde sa každá konverzácia odohrala, aby ste ju neskôr našli podľa miesta. Toto môžete kedykoľvek zmeniť v Nastaveniach.",
+    "permissionPrimingLocationBody": "Omi používa vašu polohu na zaznamenávanie, kde sa konverzácie odohrali, a na poskytovanie lokálnych odpovedí v chate (napríklad počasie a okolité miesta) pomocou AI a vyhľadávania na webe. Toto môžete kedykoľvek zmeniť v Nastaveniach.",
     "firstMemoryListeningDevice": "Počúva cez vaše Omi",
     "deviceOnboardingEndConversationSaved": "Uložené. Začala sa nová konverzácia.",
     "permissionPrimingNotificationsCta": "Povoliť upozornenia",
@@ -5543,5 +5543,7 @@
     "connectDotSetUp": "Nastaviť v aplikácii Dot",
     "homeOfflineUpdated": "Offline · Aktualizované {time}",
     "homeCouldNotRefreshUpdated": "Nepodarilo sa obnoviť · Aktualizované {time}",
-    "homeLastUpdated": "Posledná aktualizácia {time}"
+    "homeLastUpdated": "Posledná aktualizácia {time}",
+    "useLocationInChat": "Používať polohu v chate",
+    "useLocationInChatDesc": "Zdieľajte svoju polohu s chatom Omi a vyhľadávaním na webe, aby ste získavali lokálne odpovede, napríklad počasie a okolité miesta."
 }

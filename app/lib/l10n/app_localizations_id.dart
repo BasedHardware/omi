@@ -15922,7 +15922,7 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'Omi mencatat lokasi setiap percakapan agar Anda bisa menemukannya lagi berdasarkan tempat. Anda bisa mengubahnya kapan saja di Setelan.';
+      'Omi menggunakan lokasi Anda untuk mencatat tempat terjadinya percakapan dan memberikan jawaban lokal di chat (seperti cuaca dan tempat terdekat) dengan AI dan penelusuran web. Anda dapat mengubahnya kapan saja di Pengaturan.';
 
   @override
   String get permissionPrimingLocationCta => 'Izinkan akses lokasi';
@@ -18656,4 +18656,11 @@ class AppLocalizationsId extends AppLocalizations {
   String homeLastUpdated(String time) {
     return 'Terakhir diperbarui $time';
   }
+
+  @override
+  String get useLocationInChat => 'Gunakan lokasi di chat';
+
+  @override
+  String get useLocationInChatDesc =>
+      'Bagikan lokasi Anda dengan chat Omi dan penelusuran web untuk jawaban lokal seperti cuaca dan tempat terdekat.';
 }

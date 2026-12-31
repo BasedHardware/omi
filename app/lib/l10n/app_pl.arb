@@ -4894,7 +4894,7 @@
     "localAudioKeepDays": "{days} dni",
     "permissionPrimingNotificationsSample": "Twoja rozmowa z Samem: 3 dalsze działania do wysłania",
     "pairingConnectFailed": "Nie udało się połączyć. Sprawdź, czy świeci się czerwone światło i czy urządzenie znajduje się obok telefonu, albo wybierz inne urządzenie.",
-    "permissionPrimingLocationBody": "Omi zapisuje miejsce każdej rozmowy, aby można ją było później znaleźć według lokalizacji. Możesz to zmienić w dowolnym momencie w Ustawieniach.",
+    "permissionPrimingLocationBody": "Omi używa Twojej lokalizacji, aby zapisywać, gdzie odbywały się rozmowy, i udzielać lokalnych odpowiedzi na czacie (np. o pogodzie i pobliskich miejscach) za pomocą AI i wyszukiwania w internecie. Możesz to zmienić w każdej chwili w Ustawieniach.",
     "firstMemoryListeningDevice": "Słuchanie przez Omi",
     "deviceOnboardingEndConversationSaved": "Zapisano. Rozpoczęto nową rozmowę.",
     "permissionPrimingNotificationsCta": "Zezwól na powiadomienia",
@@ -5578,5 +5578,7 @@
     "connectDotSetUp": "Skonfiguruj w aplikacji Dot",
     "homeOfflineUpdated": "Offline · Zaktualizowano {time}",
     "homeCouldNotRefreshUpdated": "Nie można odświeżyć · Zaktualizowano {time}",
-    "homeLastUpdated": "Ostatnia aktualizacja {time}"
+    "homeLastUpdated": "Ostatnia aktualizacja {time}",
+    "useLocationInChat": "Używaj lokalizacji na czacie",
+    "useLocationInChatDesc": "Udostępniaj swoją lokalizację czatowi Omi i wyszukiwaniu w internecie, aby otrzymywać lokalne odpowiedzi, takie jak pogoda i pobliskie miejsca."
 }

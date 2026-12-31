@@ -4859,7 +4859,7 @@
     "localAudioKeepDays": "{days} 天",
     "permissionPrimingNotificationsSample": "您与 Sam 的聊天：有 3 条后续消息待发送",
     "pairingConnectFailed": "无法连接。检查指示灯是否为红色、设备是否在手机旁边，或选择其他设备。",
-    "permissionPrimingLocationBody": "Omi 会记录每段对话发生的地点，方便您之后按地点查找。您可以随时在“设置”中更改此项。",
+    "permissionPrimingLocationBody": "Omi 会使用您的位置来记录对话发生的地点，并通过 AI 和网页搜索在聊天中提供本地回答（例如天气和附近的地点）。您可以随时在设置中进行更改。",
     "firstMemoryListeningDevice": "正在通过 Omi 收听",
     "deviceOnboardingEndConversationSaved": "已保存。已开始新对话。",
     "permissionPrimingNotificationsCta": "允许通知",
@@ -5543,5 +5543,7 @@
     "connectDotSetUp": "在 Dot 中设置",
     "homeOfflineUpdated": "离线 · 更新于 {time}",
     "homeCouldNotRefreshUpdated": "无法刷新 · 更新于 {time}",
-    "homeLastUpdated": "上次更新于 {time}"
+    "homeLastUpdated": "上次更新于 {time}",
+    "useLocationInChat": "在聊天中使用位置",
+    "useLocationInChatDesc": "将您的位置与 Omi 聊天和网页搜索共享，以获取天气和附近地点等本地回答。"
 }

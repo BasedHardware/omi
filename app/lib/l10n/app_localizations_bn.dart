@@ -15899,7 +15899,7 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'Omi প্রতিটি কথোপকথন কোথায় হয়েছে তা নোট করে, যাতে পরে স্থান দিয়ে খুঁজে পেতে পারেন। সেটিংসে যেকোনো সময় এটি বদলাতে পারেন।';
+      'Omi আপনার অবস্থান ব্যবহার করে কথোপকথন কোথায় হয়েছিল তা নোট করতে এবং এআই ও ওয়েব সার্চ ব্যবহার করে চ্যাটে স্থানীয় উত্তর দিতে (যেমন আবহাওয়া এবং কাছাকাছি জায়গা)। আপনি সেটিংস থেকে যেকোনো সময় এটি পরিবর্তন করতে পারেন।';
 
   @override
   String get permissionPrimingLocationCta => 'লোকেশনের অনুমতি দিন';
@@ -18611,4 +18611,11 @@ class AppLocalizationsBn extends AppLocalizations {
   String homeLastUpdated(String time) {
     return 'সর্বশেষ আপডেট $time';
   }
+
+  @override
+  String get useLocationInChat => 'চ্যাটে অবস্থান ব্যবহার করুন';
+
+  @override
+  String get useLocationInChatDesc =>
+      'আবহাওয়া এবং কাছাকাছি জায়গার মতো স্থানীয় উত্তরের জন্য Omi চ্যাট ও ওয়েব সার্চের সাথে আপনার অবস্থান শেয়ার করুন।';
 }

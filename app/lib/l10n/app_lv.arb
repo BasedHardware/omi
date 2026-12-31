@@ -4859,7 +4859,7 @@
     "localAudioKeepDays": "{days} dienas",
     "permissionPrimingNotificationsSample": "Jūsu saruna ar Samu: 3 turpmākas darbības, ko nosūtīt",
     "pairingConnectFailed": "Neizdevās izveidot savienojumu. Pārbaudiet, vai indikators ir sarkans un ierīce atrodas blakus tālrunim, vai izvēlieties citu ierīci.",
-    "permissionPrimingLocationBody": "Omi atzīmē, kur notika katra saruna, lai vēlāk to varētu atrast pēc vietas. To jebkurā laikā varat mainīt iestatījumos.",
+    "permissionPrimingLocationBody": "Omi izmanto jūsu atrašanās vietu, lai fiksētu, kur notika sarunas, un, izmantojot AI un tīmekļa meklēšanu, sniegtu tērzēšanā vietējas atbildes (piemēram, par laikapstākļiem un tuvumā esošām vietām). To jebkurā laikā varat mainīt Iestatījumos.",
     "firstMemoryListeningDevice": "Klausās caur jūsu Omi",
     "deviceOnboardingEndConversationSaved": "Saglabāts. Sākta jauna saruna.",
     "permissionPrimingNotificationsCta": "Atļaut paziņojumus",
@@ -5543,5 +5543,7 @@
     "connectDotSetUp": "Iestatīt lietotnē Dot",
     "homeOfflineUpdated": "Bezsaistē · Atjaunināts {time}",
     "homeCouldNotRefreshUpdated": "Nevarēja atsvaidzināt · Atjaunināts {time}",
-    "homeLastUpdated": "Pēdējoreiz atjaunināts {time}"
+    "homeLastUpdated": "Pēdējoreiz atjaunināts {time}",
+    "useLocationInChat": "Izmantot atrašanās vietu tērzēšanā",
+    "useLocationInChatDesc": "Kopīgojiet savu atrašanās vietu ar Omi tērzēšanu un tīmekļa meklēšanu, lai iegūtu vietējas atbildes, piemēram, par laikapstākļiem un tuvumā esošām vietām."
 }

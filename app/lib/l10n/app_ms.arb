@@ -4859,7 +4859,7 @@
     "localAudioKeepDays": "{days} hari",
     "permissionPrimingNotificationsSample": "Perbualan anda dengan Sam: 3 tindakan susulan untuk dihantar",
     "pairingConnectFailed": "Tidak dapat menyambung. Pastikan lampunya merah dan peranti berada di sebelah telefon, atau pilih peranti lain.",
-    "permissionPrimingLocationBody": "Omi mencatat tempat setiap perbualan berlaku supaya anda boleh mencarinya semula mengikut tempat. Anda boleh mengubahnya pada bila-bila masa dalam Tetapan.",
+    "permissionPrimingLocationBody": "Omi menggunakan lokasi anda untuk mencatat di mana perbualan berlaku dan untuk memberikan jawapan tempatan dalam sembang (seperti cuaca dan tempat berdekatan) melalui AI dan carian web. Anda boleh menukar ini pada bila-bila masa dalam Tetapan.",
     "firstMemoryListeningDevice": "Mendengar melalui Omi anda",
     "deviceOnboardingEndConversationSaved": "Disimpan. Perbualan baharu dimulakan.",
     "permissionPrimingNotificationsCta": "Benarkan pemberitahuan",
@@ -5543,5 +5543,7 @@
     "connectDotSetUp": "Sediakan dalam Dot",
     "homeOfflineUpdated": "Luar talian · Dikemas kini {time}",
     "homeCouldNotRefreshUpdated": "Tidak dapat muat semula · Dikemas kini {time}",
-    "homeLastUpdated": "Dikemas kini kali terakhir {time}"
+    "homeLastUpdated": "Dikemas kini kali terakhir {time}",
+    "useLocationInChat": "Gunakan lokasi dalam sembang",
+    "useLocationInChatDesc": "Kongsi lokasi anda dengan sembang Omi dan carian web untuk jawapan tempatan seperti cuaca dan tempat berdekatan."
 }

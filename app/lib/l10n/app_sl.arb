@@ -12342,7 +12342,7 @@
     "firstMemoryFreeTalkTitle": "Povejte Omi, kakšen je bil vaš teden",
     "onTheWayMovingFromOmi": "Zvok se prenaša iz naprave Omi v ta telefon. Pogovori se bodo prikazovali sproti, ko prispejo.",
     "pairingConnectFailed": "Povezava ni uspela. Preverite, ali lučka sveti rdeče in ali je naprava ob telefonu, ali pa izberite drugo napravo.",
-    "permissionPrimingLocationBody": "Omi zabeleži, kje je potekal posamezen pogovor, da ga lahko pozneje najdete po kraju. To lahko kadar koli spremenite v nastavitvah.",
+    "permissionPrimingLocationBody": "Omi uporablja vašo lokacijo za beleženje, kje so potekali pogovori, in za podajanje lokalnih odgovorov v klepetu (npr. vreme in bližnji kraji) z uporabo UI in spletnega iskanja. To lahko kadar koli spremenite v Nastavitvah.",
     "deviceOnboardingEndConversationSaved": "Shranjeno. Začel se je nov pogovor.",
     "permissionPrimingNotificationsCta": "Dovoli obvestila",
     "localAudioKeepUntilDeleted": "Do izbrisa",
@@ -13017,5 +13017,7 @@
     "connectDotSetUp": "Nastavi v aplikaciji Dot",
     "homeOfflineUpdated": "Brez povezave · Posodobljeno {time}",
     "homeCouldNotRefreshUpdated": "Ni mogoče osvežiti · Posodobljeno {time}",
-    "homeLastUpdated": "Zadnja posodobitev {time}"
+    "homeLastUpdated": "Zadnja posodobitev {time}",
+    "useLocationInChat": "Uporabi lokacijo v klepetu",
+    "useLocationInChatDesc": "Delite svojo lokacijo s klepetom Omi in spletnim iskanjem za lokalne odgovore, kot so vreme in bližnji kraji."
 }

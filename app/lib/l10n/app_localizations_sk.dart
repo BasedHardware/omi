@@ -15902,7 +15902,7 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'Omi zaznamenáva, kde sa každá konverzácia odohrala, aby ste ju neskôr našli podľa miesta. Toto môžete kedykoľvek zmeniť v Nastaveniach.';
+      'Omi používa vašu polohu na zaznamenávanie, kde sa konverzácie odohrali, a na poskytovanie lokálnych odpovedí v chate (napríklad počasie a okolité miesta) pomocou AI a vyhľadávania na webe. Toto môžete kedykoľvek zmeniť v Nastaveniach.';
 
   @override
   String get permissionPrimingLocationCta => 'Povoliť polohu';
@@ -18622,4 +18622,11 @@ class AppLocalizationsSk extends AppLocalizations {
   String homeLastUpdated(String time) {
     return 'Posledná aktualizácia $time';
   }
+
+  @override
+  String get useLocationInChat => 'Používať polohu v chate';
+
+  @override
+  String get useLocationInChatDesc =>
+      'Zdieľajte svoju polohu s chatom Omi a vyhľadávaním na webe, aby ste získavali lokálne odpovede, napríklad počasie a okolité miesta.';
 }

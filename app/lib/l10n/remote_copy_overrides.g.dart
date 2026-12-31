@@ -4404,6 +4404,8 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'useDifferentAccount',
     'useDifferentAccountMessage',
     'useFreePlan',
+    'useLocationInChat',
+    'useLocationInChatDesc',
     'useMcpApiKey',
     'useMobileAppToCapture',
     'useTemplateFrom',
@@ -23749,6 +23751,13 @@ mixin RemoteCopyOverrides on AppLocalizations {
 
   @override
   String get useFreePlan => RemoteCopy.active?.text('useFreePlan', localeName) ?? super.useFreePlan;
+
+  @override
+  String get useLocationInChat => RemoteCopy.active?.text('useLocationInChat', localeName) ?? super.useLocationInChat;
+
+  @override
+  String get useLocationInChatDesc =>
+      RemoteCopy.active?.text('useLocationInChatDesc', localeName) ?? super.useLocationInChatDesc;
 
   @override
   String get useMcpApiKey => RemoteCopy.active?.text('useMcpApiKey', localeName) ?? super.useMcpApiKey;

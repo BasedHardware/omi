@@ -4859,7 +4859,7 @@
     "localAudioKeepDays": "{days} днів",
     "permissionPrimingNotificationsSample": "Ваш чат із Семом: 3 повідомлення для надсилання",
     "pairingConnectFailed": "Не вдалося підключитися. Переконайтеся, що індикатор світиться червоним, а пристрій лежить поруч із телефоном, або виберіть інший пристрій.",
-    "permissionPrimingLocationBody": "Omi записує, де відбулася кожна розмова, щоб ви могли пізніше знайти її за місцем. Це можна будь-коли змінити в налаштуваннях.",
+    "permissionPrimingLocationBody": "Omi використовує ваше місцезнаходження, щоб зазначати, де відбувалися розмови, і за допомогою ШІ та веб-пошуку надавати в чаті локальні відповіді (як-от погоду та місця поруч). Ви можете змінити це будь-коли у Налаштуваннях.",
     "firstMemoryListeningDevice": "Слухає через ваш Omi",
     "deviceOnboardingEndConversationSaved": "Збережено. Розпочато нову розмову.",
     "permissionPrimingNotificationsCta": "Дозволити сповіщення",
@@ -5543,5 +5543,7 @@
     "connectDotSetUp": "Налаштувати в Dot",
     "homeOfflineUpdated": "Офлайн · Оновлено {time}",
     "homeCouldNotRefreshUpdated": "Не вдалося оновити · Оновлено {time}",
-    "homeLastUpdated": "Останнє оновлення {time}"
+    "homeLastUpdated": "Останнє оновлення {time}",
+    "useLocationInChat": "Використовувати місцезнаходження в чаті",
+    "useLocationInChatDesc": "Діліться своїм місцезнаходженням із чатом Omi та веб-пошуком, щоб отримувати локальні відповіді, як-от погоду та місця поруч."
 }

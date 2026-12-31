@@ -16016,7 +16016,7 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'Το Omi σημειώνει πού έγινε κάθε συνομιλία, ώστε να μπορείς να τη βρεις αργότερα με βάση την τοποθεσία. Μπορείς να το αλλάξεις ανά πάσα στιγμή στις Ρυθμίσεις.';
+      'Το Omi χρησιμοποιεί την τοποθεσία σας για να σημειώνει πού έγιναν οι συνομιλίες και να παρέχει τοπικές απαντήσεις στη συνομιλία (όπως τον καιρό και κοντινά μέρη) με χρήση AI και αναζήτησης στο διαδίκτυο. Μπορείτε να το αλλάξετε ανά πάσα στιγμή στις Ρυθμίσεις.';
 
   @override
   String get permissionPrimingLocationCta => 'Να επιτρέπεται η τοποθεσία';
@@ -18779,4 +18779,11 @@ class AppLocalizationsEl extends AppLocalizations {
   String homeLastUpdated(String time) {
     return 'Τελευταία ενημέρωση $time';
   }
+
+  @override
+  String get useLocationInChat => 'Χρήση τοποθεσίας στη συνομιλία';
+
+  @override
+  String get useLocationInChatDesc =>
+      'Μοιραστείτε την τοποθεσία σας με τη συνομιλία του Omi και την αναζήτηση στο διαδίκτυο για τοπικές απαντήσεις όπως τον καιρό και κοντινά μέρη.';
 }

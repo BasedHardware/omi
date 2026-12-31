@@ -4859,7 +4859,7 @@
     "localAudioKeepDays": "{days}日間",
     "permissionPrimingNotificationsSample": "Samとの会話：送信するフォローアップが3件",
     "pairingConnectFailed": "接続できませんでした。ランプが赤色で、デバイスがスマートフォンのすぐそばにあることを確認するか、別のデバイスを選択してください。",
-    "permissionPrimingLocationBody": "Omiは会話ごとに場所を記録するので、後から場所で検索できます。この設定はいつでも設定から変更できます。",
+    "permissionPrimingLocationBody": "Omiは位置情報を使用して、会話が行われた場所を記録し、AIとウェブ検索を利用して、チャットで天気や近くの場所などの現地に合わせた回答を提供します。この設定はいつでも「設定」から変更できます。",
     "firstMemoryListeningDevice": "Omiで聞き取り中",
     "deviceOnboardingEndConversationSaved": "保存しました。新しい会話を開始しました。",
     "permissionPrimingNotificationsCta": "通知を許可",
@@ -5543,5 +5543,7 @@
     "connectDotSetUp": "Dotでセットアップ",
     "homeOfflineUpdated": "オフライン · {time}に更新",
     "homeCouldNotRefreshUpdated": "更新できませんでした · {time}に更新",
-    "homeLastUpdated": "最終更新 {time}"
+    "homeLastUpdated": "最終更新 {time}",
+    "useLocationInChat": "チャットで位置情報を使用",
+    "useLocationInChatDesc": "Omiチャットやウェブ検索で位置情報を共有し、天気や近くの場所などの現地に合わせた回答を取得します。"
 }

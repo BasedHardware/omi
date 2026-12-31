@@ -4894,7 +4894,7 @@
     "localAudioKeepDays": "{days} gün",
     "permissionPrimingNotificationsSample": "Sam ile sohbetiniz: Gönderilecek 3 takip mesajı",
     "pairingConnectFailed": "Bağlanılamadı. Işığının kırmızı olduğunu ve telefonunuzun yanında bulunduğunu kontrol edin ya da farklı bir cihaz seçin.",
-    "permissionPrimingLocationBody": "Omi, daha sonra konuma göre bulabilmeniz için her konuşmanın nerede gerçekleştiğini kaydeder. Bunu istediğiniz zaman Ayarlar'dan değiştirebilirsiniz.",
+    "permissionPrimingLocationBody": "Omi, konuşmaların nerede gerçekleştiğini not almak ve AI ile web aramasını kullanarak sohbette yerel yanıtlar (hava durumu ve yakın yerler gibi) sunmak için konumunuzu kullanır. Bunu istediğiniz zaman Ayarlar'dan değiştirebilirsiniz.",
     "firstMemoryListeningDevice": "Omi'niz üzerinden dinleniyor",
     "deviceOnboardingEndConversationSaved": "Kaydedildi. Yeni konuşma başladı.",
     "permissionPrimingNotificationsCta": "Bildirimlere izin ver",
@@ -5578,5 +5578,7 @@
     "connectDotSetUp": "Dot'ta Kurulum Yap",
     "homeOfflineUpdated": "Çevrimdışı · {time} güncellendi",
     "homeCouldNotRefreshUpdated": "Yenilenemedi · {time} güncellendi",
-    "homeLastUpdated": "Son güncelleme {time}"
+    "homeLastUpdated": "Son güncelleme {time}",
+    "useLocationInChat": "Sohbette konumu kullan",
+    "useLocationInChatDesc": "Hava durumu ve yakın yerler gibi yerel yanıtlar için konumunuzu Omi sohbeti ve web aramasıyla paylaşın."
 }
