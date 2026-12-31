@@ -836,9 +836,9 @@ class ChatLocationContext(BaseModel):
         return self
 
 
-def parse_optional_time_zone(value: Optional[str]) -> Optional[str]:
+def parse_optional_time_zone(value: Any) -> Optional[str]:
     """Return a validated IANA timezone string or None if absent/invalid."""
-    if not value:
+    if not isinstance(value, str):
         return None
     stripped = value.strip()
     if not stripped:
@@ -850,9 +850,9 @@ def parse_optional_time_zone(value: Optional[str]) -> Optional[str]:
     return stripped
 
 
-def parse_chat_location_form(raw: Optional[str]) -> Optional[ChatLocationContext]:
+def parse_chat_location_form(raw: Any) -> Optional[ChatLocationContext]:
     """Parse an optional JSON-encoded ChatLocationContext multipart form field fail-open."""
-    if not raw:
+    if not isinstance(raw, str):
         return None
     stripped = raw.strip()
     if not stripped:
