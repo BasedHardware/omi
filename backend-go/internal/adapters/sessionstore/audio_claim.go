@@ -26,10 +26,11 @@ type audioWalk struct {
 	place, pending audioPlace
 	refreshing     chan struct{}
 	claiming       chan struct{}
+	forgotten      map[audioKey]struct{}
 }
 
 const (
-	audioPlaceLife    = 6 * time.Hour
+	audioPlaceLife    = time.Hour
 	audioClaimBudget  = time.Second
 	audioSkipPageSize = 1024
 )
@@ -49,6 +50,7 @@ func (w *audioWalk) acquire(ctx context.Context) error {
 		}
 	}
 	w.claiming = make(chan struct{})
+	clear(w.forgotten)
 	w.mu.Unlock()
 	return nil
 }
@@ -128,6 +130,10 @@ func (p *audioPlace) rewind(now time.Time) {
 func (w *audioWalk) finish(p audioPlace, leader, complete bool, err error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	for k := range w.forgotten {
+		delete(p.retries, k)
+	}
+	clear(w.forgotten)
 	if leader {
 		close(w.refreshing)
 		w.refreshing = nil

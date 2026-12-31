@@ -29,6 +29,12 @@ func (w *audioWalk) forgetRetry(uid, id string) {
 	w.mu.Lock()
 	delete(w.place.retries, k)
 	delete(w.pending.retries, k)
+	if w.claiming != nil {
+		if w.forgotten == nil {
+			w.forgotten = make(map[audioKey]struct{})
+		}
+		w.forgotten[k] = struct{}{}
+	}
 	w.mu.Unlock()
 }
 
@@ -50,13 +56,8 @@ func (p *audioPlace) recordRetries(page audioPage) bool {
 			return false
 		}
 		entry := audioRetry{uid: k.uid, id: k.id, at: page.retryAts[i], written: page.retryWrittens[i]}
-		if ok {
-			if existing.at.Before(entry.at) {
-				entry.at = existing.at
-			}
-			if existing.written.Before(entry.written) {
-				entry.written = existing.written
-			}
+		if ok && existing.written.Before(entry.written) {
+			entry.written = existing.written
 		}
 		p.retries[k] = entry
 	}
@@ -71,7 +72,7 @@ const retryStatusSQL = `SELECT s.uid,s.session_id,s.audio_retry_at
 func (p *audioPlace) dueRetries(now time.Time) []audioRetry {
 	var due []audioRetry
 	for _, r := range p.retries {
-		if !r.at.After(now) {
+		if !r.at.After(now) && r.written.Before(p.from) {
 			due = append(due, r)
 		}
 	}

@@ -304,3 +304,65 @@ func TestAudioClaimSerializesConcurrentWalksPerReplica(t *testing.T) {
 		t.Fatal("second acquire did not wake after release")
 	}
 }
+
+func TestAudioClaimConcurrentSettleEvictionSurvivesFinish(t *testing.T) {
+	var walk audioWalk
+	now := time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC)
+	k := audioKey{uid: "owner", id: "retry-1"}
+	walk.place = audioPlace{
+		from:    now.Add(-time.Hour),
+		expires: now.Add(time.Hour),
+		retries: map[audioKey]audioRetry{k: {uid: k.uid, id: k.id, at: now.Add(time.Minute), written: now.Add(-2 * time.Hour)}},
+	}
+	if err := walk.acquire(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	snap, leader, err := walk.start(t.Context(), now, now.Add(-24*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Concurrent SettleAudio clears the key while snap is in flight.
+	walk.forgetRetry(k.uid, k.id)
+	walk.finish(snap, leader, true, nil)
+	walk.release()
+	if _, stillPresent := walk.place.retries[k]; stillPresent {
+		t.Fatal("expected concurrent forgetRetry tombstone to survive walk.finish")
+	}
+}
+
+func TestAudioClaimDueRetriesPreserveGlobalOldestFirstOrder(t *testing.T) {
+	s, _ := testStore(t)
+	ctx := t.Context()
+	now := time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC)
+	_, err := s.pool.Exec(ctx, `
+		INSERT INTO queue_tenants(uid) VALUES ('owner');
+		INSERT INTO sessions(uid,session_id,capture_start_s,capture_end_s,revision,flushed,last_result_at,audio_retry_at)
+		VALUES
+			('owner', 'old-due', 0, 1, 1, 1, '2026-12-27', '2026-12-27 23:00Z'),
+			('owner', 'mid-due', 0, 1, 1, 1, '2026-12-27', '2026-12-27 23:00Z'),
+			('owner', 'new-retry', 0, 1, 1, 1, '2026-12-27', '2026-12-28 00:01Z');
+		INSERT INTO session_chunks(uid,session_id,chunk_key,capture_start_s,capture_end_s,
+			state,received_at,object_uri,object_generation,result)
+		VALUES
+			('owner', 'old-due', 'c1', 0, 1, 'complete', '2026-12-15 00:01Z', 'gs://bucket/p1', 7, '{}'),
+			('owner', 'mid-due', 'c2', 0, 1, 'complete', '2026-12-15 00:02Z', 'gs://bucket/p2', 7, '{}'),
+			('owner', 'new-retry', 'c3', 0, 1, 'complete', '2026-12-15 00:03Z', 'gs://bucket/p3', 7, '{}');`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Limit 1 claims old-due, pinning p.from at c1 while caching new-retry (written c3 > p.from).
+	claims, _, err := s.ClaimAudio(ctx, now, 1)
+	if err != nil || len(claims) != 1 || claims[0].ID != "old-due" {
+		t.Fatalf("first claim = %+v, err=%v", claims, err)
+	}
+	// At now+1m, new-retry is due in cache, but mid-due (c2) is older than new-retry (c3) and MUST be claimed first.
+	t1 := now.Add(time.Minute)
+	claims, _, err = s.ClaimAudio(ctx, t1, 1)
+	if err != nil || len(claims) != 1 || claims[0].ID != "mid-due" {
+		t.Fatalf("expected mid-due before newer cached retry, got %+v, err=%v", claims, err)
+	}
+	claims, _, err = s.ClaimAudio(ctx, t1, 1)
+	if err != nil || len(claims) != 1 || claims[0].ID != "new-retry" {
+		t.Fatalf("expected new-retry next, got %+v, err=%v", claims, err)
+	}
+}
