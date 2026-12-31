@@ -570,7 +570,7 @@ AREA_TESTS = (
     (
         ('backend/mcp/', 'backend/routers/mcp'),
         (),
-        ('tests/unit/test_mcp_*.py', 'tests/unit/test_oauth_callback_uid_guard.py'),
+        ('tests/unit/test_mcp_*.py',),
     ),
     (
         (

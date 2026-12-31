@@ -171,7 +171,6 @@ test_integration_base_sanitization.py
 test_integration_canary_imports.py
 test_integration_public_contract.py
 test_integration_tool_prepare_access_offload.py
-test_integrations_oauth_async_offload.py
 test_internal_gateway_callers.py
 test_internal_gateway_helm.py
 test_lake_firestore_fixture.py
@@ -238,7 +237,6 @@ test_notification_token_cleanup.py
 test_notifications_job_import.py
 test_notifications_job_metrics_listener.py
 test_notifications_job_orchestrator.py
-test_oauth_callback_async.py
 test_oauth_csrf.py
 test_oauth_token_async_boundaries.py
 test_offline_firestore_sdk.py

@@ -857,7 +857,6 @@ tests/unit/test_mcp_search_conversations_poison.py	3.0
 tests/unit/test_mcp_search_date_utc.py	3.0
 tests/unit/test_memories_pagination_clamp.py	3.0
 tests/unit/test_merge_conversations_canonical_delete.py	3.0
-tests/unit/test_oauth_state_atomic_consume.py	3.0
 tests/unit/test_optional_audio_codecs.py	3.0
 tests/unit/test_parakeet_batch_routing.py	3.0
 tests/unit/test_parakeet_nim.py	3.0
@@ -1421,7 +1420,6 @@ tests/unit/test_memory_temporal_brain.py	2.0
 tests/unit/test_new_usage_tracking_gaps.py	2.0
 tests/unit/test_non_active_route_admin_endpoint.py	2.0
 tests/unit/test_notification_text.py	2.0
-tests/unit/test_oauth_callback_uid_guard.py	2.0
 tests/unit/test_parakeet_builtin_embedding.py	2.0
 tests/unit/test_parakeet_stream_session.py	2.0
 tests/unit/test_phone_call_usage.py	2.0
