@@ -167,6 +167,7 @@ def test_hpa_inputs_have_a_scrape_and_an_adapter_rule():
     renamed = worker['metric_relabel_configs'][-1]
     assert (renamed['target_label'], renamed['replacement']) == ('__name__', 'omi_batch_cohere_stage_seconds_sum')
     assert renamed['replacement'] in rules['omi_batch_cohere_gpu_busy_seconds']['metricsQuery']
+    assert 'max by (namespace, pod)' in rules['omi_batch_cohere_gpu_busy_seconds']['metricsQuery']
     # Prometheus anchors the relabel regex: the Parakeet job must not take these pods.
     parakeet = [r for r in jobs['batch-pipeline-worker-metrics']['relabel_configs'] if r.get('action') == 'keep'][0]
     assert not re.fullmatch(parakeet['regex'], 'batch-pipeline-worker-cohere')

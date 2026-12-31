@@ -352,8 +352,8 @@ COHERE_RULES: list[dict[str, Any]] = [
         'seriesQuery': 'omi_batch_cohere_stage_seconds_sum{namespace!="",stage="worker_flight"}',
         'resources': {'overrides': {'namespace': {'resource': 'namespace'}}},
         'name': {'matches': '^omi_batch_cohere_stage_seconds_sum$', 'as': 'omi_batch_cohere_gpu_busy_seconds'},
-        'metricsQuery': 'sum by (namespace) (rate(omi_batch_cohere_stage_seconds_sum'
-        '{<<.LabelMatchers>>,stage="worker_flight"}[5m]))',
+        'metricsQuery': 'sum by (namespace) (max by (namespace, pod) (rate(omi_batch_cohere_stage_seconds_sum'
+        '{<<.LabelMatchers>>,stage="worker_flight"}[5m])))',
     },
 ]
 # Listen HPA request guard: the 101-only form (BasedHardware/omi#27963) served from

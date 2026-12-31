@@ -442,7 +442,7 @@ rules:
       name:
         matches: '^omi_batch_cohere_stage_seconds_sum$'
         as: omi_batch_cohere_gpu_busy_seconds
-      metricsQuery: 'sum by (namespace) (rate(omi_batch_cohere_stage_seconds_sum{<<.LabelMatchers>>,stage="worker_flight"}[5m]))'
+      metricsQuery: 'sum by (namespace) (max by (namespace, pod) (rate(omi_batch_cohere_stage_seconds_sum{<<.LabelMatchers>>,stage="worker_flight"}[5m])))'
   custom:
     # Direct pod scrape below owns namespace/pod labels; do not aggregate the
     # batch queue into one global value or silently fall back to zero.
