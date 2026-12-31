@@ -50,7 +50,7 @@ func (s *Store) LookupDeveloperGrant(ctx context.Context, digest string) ([]Scan
 
 // CredentialMetadata reads one owner's projected inventory in the deletion
 // snapshot. An optional document ID narrows the query to the calling key.
-func (t TenantReadTx) CredentialMetadata(mcp bool, id, afterID string) ([]ScanRow, error) {
+func (t TenantReadTx) CredentialMetadata(mcp bool, id, afterID string) ([]CredentialRow, error) {
 	root, fields := credentialProjection(mcp)
 	c := t.tx.store.client.Collection(root)
 	q := c.Select(fields...).
@@ -71,11 +71,7 @@ func (t TenantReadTx) CredentialMetadata(mcp bool, id, afterID string) ([]ScanRo
 	if err != nil {
 		return nil, err
 	}
-	rows := make([]ScanRow, 0, len(docs))
-	for _, doc := range docs {
-		rows = append(rows, ScanRow{Path: root + "/" + doc.Ref.ID, Fields: doc.Data()})
-	}
-	return rows, nil
+	return credentialRows(docs), nil
 }
 
 func credentialProjection(mcp bool) (string, []string) {
@@ -99,19 +95,6 @@ type CredentialRow struct {
 // ListCredentialsUnfenced mirrors the single owner query after GateEnforced.
 // Like ScanTenantChildrenUnfenced, it is only for display, never authorization.
 func (s *Store) ListCredentialsUnfenced(ctx context.Context, live Live, mcp bool) ([]CredentialRow, error) {
-	return s.credentialRows(ctx, live, mcp, "")
-}
-
-// CallingDeveloperCredential reads only the admitted owner's calling key.
-// Keep snapshot creation time for legacy keys with no valid created_at.
-func (s *Store) CallingDeveloperCredential(ctx context.Context, live Live, id string) ([]CredentialRow, error) {
-	if !validSegment(id) {
-		return nil, ErrPath
-	}
-	return s.credentialRows(ctx, live, false, id)
-}
-
-func (s *Store) credentialRows(ctx context.Context, live Live, mcp bool, id string) ([]CredentialRow, error) {
 	owner := live.Tenant()
 	if !validSegment(owner) {
 		return nil, ErrPath
@@ -122,9 +105,6 @@ func (s *Store) credentialRows(ctx context.Context, live Live, mcp bool, id stri
 	root, fields := credentialProjection(mcp)
 	collection := s.client.Collection(root)
 	q := collection.Select(fields...).Where("user_id", "==", owner)
-	if id != "" {
-		q = q.Where(firestore.DocumentID, "==", collection.Doc(id)).Limit(1)
-	}
 	docs, err := q.Documents(ctx).GetAll()
 	if err != nil {
 		return nil, classify(err)
@@ -132,9 +112,13 @@ func (s *Store) credentialRows(ctx context.Context, live Live, mcp bool, id stri
 	if err = live.Err(); err != nil {
 		return nil, err
 	}
+	return credentialRows(docs), nil
+}
+
+func credentialRows(docs []*firestore.DocumentSnapshot) []CredentialRow {
 	rows := make([]CredentialRow, 0, len(docs))
 	for _, doc := range docs {
 		rows = append(rows, CredentialRow{ID: doc.Ref.ID, Fields: doc.Data(), Created: doc.CreateTime.UTC()})
 	}
-	return rows, nil
+	return rows
 }
