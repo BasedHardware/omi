@@ -13017,5 +13017,8 @@
     "connectDotSetUp": "Dot లో సెటప్ చేయండి",
     "homeOfflineUpdated": "ఆఫ్‌లైన్ · {time} నవీకరించబడింది",
     "homeCouldNotRefreshUpdated": "రిఫ్రెష్ చేయలేకపోయింది · {time} నవీకరించబడింది",
-    "homeLastUpdated": "చివరిగా నవీకరించబడిన సమయం {time}"
+    "homeLastUpdated": "చివరిగా నవీకరించబడిన సమయం {time}",
+    "pairingEmptyWake": "No light? Press Omi’s button once. Still off? Charge it.",
+    "pairingEmptyBlue": "Blue light? Disconnect Omi from the other phone.",
+    "pairingEmptyRed": "Steady or blinking red? Hold Omi next to your iPhone."
 }

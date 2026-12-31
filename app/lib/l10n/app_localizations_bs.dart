@@ -15958,6 +15958,15 @@ class AppLocalizationsBs extends AppLocalizations {
   String get pairingConnected => 'Povezano';
 
   @override
+  String get pairingEmptyWake => 'No light? Press Omi’s button once. Still off? Charge it.';
+
+  @override
+  String get pairingEmptyBlue => 'Blue light? Disconnect Omi from the other phone.';
+
+  @override
+  String get pairingEmptyRed => 'Steady or blinking red? Hold Omi next to your iPhone.';
+
+  @override
   String get pairingClosedCheckLight => 'Nema svjetla? Pritisnite dugme jednom da ga uključite.';
 
   @override

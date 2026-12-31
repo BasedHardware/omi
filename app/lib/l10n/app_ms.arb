@@ -5543,5 +5543,8 @@
     "connectDotSetUp": "Sediakan dalam Dot",
     "homeOfflineUpdated": "Luar talian · Dikemas kini {time}",
     "homeCouldNotRefreshUpdated": "Tidak dapat muat semula · Dikemas kini {time}",
-    "homeLastUpdated": "Dikemas kini kali terakhir {time}"
+    "homeLastUpdated": "Dikemas kini kali terakhir {time}",
+    "pairingEmptyWake": "No light? Press Omi’s button once. Still off? Charge it.",
+    "pairingEmptyBlue": "Blue light? Disconnect Omi from the other phone.",
+    "pairingEmptyRed": "Steady or blinking red? Hold Omi next to your iPhone."
 }

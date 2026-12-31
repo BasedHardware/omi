@@ -15925,6 +15925,15 @@ class AppLocalizationsDa extends AppLocalizations {
   String get pairingConnected => 'Forbundet';
 
   @override
+  String get pairingEmptyWake => 'No light? Press Omi’s button once. Still off? Charge it.';
+
+  @override
+  String get pairingEmptyBlue => 'Blue light? Disconnect Omi from the other phone.';
+
+  @override
+  String get pairingEmptyRed => 'Steady or blinking red? Hold Omi next to your iPhone.';
+
+  @override
   String get pairingClosedCheckLight => 'Intet lys? Tryk én gang på knappen for at tænde den.';
 
   @override

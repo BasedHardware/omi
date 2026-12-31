@@ -13017,5 +13017,8 @@
     "connectDotSetUp": "Dot-এ সেটআপ করুন",
     "homeOfflineUpdated": "অফলাইন · {time} আপডেট করা হয়েছে",
     "homeCouldNotRefreshUpdated": "রিফ্রেশ করা যায়নি · {time} আপডেট করা হয়েছে",
-    "homeLastUpdated": "সর্বশেষ আপডেট {time}"
+    "homeLastUpdated": "সর্বশেষ আপডেট {time}",
+    "pairingEmptyWake": "No light? Press Omi’s button once. Still off? Charge it.",
+    "pairingEmptyBlue": "Blue light? Disconnect Omi from the other phone.",
+    "pairingEmptyRed": "Steady or blinking red? Hold Omi next to your iPhone."
 }

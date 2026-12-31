@@ -5543,5 +5543,8 @@
     "connectDotSetUp": "Thiết lập trên Dot",
     "homeOfflineUpdated": "Ngoại tuyến · Đã cập nhật {time}",
     "homeCouldNotRefreshUpdated": "Không thể làm mới · Đã cập nhật {time}",
-    "homeLastUpdated": "Cập nhật lần cuối {time}"
+    "homeLastUpdated": "Cập nhật lần cuối {time}",
+    "pairingEmptyWake": "No light? Press Omi’s button once. Still off? Charge it.",
+    "pairingEmptyBlue": "Blue light? Disconnect Omi from the other phone.",
+    "pairingEmptyRed": "Steady or blinking red? Hold Omi next to your iPhone."
 }

@@ -5543,5 +5543,8 @@
     "connectDotSetUp": "Nustatyti programoje Dot",
     "homeOfflineUpdated": "Neprisijungus · Atnaujinta {time}",
     "homeCouldNotRefreshUpdated": "Nepavyko atnaujinti · Atnaujinta {time}",
-    "homeLastUpdated": "Paskutinį kartą atnaujinta {time}"
+    "homeLastUpdated": "Paskutinį kartą atnaujinta {time}",
+    "pairingEmptyWake": "No light? Press Omi’s button once. Still off? Charge it.",
+    "pairingEmptyBlue": "Blue light? Disconnect Omi from the other phone.",
+    "pairingEmptyRed": "Steady or blinking red? Hold Omi next to your iPhone."
 }

@@ -5543,5 +5543,8 @@
     "connectDotSetUp": "Настройка в Dot",
     "homeOfflineUpdated": "Офлайн · Актуализирано {time}",
     "homeCouldNotRefreshUpdated": "Неуспешно опресняване · Актуализирано {time}",
-    "homeLastUpdated": "Последно актуализирано {time}"
+    "homeLastUpdated": "Последно актуализирано {time}",
+    "pairingEmptyWake": "No light? Press Omi’s button once. Still off? Charge it.",
+    "pairingEmptyBlue": "Blue light? Disconnect Omi from the other phone.",
+    "pairingEmptyRed": "Steady or blinking red? Hold Omi next to your iPhone."
 }

@@ -13017,5 +13017,8 @@
     "connectDotSetUp": "הגדר ב-Dot",
     "homeOfflineUpdated": "לא מקוון · עודכן {time}",
     "homeCouldNotRefreshUpdated": "לא ניתן לרענן · עודכן {time}",
-    "homeLastUpdated": "עודכן לאחרונה {time}"
+    "homeLastUpdated": "עודכן לאחרונה {time}",
+    "pairingEmptyWake": "No light? Press Omi’s button once. Still off? Charge it.",
+    "pairingEmptyBlue": "Blue light? Disconnect Omi from the other phone.",
+    "pairingEmptyRed": "Steady or blinking red? Hold Omi next to your iPhone."
 }

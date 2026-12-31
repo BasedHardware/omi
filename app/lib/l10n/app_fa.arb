@@ -13017,5 +13017,8 @@
     "connectDotSetUp": "راه‌اندازی در Dot",
     "homeOfflineUpdated": "آفلاین · {time} به‌روزرسانی شد",
     "homeCouldNotRefreshUpdated": "بازخوانی نشد · {time} به‌روزرسانی شد",
-    "homeLastUpdated": "آخرین به‌روزرسانی: {time}"
+    "homeLastUpdated": "آخرین به‌روزرسانی: {time}",
+    "pairingEmptyWake": "No light? Press Omi’s button once. Still off? Charge it.",
+    "pairingEmptyBlue": "Blue light? Disconnect Omi from the other phone.",
+    "pairingEmptyRed": "Steady or blinking red? Hold Omi next to your iPhone."
 }

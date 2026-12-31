@@ -11,6 +11,10 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/l10n/app_localizations_en.dart';
 import 'package:omi/pages/capture/connect.dart';
+import 'package:omi/pages/onboarding/device_gate/device_gate.dart';
+import 'package:omi/pages/onboarding/device_gate/device_gate_menu.dart';
+import 'package:omi/pages/onboarding/variants/pocket/accessory_pairing_step.dart';
+import 'package:omi/ui/ui.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/onboarding_provider.dart';
 import 'package:omi/services/devices/accessory_setup.dart';
@@ -89,11 +93,47 @@ Rect _visibleList(WidgetTester tester) => tester.getRect(find.byType(Scrollable)
 void main() {
   setUpAll(loadFonts);
   setUp(() async {
+    AccessoryPickerSession.current.reset();
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
   });
 
   for (final phone in _phones.keys) {
+    testWidgets('$phone: connect-first onboarding offers a guide on the second empty sheet', (tester) async {
+      final spec = _phones[phone]!;
+      final suffix = phone == 'iphone16' ? '' : '-$phone';
+      await pumpRenderApp(
+        tester,
+        OmiFreshChrome(
+          progress: 0.54,
+          onBack: () {},
+          trailing: DeviceGateMenu(onUseDifferentAccount: () async {}),
+          child: AccessoryPairingStep(
+            gate: DeviceGate(exitLabel: _l10n.onboardingNoOmiYet, onExit: () {}),
+            onConnected: () {},
+            pick: () async =>
+                const AccessoryPick(AccessoryPickOutcome.cancelled, discovery: AccessoryDiscovery(filtered: true)),
+            connect: (_) async => true,
+          ),
+        ),
+        viewport: spec.size,
+        brightness: Brightness.light,
+        fresh: true,
+        includeDefaultProviders: false,
+      );
+      tester.view.padding = tester.view.viewPadding = FakeViewPadding(top: spec.top, bottom: spec.bottom);
+      await settleRenderFrames(tester);
+      expect(find.text(_l10n.pairingEmptyWake), findsOneWidget);
+      expect(find.text(_l10n.connectionGuide), findsNothing);
+      await captureRenderFrame(tester, 'ios-empty-picker-first$suffix');
+      await tester.tap(find.byKey(const Key('pairing_accessory_try_again')));
+      await settleRenderFrames(tester);
+      expect(find.text(_l10n.connectionGuide).hitTestable(), findsOneWidget);
+      await captureRenderFrame(tester, 'ios-empty-picker-recovery$suffix');
+      final checklist = tester.getRect(find.byKey(const Key('pairing_accessory_closed_checklist')));
+      expect(checklist.bottom, lessThanOrEqualTo(_visibleList(tester).bottom));
+    });
+
     testWidgets('$phone: after a close, the checklist, Try Again and Having trouble fit without scrolling',
         (tester) async {
       await _pumpClosedConnectPage(tester, phone: phone, textScale: 1, nothingFound: true);
@@ -109,6 +149,15 @@ void main() {
         expect(rect.bottom, lessThanOrEqualTo(visible.bottom), reason: '$key is below the fold on $phone');
       }
       await captureRenderFrame(tester, 'connect-closed-$phone');
+      await tester.tap(find.byKey(const Key('connect_accessory_add_device')));
+      await settleRenderFrames(tester);
+      expect(find.text(_l10n.connectionGuide), findsOneWidget);
+      expect(find.text(_l10n.pairingHelpTitle).hitTestable(), findsOneWidget);
+      await captureRenderFrame(tester, 'connect-repeated-$phone');
+      await tester.tap(find.byKey(const Key('connect_accessory_trouble')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.text(_l10n.pairingHelpLightRed), findsOneWidget);
     });
 
     testWidgets('$phone: at large text, Having trouble is reachable and opens Omi pairing help', (tester) async {

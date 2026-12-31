@@ -79,15 +79,17 @@ class DeviceGateMenu extends StatelessWidget {
 
 /// Light, charge, distance: what to check while the Omi does not show up.
 class PairingChecks extends StatelessWidget {
-  const PairingChecks({super.key});
+  const PairingChecks({super.key, this.nothingFound = false});
+
+  final bool nothingFound;
 
   @override
   Widget build(BuildContext context) {
-    const icons = ['pointer', 'battery-charging', 'smartphone'];
+    final icons = ['pointer', nothingFound ? 'bluetooth' : 'battery-charging', 'smartphone'];
     return OmiFreshRows(
       divided: false,
       children: [
-        for (final (index, check) in accessoryClosedChecks(context).indexed)
+        for (final (index, check) in accessoryClosedChecks(context, nothingFound: nothingFound).indexed)
           OmiFreshRow(
             leading: OmiFreshIcon(icons[index], size: 22, color: OmiFresh.blue),
             title: check.text,
