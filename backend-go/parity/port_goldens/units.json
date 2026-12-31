@@ -2243,6 +2243,116 @@
         "POST /v1/pendant-journal/epochs",
         "GET /r/{code}"
       ]
+    },
+    "wave11c-account": {
+      "python_sources": [
+        "backend/routers/account_cutover.py",
+        "backend/routers/account_deletion.py"
+      ],
+      "routes": [
+        "GET /v1/account/cutover/control",
+        "GET /v1/users/deletion-status"
+      ],
+      "rules": []
+    },
+    "wave11c-advice": {
+      "python_sources": [
+        "backend/routers/advice.py"
+      ],
+      "routes": [
+        "GET /v1/advice"
+      ],
+      "rules": []
+    },
+    "wave11c-entitlements": {
+      "python_sources": [
+        "backend/routers/users.py"
+      ],
+      "routes": [
+        "GET /v1/users/me/llm-usage",
+        "GET /v1/users/me/llm-usage/top-features",
+        "GET /v1/users/me/llm-usage/total",
+        "GET /v1/users/me/paywall",
+        "GET /v1/users/me/trial",
+        "GET /v1/users/me/usage"
+      ],
+      "rules": []
+    },
+    "wave11c-folder": {
+      "python_sources": [
+        "backend/routers/folders.py"
+      ],
+      "routes": [
+        "GET /v1/folders/{folder_id}"
+      ],
+      "rules": []
+    },
+    "wave11c-folders": {
+      "python_sources": [
+        "backend/routers/folders.py"
+      ],
+      "routes": [
+        "GET /v1/folders"
+      ],
+      "rules": []
+    },
+    "wave11c-goals": {
+      "python_sources": [
+        "backend/routers/goals.py",
+        "backend/routers/scores.py"
+      ],
+      "routes": [
+        "GET /v1/daily-score",
+        "GET /v1/goals",
+        "GET /v1/goals/all",
+        "GET /v1/goals/{goal_id}/progress-events",
+        "GET /v1/scores"
+      ],
+      "rules": []
+    },
+    "wave11c-preferences": {
+      "python_sources": [
+        "backend/routers/users.py"
+      ],
+      "routes": [
+        "GET /v1/users/assistant-settings",
+        "GET /v1/users/available-languages",
+        "GET /v1/users/language",
+        "GET /v1/users/private-cloud-sync",
+        "GET /v1/users/profile",
+        "GET /v1/users/store-recording-permission",
+        "GET /v1/users/training-data-opt-in",
+        "GET /v1/users/transcription-preferences"
+      ],
+      "rules": []
+    },
+    "wave11c-speech": {
+      "python_sources": [
+        "backend/routers/speech_profile.py"
+      ],
+      "routes": [
+        "GET /v3/speech-profile/stt-availability"
+      ],
+      "rules": []
+    },
+    "wave11c-tasks": {
+      "python_sources": [
+        "backend/routers/task_integrations.py"
+      ],
+      "routes": [
+        "GET /v1/task-integrations",
+        "GET /v1/task-integrations/default"
+      ],
+      "rules": []
+    },
+    "wave11c-users": {
+      "python_sources": [
+        "backend/routers/users.py"
+      ],
+      "routes": [
+        "GET /v1/users/me/usage-quota"
+      ],
+      "rules": []
     }
   },
   "version": 1

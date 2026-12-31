@@ -1,0 +1,21 @@
+{
+  "cases": [
+    {
+      "id": "wave11c-tasks-default",
+      "sha256": "299e84221334fa7d067b81c937b2a6626542474bc920256755be78fbf738958b"
+    },
+    {
+      "id": "wave11c-tasks-task-integrations",
+      "sha256": "45641104ca4588a0d4ffbb49be2eef76e3ba8937a420207bd0f2c07d5629b996"
+    }
+  ],
+  "python": {
+    "commit": "88d81e5a6bbb61f248a597f315307d528c83635c",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/routers/task_integrations.py": "f091814dc8f65d82bb153abfebb7270fdea56d81e869308e697385bc49ecd03c"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave11c-tasks"
+}
