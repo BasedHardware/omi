@@ -148,11 +148,14 @@ func (s *Store) Get(ctx context.Context, call apix.Call, id string, checkSource 
 		if err != nil || !checkSource || !found || fields.Deleted() {
 			return err
 		}
-		visible, err := visibleRows(tx, []rules.Row{{ID: id, Fields: fields}})
-		if err != nil {
-			return err
+		if raw := fields[rules.FieldConversationID]; raw != nil {
+			if source, ok := raw.(string); !ok || !docstore.StorableID(source) {
+				return actionitems.ErrMarkersUnavailable
+			}
 		}
-		if len(visible) == 0 {
+		if visible, visErr := visibleRows(tx, []rules.Row{{ID: id, Fields: fields}}); visErr != nil {
+			return visErr
+		} else if len(visible) == 0 {
 			fields, found = nil, false
 		}
 		return nil

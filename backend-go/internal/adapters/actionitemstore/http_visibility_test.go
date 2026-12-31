@@ -236,9 +236,9 @@ func TestBatchDeleteLeavesSourceHiddenTaskIntact(t *testing.T) {
 	if _, err := a.docs.Raw.Doc("users/"+a.uid+"/deleted_conversations/gone").Set(t.Context(), map[string]any{"deleted": true}); err != nil {
 		t.Fatal(err)
 	}
-	a.seed(t, "hidden-by-source", map[string]any{"description": "hidden", "source_conversation_id": "gone"})
+	a.seed(t, "hidden-by-source", map[string]any{"description": "hidden", "conversation_id": "gone"})
 	a.seed(t, "visible-task", map[string]any{"description": "live"})
-	a.ok(t, "POST /v1/action-items/batch-delete", request{body: `{"item_ids":["hidden-by-source","visible-task"]}`})
+	a.ok(t, "POST /v1/action-items/batch-delete", request{body: `{"ids":["hidden-by-source","visible-task"]}`})
 	if row := a.stored(t, "hidden-by-source"); row == nil || row["description"] != "hidden" {
 		t.Fatalf("source-hidden task was modified or deleted: %v", row)
 	}

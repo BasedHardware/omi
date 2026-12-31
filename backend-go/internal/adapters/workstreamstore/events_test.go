@@ -4,6 +4,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/workstreams"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -88,7 +89,12 @@ func TestEventVisibilityAfterLimit(t *testing.T) {
 	b := docstoretest.Open(t)
 	s := New(b.Store, clock.System{}, nil)
 	call := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Class: apix.AuthFirebaseUser, Tenant: "owner"}})
-	for path, data := range map[string]map[string]any{"workstreams/s": {"latest_event_sequence": 0}, "deleted_conversations/gone": {"deleted": true}, "deleted_conversations/merged": {"sync_merged_into": "live"}} {
+	now := time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC)
+	for path, data := range map[string]map[string]any{
+		"workstreams/s":                {"workstream_id": "s", "title": "S", "objective": "Obj", "status": "active", "latest_event_sequence": 0, "created_at": now, "updated_at": now},
+		"deleted_conversations/gone":   {"deleted": true},
+		"deleted_conversations/merged": {"sync_merged_into": "live"},
+	} {
 		if _, err := b.Raw.Doc("users/owner/"+path).Set(t.Context(), data); err != nil {
 			t.Fatal(err)
 		}
