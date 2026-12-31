@@ -21,10 +21,19 @@ type marker struct {
 	readAt  time.Time
 }
 
+// CurrentDeleting bypasses the process cache for live catalog projections.
+func (s *Store) CurrentDeleting(ctx context.Context, call apix.Call, uids []string) (map[string]bool, error) {
+	return s.deleting(ctx, call, uids, true)
+}
+
 // Deleting reports, per creator, whether the account-deletion marker blocks access. A
 // marker is remembered for MarkerTTL. One that cannot be read is reported as blocking for
 // this call and not remembered: absence of an answer is never read as "not deleting".
 func (s *Store) Deleting(ctx context.Context, call apix.Call, uids []string) (map[string]bool, error) {
+	return s.deleting(ctx, call, uids, false)
+}
+
+func (s *Store) deleting(ctx context.Context, call apix.Call, uids []string, fresh bool) (map[string]bool, error) {
 	if err := call.Err(); err != nil {
 		return nil, err
 	}
@@ -33,7 +42,7 @@ func (s *Store) Deleting(ctx context.Context, call apix.Call, uids []string) (ma
 	var unknown []string
 	s.markersMu.Lock()
 	for _, uid := range uids {
-		if known, held := s.markers[uid]; held && now.Sub(known.readAt) < MarkerTTL {
+		if known, held := s.markers[uid]; !fresh && held && now.Sub(known.readAt) < MarkerTTL {
 			blocked[uid] = known.blocked
 		} else {
 			unknown = append(unknown, uid)

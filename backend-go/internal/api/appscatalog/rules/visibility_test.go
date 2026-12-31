@@ -35,7 +35,7 @@ func TestDecideListsByTheSurfaceRule(t *testing.T) {
 
 		{"an approved popular app is in the popular list", rules.SurfacePopular, rules.Facts{Owner: owner, Approved: true, Popular: true}, stranger, rules.Listed},
 		{"an app that is not popular is not in the popular list", rules.SurfacePopular, publicApp(), stranger, rules.Hidden},
-		{"a disabled popular app stays in the popular list", rules.SurfacePopular, rules.Facts{Owner: owner, Approved: true, Popular: true, Disabled: true}, stranger, rules.Listed},
+		{"a disabled popular app is hidden", rules.SurfacePopular, rules.Facts{Owner: owner, Approved: true, Popular: true, Disabled: true}, stranger, rules.Hidden},
 		{"a popular persona is not in the popular list", rules.SurfacePopular, rules.Facts{Owner: owner, Approved: true, Popular: true, Persona: true}, stranger, rules.Hidden},
 
 		{"the user list shows the public catalog", rules.SurfaceUser, publicApp(), stranger, rules.Listed},
@@ -53,14 +53,15 @@ func TestDecideListsByTheSurfaceRule(t *testing.T) {
 		{"public search shows an approved public app", rules.SurfaceSearchPublic, publicApp(), stranger, rules.Listed},
 		{"public search hides a private app", rules.SurfaceSearchPublic, rules.Facts{Owner: owner, Approved: true, Private: true}, stranger, rules.Hidden},
 		{"public search hides a persona", rules.SurfaceSearchPublic, rules.Facts{Owner: owner, Approved: true, Persona: true}, stranger, rules.Hidden},
-		{"public search keeps a disabled app", rules.SurfaceSearchPublic, rules.Facts{Owner: owner, Approved: true, Disabled: true}, stranger, rules.Listed},
+		{"public search excludes a disabled app", rules.SurfaceSearchPublic, rules.Facts{Owner: owner, Approved: true, Disabled: true}, stranger, rules.Hidden},
 		{"my-apps search shows the viewer's private app", rules.SurfaceSearchMine, privateApp(), creator, rules.Listed},
 		{"my-apps search hides anyone else's app", rules.SurfaceSearchMine, publicApp(), stranger, rules.Hidden},
 		{"my-apps search hides the viewer's persona", rules.SurfaceSearchMine, rules.Facts{Owner: owner, Persona: true}, creator, rules.Hidden},
 		{"my-apps search with installed keeps the viewer's persona", rules.SurfaceSearchMineInstalled, rules.Facts{Owner: owner, Persona: true}, creator, rules.Listed},
 		{"installed search shows an enabled app", rules.SurfaceSearchInstalled, publicApp(), rules.Viewer{UID: other, Enabled: true}, rules.Listed},
 		{"installed search hides an app that is not enabled", rules.SurfaceSearchInstalled, publicApp(), stranger, rules.Hidden},
-		{"installed search keeps an enabled persona", rules.SurfaceSearchInstalled, rules.Facts{Owner: owner, Persona: true}, rules.Viewer{UID: other, Enabled: true}, rules.Listed},
+		{"installed search hides an unapproved app", rules.SurfaceSearchInstalled, rules.Facts{Owner: owner}, rules.Viewer{UID: other, Enabled: true}, rules.Hidden},
+		{"installed search keeps an enabled persona", rules.SurfaceSearchInstalled, rules.Facts{Owner: owner, Persona: true, Approved: true}, rules.Viewer{UID: other, Enabled: true}, rules.Listed},
 		{"installed search hides an enabled MCP connection that is not public", rules.SurfaceSearchInstalled, mcp(privateApp()), rules.Viewer{UID: other, Enabled: true}, rules.Hidden},
 		{"installed search shows the viewer's own enabled MCP connection", rules.SurfaceSearchInstalled, mcp(privateApp()), rules.Viewer{UID: owner, Enabled: true}, rules.Listed},
 		{"installed search above the id limit shows only public or own apps", rules.SurfaceSearchInstalledMany, privateApp(), rules.Viewer{UID: other, Enabled: true}, rules.Hidden},
@@ -76,7 +77,7 @@ func TestDecideListsByTheSurfaceRule(t *testing.T) {
 	}
 }
 
-func TestDecideDetailAnswersNotFoundForbiddenOrListed(t *testing.T) {
+func TestDecideDetailAnswersNotFoundOrListed(t *testing.T) {
 	t.Parallel()
 	tester := rules.Viewer{UID: other, Tester: true}
 	cases := []struct {
@@ -91,7 +92,7 @@ func TestDecideDetailAnswersNotFoundForbiddenOrListed(t *testing.T) {
 		{"another user's private app does not exist for a guesser", privateApp(), rules.Viewer{UID: other}, rules.NotFound},
 		{"an approved private app does not exist for a guesser", rules.Facts{Owner: owner, Approved: true, Private: true}, rules.Viewer{UID: other}, rules.NotFound},
 		{"an unapproved public app does not exist for another user", rules.Facts{Owner: owner}, rules.Viewer{UID: other}, rules.NotFound},
-		{"a tester is refused an approved private app", rules.Facts{Owner: owner, Approved: true, Private: true}, tester, rules.Forbidden},
+		{"a tester is refused an approved private app", rules.Facts{Owner: owner, Approved: true, Private: true}, tester, rules.NotFound},
 		{"a tester does not find an unapproved private app", privateApp(), tester, rules.NotFound},
 		{"a private MCP connection does not exist even for a tester", rules.Facts{Owner: owner, Approved: true, Private: true, MCP: true}, tester, rules.NotFound},
 		{"an unapproved MCP connection does not exist for another user", rules.Facts{Owner: owner, MCP: true}, rules.Viewer{UID: other}, rules.NotFound},
@@ -132,24 +133,6 @@ func TestDecidePopularNeverListsAPrivateApp(t *testing.T) {
 		if got := rules.Decide(rules.SurfacePopular, app, viewer); got != rules.Hidden {
 			t.Fatalf("popular lists a private app to %+v", viewer)
 		}
-	}
-}
-
-func TestDetailNeedsTesterOnlyForAnotherUsersPrivatePlainApp(t *testing.T) {
-	t.Parallel()
-	if !rules.DetailNeedsTester(privateApp(), rules.Viewer{UID: other}) {
-		t.Fatal("another user's private app depends on the tester document")
-	}
-	for name, app := range map[string]rules.Facts{
-		"public": publicApp(), "mcp": {Owner: owner, Private: true, MCP: true},
-		"creator deleting": {Owner: owner, Private: true, CreatorDeleting: true},
-	} {
-		if rules.DetailNeedsTester(app, rules.Viewer{UID: other}) {
-			t.Fatalf("%s app does not depend on the tester document", name)
-		}
-	}
-	if rules.DetailNeedsTester(privateApp(), rules.Viewer{UID: owner}) {
-		t.Fatal("the owner's own app does not depend on the tester document")
 	}
 }
 

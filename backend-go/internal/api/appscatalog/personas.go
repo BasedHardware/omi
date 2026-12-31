@@ -42,7 +42,7 @@ func (s personaReads) persona(ctx context.Context, call apix.Call, _ apix.Input)
 		return noPersona()
 	}
 	detail := app.Detail
-	wire := detailWire{baseWire: base(view{app: &app, installs: app.Installs}), Email: detail.Email, MemoryPrompt: detail.MemoryPrompt, ChatPrompt: detail.ChatPrompt, PersonaPrompt: detail.PersonaPrompt, Twitter: detail.Twitter, PaymentProductID: detail.PaymentProductID, PaymentPriceID: detail.PaymentPriceID, PaymentLinkID: detail.PaymentLinkID, Reviews: []reviewWire{}}
+	wire := detailWire{baseWire: base(view{app: &app, owner: true, installs: app.Installs}), Email: detail.Email, MemoryPrompt: detail.MemoryPrompt, ChatPrompt: detail.ChatPrompt, PersonaPrompt: detail.PersonaPrompt, Twitter: detail.Twitter, PaymentProductID: detail.PaymentProductID, PaymentPriceID: detail.PaymentPriceID, PaymentLinkID: detail.PaymentLinkID, Reviews: []reviewWire{}}
 	r := reader{fields: row}
 	wire.MoneyMade = float(r.optFloat("money_made", nil))
 	if row["usage_count"] != nil {

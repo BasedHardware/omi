@@ -22,6 +22,9 @@ func (s *Store) scan(ctx context.Context, filters []docstore.Filter) ([]map[stri
 			return nil, err
 		}
 		for _, row := range rows {
+			if id, ok := row.Fields["id"].(string); !ok || row.Path != appsCollection+"/"+id {
+				continue
+			}
 			records = append(records, row.Fields)
 		}
 		if len(rows) < scanPage {
