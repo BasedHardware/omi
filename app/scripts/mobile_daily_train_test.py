@@ -1018,7 +1018,7 @@ class RunIOSTests(unittest.TestCase):
                     release.assert_called_once_with("pend", "1.0.621")
 
     def _during_phase(self, *, value="1.0.553/1>1.0.554", env=None, scoped=True, age_hours=30, state="ACTIVE",
-                      verdict="proceed", dry_run=False, asc=None, **patches):
+                      verdict="proceed", dry_run=False, asc=None, approved_build="1334", **patches):
         """Run the train against a live 1.0.553 (1) rollout under the 168h window; return (summary, log, store calls)."""
         started = (datetime.now(timezone.utc) - timedelta(hours=age_hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
         phase = {"id": "phase", "attributes": {"phasedReleaseState": state, "startDate": started}}
@@ -1042,7 +1042,9 @@ class RunIOSTests(unittest.TestCase):
             train, **replaced
         ), patch.object(promote, "require_notes", return_value="- New thing"), patch.object(
             promote, "record_review_submission"
-        ), _APPROVED_BUILD, redirect_stdout(io.StringIO()) as output:
+        ), patch.object(
+            train, "ios_version_build", return_value=build("approved", approved_build)
+        ), redirect_stdout(io.StringIO()) as output:
             for name in [k for k, v in environ.items() if v is None]:
                 os.environ.pop(name, None)
             try:
@@ -1051,6 +1053,11 @@ class RunIOSTests(unittest.TestCase):
                 )
             except train.TrainError as exc:
                 summary = str(exc)
+        if state == "PAUSED":
+            store.complete.assert_not_called()
+            store.pause.assert_not_called()
+            if store.attach.called:
+                store.attach.assert_called_once_with("pend")
         return summary, output.getvalue(), [name for name, _, _ in store.mock_calls]
 
     def test_the_named_pair_is_submitted_for_manual_release_during_the_phase(self):
@@ -1104,7 +1111,6 @@ class RunIOSTests(unittest.TestCase):
     def test_every_other_hold_survives_the_submission_exception(self):
         unreadable = Mock(side_effect=train.TrainError("phase lookup failed"))
         cases = (
-            ("PAUSED", {"state": "PAUSED"}, []),
             ("INACTIVE", {"state": "INACTIVE"}, []),
             ("phase lookup failed", {"ios_phased_release": unreadable}, []),
             ("AUTO_PAUSED", {"verdict": "halt"}, ["pause"]),
@@ -1121,6 +1127,63 @@ class RunIOSTests(unittest.TestCase):
                 self.assertIn(reason, summary)
                 self.assertEqual(calls, expected)
 
+    def _pending_successor(self, attached=True):
+        return FakeASC(live_responses(
+            states={train.PENDING_STATE: [version("pend", "1.0.554", train.PENDING_STATE)]},
+            extra={("GET", "/v1/builds/b1334/appStoreVersion"): {"id": "pend"} if attached else None},
+        ))
+
+    def test_paused_replacement_checks_only_candidate_health_and_leaves_live_phase_alone(self):
+        for asc in (None, self._pending_successor(), self._pending_successor(attached=False)):
+            with self.subTest(approved=asc is not None):
+                health = Mock(return_value=train.release_health.HealthVerdict("ios", "1334", "admit", "proceed", "ok", ()))
+                summary, _, calls = self._during_phase(state="PAUSED", asc=asc, evaluate_rollout_health=health)
+                health.assert_called_once_with("ios", build="1334", stage="admit")
+                if asc is None:
+                    self.assertIn("WAITING_FOR_REVIEW (MANUAL)", summary)
+                    self.assertEqual(calls, ["submit"])
+                else:
+                    self.assertIn("released approved 1.0.554", summary)
+                    self.assertEqual(calls, ["attach", "release"])
+
+    def test_paused_replacement_requires_scoped_pair_soak_and_candidate_health(self):
+        for options in (
+            {"scoped": False, "env": {"TRAIN_PIN_IOS": "", "TRAIN_PLATFORM": ""}},
+            {"scoped": False},
+            {"value": None},
+            {"value": "1.0.553/2>1.0.554"},
+            {"value": "1.0.553/1>1.0.555"},
+            {"env": {"IOS_SUBMIT_IMMEDIATELY": "true"}},
+            {"ios_phased_release_paused": lambda _: False},
+            {"evaluate_rollout_health": Mock(return_value=train.release_health.HealthVerdict(
+                "ios", "1334", "admit", "hold", "thin sample", ()
+            ))},
+        ):
+            for asc in (None, self._pending_successor()):
+                with self.subTest(options=options, approved=asc is not None):
+                    summary, _, calls = self._during_phase(state="PAUSED", asc=asc, **options)
+                    self.assertTrue(summary.startswith(("ios=hold", "ios=held-health")), summary)
+                    self.assertEqual(calls, [])
+
+    def test_paused_replacement_uses_approved_pin_after_newer_testflight_upload(self):
+        for approved_build, expected in (("1334", ["attach", "release"]), ("1333", [])):
+            asc = FakeASC(live_responses(
+                states={train.PENDING_STATE: [version("pend", "1.0.554", train.PENDING_STATE)]},
+                builds={"1.0.555": [build("b1340", "1340")]},
+            ))
+            summary, _, calls = self._during_phase(state="PAUSED", asc=asc, approved_build=approved_build)
+            self.assertEqual(calls, expected, summary)
+            self.assertIn("released approved 1.0.554" if expected else "does not match TRAIN_PIN_IOS", summary)
+
+    def test_paused_replacement_respects_approved_build_pin_and_operator_hold(self):
+        for options, reason in (
+            ({"approved_build": "1333"}, "does not match TRAIN_PIN_IOS"),
+            ({"env": {"IOS_PENDING_RELEASE_HOLD": "1.0.554/1334"}}, "operator hold"),
+        ):
+            summary, _, calls = self._during_phase(state="PAUSED", asc=self._pending_successor(), **options)
+            self.assertIn(reason, summary)
+            self.assertEqual(calls, [])
+
     def test_an_approved_successor_is_never_released_while_the_phase_is_active(self):
         for hold in ("", "1.0.554/1334"):
             for scoped in (True, False):
@@ -1128,10 +1191,7 @@ class RunIOSTests(unittest.TestCase):
                 if not scoped:
                     env |= {"TRAIN_PLATFORM": "", "TRAIN_PIN_IOS": ""}
                 approved = {
-                    "asc": FakeASC(live_responses(
-                        states={train.PENDING_STATE: [version("pend", "1.0.554", train.PENDING_STATE)]},
-                        extra={("GET", "/v1/builds/b1334/appStoreVersion"): {"id": "pend"}},
-                    )),
+                    "asc": self._pending_successor(),
                     "env": env, "scoped": scoped,
                 }
                 with self.subTest(hold=hold, scoped=scoped):
@@ -2128,7 +2188,7 @@ class AndroidTests(unittest.TestCase):
                 with self.assertRaisesRegex(train.TrainError, "completed-build canary prune"):
                     train.run_android(dry_run=False, release_date="2026-10-06")
         sync.assert_has_calls([
-            call(["1340"], platform="android", dry_run=False, preserve_existing=True),
+            call(["1340"], platform="android", dry_run=False, preserve_existing=False),
             call([], platform="android", dry_run=False),
         ])
         client.edits().tracks().update.assert_called_once()
@@ -2140,8 +2200,9 @@ class AndroidTests(unittest.TestCase):
         tracks = {"internal": self.internal, "alpha": self.alpha, "production": {"track": "production", "releases": [halted]}}
         with patch.object(promote, "play_edit", return_value=(client, "edit")), patch.object(
             promote, "play_track", side_effect=lambda c, e, name: tracks[name]
-        ):
+        ), patch.object(train, "_sync_canary_builds", return_value=True) as sync:
             summary = train.run_android(dry_run=False, release_date="2026-10-06")
+        sync.assert_called_once_with(["1340"], platform="android", dry_run=False, preserve_existing=False)
         self.assertEqual(summary, "android=staged-halted 1.0.554 1340")
         client.edits().tracks().update.assert_not_called()
 
@@ -3456,7 +3517,9 @@ class AndroidAutomaticReviewTests(unittest.TestCase):
         self.production["releases"][-1]["status"] = "halted"
         self.assertIn("staged-halted", self.run_train())
         self.production["releases"].append({"name": "1.0.555", "versionCodes": ["1350"], "status": "draft"})
-        self.assertIn("multiple staged or draft", self.run_train())
+        with patch.object(train, "_sync_canary_builds", return_value=True) as sync:
+            self.assertIn("multiple staged or draft", self.run_train())
+        sync.assert_called_once_with(["1340"], platform="android", dry_run=False, preserve_existing=True)
         self.client.edits().tracks().update.assert_not_called()
 
     def test_foreign_draft_stays_parked(self):
@@ -3881,7 +3944,7 @@ class AndroidAutomaticReviewTests(unittest.TestCase):
             result = train.run_android(dry_run=False, release_date="2026-10-06", advance_only=True)
             self.assertIn("1698 @10%", result)
             gate.assert_called_once_with("android", build="1698", stage="admit")
-            sync.assert_called_once_with(["1698"], platform="android", dry_run=False, preserve_existing=True)
+            sync.assert_called_once_with(["1698"], platform="android", dry_run=False, preserve_existing=False)
             update = self.client.edits().tracks().update
             self.assertEqual(update.call_args.kwargs["body"]["releases"][0]["userFraction"], 0.10)
 
@@ -3894,7 +3957,7 @@ class AndroidAutomaticReviewTests(unittest.TestCase):
                     result = train.run_android(dry_run=False, release_date="2026-10-06", advance_only=True)
                     self.assertIn("1698 @10% held on release health (thin sample)", result)
                     gate.assert_called_once_with("android", build="1698", stage="hop")
-                    sync.assert_called_once_with(["1698"], platform="android", dry_run=False, preserve_existing=True)
+                    sync.assert_called_once_with(["1698"], platform="android", dry_run=False, preserve_existing=False)
                     update.assert_not_called()
 
     def test_later_fraction_observes_a_full_window_after_delayed_publication(self):

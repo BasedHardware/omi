@@ -122,6 +122,7 @@ class _MergeActionBarState extends State<MergeActionBar> with SingleTickerProvid
                                 icon: Icons.merge_rounded,
                                 size: OmiButtonSize.compact,
                                 maxLines: null,
+                                haptic: OmiHaptic.medium,
                                 onPressed: canMerge ? () => _handleMerge(context, provider) : null,
                               ),
                             ),
@@ -140,7 +141,6 @@ class _MergeActionBarState extends State<MergeActionBar> with SingleTickerProvid
   }
 
   Future<void> _handleMerge(BuildContext context, ConversationProvider provider) async {
-    OmiHaptics.medium();
     final confirmed = await MergeConfirmationDialog.show(context, provider.selectedConversations);
     if (confirmed && context.mounted) {
       final idsToMerge = provider.markSelectedAsMergingAndExit();

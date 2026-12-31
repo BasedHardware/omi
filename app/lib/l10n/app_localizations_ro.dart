@@ -18709,4 +18709,33 @@ class AppLocalizationsRo extends AppLocalizations {
   String homeLastUpdated(String time) {
     return 'Ultima actualizare $time';
   }
+
+  @override
+  String get batteryAfterFirstCharge => 'Bateria apare după prima încărcare (~20–30 min)';
+
+  @override
+  String get batteryChargingFirstReading => 'Bateria se încarcă · citire în ~20–30 min';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Citirea bateriei';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'Procentul bateriei Omi devine fiabil după prima încărcare. Până atunci, îl ascundem ca să nu vezi un număr inexact.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'Citire fiabilă';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Aproximativ 20–30 minute în încărcător';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'Încărcare completă';
+
+  @override
+  String get batteryFirstChargeFullValue => 'Aproximativ 45–60 minute';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'În timpul încărcării, citirea poate rămâne ascunsă până când scoți Omi pentru scurt timp din încărcător.';
 }

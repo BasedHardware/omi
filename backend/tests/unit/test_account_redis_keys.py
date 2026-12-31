@@ -53,6 +53,7 @@ def _write_everything(client, uid):
         redis_db.set_user_webhook_url_only_db(uid, kind.value, 'https://example.com/hook')
     for app_id in ('installed', 'receipt', 'removed-app'):
         redis_db.set_user_app_subscription_customer_id(app_id, uid, 'cus_1')
+    redis_db.cache_user_geolocation(uid, {'latitude': 1.0, 'longitude': 2.0})
     redis_db.enable_app(uid, 'installed')
     redis_db.set_user_preferred_app(uid, 'installed')
     redis_db.set_user_data_protection_level(uid, 'enhanced')

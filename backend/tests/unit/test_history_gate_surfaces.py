@@ -363,7 +363,11 @@ def developer_ask(world):
 
 def integration_access(world):
     world.patch(integration, verify_api_key=lambda *_a: True)
-    world.patch(integration.redis_db, get_enabled_apps=lambda _uid: ['app'])
+    world.patch(
+        integration.redis_db,
+        get_enabled_apps=lambda _uid: ['app'],
+        get_app_grants=lambda _uid, ids: {app_id: set() for app_id in ids},
+    )
     world.patch(
         integration.apps_utils,
         get_available_app_by_id=lambda _app, _uid, fresh=False: {'id': 'app'},

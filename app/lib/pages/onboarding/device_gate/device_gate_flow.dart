@@ -277,7 +277,10 @@ class _DeviceGateFlowState extends State<DeviceGateFlow> {
     if (context.read<UsageProvider>().subscription?.subscription.plan.isPaid != true) {
       SharedPreferencesUtil().homeTrialSheetPending = true;
     }
-    if (await widget.onComplete(paywallShown: false)) SharedPreferencesUtil().remove(DeviceGateFlow.resumeKey(uid));
+    if (await widget.onComplete(paywallShown: false)) {
+      unawaited(OmiHaptics.celebration());
+      SharedPreferencesUtil().remove(DeviceGateFlow.resumeKey(uid));
+    }
     _finishing = false;
   }
 

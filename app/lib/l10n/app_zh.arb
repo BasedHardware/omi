@@ -5543,5 +5543,14 @@
     "connectDotSetUp": "在 Dot 中设置",
     "homeOfflineUpdated": "离线 · 更新于 {time}",
     "homeCouldNotRefreshUpdated": "无法刷新 · 更新于 {time}",
-    "homeLastUpdated": "上次更新于 {time}"
+    "homeLastUpdated": "上次更新于 {time}",
+    "batteryAfterFirstCharge": "首次充电后显示电池电量（约20–30分钟）",
+    "batteryChargingFirstReading": "正在充电 · 约20–30分钟后显示电量",
+    "batteryFirstChargeSheetTitle": "电池电量",
+    "batteryFirstChargeSheetBody": "您的 Omi 电池电量在首次充电后才会变得可靠。在此之前，我们会将其隐藏，以免您看到不准确的数字。",
+    "batteryFirstChargeReliableLabel": "可靠读数",
+    "batteryFirstChargeReliableValue": "在充电器上约20–30分钟",
+    "batteryFirstChargeFullLabel": "充满电",
+    "batteryFirstChargeFullValue": "约45–60分钟",
+    "batteryFirstChargeUnplugTip": "充电期间，电量读数可能会保持隐藏，直到您将 Omi 短暂取离充电器。"
 }

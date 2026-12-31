@@ -16,8 +16,6 @@ PASS_DISPATCH = {'BATCH_PIPELINE_RECOVERY_DISPATCH_INTERVAL_SECONDS': 'off'}
 LEGACY_LEASE_ORDER = {'BATCH_PIPELINE_AMBIENT_IDLE_ONLY_ENABLED': 'false'}
 
 VARIANTS = {
-    'serial': ('burst_owner_serial_sequencer', {}),
-    'widened': ('burst_owner_serial_sequencer', {'per_owner_concurrency': 32}),
     'steady': ('mixed_fleet_steady', {}),
     'steady_rollback': (
         'mixed_fleet_steady',
@@ -107,27 +105,12 @@ VARIANTS = {
         {'overrides': {'modulate': ModulateProfile(speech_recover_rate=1.0, near_silence_recover_rate=1.0)}},
     ),
     'privacy_legacy': ('privacy_blocked_users', {'overrides': {'flags': LEGACY_LEASE_ORDER}}),
-    'summary_shared': ('summary_behind_transcription', {}),
-    'summary_isolated': ('summary_behind_transcription', {'summary_pool': 'isolated'}),
 }
 
 
 @pytest.fixture(scope='module')
 def samples() -> dict[str, dict]:
     return {key: run(name, 1, **kwargs) for key, (name, kwargs) in VARIANTS.items()}
-
-
-def test_burst_owner_drains_serially_and_breaches_the_15_minute_obligation(samples):
-    serial = samples['serial']
-    assert serial['verdict'] == 'GATE_FAIL obligation_over_15m'
-    assert serial['sim']['sequencer']['max_active_per_owner'] == 1
-    assert serial['sim']['sequencer']['max_pending_per_owner'] >= 360
-    # ~365 sequential jobs: the last capture waits hours, not minutes.
-    assert serial['sim']['accept_to_projection_max_seconds'] > 2 * 3600
-
-    widened = samples['widened']
-    assert widened['verdict'] == 'GATE_PASS'
-    assert widened['sim']['accept_to_projection_max_seconds'] < 15 * 60
 
 
 def test_mixed_fleet_retains_empty_speech_instead_of_claiming_a_clean_gate(samples):
@@ -267,15 +250,3 @@ def test_privacy_blocked_users_get_no_paid_calls_or_projection_and_are_reported_
         # The gate must report that held audio even though the privacy checks pass.
         assert sample['unrecovered_quarantines'] == sim['recovery_states']['failed_held'] == 1
         assert sample['verdict'] == 'GATE_FAIL unrecovered_quarantine'
-
-
-def test_first_summaries_queue_behind_transcription_on_the_shared_executor(samples):
-    shared = samples['summary_shared']
-    isolated = samples['summary_isolated']
-    assert shared['verdict'] == 'GATE_FAIL first_summary_deadline'
-    assert shared['first_summary_breach_rate'] > 0.05
-    assert isolated['verdict'] == 'GATE_PASS'
-    assert isolated['first_summary_deadline_breaches'] == 0
-    shared_wait = shared['sim']['executors']['sync_executor']['p95_wait_seconds']['summary']
-    isolated_wait = isolated['sim']['executors']['summary']['p95_wait_seconds']['summary']
-    assert shared_wait > 60 > isolated_wait

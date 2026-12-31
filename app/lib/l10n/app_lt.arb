@@ -5543,5 +5543,14 @@
     "connectDotSetUp": "Nustatyti programoje Dot",
     "homeOfflineUpdated": "Neprisijungus · Atnaujinta {time}",
     "homeCouldNotRefreshUpdated": "Nepavyko atnaujinti · Atnaujinta {time}",
-    "homeLastUpdated": "Paskutinį kartą atnaujinta {time}"
+    "homeLastUpdated": "Paskutinį kartą atnaujinta {time}",
+    "batteryAfterFirstCharge": "Baterija rodoma po pirmo įkrovimo (~20–30 min)",
+    "batteryChargingFirstReading": "Baterija įkraunama · rodmenys po ~20–30 min",
+    "batteryFirstChargeSheetTitle": "Baterijos rodmenys",
+    "batteryFirstChargeSheetBody": "Omi baterijos įkrovos lygio rodmuo tampa patikimas po pirmo įkrovimo. Iki tol jį slepiame, kad nematytumėte netikslaus skaičiaus.",
+    "batteryFirstChargeReliableLabel": "Patikimi rodmenys",
+    "batteryFirstChargeReliableValue": "Apie 20–30 minučių įkroviklyje",
+    "batteryFirstChargeFullLabel": "Visiškas įkrovimas",
+    "batteryFirstChargeFullValue": "Apie 45–60 minutes",
+    "batteryFirstChargeUnplugTip": "Kol įkraunama, rodmenys gali likti paslėpti, kol trumpam išimsite Omi iš įkroviklio."
 }

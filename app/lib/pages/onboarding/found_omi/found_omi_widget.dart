@@ -76,12 +76,12 @@ class _FoundOmiWidgetState extends State<FoundOmiWidget> {
     if (!mounted) return;
     setState(() => _saving = false);
     if (!saved) {
+      OmiHaptics.error();
       OmiFeedback.error(context, context.l10n.somethingWentWrong);
       return;
     }
     SharedPreferencesUtil().foundOmiSource = source;
     PlatformManager.instance.analytics.onboardingUserAcquisitionSource(source);
-    OmiHaptics.selection();
     widget.goNext();
   }
 
@@ -89,12 +89,11 @@ class _FoundOmiWidgetState extends State<FoundOmiWidget> {
   void _skip() {
     if (_saving) return;
     FocusManager.instance.primaryFocus?.unfocus();
-    OmiHaptics.selection();
     widget.goNext();
   }
 
   void _pick(_SourceOption source) {
-    OmiHaptics.light();
+    OmiHaptics.rigid();
     setState(() {
       _selectedSource = _selectedSource == source.label ? null : source.label;
       if (_selectedSource != context.l10n.otherSource) _otherController.clear();
@@ -148,6 +147,7 @@ class _FoundOmiWidgetState extends State<FoundOmiWidget> {
           label: l10n.continueButton,
           expand: true,
           maxLines: null,
+          haptic: OmiHaptic.medium,
           onPressed: _canContinue && !_saving ? _submit : null,
           isLoading: _saving,
         ),
@@ -217,6 +217,7 @@ class _FoundOmiWidgetState extends State<FoundOmiWidget> {
                 .copyWith(fontWeight: FontWeight.w600, fontFamily: Theme.of(context).textTheme.labelLarge?.fontFamily),
             label: context.l10n.continueButton,
             expand: true,
+            haptic: OmiHaptic.medium,
             onPressed: _canContinue && !_saving ? _submit : null,
             isLoading: _saving,
           ),

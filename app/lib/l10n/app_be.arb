@@ -13017,5 +13017,14 @@
     "connectDotSetUp": "Наладзіць у Dot",
     "homeOfflineUpdated": "Па-за сеткай · Абноўлена {time}",
     "homeCouldNotRefreshUpdated": "Не ўдалося абнавіць · Абноўлена {time}",
-    "homeLastUpdated": "Апошняе абнаўленне {time}"
+    "homeLastUpdated": "Апошняе абнаўленне {time}",
+    "batteryAfterFirstCharge": "Зарад батарэі з'явіцца пасля першай зарадкі (~20–30 хв)",
+    "batteryChargingFirstReading": "Зараджанне батарэі · паказ зараду праз ~20–30 хв",
+    "batteryFirstChargeSheetTitle": "Паказ зараду",
+    "batteryFirstChargeSheetBody": "Працэнт зараду вашай падвескі Omi становіцца надзейным пасля першай зарадкі. Да таго часу мы хаваем яго, каб вы не бачылі недакладнага ліку.",
+    "batteryFirstChargeReliableLabel": "Надзейны паказ",
+    "batteryFirstChargeReliableValue": "Каля 20–30 хвілін на зараднай прыладзе",
+    "batteryFirstChargeFullLabel": "Поўная зарадка",
+    "batteryFirstChargeFullValue": "Каля 45–60 хвілін",
+    "batteryFirstChargeUnplugTip": "Падчас зараджання паказ можа заставацца схаваным, пакуль вы не зняце Omi з зараднай прылады хоць на імгненне."
 }

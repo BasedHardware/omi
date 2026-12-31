@@ -5636,5 +5636,14 @@
     "connectDotSetUp": "Beállítás a Dotban",
     "homeOfflineUpdated": "Offline · Frissítve: {time}",
     "homeCouldNotRefreshUpdated": "Nem sikerült frissíteni · Frissítve: {time}",
-    "homeLastUpdated": "Utoljára frissítve: {time}"
+    "homeLastUpdated": "Utoljára frissítve: {time}",
+    "batteryAfterFirstCharge": "Az akkumulátor az első töltés után jelenik meg (~20–30 perc)",
+    "batteryChargingFirstReading": "Akkumulátor töltés alatt · leolvasás ~20–30 perc múlva",
+    "batteryFirstChargeSheetTitle": "Akkumulátor leolvasása",
+    "batteryFirstChargeSheetBody": "Az Omi akkumulátorszázaléka az első töltés után válik megbízhatóvá. Addig elrejtjük, hogy ne láss pontatlan számot.",
+    "batteryFirstChargeReliableLabel": "Megbízható leolvasás",
+    "batteryFirstChargeReliableValue": "Körülbelül 20–30 perc a töltőn",
+    "batteryFirstChargeFullLabel": "Teljes töltés",
+    "batteryFirstChargeFullValue": "Körülbelül 45–60 perc",
+    "batteryFirstChargeUnplugTip": "Töltés közben a leolvasás rejtve maradhat, amíg egy pillanatra le nem veszed az Omit a töltőről."
 }

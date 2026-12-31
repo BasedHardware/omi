@@ -330,7 +330,7 @@ def _run_integration_list(monkeypatch: pytest.MonkeyPatch, capture: HelperCaptur
     _stub(
         monkeypatch,
         integration_router.apps_utils,
-        'get_available_app_by_id',
+        'get_app_for_execution',
         lambda app_id, uid, **kwargs: {'id': app_id},
     )
     _stub(monkeypatch, integration_router.redis_db, 'get_enabled_apps', lambda uid: {'app-1'})

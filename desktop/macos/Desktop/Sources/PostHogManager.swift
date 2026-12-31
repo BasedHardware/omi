@@ -10,6 +10,7 @@ class PostHogManager {
 
   private var isInitialized = false
   private var flagOwnerID: String?
+  private var emissions = PostHogEmissionPolicy()
 
   // PostHog configuration
   private let apiKey = "phc_z3qUFhGUgYIOMYnfxVSrLmYISQvbgph8iREQv3sez3Y"
@@ -53,6 +54,7 @@ class PostHogManager {
   }
 
   func stopForTests() {
+    emissions = PostHogEmissionPolicy()
     PostHogSDK.shared.close()
     isInitialized = false
     flagOwnerID = nil
@@ -121,8 +123,7 @@ class PostHogManager {
       OmiFlagStore.shared.reset()
       flagOwnerID = uid
     }
-    PostHogSDK.shared.identify(uid, userProperties: properties)
-    log("PostHog: Identified user \(uid)")
+    identify(uid, properties: properties)
     OmiFlagStore.shared.refresh()
   }
 
@@ -133,6 +134,7 @@ class PostHogManager {
     guard isInitialized else { return false }
     let current = PostHogSDK.shared.getDistinctId()
     guard current != uid, current != PostHogSDK.shared.getAnonymousId() else { return false }
+    emissions = PostHogEmissionPolicy()
     PostHogSDK.shared.reset()
     // The SDK reset drops these too, and the session may continue.
     registerReleaseIdentity()
@@ -142,7 +144,12 @@ class PostHogManager {
   /// Set person properties in one identify call.
   func setUserProperties(_ properties: [String: Any]) {
     guard isInitialized else { return }
-    PostHogSDK.shared.identify(PostHogSDK.shared.getDistinctId(), userProperties: properties)
+    identify(PostHogSDK.shared.getDistinctId(), properties: properties)
+  }
+
+  private func identify(_ uid: String, properties: [String: Any]) {
+    guard !PostHogSDK.shared.isOptOut(), emissions.shouldIdentify(uid, properties: properties) else { return }
+    PostHogSDK.shared.identify(uid, userProperties: properties)
   }
 
   // MARK: - Event Tracking
@@ -150,6 +157,11 @@ class PostHogManager {
   /// Track an event with optional properties
   func track(_ eventName: String, properties: [String: Any]? = nil) {
     guard isInitialized else { return }
+    if eventName == "desktop_health_event", let properties {
+      guard !PostHogSDK.shared.isOptOut(),
+        emissions.shouldReportHealth(PostHogSDK.shared.getDistinctId(), properties: properties, now: Date())
+      else { return }
+    }
     PostHogSDK.shared.capture(eventName, properties: properties)
     log("PostHog: Tracked event '\(eventName)'")
   }
@@ -217,6 +229,7 @@ class PostHogManager {
   /// Opt out of tracking
   func optOut() {
     guard isInitialized else { return }
+    emissions = PostHogEmissionPolicy()
     PostHogSDK.shared.optOut()
   }
 
@@ -231,6 +244,7 @@ class PostHogManager {
   /// Reset the user (call on sign out)
   func reset() {
     guard isInitialized else { return }
+    emissions = PostHogEmissionPolicy()
     PostHogSDK.shared.reset()
     registerReleaseIdentity()
     OmiFlagStore.shared.reset()

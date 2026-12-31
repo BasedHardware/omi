@@ -5543,5 +5543,14 @@
     "connectDotSetUp": "Настройка в Dot",
     "homeOfflineUpdated": "Офлайн · Актуализирано {time}",
     "homeCouldNotRefreshUpdated": "Неуспешно опресняване · Актуализирано {time}",
-    "homeLastUpdated": "Последно актуализирано {time}"
+    "homeLastUpdated": "Последно актуализирано {time}",
+    "batteryAfterFirstCharge": "Батерията се показва след първото зареждане (~20–30 мин)",
+    "batteryChargingFirstReading": "Зареждане на батерията · показване след ~20–30 мин",
+    "batteryFirstChargeSheetTitle": "Показание за батерията",
+    "batteryFirstChargeSheetBody": "Процентът на батерията на вашия Omi става надежден след първото зареждане. Дотогава го скриваме, за да не виждате неточна стойност.",
+    "batteryFirstChargeReliableLabel": "Надеждно показание",
+    "batteryFirstChargeReliableValue": "Около 20–30 минути на зарядното устройство",
+    "batteryFirstChargeFullLabel": "Пълно зареждане",
+    "batteryFirstChargeFullValue": "Около 45–60 минути",
+    "batteryFirstChargeUnplugTip": "По време на зареждане показанието може да остане скрито, докато не свалите за кратко Omi от зарядното устройство."
 }

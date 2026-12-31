@@ -18665,4 +18665,33 @@ class AppLocalizationsLv extends AppLocalizations {
   String homeLastUpdated(String time) {
     return 'Pēdējoreiz atjaunināts $time';
   }
+
+  @override
+  String get batteryAfterFirstCharge => 'Baterija tiek rādīta pēc pirmās uzlādes (~20–30 min)';
+
+  @override
+  String get batteryChargingFirstReading => 'Baterija uzlādējas · rādījums pēc ~20–30 min';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Baterijas rādījums';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'Jūsu Omi baterijas uzlādes līmeņa rādījums kļūst uzticams pēc pirmās uzlādes. Līdz tam mēs to slēpjam, lai jūs neredzētu neprecīzu skaitli.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'Uzticams rādījums';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Aptuveni 20–30 minūtes uz lādētāja';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'Pilna uzlāde';
+
+  @override
+  String get batteryFirstChargeFullValue => 'Aptuveni 45–60 minūtes';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'Uzlādes laikā rādījums var palikt paslēpts, līdz jūs īsu brīdi noņemat Omi no lādētāja.';
 }

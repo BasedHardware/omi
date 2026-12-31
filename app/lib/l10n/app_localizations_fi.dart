@@ -18643,4 +18643,33 @@ class AppLocalizationsFi extends AppLocalizations {
   String homeLastUpdated(String time) {
     return 'Viimeksi päivitetty $time';
   }
+
+  @override
+  String get batteryAfterFirstCharge => 'Akun varaustila näkyy ensimmäisen latauksen jälkeen (~20–30 min)';
+
+  @override
+  String get batteryChargingFirstReading => 'Akku latautuu · lukema noin 20–30 min kuluttua';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Akun lukema';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'Omin akun prosenttilukema muuttuu luotettavaksi ensimmäisen latauksen jälkeen. Sitä ennen piilotamme sen, ettet näkisi epätarkkaa lukua.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'Luotettava lukema';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Noin 20–30 minuuttia laturissa';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'Täysi lataus';
+
+  @override
+  String get batteryFirstChargeFullValue => 'Noin 45–60 minuuttia';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'Latauksen aikana lukema voi pysyä piilotettuna, kunnes irrotat Omin hetkeksi laturista.';
 }

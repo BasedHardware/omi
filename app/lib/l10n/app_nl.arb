@@ -5543,5 +5543,14 @@
     "connectDotSetUp": "Instellen in Dot",
     "homeOfflineUpdated": "Offline · Bijgewerkt {time}",
     "homeCouldNotRefreshUpdated": "Kan niet vernieuwen · Bijgewerkt {time}",
-    "homeLastUpdated": "Laatst bijgewerkt {time}"
+    "homeLastUpdated": "Laatst bijgewerkt {time}",
+    "batteryAfterFirstCharge": "Batterij wordt na de eerste lading weergegeven (~20–30 min)",
+    "batteryChargingFirstReading": "Batterij wordt opgeladen · meting over ~20–30 min",
+    "batteryFirstChargeSheetTitle": "Batterijmeting",
+    "batteryFirstChargeSheetBody": "Het batterijpercentage van je Omi wordt betrouwbaar na de eerste lading. Tot die tijd verbergen we het, zodat je geen onnauwkeurig getal ziet.",
+    "batteryFirstChargeReliableLabel": "Betrouwbare meting",
+    "batteryFirstChargeReliableValue": "Ongeveer 20–30 minuten op de lader",
+    "batteryFirstChargeFullLabel": "Volledig opladen",
+    "batteryFirstChargeFullValue": "Ongeveer 45–60 minuten",
+    "batteryFirstChargeUnplugTip": "Tijdens het opladen kan de meting verborgen blijven totdat je Omi kort van de lader haalt."
 }

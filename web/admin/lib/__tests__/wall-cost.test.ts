@@ -781,6 +781,8 @@ describe("FinOps book history: customer counts and fee coverage", () => {
     expect(FINOPS_HISTORY_QUERY).toContain(
       "SUM(trialing_subs) AS trialing_subs"
     );
+    expect(FINOPS_HISTORY_QUERY).toContain("conversion_rate_month_organic");
+    expect(FINOPS_HISTORY_QUERY).toContain("conversion_rate_year_organic");
     const history = parseFinopsHistory(
       JSON.stringify({
         mrr: [],
@@ -788,6 +790,8 @@ describe("FinOps book history: customer counts and fee coverage", () => {
           {
             day: "2026-12-20",
             organic_rate: 0.525,
+            monthly_rate: 0.562,
+            yearly_rate: 0.448,
             headline_rate: 0.442,
             standard_trials: 400,
             long_trials: 80,
@@ -796,6 +800,8 @@ describe("FinOps book history: customer counts and fee coverage", () => {
           {
             day: "2026-12-21",
             organic_rate: 0.51,
+            monthly_rate: null,
+            yearly_rate: null,
             headline_rate: 0.43,
             standard_trials: 390,
             long_trials: 75,
@@ -815,6 +821,8 @@ describe("FinOps book history: customer counts and fee coverage", () => {
     expect(history.trialConversion).toEqual({
       "2026-12-20": {
         organicPct: 52.5,
+        monthlyPct: 56.2,
+        yearlyPct: 44.8,
         headlinePct: 44.2,
         standardTrials: 400,
         longTrials: 80,
@@ -822,6 +830,8 @@ describe("FinOps book history: customer counts and fee coverage", () => {
       },
       "2026-12-21": {
         organicPct: 51,
+        monthlyPct: null,
+        yearlyPct: null,
         headlinePct: 43,
         standardTrials: 390,
         longTrials: 75,

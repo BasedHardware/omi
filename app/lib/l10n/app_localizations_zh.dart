@@ -18298,4 +18298,31 @@ class AppLocalizationsZh extends AppLocalizations {
   String homeLastUpdated(String time) {
     return '上次更新于 $time';
   }
+
+  @override
+  String get batteryAfterFirstCharge => '首次充电后显示电池电量（约20–30分钟）';
+
+  @override
+  String get batteryChargingFirstReading => '正在充电 · 约20–30分钟后显示电量';
+
+  @override
+  String get batteryFirstChargeSheetTitle => '电池电量';
+
+  @override
+  String get batteryFirstChargeSheetBody => '您的 Omi 电池电量在首次充电后才会变得可靠。在此之前，我们会将其隐藏，以免您看到不准确的数字。';
+
+  @override
+  String get batteryFirstChargeReliableLabel => '可靠读数';
+
+  @override
+  String get batteryFirstChargeReliableValue => '在充电器上约20–30分钟';
+
+  @override
+  String get batteryFirstChargeFullLabel => '充满电';
+
+  @override
+  String get batteryFirstChargeFullValue => '约45–60分钟';
+
+  @override
+  String get batteryFirstChargeUnplugTip => '充电期间，电量读数可能会保持隐藏，直到您将 Omi 短暂取离充电器。';
 }
