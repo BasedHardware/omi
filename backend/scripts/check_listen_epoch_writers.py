@@ -627,10 +627,6 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         'Deletes one screen_frames doc and its blobs (utils/screen_frames/store.py:49). The parent row is untouched.',
     ),
-    'backend/routers/speaker_tag_prompts.py::restore_ignored_voice': _writer(
-        NOT_LIVE,
-        'The transaction writes only manual_speaker_assignments on the row (database/voice_profiles.py:449) plus the voice-profile state doc.',
-    ),
     'backend/utils/batch_pipeline/archive_followup.py::settle': _writer(
         NOT_LIVE,
         'Writes archive delivery receipts and owner purge jobs only. Conversation and deletion evidence is read only.',
