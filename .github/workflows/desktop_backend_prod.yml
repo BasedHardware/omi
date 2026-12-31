@@ -439,7 +439,7 @@ jobs:
             FIRESTORE_READ_LEDGER_SERVICE=desktop-backend
             GO_RECORDING_STATE_READS=false
             GO_OWNER_RETRY=false
-            GO_RECORDING_SHADOW=true
+            GO_RECORDING_SHADOW=false
             SYNC_PART_CUSTODY=false
             SYNC_PART_TRANSCRIBE=false
             GO_RECORD_SEAL=false
