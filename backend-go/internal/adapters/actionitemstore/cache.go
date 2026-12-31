@@ -16,13 +16,13 @@ import (
 type PageKey = actionitems.PageKey
 
 // fingerprint is Python's query fingerprint: the first 16 hex digits of the SHA-256 of the
-// parameters as compact JSON with sorted keys. sources=1 identifies pages with private provenance.
+// parameters as compact JSON with sorted keys.
 func fingerprint(k PageKey) string {
 	completed := "null"
 	if k.Completed != nil {
 		completed = strconv.FormatBool(*k.Completed)
 	}
-	text := `{"completed":` + completed + `,"limit":` + strconv.Itoa(k.Limit) + `,"offset":` + strconv.Itoa(k.Offset) + `,"sources":1}`
+	text := `{"completed":` + completed + `,"limit":` + strconv.Itoa(k.Limit) + `,"offset":` + strconv.Itoa(k.Offset) + `}`
 	sum := sha256.Sum256([]byte(text))
 	return hex.EncodeToString(sum[:])[:16]
 }
