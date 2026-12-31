@@ -233,6 +233,7 @@ def test_conversation_action_items_delete_has_one_handler():
 
 def test_graduated_reads_are_absent_from_deployable_roles():
     graduated = {
+        '/v1/action-items/shared/{token}',
         '/v1/advice',
         '/v1/announcements/all',
         '/v1/announcements/features',
@@ -264,6 +265,8 @@ def test_graduated_reads_are_absent_from_deployable_roles():
     }
     operations = _deployed_operations()
     assert not graduated.intersection(path for method, path in operations if method == 'GET')
+    assert ('POST', '/v1/action-items/share') in operations
+    assert ('POST', '/v1/action-items/accept') in operations
     assert ('POST', '/v1/users/private-cloud-sync') in operations
 
 
@@ -280,7 +283,6 @@ def test_read_and_hosted_mcp_deletion_holds():
     """SCA-10339: release each operation explicitly, independent of the Go traffic percentage."""
     held = {
         ('GET', '/v1/daily-summaries/{summary_id}/shared'),
-        ('GET', '/v1/action-items/shared/{token}'),
         ('GET', '/v1/trends'),
         ('GET', '/v1/conversations/{conversation_id}/shared/screenshots'),
         ('GET', '/v1/conversations/{conversation_id}'),

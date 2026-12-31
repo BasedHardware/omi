@@ -194,6 +194,11 @@ marks update-policy. A route graduates in the PR that deletes its handler, after
   exceeding the 2 h Tier-1 window) with zero `5xx` responses (`p99 = 100 ms` on
   `/v1/candidates/control`, `p99 = 900 ms` on `/v1/static-map`, well within Wave 2B's
   `20000 ms` SLO) and zero matching `GET` requests on Cloud Run `backend`.
+- Wave 2B `GET /v1/action-items/shared/{token}` (SCA-10339): the production URL map sent
+  the preview directly to apid. In the 72 hours ending `2026-12-31T07:00Z`, apid recorded
+  no `5xx` responses and p95/p99 were 160/232 ms (p99 limit 20000 ms). Cloud Logging
+  showed no matching Cloud Run `backend` GETs from `2026-12-28T06:00Z` through that cutoff.
+  Python still creates and accepts shares. The separate desktop deprecation handler returns 410.
 
 ## Domain-unit waves
 

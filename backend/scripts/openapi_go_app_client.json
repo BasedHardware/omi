@@ -2486,6 +2486,57 @@
         "title": "ReviewChangesResponse",
         "type": "object"
       },
+      "SharedActionItemPreview": {
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "due_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due At"
+          }
+        },
+        "required": [
+          "description"
+        ],
+        "title": "SharedActionItemPreview",
+        "type": "object"
+      },
+      "SharedActionItemsResponse": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "sender_name": {
+            "title": "Sender Name",
+            "type": "string"
+          },
+          "tasks": {
+            "items": {
+              "$ref": "#/components/schemas/SharedActionItemPreview"
+            },
+            "title": "Tasks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "sender_name",
+          "tasks",
+          "count"
+        ],
+        "title": "SharedActionItemsResponse",
+        "type": "object"
+      },
       "SharedAssistantSettings": {
         "properties": {
           "analysis_delay": {
@@ -3705,6 +3756,53 @@
   },
   "description": "App-client operations that Go apid serves alone: their Python handlers are deleted. scripts/export_openapi.py merges this into the app-client contract. A contract change to one of these routes is made here, with the Go handler.",
   "paths": {
+    "/v1/action-items/shared/{token}": {
+      "get": {
+        "description": "Public endpoint — get shared task preview (no auth required).",
+        "operationId": "get_shared_action_items_v1_action_items_shared__token__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "title": "Token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharedActionItemsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [],
+        "summary": "Get Shared Action Items",
+        "tags": [
+          "action-items"
+        ]
+      }
+    },
     "/v1/announcements/all": {
       "get": {
         "description": "List all announcements with optional filtering.\nRequires admin authentication via secret-key header.\n\nUseful for admin dashboard to see all announcements.",

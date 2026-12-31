@@ -197,7 +197,7 @@
         {"unit": "staged-tasks", "method": "GET", "pattern": "/v1/candidates/control", "graduated": true},
         {"unit": "users", "method": "GET", "pattern": "/v1/users/profile", "graduated": true},
         {"unit": "users", "method": "GET", "pattern": "/v1/users/available-languages", "graduated": true},
-        {"unit": "action-items", "method": "GET", "pattern": "/v1/action-items/shared/{token}", "urlPath": "/v1/action-items/shared/*"},
+        {"unit": "action-items", "method": "GET", "pattern": "/v1/action-items/shared/{token}", "urlPath": "/v1/action-items/shared/*", "graduated": true},
         {"unit": "user-content", "method": "GET", "pattern": "/v1/daily-summaries/{summary_id}/shared", "urlPath": "/v1/daily-summaries/*"},
         {"unit": "telemetry", "method": "GET", "pattern": "/v1/announcements/changelogs", "graduated": true},
         {"unit": "telemetry", "method": "GET", "pattern": "/v1/announcements/features", "graduated": true},

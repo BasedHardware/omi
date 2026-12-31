@@ -962,6 +962,7 @@ def test_cli(tmp_path):
     (tmp_path / "map.json").write_text(json.dumps(live))
     (tmp_path / "obs.json").write_text(json.dumps(observation()))
     apid, python = dumps()
+    python.remove({"method": "GET", "path": "/v1/action-items/shared/{token}"})
     (tmp_path / "apid.json").write_text(json.dumps(apid))
     (tmp_path / "py.json").write_text(json.dumps(python))
     cli = [sys.executable, HERE / "wave_plan.py"]
