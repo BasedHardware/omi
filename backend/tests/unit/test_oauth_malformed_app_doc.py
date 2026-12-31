@@ -1,13 +1,4 @@
-"""A malformed stored app must 404 the OAuth consent and token routes, not 500.
-
-Both `GET /v1/oauth/authorize` (the public consent page) and `POST /v1/oauth/token`
-built `App(**app_data)` after only a truthiness check, so a stored app doc missing a
-required field (name, category, image, ...) raised `ValidationError`. The routes now use
-`App.deserialize_safe`, as the app detail routes do since #19584.
-
-The shared `_loaded_oauth_router` harness swaps `models.app` for a fake, so these tests
-load the real router and model to exercise the actual validation.
-"""
+"""A malformed stored app must return 404 during the OAuth token exchange."""
 
 from unittest.mock import patch
 
@@ -24,13 +15,6 @@ def _client():
     app = FastAPI()
     app.include_router(oauth.router)
     return TestClient(app, raise_server_exceptions=False)
-
-
-def test_the_consent_page_for_a_malformed_app_is_not_found():
-    with patch.object(oauth, 'get_available_app_by_id', return_value=dict(MALFORMED_APP)):
-        response = _client().get('/v1/oauth/authorize', params={'app_id': 'app-1'})
-
-    assert response.status_code == 404
 
 
 def test_the_token_exchange_for_a_malformed_app_is_not_found():

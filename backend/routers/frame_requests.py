@@ -19,7 +19,6 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 from database.frame_requests import (
     acknowledge_frame_storage_cleanup,
     attach_frame_request_to_conversation,
-    enqueue_frame_request,
     get_frame_request,
     list_pending_frame_requests,
     reconcile_ambiguous_frame_upload,
@@ -28,13 +27,11 @@ from database.frame_requests import (
     transition_frame_request,
 )
 from models.frame_request import (
-    CreateFrameRequest,
     FrameRequest,
     FrameRequestBatch,
     FrameRequestEnvelope,
     FrameRequestPromotion,
     FrameRequestState,
-    FrameRequestStateUpdate,
 )
 from services.conversation_frame_evidence import read_conversation_frame
 from utils.executors import db_executor, run_blocking, storage_executor
@@ -203,57 +200,6 @@ async def _reconcile_uploaded_object(
         return None
 
 
-@router.post("/v1/frame-requests", response_model=FrameRequestEnvelope)
-async def create_frame_request(
-    request: CreateFrameRequest,
-    uid: str = Depends(with_rate_limit(get_current_user_uid, "frame_requests:write")),
-) -> FrameRequestEnvelope:
-    started = time.monotonic()
-    await _authorize(uid, request.account_generation)
-    try:
-        frame_request, deduplicated = await run_blocking(
-            db_executor,
-            enqueue_frame_request,
-            uid,
-            device_id=request.device_id,
-            account_generation=request.account_generation,
-            dedupe_key=request.dedupe_key,
-            conversation_id=request.conversation_id,
-            screenshot_id=request.screenshot_id,
-            requested_ttl_seconds=request.requested_ttl_seconds,
-        )
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=400,
-            detail=_sanitize_frame_request_error(exc, "frame_request_invalid_parameters"),
-        ) from exc
-    _record_frame_lifecycle(
-        uid,
-        "frame_request_enqueued" if not deduplicated else "frame_request_deduplicated",
-        state=frame_request.state,
-        started=started,
-    )
-    return FrameRequestEnvelope(request=frame_request, deduplicated=deduplicated)
-
-
-@router.get("/v1/frame-requests/status/{request_id}", response_model=FrameRequestEnvelope)
-async def get_frame_request_status(
-    request_id: str,
-    account_generation: int = Query(default=0, ge=0),
-    uid: str = Depends(with_rate_limit(get_current_user_uid, "frame_requests:read")),
-) -> FrameRequestEnvelope:
-    """Return honest owner-scoped lifecycle state without exposing pixels."""
-
-    await _authorize(uid, account_generation)
-    try:
-        frame_request = await run_blocking(db_executor, get_frame_request, uid, request_id)
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail="frame_request_not_found") from exc
-    if frame_request.account_generation != account_generation:
-        raise HTTPException(status_code=404, detail="frame_request_not_found")
-    return FrameRequestEnvelope(request=frame_request)
-
-
 @router.get("/v1/frame-requests/pending", response_model=FrameRequestBatch)
 async def get_pending_frame_requests(
     device_id: str = Query(min_length=1, max_length=256),
@@ -278,48 +224,6 @@ async def get_pending_frame_requests(
             detail=_sanitize_frame_request_error(exc, "frame_request_invalid_parameters"),
         ) from exc
     return FrameRequestBatch(requests=rows)
-
-
-@router.post("/v1/frame-requests/{request_id}/state", response_model=FrameRequestEnvelope)
-async def update_frame_request_state(
-    request_id: str,
-    update: FrameRequestStateUpdate,
-    uid: str = Depends(with_rate_limit(get_current_user_uid, "frame_requests:write")),
-) -> FrameRequestEnvelope:
-    started = time.monotonic()
-    await _authorize(uid, update.account_generation)
-    try:
-        frame_request = await run_blocking(
-            db_executor,
-            transition_frame_request,
-            uid,
-            request_id,
-            next_state=update.state,
-            device_id=update.device_id,
-            account_generation=update.account_generation,
-            terminal_reason=update.terminal_reason,
-            storage_id=update.storage_id,
-            byte_count=update.byte_count,
-            content_type=update.content_type,
-            cleanup_storage=lambda storage_id: delete_frame_request_pixels(uid, storage_id),
-        )
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail="frame_request_not_found") from exc
-    except PermissionError as exc:
-        raise HTTPException(status_code=403, detail="frame_request_owner_mismatch") from exc
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=409,
-            detail=_sanitize_frame_request_error(exc, "frame_request_state_conflict"),
-        ) from exc
-    _record_frame_lifecycle(
-        uid,
-        "frame_request_state_transition",
-        state=frame_request.state,
-        started=started,
-        byte_count=frame_request.byte_count,
-    )
-    return FrameRequestEnvelope(request=frame_request)
 
 
 @router.post("/v1/frame-requests/{request_id}/upload", response_model=FrameRequestEnvelope)

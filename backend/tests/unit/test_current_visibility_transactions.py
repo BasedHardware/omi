@@ -25,27 +25,6 @@ def test_edit(monkeypatch, title):
 
 
 @pytest.mark.parametrize('failure', [True, False])
-def test_dismiss(monkeypatch, failure):
-    item = ('users', 'u', 'processing_attention_items', 'item')
-    db = StrictFirestore(
-        {item: {'conversation_id': 'c', 'active': True}, ('users', 'u', 'deleted_conversations', 'c'): {'id': 'c'}}
-    )
-    monkeypatch.setattr(pending_work, 'db', db)
-    monkeypatch.setattr(
-        pending_work.store,
-        'items_ref',
-        lambda uid: db.collection('users').document(uid).collection('processing_attention_items'),
-    )
-    monkeypatch.setattr(pending_work.firestore, 'transactional', lambda fn: fn)
-    if failure:
-        monkeypatch.setattr(markers, 'deleted_in', MagicMock(side_effect=markers.MarkerReadUnavailable()))
-    with pytest.raises(HTTPException) as error:
-        pending_work.dismiss('item', 'u')
-    assert error.value.status_code == (503 if failure else 404)
-    assert db.rows[item]['active']
-
-
-@pytest.mark.parametrize('failure', [True, False])
 def test_answer(monkeypatch, failure):
     doc = {'state': 'answered', 'answer_hash': 'a', 'source': {'evidence_refs': [{'kind': 'conversation', 'id': 'c'}]}}
     monkeypatch.setattr(review_store, 'client', MagicMock())

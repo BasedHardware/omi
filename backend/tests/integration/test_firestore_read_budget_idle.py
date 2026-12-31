@@ -1,4 +1,4 @@
-"""Measure idle finish/projection and HTTP pending-work reads at two backlog sizes."""
+"""Measure idle finish/projection and pending-work storage reads at two backlog sizes."""
 
 from datetime import datetime, timezone
 import os
@@ -7,8 +7,6 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 import fakeredis
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 from google.auth.credentials import AnonymousCredentials
 from google.cloud import firestore
 import pytest
@@ -18,7 +16,7 @@ from database.batch_pipeline_projection_finish import PROJECTION_FINISH_ASYNC_CL
 from database.batch_pipeline_projection_finish_backfill import BACKFILL_VERSION, backfill_ref
 from database.batch_pipeline_projection_followup_clock import DUE_FIELD as FOLLOWUP_DUE_FIELD, MAX_DELAY_SECONDS
 from database.batch_pipeline_store import FirestoreStore
-from routers import pending_work
+from database import processing_attention
 from testing.firestore_read_budget import assert_read_budget, delta_reads, snapshot_reads
 from utils.batch_pipeline.projection import Projector
 
@@ -92,7 +90,7 @@ def test_idle_backlog_pending_work(client, monkeypatch, backlog):
     uid = 'synthetic-pending-owner'
     collection = client.collection('users').document(uid).collection('conversations')
     # Rows still match the stored processing query, but completed finalization
-    # excludes them after the read. This exercises the route's pagination.
+    # excludes them after the read. This exercises the reader's pagination.
     _seed(
         client,
         collection,
@@ -103,17 +101,11 @@ def test_idle_backlog_pending_work(client, monkeypatch, backlog):
             'created_at': datetime(2026, 1, 1, tzinfo=timezone.utc),
         },
     )
-    app = FastAPI()
-    app.include_router(pending_work.router)
-    app.dependency_overrides[pending_work.auth.get_current_user_uid] = lambda: uid
-
-    with TestClient(app) as http:
-        before = snapshot_reads()
-        response = http.get('/v1/pending-work')
-        delta = delta_reads(before)
-
-    assert response.status_code == 200, response.text
-    assert response.json() == {'enabled': True, 'home_processing_today': True, 'items': [], 'attention_unseen_count': 0}
+    before = snapshot_reads()
+    assert processing_attention.list_items(uid) == []
+    assert processing_attention.pending_conversations(uid) == []
+    assert sync_jobs.pending_sync_jobs(uid) == []
+    delta = delta_reads(before)
     print(f'idle_backlog_pending_work rows={backlog}: total={delta.reads:g}')
     assert delta.reads > 0, delta
     # The 2x case measures the existing growth. The CI ceiling is set on the

@@ -146,33 +146,6 @@ def test_retry_answers_a_hidden_recording_as_missing(database, http_client, monk
     paid.assert_not_called()
 
 
-def test_seen_dismiss_and_unknown(database, http_client, monkeypatch):
-    item_id = create_item(database)
-    path = ('users', UID, 'processing_attention_items', item_id)
-
-    # Strict fixture exposes transactional updates only; adapt short owner writes to it.
-    def items_ref(uid):
-        collection = database.collection('users').document(uid).collection('processing_attention_items')
-        original_document = collection.document
-
-        def document(doc_id):
-            ref = original_document(doc_id)
-            ref.update = lambda patch: database.transaction().update(ref, patch)
-            return ref
-
-        collection.document = document
-        return collection
-
-    monkeypatch.setattr(store, 'items_ref', items_ref)
-    monkeypatch.setattr(store, 'list_items', lambda uid: [{'id': item_id}])
-    assert http_client.post('/v1/attention-items/seen', json={'all': True}).status_code == 204
-    assert database.rows[path]['seen']
-    assert http_client.post(f'/v1/attention-items/{item_id}/dismiss').status_code == 204
-    assert not database.rows[path]['active']
-    assert http_client.post('/v1/attention-items/missing/dismiss').status_code == 404
-    assert http_client.post('/v1/attention-items/missing/retry').status_code == 404
-
-
 def test_pending_exclusions_and_bound(monkeypatch):
     monkeypatch.setenv('HOME_STEP_PROJECTION', 'off')
     rows = [
@@ -388,7 +361,7 @@ def test_expiry_refuses_changed_snapshot(database, monkeypatch, change):
     assert not any('expired_at' in patch for tx in database.transactions for _, patch in tx.updates)
 
 
-def test_attention_limit_is_after_expiry_filter(database, http_client, monkeypatch):
+def test_attention_limit_is_after_expiry_filter(database, monkeypatch):
     ids = []
     for index in range(5):
         cid = f'c{index}'
@@ -397,13 +370,6 @@ def test_attention_limit_is_after_expiry_filter(database, http_client, monkeypat
         ids.append(item_id)
     attention_query(database, monkeypatch, ids)
     assert [item['id'] for item in store.list_items(UID, limit=2, firestore_client=database)] == ids[3:]
-    # Rebuild the query with the remaining active set for the HTTP badge.
-    attention_query(database, monkeypatch, ids[3:])
-    monkeypatch.setattr(store, 'LIMIT', 2)
-    monkeypatch.setattr(store, 'pending_conversations', lambda uid: [])
-    monkeypatch.setattr(routes.sync_jobs, 'pending_sync_jobs', lambda uid: [])
-    monkeypatch.setattr(routes, 'ownership_enabled', lambda uid: False)
-    assert http_client.get('/v1/pending-work').json()['attention_unseen_count'] == 2
 
 
 def test_attention_zero_limit_returns_nothing(database, monkeypatch):
@@ -577,40 +543,6 @@ def test_dead_letter_and_attention_commit_in_same_strict_transaction(database):
     assert not jobs._mark_finalization_dead_letter_txn(
         database.transaction(), job_ref, 1, 1, 5, NOW, lambda uid, cid: conv_ref
     )
-
-
-@pytest.mark.usefixtures('no_deletion_markers')
-def test_enabled_http_get_shapes(monkeypatch, http_client):
-    monkeypatch.delenv('HOME_STEP_PROJECTION', raising=False)
-    from database import sync_jobs
-
-    item = {
-        'id': 'conv-summary:c1:g1',
-        'kind': 'conversation_summary_failed',
-        'conversation_id': 'c1',
-        'title': None,
-        'started_at': NOW,
-        'duration_seconds': 0,
-        'failure_code': 'processing_failed',
-        'retryable': True,
-        'created_at': NOW,
-        'seen': False,
-        'retry': {'state': 'none', 'operation_id': None},
-    }
-    monkeypatch.setattr(store, 'list_items', lambda uid, **kwargs: [item])
-    monkeypatch.setattr(store, 'pending_conversations', lambda uid: [])
-    monkeypatch.setattr(sync_jobs, 'pending_sync_jobs', lambda uid, *, listed_conversation_ids=None: [])
-    response = http_client.get('/v1/attention-items')
-    assert response.status_code == 200
-    assert response.json()['unseen_count'] == 1
-    assert datetime.fromisoformat(response.json()['items'][0]['started_at']) == NOW
-    assert response.json()['items'][0]['retry'] == {'state': 'none', 'operation_id': None}
-    assert http_client.get('/v1/pending-work').json() == {
-        'enabled': True,
-        'home_processing_today': True,
-        'items': [],
-        'attention_unseen_count': 1,
-    }
 
 
 def test_not_retryable_and_completed_claim_replay(database, http_client, monkeypatch):
@@ -836,35 +768,7 @@ def test_attention_success_key_replays_after_explicit_reprocess_starts(database)
     assert replay['state'] == 'succeeded'
 
 
-@pytest.mark.usefixtures('no_deletion_markers')
-def test_typed_pending_projection_serializes_rows(monkeypatch, http_client):
-    from database import sync_jobs
-
-    monkeypatch.setattr(store, 'list_items', lambda uid, **kwargs: [])
-    row = {
-        'id': 'conv:c1',
-        'kind': 'conversation',
-        'state': 'summarizing',
-        'conversation_ids': ['c1'],
-        'started_at': NOW,
-        'duration_seconds': 12.5,
-        'updated_at': None,
-        'internal_only': 'omit',
-    }
-    monkeypatch.setattr(store, 'pending_conversations', lambda uid: [row])
-    monkeypatch.setattr(sync_jobs, 'pending_sync_jobs', lambda uid, *, listed_conversation_ids=None: [])
-    response = http_client.get('/v1/pending-work')
-    assert response.status_code == 200
-    body = response.json()
-    assert body['enabled'] is True
-    item = body['items'][0]
-    assert set(item) == set(row) - {'internal_only'}
-    assert item['duration_seconds'] == 12.5
-    assert item['updated_at'] is None
-    assert datetime.fromisoformat(item['started_at']) == NOW
-
-
-def test_recovery_openapi_has_typed_success_and_bodyless_204(http_client):
+def test_recovery_openapi_has_typed_success(http_client):
     spec = http_client.get('/openapi.json').json()
     schemas = spec['components']['schemas']
     assert schemas['AttentionRetryAllOperation']['properties']['state']['enum'] == [
@@ -875,21 +779,12 @@ def test_recovery_openapi_has_typed_success_and_bodyless_204(http_client):
     assert schemas['AttentionRetryAllResponse']['properties']['remaining']['default'] == 0
     paths = spec['paths']
     for method, path, schema in [
-        ('get', '/v1/pending-work', 'PendingWorkSnapshot'),
-        ('get', '/v1/attention-items', 'AttentionItemsPage'),
         ('post', '/v1/attention-items/retry-all', 'AttentionRetryAllResponse'),
         ('post', '/v1/attention-items/{item_id}/retry', 'AttentionRetryResponse'),
     ]:
         assert paths[path][method]['responses']['200']['content']['application/json']['schema'] == {
             '$ref': '#/components/schemas/' + schema
         }
-    for path in ['/v1/attention-items/seen', '/v1/attention-items/{item_id}/dismiss']:
-        responses = paths[path]['post']['responses']
-        assert '200' not in responses
-        assert 'content' not in responses['204']
-    assert paths['/v1/attention-items/seen']['post']['requestBody']['content']['application/json']['schema'] == {
-        '$ref': '#/components/schemas/SeenRequest'
-    }
     assert paths['/v1/attention-items/retry-all']['post']['requestBody']['content']['application/json']['schema'] == {
         '$ref': '#/components/schemas/RetryAllRequest'
     }
@@ -1127,15 +1022,6 @@ def test_home_pending_projection_uses_steps_and_drops_completed_items(monkeypatc
     rows['debt']['summary_output_present'] = True
     rows['transcribing'].update(status='completed', structured={'title': 'Done', 'overview': 'Notes'})
     assert {item['id'] for item in store.pending_conversations(UID)} == {'conv:merging', 'conv:batch'}
-
-
-@pytest.mark.parametrize('setting,expected', [('on', True), ('off', False)])
-def test_pending_exposes_existing_home_kill_switch(http_client, monkeypatch, setting, expected):
-    monkeypatch.setenv('HOME_STEP_PROJECTION', setting)
-    monkeypatch.setattr(store, 'list_items', lambda *a, **k: [])
-    monkeypatch.setattr(store, 'pending_conversations', lambda *a, **k: [])
-    monkeypatch.setattr(routes.sync_jobs, 'pending_sync_jobs', lambda *a, **k: [])
-    assert http_client.get('/v1/pending-work').json()['home_processing_today'] is expected
 
 
 def test_pending_keeps_unfinished_jobs_past_home_deadline_and_bounds_stale_candidates(monkeypatch):

@@ -48,7 +48,6 @@ from utils.voice_inbox import (
     resolve_lead_agent,
     with_earlier_words,
 )
-from utils.voice_inbox_guide import VOICE_INBOX_GUIDE
 from utils.webhook_delivery import DeliveryBlocked, DeliveryCheckUnavailable
 
 router = APIRouter()
@@ -324,11 +323,6 @@ def _lead_agent_state(uid: str) -> LeadAgentResponse:
     return LeadAgentResponse(lead_agent_key_id=lead_id if works else None, hosted_agents=hosted)
 
 
-@router.get('/v1/users/lead-agent', response_model=LeadAgentResponse, tags=['users'])
-def get_lead_agent(uid: str = Depends(auth_endpoints.get_current_user_uid)):
-    return _lead_agent_state(uid)
-
-
 @router.put('/v1/users/lead-agent', response_model=LeadAgentResponse, tags=['users'])
 async def set_lead_agent(body: LeadAgentUpdate, uid: str = Depends(auth_endpoints.get_current_user_uid)):
     hosted = button_agent_for_id(body.key_id)
@@ -468,11 +462,6 @@ async def answer_handoff_question(
 
 
 # --- Agents (MCP API key) -------------------------------------------------------------------------
-
-
-@router.get('/v1/mcp/voice-inbox/guide', response_class=Response, tags=['mcp'])
-def get_voice_inbox_guide():
-    return Response(VOICE_INBOX_GUIDE, media_type='text/markdown; charset=utf-8')
 
 
 def _save_config(body: VoiceInboxConfigUpdate, auth: VoiceInboxOwner) -> Tuple[Optional[str], Optional[str]]:

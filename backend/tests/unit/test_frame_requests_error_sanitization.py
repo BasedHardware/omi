@@ -116,23 +116,11 @@ class FrameRequestsErrorSanitizationTests(unittest.TestCase):
             fallback,
         )
 
-    def test_create_frame_request_sanitizes_errors(self):
-        source = _get_function_source("create_frame_request")
-        self.assertNotIn("detail=str(exc)", source)
-        self.assertIn("_sanitize_frame_request_error", source)
-        self.assertIn("frame_request_invalid_parameters", source)
-
     def test_get_pending_frame_requests_sanitizes_errors(self):
         source = _get_function_source("get_pending_frame_requests")
         self.assertNotIn("detail=str(exc)", source)
         self.assertIn("_sanitize_frame_request_error", source)
         self.assertIn("frame_request_invalid_parameters", source)
-
-    def test_update_frame_request_state_sanitizes_errors(self):
-        source = _get_function_source("update_frame_request_state")
-        self.assertNotIn("detail=str(exc)", source)
-        self.assertIn("_sanitize_frame_request_error", source)
-        self.assertIn("frame_request_state_conflict", source)
 
     def test_upload_frame_request_sanitizes_errors(self):
         source = _get_function_source("upload_frame_request")

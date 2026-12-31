@@ -5,12 +5,9 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 
 from database import processing_attention as store
 from models.conversation import Conversation
-from routers import pending_work as routes
 from utils.conversations import home_step
 
 NOW = datetime.now(timezone.utc)
@@ -130,22 +127,13 @@ def item(cid, created_at, **updates):
     return base
 
 
-def test_activity_and_badge_include_old_unresolved_items(monkeypatch, no_deletion_markers):
+def test_activity_includes_old_unresolved_items(monkeypatch, no_deletion_markers):
     items = [item('old', OLD), item('late', NOW), item('recent', RECENT)]
     for entry in items:
         entry.update(kind='conversation_summary_failed', started_at=OLD, duration_seconds=60)
     client, snapshots = attention_client(monkeypatch, items)
     monkeypatch.setattr(store, 'get_firestore_client', lambda: client)
-    monkeypatch.setattr(store, 'pending_conversations', lambda uid: [])
-    monkeypatch.setattr(routes.sync_jobs, 'pending_sync_jobs', lambda *a, **k: [])
-    app = FastAPI()
-    app.include_router(routes.router)
-    app.dependency_overrides[routes.auth.get_current_user_uid] = lambda: 'owner'
-    http = TestClient(app)
-    assert http.get('/v1/pending-work').json()['attention_unseen_count'] == 3
-    page = http.get('/v1/attention-items').json()
-    assert [entry['id'] for entry in page['items']] == ['old', 'late', 'recent']
-    assert page['unseen_count'] == 3
+    assert [entry['id'] for entry in store.list_items('owner')] == ['old', 'late', 'recent']
     for snapshot in snapshots:
         snapshot.reference.update.assert_not_called()
 

@@ -1,6 +1,5 @@
 import pytest
-from fastapi import FastAPI, HTTPException
-from fastapi.testclient import TestClient
+from fastapi import HTTPException
 
 from config.assistant_voices import (
     ASSISTANT_VOICES,
@@ -150,40 +149,6 @@ def test_preferences_are_scoped_per_user():
     assert voice_preferences.get_assistant_voice('u3', firestore_client=db) == 'Charon'
 
 
-def _voice_client(monkeypatch, uid='test-uid'):
-    db = _FakeDb()
-    monkeypatch.setattr(voice_preferences, 'get_data_plane_firestore_client', lambda: db)
-    app = FastAPI()
-    app.include_router(tts_router.router)
-    app.dependency_overrides[tts_router.auth.get_current_user_uid] = lambda: uid
-    return TestClient(app), db
-
-
-def test_voices_catalog_route_lists_every_voice_with_default(monkeypatch):
-    client, _db = _voice_client(monkeypatch)
-    response = client.get('/v1/tts/voices')
-    assert response.status_code == 200
-    data = response.json()
-    assert [v['id'] for v in data['voices']] == list(EXPECTED_VOICES)
-    assert all(v['name'] == v['id'] for v in data['voices'])
-    assert data['default_voice_id'] == 'Charon'
-
-
-def test_user_voice_get_normalizes_and_patch_persists(monkeypatch):
-    client, db = _voice_client(monkeypatch)
-    assert client.get('/v1/users/voice').json() == {'voice_id': 'Charon'}
-    assert client.patch('/v1/users/voice', json={'voice_id': 'Kore'}).json() == {'voice_id': 'Kore'}
-    assert db.docs['users/test-uid']['assistant_voice_id'] == 'Kore'
-    assert client.get('/v1/users/voice').json() == {'voice_id': 'Kore'}
-
-
-def test_user_voice_patch_normalizes_unknown_to_default(monkeypatch):
-    client, db = _voice_client(monkeypatch)
-    response = client.patch('/v1/users/voice', json={'voice_id': 'totally-made-up'})
-    assert response.json() == {'voice_id': 'Charon'}
-    assert db.docs['users/test-uid']['assistant_voice_id'] == 'Charon'
-
-
 def test_default_resolver_uses_data_plane_not_compute_client(monkeypatch):
     data_plane = _FakeDb({'users/u1': {'assistant_voice_id': 'Kore'}})
     monkeypatch.setattr(voice_preferences, 'get_data_plane_firestore_client', lambda: data_plane)
@@ -195,23 +160,6 @@ def test_default_resolver_uses_data_plane_not_compute_client(monkeypatch):
     assert voice_preferences.get_assistant_voice('u1') == 'Kore'
     assert voice_preferences.set_assistant_voice('u1', 'Puck') == 'Puck'
     assert data_plane.docs['users/u1']['assistant_voice_id'] == 'Puck'
-
-
-def test_user_voice_routes_do_not_leak_between_users(monkeypatch):
-    db = _FakeDb()
-    monkeypatch.setattr(voice_preferences, 'get_data_plane_firestore_client', lambda: db)
-    app = FastAPI()
-    app.include_router(tts_router.router)
-    current_uid = {'value': 'u1'}
-    app.dependency_overrides[tts_router.auth.get_current_user_uid] = lambda: current_uid['value']
-    client = TestClient(app)
-
-    client.patch('/v1/users/voice', json={'voice_id': 'Puck'})
-    current_uid['value'] = 'u2'
-    assert client.get('/v1/users/voice').json() == {'voice_id': 'Charon'}
-    client.patch('/v1/users/voice', json={'voice_id': 'Kore'})
-    current_uid['value'] = 'u1'
-    assert client.get('/v1/users/voice').json() == {'voice_id': 'Puck'}
 
 
 def test_gemini_voice_map_keeps_legacy_alias_and_unknown_defaults():

@@ -35,7 +35,6 @@ from routers import (
     retired_app_client_contracts,
     retired_desktop_proactivity,
     desktop_realtime,
-    desktop_screen_crisp,
     desktop_tts_updates,
 )
 from services.monthly_usage_shadow import install_month_shadow
@@ -168,7 +167,6 @@ def _build_app() -> FastAPI:
     app.include_router(desktop_realtime.router)
     # This service accepts screen sync but has no frame claim, upload or promotion handlers.
     app.state.frame_request_delivery_enabled = False
-    app.include_router(desktop_screen_crisp.router)
     app.include_router(desktop_tts_updates.router)
     app.include_router(desktop_deprecated.router)
     app.include_router(metrics.router)

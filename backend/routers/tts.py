@@ -20,16 +20,11 @@ from typing import Any, Callable, Dict, cast
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
-from config.assistant_voices import ASSISTANT_VOICES, DEFAULT_ASSISTANT_VOICE
 from database import redis_db, voice_preferences
 from models.tts import (
     DEFAULT_MODEL_ID,
     DEFAULT_VOICE_ID,
-    AssistantVoicePreference,
-    AssistantVoicePreferenceUpdate,
     TtsSynthesizeRequest,
-    TtsVoice,
-    TtsVoiceCatalog,
 )
 from utils.http_client import get_tts_client, get_tts_semaphore
 from utils.log_sanitizer import sanitize
@@ -60,26 +55,6 @@ _TTS_BURST_WINDOW_SECS = 60
 _TTS_REQUEST_CHAR_LIMIT = 5_000
 
 _ELEVENLABS_URL = "https://api.elevenlabs.io/v1/text-to-speech/{voice_id}"
-
-
-@router.get('/v1/tts/voices', tags=['tts'], response_model=TtsVoiceCatalog)
-def list_tts_voices(uid: str = Depends(auth.get_current_user_uid)) -> TtsVoiceCatalog:
-    return TtsVoiceCatalog(
-        voices=[TtsVoice(id=voice_id, name=voice_id) for voice_id in ASSISTANT_VOICES],
-        default_voice_id=DEFAULT_ASSISTANT_VOICE,
-    )
-
-
-@router.get('/v1/users/voice', tags=['tts'], response_model=AssistantVoicePreference)
-def get_user_voice(uid: str = Depends(auth.get_current_user_uid)) -> AssistantVoicePreference:
-    return AssistantVoicePreference(voice_id=voice_preferences.get_assistant_voice(uid))
-
-
-@router.patch('/v1/users/voice', tags=['tts'], response_model=AssistantVoicePreference)
-def update_user_voice(
-    req: AssistantVoicePreferenceUpdate, uid: str = Depends(auth.get_current_user_uid)
-) -> AssistantVoicePreference:
-    return AssistantVoicePreference(voice_id=voice_preferences.set_assistant_voice(uid, req.voice_id))
 
 
 def _is_valid_voice_id(voice_id: str) -> bool:

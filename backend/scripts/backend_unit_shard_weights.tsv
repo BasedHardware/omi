@@ -1151,7 +1151,6 @@ tests/unit/test_repair_recovery_artifact_ratelimit.py	2.4
 tests/unit/test_gpu_worker_submit_lock.py	2.4
 tests/unit/test_payment_superwall_marker.py	2.4
 tests/unit/test_sweep_age_gate.py	2.4
-tests/unit/test_desktop_screen_crisp.py	2.3
 tests/unit/test_product_memory_search_response_contract.py	2.3
 tests/unit/test_summary_quality.py	2.3
 tests/unit/test_sync_s1_refusal.py	2.3

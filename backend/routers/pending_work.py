@@ -10,18 +10,14 @@ from utils.conversations.media_disclosure import refuse_deleted_text
 
 import hashlib
 import logging
-from typing import Any, Optional
+from typing import Any
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse
 from google.cloud import firestore
 
-from config.app_channel import APP_CHANNEL_HEADER
-from config.home import home_step_projection_enabled
-from config.home_processing import ownership_enabled
 from database import processing_attention as store
 from utils.other.list_budget import ListReadBudget
-from database import sync_jobs
 from database._client import db, run_transactional
 from utils.other.request_deadline import (
     REPROCESS_REQUEST_BUDGET_SECONDS,
@@ -30,88 +26,13 @@ from utils.other.request_deadline import (
     set_request_deadline,
 )
 from models.pending_work import (
-    AttentionItemsPage,
     AttentionRetryAllResponse,
     AttentionRetryResponse,
-    PendingWorkSnapshot,
     RetryAllRequest,
-    SeenRequest,
 )
 from utils.other import endpoints as auth
 
 router = APIRouter(tags=['processing'])
-
-# Released apps still send these headers. Episodes are retired (SCA-5535), so no live
-# episode owns a recording and both are ignored; they stay declared so the spec is unchanged.
-OWNERSHIP_HEADER = 'X-Omi-Home-Ownership'
-
-
-def _visible_items(uid, attention, pending):
-    groups = [
-        conversation_markers.marker_ids(item['conversation_id'], item.pop('_stored_id', None)) for item in attention
-    ]
-    jobs = []
-    for item in pending:
-        ids = item['conversation_ids']
-        jobs.append(conversation_markers.marker_ids(ids[0], item.pop('_stored_id', None)) if len(ids) == 1 else ids)
-    removed, unchecked = conversation_markers.list_visibility(
-        uid,
-        (key for group in groups + jobs for key in group),
-        budget=ListReadBudget.for_request(None, route='attention', seconds=4),
-    )
-    visible = []
-    for item, keys in zip(pending, jobs):
-        if not unchecked.isdisjoint(keys):
-            continue
-        if removed.isdisjoint(keys):
-            visible.append(item)
-        elif item.get('kind') == 'sync_job':
-            remaining = [key for key in item['conversation_ids'] if key not in removed]
-            if remaining:
-                visible.append({**item, 'conversation_ids': remaining})
-    blocked = removed | unchecked
-    return (
-        [item for item, keys in zip(attention, groups) if blocked.isdisjoint(keys)],
-        visible,
-        {'incomplete': True} if unchecked else {},
-    )
-
-
-@router.get('/v1/pending-work', response_model=PendingWorkSnapshot, response_model_exclude_unset=True)
-def pending_work(
-    uid: str = Depends(auth.get_current_user_uid),
-    channel: Optional[str] = Header(None, alias=APP_CHANNEL_HEADER),
-    home_ownership: Optional[str] = Header(None, alias=OWNERSHIP_HEADER),
-    response: Response = None,  # type: ignore[assignment]
-):
-    attention = store.list_items(uid, scan_limit=store.LIMIT)
-    conversations = store.pending_conversations(uid)
-    if ownership_enabled(uid):
-        represented = {cid for item in conversations for cid in item['conversation_ids']}
-        syncs = sync_jobs.pending_sync_jobs(uid, listed_conversation_ids=represented)
-    else:
-        syncs = sync_jobs.pending_sync_jobs(uid)
-    attention, items, status = _visible_items(uid, attention, conversations + syncs)
-    if status and response:
-        response.headers['Cache-Control'] = 'no-store'
-    return {
-        **status,
-        'enabled': True,
-        'home_processing_today': home_step_projection_enabled(),
-        'items': items,
-        'attention_unseen_count': sum(not item['seen'] for item in attention),
-    }
-
-
-@router.get('/v1/attention-items', response_model=AttentionItemsPage)
-def attention_items(
-    uid: str = Depends(auth.get_current_user_uid),
-    response: Response = None,  # type: ignore[assignment]
-):
-    items, _, status = _visible_items(uid, store.list_items(uid), [])
-    if status and response:
-        response.headers['Cache-Control'] = 'no-store'
-    return {**status, 'enabled': True, 'items': items, 'unseen_count': sum(not item['seen'] for item in items)}
 
 
 def _operation_response(operation: dict[str, Any]) -> dict[str, Any]:
@@ -220,10 +141,18 @@ def retry_all(
     request: RetryAllRequest, background_tasks: BackgroundTasks, uid: str = Depends(auth.get_current_user_uid)
 ):
     # Read the same full active set as GET /v1/attention-items so >100 failing rows cannot hide later items.
-    listed, _, status = _visible_items(uid, store.list_items(uid), [])
-    if status:
+    attention = store.list_items(uid)
+    groups = [
+        conversation_markers.marker_ids(item['conversation_id'], item.pop('_stored_id', None)) for item in attention
+    ]
+    removed, unchecked = conversation_markers.list_visibility(
+        uid,
+        (key for group in groups for key in group),
+        budget=ListReadBudget.for_request(None, route='attention', seconds=4),
+    )
+    if unchecked:
         raise HTTPException(status_code=503, detail='Attention items temporarily unavailable')
-    retryable = [item for item in listed if item['retryable']]
+    retryable = [item for item, keys in zip(attention, groups) if removed.isdisjoint(keys) and item['retryable']]
     # Never-tried rows first, the rest rotated by the tap's key: rows that keep failing cannot hold the
     # front of the list, so `remaining` rows reach a later tap. A replayed key picks the same rows.
     if retryable:
@@ -307,16 +236,6 @@ def retry_all(
     return response
 
 
-@router.post('/v1/attention-items/seen', status_code=204, response_class=Response, response_model=None)
-def seen(request: SeenRequest, uid: str = Depends(auth.get_current_user_uid)):
-    ids = [item['id'] for item in store.list_items(uid)] if request.all else request.ids
-    for item_id in ids:
-        ref = store.items_ref(uid).document(item_id)
-        if ref.get().exists:
-            ref.update({'seen': True})
-    return Response(status_code=204)
-
-
 @router.post('/v1/attention-items/{item_id}/retry', response_model=AttentionRetryResponse)
 def retry(
     item_id: str,
@@ -334,19 +253,3 @@ def retry(
         with retry_if_unreadable('conversation_visibility'):
             run_claimed_retry(uid, item_id, operation, background_tasks)
     return _operation_response(operation)
-
-
-@router.post('/v1/attention-items/{item_id}/dismiss', status_code=204, response_class=Response, response_model=None)
-def dismiss(item_id: str, uid: str = Depends(auth.get_current_user_uid)):
-    ref = store.items_ref(uid).document(item_id)
-
-    @firestore.transactional
-    def apply(transaction):
-        item = ref.get(transaction=transaction).to_dict()
-        if not item or conversation_markers.linked_deleted_in(transaction, ref.parent.parent, item['conversation_id']):
-            raise HTTPException(status_code=404, detail='Attention item not found')
-        transaction.update(ref, {'active': False, 'dismissed': True})
-
-    with retry_if_unreadable('conversation_visibility'):
-        run_transactional(db, apply)
-    return Response(status_code=204)

@@ -1,11 +1,7 @@
 import hmac
 import logging
-import os
-import secrets
 from typing import Optional
-from fastapi import APIRouter, Cookie, Request, HTTPException, Form
-from fastapi.responses import HTMLResponse
-from fastapi.templating import Jinja2Templates
+from fastapi import APIRouter, Cookie, HTTPException, Form
 from pydantic import BaseModel, Field
 import firebase_admin.auth
 import httpx
@@ -19,7 +15,7 @@ from utils.plugin_transport import plugin_transport, replace_query_params
 from utils.request_validation import is_web_url
 from database.redis_db import enable_app
 from utils.apps import is_user_app_enabled, get_is_user_paid_app, is_tester
-from models.app import App as AppModel, ActionType
+from models.app import App as AppModel
 from models.app_access import requested_access
 
 logger = logging.getLogger(__name__)
@@ -39,10 +35,6 @@ class OAuthTokenResponse(BaseModel):
     )
 
 
-# Ensure the templates directory exists
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-templates = Jinja2Templates(directory=os.path.join(BASE_DIR, "templates"))
-
 # Double-submit CSRF protection for the authorize -> token exchange: /authorize
 # hands the browser the same random value two ways (an HttpOnly SameSite=Strict
 # cookie it never has to read, and a value embedded directly in the page it
@@ -53,105 +45,6 @@ templates = Jinja2Templates(directory=os.path.join(BASE_DIR, "templates"))
 # server-side" gap without depending on the third-party app's own `state`
 # handling, which Omi's server has no way to verify.
 OAUTH_CSRF_COOKIE_NAME = 'omi_oauth_csrf'
-
-
-@router.get("/v1/oauth/authorize", response_class=HTMLResponse)
-def oauth_authorize(
-    request: Request,
-    app_id: str,
-    state: Optional[str] = None,
-):
-    # A malformed stored app cannot be authorized; treat it as missing rather than a 500.
-    app = AppModel.deserialize_safe(get_available_app_by_id(app_id, None, fresh=True))
-    if not app:
-        raise HTTPException(status_code=404, detail="App not found")
-
-    if not app.external_integration:
-        raise HTTPException(status_code=400, detail="App does not support external integration")
-
-    if not is_web_url(app.external_integration.app_home_url):
-        raise HTTPException(status_code=400, detail="App home URL not configured for this app.")
-
-    # Prepare permission strings
-    permissions = []
-    if app.capabilities:
-        if "chat" in app.capabilities:
-            permissions.append({"icon": "💬", "text": "Engage in chat conversations with Omi."})
-        if "memories" in app.capabilities:
-            permissions.append({"icon": "📝", "text": "Access and manage your conversations."})
-
-        if "external_integration" in app.capabilities and app.external_integration:
-            if app.external_integration.triggers_on == 'audio_bytes':
-                permissions.append({"icon": "🎤", "text": "Process audio data in real-time."})
-            elif app.external_integration.triggers_on == 'memory_creation':
-                permissions.append({"icon": "🔔", "text": "Trigger actions when new conversations are created."})
-            elif app.external_integration.triggers_on == 'transcript_processed':
-                permissions.append({"icon": "🎧", "text": "Trigger actions when live transcripts are processed."})
-
-            if app.external_integration.actions:
-                for action_item in app.external_integration.actions:
-                    action_type_value = action_item.action.value
-                    if action_type_value == ActionType.CREATE_MEMORY.value:
-                        permissions.append({"icon": "✍️", "text": "Create new conversations on your behalf."})
-                    elif action_type_value == ActionType.CREATE_FACTS.value:
-                        permissions.append({"icon": "➕", "text": "Create new memories for you."})
-                    elif action_type_value == ActionType.READ_CONVERSATIONS.value:
-                        permissions.append({"icon": "📖", "text": "Access and read your conversation history."})
-                    elif action_type_value == ActionType.READ_MEMORIES.value:
-                        permissions.append({"icon": "🔍", "text": "Access and read your stored memories."})
-                    elif action_type_value == ActionType.READ_TASKS.value:
-                        permissions.append({"icon": "📋", "text": "Access and read your stored tasks."})
-        if (
-            "proactive_notification" in app.capabilities
-            and app.proactive_notification
-            and app.proactive_notification.scopes
-        ):
-            if "user_name" in app.proactive_notification.scopes:
-                permissions.append({"icon": "📛", "text": "Access your user name for notifications."})
-            if "user_facts" in app.proactive_notification.scopes:
-                permissions.append({"icon": "💡", "text": "Access your facts for notifications."})
-            if "user_context" in app.proactive_notification.scopes:
-                permissions.append({"icon": "📜", "text": "Access your conversation context for notifications."})
-            if "user_chat" in app.proactive_notification.scopes:
-                permissions.append({"icon": "🗣️", "text": "Access your chat history for notifications."})
-
-    if not permissions:
-        permissions.append({"icon": "✅", "text": "Access your basic Omi profile information."})
-
-    # Remove duplicate permissions (based on text)
-    unique_permissions = []
-    seen_texts = set()
-    for perm in permissions:
-        if perm["text"] not in seen_texts:
-            unique_permissions.append(perm)
-            seen_texts.add(perm["text"])
-    permissions = unique_permissions
-
-    csrf_token = secrets.token_urlsafe(32)
-    response = templates.TemplateResponse(
-        request,
-        "oauth_authenticate.html",
-        {
-            "app_id": app_id,
-            "app_name": app.name,
-            "app_image": app.image,
-            "state": state,
-            "csrf_token": csrf_token,
-            "permissions": permissions,
-            "firebase_api_key": os.getenv("FIREBASE_API_KEY"),
-            "firebase_auth_domain": os.getenv("FIREBASE_AUTH_DOMAIN"),
-            "firebase_project_id": os.getenv("FIREBASE_PROJECT_ID"),
-        },
-    )
-    response.set_cookie(
-        OAUTH_CSRF_COOKIE_NAME,
-        csrf_token,
-        max_age=600,
-        httponly=True,
-        secure=True,
-        samesite='strict',
-    )
-    return response
 
 
 def _setup_completed_from_payload(payload: object) -> bool:

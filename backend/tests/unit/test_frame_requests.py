@@ -1,11 +1,10 @@
 from datetime import datetime, timezone
-from unittest.mock import MagicMock
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from models.frame_request import FrameRequest, FrameRequestState
+from models.frame_request import FrameRequest
 from routers import frame_requests
 from utils.other.endpoints import get_current_user_uid
 
@@ -45,80 +44,10 @@ def _request() -> FrameRequest:
     )
 
 
-def test_frame_request_routes_are_inert_without_rollout_authority():
-    response = _client().post(
-        "/v1/frame-requests",
-        json={"device_id": "mac-1", "dedupe_key": "dedupe-1", "screenshot_id": "42"},
-    )
-    assert response.status_code == 404
-    assert response.json() == {"detail": "frame_requests_unavailable"}
-
-
-def test_create_route_is_idempotent_and_returns_metadata_only(monkeypatch):
-    _enable_authority(monkeypatch, 7)
-    calls = {}
-
-    def enqueue(*args, **kwargs):
-        calls.update(kwargs)
-        return _request(), True
-
-    monkeypatch.setattr(frame_requests, "enqueue_frame_request", enqueue)
-    response = _client().post(
-        "/v1/frame-requests",
-        json={
-            "device_id": "mac-1",
-            "account_generation": 7,
-            "dedupe_key": "dedupe-1",
-            "screenshot_id": "42",
-            "conversation_id": "conversation-1",
-        },
-    )
-    assert response.status_code == 200
-    assert response.json()["deduplicated"] is True
-    assert response.json()["request"]["state"] == "requested"
-    assert calls["account_generation"] == 7
-    assert "image_base64" not in response.text
-
-
-def test_create_route_accepts_temporary_non_conversation_requests(monkeypatch):
-    _enable_authority(monkeypatch, 0)
-    calls = {}
-
-    def enqueue(*args, **kwargs):
-        calls.update(kwargs)
-        return _request(), False
-
-    monkeypatch.setattr(frame_requests, "enqueue_frame_request", enqueue)
-    response = _client().post(
-        "/v1/frame-requests",
-        json={
-            "device_id": "mac-1",
-            "dedupe_key": "dedupe-1",
-            "account_generation": 0,
-            "screenshot_id": "42",
-            "requested_ttl_seconds": 518400,
-        },
-    )
-    assert response.status_code == 200
-    assert calls["conversation_id"] is None
-    assert calls["requested_ttl_seconds"] == 518400
-
-
 def test_temporary_frame_image_route_is_removed():
     response = _client().get("/v1/frame-requests/temporary/frame-1/image?account_generation=7")
 
     assert response.status_code == 404
-
-
-def test_status_read_reports_uploaded_without_promoting(monkeypatch):
-    _enable_authority(monkeypatch, 7)
-    row = _request().model_copy(update={"account_generation": 7, "state": FrameRequestState.claimed})
-    monkeypatch.setattr(frame_requests, "get_frame_request", lambda *_args: row)
-
-    response = _client().get("/v1/frame-requests/status/frame-1?account_generation=7")
-
-    assert response.status_code == 200
-    assert response.json()["request"]["state"] == "claimed"
 
 
 def test_pending_route_is_owner_device_scoped(monkeypatch):
@@ -131,21 +60,6 @@ def test_pending_route_is_owner_device_scoped(monkeypatch):
     response = _client().get("/v1/frame-requests/pending?device_id=mac-1&account_generation=0")
     assert response.status_code == 200
     assert [item["request_id"] for item in response.json()["requests"]] == ["frame-1"]
-
-
-def test_state_route_maps_owner_mismatch_to_forbidden(monkeypatch):
-    _enable_authority(monkeypatch, 0)
-
-    def reject(*args, **kwargs):
-        raise PermissionError("frame request owner or account generation mismatch")
-
-    monkeypatch.setattr(frame_requests, "transition_frame_request", reject)
-    response = _client().post(
-        "/v1/frame-requests/frame-1/state",
-        json={"state": FrameRequestState.claimed.value, "device_id": "other-device"},
-    )
-    assert response.status_code == 403
-    assert response.json() == {"detail": "frame_request_owner_mismatch"}
 
 
 def test_conversation_photo_image_serves_active_conversation(monkeypatch):

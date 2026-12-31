@@ -15,15 +15,12 @@ from utils import apps as apps_utils
 APP = 'app-1'
 OWNER, OTHER = 'owner', 'other-owner'
 HEADERS = {'Authorization': 'Bearer sk_test'}
-NOTIFICATION = f'/v2/integrations/{APP}/notification'
 CALLS = {
     ('POST', f'/v2/integrations/{APP}/user/conversations'): {'json': {'text': 'hello'}},
     ('POST', f'/v2/integrations/{APP}/user/memories'): {'json': {'text': 'hello'}},
     ('GET', f'/v2/integrations/{APP}/memories'): {},
     ('GET', f'/v2/integrations/{APP}/conversations'): {},
     ('POST', f'/v2/integrations/{APP}/search/conversations'): {'json': {'query': 'hello'}},
-    ('POST', NOTIFICATION): {'params': {'message': 'hello'}},
-    ('GET', f'/v2/integrations/{APP}/tasks'): {},
     ('POST', '/v1/integrations/notification'): {'json': {'aid': APP, 'message': 'hello'}},
 }
 NOT_ENABLED = 'App is not enabled for this user'
@@ -55,9 +52,9 @@ def dispatched(monkeypatch):
     monkeypatch.setattr(integration, 'check_rate_limit_inline', lambda *_args: None)
     sent = MagicMock()
     sent.return_value = SimpleNamespace(rate_limit=SimpleNamespace(headers=dict), status='sent')
-    for module, lookup in ((integration, apps_utils), (notifications, notifications)):
+    for lookup in (apps_utils, notifications):
         monkeypatch.setattr(lookup, 'get_available_app_by_id', lambda *_args, **_kw: app)
-        monkeypatch.setattr(module, 'dispatch_notification', sent)
+    monkeypatch.setattr(notifications, 'dispatch_notification', sent)
     return sent
 
 

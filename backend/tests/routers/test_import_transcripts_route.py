@@ -621,19 +621,3 @@ def test_monthly_quota_fails_closed_when_redis_is_unavailable(staged, monkeypatc
     assert response.status_code == 503
     create.assert_not_called()
     assert list(tmp_path.iterdir()) == []
-
-
-@pytest.mark.parametrize('exists', [True, False])
-def test_cancel_does_not_overwrite_a_job_that_finished_or_disappeared(exists):
-    job = _stored_job('a', status='processing')
-    with patch.object(
-        imports_mod.import_jobs_db, 'get_import_job', side_effect=[job, job if exists else None]
-    ), patch.object(
-        imports_mod.import_jobs_db, 'cancel_import_job_if_active', return_value=False
-    ) as cancel, pytest.raises(
-        HTTPException
-    ) as error:
-        imports_mod.cancel_import_job('a', uid=UID)
-
-    assert error.value.status_code == (409 if exists else 404)
-    cancel.assert_called_once_with('a')

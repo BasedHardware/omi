@@ -385,9 +385,6 @@ def test_kept_record_is_invisible_and_unusable_across_product_surfaces(monkeypat
 
     with _loaded_oauth_router() as (oauth_mod, _fb, _apps_db):
         oauth_mod.get_available_app_by_id = apps_utils.get_available_app_by_id
-        with pytest.raises(HTTPException) as auth_exc:
-            oauth_mod.oauth_authorize(MagicMock(), app_id='kept-app-1')
-        assert auth_exc.value.status_code == 404
         with pytest.raises(HTTPException) as tok_exc:
             asyncio.run(
                 oauth_mod.oauth_token(

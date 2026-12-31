@@ -4,7 +4,6 @@ from typing import Any, Dict, Iterator, List, Optional, Union, cast
 
 from fastapi import APIRouter, Header, HTTPException, Query
 from fastapi import Request
-from fastapi.responses import JSONResponse
 
 import database.conversations as conversations_db
 import utils.apps as apps_utils
@@ -14,25 +13,14 @@ import database.redis_db as redis_db
 from database._client import db as firestore_db
 from database.conversation_markers import ConversationMarkersUnavailable
 from utils.memory.memory_service import MemoryService, truncate_locked_memory_preview
-from database.redis_db import get_enabled_apps
-import database.action_items as action_items_db
-from utils.action_item_visibility import TASK_SOURCE_FIELDS, visible_action_items
 import models.integrations as integration_models
 import models.conversation as conversation_models
 from models.shared import EmptyResponse
 from utils.product_metrics import record_product_event
 from models.conversation import SearchRequest
-from models.app import App
 from models.geolocation import Geolocation
 from utils.app_integrations import (
     trigger_external_integrations,
-)
-from utils.notification_dispatch import (
-    APP_NOTIFICATION_LIMIT,
-    NotificationDispatchStatus,
-    NotificationIntent,
-    NotificationPolicy,
-    dispatch_notification,
 )
 from utils.conversations.location import get_google_maps_location
 from utils.conversations.render import redact_conversation_for_integration
@@ -564,198 +552,4 @@ def search_conversations_via_integration(
         per_page=search_results['per_page'],
     )
 
-    return response.model_dump(exclude_none=True)
-
-
-@router.post(
-    '/v2/integrations/{app_id}/notification',
-    response_model=integration_models.IntegrationNotificationResponse,
-    tags=['integration', 'notifications'],
-)
-def send_notification_via_integration(
-    request: Request, app_id: str, message: str, uid: str, authorization: Optional[str] = Header(None)
-) -> JSONResponse:
-    # Verify API key from Authorization header
-    if not authorization or not authorization.startswith('Bearer '):
-        raise HTTPException(status_code=401, detail="Missing or invalid Authorization header. Must be 'Bearer API_KEY'")
-
-    api_key = authorization.replace('Bearer ', '')
-    if not verify_api_key(app_id, api_key):
-        raise HTTPException(status_code=403, detail="Invalid API key")
-
-    # Verify if the app exists
-    app_data = cast(Optional[Dict[str, Any]], apps_utils.get_available_app_by_id(app_id, uid, fresh=True))  # type: ignore[reportUnknownMemberType]  # utils.apps.get_available_app_by_id returns bare dict
-    if not app_data:
-        raise HTTPException(status_code=404, detail='App not found')
-
-    app = App(**app_data)
-
-    # Check if user has app installed
-    user_enabled = set(get_enabled_apps(uid))
-    if app_id not in user_enabled:
-        raise HTTPException(status_code=403, detail='User does not have this app installed')
-    require_account_open_to_apps(uid, 'User does not have this app installed')
-
-    outcome = dispatch_notification(
-        NotificationIntent.app_integration(
-            user_id=uid,
-            app_name=app.name,
-            app_id=app.id,
-            message=message,
-            source='api.v2.integration',
-            policy=NotificationPolicy.EXTERNAL_APP_HOURLY,
-        )
-    )
-    if outcome.rate_limit is None:
-        raise RuntimeError('external app notification dispatch did not return rate-limit metadata')
-    headers = outcome.rate_limit.headers()
-
-    if outcome.status == NotificationDispatchStatus.SUPPRESSED:
-        return JSONResponse(
-            status_code=429,
-            headers=headers,
-            content={'detail': f'Rate limit exceeded. Maximum {APP_NOTIFICATION_LIMIT} notifications per hour.'},
-        )
-
-    return JSONResponse(status_code=200, headers=headers, content={'status': 'Ok'})
-
-
-@router.get(
-    '/v2/integrations/{app_id}/tasks',
-    response_model=integration_models.TasksResponse,
-    response_model_exclude_none=True,
-    tags=['integration', 'tasks'],
-)
-def get_tasks_via_integration(
-    request: Request,
-    app_id: str,
-    uid: str,
-    limit: int = Query(100, ge=1, le=1000),
-    offset: int = Query(0, ge=0),
-    completed: Optional[bool] = Query(None, description="Filter by completion status"),
-    conversation_id: Optional[str] = Query(None, description="Filter by conversation ID"),
-    start_date: Optional[Union[datetime, str]] = Query(
-        None, description="Filter by creation start date (ISO format or YYYY-MM-DD)"
-    ),
-    end_date: Optional[Union[datetime, str]] = Query(
-        None, description="Filter by creation end date (ISO format or YYYY-MM-DD)"
-    ),
-    due_start_date: Optional[Union[datetime, str]] = Query(
-        None, description="Filter by due start date (ISO format or YYYY-MM-DD)"
-    ),
-    due_end_date: Optional[Union[datetime, str]] = Query(
-        None, description="Filter by due end date (ISO format or YYYY-MM-DD)"
-    ),
-    authorization: Optional[str] = Header(None),
-) -> Dict[str, Any]:
-    """
-    Get all tasks (action items) for a user via integration API.
-    Authentication is required via API key in the Authorization header.
-
-    Optional filters:
-    - **completed**: Filter by completion status (true/false/null for all)
-    - **conversation_id**: Filter by conversation ID
-    - **start_date**: Filter by creation start date (ISO format or YYYY-MM-DD)
-    - **end_date**: Filter by creation end date (ISO format or YYYY-MM-DD)
-    - **due_start_date**:  Filter by due start date (ISO format or YYYY-MM-DD)
-    - **due_end_date**: Filter by due end date (ISO format or YYYY-MM-DD)
-    """
-    if not authorization or not authorization.startswith('Bearer '):
-        raise HTTPException(status_code=401, detail="Missing or invalid Authorization header. Must be 'Bearer API_KEY'")
-
-    api_key = authorization.replace('Bearer ', '')
-    if not verify_api_key(app_id, api_key):
-        raise HTTPException(status_code=403, detail="Invalid API key")
-
-    app = apps_utils.get_app_for_execution(app_id, uid)
-    if not app:
-        raise HTTPException(status_code=404, detail="App not found")
-
-    enabled_plugins = redis_db.get_enabled_apps(uid)
-    if app_id not in enabled_plugins:
-        raise HTTPException(status_code=403, detail="App is not enabled for this user")
-    require_account_open_to_apps(uid)
-
-    if not apps_utils.app_can_read_tasks(app):
-        raise HTTPException(status_code=403, detail="App does not have the capability to read tasks")
-
-    if isinstance(start_date, str) and start_date:
-        try:
-            if len(start_date) == 10:  # YYYY-MM-DD
-                dt = datetime.strptime(start_date, '%Y-%m-%d')
-                start_date = dt.replace(hour=0, minute=0, second=0, microsecond=0, tzinfo=timezone.utc)
-            else:
-                start_date = datetime.fromisoformat(start_date.replace('Z', '+00:00'))
-        except ValueError:
-            raise HTTPException(
-                status_code=400,
-                detail="Invalid start_date format. Use ISO format (YYYY-MM-DDTHH:MM:SS.sssZ) or YYYY-MM-DD",
-            )
-
-    if isinstance(end_date, str) and end_date:
-        try:
-            if len(end_date) == 10:  # YYYY-MM-DD
-                dt = datetime.strptime(end_date, '%Y-%m-%d')
-                end_date = dt.replace(hour=23, minute=59, second=59, microsecond=999999, tzinfo=timezone.utc)
-            else:
-                end_date = datetime.fromisoformat(end_date.replace('Z', '+00:00'))
-        except ValueError:
-            raise HTTPException(
-                status_code=400,
-                detail="Invalid end_date format. Use ISO format (YYYY-MM-DDTHH:MM:SS.sssZ) or YYYY-MM-DD",
-            )
-
-    if isinstance(due_start_date, str) and due_start_date:
-        try:
-            if len(due_start_date) == 10:  # YYYY-MM-DD
-                dt = datetime.strptime(due_start_date, '%Y-%m-%d')
-                due_start_date = dt.replace(hour=0, minute=0, second=0, microsecond=0, tzinfo=timezone.utc)
-            else:
-                due_start_date = datetime.fromisoformat(due_start_date.replace('Z', '+00:00'))
-        except ValueError:
-            raise HTTPException(
-                status_code=400,
-                detail="Invalid due_start_date format. Use ISO format (YYYY-MM-DDTHH:MM:SS.sssZ) or YYYY-MM-DD",
-            )
-
-    if isinstance(due_end_date, str) and due_end_date:
-        try:
-            if len(due_end_date) == 10:  # YYYY-MM-DD
-                dt = datetime.strptime(due_end_date, '%Y-%m-%d')
-                due_end_date = dt.replace(hour=23, minute=59, second=59, microsecond=999999, tzinfo=timezone.utc)
-            else:
-                due_end_date = datetime.fromisoformat(due_end_date.replace('Z', '+00:00'))
-        except ValueError:
-            raise HTTPException(
-                status_code=400,
-                detail="Invalid due_end_date format. Use ISO format (YYYY-MM-DDTHH:MM:SS.sssZ) or YYYY-MM-DD",
-            )
-    tasks = action_items_db.get_action_items(
-        uid=uid,
-        conversation_id=conversation_id,
-        completed=completed,
-        start_date=cast(Optional[datetime], start_date),
-        end_date=cast(Optional[datetime], end_date),
-        due_start_date=cast(Optional[datetime], due_start_date),
-        due_end_date=cast(Optional[datetime], due_end_date),
-        limit=limit,
-        offset=offset,
-        extra_fields=TASK_SOURCE_FIELDS,
-    )
-
-    task_items: List[integration_models.TaskItem] = []
-    for task in visible_action_items(uid, tasks):
-        task_data = task.copy()
-        if task_data.get('is_locked', False):
-            description = task_data.get('description') or ''
-            task_data['description'] = (description[:70] + '...') if len(description) > 70 else description
-        try:
-            task_items.append(integration_models.TaskItem(**task_data))
-        except Exception as e:  # noqa: BLE001 - intentional broad catch: skip any malformed record
-            # One malformed/legacy record must not 500 the whole page; skip it (mirrors the
-            # conversation conversion guard in get_conversations_via_integration).
-            logger.error(f"Error parsing task {task_data.get('id')}: {str(e)}")
-            continue
-
-    response = integration_models.TasksResponse(tasks=task_items)
     return response.model_dump(exclude_none=True)

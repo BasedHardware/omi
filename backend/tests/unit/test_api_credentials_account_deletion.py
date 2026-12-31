@@ -92,4 +92,4 @@ def test_every_mcp_and_developer_route_uses_a_checked_credential():
         if isinstance(route, APIRoute) and route.path.startswith(('/v1/dev/', '/v1/mcp/'))
         if checked.isdisjoint(_dependency_calls(route.dependant))
     }
-    assert unchecked == {'/v1/mcp/voice-inbox/guide'}  # a static text without any account
+    assert not unchecked

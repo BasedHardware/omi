@@ -41,6 +41,7 @@ DEFAULT_SPEC_PATH = ROOT_DIR / 'docs' / 'api-reference' / 'openapi.json'
 DEFAULT_APP_CLIENT_SPEC_PATH = ROOT_DIR / 'docs' / 'api-reference' / 'app-client-openapi.json'
 DEFAULT_INTEGRATION_PUBLIC_SPEC_PATH = ROOT_DIR / 'docs' / 'api-reference' / 'integration-public-openapi.json'
 # App-client operations Go apid alone serves: the Python handlers are deleted, the released contract is not.
+GO_INTEGRATION_FRAGMENT_PATH = Path(__file__).with_name('openapi_go_integration_public.json')
 GO_APP_CLIENT_FRAGMENT_PATH = Path(__file__).with_name('openapi_go_app_client.json')
 
 DOCUMENTED_PUBLIC_PREFIXES = ('/v1/dev/',)
@@ -798,7 +799,9 @@ def generate_openapi(surface: str) -> dict[str, Any]:
             import main as backend_main
 
             relink_imported_service_singletons(fake_firestore, fake_redis, get_mock_firestore, get_fake_redis)
-            schema = build_openapi(backend_main.app, surface, include_go_fragment=surface == 'app-client')
+            schema = build_openapi(
+                backend_main.app, surface, include_go_fragment=surface in {'app-client', 'integration-public'}
+            )
 
             if network_attempts:
                 raise OpenAPIContractError(
@@ -1062,9 +1065,11 @@ def _publish_negotiated_plan_identity(schema: dict[str, Any]) -> None:
     }
 
 
-def _merge_go_app_client_fragment(app, schema: dict[str, Any]) -> None:
+def _merge_go_app_client_fragment(
+    app, schema: dict[str, Any], fragment_path: Path = GO_APP_CLIENT_FRAGMENT_PATH
+) -> set[tuple[str, str]]:
     """Add the Go-owned operations. One owner per operation, one definition per component name."""
-    fragment = json.loads(GO_APP_CLIENT_FRAGMENT_PATH.read_text(encoding='utf-8'))
+    fragment = json.loads(fragment_path.read_text(encoding='utf-8'))
     served = {
         (method.lower(), route.path)
         for route in app.routes
@@ -1075,16 +1080,15 @@ def _merge_go_app_client_fragment(app, schema: dict[str, Any]) -> None:
         for method, operation in operations.items():
             if (method, path) in served:
                 raise OpenAPIContractError(
-                    f'{method.upper()} {path} is served by FastAPI and also listed in {GO_APP_CLIENT_FRAGMENT_PATH.name}'
+                    f'{method.upper()} {path} is served by FastAPI and also listed in {fragment_path.name}'
                 )
             schema['paths'].setdefault(path, {})[method] = operation
     for kind, fragment_components in fragment['components'].items():
         components = schema.setdefault('components', {}).setdefault(kind, {})
         for name, component in fragment_components.items():
             if components.setdefault(name, component) != component:
-                raise OpenAPIContractError(
-                    f'{kind} component {name} differs between FastAPI and {GO_APP_CLIENT_FRAGMENT_PATH.name}'
-                )
+                raise OpenAPIContractError(f'{kind} component {name} differs between FastAPI and {fragment_path.name}')
+    return set(documented_route_keys(fragment))
 
 
 def build_openapi(app, surface: str, *, include_go_fragment: bool = False) -> dict[str, Any]:
@@ -1122,9 +1126,19 @@ def build_openapi(app, surface: str, *, include_go_fragment: bool = False) -> di
     _normalize_component_names(schema)
     if surface == 'app-client':
         _publish_negotiated_plan_identity(schema)
-    if include_go_fragment:
+    go_routes = set()
+    if include_go_fragment and surface == 'app-client':
+        # FastAPI drops the output suffix once the sync input moves to Go.
+        schemas = schema['components']['schemas']
+        if 'ScreenActivityRow' in schemas and 'ScreenActivityRow-Output' not in schemas:
+            schemas['ScreenActivityRow-Output'] = schemas.pop('ScreenActivityRow')
+            _rewrite_refs(
+                schema, {'#/components/schemas/ScreenActivityRow': '#/components/schemas/ScreenActivityRow-Output'}
+            )
         _merge_go_app_client_fragment(app, schema)
-    validate_contract(app, schema, surface)
+    elif include_go_fragment and surface == 'integration-public':
+        go_routes = _merge_go_app_client_fragment(app, schema, GO_INTEGRATION_FRAGMENT_PATH)
+    validate_contract(app, schema, surface, go_routes=go_routes)
     return schema
 
 
@@ -1182,7 +1196,9 @@ def assert_route_inventory(app, schema: dict[str, Any]) -> None:
         raise OpenAPIContractError('\n'.join(parts))
 
 
-def validate_contract(app, schema: dict[str, Any], surface: str = 'public') -> None:
+def validate_contract(
+    app, schema: dict[str, Any], surface: str = 'public', *, go_routes: set[tuple[str, str]] | None = None
+) -> None:
     if schema.get('openapi') != '3.1.0':
         raise OpenAPIContractError(f"expected OpenAPI 3.1.0, got {schema.get('openapi')!r}")
     assert_unique_operation_ids(schema)
@@ -1213,6 +1229,7 @@ def validate_contract(app, schema: dict[str, Any], surface: str = 'public') -> N
                 if isinstance(route, APIRoute) and is_integration_public_contract_path(route.path)
             )
         )
+        expected.update(go_routes or ())
         missing = sorted(expected - documented)
         extra = sorted(documented - expected)
         if missing or extra:

@@ -253,12 +253,6 @@ def get_import_jobs(uid: str, limit: int = 50) -> List[Dict[str, Any]]:
     return jobs
 
 
-def delete_import_job(job_id: str) -> None:
-    """Delete an import job."""
-    job_ref = db.collection('import_jobs').document(job_id)
-    job_ref.delete()
-
-
 def unclaimed_import_upload_can_be_released(job_id: str) -> bool:
     """Only a settled pre-start cancellation has no worker that may need its upload.
 

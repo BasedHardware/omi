@@ -1,8 +1,8 @@
-"""Partner integration tasks/memories endpoints must skip a malformed record, not 500 the page.
+"""Partner integration memories endpoints must skip a malformed record, not 500 the page.
 
 routers/integration.py pulls a heavy import chain (routers.conversations -> speaker_identification
 -> av, langchain, ...), so we import it under a stub finder that auto-mocks those namespaces while
-keeping models/fastapi/pydantic real (the real TaskItem/MemoryItem are what raise ValidationError on
+keeping models/fastapi/pydantic real (the real MemoryItem raises ValidationError on
 a malformed record). Then we call the endpoints directly with the auth/capability gates patched.
 """
 
@@ -11,12 +11,9 @@ import importlib.machinery
 import os
 import sys
 import types
-from unittest.mock import ANY, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
-
-from database import conversation_markers
-from utils.action_item_visibility import visible_action_items
 
 os.environ.setdefault('OPENAI_API_KEY', 'sk-test-not-real')
 os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv')
@@ -138,25 +135,7 @@ finally:
 
 @pytest.fixture(autouse=True)
 def _setup_gates(monkeypatch):
-    monkeypatch.setattr(integ, 'visible_action_items', visible_action_items)
     monkeypatch.setattr(integ.redis_db, 'get_enabled_apps', MagicMock(return_value=['app-1']))
-
-
-def _call_tasks():
-    return integ.get_tasks_via_integration(
-        request=MagicMock(),
-        app_id='app-1',
-        uid='test-uid',
-        limit=100,
-        offset=0,
-        completed=None,
-        conversation_id=None,
-        start_date=None,
-        end_date=None,
-        due_start_date=None,
-        due_end_date=None,
-        authorization='Bearer test-key',
-    )
 
 
 def _make_memory(memory_id='good'):
@@ -190,44 +169,6 @@ def _memory_record(payload):
             return _Record(value)
 
     return _Record(payload)
-
-
-def test_get_tasks_skips_malformed_record():
-    valid = {'id': 'good', 'description': 'do x', 'completed': False, 'is_locked': False}
-    malformed = {'id': 'bad', 'is_locked': False}  # missing required description/completed
-    integ.action_items_db.get_action_items = MagicMock(return_value=[valid, malformed])
-
-    with patch.object(integ, 'verify_api_key', return_value=True), patch.object(integ, 'apps_utils') as au:
-        au.app_can_read_tasks.return_value = True
-        result = _call_tasks()
-
-    assert len(result['tasks']) == 1
-    assert result['tasks'][0]['id'] == 'good'
-
-
-def test_get_tasks_locked_null_description_does_not_crash():
-    valid = {'id': 'good', 'description': 'do x', 'completed': False, 'is_locked': False}
-    locked_null = {'id': 'locked-1', 'description': None, 'is_locked': True, 'completed': False}
-    integ.action_items_db.get_action_items = MagicMock(return_value=[valid, locked_null])
-
-    with patch.object(integ, 'verify_api_key', return_value=True), patch.object(integ, 'apps_utils') as au:
-        au.app_can_read_tasks.return_value = True
-        result = _call_tasks()
-
-    assert len(result['tasks']) == 2
-    assert result['tasks'][0]['id'] == 'good'
-    assert result['tasks'][1]['id'] == 'locked-1'
-    assert result['tasks'][1]['description'] == ''
-
-
-def test_get_tasks_all_malformed_returns_empty():
-    integ.action_items_db.get_action_items = MagicMock(return_value=[{'id': 'b1'}, {'id': 'b2'}])
-
-    with patch.object(integ, 'verify_api_key', return_value=True), patch.object(integ, 'apps_utils') as au:
-        au.app_can_read_tasks.return_value = True
-        result = _call_tasks()
-
-    assert result['tasks'] == []
 
 
 def test_get_memories_skips_malformed_record():
@@ -345,26 +286,3 @@ def test_resolve_geolocation_none_passthrough():
 
     assert result is None
     geo.assert_not_called()
-
-
-def test_get_tasks_hides_marked_conversations_before_truncating_locked_descriptions():
-    tasks = [
-        {
-            'id': 'attached',
-            'description': 'hidden',
-            'completed': False,
-            'conversation_id': 'removed',
-            'is_locked': True,
-        },
-        {'id': 'own', 'description': 'visible', 'completed': False},
-    ]
-    integ.action_items_db.get_action_items = MagicMock(return_value=tasks)
-    with (
-        patch.object(integ, 'verify_api_key', return_value=True),
-        patch.object(integ, 'apps_utils') as access,
-        patch.object(conversation_markers, 'deleted_ids', return_value={'removed'}) as markers,
-    ):
-        access.app_can_read_tasks.return_value = True
-        result = _call_tasks()
-    assert [task['id'] for task in result['tasks']] == ['own']
-    markers.assert_called_once_with('test-uid', ['removed'], budget=None, client=None, compact=False, merged=ANY)

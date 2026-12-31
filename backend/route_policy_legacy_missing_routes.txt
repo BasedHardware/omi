@@ -22,7 +22,6 @@ backend-main:http:DELETE:/v1/dev/user/memories/{memory_id}
 backend-main:http:DELETE:/v1/focus-sessions/{session_id}
 backend-main:http:DELETE:/v1/folders/{folder_id}
 backend-main:http:DELETE:/v1/goals/{goal_id}
-backend-main:http:DELETE:/v1/import/jobs/{job_id}
 backend-main:http:DELETE:/v1/import/limitless/conversations
 backend-main:http:DELETE:/v1/integrations/{app_key}
 backend-main:http:DELETE:/v1/joan/{memory_id}/followup-question
@@ -144,7 +143,6 @@ backend-main:http:GET:/v1/mcp/profile
 backend-main:http:GET:/v1/mcp/screen-activity
 backend-main:http:GET:/v1/mcp/sse
 backend-main:http:GET:/v1/mcp/sse/info
-backend-main:http:GET:/v1/oauth/authorize
 backend-main:http:GET:/v1/payment-methods/status
 backend-main:http:GET:/v1/payments/available-plans
 backend-main:http:GET:/v1/payments/cancel
@@ -209,7 +207,6 @@ backend-main:http:GET:/v2/integrations/google-tasks/callback
 backend-main:http:GET:/v2/integrations/todoist/callback
 backend-main:http:GET:/v2/integrations/{app_id}/conversations
 backend-main:http:GET:/v2/integrations/{app_id}/memories
-backend-main:http:GET:/v2/integrations/{app_id}/tasks
 backend-main:http:GET:/v2/integrations/{app_key}/callback
 backend-main:http:GET:/v2/messages
 backend-main:http:GET:/v2/messages/shared/{token}
@@ -335,7 +332,6 @@ backend-main:http:POST:/v1/folders/reorder
 backend-main:http:POST:/v1/folders/{folder_id}/conversations/bulk-move
 backend-main:http:POST:/v1/goals
 backend-main:http:POST:/v1/goals/extract-progress
-backend-main:http:POST:/v1/import/jobs/{job_id}/cancel
 backend-main:http:POST:/v1/import/limitless
 backend-main:http:POST:/v1/initial-message
 backend-main:http:POST:/v1/integrations/notification
@@ -405,7 +401,6 @@ backend-main:http:POST:/v2/desktop/clear-cache
 backend-main:http:POST:/v2/desktop/messages
 backend-main:http:POST:/v2/files
 backend-main:http:POST:/v2/initial-message
-backend-main:http:POST:/v2/integrations/{app_id}/notification
 backend-main:http:POST:/v2/integrations/{app_id}/search/conversations
 backend-main:http:POST:/v2/integrations/{app_id}/user/conversations
 backend-main:http:POST:/v2/integrations/{app_id}/user/memories

@@ -3,14 +3,9 @@
 import asyncio
 import hashlib
 import hmac
-import io
 import json
-import os
 import socket
-import subprocess
-import threading
 from datetime import datetime, timedelta, timezone
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, call
 
@@ -34,7 +29,6 @@ from tests.unit.fixtures.generic_firestore_fake import FakeDocumentReference, Fa
 from utils import http_client, voice_inbox, webhook_delivery, webhooks
 from utils.enrichment import admission
 from utils.other import endpoints as auth_endpoints
-from utils.voice_inbox_guide import HOOK_SCRIPT, LONG_POLL_LISTENER, VOICE_INBOX_GUIDE
 
 UID = 'user-a'
 KEY = 'key-1'
@@ -265,22 +259,22 @@ def test_signature_matches_a_known_vector():
 # --- Lead agent selection -------------------------------------------------------------------------
 
 
-def _lead_id(client):
-    return client.get('/v1/users/lead-agent').json()['lead_agent_key_id']
+def _lead_id():
+    return routes._lead_agent_state(UID).lead_agent_key_id
 
 
 def test_lead_agent_must_be_the_users_own_key(client, db):
-    assert _lead_id(client) is None
+    assert _lead_id() is None
     for key_id in ('missing', FOREIGN_KEY):
         assert client.put('/v1/users/lead-agent', json={'key_id': key_id}).status_code == 404
     assert 'lead_agent_key_id' not in db.docs[f'users/{UID}']
 
     assert client.put('/v1/users/lead-agent', json={'key_id': KEY}).json()['lead_agent_key_id'] == KEY
-    assert _lead_id(client) == KEY
+    assert _lead_id() == KEY
     assert db.docs[f'users/{UID}']['language'] == 'en'
 
     assert client.put('/v1/users/lead-agent', json={'key_id': None}).json()['lead_agent_key_id'] is None
-    assert _lead_id(client) is None
+    assert _lead_id() is None
 
 
 def test_deleting_a_key_unsets_it_as_lead_agent_only(client, db, monkeypatch):
@@ -291,12 +285,12 @@ def test_deleting_a_key_unsets_it_as_lead_agent_only(client, db, monkeypatch):
     assert client.delete(f'/v1/mcp/keys/{OTHER_KEY}').status_code == 204
     assert db.docs[f'users/{UID}']['lead_agent_key_id'] == KEY
     assert client.delete(f'/v1/mcp/keys/{KEY}').status_code == 204
-    assert _lead_id(client) is None
+    assert _lead_id() is None
 
 
 def test_lead_agent_pointing_at_a_deleted_key_reads_as_unset(client, db):
     db.docs[f'users/{UID}']['lead_agent_key_id'] = 'gone'
-    assert _lead_id(client) is None
+    assert _lead_id() is None
     assert voice_inbox.resolve_lead_agent(UID) is None
 
 
@@ -322,7 +316,7 @@ def test_a_lead_agent_that_cannot_listen_reads_as_unset(client, db):
     db.docs[f'users/{UID}']['lead_agent_key_id'] = KEY
     db.docs[f'mcp_api_keys/{KEY}']['name'] = 'Instinct (Omi app)'
     assert voice_inbox.resolve_lead_agent(UID) is None
-    assert _lead_id(client) is None
+    assert _lead_id() is None
 
 
 def test_resolved_agent_uses_the_display_name(db):
@@ -331,121 +325,6 @@ def test_resolved_agent_uses_the_display_name(db):
 
 
 # --- Agent endpoints ------------------------------------------------------------------------------
-
-
-def test_guide_is_public_markdown_with_a_listener_that_compiles(db):
-    app = FastAPI()
-    app.include_router(routes.router)
-    response = TestClient(app).get('/v1/mcp/voice-inbox/guide')
-    assert response.status_code == 200
-    assert response.headers['content-type'] == 'text/markdown; charset=utf-8'
-    assert LONG_POLL_LISTENER in response.text
-    compile(LONG_POLL_LISTENER, 'omi_listener.py', 'exec')
-
-
-def test_guide_asks_for_a_reply_that_quotes_the_received_test():
-    test_section = VOICE_INBOX_GUIDE.split('## 4. Test it')[1].split('## Security')[0]
-    assert 'curl -X POST https://api.omi.me/v1/mcp/voice-inbox/test' in test_section
-    assert 'Use `POST`, not `GET`' in test_section
-    assert '`"ok": true` only means Omi sent the test' in test_section
-    assert 'reply to the user in your own chat and quote what it received' in test_section
-    assert '`"is_lead_agent": false` and a `next_step`' in test_section
-    lead_section = VOICE_INBOX_GUIDE.split('## 3. ')[1].split('## 4. ')[0]
-    assert 'do not say setup is done before `is_lead_agent` is `true`' in lead_section
-
-
-def test_example_listener_passes_the_self_test_to_its_handler(monkeypatch):
-    class Stop(BaseException):
-        pass
-
-    commands = []
-
-    def run(command, check):
-        commands.append(command)
-        raise Stop
-
-    monkeypatch.setenv('OMI_API_KEY', 'omi_mcp_test')
-    wake = json.dumps({'cursor': '1-0', 'message_ids': ['test_123']}).encode()
-    monkeypatch.setattr('urllib.request.urlopen', lambda *_a, **_k: io.BytesIO(wake))
-    monkeypatch.setattr('subprocess.run', run)
-    with pytest.raises(Stop):
-        exec(compile(LONG_POLL_LISTENER, 'omi_listener.py', 'exec'), {})
-    assert 'test_123' in commands[0][-1]
-    wake = json.dumps({'cursor': '2-0', 'message_ids': [], 'conversation_ids': ['conv-1']}).encode()
-    with pytest.raises(Stop):
-        exec(compile(LONG_POLL_LISTENER, 'omi_listener.py', 'exec'), {})
-    assert 'conv-1' in commands[1][-1]
-
-
-def test_example_hook_wakes_the_agent_only_for_new_words(tmp_path):
-    """Runs the served script as Muse would: a fresh process every few seconds, with Muse's own helpers."""
-    calls = []
-
-    class Omi(BaseHTTPRequestHandler):
-        waits = [
-            {'cursor': '5-0', 'message_ids': ['m1', 'test_9']},
-            {'cursor': '5-0', 'message_ids': []},
-            {'cursor': '6-0', 'message_ids': [], 'conversation_ids': ['conv-1']},
-        ]
-
-        def answer(self):
-            calls.append((self.command, self.path.removeprefix('/v1/mcp/voice-inbox'), self.headers['Authorization']))
-            body = {}
-            if '/wait' in self.path:
-                body = self.waits.pop(0)
-            elif 'status=pending' in self.path:
-                body = {
-                    'items': [
-                        {'id': 'm1', 'text': "what's $(next)?", 'created_at': '2026-12-26T12:00:00Z'},
-                        {'id': 'm0', 'text': 'its ack fails', 'created_at': '2026-12-26T11:59:00Z'},
-                    ]
-                }
-            self.send_response(500 if self.path.endswith('/m0/ack') else 200)
-            self.end_headers()
-            self.wfile.write(json.dumps(body).encode())
-
-        do_GET = do_POST = answer
-
-        def log_message(self, *_args):
-            pass
-
-    server = ThreadingHTTPServer(('127.0.0.1', 0), Omi)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    (tmp_path / 'runtime').write_text('silent() { echo "silent $1"; }\nwake() { echo "wake $1 $2"; }\n')
-    (tmp_path / '.omi_button_key').write_text('omi_mcp_test\n')
-    script = tmp_path / 'omi_button.sh'
-    script.write_text(HOOK_SCRIPT.replace('https://api.omi.me', f'http://127.0.0.1:{server.server_port}'))
-    env = {**os.environ, 'HOME': str(tmp_path), 'HATCH_HOOK_RUNTIME': str(tmp_path / 'runtime')}
-
-    def run():
-        return subprocess.run(['bash', str(script)], env=env, capture_output=True, text=True, check=True).stdout.strip()
-
-    try:
-        woke = run()
-        assert woke.startswith('wake Omi button ')
-        assert json.loads(woke.removeprefix('wake Omi button ')) == {
-            'said': [
-                {'test_id': 'test_9'},
-                {'id': 'm0', 'text': 'its ack fails', 'spoken_at': '2026-12-26T11:59:00Z'},
-                {'id': 'm1', 'text': "what's $(next)?", 'spoken_at': '2026-12-26T12:00:00Z'},
-            ]
-        }
-        assert run() == 'silent omi button: nothing new'
-        assert run() == 'wake Omi button {"said": [{"conversation_id": "conv-1"}]}'
-    finally:
-        server.shutdown()
-        server.server_close()
-    assert run() == 'silent omi button: could not reach Omi, will try again'
-    assert [call[:2] for call in calls] == [
-        ('GET', '/wait?after=0-1&wait_seconds=0'),
-        ('GET', '?status=pending&limit=20'),
-        ('POST', '/m0/ack'),
-        ('POST', '/m1/ack'),
-        ('GET', '/wait?after=5-0&wait_seconds=0'),
-        ('GET', '/wait?after=5-0&wait_seconds=0'),
-    ]
-    assert {call[2] for call in calls} == {'Bearer omi_mcp_test'}
-    assert HOOK_SCRIPT in VOICE_INBOX_GUIDE
 
 
 @pytest.mark.parametrize(
@@ -1467,12 +1346,6 @@ def test_wait_hides_conversations_when_the_scope_ends_during_it(client, db, read
     assert waited['message_ids'] == ['m1'] and 'conversation_ids' not in waited
     now.return_value = dependencies.ApiKeyAuth(UID, ['memories.read'], 'mcp-api', KEY)
     assert client.get('/v1/mcp/voice-inbox/wait').status_code == 403
-
-
-def test_the_guide_explains_how_to_find_the_conversation_of_a_prompt():
-    section = VOICE_INBOX_GUIDE.split('## 5. ')[1].split('## Security')[0]
-    for part in ('/v1/mcp/voice-inbox/events', 'conversations.read', 'conversation_ids', 'ingested_since'):
-        assert part in section
 
 
 def test_a_conversation_from_the_sync_callback_wakes_agents_too(monkeypatch):

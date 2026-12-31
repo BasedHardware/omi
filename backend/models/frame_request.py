@@ -145,39 +145,6 @@ class FrameRequest(BaseModel):
         return self
 
 
-class CreateFrameRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    device_id: str = Field(min_length=1, max_length=256)
-    account_generation: int = Field(default=0, ge=0)
-    dedupe_key: str = Field(min_length=1, max_length=256)
-    conversation_id: str | None = Field(default=None, max_length=256)
-    screenshot_id: str | None = Field(default=None, max_length=256)
-    requested_ttl_seconds: int | None = Field(default=None, ge=1, le=6 * 24 * 60 * 60)
-
-
-class FrameRequestStateUpdate(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    state: FrameRequestState
-    device_id: str = Field(min_length=1, max_length=256)
-    account_generation: int = Field(default=0, ge=0)
-    terminal_reason: str | None = Field(default=None, max_length=240)
-    storage_id: str | None = Field(default=None, max_length=256)
-    byte_count: int = Field(default=0, ge=0, le=10 * 1024 * 1024)
-    content_type: str | None = Field(default=None, max_length=100)
-
-    @field_validator("storage_id")
-    @classmethod
-    def _validate_storage_id(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        value = value.strip()
-        if "/" in value or "\\" in value or value.startswith(("http:", "https:")):
-            raise ValueError("storage_id must be an opaque owner-scoped identifier")
-        return value or None
-
-
 class FrameRequestPromotion(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

@@ -38,7 +38,6 @@ LEGIT_NON_JSON: dict[tuple[str, str], str] = {
     ("auth.py", "auth_callback_google"): "OAuth callback redirect",
     ("auth.py", "auth_callback_apple_post"): "OAuth callback redirect",
     ("auth.py", "auth_token"): "OAuth token endpoint (application/x-www-form-urlencoded)",
-    ("oauth.py", "oauth_authorize"): "OAuth authorize redirect",
     ("mcp_sse.py", "mcp_authorize"): "OAuth authorize redirect",
     ("x_connector.py", "x_oauth_callback"): "OAuth callback redirect",
     ("integrations.py", "oauth_callback"): "OAuth callback redirect",

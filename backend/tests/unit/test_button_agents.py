@@ -308,11 +308,11 @@ async def test_a_chat_the_person_disconnected_cannot_renew_itself_or_take_the_bu
 
     assert (await _rpc('events/subscribe', _subscription()))['error']['code'] == -32012
     assert _pointer(db) == pointer and len(outside.requests) == sent
-    assert not app.get('/v1/users/lead-agent').json()['hosted_agents'][0]['ready']
+    assert not routes._lead_agent_state(UID).model_dump()['hosted_agents'][0]['ready']
     assert (_row(db, chat)['url'], _row(db, chat)['secret']) == (None, None)
 
     await _subscribe(CALLBACK + '2')  # A new chat is a new setup.
-    assert app.get('/v1/users/lead-agent').json()['hosted_agents'][0]['ready']
+    assert routes._lead_agent_state(UID).model_dump()['hosted_agents'][0]['ready']
 
 
 @pytest.mark.asyncio
@@ -702,7 +702,7 @@ def test_the_person_chooses_between_agents_that_are_set_up(app, db, outside):
     assert _pointer(db)[0] == 'agent:chatgpt'
 
     db.revoked.add('grant-1')  # The person disconnected ChatGPT, so Omi answers again.
-    state = app.get('/v1/users/lead-agent').json()
+    state = routes._lead_agent_state(UID).model_dump()
     assert state['lead_agent_key_id'] is None and not state['hosted_agents'][0]['ready']
 
 
@@ -711,7 +711,7 @@ def test_the_kill_switch_gives_every_press_back_to_omi(app, db, monkeypatch):
 
     def lead():
         agent = voice_inbox.resolve_lead_agent(UID)
-        return app.get('/v1/users/lead-agent').json()['lead_agent_key_id'], agent and agent.key_id
+        return routes._lead_agent_state(UID).model_dump()['lead_agent_key_id'], agent and agent.key_id
 
     assert lead() == (KEY, KEY)
     monkeypatch.setenv(BUTTON_TO_AGENT_ENV, 'false')
@@ -725,7 +725,7 @@ def test_the_app_can_test_a_hosted_agent(app, db, outside):
     outside.answers = [429]
     tested = app.post('/v1/users/lead-agent/test').json()
     assert (tested['ok'], tested['error'], tested['agent_name']) == (False, 'HTTP 429', 'Claude')
-    assert app.get('/v1/users/lead-agent').json()['hosted_agents'][1]['last_delivery_error'] == 'HTTP 429'
+    assert routes._lead_agent_state(UID).model_dump()['hosted_agents'][1]['last_delivery_error'] == 'HTTP 429'
 
 
 def test_setup_steps_come_from_the_server(app):
