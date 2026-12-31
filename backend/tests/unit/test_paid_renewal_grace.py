@@ -91,13 +91,15 @@ def test_supplied_basic_respects_substituted_reader(monkeypatch):
 
 
 @pytest.fixture
-def batch(monkeypatch):
+def percentage_account(monkeypatch):
     from tests.unit.cloud_admission_enrollment import enroll_percent
     from utils import funded_processing
-    from utils.batch_pipeline.admission import DispatchPath, batch_admission
 
     monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'true')
     monkeypatch.setenv('STT_CAP_OFFLINE_ENFORCEMENT', 'true')
+    monkeypatch.setenv('STT_CAP_DISPATCH_ENFORCEMENT', 'true')
+    monkeypatch.setenv('STT_CAP_DISPATCH_COHORT', 'all')
+    monkeypatch.setenv('STT_CAP_DISPATCH_LANES', 'live')
     enroll_percent(monkeypatch, 100)
     assert not sub.cloud_admission_enabled('renewal')
     assert sub.cloud_admission_upload_scope('renewal', phone_first=True) == 'percent'
@@ -111,7 +113,7 @@ def batch(monkeypatch):
 
     monkeypatch.setenv('SUBSCRIPTION_LAUNCH_DATE', '2020-01-01')
 
-    def dispatch(plan='unlimited', end=NOW - 60, used=180_000, error=False, **kwargs):
+    def configure(plan='unlimited', end=NOW - 60, used=180_000, error=False, **kwargs):
         stored = Subscription(plan=plan, current_period_end=end, **kwargs)
         read.return_value.to_dict.return_value = {'subscription': stored.model_dump()}
         if error:
@@ -119,6 +121,17 @@ def batch(monkeypatch):
         monkeypatch.setattr(
             sub.user_usage_db, 'get_monthly_usage_stats_since', lambda *args: {'transcription_seconds': used}
         )
+        return read
+
+    return configure
+
+
+@pytest.fixture
+def batch(percentage_account):
+    from utils.batch_pipeline.admission import DispatchPath, batch_admission
+
+    def dispatch(**kwargs):
+        read = percentage_account(**kwargs)
         answer = batch_admission({'owner_id': 'renewal'}, 1, 'deepgram', path=DispatchPath.BATCH_GPU)
         read.assert_called_once()
         return answer
@@ -186,3 +199,78 @@ def test_percentage_supplied_basic_read_failure(monkeypatch, batch):
         'renewal', subscription=Subscription(), byok_active=False, usage={'transcription_seconds': 180_000}
     )
     assert not answer.managed and answer.reason == 'allowance_unavailable'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'percent,kwargs,funded',
+    [
+        (100, {}, True),
+        (100, {'plan': 'basic'}, False),
+        (100, {'status': 'inactive'}, False),
+        (100, {'cancel_at_period_end': True}, False),
+        (100, {'end': NOW - 86400}, False),
+        (100, {'end': NOW - 86401}, False),
+        (100, {'plan': 'plus', 'used': 90000}, False),
+        (0, {}, False),
+    ],
+)
+async def test_listen_and_go_cover_without_upload(monkeypatch, percentage_account, percent, kwargs, funded):
+    from tests.unit.cloud_admission_enrollment import enroll_percent
+    from utils.batch_pipeline.go_paid_release import cover
+    from utils.stt_cap_dispatch import LiveAdmission
+
+    enroll_percent(monkeypatch, percent)
+    percentage_account(**kwargs)
+    live = LiveAdmission('renewal')
+    await live.refresh()
+    assert live.managed is funded
+    assert live.reason == ('paid_renewal_grace' if funded else 'plan_allowance_exhausted')
+    claim = cover('renewal')
+    if funded:
+        assert claim and claim[0] == 'funded'
+    else:
+        assert claim is None
+
+
+@pytest.mark.asyncio
+async def test_listen_and_go_cover_retry_failed_read(percentage_account):
+    from utils.batch_pipeline.go_paid_release import GoAdmissionUnavailable, cover
+    from utils.stt_cap_dispatch import LiveAdmission
+
+    percentage_account(error=True)
+    live = LiveAdmission('renewal')
+    await live.refresh()
+    assert not live.managed and live.reason == 'allowance_unavailable'
+    with pytest.raises(GoAdmissionUnavailable):
+        cover('renewal')
+
+
+@pytest.mark.asyncio
+async def test_fresh_parakeet_retry_keeps_renewal_grace(monkeypatch, percentage_account):
+    from tests.unit.test_batch_pipeline_admission import setup, tokens
+    from utils.batch_pipeline import admission
+
+    store, queue, lease, _ = setup(monkeypatch, fresh=True, lane='fresh')
+    read = percentage_account(error=True)
+    receipt = await admission.authorize(store, tokens(lease), now=1)
+    assert receipt['held_reason'] == {'segment': 'allowance_unavailable'}
+    assert queue.defer(
+        'segment',
+        lease.token,
+        1,
+        receipt['retry_after']['segment'],
+        held_reason='allowance_unavailable',
+        admission_refused=True,
+    )
+
+    read.side_effect = None
+    dispatch = Mock(wraps=admission.batch_admission)
+    monkeypatch.setattr(admission, 'batch_admission', dispatch)
+    due = store.rows['jobs', 'segment']['available_at']
+    queue.recover(due)
+    retry = queue.pull(due)[0]
+    receipt = await admission.authorize(store, tokens(retry), now=due)
+    assert dispatch.call_args.args[2] == 'parakeet'
+    assert receipt['allowed'] == ['segment']
+    assert store.rows['jobs', 'segment']['compute_decision']['reason'] == 'entitled'
