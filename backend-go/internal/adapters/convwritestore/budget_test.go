@@ -13,9 +13,9 @@ func TestChoiceAuthority(t *testing.T) {
 	db := docstoretest.Open(t)
 	c := apitest.CallForTest(t, "owner")
 	now := time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)
-	b := Budget{Polls: &Polls{Docs: db.Store, Clock: clock.Fixed{T: now}, SubscriptionLaunch: now.AddDate(0, -1, 0)}, Enabled: true, Stage: "local", Fallback: "all"}
-	if ok, err := b.Admitted(t.Context(), c); err != nil || !ok {
-		t.Fatal("confirmed miss", err)
+	b := Budget{Polls: &Polls{Docs: db.Store, Clock: clock.Fixed{T: now}, SubscriptionLaunch: now.AddDate(0, -1, 0)}, Stage: "local"}
+	if ok, err := b.Admitted(t.Context(), c); err != nil || ok {
+		t.Fatal("missing cohort admitted", err)
 	}
 	for path, data := range map[string]row{
 		"rollout_cohorts/held-content": {"environment": "prod", "tokens": "all"},

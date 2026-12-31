@@ -18,8 +18,7 @@ import (
 // Budget uses the existing monthly usage reader without provisioning a plan.
 type Budget struct {
 	*Polls
-	Enabled         bool
-	Stage, Fallback string
+	Stage string
 }
 
 func cohort(uid, raw string) bool {
@@ -50,9 +49,9 @@ func cohort(uid, raw string) bool {
 	return named || int(binary.BigEndian.Uint32(h[:4])%100) < pct
 }
 
-// Admitted falls back only on a confirmed miss.
+// Admitted requires an explicit cohort document for this stage.
 func (b Budget) Admitted(ctx context.Context, c apix.Call) (bool, error) {
-	if !b.Enabled || !slices.Contains([]string{"prod", "dev", "local", "offline"}, b.Stage) {
+	if !slices.Contains([]string{"prod", "dev", "local", "offline"}, b.Stage) {
 		return false, nil
 	}
 	ref, err := docstore.Doc("rollout_cohorts", "held-content")
@@ -62,10 +61,7 @@ func (b Budget) Admitted(ctx context.Context, c apix.Call) (bool, error) {
 	var d row
 	err = b.Docs.FencedRead(ctx, c, c.Tenant(), func(tx *docstore.Tx) error {
 		d = nil
-		found, e := tx.Get(ref, &d)
-		if e == nil && !found {
-			d = row{"environment": b.Stage, "tokens": b.Fallback}
-		}
+		_, e := tx.Get(ref, &d)
 		return e
 	})
 	tokens, valid := d["tokens"].(string)

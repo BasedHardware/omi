@@ -29,7 +29,7 @@ func (b *batch) budgetChoice() (apix.Unit, error) {
 	if !ok {
 		stage = "local"
 	}
-	authority := convwritestore.Budget{Polls: p, Enabled: strings.EqualFold(os.Getenv("HELD_CONTENT_ENABLED"), "true"), Stage: strings.ToLower(strings.TrimSpace(stage)), Fallback: os.Getenv("HELD_CONTENT_COHORT")}
+	authority := convwritestore.Budget{Polls: p, Stage: strings.ToLower(strings.TrimSpace(stage))}
 	return userstail.BudgetUnit(userstail.Ports{Clock: clk, Data: userstailstore.Store{Docs: b.docs, Clock: clk}, Budget: authority}), nil
 }
 
