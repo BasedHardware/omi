@@ -94,7 +94,7 @@ from utils.observability.fallback import record_fallback
 from utils.llm.byok_errors import handle_llm_error_async
 from utils.llm.clients import get_llm, num_tokens_from_string
 from utils.llm.usage_tracker import reset_usage_context, set_usage_context
-from utils.llm.chat import _get_agentic_qa_prompt, get_current_datetime_block, get_user_timezone
+from utils.llm.chat import _get_agentic_qa_prompt, get_current_datetime_block, get_shaped_app_profile, get_user_timezone
 from utils.executors import run_blocking, db_executor, start_background_task
 from utils.retrieval.transcript_recall import (
     TRANSCRIPT_RECALL_INSTRUCTIONS,
@@ -1308,25 +1308,35 @@ async def execute_agentic_chat_stream(
             logger.debug('Chat agent live runner=openai gateway_lane=%s', gateway_feature_mode)
             tz = tz or await run_blocking(db_executor, get_user_timezone, uid)
             city = await get_mobile_city(uid, platform) if current_datetime_block is None else None
-            system_prompt = await load_legacy_prompt_for_surface(
-                _get_agentic_qa_prompt,
-                uid,
-                app,
-                messages,
-                context=context,
-                tz=tz,
-                platform=platform,
-                blocking=run_blocking,
-            )
+            runtime = surface_runtime.get()
+            route = route_for_uid(uid) if shaped_invocation else 'old'
+            use_shaped = runtime is not None or route == 'new'
+            profile = {}
+            if use_shaped:
+                system_prompt = ''
+                prompt_name, prompt_commit = shaped_prompt_version(runtime.skill if runtime is not None else '')
+                if runtime is None or runtime.surface == 'app':
+                    profile = await run_blocking(db_executor, get_shaped_app_profile, uid, platform)
+            else:
+                system_prompt = await load_legacy_prompt_for_surface(
+                    _get_agentic_qa_prompt,
+                    uid,
+                    app,
+                    messages,
+                    context=context,
+                    tz=tz,
+                    platform=platform,
+                    blocking=run_blocking,
+                )
 
-            # Get prompt metadata for tracing/versioning
-            prompt_name, prompt_commit, prompt_source = None, None, None
-            try:
-                from utils.observability.langsmith_prompts import get_prompt_metadata
+                # Get prompt metadata for tracing/versioning
+                prompt_name, prompt_commit, prompt_source = None, None, None
+                try:
+                    from utils.observability.langsmith_prompts import get_prompt_metadata
 
-                prompt_name, prompt_commit, prompt_source = get_prompt_metadata()
-            except Exception as error:
-                logger.error('Could not get prompt metadata error_type=%s', type(error).__name__)
+                    prompt_name, prompt_commit, prompt_source = get_prompt_metadata()
+                except Exception as error:
+                    logger.error('Could not get prompt metadata error_type=%s', type(error).__name__)
 
             # Copy the fixed core tool list so request-specific filtering cannot
             # mutate the shared prompt-cache prefix.
@@ -1463,7 +1473,6 @@ message as sent when the tool result says status=sent. If it says cancelled, the
 user chose not to send; acknowledge that rather than retrying.
 </device_tools>"""
 
-    runtime = surface_runtime.get()
     # A selected app answers as itself, and a channel is not the Omi app: neither passes requests on.
     agent_handoffs: List[dict] = []
     origin_id = voice_message_id or typed_message_id
@@ -1568,7 +1577,7 @@ user chose not to send; acknowledge that rather than retrying.
 
     # Live path is always the OpenAI-compatible runner (gateway Luna or direct OpenAI).
     agent_runner = _run_openai_agent_stream
-    if shaped_invocation and route_for_uid(uid) != 'old':
+    if route != 'old':
         configurable['shaped_selected_app'] = (
             {
                 'name': app.name,
@@ -1579,13 +1588,9 @@ user chose not to send; acknowledge that rather than retrying.
             else None
         )
         agent_runner = _run_routed_chat_stream
-    if runtime is not None:
+    if use_shaped:
+        configurable['shaped_profile'] = profile
         agent_runner = _run_shaped_chat_stream
-    # Shaped runners ignore system_prompt, so ratings must carry the version of what they do send.
-    if callback_data is not None and agent_runner is not _run_openai_agent_stream:
-        callback_data['prompt_name'], callback_data['prompt_commit'] = shaped_prompt_version(
-            runtime.skill if runtime is not None else ''
-        )
     task = asyncio.create_task(
         agent_runner(
             system_prompt,

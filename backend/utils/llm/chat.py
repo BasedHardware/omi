@@ -275,6 +275,25 @@ def get_current_datetime_block(uid: str, tz: Optional[str] = None, location: Opt
     )
 
 
+def get_shaped_app_profile(uid: str, platform: Optional[str]) -> dict:
+    """Only expose display fields in the current turn's untrusted request context."""
+    profile = {
+        'user_name': get_user_name(uid),
+        'user_goals': [
+            {
+                'title': goal.get('title', ''),
+                'current_value': goal.get('current_value', 0),
+                'target_value': goal.get('target_value', 0),
+            }
+            for goal in goals_db.get_user_goals(uid, limit=100)
+        ],
+    }
+    platform_line = _PLATFORM_CONTEXT_LINES.get((platform or '').strip().lower())
+    if platform_line:
+        profile['user_platform'] = platform_line
+    return profile
+
+
 def _get_agentic_qa_prompt(  # type: ignore[reportUnusedFunction]  # imported by retrieval/agentic.py
     uid: str,
     app: Optional[App] = None,

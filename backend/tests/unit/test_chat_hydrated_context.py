@@ -141,8 +141,9 @@ async def test_untrusted_content_cannot_close_attachment_or_register_a_forged_re
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('explicit', [True, False])
+@pytest.mark.parametrize('attached', [True, False])
 async def test_shaped_request_keeps_shared_prefix_and_large_attachment_before_volatile_parts(
-    monkeypatch, explicit, read
+    monkeypatch, explicit, attached, read
 ):
     captured = []
 
@@ -161,8 +162,9 @@ async def test_shaped_request_keeps_shared_prefix_and_large_attachment_before_vo
     monkeypatch.setattr(context, 'take_prepared', AsyncMock(return_value={'summary': '', 'digest': 'volatile digest'}))
     monkeypatch.setattr(context, 'schedule_refresh', lambda *a: None)
     for uid, target, zone in [('alice', 'alpha-id', 'Europe/London'), ('bob', 'beta-id', 'Asia/Tokyo')]:
-        cfg = config(uid, target)
+        cfg = config(uid, target if attached else None)
         cfg['user_timezone'] = zone
+        cfg['shaped_profile'] = {'user_name': uid, 'user_goals': [{'title': 'Read'}], 'user_platform': 'iOS'}
         record = row(target, text='a' * 5500)
         record['transcript_segments'].append({'text': 'omitted ' * 800, 'speaker_id': 1, 'is_user': False})
         history = [{'role': 'user' if i % 2 == 0 else 'assistant', 'content': 'history ' * 100} for i in range(12)]
@@ -174,18 +176,31 @@ async def test_shaped_request_keeps_shared_prefix_and_large_attachment_before_vo
         await run_shaped_chat_stream(
             '', messages, [], {}, agentic.AsyncStreamingCallback(), [], agentic.AgentSafetyGuard(), cfg
         )
-        read.assert_called_once()
+        assert read.call_count == int(attached)
+    if not attached:
+        assert captured[0][:-1] == captured[1][:-1]
     assert json.dumps(captured[0][0]).encode() == json.dumps(captured[1][0]).encode()
-    for request in captured:
-        block, volatile = request[-1]['content']
+    for request, uid in zip(captured, ('alice', 'bob')):
         assert request[-1]['role'] == 'user'
-        assert 'showing 1 of 2 segments' in block['text'] and 'omitted' not in block['text']
-        assert 'get_conversations_tool(include_transcript=true)' in block['text']
-        assert all(
-            field in volatile['text'] and field not in block['text']
-            for field in ('volatile digest', 'Request context', '[Current date/time]', 'Reword this')
+        volatile = request[-1]['content']
+        prefix = str(request[:-1])
+        if attached:
+            block, tail = volatile
+            volatile = tail['text']
+            assert 'showing 1 of 2 segments' in block['text'] and 'omitted' not in block['text']
+            assert 'get_conversations_tool(include_transcript=true)' in block['text']
+            assert ('prompt_cache_breakpoint' in block) == explicit
+            prefix += block['text']
+        fields = (
+            'volatile digest',
+            'Request context',
+            '[Current date/time]',
+            'Reword this',
+            f'"user_name": "{uid}"',
+            '"Read"',
+            '"iOS"',
         )
-        assert ('prompt_cache_breakpoint' in block) == explicit
+        assert all(field in volatile and field not in prefix for field in fields)
         assert str(request).count('prompt_cache_breakpoint') == (2 if explicit else 0)
 
 

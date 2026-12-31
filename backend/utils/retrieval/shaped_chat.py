@@ -131,6 +131,7 @@ async def run_shaped_chat_stream(
             timezone_name=configurable.get('user_timezone'),
             request_context={
                 'selected_app': configurable.get('shaped_selected_app'),
+                **configurable.get('shaped_profile', {}),
             },
             summary=summary,
             digest=digest,
