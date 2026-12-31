@@ -120,7 +120,7 @@ def test_wave_2e_moves_only_reads_and_adds_only_the_folders_and_memories_units()
     assert NAMES[-7:] == ["2E", "D1", "sync-upload", "mcp-hosted", "held-manifest", "mcp-read-post", "developer-cards"]  # appended in order: every earlier wave keeps its route-rule priority
     assert w["allowlist"] == [*before["allowlist"], "folders", "memories"]
     assert w["secretEnv"] == before["secretEnv"] and w["env"] == before["env"]
-    assert {r["method"] for r in w["routes"]} == {"GET"} and len(w["routes"]) == 25
+    assert {r["method"] for r in w["routes"]} == {"GET"} and len(w["routes"]) == 24
     # Templates are pathTemplateMatch (one segment); these Python GET literals (and 2B fallback
     # literals when 2B rolls back to 0) sit under them.
     assert [wave_plan.route_key(g) for g in w["guards"]] == [
@@ -962,7 +962,7 @@ def test_cli(tmp_path):
     (tmp_path / "obs.json").write_text(json.dumps(observation()))
     apid, python = dumps()
     for path in ("/v1/goals/{goal_id}", "/v1/goals/canonical/list", "/v2/chat-sessions/{session_id}",
-                 "/v1/daily-summaries/{summary_id}/shared"):
+                 "/v1/daily-summaries/{summary_id}/shared", "/v1/action-items/shared/{token}"):
         python.remove({"method": "GET", "path": path})
     (tmp_path / "apid.json").write_text(json.dumps(apid))
     (tmp_path / "py.json").write_text(json.dumps(python))

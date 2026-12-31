@@ -210,6 +210,11 @@ marks update-policy. A route graduates in the PR that deletes its handler, after
   on `backend` or `desktop-backend`. At readback the rule sent 100% to apid, with 6/6
   ready on `63253c49980f` (`sha256:901d1c5dfefcc605aeaf5fb85742fd8c21d1b9cbfb2155f55cb5ae4ccfd67414`).
   The previous image (`1eff1700b5f5`) passed the live map's rollback guard.
+- Wave 2B `GET /v1/action-items/shared/{token}` (SCA-10339): the production URL map sent
+  the preview directly to apid. In the 72 hours ending `2026-12-31T07:00Z`, apid recorded
+  no `5xx` responses and p95/p99 were 160/232 ms (p99 limit 20000 ms). Cloud Logging
+  showed no matching Cloud Run `backend` GETs from `2026-12-28T06:00Z` through that cutoff.
+  Python still creates and accepts shares. The separate desktop deprecation handler returns 410.
 
 ## Domain-unit waves
 

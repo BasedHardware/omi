@@ -12,7 +12,6 @@ from routers.action_items import (
     accept_shared_action_items,
     delete_action_item,
     get_action_item,
-    get_shared_action_items,
     share_action_items,
     toggle_action_item_completion,
     update_action_item,
@@ -127,27 +126,6 @@ class TestSharedActionItemsTombstoneGuard:
             )
 
         assert exc_info.value.status_code == 404
-
-    @patch("routers.action_items.redis_db")
-    @patch("routers.action_items.action_items_db")
-    def test_get_shared_action_items_omits_deleted(self, mock_db, mock_redis):
-        mock_redis.get_task_share.return_value = {
-            "uid": "sender-1",
-            "display_name": "Sender",
-            "task_ids": ["task-live", "task-deleted"],
-        }
-
-        def mock_get(uid, tid):
-            if tid == "task-live":
-                return {"id": "task-live", "description": "Live task", "deleted": False, "is_locked": False}
-            return {"id": "task-deleted", "description": "Deleted task", "deleted": True, "is_locked": False}
-
-        mock_db.get_action_item.side_effect = mock_get
-
-        result = get_shared_action_items(token="test-token")
-        assert result["count"] == 1
-        assert len(result["tasks"]) == 1
-        assert result["tasks"][0]["description"] == "Live task"
 
     @patch("routers.action_items.redis_db")
     @patch("routers.action_items.action_items_db")

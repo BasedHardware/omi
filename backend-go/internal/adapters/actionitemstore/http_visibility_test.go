@@ -246,3 +246,18 @@ func TestBatchDeleteLeavesSourceHiddenTaskIntact(t *testing.T) {
 		t.Fatalf("visible task should be deleted: %v", row)
 	}
 }
+
+func TestListKeepsTasksWithDecimalStringOrder(t *testing.T) {
+	t.Parallel()
+	a := serve(t, options{})
+	a.seed(t, "legacy", map[string]any{"id": "legacy", "description": "Book train", "completed": false, "sort_order": "12", "indent_level": "1"})
+	a.seed(t, "fraction", map[string]any{"id": "fraction", "description": "Invalid", "completed": false, "sort_order": "1.5"})
+	body := a.ok(t, "GET /v1/action-items", request{})
+	if got := listed(body); !slices.Equal(got, []string{"legacy"}) {
+		t.Fatalf("listed %v", got)
+	}
+	row := cast[map[string]any](cast[[]any](body["action_items"])[0])
+	if row["sort_order"] != 12.0 || row["indent_level"] != 1.0 {
+		t.Fatalf("order = %v, indent = %v", row["sort_order"], row["indent_level"])
+	}
+}

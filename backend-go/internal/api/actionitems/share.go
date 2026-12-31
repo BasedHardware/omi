@@ -40,6 +40,9 @@ func (u unit) lookup(ctx context.Context, call apix.Call, token string) (Share, 
 // granted reads the sharer's rows a share names.
 func (u unit) granted(ctx context.Context, call apix.Call, token string, share Share) ([]rules.Fields, error) {
 	rows, err := u.p.Shares.ReadGranted(ctx, call, token, share)
+	if errors.Is(err, ErrSharerDeleting) {
+		return nil, errShareNotFound()
+	}
 	if errors.Is(err, ErrGrantReadUnavailable) {
 		return nil, errShareReadUnavailable()
 	}

@@ -62,7 +62,6 @@ backend-main:http:GET:/v1/action-items
 backend-main:http:GET:/v1/action-items/ids
 backend-main:http:GET:/v1/action-items/pending-sync
 backend-main:http:GET:/v1/action-items/search
-backend-main:http:GET:/v1/action-items/shared/{token}
 backend-main:http:GET:/v1/action-items/{action_item_id}
 backend-main:http:GET:/v1/admin/fair-use/case/{case_ref}
 backend-main:http:GET:/v1/admin/fair-use/flagged

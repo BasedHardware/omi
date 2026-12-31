@@ -144,17 +144,6 @@ class ShareActionItemsResponse(BaseModel):
     token: str
 
 
-class SharedActionItemPreview(BaseModel):
-    description: str
-    due_at: Optional[datetime] = None
-
-
-class SharedActionItemsResponse(BaseModel):
-    sender_name: str
-    tasks: List[SharedActionItemPreview]
-    count: int
-
-
 class AcceptSharedActionItemsResponse(BaseModel):
     created: List[str]
     count: int
@@ -1165,30 +1154,6 @@ def _visible_shared_tasks(sender_uid: str, task_ids: list[str]) -> list[dict]:
         if item and not item.get('deleted', False):
             items.append({**item, 'id': task_id})
     return visible_action_items(sender_uid, items)
-
-
-@router.get("/v1/action-items/shared/{token}", response_model=SharedActionItemsResponse, tags=['action-items'])
-def get_shared_action_items(token: str):
-    """Public endpoint — get shared task preview (no auth required)."""
-    share_data = redis_db.get_task_share(token)
-    if not share_data:
-        raise HTTPException(status_code=404, detail="Share link expired or not found")
-
-    sender_uid = share_data['uid']
-    _enforce_task_share_owner_active(sender_uid)
-    task_ids = share_data['task_ids']
-
-    tasks = [
-        {"description": item.get('description', ''), "due_at": item.get('due_at')}
-        for item in _visible_shared_tasks(sender_uid, task_ids)
-        if not item.get('is_locked', False)
-    ]
-
-    return {
-        "sender_name": share_data['display_name'],
-        "tasks": tasks,
-        "count": len(tasks),
-    }
 
 
 @router.post("/v1/action-items/accept", response_model=AcceptSharedActionItemsResponse, tags=['action-items'])
