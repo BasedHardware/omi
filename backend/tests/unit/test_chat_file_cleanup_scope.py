@@ -1,5 +1,4 @@
 import os
-from datetime import datetime, timezone
 from unittest.mock import Mock
 
 os.environ.setdefault("ENCRYPTION_SECRET", "omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv")
@@ -10,118 +9,90 @@ import pytest
 import utils.other.chat_file as chat_file
 
 
-def _session(session_id, file_ids):
-    return {'id': session_id, 'file_ids': file_ids, 'created_at': datetime.now(timezone.utc)}
-
-
-class _ChatDb:
-    """Mirrors the production contract: no ids means every file the account owns."""
-
-    def __init__(self):
-        self.files = {
-            'file-a': {'id': 'file-a', 'openai_file_id': 'openai-a'},
-            'file-b': {'id': 'file-b', 'openai_file_id': 'openai-b'},
-        }
-        self.sessions = {
-            'session-a': _session('session-a', ['file-a']),
-            'session-b': _session('session-b', ['file-b']),
-            'session-empty': _session('session-empty', []),
-        }
-
-    def get_chat_session_by_id(self, _uid, session_id):
-        return self.sessions.get(session_id)
-
-    def get_shared_file_ids(self, _uid, session_id, file_ids):
-        return {
-            fid
-            for sid, session in self.sessions.items()
-            if sid != session_id
-            for fid in session['file_ids']
-            if fid in file_ids
-        }
-
-    def get_chat_files(self, _uid, files_id=None):
-        if not files_id:
-            return list(self.files.values())
-        return [self.files[file_id] for file_id in files_id if file_id in self.files]
-
-    def delete_multi_files(self, _uid, files_data):
-        for file_data in files_data:
-            self.files.pop(file_data['id'], None)
-
-    def remove_file_text(self, _uid, files_data):
-        self.scrubbed = [row['id'] for row in files_data]
-
-    def remove_files_from_chat_session(self, _uid, session_id, file_ids):
-        session = self.sessions[session_id]
-        session['file_ids'] = [file_id for file_id in session['file_ids'] if file_id not in file_ids]
-
-
 @pytest.fixture
 def chat_db(monkeypatch):
-    fake = _ChatDb()
+    from testing.e2e.fakes import firestore as fake_firestore
+
+    store = fake_firestore.setup_fake_firestore()
+    monkeypatch.setattr(chat_file.chat_db, 'db', store)
+    user = store.collection('users').document('u1')
+    for suffix in ('a', 'b'):
+        fid = f'file-{suffix}'
+        user.collection('files').document(fid).set(
+            {'id': fid, 'openai_file_id': f'openai-{suffix}', 'document_text': 'sealed'}
+        )
+        user.collection('chat_sessions').document(f'session-{suffix}').set({'file_ids': [fid]})
+    user.collection('chat_sessions').document('session-empty').set({'file_ids': []})
     deleted = []
-    monkeypatch.setattr(chat_file, 'chat_db', fake)
     monkeypatch.setattr(chat_file.legal_holds, 'assert_account_deletion_permitted', lambda _uid: None)
     monkeypatch.setattr(
         chat_file.openai,
         'files',
         type('Files', (), {'delete': staticmethod(lambda file_id, **_kwargs: deleted.append(file_id))})(),
     )
-    return fake, deleted
+    yield user, deleted
+    fake_firestore.teardown_fake_firestore()
+
+
+def _files(user):
+    return {doc.id: doc.to_dict() for doc in user.collection('files').stream()}
+
+
+def _session(user, suffix):
+    return user.collection('chat_sessions').document(f'session-{suffix}')
 
 
 def test_clearing_one_chat_keeps_the_other_sessions_files(chat_db):
-    fake, deleted = chat_db
+    user, deleted = chat_db
 
     chat_file.delete_session_files('u1', 'session-a')
 
-    assert sorted(fake.files) == ['file-b']
-    assert fake.sessions['session-a']['file_ids'] == []
+    assert sorted(_files(user)) == ['file-b']
+    assert _session(user, 'a').get().to_dict()['file_ids'] == []
     assert deleted == ['openai-a']
 
 
 def test_clearing_a_chat_without_files_deletes_nothing(chat_db):
-    fake, deleted = chat_db
+    user, deleted = chat_db
 
     chat_file.delete_session_files('u1', 'session-empty')
 
-    assert sorted(fake.files) == ['file-a', 'file-b']
+    assert sorted(_files(user)) == ['file-a', 'file-b']
     assert deleted == []
 
 
 def test_shared_only_unlinks_without_touching_files(chat_db, monkeypatch):
-    fake, deleted = chat_db
-    fake.sessions['session-b']['file_ids'] = ['file-a']
-    for name in ('get_chat_files', 'remove_file_text', 'delete_multi_files'):
-        monkeypatch.setattr(fake, name, Mock(side_effect=AssertionError(name)))
+    user, deleted = chat_db
+    _session(user, 'b').update({'file_ids': ['file-a']})
+    before = _files(user)
     monkeypatch.setattr(chat_file.FileChatTool, 'cleanup', Mock(side_effect=AssertionError('cleanup')))
 
     chat_file.delete_session_files('u1', 'session-a')
 
-    assert fake.sessions['session-a']['file_ids'] == []
-    assert fake.sessions['session-b']['file_ids'] == ['file-a']
+    assert _session(user, 'a').get().to_dict()['file_ids'] == []
+    assert _session(user, 'b').get().to_dict()['file_ids'] == ['file-a']
+    assert _files(user) == before
     assert deleted == []
 
 
 def test_mixed_files_unlink_all_but_only_scrub_and_delete_private_files(chat_db):
-    fake, deleted = chat_db
-    fake.sessions['session-a']['file_ids'].append('file-b')
+    user, deleted = chat_db
+    _session(user, 'a').update({'file_ids': ['file-a', 'file-b']})
 
     chat_file.delete_session_files('u1', 'session-a')
 
-    assert fake.sessions['session-a']['file_ids'] == []
-    assert fake.sessions['session-b']['file_ids'] == ['file-b']
-    assert fake.scrubbed == ['file-a']
+    assert _session(user, 'a').get().to_dict()['file_ids'] == []
+    assert _session(user, 'b').get().to_dict()['file_ids'] == ['file-b']
+    assert _files(user)['file-b']['document_text'] == 'sealed'
     assert deleted == ['openai-a']
-    assert list(fake.files) == ['file-b']
+    assert sorted(_files(user)) == ['file-b']
 
 
 @pytest.mark.parametrize('held', [True, False])
 def test_hold_or_lookup_failure_preserves_links_and_files(chat_db, monkeypatch, held):
-    fake, deleted = chat_db
+    user, deleted = chat_db
     lookup = Mock(side_effect=RuntimeError('lookup failed'))
-    monkeypatch.setattr(fake, 'get_shared_file_ids', lookup)
+    monkeypatch.setattr(chat_file.chat_db, 'get_shared_file_ids', lookup)
     if held:
         monkeypatch.setattr(
             chat_file.legal_holds,
@@ -134,9 +105,9 @@ def test_hold_or_lookup_failure_preserves_links_and_files(chat_db, monkeypatch, 
         with pytest.raises(RuntimeError, match='lookup failed'):
             chat_file.delete_session_files('u1', 'session-a')
 
-    assert fake.sessions['session-a']['file_ids'] == ['file-a']
-    assert not hasattr(fake, 'scrubbed')
-    assert list(fake.files) == ['file-a', 'file-b']
+    assert _session(user, 'a').get().to_dict()['file_ids'] == ['file-a']
+    assert _files(user)['file-a']['document_text'] == 'sealed'
+    assert sorted(_files(user)) == ['file-a', 'file-b']
     assert deleted == []
 
 
@@ -177,3 +148,18 @@ def test_shared_file_query_skips_empty_ids_and_propagates_later_batch_failure():
     sessions.where.return_value.select.return_value.stream.side_effect = [[], RuntimeError('second batch')]
     with pytest.raises(RuntimeError, match='second batch'):
         lookup('u1', 'self', [str(i) for i in range(31)], firestore_client=client)
+
+
+def test_multiple_batches_remove_local_files_and_keep_shared_links(chat_db):
+    user, deleted = chat_db
+    local = [f'local-{i}' for i in range(30)]
+    for fid in local:
+        user.collection('files').document(fid).set({'id': fid, 'document_text': 'sealed'})
+    _session(user, 'a').update({'file_ids': [*local, 'file-a', 'file-b', 'file-a', 'missing']})
+
+    chat_file.delete_session_files('u1', 'session-a')
+
+    assert _session(user, 'a').get().to_dict()['file_ids'] == []
+    assert _session(user, 'b').get().to_dict()['file_ids'] == ['file-b']
+    assert sorted(_files(user)) == ['file-b']
+    assert deleted == ['openai-a']

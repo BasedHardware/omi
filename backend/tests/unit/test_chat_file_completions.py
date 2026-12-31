@@ -309,23 +309,24 @@ def test_document_text_never_reaches_the_logs(monkeypatch, caplog, capfd, tmp_pa
 
 def _cleanup_with_hold(monkeypatch, hold) -> tuple[list, list]:
     """What removing a chat's files deletes at the provider and in Firestore."""
-    session = {'id': 's1', 'created_at': datetime.now(timezone.utc), 'file_ids': ['note.txt']}
+    from testing.e2e.fakes import firestore as fake_firestore
+
+    store = fake_firestore.setup_fake_firestore()
+    monkeypatch.setattr(chat_file.chat_db, 'db', store)
+    user = store.collection('users').document('user-1')
+    user.collection('chat_sessions').document('s1').set({'file_ids': ['note.txt']})
+    row = user.collection('files').document('note.txt')
+    row.set(_stored_row('note.txt', 'text/plain', 'text'))
     provider: list = []
-    rows: list = []
-    monkeypatch.setattr(chat_file.chat_db, 'get_chat_session_by_id', lambda *_args: session)
-    monkeypatch.setattr(chat_file.chat_db, 'get_shared_file_ids', lambda *_args: set())
-    monkeypatch.setattr(
-        chat_file.chat_db, 'get_chat_files', lambda *_args: [_stored_row('note.txt', 'text/plain', 'text')]
-    )
-    monkeypatch.setattr(chat_file.chat_db, 'delete_multi_files', lambda _uid, files: rows.extend(files))
-    monkeypatch.setattr(chat_file.chat_db, 'remove_file_text', lambda *_args: None)
-    monkeypatch.setattr(chat_file.chat_db, 'remove_files_from_chat_session', lambda *_args: None)
     monkeypatch.setattr(
         chat_file.openai, 'files', SimpleNamespace(delete=lambda file_id, **_kwargs: provider.append(file_id))
     )
     monkeypatch.setattr(chat_file.legal_holds, 'assert_account_deletion_permitted', hold)
-    chat_file.delete_session_files('user-1', 's1')
-    return provider, [row['id'] for row in rows]
+    try:
+        chat_file.delete_session_files('user-1', 's1')
+        return provider, [] if row.get().exists else [row.id]
+    finally:
+        fake_firestore.teardown_fake_firestore()
 
 
 def test_removing_a_chat_removes_its_files_unless_the_account_is_held(monkeypatch):

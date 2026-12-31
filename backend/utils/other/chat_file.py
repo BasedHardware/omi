@@ -143,26 +143,13 @@ def delete_session_files(uid: str, chat_session_id: str) -> None:
     A row is the only record of its provider file, so it stays until that file is gone and the
     account wipe tries it again. The text we read from the file goes at once, and the chat's link to it.
     """
-    file_ids = list((chat_db.get_chat_session_by_id(uid, chat_session_id) or {}).get('file_ids') or [])
-    # get_chat_files with no ids answers with every file the account owns.
-    if not file_ids:
-        return
     try:
-        legal_holds.assert_account_deletion_permitted(uid)
+        files = chat_db.unlink_session_files(uid, chat_session_id)
     except legal_holds.LegalHoldActive:
-        # The chat still disappears for the user; the files stay until the account is erased.
-        logger.info('chat files kept under a legal hold count=%d', len(file_ids))
+        logger.info('chat files kept under a legal hold')
         return
-    shared_ids = chat_db.get_shared_file_ids(uid, chat_session_id, file_ids)
-    unshared_ids = [fid for fid in file_ids if fid not in shared_ids]
-    if not unshared_ids:
-        chat_db.remove_files_from_chat_session(uid, chat_session_id, file_ids)
+    if not files:
         return
-
-    files = chat_db.get_chat_files(uid, unshared_ids)
-    # The text goes before the link, because a repeated delete finds the files by that link.
-    chat_db.remove_file_text(uid, files)
-    chat_db.remove_files_from_chat_session(uid, chat_session_id, file_ids)
     left = set(FileChatTool.cleanup(_openai_file_ids(files)))
     chat_db.delete_multi_files(uid, [row for row in files if not left.intersection(_openai_file_ids([row]))])
 

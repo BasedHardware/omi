@@ -190,3 +190,40 @@ def test_desktop_clear_only_removes_a_shared_file_at_its_last_session(owner, sur
     else:
         assert not row.get().exists
         assert owner.provider == ['first']
+
+
+def test_concurrent_removals_scrub_and_delete_the_last_copy(owner, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier, local
+
+    row = _chat(owner, 'first')
+    row.update({'video': {'transcript': 'sealed', 'strip_file_id': 'strip'}})
+    sessions = owner.user.collection('chat_sessions')
+    sessions.document('second').set({'file_ids': [row.id]})
+    ready = Barrier(2, timeout=15)
+    worker = local()
+    check_hold = legal_holds.assert_account_deletion_permitted
+
+    def meet_after_session_read(uid):
+        check_hold(uid)
+        if not getattr(worker, 'started', False):
+            worker.started = True
+            ready.wait()
+
+    seen = []
+
+    def delete(file_id, **_kwargs):
+        seen.append((file_id, row.get().to_dict(), [doc.to_dict()['file_ids'] for doc in sessions.stream()]))
+
+    monkeypatch.setattr(legal_holds, 'assert_account_deletion_permitted', meet_after_session_read)
+    monkeypatch.setattr(chat_file.openai, 'files', SimpleNamespace(delete=delete))
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(chat_file.delete_session_files, owner.uid, sid) for sid in ('first', 'second')]
+        for future in futures:
+            future.result(timeout=60)
+
+    assert sorted(file_id for file_id, _, _ in seen) == ['first', 'strip']
+    for _, data, links in seen:
+        assert links == [[], []]
+        assert 'document_text' not in data and data['video'] == {'strip_file_id': 'strip'}
+    assert not row.get().exists
