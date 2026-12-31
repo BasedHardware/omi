@@ -7,6 +7,7 @@ from google.cloud.firestore_v1.base_query import FieldFilter
 
 from pydantic import TypeAdapter, ValidationError
 from models.app import ChatTool, is_persona, redact_app_credentials
+from models.app_access import legacy_access, requested_access
 from .cache import invalidate_owner
 
 FIELDS = frozenset(
@@ -37,6 +38,8 @@ def needs_persona_review(current, updates):
         return True
     if 'capabilities' in updates:
         enabled = 'proactive_notification' in (current.get('capabilities') or [])
+        if set(updates['capabilities']) - set(current.get('capabilities') or []):
+            return True
         if enabled != ('proactive_notification' in updates['capabilities']):
             return True
     return bool((PERSONA_REVIEW_FIELDS - {'capabilities'}).intersection(updates))
@@ -106,6 +109,7 @@ def resolve(client, app: dict, *, preview: bool, draft=None) -> dict | None:
             draft = _refs(client, app['id'])[1].get().to_dict()
         if not _matches(app, draft):
             return None
+        result['legacy_access'] = sorted(legacy_access(app))
         result.update(_fields(draft['fields']))
         result.update(approved=False, status=draft['status'])
         if app.get('private') and app.get('status') in ('pending_mcp_auth', 'approved') and not app.get('approved'):
@@ -289,6 +293,9 @@ def moderate(client, app_id, uid, approved, version):
                 ref,
                 {
                     **fields,
+                    # Freeze pre-promotion access for installs predating individual grants.
+                    # Later promotions may narrow this set but can never expand it.
+                    'legacy_access': sorted(legacy_access(app) & requested_access({**app, **fields})),
                     'approved': True,
                     'status': 'approved',
                     'has_draft': False,
