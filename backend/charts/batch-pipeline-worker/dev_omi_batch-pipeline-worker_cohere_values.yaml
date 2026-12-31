@@ -3,7 +3,7 @@
 enabled: false
 stage: dev
 image:
-  repository: gcr.io/based-hardware-dev/batch-pipeline-worker
+  repository: gcr.io/based-hardware-dev/batch-pipeline-worker-cohere
   digest: ""  # Set by the deploy: the qualified Cohere image.
 serviceAccountName: batch-pipeline-worker
 bucket: based-hardware-dev-batch-pipeline-staging
@@ -12,10 +12,10 @@ dataPlaneProject: based-hardware
 firestoreDataPlaneDatabaseId: "omi-uc1"
 namespace: batch_pipeline_dev
 secretName: dev-omi-backend-secrets
-# One GPU at most: dev Prometheus has no Cohere adapter rules.
 autoscaling:
-  enabled: false
+  enabled: true
 nodeSelector:
+  node.kubernetes.io/instance-type: g2-standard-8
   cloud.google.com/gke-nodepool: batch-cohere-pool
   service: null  # Drops the chart default, a label of the Parakeet pool.
 tolerations:
@@ -33,4 +33,3 @@ worker:
   goComputeAudience: ""
 cohereWorker:
   enabled: true
-  maxReplicas: 1

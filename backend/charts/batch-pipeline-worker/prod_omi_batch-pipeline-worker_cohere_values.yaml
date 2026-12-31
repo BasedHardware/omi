@@ -3,7 +3,7 @@
 enabled: false
 stage: prod
 image:
-  repository: gcr.io/based-hardware/batch-pipeline-worker
+  repository: gcr.io/based-hardware/batch-pipeline-worker-cohere
   digest: ""  # Set by the deploy: the qualified Cohere image.
 serviceAccountName: batch-pipeline-worker
 bucket: based-hardware-batch-pipeline-staging
@@ -20,6 +20,7 @@ autoscaling:
 # A pool of its own (g2-standard-8, one L4, 1 to 2 nodes). Never batch-pipeline-pool: a Cohere pod there
 # would take a node the Parakeet floor or its HPA is waiting for.
 nodeSelector:
+  node.kubernetes.io/instance-type: g2-standard-8
   cloud.google.com/gke-nodepool: batch-cohere-pool
   service: null  # Drops the chart default, a label of the Parakeet pool.
 tolerations:
