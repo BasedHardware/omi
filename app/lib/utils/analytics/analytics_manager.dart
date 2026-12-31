@@ -493,7 +493,7 @@ class AnalyticsManager {
           pending[cacheKey] = serialized;
         });
         if (fresh.isEmpty) return;
-        // A changed legacy value must not overwrite an explicit, already cached email.
+        // Keep this batch’s explicit email alongside a fresh $email even if the cache filtered it out.
         if (adapter is PostHogAnalyticsAdapter && fresh.containsKey(r'$email') && normalized['email'] != null) {
           fresh['email'] = normalized['email']!;
         }
