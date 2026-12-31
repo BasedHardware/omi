@@ -359,9 +359,10 @@ run_proof "ledger correction, revert, standalone reopen, privacy fence" \
 # and relies on backend/ staying the import root.
 run_proof "writer cutover / rollback / rollforward" \
   "$PYTHON" -m scripts.knowledge_ledger_writer_transition_emulator_test
-run_proof "summary debt repair and candidate expiry" \
+run_proof "summary task recovery, concurrency and expiry" \
   "$PYTHON" -m pytest \
   tests/integration/test_summary_debt_repair_firestore.py \
+  tests/integration/test_summary_task_promotion_emulator.py \
   tests/integration/test_candidate_accept_expiry_emulator.py -q
 run_proof "task rewrite (a person's changes, two workers, a stop at each commit)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_task_rewrite_emulator.py tests/integration/test_task_dates_emulator.py

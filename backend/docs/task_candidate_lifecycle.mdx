@@ -35,7 +35,8 @@ becomes an object with its original description and task ID, while sibling rows 
 Reopening replays that link rather than creating another task. Candidate preparation and task acceptance use
 the shared bounded contention retry helper: only explicit Firestore aborts are retried in a fresh transaction,
 which rechecks generation and row state. Unknown/ambiguous failures are not replayed by this helper, and
-integration/reminder dispatch remains after commit.
+integration/reminder dispatch remains after commit. Transaction coverage is in
+`backend/tests/integration/test_summary_task_promotion_emulator.py`.
 
 Capture quality is enforced at the shared boundary, before a Candidate can become product noise. Direct requests,
 inferred next steps, and silently accepted commitments must name a concrete deliverable owned by the user and carry

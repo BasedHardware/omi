@@ -682,6 +682,7 @@ tests/unit/external_oauth/test_admission.py	3.5
 tests/unit/test_live_stt_restart_burst_sim.py	3.5
 tests/unit/test_translation_optimization.py	3.5
 tests/unit/test_tts_synthesis.py	3.5
+tests/unit/test_summary_task_promotion.py	3.5
 tests/unit/test_pusher_audio_projection.py	3.5
 tests/unit/test_batch_pipeline_flight.py	3.5
 tests/unit/test_conversations_v3_settled_cards.py	3.5
