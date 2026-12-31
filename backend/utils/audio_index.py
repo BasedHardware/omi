@@ -9,7 +9,6 @@ import time
 
 from google.api_core.exceptions import DeadlineExceeded
 from prometheus_client import Counter, Histogram
-from requests.exceptions import Timeout as RequestTimeout
 
 from database import conversations as conversations_db
 from database import record_projection_rebuild as jobs
@@ -199,13 +198,20 @@ def refresh(uid, cid, mode, caller, *, card_id=None, rearm=False, owner=None, de
                 break
             try:
                 sources = list_sources(uid, cid, deadline=deadline)
-            except (ValueError, TimeoutError, RequestTimeout, DeadlineExceeded) as error:
+            except (ValueError, OSError, DeadlineExceeded) as error:
                 if isinstance(error, ValueError):
                     reason = 'validation'
-                elif isinstance(error, TimeoutError) and deadline is not None and time.monotonic() < deadline:
-                    reason = 'inventory_limit'
-                else:
+                elif isinstance(error, TimeoutError):
+                    reason = 'inventory_limit' if deadline is not None and time.monotonic() < deadline else 'deadline'
+                elif isinstance(error, DeadlineExceeded) or type(error).__name__ in {
+                    'Timeout',
+                    'ReadTimeout',
+                    'ConnectTimeout',
+                }:
+                    # Cloud Storage can surface transport timeouts as OSError.
                     reason = 'deadline'
+                else:
+                    raise
                 outcome = 'partial'
                 result = row.get('audio_files') or []
                 break

@@ -5,6 +5,7 @@ import time
 from types import SimpleNamespace
 
 import pytest
+from requests.exceptions import ConnectTimeout, ReadTimeout
 
 from config.playback_index import read_mode
 from database.conversations import AudioFilesChanged
@@ -201,6 +202,22 @@ def test_cas_race_and_partial_leave_rollback_marker(monkeypatch):
     assert outcome == 'partial'
     assert files == [_part()]
     assert marks == [('u', 'c')]
+
+
+@pytest.mark.parametrize(
+    'failure, outcome, reason',
+    [(ReadTimeout(), 'partial', 'deadline'), (ConnectTimeout(), 'partial', 'deadline'), (OSError(), 'error', 'none')],
+)
+def test_storage_timeouts_are_distinct_from_other_io_errors(monkeypatch, failure, outcome, reason):
+    def fail(*args, **kwargs):
+        raise failure
+
+    monkeypatch.setattr(audio_index, 'list_sources', fail)
+    counter = audio_index.ATTEMPTS.labels('shadow', 'detail', outcome, 'open', reason)
+    before = counter._value.get()
+    result, _ = audio_index.refresh('u', 'c', 'shadow', 'detail', owner=({'audio_files': []}, 1))
+    assert result == outcome
+    assert counter._value.get() == before + 1
 
 
 def test_v3_card_repairs_claimed_recordings_only(monkeypatch):
