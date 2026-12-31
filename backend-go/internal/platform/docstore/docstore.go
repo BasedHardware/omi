@@ -139,7 +139,8 @@ func (cfg Config) options(accounting []Accounting) ([]option.ClientOption, error
 			return nil, errors.New("docstore: emulator host must be a literal loopback IP")
 		}
 		opts = append(opts, option.WithEndpoint(cfg.Emulator), option.WithoutAuthentication(),
-			option.WithGRPCDialOption(grpc.WithTransportCredentials(insecure.NewCredentials())))
+			option.WithGRPCDialOption(grpc.WithTransportCredentials(insecure.NewCredentials())),
+			option.WithGRPCDialOption(grpc.WithPerRPCCredentials(emulatorCredentials{})))
 	}
 	for _, probe := range accounting {
 		opts = append(opts,
@@ -458,3 +459,13 @@ func emulatorLoopback(addr string) bool {
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
 }
+
+// Match the Firestore SDK's emulator client when the caller supplies a
+// loopback endpoint explicitly. Listing child collections needs this marker.
+type emulatorCredentials struct{}
+
+func (emulatorCredentials) GetRequestMetadata(context.Context, ...string) (map[string]string, error) {
+	return map[string]string{"authorization": "Bearer owner"}, nil
+}
+
+func (emulatorCredentials) RequireTransportSecurity() bool { return false }
