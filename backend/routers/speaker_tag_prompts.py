@@ -1,4 +1,4 @@
-"""Speaker tag prompts ("Was this you?" / "Who is this?") and voice-profile preferences."""
+"""Speaker tag prompts ("Was this you?" / "Who is this?")."""
 
 from utils.conversations import history_gate
 from utils.conversations.layer import read_product as read_product_conversation
@@ -7,22 +7,15 @@ import hashlib
 import logging
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
-from fastapi.responses import Response
 
 from database.conversation_markers import deleted_ids, marker_ids
 from database import owner_confirmation as owner_confirmation_db
 from database import conversations as conversations_db
-from database import voice_profiles as voice_profiles_db
 from models.speaker_tag_prompts import (
-    IgnoredVoicesResponse,
     SpeakerTagPromptAnswerRequest,
     SpeakerTagPromptAnswerResponse,
     SpeakerTagPromptClip,
     SpeakerTagPromptsResponse,
-    SpeakerTagPromptsShownRequest,
-    SpeakerTagPromptsShownResponse,
-    VoiceProfileSettings,
-    VoiceProfileSettingsUpdate,
 )
 from utils.conversations.fragment_visibility import is_relevance_discarded
 from utils.log_sanitizer import sanitize
@@ -52,21 +45,6 @@ def get_speaker_tag_prompts(
 ):
     """Today's small set of voices to confirm, from conversations in the last 48 hours."""
     return service.get_prompts(uid, owner_excerpt=owner_excerpt)
-
-
-@router.post(
-    '/v1/speaker-tag-prompts/shown', tags=['speaker-tag-prompts'], response_model=SpeakerTagPromptsShownResponse
-)
-def mark_speaker_tag_prompts_shown(data: SpeakerTagPromptsShownRequest, uid: str = Depends(auth.get_current_user_uid)):
-    """The client displayed a set; starts the once-a-day cooldown."""
-    return SpeakerTagPromptsShownResponse(first_time=service.mark_shown(uid, data.prompt_ids, set_shown=data.set_shown))
-
-
-@router.post('/v1/speaker-tag-prompts/dismiss', tags=['speaker-tag-prompts'], status_code=204)
-def dismiss_speaker_tag_prompts(uid: str = Depends(auth.get_current_user_uid)):
-    """The user closed a set without answering; repeated dismissals slow the prompts down."""
-    service.mark_dismissed(uid)
-    return Response(status_code=204)
 
 
 @router.post(
@@ -154,34 +132,3 @@ def get_speaker_tag_prompt_clip(
         audio_base64=base64.b64encode(pcm_to_wav(pcm)).decode('ascii'),
         duration_seconds=round(len(pcm) / (2 * CLIP_SAMPLE_RATE), 3),
     )
-
-
-@router.get(
-    '/v1/speaker-tag-prompts/ignored-voices', tags=['speaker-tag-prompts'], response_model=IgnoredVoicesResponse
-)
-def get_ignored_voices(uid: str = Depends(auth.get_current_user_uid)):
-    """Voices the user marked Not a Person, newest first."""
-    return service.list_ignored_voices(uid)
-
-
-@router.delete(
-    '/v1/speaker-tag-prompts/ignored-voices/{conversation_id}/{speaker_id}',
-    tags=['speaker-tag-prompts'],
-    status_code=204,
-)
-def restore_ignored_voice(conversation_id: str, speaker_id: int, uid: str = Depends(auth.get_current_user_uid)):
-    """Undo Not a Person: Omi may ask about this voice again."""
-    if not service.restore_ignored_voice(uid, conversation_id, speaker_id):
-        raise HTTPException(status_code=404, detail='Voice not found')
-    return Response(status_code=204)
-
-
-@router.get('/v1/users/voice-profile-settings', tags=['v1'], response_model=VoiceProfileSettings)
-def get_voice_profile_settings(uid: str = Depends(auth.get_current_user_uid)):
-    return VoiceProfileSettings(**voice_profiles_db.get_voice_profile_settings(uid))
-
-
-@router.patch('/v1/users/voice-profile-settings', tags=['v1'], response_model=VoiceProfileSettings)
-def update_voice_profile_settings(data: VoiceProfileSettingsUpdate, uid: str = Depends(auth.get_current_user_uid)):
-    updates = data.model_dump(exclude_none=True, exclude={'source'})
-    return VoiceProfileSettings(**service.update_settings(uid, updates, data.source))

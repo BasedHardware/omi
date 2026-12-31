@@ -97,16 +97,6 @@ class SpeakerTagPromptsResponse(BaseModel):
     next_eligible_at: Optional[datetime] = None
 
 
-class SpeakerTagPromptsShownRequest(BaseModel):
-    model_config = ConfigDict(extra='forbid')
-    prompt_ids: List[str] = Field(default_factory=list, max_length=10)
-    set_shown: bool = True
-
-
-class SpeakerTagPromptsShownResponse(BaseModel):
-    first_time: bool
-
-
 class SpeakerTagPromptAnswerRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
     prompt_id: str = Field(min_length=1, max_length=64)
@@ -158,16 +148,3 @@ class SpeakerTagPromptClip(BaseModel):
     audio_base64: str
     content_type: str = 'audio/wav'
     duration_seconds: float
-
-
-class VoiceProfileSettings(BaseModel):
-    speaker_tag_prompts_enabled: bool = True
-    save_other_voice_profiles: bool = True
-
-
-class VoiceProfileSettingsUpdate(BaseModel):
-    model_config = ConfigDict(extra='forbid')
-    speaker_tag_prompts_enabled: Optional[bool] = None
-    save_other_voice_profiles: Optional[bool] = None
-    # Where the change came from, for analytics only: settings | first_prompt.
-    source: Optional[str] = Field(default=None, pattern='^(settings|first_prompt)$')
