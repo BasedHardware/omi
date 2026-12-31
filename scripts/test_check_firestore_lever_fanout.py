@@ -64,6 +64,40 @@ def test_worker_and_shared_levers(before):
     assert check([('prod', before, before.replace('100', '0'))]) == 1
 
 
+def test_removing_a_whole_job_does_not_count_its_lever_map_as_fanout():
+    before = """environment_shared:
+  cloud_run:
+    jobs:
+      frame-retention:
+        env:
+          FIRESTORE_READ_LEVERS: {value: '{\"a\":100,\"b\":100}'}
+"""
+    after = """environment_shared:
+  cloud_run:
+    jobs: {}
+"""
+
+    assert check([('prod', before, after)]) == 0
+
+
+def test_removing_only_a_jobs_lever_map_still_counts_as_fanout():
+    before = """environment_shared:
+  cloud_run:
+    jobs:
+      frame-retention:
+        env:
+          FIRESTORE_READ_LEVERS: {value: '{\"a\":100,\"b\":100}'}
+"""
+    after = """environment_shared:
+  cloud_run:
+    jobs:
+      frame-retention:
+        env: {}
+"""
+
+    assert check([('prod', before, after)]) == 1
+
+
 def test_historical_single_key():
     rev = '4bfd126b3d8ac4b9e1c29bab5720c41ddda51049'
     subprocess.run(
