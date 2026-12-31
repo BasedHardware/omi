@@ -1,0 +1,184 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-w1/conversations/sample": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-01-01T08:00:00Z"
+          },
+          "deleted": {
+            "booleanValue": false
+          },
+          "discarded": {
+            "booleanValue": false
+          },
+          "finished_at": {
+            "timestampValue": "2026-01-01T08:00:00Z"
+          },
+          "id": {
+            "stringValue": "sample"
+          },
+          "language": {
+            "stringValue": "en"
+          },
+          "source": {
+            "stringValue": "omi"
+          },
+          "started_at": {
+            "timestampValue": "2026-01-01T08:00:00Z"
+          },
+          "status": {
+            "stringValue": "completed"
+          },
+          "structured": {
+            "mapValue": {
+              "fields": {
+                "category": {
+                  "stringValue": "other"
+                },
+                "emoji": {
+                  "stringValue": "☕"
+                },
+                "overview": {
+                  "stringValue": "Test conversation"
+                },
+                "title": {
+                  "stringValue": "Example"
+                }
+              }
+            }
+          },
+          "transcript_segments": {
+            "arrayValue": {
+              "values": []
+            }
+          }
+        }
+      },
+      "users/uid-test-w1/conversations/sample/soniox_streaming/0": {
+        "fields": {
+          "end": {
+            "integerValue": "2"
+          },
+          "id": {
+            "stringValue": "1"
+          },
+          "is_user": {
+            "booleanValue": true
+          },
+          "start": {
+            "integerValue": "1"
+          },
+          "text": {
+            "stringValue": "Text 1"
+          }
+        }
+      },
+      "users/uid-test-w1/conversations/sample/soniox_streaming/1": {
+        "fields": {
+          "end": {
+            "integerValue": "1"
+          },
+          "id": {
+            "stringValue": "0"
+          },
+          "is_user": {
+            "booleanValue": true
+          },
+          "start": {
+            "integerValue": "0"
+          },
+          "text": {
+            "stringValue": "Text 0"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave9-ucc-conversations-transcripts",
+  "normalize": [],
+  "python": {
+    "commit": "6e2f484dad9b4eb4f868817b277a6d10835eb081",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave9-ucc-conversations.transcripts"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "deepgram": [],
+      "prerecorded": [],
+      "soniox": [
+        {
+          "end": 1.0,
+          "id": "0",
+          "is_user": true,
+          "original_text": "Text 0",
+          "person_id": null,
+          "speaker": "SPEAKER_00",
+          "speaker_id": 0,
+          "speaker_id_scope": null,
+          "speaker_identity_status": "user",
+          "speaker_label_source": null,
+          "speaker_match_source": null,
+          "speech_profile_processed": true,
+          "start": 0.0,
+          "stt_provider": null,
+          "text": "Text 0",
+          "translations": []
+        },
+        {
+          "end": 2.0,
+          "id": "1",
+          "is_user": true,
+          "original_text": "Text 1",
+          "person_id": null,
+          "speaker": "SPEAKER_00",
+          "speaker_id": 0,
+          "speaker_id_scope": null,
+          "speaker_identity_status": "user",
+          "speaker_label_source": null,
+          "speaker_match_source": null,
+          "speech_profile_processed": true,
+          "start": 1.0,
+          "stt_provider": null,
+          "text": "Text 1",
+          "translations": []
+        }
+      ],
+      "speechmatics": [],
+      "whisperx": []
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 12,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "wave9-ucc-conversations",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/conversations/sample/transcripts",
+    "query": []
+  }
+}
