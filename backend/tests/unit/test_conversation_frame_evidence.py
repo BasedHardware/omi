@@ -72,7 +72,7 @@ def test_conversation_frame_read_rejects_missing_conversation(monkeypatch):
         conversation_frame_evidence.read_conversation_frame("uid-1", "conv-1", "photo-1")
 
 
-def test_conversation_frame_deletion_keeps_metadata_when_pixel_delete_fails(monkeypatch):
+def test_conversation_frame_deletion_keeps_metadata_when_pixel_cleanup_fails(monkeypatch):
     from utils.other import lake_wipe, object_lake
 
     monkeypatch.setattr(lake_wipe, 'purge_conversation_lake_objects', lambda *args: None)
@@ -111,6 +111,11 @@ def test_conversation_frame_deletion_keeps_metadata_when_pixel_delete_fails(monk
     )
     monkeypatch.setattr(
         conversation_frame_evidence.frame_requests_db,
+        "acknowledge_conversation_frame_storage_cleanup",
+        lambda uid, sid: events.append(("storage-ack", uid, sid)),
+    )
+    monkeypatch.setattr(
+        conversation_frame_evidence.frame_requests_db,
         "delete_frame_requests_for_conversation",
         lambda uid, cid: events.append(("request-metadata", uid, cid)),
     )
@@ -124,6 +129,7 @@ def test_conversation_frame_deletion_keeps_metadata_when_pixel_delete_fails(monk
         ("outbox", "uid-1", "conv-1", ["permanent/photo", "temporary/request"]),
         ("pixels", "uid-1", ["permanent/photo"]),
         ("ack", "uid-1", "conv-1", "permanent/photo"),
+        ("storage-ack", "uid-1", "permanent/photo"),
     ]
 
 

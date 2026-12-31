@@ -66,9 +66,7 @@ def readers_at(head):
     return readers
 
 
-def deletions(
-    before, after, *, retired=frozenset(), declared=None, readers=lambda key: (), retired_services=frozenset()
-):
+def deletions(before, after, *, retired=frozenset(), declared=None, readers=lambda key: ()):
     """Yield one failure per removed kill-switch key.
 
     Cloud Run keeps a deleted variable, so a removal is accepted only for a key that is listed as retired, is declared
@@ -80,8 +78,6 @@ def deletions(
     if declared is None:
         declared = {key for env in current.values() for key in env}
     for (kind, service), env in environments(before).items():
-        if (kind, service) in retired_services:
-            continue
         for key in env.keys() - current.get((kind, service), {}).keys():
             value = env[key]
             if (
@@ -145,23 +141,9 @@ def rewritten(before, after, field, old):
 
 
 def errors(configs, witnesses, *, retired=frozenset(), declared=None, readers=lambda key: ()):
-    configs = list(configs)
-    retired_services = {
-        target
-        for path, before, after in configs
-        if path == 'backend/deploy/runtime_env/_base.yaml'
-        for target in environments(before).keys() - environments(after).keys()
-    }
     for path, before, after in configs:
         if path in RUNTIME:
-            yield from deletions(
-                before,
-                after,
-                retired=retired,
-                declared=declared,
-                readers=readers,
-                retired_services=retired_services,
-            )
+            yield from deletions(before, after, retired=retired, declared=declared, readers=readers)
             continue
         left, right = (dict(capacities(yaml.safe_load(text))) for text in (before, after))
         for keys in left:

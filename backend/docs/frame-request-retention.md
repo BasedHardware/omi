@@ -28,18 +28,19 @@ to a bounded JPEG before storage or vision. The existing desktop recovery loop
 uploads and promotes the winner; missing/aged local captures terminalize as
 pruned without blocking the text conversation.
 
-There is no scheduled retention worker: the `frame-request-retention-hourly`
-Scheduler target, the `frame-request-retention-job` Cloud Run job, and the
-maintenance service that drove deletion retries were removed on 2026-12-10
-(SCA-7990) because prod never provisioned the bucket or job and the projected
-full-scan cost exceeded the Firestore read budget. Promotion retries use the
-request ID's deterministic permanent object name and clear a copied object on
-definitive attach rejection. The promotion reservation transaction reads the
-request row and conversation-deletion tombstone before it permits a copy. If a
-copy reservation wins that race, conversation cleanup preserves the uploaded
-request row while either its permanent-copy or temporary-cleanup receipt is
-pending. This keeps the existing promotion endpoint available as the retry
-consumer even after conversation metadata is deleted.
+The independent maintenance service in `services/frame_request_retention.py`
+continues bounded cleanup when no device request arrives. Its hourly Scheduler
+target and Cloud Run job are declared only for development with lifecycle
+`planned`; the development workflow is manually dispatched and the job remains
+inactive until explicitly released. Production has no runtime job or deploy
+workflow path. Promotion retries use the request ID's deterministic permanent
+object name and clear a copied object on definitive attach rejection. The
+promotion reservation transaction reads the request row and
+conversation-deletion tombstone before it permits a copy. If a copy reservation
+wins that race, conversation cleanup preserves the uploaded request row while
+either its permanent-copy or temporary-cleanup receipt is pending. This keeps
+the existing promotion endpoint available as the retry consumer even after
+conversation metadata is deleted.
 
 Conversation deletion includes the deterministic permanent destination for
 uploaded rows, persists its deletion outbox, and drains objects before removing
@@ -52,10 +53,12 @@ receipts. A delete failure returns 503 with the
 receipts and request row intact. Retrying that same promotion request sees the
 tombstone, idempotently deletes and acknowledges the pending objects, and
 removes the retained request row; account deletion is not needed for this
-interleaving. No per-user scan or scheduled consumer is added. Account deletion
-remains the exhaustive fallback: it enumerates all queue pages, deletion
-outbox entries, and photo subcollections before deleting opaque objects. An
-attached permanent object is never selected by temporary-request cleanup.
+interleaving. The independent maintenance worker scans bounded per-user pages
+and drains these receipts even when no device request arrives; its scheduler
+and deployment path are development-only and planned. Account deletion remains
+the exhaustive fallback: it enumerates all queue pages, deletion outbox entries,
+and photo subcollections before deleting opaque objects. An attached permanent
+object is never selected by temporary-request cleanup.
 
 Deployment evidence must include both exact bucket names, the permanent
 bucket's absence of an object-expiration lifecycle rule, the temporary bucket's

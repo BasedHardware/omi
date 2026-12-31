@@ -2778,6 +2778,14 @@ firestore_read_lever_policy:
       lifecycle_record_pending_head:
         value: 5
         expires: '2026-12-12'
+    overlay/dev/cloud_run/jobs/frame-request-retention-job:
+      lifecycle_record_pending_head:
+        value: 5
+        expires: '2026-12-12'
+    runtime/dev/cloud_run/jobs/frame-request-retention-job:
+      lifecycle_record_pending_head:
+        value: 5
+        expires: '2026-12-12'
     runtime/dev/cloud_run/jobs/day3-reengagement-email-job:
       lifecycle_record_pending_head:
         value: 5

@@ -2535,17 +2535,17 @@
       },
       "runs_on": "ubuntu-latest"
     },
-    "gcp_frame_request_retention_job.yml/retired": {
+    "gcp_frame_request_retention_job.yml/deploy": {
       "budget_p50_minutes": 5,
-      "display_name": "retired",
-      "expected_runs_class": "non-pr",
+      "display_name": "deploy",
+      "expected_runs_class": "non-pr-or-unsampled",
       "expected_runs_per_day": 0,
-      "if": "github.event_name == 'push'",
+      "if": null,
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
-      "owner": "Goal: Margin",
-      "rationale": "SCA-7990 / David decision 2026-12-29: preserve this path as workflow_dispatch-only with a push-only condition, so every allowed dispatch skips the retired job; no scheduled trigger, runner execution, or recurring spend.",
+      "owner": "CI maintainers",
+      "rationale": "Unobserved in one-day PR sample; conservative 5-minute placeholder",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -6710,11 +6710,29 @@
       }
     },
     "gcp_frame_request_retention_job.yml": {
-      "name": "Retired Frame Request Retention Job",
-      "owner": "Goal: Margin",
-      "rationale": "SCA-7990 / David decision 2026-12-29: preserve this path as workflow_dispatch-only with a push-only condition, so every allowed dispatch skips the retired job; no scheduled trigger, runner execution, or recurring spend.",
+      "name": "Deploy Frame Request Retention Job to Cloud Run",
+      "owner": "CI maintainers",
+      "rationale": "Initial workflow inventory",
       "triggers": {
-        "workflow_dispatch": ""
+        "workflow_dispatch": {
+          "inputs": {
+            "environment": {
+              "default": "development",
+              "options": [
+                "development",
+                "prod"
+              ],
+              "required": "true",
+              "type": "choice"
+            },
+            "release_sha": {
+              "default": "",
+              "description": "Exact current main SHA with a successful first-attempt Release Eligibility proof",
+              "required": "true",
+              "type": "string"
+            }
+          }
+        }
       }
     },
     "gcp_frontend.yml": {

@@ -138,7 +138,7 @@ PROD_DEPLOYED_JOBS = {
 }
 
 
-def test_manifest_declares_both_projects_without_retired_agent_vm():
+def test_manifest_declares_both_projects_and_frame_retention_jobs_without_retired_agent_vm():
     manifest = reconcile.load_manifest()
     assert manifest["environments"]["dev"]["project"] == "based-hardware-dev"
     assert manifest["environments"]["prod"]["project"] == "based-hardware"
@@ -149,6 +149,7 @@ def test_manifest_declares_both_projects_without_retired_agent_vm():
         "day3-reengagement-email-daily",
         "enrichment-maintenance",
         "error-class-alerts-sweep",
+        "frame-request-retention-hourly",
         "summary-auto-retry-sweep",
     }
     # SCA-7911 step 2: internal sweeps are declared ahead of their release apply.
@@ -198,6 +199,19 @@ def test_manifest_declares_both_projects_without_retired_agent_vm():
     assert messaging["target"]["oauth"]["service_account"] == (
         "msg-maintenance-scheduler@based-hardware.iam.gserviceaccount.com"
     )
+    for env_jobs, project in ((dev_jobs, "based-hardware-dev"),):
+        job = env_jobs["frame-request-retention-hourly"]
+        assert job["lifecycle"] == "planned"
+        assert job["schedule"] == "0 * * * *"
+        assert job["time_zone"] == "Etc/UTC"
+        assert job["state"] == "ENABLED"
+        assert job["target"]["uri"] == (
+            f"https://run.googleapis.com/v2/projects/{project}/locations/us-central1/"
+            "jobs/frame-request-retention-job:run"
+        )
+        assert job["target"]["oauth"]["service_account"] == (
+            f"frame-retention-scheduler@{project}.iam.gserviceaccount.com"
+        )
 
 
 @pytest.mark.parametrize('auth_type', ['oauth', 'oidc'])
@@ -224,15 +238,15 @@ def test_manifest_accepts_service_account_id_length_boundaries(tmp_path, account
     assert reconcile.load_manifest(path)
 
 
-def _planned_enrichment_manifest():
+def _planned_frame_retention_manifest():
     manifest = copy.deepcopy(reconcile.load_manifest())
     for environment in manifest["environments"].values():
-        environment["jobs"] = [job for job in environment["jobs"] if job["name"] == "enrichment-maintenance"]
+        environment["jobs"] = [job for job in environment["jobs"] if job["name"] == "frame-request-retention-hourly"]
     return manifest
 
 
 def test_check_reports_missing_planned_job_without_counting_a_difference():
-    manifest = _planned_enrichment_manifest()
+    manifest = _planned_frame_retention_manifest()
     session = FakeSession()
 
     differences, messages = reconcile.reconcile(
@@ -246,12 +260,12 @@ def test_check_reports_missing_planned_job_without_counting_a_difference():
 
     assert differences == []
     assert messages == [
-        "PLANNED projects/based-hardware-dev/locations/us-central1/jobs/enrichment-maintenance: not deployed"
+        "PLANNED projects/based-hardware-dev/locations/us-central1/jobs/frame-request-retention-hourly: not deployed"
     ]
 
 
 def test_full_apply_skips_planned_job_unless_it_is_explicitly_selected():
-    manifest = _planned_enrichment_manifest()
+    manifest = _planned_frame_retention_manifest()
     session = FakeSession()
 
     differences, messages = reconcile.reconcile(
@@ -265,16 +279,16 @@ def test_full_apply_skips_planned_job_unless_it_is_explicitly_selected():
 
     assert differences == []
     assert messages == [
-        "PLANNED projects/based-hardware-dev/locations/us-central1/jobs/enrichment-maintenance: "
+        "PLANNED projects/based-hardware-dev/locations/us-central1/jobs/frame-request-retention-hourly: "
         "skipped; select it explicitly with --jobs to deploy"
     ]
     assert session.calls == []
 
 
 def test_explicitly_selected_planned_job_can_be_created():
-    manifest = _planned_enrichment_manifest()
+    manifest = _planned_frame_retention_manifest()
     session = FakeSession()
-    resource = "projects/based-hardware-dev/locations/us-central1/jobs/enrichment-maintenance"
+    resource = "projects/based-hardware-dev/locations/us-central1/jobs/frame-request-retention-hourly"
 
     differences, messages = reconcile.reconcile(
         session,
@@ -282,30 +296,28 @@ def test_explicitly_selected_planned_job_can_be_created():
         "dev",
         "based-hardware-dev",
         apply=True,
-        selected_jobs={"enrichment-maintenance"},
+        selected_jobs={"frame-request-retention-hourly"},
         include_unlisted=False,
     )
 
     assert differences == [resource]
     assert messages == [f"APPLIED {resource}: missing, state"]
     # Cloud Scheduler v1 create takes the full job name in the body; it has no jobId parameter.
-    # enrichment-maintenance is declared PAUSED, so the create is followed by a :pause call.
     posts = [(url, kwargs) for method, url, kwargs in session.calls if method == "post"]
-    assert len(posts) == 2
+    assert len(posts) == 1
     url, kwargs = posts[0]
     assert url.endswith("/projects/based-hardware-dev/locations/us-central1/jobs")
     assert "params" not in kwargs
     assert kwargs["json"]["name"] == resource
-    assert posts[1][0].endswith(f"{resource}:pause")
 
 
 def test_check_validates_a_planned_job_after_it_exists():
-    manifest = _planned_enrichment_manifest()
+    manifest = _planned_frame_retention_manifest()
     project = "based-hardware-dev"
     job = manifest["environments"]["dev"]["jobs"][0]
-    resource = f"projects/{project}/locations/us-central1/jobs/enrichment-maintenance"
+    resource = f"projects/{project}/locations/us-central1/jobs/frame-request-retention-hourly"
     current = reconcile.desired_resource(FakeSession(), project, job)
-    current.update({"name": resource, "state": job["state"]})
+    current.update({"name": resource, "state": "ENABLED"})
 
     differences, messages = reconcile.reconcile(
         FakeSession(current),
@@ -373,6 +385,7 @@ def test_owner_scheduler_checks_are_scoped_and_central_reconcile_supports_planne
     owner_checks = {
         ".github/workflows/gcp_day3_reengagement_email_job.yml": "--check --jobs \"$SCHEDULER_JOB\"",
         ".github/workflows/gcp_day3_reengagement_email_job_auto_dev.yml": "--check --jobs \"$SCHEDULER_JOB\"",
+        ".github/workflows/gcp_frame_request_retention_job.yml": "--check --jobs \"$SCHEDULER_JOB\"",
         ".github/workflows/gcp_notifications_job.yml": "--check --jobs notifications-job-scheduler-trigger",
     }
     for relative_path, scoped_args in owner_checks.items():
@@ -421,6 +434,50 @@ def test_scheduler_cli_parses_unfiltered_and_multiple_job_selections_without_io(
         [*prefix, "--apply", "--jobs", "app-review-config-sweep-hourly", "dream-agent-sweep-hourly"]
     )
     assert selected.jobs == ["app-review-config-sweep-hourly", "dream-agent-sweep-hourly"]
+
+
+def test_production_dispatch_of_development_only_job_is_rejected_before_auth(monkeypatch, capsys):
+    def auth_must_not_run(*_args, **_kwargs):
+        raise AssertionError("authentication ran before scheduler scope validation")
+
+    monkeypatch.setattr(reconcile.subprocess, "run", auth_must_not_run)
+    result = reconcile.main(
+        [
+            "--environment",
+            "prod",
+            "--project",
+            "based-hardware",
+            "--apply",
+            "--jobs",
+            "frame-request-retention-hourly",
+            "--gcloud-auth",
+        ]
+    )
+
+    assert result == 2
+    assert "jobs are not declared for prod: frame-request-retention-hourly" in capsys.readouterr().err
+
+
+def test_frame_retention_deploy_workflow_is_fixed_to_development():
+    root = Path(__file__).resolve().parents[3]
+    workflow_path = root / ".github/workflows/gcp_frame_request_retention_job.yml"
+    workflow_text = workflow_path.read_text(encoding="utf-8")
+    workflow = yaml.load(workflow_text, Loader=yaml.BaseLoader)
+    runtime = yaml.safe_load((root / "backend/deploy/runtime_env.yaml").read_text(encoding="utf-8"))
+
+    assert set(workflow["on"]) == {"workflow_dispatch"}
+    assert set(workflow["on"]["workflow_dispatch"]["inputs"]) == {"release_sha"}
+    assert workflow["jobs"]["deploy"]["environment"] == "development"
+    assert "workloadIdentityPools/omi-gha-deploy-dev/providers/github" in workflow_text
+    assert "omi-ci-deployer-dev@based-hardware-dev.iam.gserviceaccount.com" in workflow_text
+    assert "gcr.io/based-hardware-dev/" in workflow_text
+    assert "omi-ci-deployer@based-hardware.iam.gserviceaccount.com" not in workflow_text
+    assert "${{ vars.ENV }}" not in workflow_text
+    assert "${{ vars.GCP_PROJECT_ID }}" not in workflow_text
+
+    for environment, expected in (("dev", True), ("prod", False)):
+        jobs = runtime["environments"][environment]["cloud_run"].get("jobs", {})
+        assert ("frame-request-retention-job" in jobs) is expected
 
 
 def test_notifications_cadence_covers_every_local_hour_boundary():
