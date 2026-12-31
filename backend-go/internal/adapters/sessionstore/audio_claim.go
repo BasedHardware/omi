@@ -27,6 +27,8 @@ type audioWalk struct {
 	refreshing     chan struct{}
 	claiming       chan struct{}
 	forgotten      map[audioKey]struct{}
+	coverReady     bool
+	coverChecked   time.Time
 }
 
 const (
@@ -180,8 +182,12 @@ func (s *Store) claimAudio(ctx, budget context.Context, now time.Time, limit int
 	var claims []AudioTarget
 	var more bool
 	err = pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		useCover, coverErr := s.audioWalk.hasCoverIndex(ctx, tx, now)
+		if coverErr != nil {
+			return coverErr
+		}
 		var walkErr error
-		claims, more, walkErr = p.claim(ctx, tx, now, floor, limit, budget.Done())
+		claims, more, walkErr = p.claim(ctx, tx, now, floor, limit, useCover, budget.Done())
 		return walkErr
 	})
 	s.audioWalk.finish(p, leader, !more, err)
@@ -200,22 +206,40 @@ func audioHorizon(now time.Time) time.Time {
 	return horizon.Add(-age)
 }
 
-// Filter purged and phone-retry-blocked pieces in the pieces WHERE clause so
-// session_audio_age_cover serves ClaimAudio as an Index-Only Scan without
-// fetching cold session_chunks heap pages. The index has no tiebreaker, so
-// finish a timestamp before moving past it.
-const audioPageSQL = `WITH pieces AS MATERIALIZED (
-	SELECT c.uid,c.session_id,COALESCE(c.result_revision,0) AS revision,` + copyWritten + ` AS written
-	FROM session_chunks c
-	WHERE c.state='complete' AND c.result IS NOT NULL AND c.object_uri IS NOT NULL
-		AND c.staging_purge_at IS NULL AND NOT COALESCE(c.metadata ? 'phone_retry_blocked',false)
-		AND ` + unsettledAudio + ` AND ` + copyWritten + ` >= $1
-	ORDER BY written FETCH FIRST $2 ROWS WITH TIES
-), recordings AS (
-	SELECT uid,session_id,min(written) AS oldest,max(revision) AS latest,
-		array_agg(written) AS ages,array_agg(revision) AS revisions
-	FROM pieces GROUP BY uid,session_id
-), waiting AS MATERIALIZED (
+const audioCoverValidSQL = `SELECT EXISTS (
+	SELECT FROM pg_index i
+	JOIN pg_class c ON c.oid = i.indexrelid
+	JOIN pg_am am ON am.oid = c.relam
+	WHERE i.indexrelid = to_regclass('session_audio_age_cover')
+		AND i.indrelid = 'session_chunks'::regclass
+		AND am.amname = 'btree'
+		AND i.indisvalid AND i.indisready
+		AND i.indnkeyatts = 1 AND i.indnatts = 6
+)`
+
+// hasCoverIndex probes pg_index at most once per minute so workerd keeps the
+// bounded post-LIMIT fallback query while 030_audio_age_cover.sql is absent
+// and switches automatically to the Index-Only Scan once the concurrent build
+// completes without requiring a restart.
+func (w *audioWalk) hasCoverIndex(ctx context.Context, tx pgx.Tx, now time.Time) (bool, error) {
+	w.mu.Lock()
+	checked, ready := w.coverChecked, w.coverReady
+	w.mu.Unlock()
+	if !checked.IsZero() && now.Sub(checked) < time.Minute && !now.Before(checked) {
+		return ready, nil
+	}
+	var valid bool
+	if err := tx.QueryRow(ctx, audioCoverValidSQL).Scan(&valid); err != nil {
+		return false, err
+	}
+	w.mu.Lock()
+	w.coverReady = valid
+	w.coverChecked = now
+	w.mu.Unlock()
+	return valid, nil
+}
+
+const audioPageTailSQL = `, waiting AS MATERIALIZED (
 	SELECT r.uid,r.session_id,s.audio_retry_at,
 		CASE WHEN r.latest<=s.flushed THEN r.oldest ELSE
 			(SELECT min(age) FROM unnest(r.ages,r.revisions) p(age,rev) WHERE rev<=s.flushed) END AS written
@@ -236,6 +260,38 @@ SELECT max(written),count(*)<$2,
 	ARRAY(SELECT audio_retry_at FROM waiting WHERE audio_retry_at>$3 AND written IS NOT NULL ORDER BY written,uid,session_id LIMIT 128),
 	ARRAY(SELECT written FROM waiting WHERE audio_retry_at>$3 AND written IS NOT NULL ORDER BY written,uid,session_id LIMIT 128)
 FROM pieces`
+
+// Fallback when session_audio_age_cover is not yet installed: session_audio_age
+// includes purged and phone-retry-blocked rows, so filter them *after* LIMIT so
+// even a page made entirely of them advances p.from.
+const audioPageSQL = `WITH pieces AS MATERIALIZED (
+	SELECT c.uid,c.session_id,COALESCE(c.result_revision,0) AS revision,` + copyWritten + ` AS written,
+		c.staging_purge_at IS NULL AND NOT COALESCE(c.metadata ? 'phone_retry_blocked',false) AS usable
+	FROM session_chunks c
+	WHERE c.state='complete' AND c.result IS NOT NULL AND c.object_uri IS NOT NULL
+		AND ` + unsettledAudio + ` AND ` + copyWritten + ` >= $1
+	ORDER BY written FETCH FIRST $2 ROWS WITH TIES
+), recordings AS (
+	SELECT uid,session_id,min(written) AS oldest,max(revision) AS latest,
+		array_agg(written) AS ages,array_agg(revision) AS revisions
+	FROM pieces WHERE usable GROUP BY uid,session_id
+)` + audioPageTailSQL
+
+// Covering Index-Only Scan query used once session_audio_age_cover is valid:
+// purged and phone-retry-blocked rows are excluded by the index predicate and
+// all selected columns are covered by INCLUDE, avoiding session_chunks heap fetches.
+const audioPageCoverSQL = `WITH pieces AS MATERIALIZED (
+	SELECT c.uid,c.session_id,COALESCE(c.result_revision,0) AS revision,` + copyWritten + ` AS written
+	FROM session_chunks c
+	WHERE c.state='complete' AND c.result IS NOT NULL AND c.object_uri IS NOT NULL
+		AND c.staging_purge_at IS NULL AND NOT COALESCE(c.metadata ? 'phone_retry_blocked',false)
+		AND ` + unsettledAudio + ` AND ` + copyWritten + ` >= $1
+	ORDER BY written FETCH FIRST $2 ROWS WITH TIES
+), recordings AS (
+	SELECT uid,session_id,min(written) AS oldest,max(revision) AS latest,
+		array_agg(written) AS ages,array_agg(revision) AS revisions
+	FROM pieces GROUP BY uid,session_id
+)` + audioPageTailSQL
 
 type audioPage struct {
 	last, retryFrom, retryAt, first *time.Time
@@ -261,9 +317,13 @@ func (p *audioPlace) advance(page audioPage) {
 	}
 }
 
-func (p *audioPlace) readPage(ctx context.Context, tx pgx.Tx, from time.Time, size int, now time.Time) (audioPage, error) {
+func (p *audioPlace) readPage(ctx context.Context, tx pgx.Tx, from time.Time, size int, now time.Time, useCover bool) (audioPage, error) {
+	query := audioPageSQL
+	if useCover {
+		query = audioPageCoverSQL
+	}
 	var page audioPage
-	err := tx.QueryRow(ctx, audioPageSQL, from, size, now, p.expires).Scan(
+	err := tx.QueryRow(ctx, query, from, size, now, p.expires).Scan(
 		&page.last, &page.done, &page.retryFrom, &page.retryAt,
 		&page.owners, &page.ids, &page.first,
 		&page.retryOwners, &page.retryIDs, &page.retryAts, &page.retryWrittens,
@@ -294,7 +354,7 @@ func (page audioPage) claimFromPage(ctx context.Context, tx pgx.Tx, now, floor t
 
 // Between pages, check the soft budget independently of the route's hard
 // deadline. A short call commits the leases it already took.
-func (p *audioPlace) claim(ctx context.Context, tx pgx.Tx, now, floor time.Time, limit int, stop <-chan struct{}) ([]AudioTarget, bool, error) {
+func (p *audioPlace) claim(ctx context.Context, tx pgx.Tx, now, floor time.Time, limit int, useCover bool, stop <-chan struct{}) ([]AudioTarget, bool, error) {
 	claims, err := p.claimDueRetries(ctx, tx, now, limit)
 	if err != nil || len(claims) == limit {
 		return claims, false, err
@@ -302,7 +362,7 @@ func (p *audioPlace) claim(ctx context.Context, tx pgx.Tx, now, floor time.Time,
 	start, from, pinned := p.from, p.from, false
 	size, reserve := 256, limit > 1
 	for {
-		page, pageErr := p.readPage(ctx, tx, from, size, now)
+		page, pageErr := p.readPage(ctx, tx, from, size, now, useCover)
 		if pageErr != nil {
 			return nil, false, pageErr
 		}

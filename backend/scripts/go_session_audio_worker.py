@@ -170,7 +170,7 @@ def run(stop: Event, budget: Budget, parallel: int = 1, *, stop_saves=0, check_s
             if more and not claims:
                 # Avoid a tight 1 s multi-pod spin while workerd walks a cold skipped prefix.
                 stop.wait(5 + uniform(0, 5))
-            elif more and raised < len(claims) and not progressed:
+            elif raised < len(claims) and not progressed and (more or len(claims) == limit):
                 # Back off when every claimed session was blocked/deferred without settling progress.
                 stop.wait(5 + uniform(0, 5))
             elif more and raised < len(claims):

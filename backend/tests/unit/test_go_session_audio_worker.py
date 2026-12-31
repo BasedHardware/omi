@@ -216,18 +216,19 @@ def test_credit_refuses_old_or_invalid_response(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ('sessions', 'save_result', 'expect_backoff'),
+    ('sessions', 'more', 'save_result', 'expect_backoff'),
     [
-        ([], {'saved': 1}, True),
-        ([{'uid': 'a', 'session': 'b'}], {'saved': 1}, False),
-        ([{'uid': 'a', 'session': 'b'}], {'blocked': 1}, True),
-        ([{'uid': 'a', 'session': 'b'}], {'blocked': 1, 'staged_missing': 2}, False),
+        ([], True, {'saved': 1}, True),
+        ([{'uid': 'a', 'session': 'b'}], True, {'saved': 1}, False),
+        ([{'uid': 'a', 'session': 'b'}], True, {'blocked': 1}, True),
+        ([{'uid': 'a', 'session': 'b'}], True, {'blocked': 1, 'staged_missing': 2}, False),
+        ([{'uid': f'u{i}', 'session': f's{i}'} for i in range(8)], False, {'blocked': 1}, True),
     ],
 )
-def test_saver_resumes_a_partial_walk_after_one_second(monkeypatch, sessions, save_result, expect_backoff):
+def test_saver_resumes_a_partial_walk_after_one_second(monkeypatch, sessions, more, save_result, expect_backoff):
     stop = Event()
     events = []
-    replies = iter([{'sessions': sessions, 'more': True}, {'sessions': []}])
+    replies = iter([{'sessions': sessions, 'more': more}, {'sessions': []}])
 
     def wait(delay):
         events.append(delay)

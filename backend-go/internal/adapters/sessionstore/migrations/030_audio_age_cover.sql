@@ -31,15 +31,25 @@ BEGIN
               AND staging_purge_at IS NULL AND NOT COALESCE(metadata ? 'phone_retry_blocked', false)
               AND (audio_state IS NULL OR audio_state IN ('no_retained_text','conflict','row_sync_off','unlisted_card'));
     END IF;
-    IF NOT EXISTS (SELECT FROM pg_index WHERE indexrelid='session_audio_age_cover'::regclass
-        AND indrelid='session_chunks'::regclass AND indisvalid AND indisready
-        AND indexprs IS NOT NULL AND indpred IS NOT NULL
-        AND indnkeyatts = 1 AND indnatts = 6
-        AND pg_get_indexdef(indexrelid, 2, true) = 'uid'
-        AND pg_get_indexdef(indexrelid, 3, true) = 'session_id'
-        AND pg_get_indexdef(indexrelid, 4, true) = 'result_revision'
-        AND pg_get_indexdef(indexrelid, 5, true) = 'object_generation'
-        AND pg_get_indexdef(indexrelid, 6, true) = 'received_at') THEN
+    IF NOT EXISTS (
+        SELECT FROM pg_index i
+        JOIN pg_class c ON c.oid = i.indexrelid
+        JOIN pg_am am ON am.oid = c.relam
+        WHERE i.indexrelid = 'session_audio_age_cover'::regclass
+          AND i.indrelid = 'session_chunks'::regclass
+          AND am.amname = 'btree'
+          AND i.indisvalid AND i.indisready
+          AND i.indnkeyatts = 1 AND i.indnatts = 6
+          AND regexp_replace(pg_get_indexdef(i.indexrelid, 1, true), '\s+', ' ', 'g') =
+              '( CASE WHEN object_generation > ''1000000000000000''::bigint THEN to_timestamp((object_generation::numeric / 1000000.0)::double precision) ELSE received_at END)'
+          AND pg_get_indexdef(i.indexrelid, 2, true) = 'uid'
+          AND pg_get_indexdef(i.indexrelid, 3, true) = 'session_id'
+          AND pg_get_indexdef(i.indexrelid, 4, true) = 'result_revision'
+          AND pg_get_indexdef(i.indexrelid, 5, true) = 'object_generation'
+          AND pg_get_indexdef(i.indexrelid, 6, true) = 'received_at'
+          AND pg_get_expr(i.indpred, i.indrelid) =
+              '((state = ''complete''::text) AND (result IS NOT NULL) AND (object_uri IS NOT NULL) AND (staging_purge_at IS NULL) AND (NOT COALESCE((metadata ? ''phone_retry_blocked''::text), false)) AND ((audio_state IS NULL) OR (audio_state = ANY (ARRAY[''no_retained_text''::text, ''conflict''::text, ''row_sync_off''::text, ''unlisted_card''::text]))))'
+    ) THEN
         RAISE EXCEPTION 'invalid session_audio_age_cover index';
     END IF;
 END
