@@ -184,6 +184,32 @@ def owe(uid: str, conversation_id: str, *, due_in_seconds: float = PASSES[0].tot
     return job
 
 
+def owe_cut(uid, cid, blob):
+    """Only this upload, even on a live conversation. Omit conversation_ids so old runners fail closed."""
+    now = _now()
+    target = dict(cid=cid, bucket=blob.bucket.name, name=blob.name, generation=int(blob.generation))
+    _ref(get_firestore_client(), uuid4().hex).create(dict(uid=uid, cut=target, armed_at=now, **_due(now)))
+
+
+def _erase_cut(client, uid, cut):
+    from database import audio_purge, record_projection_rebuild
+    from utils.batch_pipeline.go_session_audio_listing import old_recording
+    from utils.other import storage
+
+    bucket = storage.get_private_cloud_sync_bucket()
+    cid, name, version = cut['cid'], cut['name'], cut['generation']
+    if bucket.name != cut['bucket'] or not name.startswith(f'chunks/{uid}/{cid}/') or not version:
+        raise ValueError('invalid cut purge target')
+    with storage.audio_purge_gate(uid):
+        blob = bucket.blob(name, generation=version)
+        with suppress(NotFound):
+            blob.reload(if_generation_match=version)  # Pin the metageneration for the guarded delete.
+            audio_purge.delete_generation(blob)
+    row = client.collection('users').document(uid).collection('conversations').document(cid).get().to_dict()
+    if row and not row.get('deleted') and not old_recording(row):
+        record_projection_rebuild.mark_due(uid, cid)
+
+
 def retire(job: str) -> None:
     client = get_firestore_client()
     ref = _ref(client, job)
@@ -500,7 +526,8 @@ def run(
         return 'superseded'
     if row.get('originals') is True:
         return _run_originals(client, snapshot, row, sweep_originals)
-    uid, conversation_ids, armed_at = str(row['uid']), list(row['conversation_ids']), row['armed_at']
+    uid, armed_at = str(row['uid']), row['armed_at']
+    conversation_ids = [] if 'cut' in row else list(row['conversation_ids'])
     started = _now()
 
     def finish(outcome: str, fields: dict[str, Any] | None = None) -> str:
@@ -508,7 +535,8 @@ def run(
         def commit(transaction):
             current = ref.get(transaction=transaction).to_dict() or {}
             # A repeated delete added ids that this pass did not erase. The redrive of its dispatch does.
-            if dispatch_generation(current) != generation or current.get('conversation_ids') != conversation_ids:
+            same_ids = current.get('conversation_ids') == row.get('conversation_ids')
+            if dispatch_generation(current) != generation or not same_ids:
                 return 'superseded'
             if fields is None:
                 transaction.delete(ref)
@@ -542,6 +570,9 @@ def run(
                 SOURCES.labels('kept', 'hop_limit').inc()
             waiting.append(cid)
     try:
+        if 'cut' in row:
+            _erase_cut(client, uid, row['cut'])
+            return finish('erased')
         if erasable:
             erase(uid, erasable)
     except LegalHoldActive:

@@ -724,6 +724,7 @@ class Save:
         self.states: dict[str, str] = {}  # What is still to be recorded.
         self.unchecked: list[tuple[str, Any]] = []  # Written since the owner's settings were last read.
         self.written_spans: list[tuple[str, Any, float, float]] = []  # Written since the last live cut check.
+        self.pending_cuts: dict[tuple[str, int], Any] = {}
 
     def allow_cut(self) -> None:
         """Live cut-span and audio-erasure re-check for non-guard saves; fail closed on missing rows."""
@@ -839,21 +840,21 @@ class Save:
                 self.written_spans = []
             return False
         remaining = list(surviving)
+        self.pending_cuts.update(((blob.name, blob.generation), blob) for _, blob, _, _ in doomed)
         erased_entries = []
         try:
             with storage.audio_purge_gate(self.uid):
-                for index, entry in enumerate(doomed):
+                for entry in doomed:
                     _, blob, _, _ = entry
                     try:
                         audio_purge.delete_generation(blob)
                     except NotFound:
                         pass
-                    except BaseException:
-                        remaining.extend(doomed[index:])
-                        raise
+                    del self.pending_cuts[blob.name, blob.generation]
                     erased_entries.append(entry)
         finally:
-            self.written_spans = remaining if (not clear or len(erased_entries) < len(doomed)) else []
+            remaining.extend(doomed[len(erased_entries) :])
+            self.written_spans = remaining if not clear or self.pending_cuts else []
             if erased_entries:
                 relist = 'skipped' if go_session_audio_listing.old_recording(self.row) else self._relist()
                 erased = {key for key, _, _, _ in erased_entries}
@@ -866,6 +867,13 @@ class Save:
 
     def run(self, pieces) -> tuple[str, dict[str, str]]:
         """The outcome, and the piece states that are still to be recorded."""
+        try:
+            return self._run_checked(pieces)
+        finally:
+            for blob in self.pending_cuts.values():
+                session_audio_purge_jobs.owe_cut(self.uid, self.target, blob)
+
+    def _run_checked(self, pieces):
         try:
             outcome = self._run(pieces)
         except BaseException:
