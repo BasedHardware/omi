@@ -214,20 +214,35 @@ func decodeRecording(in apix.Input) (Patch, *apix.Error) {
 }
 
 func decodeConsent(in apix.Input) (bool, *apix.Error) {
-	var body struct {
-		Enabled    *bool `json:"enabled"`
-		Disclosure bool  `json:"disclosure_accepted"`
-	}
+	var body map[string]json.RawMessage
 	if err := decodeBody(in, &body); err != nil {
 		return false, err
 	}
-	if body.Enabled == nil {
-		return false, invalid("enabled", "missing", map[string]any{})
+	var issues []apix.Issue
+	flag := func(name string, required bool) bool {
+		raw, present := body[name]
+		if !present {
+			if required {
+				issues = append(issues, apix.Issue{Type: "missing", Loc: []any{"body", name}, Msg: "Field required", Input: body})
+			}
+			return false
+		}
+		if string(raw) == "null" {
+			issues = append(issues, apix.Issue{Type: "bool_type", Loc: []any{"body", name}, Msg: "Input should be a valid boolean"})
+			return false
+		}
+		value := laxBool(name, raw, &issues)
+		return value != nil && *value
 	}
-	if *body.Enabled && !body.Disclosure {
+	enabled := flag("enabled", true)
+	accepted := flag("disclosure_accepted", false)
+	if len(issues) != 0 {
+		return false, apix.Invalid(issues...)
+	}
+	if enabled && !accepted {
 		return false, &apix.Error{Status: 422, Reason: reasonDisclosure, Detail: "location context requires accepting the provider disclosure"}
 	}
-	return *body.Enabled, nil
+	return enabled, nil
 }
 
 func (p Ports) profile(ctx context.Context, call apix.Call, _ struct{}) (answer, error) {

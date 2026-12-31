@@ -4,39 +4,78 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"slices"
 	"strings"
+	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/convwire"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/disclosure"
 	"github.com/BasedHardware/omi/backend-go/internal/api/conversations"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
-func (s *Store) readMedia(ctx context.Context, call apix.Call, id string, allowRecording bool, read func(docstore.TenantReadTx, []string) error) error {
+func (s *Store) readMedia(ctx context.Context, call apix.Call, q conversations.DetailRead, allowRecording bool, read func(docstore.TenantReadTx, []string) error) error {
+	if !docstore.StorableID(q.ID) {
+		return ErrMissing
+	}
+	var history *historyRule
+	if !allowRecording && s.list != nil {
+		history = s.freeHistory(ctx, call, q)
+	}
 	owner := call.Tenant()
 	return s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
-		row, _, err := readOwnerRow(tx, owner, id)
+		path := []string{"conversations", q.ID}
+		var row map[string]any
+		exists, err := tx.Get(path, &row)
 		if err != nil {
 			return err
 		}
-		if row.Recording != nil && *row.Recording && !allowRecording {
+		if !exists || row["id"] != q.ID || truthy(row["deleted"]) || truthy(row["sync_merged_into"]) || !allowRecording && truthy(row["recording"]) {
 			return ErrMissing
 		}
-		if row.Locked {
+		gone, err := hasTombstone(tx, q.ID)
+		if err != nil {
+			return err
+		}
+		if gone {
+			return ErrMissing
+		}
+		allowed, err := disclosure.New(tx, owner).PairingAllows(row)
+		if err != nil {
+			return ErrUnsupported
+		}
+		if !allowed {
+			return ErrMissing
+		}
+		if allowRecording {
+			visible, err := disclosure.WholeRecording(row, tx.DeletedConversations)
+			if err != nil {
+				return err
+			}
+			if !visible {
+				return ErrMissing
+			}
+		}
+		if truthy(row["is_locked"]) {
 			return ErrLocked
 		}
-		return read(tx, []string{"conversations", id})
+		if history != nil && hiddenHistory(tx, history, row, s.list.clk.Now()) {
+			return conversations.ErrHistory
+		}
+		return read(tx, path)
 	})
 }
 
 // Photos reads the named conversation's photo metadata.
-func (s *Store) Photos(ctx context.Context, call apix.Call, id string) ([]conversations.Photo, error) {
-	var photos []conversations.Photo
-	err := s.readMedia(ctx, call, id, false, func(tx docstore.TenantReadTx, parent []string) error {
+func (s *Store) Photos(ctx context.Context, call apix.Call, q conversations.DetailRead) ([]json.RawMessage, error) {
+	var photos []json.RawMessage
+	err := s.readMedia(ctx, call, q, false, func(tx docstore.TenantReadTx, parent []string) error {
 		var err error
-		photos, err = readPhotos(tx, parent, 500)
+		photos, err = s.mediaChildren(tx, parent, "photos")
 		return err
 	})
 	return photos, err
@@ -71,15 +110,15 @@ func readPhotos(tx docstore.TenantReadTx, parent []string, limit int) ([]convers
 }
 
 // Transcripts reads provider diagnostic transcript turns.
-func (s *Store) Transcripts(ctx context.Context, call apix.Call, id string) (map[string][]Segment, error) {
-	var all map[string][]Segment
-	err := s.readMedia(ctx, call, id, false, func(tx docstore.TenantReadTx, parent []string) error {
-		all = make(map[string][]Segment)
+func (s *Store) Transcripts(ctx context.Context, call apix.Call, q conversations.DetailRead) (map[string][]json.RawMessage, error) {
+	var all map[string][]json.RawMessage
+	err := s.readMedia(ctx, call, q, false, func(tx docstore.TenantReadTx, parent []string) error {
+		all = make(map[string][]json.RawMessage)
 		for _, provider := range []struct{ key, collection string }{
 			{"deepgram", "deepgram_streaming"}, {"soniox", "soniox_streaming"},
 			{"speechmatics", "speechmatics_streaming"}, {"whisperx", "fal_whisperx"}, {"prerecorded", "prerecorded"},
 		} {
-			segments, err := readProvider(tx, parent, provider.collection)
+			segments, err := s.mediaChildren(tx, parent, provider.collection)
 			if err != nil {
 				return err
 			}
@@ -92,18 +131,18 @@ func (s *Store) Transcripts(ctx context.Context, call apix.Call, id string) (map
 
 // Recording reports presence of the owner-scoped recording object.
 func (s *Store) Recording(ctx context.Context, call apix.Call, id string) (bool, error) {
-	err := s.readMedia(ctx, call, id, true, func(docstore.TenantReadTx, []string) error { return nil })
+	err := s.readMedia(ctx, call, conversations.DetailRead{ID: id}, true, func(docstore.TenantReadTx, []string) error { return nil })
 	if err != nil {
 		return false, err
 	}
 	if s.recordings == nil {
-		return false, ErrUnsupported
+		return false, nil
 	}
 	exists, err := s.recordings.Exists(ctx, call.Tenant(), id)
 	if err != nil || !exists {
 		return false, err
 	}
-	err = s.readMedia(ctx, call, id, true, func(docstore.TenantReadTx, []string) error { return nil })
+	err = s.readMedia(ctx, call, conversations.DetailRead{ID: id}, true, func(docstore.TenantReadTx, []string) error { return nil })
 	return err == nil, err
 }
 
@@ -188,42 +227,46 @@ func decodePhoto(fields map[string]any) (conversations.Photo, error) {
 	return photo, nil
 }
 
-func readProvider(tx docstore.TenantReadTx, parent []string, collection string) ([]Segment, error) {
-	rows, err := tx.ScanChildren(parent, docstore.GroupScan{
-		Collection: collection, Limit: 500,
-		Fields: []string{"id", "text", "start", "end", "is_user", "speaker", "speaker_id", "person_id", "data_protection_level"},
-	})
-	if err != nil {
-		return nil, err
+func (s *Store) mediaChildren(tx docstore.TenantReadTx, parent []string, collection string) ([]json.RawMessage, error) {
+	photos := collection == "photos"
+	scan := docstore.GroupScan{Collection: collection, Limit: 500, FullDocument: true}
+	var rows []map[string]any
+	for {
+		page, err := tx.ScanChildren(parent, scan)
+		if err != nil {
+			return nil, err
+		}
+		for _, child := range page {
+			fields := child.Fields
+			if protection := fields["data_protection_level"]; protection != nil && protection != "standard" {
+				return nil, ErrUnsupported
+			}
+			if photos {
+				if _, ok := fields["created_at"]; !ok {
+					if s.list == nil {
+						return nil, ErrUnsupported
+					}
+					fields["created_at"] = s.list.clk.Now().UTC().Truncate(time.Microsecond)
+				}
+			} else {
+				fields["original_text"] = fields["text"]
+				if !truthy(fields["id"]) {
+					fields["id"] = uuid.NewString()
+				}
+			}
+			rows = append(rows, fields)
+		}
+		if len(page) < scan.Limit {
+			break
+		}
+		scan.AfterPath = page[len(page)-1].Path
 	}
-	if len(rows) == 500 {
+	out, err := convwire.EncodeMedia(rows, photos)
+	if errors.Is(err, convwire.ErrInvalid) {
+		return nil, conversations.ErrPythonRaises
+	}
+	if err != nil {
 		return nil, ErrUnsupported
 	}
-	segments := make([]Segment, 0, len(rows))
-	for _, row := range rows {
-		if protection := row.Fields["data_protection_level"]; protection != nil && protection != "standard" {
-			return nil, ErrUnsupported
-		}
-		raw, err := json.Marshal(row.Fields)
-		if err != nil {
-			return nil, ErrUnsupported
-		}
-		segment, err := decodeSegment(raw)
-		if err != nil {
-			return nil, ErrUnsupported
-		}
-		segment.OriginalText = &segment.Text
-		segments = append(segments, segment)
-	}
-	slices.SortStableFunc(segments, func(a, b Segment) int {
-		switch {
-		case a.Start < b.Start:
-			return -1
-		case a.Start > b.Start:
-			return 1
-		default:
-			return 0
-		}
-	})
-	return segments, nil
+	return out, nil
 }

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
 // CaptureResult describes one application of the capture list's stored line ranges.
@@ -199,4 +200,52 @@ func (r *captureRanges) captureLine(origin time.Time, at offsets, owned []window
 		held = true
 	}
 	return true, held
+}
+
+// WholeRecording mirrors disclose(capture=True). A reduced transcript cannot
+// authorize disclosing the existence of the original recording.
+func WholeRecording(row map[string]any, deleted func([]string) (docstore.DeletedSet, error)) (bool, error) {
+	cuts, ok := captureCuts(row)
+	if !ok || truthy(row["v3_audio_erased"]) || len(cuts.applied) > 0 {
+		return false, nil
+	}
+	if !truthy(row["recording"]) && !truthy(row["claims"]) {
+		return cuts.empty(), nil
+	}
+	items, ok := field(row, "claims", []any{}).([]any)
+	if !ok || truthy(row["v3_audio_purge_pending"]) {
+		return false, nil
+	}
+	ids := make([]string, 0, len(items))
+	var live claims
+	for _, item := range items {
+		claim := as[map[string]any](item)
+		id, ok := validID(claim["conversation_id"])
+		if !ok {
+			return false, nil
+		}
+		ids = append(ids, id)
+		if len(cuts.waiting) > 0 && claim["start"] != nil && claim["end"] != nil {
+			w, err := claimWindow(claim)
+			if err != nil {
+				return false, nil
+			}
+			live.allowed = append(live.allowed, w)
+		}
+	}
+	markers, err := deleted(ids)
+	if err != nil {
+		return false, err
+	}
+	for _, id := range ids {
+		if gone, checked := markers[id]; !checked || gone {
+			return false, nil
+		}
+	}
+	for _, w := range cuts.waiting {
+		if covered := live.owned(w); len(covered) != 1 || !covered[0].start.Equal(w.start) || !covered[0].end.Equal(w.end) {
+			return false, nil
+		}
+	}
+	return true, nil
 }

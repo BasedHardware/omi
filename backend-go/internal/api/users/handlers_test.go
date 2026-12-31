@@ -23,6 +23,19 @@ func TestGrantRequiresDisclosure(t *testing.T) {
 	}
 }
 
+func TestConsentBooleanInputs(t *testing.T) {
+	t.Parallel()
+	enabled, err := decodeConsent(apix.Input{Body: []byte(`{"enabled":"yes","disclosure_accepted":1}`)})
+	if !enabled || err != nil {
+		t.Fatalf("grant: %v %v", enabled, err)
+	}
+	for _, body := range []string{`{"enabled":false,"disclosure_accepted":null}`, `{"ENABLED":true,"DISCLOSURE_ACCEPTED":true}`, `{"enabled":"on","disclosure_accepted":"off"}`} {
+		if _, err := decodeConsent(apix.Input{Body: []byte(body)}); err == nil {
+			t.Errorf("accepted %s", body)
+		}
+	}
+}
+
 func TestConsentExpiresAtBoundary(t *testing.T) {
 	t.Parallel()
 	now := time.Unix(1000, 0)
