@@ -76,8 +76,16 @@ _REALTIME_LOCAL_QUERY_PATTERN = re.compile(
 )
 
 
+_HISTORICAL_QUERY_PATTERN = re.compile(
+    r'\b(founded|launch(?:ed)?|built|history|founder|founders|created|started|first version|acquired|ipo)\b',
+    re.IGNORECASE,
+)
+
+
 def _is_realtime_local_query(query: str) -> bool:
-    return bool(query) and _REALTIME_LOCAL_QUERY_PATTERN.search(query) is not None
+    if not query or _HISTORICAL_QUERY_PATTERN.search(query) is not None:
+        return False
+    return _REALTIME_LOCAL_QUERY_PATTERN.search(query) is not None
 
 
 @tool

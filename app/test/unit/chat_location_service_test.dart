@@ -121,6 +121,27 @@ void main() {
       expect(snap!.label, 'Downtown Austin, TX, US');
     });
 
+    test('moving beyond 200m with a failed reverse geocode clears stale label instead of pairing it with new coords',
+        () async {
+      final service = buildService();
+      await service.refreshIfNeeded(force: true);
+      expect((await service.snapshotForSend())!.label, 'Austin, TX, US');
+
+      // Travel to Dallas (>200m away) while native reverse geocoder fails.
+      now = now.add(const Duration(minutes: 10));
+      current = _pos(32.7767, -96.7970, now);
+      geocodeImpl = (_, __) => null;
+      await service.refreshIfNeeded();
+
+      final snap = await service.snapshotForSend();
+      expect(snap!.toJson(), {
+        'status': 'available',
+        'latitude': 32.7767,
+        'longitude': -96.797,
+        'observed_at': now.toIso8601String(),
+      });
+    });
+
     test('toggling off clears cache and sends status off', () async {
       final service = buildService();
       await service.refreshIfNeeded(force: true);

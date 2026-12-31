@@ -218,3 +218,18 @@ async def test_realtime_local_queries_do_not_trigger_founder_interview_hop2(gate
 
     assert len(client.requests) == 1
     assert "couldn't find live sensor data" in result
+
+
+@pytest.mark.asyncio
+async def test_historical_query_mentioning_weather_still_runs_hop2(gateway):
+    client = gateway(
+        [
+            _ok(_THIN_ANSWER, citations=['https://weather.com']),
+            _ok('The Weather Channel launched on May 2, 1982.', citations=['https://example.test/history']),
+        ]
+    )
+
+    result = await perplexity_tools._perplexity_gateway_search('When was The Weather Channel launched?')
+
+    assert len(client.requests) == 2
+    assert 'May 2, 1982' in result

@@ -380,6 +380,12 @@ class ChatLocationService {
           label = resolved.trim();
           geocodedLat = lat;
           geocodedLon = lon;
+        } else {
+          // Do not pair a stale label from a previous location (>200m away) with new
+          // coordinates; fail open to coordinates-only and retry geocoding next refresh.
+          label = null;
+          geocodedLat = null;
+          geocodedLon = null;
         }
       }
 
