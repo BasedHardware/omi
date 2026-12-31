@@ -553,7 +553,8 @@ enum DeviceScanEmptyDiagnosisScanOutcome {
   unfinished("unfinished"),
   blocked("blocked"),
   failed("failed"),
-  completed("completed");
+  completed("completed"),
+  scanFailed("scan_failed");
   const DeviceScanEmptyDiagnosisScanOutcome(this.wireName);
   final String wireName;
 }
