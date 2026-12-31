@@ -37,6 +37,7 @@ from scripts.diff_prod_adapter import (
     SCHEDULED_FLOOR_OFF_PEAK,
     SCHEDULED_FLOOR_PEAK,
     SCHEDULED_FLOOR_RULE,
+    SCHEDULED_FLOOR_RULE_CLAIMABLE,
     SCHEDULED_FLOOR_RULE_STATIC,
     compare,
     expected_config,
@@ -851,13 +852,13 @@ def test_rollback_may_drop_the_gpu_stage_rule_only_while_no_live_hpa_reads_it():
 
 
 def test_scheduled_floor_rule_is_pinned_in_both_sources():
-    """SCA-5987: one pinned rule in both sources, anchored on the claimable sampler's
-    own series so a stale fleet reads unavailable (the HPA then holds), never zero."""
+    """A missing worker fleet reads unavailable even with a recorded floor."""
     supplied = yaml.safe_load((CHARTS / 'batch-pipeline-worker/prometheus-adapter-rules.yaml').read_text())
     name = SCHEDULED_FLOOR_RULE['name']['as']
     for rules in (supplied['external'], _values_config()['externalRules']):
         assert [rule for rule in rules if rule['name']['as'] == name] == [SCHEDULED_FLOOR_RULE]
     query = SCHEDULED_FLOOR_RULE['metricsQuery']
+    assert 'claimable' not in str(SCHEDULED_FLOOR_RULE)
     assert query.startswith('max by (namespace, worker_release) (') and 'vector(' not in query
     assert (SCHEDULED_FLOOR_OFF_PEAK, SCHEDULED_FLOOR_PEAK) == (6, 10)
 
@@ -868,7 +869,7 @@ def test_scheduled_floor_promql_follows_the_weekday_window(tmp_path):
         pytest.skip('local PromQL execution requires promtool')
     scope = 'namespace="prod",worker_release="batch"'
     expr = SCHEDULED_FLOOR_RULE['metricsQuery'].replace('<<.LabelMatchers>>', scope)
-    anchor = f'omi_batch_pipeline_claimable_refreshed_at_seconds{{{scope},pod="one"}}'
+    anchor = f'omi_batch_pipeline_worker_present{{{scope},pod="one"}}'
     # promtool time 0 is Thursday 1970-01-01 00:00Z; the anchor is sampled every 5 m for 8 days.
     expected = {
         '0h': SCHEDULED_FLOOR_PEAK,  # Thu 00:00Z = Wed 19:00 EST
@@ -937,7 +938,7 @@ def test_auto_floor_upgrade_accepts_both_live_forms_and_rolls_back_to_the_static
     prior revision stays a valid rollback while the HPA reads the metric."""
     name = SCHEDULED_FLOOR_RULE['name']['as']
     assert SCHEDULED_FLOOR_RULE != SCHEDULED_FLOOR_RULE_STATIC
-    for live_rule in (SCHEDULED_FLOOR_RULE_STATIC, SCHEDULED_FLOOR_RULE):
+    for live_rule in (SCHEDULED_FLOOR_RULE_STATIC, SCHEDULED_FLOOR_RULE_CLAIMABLE, SCHEDULED_FLOOR_RULE):
         live = _live_config()
         live['externalRules'].append(copy.deepcopy(live_rule))
         assert normalized_config(_values_config()) == expected_config(live)

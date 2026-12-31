@@ -25,7 +25,6 @@ from diarizer.batch_pipeline_context import (
     capture_stream,
     custody_identity,
     empty_retry_audio,
-    starts_in_speech,
 )
 from config.batch_pipeline_empty_asr import safety_net_enabled
 from config.batch_pipeline import (
@@ -48,6 +47,7 @@ from utils.batch_pipeline import leaf_timings
 from diarizer.batch_dispatch_vad import MAX_LOOKAHEAD_AUDIO_SECONDS, DispatchVad
 from diarizer import asr_spend
 from diarizer.batch_pipeline_phrase_boost import biasing_for
+from config.stt_provider_policy import cohere_batch_serves
 from utils.batch_pipeline.capacity import within_unit_ceiling
 from utils.batch_pipeline.contracts import (
     WorkItem,
@@ -401,7 +401,7 @@ class PipelineWorker:
         self._lock = gpu_lock if gpu_lock is not None else _GPU_CHAIN_LOCK
         self._unavailable = False
         self.timings = timings or StageTimings()
-        self.counts = {'items': 0, 'reused_live': 0, 'silence': 0, 'failed': 0, 'left_context': 0}
+        self.counts = {'items': 0, 'reused_live': 0, 'silence': 0, 'failed': 0}
         # Same-owner predecessor tails for units whose speech starts at sample 0.
         # Capture stream of a decoded unit (see batch_pipeline_context.capture_stream).
         # Without it only conversation units have a stream.
@@ -409,7 +409,7 @@ class PipelineWorker:
         # Intake's resolved STT language of a decoded unit; None when unrecorded.
         self.language_of = language_of or (lambda item: None)
         self.left_context = LeftContextIndex(
-            max_seconds=max(self.config.asr_left_context_seconds, 8 if safety_net_enabled() else 0),
+            max_seconds=8 if safety_net_enabled() else 0,
             max_units=self.config.asr_left_context_units,
         )
         # Artifact IO only (fetch/decrypt/decode, encrypt/upload). Model calls,
@@ -637,42 +637,6 @@ class PipelineWorker:
         except Exception:
             pass  # Observability cannot change the diarization result.
         return (diarize or self.diarize)(samples)
-
-    def _with_left_context(self, state, clips):
-        """Prefix the first window with the predecessor's speech-run audio.
-
-        Only a unit whose VAD speech starts at sample 0 qualifies. Window core
-        ownership still starts at 0, so prefix words are never emitted.
-        """
-        item, samples = state['item'], state['samples']
-        first = clips[0]
-        if (
-            self.config.asr_left_context_seconds <= 0
-            or first.start != 0
-            or not isinstance(samples, np.ndarray)
-            or not starts_in_speech(state.get('vad_raw') or [])
-        ):
-            return clips
-        context, identity = self.left_context.lookup_with_identity(
-            item, len(samples) / SAMPLE_RATE, state.get('stream')
-        )
-        if context is None:
-            return clips
-        room = int((self.config.max_padded_seconds - first.duration) * SAMPLE_RATE)
-        if room <= 0:
-            return clips
-        context = context[-room:]
-        self.counts['left_context'] += 1
-        prefixed = Window(
-            first.segment_id,
-            np.concatenate([context.astype(samples.dtype, copy=False), first.samples]),
-            -len(context) / SAMPLE_RATE,
-            first.core_start,
-            first.core_end,
-            identity,
-            True,
-        )
-        return [prefixed, *clips[1:]]
 
     def process_batch(
         self, items: Sequence[WorkItem], *, authorize_dispatch=None, dispatch_receipts=None
@@ -1059,8 +1023,12 @@ class PipelineWorker:
                     clips = self.timings.call(
                         'windows', lambda: list(speech_windows(item, samples, spans, self.config))
                     )
-                    shapes[item.segment_id]['windows'] = len(clips)
                     speech_spans = vad_speech_spans(spans, len(samples))
+                    # Padding can turn a sub-sample VAD hit into a nonempty window.
+                    # Never dispatch that audio to Cohere, even for empty-ASR recovery.
+                    if self.config.words == 'cohere2' and not speech_spans:
+                        clips = []
+                    shapes[item.segment_id]['windows'] = len(clips)
                     state: dict[str, Any] = {
                         'item': item,
                         'samples': samples,
@@ -1088,6 +1056,8 @@ class PipelineWorker:
                             # Keep encrypted audio for independent recovery; this
                             # is not evidence of an empty recognizer response.
                             raise BatchValidationError(ValidationReason.UNSUPPORTED_LANGUAGE)
+                    elif self.config.words == 'cohere2' and clips and not cohere_batch_serves(state['stt_language']):
+                        raise BatchValidationError(ValidationReason.UNSUPPORTED_LANGUAGE)
                     if not clips:
                         self.counts['silence'] += 1
                         continue
@@ -1124,18 +1094,10 @@ class PipelineWorker:
                     self.left_context.remember(
                         state['item'], state['samples'], state.get('vad_raw') or [], state.get('stream')
                     )
-            attached = self.counts['left_context']
             for state in states.values():
                 clips = state.pop('asr_clips', None)
-                if not clips or state['item'].segment_id in failed:
-                    continue
-                windows.extend(self._with_left_context(state, clips))
-            if self.counts['left_context'] > attached:
-                logger.info(
-                    'event=batch_asr_left_context units=%d attached=%d',
-                    len(items),
-                    self.counts['left_context'] - attached,
-                )
+                if clips and state['item'].segment_id not in failed:
+                    windows.extend(clips)
 
             batches = list(pack_windows(windows, self.config))
 
@@ -1252,6 +1214,9 @@ class PipelineWorker:
                     if len(dispatch_outcomes) == len(batch) and dispatch_outcomes[position] == 'words':
                         primary_spend.setdefault(window.segment_id, []).append((dispatch_outcomes, position))
                     try:
+                        if isinstance(hypothesis, BatchValidationError):
+                            # One malformed alignment cannot discard another owner's words.
+                            raise hypothesis
                         checked_words = bounded_window_words(hypothesis, window.duration)
                         for word in checked_words:
                             start, end = [t + window.start for t in word['timestamp']]
@@ -1550,7 +1515,7 @@ class PipelineWorker:
                         record_unit_diarization(
                             'silence' if state['silence'] else 'skipped_single' if (single) else 'diarized',
                             diarization.get('turns') if isinstance(diarization, dict) else None,
-                            flight_batching=self.config.flight_batching,
+                            flight_batching=self.flight is not None,
                         )
                     if not item.shadow and cap_dispatch_enabled(item.owner_id, 'batch'):
                         payload['cap_dispatch'] = {

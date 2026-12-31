@@ -5,9 +5,13 @@ the engine pin and the Go hand-off are synthetic.
 """
 
 from copy import deepcopy
+from random import Random
 from types import SimpleNamespace
+from typing import get_args
 from unittest.mock import AsyncMock, Mock
+from uuid import UUID
 
+from fastapi.responses import JSONResponse
 from google.api_core.exceptions import Aborted, InvalidArgument
 import pytest
 
@@ -24,8 +28,10 @@ from tests.unit.test_processing_backlog_reservation import (  # noqa: F401
     source_path,
     worker_reservation,
 )
-from utils import processing_backlog, processing_backlog_worker as worker
-from utils.batch_pipeline import cap_hold_admission, intake
+from utils import executors, processing_backlog, processing_backlog_worker as worker
+from utils.batch_pipeline import cap_hold_admission, held_live_gap, intake
+from utils.batch_pipeline.intake_support import UnavailableBranch, sync_unavailable_response
+from utils.sync import capture_receipt_telemetry
 
 
 @pytest.fixture
@@ -323,3 +329,81 @@ async def test_a_live_owned_file_off_go_is_passed_over_and_the_next_one_waits_fo
     await release.sweep(10 * MINUTE)
     assert release.handed == ['live'] and release.newest['state'] == 'held'
     assert release.choice['remaining'] == 18.0
+
+
+def test_every_unavailable_branch_has_an_explicit_held_decision():
+    # A missing retry entry would be invisible to a response-only test.
+    assert set(get_args(UnavailableBranch)) == cap_hold_admission.UNAVAILABLE_OUTCOMES.keys()
+
+
+@pytest.mark.parametrize('branch', get_args(UnavailableBranch))
+async def test_only_definitive_refusals_release_the_held_reservation(release, monkeypatch, branch):
+    response = sync_unavailable_response(branch)
+    monkeypatch.setattr(intake, 'accept_upload', AsyncMock(return_value=response))
+    monkeypatch.setattr(held_live_gap, 'look', AsyncMock())
+    result = await cap_hold_admission.admit_held(UID, SimpleNamespace(id='newest'), release.newest)
+    if branch in {'go_record_target', 'go_missing_target', 'go_unsupported_target', 'python_prior_content'}:
+        assert result.outcome == 'deferred'
+    elif branch == 'python_intake_refused':
+        assert result.outcome == 'waiting'
+    else:
+        assert result.outcome == 'retry'
+
+
+async def test_seeded_release_preserves_audio_and_charges_only_the_handoff(release, monkeypatch):
+    # Use the real worker, admission, recovery claim and fenced checkpoints. Keep
+    # the lease heartbeat off the clock by doing all executor work inline.
+    rng = Random(30529)
+    monkeypatch.setattr(executors, 'run_blocking', worker.run_blocking)
+    monkeypatch.setattr(worker.cap_hold_recovery, 'run_blocking', worker.run_blocking)
+    monkeypatch.setattr(store, 'uuid4', lambda: UUID(int=rng.getrandbits(128)))
+    monkeypatch.setattr(worker.cap_hold, 'uuid4', lambda: UUID(int=rng.getrandbits(128)))
+    release.unsure['on'] = True
+    choice = release.choice
+    attempts = []
+
+    async def accept(**kwargs):
+        attempts.append(kwargs['conversation_id'])
+        return response
+
+    monkeypatch.setattr(intake, 'accept_upload', accept)
+    # A marker from a newer deployment must be as safe as a known transient refusal.
+    unknown = sync_unavailable_response()
+    capture_receipt_telemetry.mark(unknown, reason='sync_batch_unavailable', branch='future_refusal')
+    retries = [unknown, sync_unavailable_response('go_receipt_unfinished'), sync_unavailable_response()]
+    rng.shuffle(retries)
+    waits = 0
+    for retry in retries:
+        # A retry of a retry must keep the same reservation and never debit twice.
+        for response in (retry, retry):
+            assert await worker.run(UID, continuation=True, max_items=1) is False
+            assert choice['reserved']['id'] == 'newest'
+            assert choice['remaining'] == 17 and choice['release_day_units'] == 4
+            assert choice['release_priority_units'] == 0
+            assert choice['lease_until'] == release.newest['lease_until'] == 0
+            assert release.newest['state'] == 'held'
+        response = sync_unavailable_response('python_intake_refused')
+        assert await worker.run(UID, continuation=True, max_items=1) is False
+        release.untouched()
+        until = release.clock['now'] + 600 * 2**waits
+        waits += 1
+        assert choice['intake_wait'] == {'count': waits, 'until': until}
+        release.clock['now'] = until - rng.randint(1, 599)
+        assert await worker.run(UID, continuation=True, max_items=1) is False
+        assert attempts == ['newest'] * (3 * waits)
+        release.clock['now'] = until
+
+    # The target is permanently gone. Refund the hold, leave its audio in place
+    # and let the next file through on the next turn.
+    response = sync_unavailable_response('go_missing_target')
+    assert await worker.run(UID, continuation=True, max_items=1) is True
+    release.untouched()
+    response = JSONResponse(status_code=202, content={'status': 'queued'})
+    await release.sweep()
+    assert attempts == ['newest'] * (3 * waits + 1) + ['live']
+    assert release.newest['state'] == 'held' and release.older['state'] == 'batch_admitted'
+    assert choice['remaining'] == 18 and choice['release_day_units'] == 3
+    assert choice['release_priority_units'] == 0.5
+    assert choice['reserved'] == choice['intake_wait'] == {}
+    assert choice['state'] == 'waiting_choice'
+    worker.cap_hold_recovery._erase.assert_not_called()

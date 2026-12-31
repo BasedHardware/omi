@@ -178,7 +178,7 @@ marks update-policy. A route graduates in the PR that deletes its handler, after
 - There is no inverse to Python. `wave_plan.py plan` and `canary.py plan` refuse
   `--to-weight` below 100 for a graduated route and for a wave that holds one. Roll back apid
   (the previous image), or revert the deletion and deploy `backend` before moving the map.
-- A wave is one URL-map rule, so waves 2A, 2B, 2C and 2E also lose the planner inverse for
+- A wave is one URL-map rule, so waves 2A, 2B, 2C, 2D and 2E also lose the planner inverse for
   their other routes until the graduated ones have a rule of their own. A `gate` `ROLLBACK`
   on those waves cannot be planned.
 - `wave_plan.py restore` (back to the pre-conversion map) refuses a saved map that would send
@@ -187,6 +187,34 @@ marks update-policy. A route graduates in the PR that deletes its handler, after
   change is made there and in Go.
 - The dev project's own Python backend and local Python return 404 or 405 for these routes.
   The public api.omiapi.com host forwards to the production load balancer.
+- Wave 2B `GET /v1/candidates/control` and `GET /v1/static-map` graduated on `2026-12-30`
+  (`SCA-10339` comment `01a2c867-16db-7574-a254-da002e67e9b9`): `6/6` ready `apid` pods serving
+  `1d988d65ba64` (`sha256:3368fcd9030b1df7a64cd9c35921ddef382a77c3e044364125e06df0257a47ed`,
+  including `#31632`) ran cleanly at 100% for over 4 hours (`2026-12-30T15:00Z`–`19:22Z`,
+  exceeding the 2 h Tier-1 window) with zero `5xx` responses (`p99 = 100 ms` on
+  `/v1/candidates/control`, `p99 = 900 ms` on `/v1/static-map`, well within Wave 2B's
+  `20000 ms` SLO) and zero matching `GET` requests on Cloud Run `backend`.
+- On 2026-12-31 (SCA-10339), four more GETs graduated. The live URL map sent them
+  directly to apid at priorities 110 and 190. Its last recorded change was 2026-12-26.
+  All six ready pods reported `sha256:901d1c5dfefcc605aeaf5fb85742fd8c21d1b9cbfb2155f55cb5ae4ccfd67414`
+  at 06:29 UTC. Cloud Run `backend` logged no matching GETs from 02:00 to 06:25 UTC.
+  For the 72 hours ending at 06:25 UTC, apid had no observed 5xx on these routes.
+  Wave 2B p99 was 49.75 ms for `/v1/goals/canonical/list` and 472.5 ms for
+  `/v1/daily-summaries/{summary_id}/shared` (20,000 ms cap). Wave 2E p99 was
+  92.5 ms for `/v1/goals/{goal_id}` and 49.65 ms for `/v2/chat-sessions/{session_id}`
+  (1,000 ms cap). Only the shared recap had a sample in the final four hours (p99 99.5 ms).
+- Wave 2D `POST /v1/action-items/restore-legacy-conversation-items` graduated on
+  `2026-12-31` (SCA-10339). The Go handler validates the query and returns the same inert
+  receipt. From `2026-12-28T05:45Z` to `2026-12-31T06:45Z`, apid recorded zero `5xx`
+  responses and p95/p99 of 5 ms (1,000 ms cap). Cloud Run recorded no matching requests
+  on `backend` or `desktop-backend`. At readback the rule sent 100% to apid, with 6/6
+  ready on `63253c49980f` (`sha256:901d1c5dfefcc605aeaf5fb85742fd8c21d1b9cbfb2155f55cb5ae4ccfd67414`).
+  The previous image (`1eff1700b5f5`) passed the live map's rollback guard.
+- Wave 2B `GET /v1/action-items/shared/{token}` (SCA-10339): the production URL map sent
+  the preview directly to apid. In the 72 hours ending `2026-12-31T07:00Z`, apid recorded
+  no `5xx` responses and p95/p99 were 160/232 ms (p99 limit 20000 ms). Cloud Logging
+  showed no matching Cloud Run `backend` GETs from `2026-12-28T06:00Z` through that cutoff.
+  Python still creates and accepts shares. The separate desktop deprecation handler returns 410.
 
 ## Domain-unit waves
 
@@ -1215,9 +1243,16 @@ more than 90 templates, 900 rules or 900 predicates.
 
 This is an offline candidate only. Zero moves on samples cannot establish 24-hour coverage
 or HTTP 404 behavior. Release must verify complete 24-hour coverage, validate the map with
-Google, and retain the saved map for fingerprint-checked `restore`. The existing install guard
-still refuses an apid default until it can prove unit coverage for a default route. Do not
-apply this candidate or bypass the guard. Python backfills remain open.
+Google, and retain the saved map for fingerprint-checked `restore`. Check the rendered release against the same inventories:
+
+```sh
+python3 wave_plan.py guard "$D/candidate.json" "$D/apid.yaml" --apid "$D/go.json" --python "$D/python.json"
+```
+
+For an apid default the guard regenerates the Python exceptions and checks routed units
+against the rendered allowlist. Missing dumps fail closed. The install workflow still needs
+to supply both dumps before the flip. Do not apply this candidate or bypass the guard.
+Python backfills remain open.
 
 `graduate.py list` shows every route. The weight is the highest observed slice, including
 wave query predicates. It does not prove whole-route graduation. Supply `--revision SHA`

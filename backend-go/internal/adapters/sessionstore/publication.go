@@ -23,7 +23,11 @@ const publicationTargetsSQL = `SELECT uid, session_id FROM session_publication_t
 
 // PublicationTargets lists sessions due for publication.
 func (s *Store) PublicationTargets(ctx context.Context, now time.Time, limit int) ([]PublicationTarget, error) {
-	rows, err := s.pool.Query(ctx, publicationTargetsSQL, now, limit)
+	query := publicationTargetsSQL
+	if s.RecordingReads {
+		query = recordingTargets
+	}
+	rows, err := s.pool.Query(ctx, query, now, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -110,6 +114,15 @@ func (s *Store) Publish(ctx context.Context, a queue.Admitting, id string, now t
 	}
 	// An unacknowledged placeholder still needs recovery before empty cleanup.
 	recoverEmpty := row.Kind == session.ExternalUpload && attempted && row.ConversationID == ""
+	if s.RecordingReads && row.DrainedEmpty && row.ConversationID == "" && !attempted {
+		var failed bool
+		if err = s.pool.QueryRow(ctx, "SELECT EXISTS(SELECT FROM session_chunks WHERE uid=$1 AND session_id=$2 AND state='failed')", row.UID, id).Scan(&failed); err != nil {
+			return err
+		}
+		if failed {
+			return s.initialize(ctx, a, row, attempted, writer)
+		}
+	}
 	if row.DrainedEmpty && !recoverEmpty {
 		return s.discardEmpty(ctx, a, id, writer)
 	}
@@ -194,6 +207,11 @@ func (s *Store) attemptInitialization(ctx context.Context, a queue.Admitting, ro
 		}
 		current.Metadata, current.DeviceTarget, current.DeviceUnsavedSince = row.Metadata, row.DeviceTarget, row.DeviceUnsavedSince
 		row = current
+	}
+	if s.RecordingReads {
+		if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM session_chunks c JOIN queue_tenants t ON t.uid=c.uid COLLATE "default" WHERE c.uid=$1 AND c.session_id=$2 AND `+heldChunk+`)`, row.UID, row.ID).Scan(&row.AllowanceHeld); err != nil {
+			return err
+		}
 	}
 	err = initializeTarget(ctx, tx, a, row, attempted, writer)
 	if err == nil {
@@ -432,50 +450,6 @@ func (s *Store) afterFlush(ctx context.Context, a queue.Admitting, row session.S
 	if offer {
 		s.Audio.OfferAudio(ctx, a, AudioTarget{UID: row.UID, ID: row.ID, Revision: row.Revision, Published: now})
 	}
-}
-
-type emptyDiscarder interface {
-	DiscardEmpty(context.Context, queue.Admitting, session.Session) error
-}
-
-// discardEmpty removes a processing placeholder after all chunks finish
-// without text. A real deletion remains a separate admission tombstone.
-func (s *Store) discardEmpty(ctx context.Context, a queue.Admitting, id string, writer session.ConversationWriter) (err error) {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer rollbackSession(ctx, tx, &err)
-	// Lock before reading. A read that waited for a joining chunk would still see
-	// the chunks from before it, and close the session over that chunk.
-	if _, err = tx.Exec(ctx, "SELECT FROM sessions WHERE uid=$1 AND session_id=$2 FOR NO KEY UPDATE", a.Tenant(), id); err != nil {
-		return err
-	}
-	row, _, err := readSession(ctx, tx, a.Tenant(), id, true)
-	if err != nil || !row.DrainedEmpty || !row.DeletedAt.IsZero() || row.Empty {
-		return err
-	}
-	if row.ConversationID != "" {
-		discard, ok := writer.(emptyDiscarder)
-		if !ok {
-			return session.ErrInvalid
-		}
-		err = discard.DiscardEmpty(ctx, a, row)
-		if errors.Is(err, session.ErrDeleted) {
-			if err = endLost(ctx, tx, row, err); err != nil {
-				return err
-			}
-			return tx.Commit(ctx)
-		}
-		if err != nil {
-			return err
-		}
-	}
-	_, err = tx.Exec(ctx, "UPDATE sessions SET empty_at=clock_timestamp(),conversation_id=NULL WHERE uid=$1 AND session_id=$2", row.UID, id)
-	if err != nil {
-		return err
-	}
-	return s.commitEmpty(ctx, tx, a, row)
 }
 
 func markSessionDeleted(ctx context.Context, tx pgx.Tx, uid, id string) error {

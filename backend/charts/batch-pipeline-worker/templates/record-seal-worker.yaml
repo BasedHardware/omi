@@ -72,7 +72,12 @@ spec:
             {{- else }}
             - {name: RECORD_SEAL_REPAIR_FRESH_ENABLED, value: {{ if hasKey .Values.recordSealRepair "freshEnabled" }}{{ .Values.recordSealRepair.freshEnabled | quote }}{{ else }}"true"{{ end }}}
             {{- end }}
+            - {name: GO_RECORDING_STATE_READS, value: {{ .Values.GO_RECORDING_STATE_READS | quote }}}
+            - {name: GO_OWNER_RETRY, value: {{ .Values.GO_OWNER_RETRY | quote }}}
+            - {name: GO_RECORD_SEAL, value: {{ .Values.GO_RECORD_SEAL | quote }}}
             - {name: GO_RECORDING_SHADOW, value: {{ .Values.GO_RECORDING_SHADOW | quote }}}
+            - {name: SYNC_PART_CUSTODY, value: {{ .Values.SYNC_PART_CUSTODY | quote }}}
+            - {name: SYNC_PART_TRANSCRIBE, value: {{ .Values.SYNC_PART_TRANSCRIBE | quote }}}
             - {name: FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED, value: {{ .Values.firstWeekSummaryGuaranteeEnabled | quote }}}
             - {name: RECORD_SEAL_REPAIR_ENABLED, value: {{ .Values.recordSealWorker.runtimeEnabled | quote }}}
             - {name: RECORD_AUDIO_PARTIAL_ENABLED, value: {{ .Values.recordSealRules.partialEnabled | quote }}}

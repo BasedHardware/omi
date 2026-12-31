@@ -671,7 +671,12 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
         r'\n        {"name": "BATCH_PARKED_JOB_SWEEPER_ENABLED", "value": "true"},'
         r'\n        {"name": "DELETION_MARKER_FOUND_CACHE", "value": "false"},'
         r'\n        {"name": "BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED", "value": "true"},'
+        r'\n        {"name": "GO_RECORDING_STATE_READS", "value": "false"},'
+        r'\n        {"name": "GO_OWNER_RETRY", "value": "false"},'
         r'\n        {"name": "GO_RECORDING_SHADOW", "value": "false"},'
+        r'\n        {"name": "SYNC_PART_CUSTODY", "value": "false"},'
+        r'\n        {"name": "SYNC_PART_TRANSCRIBE", "value": "false"},'
+        r'\n        {"name": "GO_RECORD_SEAL", "value": "false"},'
         r'\n        {"name": "BPP_FENCE_PRECONDITION_EXEMPT", "value": "true"},'
         r'\n        {"name": "LISTEN_LIFECYCLE_EPOCH", "value": "on"},'
         r'\n        {"name": "PUSHER_CREATOR_FILTER_FIRST", "value": "true"},'
@@ -777,10 +782,8 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
                 'DREAM_AGENT_ELIGIBILITY',
                 'DREAM_ON_DEMAND_ENABLED',
                 'DEMAND_PROCESSING_ENABLED',
-                'DEMAND_PROCESSING_LAZY_ENABLED',
                 'DEMAND_PROCESSING_TOOL_ENABLED',
                 'DEMAND_PROCESSING_SURFACE_REPORTING_ENABLED',
-                'DEMAND_PROCESSING_PERCENT',
                 'CONVERSATION_RELEVANCE_JEV_PERCENT',
             )
         )
@@ -804,9 +807,7 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
     )
     payload = re.sub(
         r'("backend(?:-sync|-sync-backfill|-integration)?":\s*\{.*?"env":\s*\[)',
-        r'\1\n        {"name": "BATCH_PIPELINE_SHADOW_PERCENT", "value": "0"},'
-        r'\n        {"name": "BATCH_PIPELINE_SHADOW_PAID_RECOVERY_PER_HOUR", "value": "200"},'
-        r'\n        {"name": "BATCH_CONTROL_CANDIDATE_FANOUT", "value": "16"},'
+        r'\1\n        {"name": "BATCH_CONTROL_CANDIDATE_FANOUT", "value": "16"},'
         r'\n        {"name": "BATCH_ADMISSION_PARALLEL_CALLS", "value": "true"},'
         r'\n        {"name": "BATCH_PIPELINE_IDLE_POLL_MAX_SECONDS", "value": "10"},',
         payload,

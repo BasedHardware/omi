@@ -597,7 +597,7 @@ def test_lazy_effects_near_deadline_wait_for_late_hold_receipt(state, monkeypatc
     monkeypatch.setattr(processor, 'apply_settled_enrichment', apply)
     monkeypatch.setattr(lazy_enrichment.conversations_db, 'record_demand_enrichment_checkpoint', checkpoint)
     monkeypatch.setenv('DEMAND_PROCESSING_ENABLED', 'true')
-    monkeypatch.setenv('DEMAND_PROCESSING_PERCENT', '100')
+    monkeypatch.setenv('DEMAND_PROCESSING_UID_ALLOWLIST', 'user-1')
     from utils.conversations import demand_processing
 
     monkeypatch.setattr(demand_processing, 'admit', lambda *_a, **_k: True)

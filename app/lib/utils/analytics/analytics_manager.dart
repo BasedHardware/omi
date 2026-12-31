@@ -452,20 +452,20 @@ class AnalyticsManager {
         } catch (_) {}
       });
 
-  setPeopleValues() {
-    _setUserPropertiesBatch({
-      'Notifications Enabled': _preferences.notificationsEnabled,
-      'Location Enabled': _preferences.locationEnabled,
-      'Apps Enabled Count': _preferences.enabledAppsCount,
-      'Apps Integrations Enabled Count': _preferences.enabledAppsIntegrationsCount,
-      'Speaker Profile': _preferences.hasSpeakerProfile,
-      'Calendar Enabled': _preferences.calendarEnabled,
-      'Primary Language': _preferences.userPrimaryLanguage,
-      'Authorized Storing Recordings': _preferences.permissionStoreRecordingsEnabled,
-      if (PlatformService.isIOS || PlatformService.isAndroid)
-        'auto_sync_offline_recordings': _preferences.autoSyncOfflineRecordings,
-    });
-  }
+  void setPeopleValues() => _setUserPropertiesBatch(_peopleValues());
+
+  Map<String, dynamic> _peopleValues() => {
+        'Notifications Enabled': _preferences.notificationsEnabled,
+        'Location Enabled': _preferences.locationEnabled,
+        'Apps Enabled Count': _preferences.enabledAppsCount,
+        'Apps Integrations Enabled Count': _preferences.enabledAppsIntegrationsCount,
+        'Speaker Profile': _preferences.hasSpeakerProfile,
+        'Calendar Enabled': _preferences.calendarEnabled,
+        'Primary Language': _preferences.userPrimaryLanguage,
+        'Authorized Storing Recordings': _preferences.permissionStoreRecordingsEnabled,
+        if (PlatformService.isIOS || PlatformService.isAndroid)
+          'auto_sync_offline_recordings': _preferences.autoSyncOfflineRecordings,
+      };
 
   void setSubscriptionTier(String tier) => setUserProperty('Subscription Tier', tier);
 
@@ -627,13 +627,13 @@ class AnalyticsManager {
       } catch (_) {
         return;
       }
-      _instance.setPeopleValues();
       _setUserPropertiesBatch({
+        ..._peopleValues(),
+        ..._nameAndEmail(),
         if (authMethod != null) 'auth_method': authMethod,
         if (userCreatedAt != null) 'user_created_at': userCreatedAt.toUtc().toIso8601String(),
         'user_role': userRole,
       });
-      setNameAndEmail();
     });
   }
 
@@ -650,9 +650,9 @@ class AnalyticsManager {
     unawaited(_clearPersonPropertyCache());
   }
 
-  void setNameAndEmail() {
-    _setUserPropertiesBatch({'\$name': _preferences.fullName, '\$email': _preferences.email});
-  }
+  void setNameAndEmail() => _setUserPropertiesBatch(_nameAndEmail());
+
+  Map<String, dynamic> _nameAndEmail() => {'\$name': _preferences.fullName, '\$email': _preferences.email};
 
   /// Off-path refresh updates the account's Omi flag snapshot.
   /// Set [requireSuccessfulReload] when a cached answer cannot authorize the operation.
@@ -3098,8 +3098,8 @@ class AnalyticsManager {
   }
 
   void connectDevicePageOpened() => const TypedEvents().emit(const ConnectDevicePageOpened());
-
-  void getOmiDeviceClicked() => const TypedEvents().emit(const GetOmiDeviceClicked());
+  void getOmiDeviceClicked({required GetOmiDeviceClickedSource source}) =>
+      const TypedEvents().emit(GetOmiDeviceClicked(source: source));
 
   void connectionGuideOpened() => const TypedEvents().emit(const ConnectionGuideOpened());
 

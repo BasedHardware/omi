@@ -119,6 +119,16 @@ envFrom:
 runtimeConfigMapName: dev-omi-backend-config
 
 env:
+  - name: SYNC_PART_CUSTODY
+    value: "false"
+  - name: SYNC_PART_TRANSCRIBE
+    value: "false"
+  - name: GO_RECORDING_STATE_READS
+    value: "false"
+  - name: GO_OWNER_RETRY
+    value: "false"
+  - name: GO_RECORD_SEAL
+    value: "false"
   - name: GO_RECORDING_SHADOW
     value: "false"
   # SCA-6184 cutover (matches the runtime_env overlay). Rollback: set "(default)", never delete.
@@ -226,16 +236,12 @@ env:
     value: "false"
   - name: DEMAND_PROCESSING_ENABLED
     value: "false"
-  - name: DEMAND_PROCESSING_LAZY_ENABLED
-    value: "false"
   - name: DEMAND_PROCESSING_TOOL_ENABLED
     value: "false"
   - name: DEMAND_PROCESSING_SURFACE_REPORTING_ENABLED
     value: "false"
   - name: DEMAND_PROCESSING_UID_ALLOWLIST
     value: ""
-  - name: DEMAND_PROCESSING_PERCENT
-    value: "0"
   - name: PLAYBACK_ON_DEMAND_ENABLED
     value: "true"
   - name: AUDIO_ARCHIVE_LIVE_ENABLED

@@ -7,7 +7,7 @@ from google.api_core.exceptions import DeadlineExceeded
 from database import conversation_list_bookmarks, mcp_conversation_pages
 from utils.conversations import media_disclosure
 from utils.mcp_server.handlers import conversations
-from utils.other.list_budget import ListReadBudget
+from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted
 
 
 def test_search_disclosure_budget_is_separate_from_list_routes(monkeypatch):
@@ -38,14 +38,18 @@ def test_search_disclosure_budget_is_separate_from_list_routes(monkeypatch):
 @pytest.mark.parametrize(
     'route,remaining,expected',
     [
-        ('mcp-search-conversations', 10, 4),
-        ('mcp-search-conversations', 6, 4),
-        ('mcp-search-conversations', 5, 3),
+        ('mcp-search-conversations', 10, 2),
+        ('mcp-search-conversations', 6, 2),
+        ('mcp-search-conversations', 5, 2),
         ('mcp-search-conversations', 4, 2),
         ('mcp-search-conversations', 3, 2),
         ('mcp-search-conversations', 2, 2),
         ('mcp-search-conversations', 1.5, 1.5),
         ('developer-conversations', 10, 4),
+        ('mcp_conversations', 10, 4),
+        ('mcp_conversations', 5, 3),
+        ('mcp_conversations', 1, 1),
+        ('conversations', 10, 2),
         ('', 10, 2),
         ('mcp', 10, 2),
     ],
@@ -75,6 +79,25 @@ def test_disclosure_retry_deadline_fails_closed(monkeypatch, route, remaining, e
     assert budget.docs_scanned == 4
 
 
+def test_exhausted_search_budget_stops_before_retry(monkeypatch):
+    now = 0.0
+    budget = ListReadBudget(route='mcp-search-conversations', deadline_monotonic=2, clock=lambda: now)
+    client = MagicMock()
+    monkeypatch.setattr(media_disclosure, 'get_firestore_client', lambda: client)
+
+    def expire(refs, **kwargs):
+        nonlocal now
+        now = 2
+        raise DeadlineExceeded('first')
+
+    client.get_all.side_effect = expire
+    rows = [{'id': 'card', 'v3_recording_ids': ['recording']}]
+    with pytest.raises(ListReadBudgetExhausted):
+        media_disclosure.visible_cards('owner', rows, owner=True, budget=budget)
+    client.get_all.assert_called_once()
+    assert budget.docs_scanned == 2
+
+
 @pytest.mark.parametrize('retry', [False, True])
 def test_disclosure_success_still_checks_card_deletion(monkeypatch, retry):
     client = MagicMock()
@@ -90,5 +113,5 @@ def test_disclosure_success_still_checks_card_deletion(monkeypatch, retry):
     rows = [{'id': 'card', 'v3_recording_ids': ['recording']}]
     assert media_disclosure.visible_cards('owner', rows, owner=True, budget=budget) == []
     deleted.assert_called_once_with('owner', {'card'}, client=client, budget=budget)
-    assert [call.kwargs['timeout'] for call in client.get_all.call_args_list] == ([2, 4] if retry else [2])
+    assert [call.kwargs['timeout'] for call in client.get_all.call_args_list] == ([2, 2] if retry else [2])
     assert budget.docs_scanned == (4 if retry else 2)

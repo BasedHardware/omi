@@ -2,8 +2,8 @@
   "max_slow_suite_count": 19,
   "slow_suites": {
     "MemoryAtlasPerformanceHarnessTests": {
-      "reason": "Performance harness: XCTest measure blocks run ten iterations; occupies a solo worker for minutes and is the dominant batch-timeout risk.",
-      "evidence": "122s isolated on CI run 34297065235 (Xcode 16.4, 3 cores); ~245s in earlier cold-cache runs"
+      "reason": "Performance harness: lays out a 2,400-node graph in a debug build. Its XCTest measure blocks are gone, so re-measure before removing this entry.",
+      "evidence": "122s isolated on CI run 34297065235 (Xcode 16.4, 3 cores), measured with the two measure blocks"
     },
     "ChatTranscriptGestureHarnessTests": {
       "reason": "Gesture harness with long-running tests; occupied a worker for over 1.5 min on CI and forced batch fallbacks.",

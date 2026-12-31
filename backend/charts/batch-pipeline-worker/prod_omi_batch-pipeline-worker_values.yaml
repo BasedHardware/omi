@@ -1,4 +1,9 @@
+GO_RECORDING_STATE_READS: "false"
+GO_OWNER_RETRY: "false"
+GO_RECORD_SEAL: "false"
 GO_RECORDING_SHADOW: "false"
+SYNC_PART_CUSTODY: "false"
+SYNC_PART_TRANSCRIBE: "false"
 enabled: true
 firstWeekSummaryGuaranteeEnabled: false
 podLabels:
@@ -114,7 +119,6 @@ t4Fallback:
   # Image-only rolls preserve stale env. Reconcile both bindings before scaling.
   # The fallback has its own live scope and read/backfill policy.
   preserveLiveEnv:
-    - BATCH_PIPELINE_SHADOW_LANGUAGE_ONLY
     - UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED
     - UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS
 # SCA-5987 (David, 2026-12-17): every primary worker also serves live
@@ -160,7 +164,6 @@ worker:
     - BATCH_PIPELINE_PROTECTED_CAPTURED_SINCE
     - BATCH_PIPELINE_UID_ALLOWLIST
     - FIRESTORE_READ_LEVERS
-    - BATCH_PIPELINE_SHADOW_PERCENT
     - BATCH_PIPELINE_MERGE_STALE_HEAD_UID_ALLOWLIST
     - RECORD_SEAL_REPAIR_FRESH_ENABLED
     - BATCH_PIPELINE_PROTECTED_SHARE_ENABLED
@@ -225,14 +228,6 @@ worker:
   stageProfilingEnabled: true
   # #24213 IO 5 did not run in qualification (NO-GO 2026-11-01); hold the prior 3.
   ioConcurrency: 3
-  # Batch quality shadow at 25% (lead 2026-10-29, retro ruling "shadow 25% first").
-  # Matches the four Cloud Run roles; paid recovery keeps the 200/h base cap
-  # (lead ruling 12:15Z reversing the #23964 zero pin).
-  # Retired 2026-11-28 (David, card:prod-shadows-settled-retire-the-dead): batch serves
-  # at 100, so no non-serving owner remains to shadow. Rollback: 25.
-  shadowPercent: 0
-  shadowLanguageOnly: false
-  shadowPaidRecoveryPerHour: 200
   shadowRecoveryApiUrl: "https://backend-integration-hhibjajaja-uc.a.run.app"
   # Same flag store as the serving roles (deploy/runtime_env/prod.overlay.yaml), so a
   # commit_wake rule admits an owner on the worker and on the serving backend alike.
@@ -254,12 +249,17 @@ worker:
   headPriorityEnabled: true
   workerSilenceDispositionEnabled: true
   correctnessMetricsEnabled: true
+# SCA-9924. Release enables this on a worker train after contract 2 is enforced.
+# Repair and sweeper share one selector. Pushd live custody has a separate gate.
+recordProducerProof:
+  coverage: "pusher,pushd"
 # Seal repair runs in prod (lead2 2026-11-04 3b814c; omi-b3 c089a2). Committed here so a CI worker roll
 # keeps it on: the chart default (suspend: true, empty serverFlags) re-suspended repair on every roll.
 # serverFlags is the complete serving-role policy env (empty or invalid refuses IO). UID allowlists stay out of
 # git on purpose: batch is 100% and the final-pass allowlist only scopes one account's repair-time policy.
 # Rollback: recordSealRepair.suspend: true.
 recordSealRepair:
+  playbackIndexReadDerive: "shadow"
   # The separate projection rollout owns the queue consumer.
   projectionStandalone: true
   suspend: false

@@ -1,0 +1,127 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-calendar/meetings/gone": {
+        "fields": {
+          "calendar_event_id": {
+            "stringValue": "gone"
+          },
+          "calendar_source": {
+            "stringValue": "ios_calendar"
+          },
+          "start_time": {
+            "timestampValue": "2026-01-03T10:00:00Z"
+          },
+          "title": {
+            "stringValue": "gone"
+          }
+        }
+      },
+      "users/uid-test-calendar/meetings/live": {
+        "fields": {
+          "calendar_event_id": {
+            "stringValue": "live"
+          },
+          "calendar_source": {
+            "stringValue": "ios_calendar"
+          },
+          "start_time": {
+            "timestampValue": "2026-01-03T10:00:00Z"
+          },
+          "title": {
+            "stringValue": "live"
+          }
+        }
+      },
+      "users/uid-test-calendar/meetings/other": {
+        "fields": {
+          "calendar_event_id": {
+            "stringValue": "other"
+          },
+          "calendar_source": {
+            "stringValue": "macos_calendar"
+          },
+          "start_time": {
+            "timestampValue": "2026-01-03T10:00:00Z"
+          },
+          "title": {
+            "stringValue": "other"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "calendar-meetings-reconcile",
+  "normalize": [],
+  "python": {
+    "commit": "dea4e815cfa15056fddbba212e40ba94f4e483f3",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "calendar-meetings.reconcile"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "removed": 1
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 6,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-calendar/meetings/gone": {
+        "fields": {
+          "calendar_event_id": {
+            "stringValue": "gone"
+          },
+          "calendar_source": {
+            "stringValue": "ios_calendar"
+          },
+          "removed_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "start_time": {
+            "timestampValue": "2026-01-03T10:00:00Z"
+          },
+          "title": {
+            "stringValue": "gone"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "calendar-meetings",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-calendar"
+      ]
+    ],
+    "json": {
+      "calendar_source": "ios_calendar",
+      "live_event_ids": [
+        "live"
+      ],
+      "window_end": "2026-01-04T00:00:00Z",
+      "window_start": "2026-01-02T00:00:00Z"
+    },
+    "method": "POST",
+    "path": "/v1/calendar/meetings/reconcile",
+    "query": []
+  }
+}

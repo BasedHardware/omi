@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import Any, Iterator
+from unittest.mock import Mock
 
 import pytest
 from fastapi import HTTPException
@@ -29,7 +30,7 @@ class _App:
         self.id = values.get('id', 'app-1')
         self.name = values.get('name', 'Test App')
         self.image = None
-        self.capabilities = []
+        self.capabilities = values.get('capabilities', [])
         self.private = False
         self.approved = True
         self.uid = None
@@ -41,6 +42,9 @@ class _App:
             triggers_on=None,
         )
         self.proactive_notification = None
+
+    def model_dump(self, *, mode: str) -> dict[str, Any]:
+        return {'capabilities': self.capabilities}
 
     def works_externally(self) -> bool:
         return False
@@ -62,7 +66,7 @@ def _loaded_oauth_router() -> Iterator[tuple[ModuleType, ModuleType, ModuleType]
     apps_db = _module('database.apps', get_app_by_id_db=lambda _app_id: {'id': 'app-1'})
     redis_db = _module(
         'database.redis_db',
-        enable_app=lambda _uid, _app_id, counted: None,
+        enable_app=Mock(),
     )
     apps = _module(
         'utils.apps',
@@ -149,6 +153,22 @@ def test_oauth_token_routes_auth_and_app_reads_to_owned_executors() -> None:
             (oauth.db_executor, oauth.get_available_app_by_id),
             (oauth.db_executor, oauth.is_user_app_enabled),
         ]
+
+
+def test_oauth_token_auto_enable_saves_requested_access() -> None:
+    with _loaded_oauth_router() as (oauth, _firebase_auth, apps_db):
+        oauth.is_user_app_enabled = lambda _uid, _app_id: False
+        apps_db.get_app_by_id_db = lambda app_id: {'id': app_id, 'capabilities': ['chat']}
+        asyncio.run(
+            oauth.oauth_token(
+                firebase_id_token='token',
+                app_id='app-1',
+                state='opaque',
+                csrf_token='matching-csrf-token',
+                oauth_csrf_cookie='matching-csrf-token',
+            )
+        )
+        oauth.enable_app.assert_called_once_with('user-1', 'app-1', True, {'capability:chat'})
 
 
 def test_oauth_token_verification_keeps_the_event_loop_responsive() -> None:

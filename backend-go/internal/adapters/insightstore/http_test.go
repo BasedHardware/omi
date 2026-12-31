@@ -309,3 +309,28 @@ func TestAdviceStoredID(t *testing.T) {
 	assertBody(t, f.request(t, testOwner, http.MethodPatch, path+"/doc", patch, 200), `"id":"stored"`)
 	f.request(t, testOwner, http.MethodPatch, path+"/invalid", patch, 404)
 }
+
+func TestAdvicePathOwnsMutationAndGraphDeleteLeavesAdvice(t *testing.T) {
+	t.Parallel()
+	f := fixture(t)
+	for _, id := range []string{"target", "sibling"} {
+		f.put(t, "advice/"+id, record{"id": "sibling", "content": id, "category": "other", "created_at": f.now, "updated_at": f.now, "is_read": false, "sentinel": id})
+	}
+	sibling := f.b.Raw.Doc("users/" + testOwner + "/advice/sibling")
+	before, err := sibling.Get(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.request(t, testOwner, http.MethodPatch, "/v1/advice/target", `{"is_read":true}`, 200)
+	target, err := f.b.Raw.Doc("users/" + testOwner + "/advice/target").Get(t.Context())
+	if err != nil || target.Data()["is_read"] != true || target.Data()["sentinel"] != "target" {
+		t.Fatalf("target: %v %v", target, err)
+	}
+	f.request(t, testOwner, http.MethodDelete, "/v1/advice/target", "", 200)
+	f.put(t, "knowledge_nodes/n", record{"id": "sibling"})
+	f.request(t, testOwner, http.MethodDelete, "/v1/knowledge-graph", "", 200)
+	after, err := sibling.Get(t.Context())
+	if err != nil || !before.UpdateTime.Equal(after.UpdateTime) || f.b.Exists(t, "users/"+testOwner+"/advice/target") {
+		t.Fatalf("wrong document changed: %v", err)
+	}
+}

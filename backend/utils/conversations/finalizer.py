@@ -27,6 +27,7 @@ from config.server_batch import no_live_audio_evidence
 from config.server_batch import proven_empty as server_batch_proven_empty
 from config.rollout_cohorts import warm_rollout_cohorts
 
+from utils.conversations import recording_state
 from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL
 from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_finalization
 from utils.sync.processing_hold import ProcessingDeferred
@@ -780,26 +781,6 @@ async def _finalize_admitted_conversation(
             or derived_disposition[0] == DerivedEffectsDisposition.TERMINAL_NO_DERIVED_EFFECTS
         )
         stage = 'derived_effects'
-        from utils.conversations.demand_processing import lazy_enrichment_enabled
-
-        # Keep this job on the eager path even after capture commits and a
-        # downstream failure forces another replay under a different rollout.
-        owns_capture = (
-            conversation_data.get(finalization_tasks.PENDING_JOB) == finalization_job_id
-            or conversation_data.get(finalization_tasks.CAPTURE_OWNER) == finalization_job_id
-            or getattr(conversation, '_pending_task_capture', None) == finalization_job_id
-        )
-        lazy_effects = (
-            not owns_capture
-            and lazy_enrichment_enabled(uid)
-            and not skip_derived_effects
-            and not conversation.discarded
-            and not is_server_minimum(conversation)
-        )
-        if lazy_effects:
-            from utils.sync.reprocess import mark_effects
-
-            await run_blocking(db_executor, mark_effects, uid, conversation_id, resolved_language)
         # Index enriched notes behind the winning claim, independently of apps.
         # Await fail-soft so worker exit cannot strand an embedding request.
         try:
@@ -820,7 +801,7 @@ async def _finalize_admitted_conversation(
                     'smart_merge'
                 ) != conversation_data.get('smart_merge'):
                     OMI_CONVERSATION_SUMMARY_VECTOR_UPSERTS_TOTAL.labels(outcome='skipped_stale').inc()
-                elif not lazy_effects:
+                else:
                     await run_blocking(lifecycle_executor(uid), _save_summary_vector_fail_soft, uid, latest)
         except Exception as error:
             OMI_CONVERSATION_SUMMARY_VECTOR_UPSERTS_TOTAL.labels(outcome='error').inc()
@@ -846,7 +827,7 @@ async def _finalize_admitted_conversation(
                 after_deadline=True,
             ):
                 await run_blocking(lifecycle_executor(uid), derived_effects[0])
-        elif not lazy_effects and not getattr(conversation, 'discarded', False):
+        elif not getattr(conversation, 'discarded', False):
             # A finalization job owns a durable lease. Keep canonical memory
             # extraction inside that lease so a temporary fail-closed gate
             # leaves the job retryable instead of dropping the source.
@@ -1059,7 +1040,7 @@ async def _load_admitted_conversation(
         logger.info('persisted conversation finalization fenced because row is missing')
         return ConversationFinalizationDisposition.fenced, None, None
 
-    if not python_owns_finalization(conversation_data):
+    if recording_state.owns_audio(conversation_data) or not python_owns_finalization(conversation_data):
         return ConversationFinalizationDisposition.fenced, None, None
 
     if trigger is ProcessingTrigger.SILENT_BACKFILL and conversation_data.get('record_lane_owner'):

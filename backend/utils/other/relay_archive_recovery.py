@@ -9,6 +9,7 @@ import time
 import hashlib
 import json
 from collections import OrderedDict
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from utils.other.private_sync_get_metrics import Reader, object_get_reader
@@ -49,9 +50,12 @@ _lock = threading.Lock()
 
 
 @object_get_reader(Reader.ARCHIVE_RECONCILE)
-def validated_uncovered_packs(bucket, uid, cid, chunks):
-    deadline = time.monotonic() + 20
-    packs = raw_audio_read.list_packs(bucket, uid, cid, fresh=True, deadline=deadline, max_count=4096, strict=True)
+def validated_uncovered_packs(bucket, uid, cid, chunks, *, deadline=None, regional_map: Callable = map):
+    if deadline is None:
+        deadline = time.monotonic() + 20
+    packs = raw_audio_read.list_packs(
+        bucket, uid, cid, fresh=True, deadline=deadline, max_count=4096, strict=True, regional_map=regional_map
+    )
     candidates = raw_audio_read.uncovered_raw_packs(packs, chunks)
     decoded_bytes = new_packs = 0
     validated = []

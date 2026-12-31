@@ -501,10 +501,11 @@ def test_weights_decide_the_shares_and_zero_weight_gets_no_new_reader():
     assert abs(names.count('soft_start') / len(names) - 0.70) < 0.03
     assert abs(names.count('soft_end') / len(names) - 0.10) < 0.03
     assert abs(names.count('hard_end') / len(names) - 0.20) < 0.03
-    even = tests.paywall_arms(FOUR_ARMS)
-    names = [tests.paywall_arm_for(even, f'uid_{i}').name for i in range(8000)]
-    for name in tests.BUILT_IN_PAYWALL_ARMS:
-        assert abs(names.count(name) / len(names) - 0.25) < 0.03
+    for payload in (FOUR_ARMS, '{"arms": {"hard_start": 50, "hard_after_connect": 50}}'):
+        even = tests.paywall_arms(payload)
+        names = [tests.paywall_arm_for(even, f'uid_{i}').name for i in range(8000)]
+        for arm in even:
+            assert abs(names.count(arm.name) / len(names) - 1 / len(even)) < 0.03
     assert tests.HARD_POSITION_ARM_SALT not in (tests.HARD_POSITION_FLAG_KEY, tests.PLACEMENT_ARM_SALT)
 
 
@@ -585,6 +586,8 @@ def _endpoint(
     hidden_versions=(),
     version='1.0.700',
     paywall_plan=True,
+    paywall_after_connect=False,
+    uid='uid_3',
     subscription=None,
     also_active=(),
 ):
@@ -616,7 +619,8 @@ def _endpoint(
         response = paywall_tests_router.onboarding_paywall_tests_endpoint(
             assign=assign,
             paywall_plan=paywall_plan,
-            uid='uid_3',
+            paywall_after_connect=paywall_after_connect,
+            uid=uid,
             x_app_platform=platform,
             x_app_build='1000',
             x_app_version=version,
@@ -631,6 +635,40 @@ def test_endpoint_never_assigns_a_build_that_cannot_place_the_paywall(monkeypatc
     assert response.model_dump(exclude_none=True) == {} and writes == []
     response, writes = _endpoint(doc, platform='ios', paywall_plan=True, monkeypatch=monkeypatch)
     assert response.hard_position in tests.BUILT_IN_PAYWALL_ARMS and len(writes) == 1
+
+
+@pytest.mark.parametrize(('arm', 'position'), [('hard_start', 'start'), ('hard_after_connect', 'after_connect')])
+def test_after_connect_split_requires_both_capabilities_before_assigning_either_arm(monkeypatch, arm, position):
+    payload = '{"arms": {"hard_start": 50, "hard_after_connect": 50}}'
+    doc = {'active': True, 'rollout_percentage': 100, 'payload': payload}
+    args = dict(platform='ios', monkeypatch=monkeypatch, uid=_uid_in_paywall_arm(arm, payload))
+    for plan, after_connect in ((False, False), (True, False), (False, True)):
+        response, writes = _endpoint(doc, **args, paywall_plan=plan, paywall_after_connect=after_connect)
+        assert response.hard_position is None and writes == []
+
+    response, writes = _endpoint(doc, **args, paywall_after_connect=True, also_active=(tests.PLACEMENT_KEY,))
+    assert (response.hard_position, response.paywall_position, response.paywall_dismissible) == (arm, position, False)
+    assert response.placement is None and writes == [('hard_position', arm)]
+    stored = {'hard_position': {'arm': arm}}
+    for capable in (True, False):
+        read, writes = _endpoint(doc, **args, stored=stored, assign=False, paywall_after_connect=capable)
+        assert writes == []
+        if capable or position == 'start':
+            assert read == response
+        else:
+            assert read.model_dump(exclude_none=True) == {}
+
+
+def test_zero_weight_custom_after_connect_is_hidden_on_legacy_builds_without_blocking_start(monkeypatch):
+    payload = '{"arms":{"hard_start":1,"paired":{"weight":0,"position":"after_connect","dismissible":false}}}'
+    doc = {'active': True, 'rollout_percentage': 100, 'payload': payload}
+    response, writes = _endpoint(doc, platform='ios', monkeypatch=monkeypatch)
+    assert response.hard_position == 'hard_start' and writes == [('hard_position', 'hard_start')]
+    stored = {'hard_position': {'arm': 'paired'}}
+    response, writes = _endpoint(
+        doc, platform='ios', stored=stored, monkeypatch=monkeypatch, also_active=(tests.PLACEMENT_KEY,)
+    )
+    assert response.model_dump(exclude_none=True) == {} and writes == []
 
 
 def test_endpoint_never_holds_a_reader_who_has_a_plan(monkeypatch):

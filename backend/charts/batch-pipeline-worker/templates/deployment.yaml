@@ -285,7 +285,12 @@ spec:
             - {name: CONVERSATIONS_V3_WAKE_COALESCE, value: {{ .Values.worker.CONVERSATIONS_V3_WAKE_COALESCE | quote }}}
             - {name: CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT, value: {{ .Values.worker.CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT | quote }}}
             {{- end }}
+            - {name: GO_RECORDING_STATE_READS, value: {{ .Values.GO_RECORDING_STATE_READS | quote }}}
+            - {name: GO_OWNER_RETRY, value: {{ .Values.GO_OWNER_RETRY | quote }}}
+            - {name: GO_RECORD_SEAL, value: {{ .Values.GO_RECORD_SEAL | quote }}}
             - {name: GO_RECORDING_SHADOW, value: {{ .Values.GO_RECORDING_SHADOW | quote }}}
+            - {name: SYNC_PART_CUSTODY, value: {{ .Values.SYNC_PART_CUSTODY | quote }}}
+            - {name: SYNC_PART_TRANSCRIBE, value: {{ .Values.SYNC_PART_TRANSCRIBE | quote }}}
             - {name: FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED, value: {{ .Values.firstWeekSummaryGuaranteeEnabled | quote }}}
             {{- if not (has "ROLLOUT_POD_TEMPLATE_HASH" $preserveLiveEnv) }}
             # Immutable rollout exporter identity, including supervised GPU children.
@@ -418,10 +423,6 @@ spec:
             - {name: BATCH_PIPELINE_ENABLED, value: "false"}
             - {name: BATCH_PIPELINE_PERCENT, value: "0"}
             - {name: BATCH_PIPELINE_LIVE_ADMISSION_ENABLED, value: {{ .Values.worker.liveAdmissionEnabled | quote }}}
-            {{- if not (has "BATCH_PIPELINE_SHADOW_PERCENT" $preserveLiveEnv) }}
-            - {name: BATCH_PIPELINE_SHADOW_PERCENT, value: {{ .Values.worker.shadowPercent | quote }}}
-            {{- end }}
-            - {name: BATCH_PIPELINE_SHADOW_PAID_RECOVERY_PER_HOUR, value: {{ .Values.worker.shadowPaidRecoveryPerHour | quote }}}
             - {name: BATCH_PIPELINE_SHADOW_RECOVERY_API_URL, value: {{ .Values.worker.shadowRecoveryApiUrl | quote }}}
             {{- if .Values.worker.flagStoreProject }}
             # Per-owner rules of the Omi flag store (commit_wake). Absent, every rule reads off.
@@ -432,9 +433,6 @@ spec:
             # No `default` here: Helm's default treats 0 as empty, which would
             # silently turn the documented 0-disable into 10.
             - {name: BATCH_PIPELINE_STRICT_VAD_SHADOW_PERCENT, value: {{ .Values.worker.strictVadShadowPercent | quote }}}
-            {{- if and (hasKey .Values.worker "shadowLanguageOnly") (not (has "BATCH_PIPELINE_SHADOW_LANGUAGE_ONLY" $preserveLiveEnv)) }}
-            - {name: BATCH_PIPELINE_SHADOW_LANGUAGE_ONLY, value: {{ .Values.worker.shadowLanguageOnly | quote }}}
-            {{- end }}
             {{- if not .privateBinding }}
             - name: BATCH_PIPELINE_UID_ALLOWLIST
               {{- if .configuredAllowlist.valueFrom }}
@@ -473,7 +471,6 @@ spec:
             - {name: BATCH_PIPELINE_MODEL_BATCH_SIZE, value: {{ .Values.worker.batchSize | quote }}}
             - {name: BATCH_PIPELINE_UNIT_SECONDS, value: {{ .Values.worker.unitSeconds | quote }}}
             - {name: BATCH_PIPELINE_PADDED_SECONDS, value: {{ .Values.worker.paddedSeconds | quote }}}
-            - {name: BATCH_PIPELINE_FLIGHT_BATCHING_ENABLED, value: {{ .Values.worker.flightBatchingEnabled | quote }}}
             - {name: BATCH_PIPELINE_FLIGHT_BATCH_SECONDS, value: {{ .Values.worker.flightBatchSeconds | quote }}}
             - {name: BATCH_PIPELINE_SHARED_EMBEDDING_TRUNK_ENABLED, value: {{ .Values.worker.sharedEmbeddingTrunkEnabled | quote }}}
             # Full-unit diarization reuses the VAD pass's raw segmentation scores; "false" is the kill switch.

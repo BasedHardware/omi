@@ -182,8 +182,8 @@ func TestReceiptPollRetriesAfterStatementTimeout(t *testing.T) {
 				t.Errorf("locked Finished = %v, %v, context = %v", done, err, ctx.Err())
 			}
 			unlock()
-		} else if err != nil || !slices.Equal(done, waited) {
-			t.Errorf("retry after timeout = %v, %v, want %v", done, err, waited)
+		} else if err != nil || len(waited) != 65 || !slices.Equal(done, waited[64:]) {
+			t.Errorf("retry after timeout with %d waits = %v, %v, want only the last handle", len(waited), done, err)
 		}
 		return done, err
 	}, clock.System{})
@@ -200,8 +200,13 @@ func TestReceiptPollRetriesAfterStatementTimeout(t *testing.T) {
 		}
 	}
 	waiter := syncreceipts.Waiter{Redis: redis, Hub: hub, Stage: "dev", Clock: clock.System{}, Sessions: poller}
+	// The poller sorts these missing handles before the live one, so
+	// the retry must reach the second query to wake this wait.
 	ids := []string{handle}
-	if got, err := waiter.Wait(ctx, apitest.CallForTest(t, uid), ids); err != nil || !slices.Equal(got, ids) {
+	for i := range 64 {
+		ids = append(ids, fmt.Sprintf("bp_go_%064x", i))
+	}
+	if got, err := waiter.Wait(ctx, apitest.CallForTest(t, uid), ids); err != nil || !slices.Equal(got, ids[:1]) {
 		t.Fatalf("receipt after retry = %v, %v", got, err)
 	}
 }

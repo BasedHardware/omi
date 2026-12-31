@@ -7,6 +7,9 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+const waitRangeSQL = `UPDATE session_privacy_purges p SET capture_start_s=s.capture_start_s,capture_end_s=s.capture_end_s
+		FROM sessions s WHERE p.uid=$1 AND p.conversation_id=$2 AND p.capture_start_s IS NULL AND s.uid=p.uid AND s.conversation_id=$2`
+
 // Only a confirmed deletion permits storage deletes. Without proof, the bucket
 // expires staged objects. The last copy of a transcript must survive.
 // A wait leaves the transaction usable, as in runPurge.

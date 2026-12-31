@@ -15942,7 +15942,7 @@ class AppLocalizationsHr extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'Omi bilježi gdje se svaki razgovor dogodio kako biste ga kasnije mogli pronaći prema mjestu. To možete promijeniti u bilo kojem trenutku u postavkama.';
+      'Omi koristi tvoju lokaciju da zabilježi gdje su se odvijali razgovori i da daje lokalne odgovore u chatu (npr. vrijeme i obližnja mjesta) pomoću umjetne inteligencije i pretraživanja weba. To možeš promijeniti u svakom trenutku u Postavkama.';
 
   @override
   String get permissionPrimingLocationCta => 'Dopusti pristup lokaciji';
@@ -15967,6 +15967,15 @@ class AppLocalizationsHr extends AppLocalizations {
 
   @override
   String get pairingConnected => 'Povezano';
+
+  @override
+  String get pairingEmptyWake => 'Nema svjetla? Pritisni jednom gumb na Omi. Još se ne pali? Napuni ga.';
+
+  @override
+  String get pairingEmptyBlue => 'Plavo svjetlo? Odspoji Omi od svog drugog telefona.';
+
+  @override
+  String get pairingEmptyRed => 'Stalno ili trepćuće crveno svjetlo? Drži Omi blizu svog iPhonea.';
 
   @override
   String get pairingClosedCheckLight => 'Nema svjetla? Pritisnite gumb jednom da ga uključite.';
@@ -18678,4 +18687,40 @@ class AppLocalizationsHr extends AppLocalizations {
   String homeLastUpdated(String time) {
     return 'Zadnje ažuriranje: $time';
   }
+
+  @override
+  String get batteryAfterFirstCharge => 'Baterija se prikazuje nakon prvog punjenja (~20–30 min)';
+
+  @override
+  String get batteryChargingFirstReading => 'Baterija se puni · očitanje za ~20–30 min';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Očitanje baterije';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'Postotak baterije tvog Omi postaje pouzdan nakon prvog punjenja. Do tada ga skrivamo da ne vidiš netočan broj.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'Pouzdano očitanje';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Oko 20–30 minuta na punjaču';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'Potpuno punjenje';
+
+  @override
+  String get batteryFirstChargeFullValue => 'Oko 45–60 minuta';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'Tijekom punjenja očitanje može ostati skriveno dok na kratko ne skineš Omi s punjača.';
+
+  @override
+  String get useLocationInChat => 'Koristi lokaciju u chatu';
+
+  @override
+  String get useLocationInChatDesc =>
+      'Podijeli svoju lokaciju s Omi chatom i pretraživanjem weba za lokalne odgovore poput vremena i obližnjih mjesta.';
 }

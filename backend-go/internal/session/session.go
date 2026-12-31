@@ -68,6 +68,8 @@ const (
 	Modulate Route = "modulate"
 	// Soniox routes a chunk to the reserved Soniox adapter.
 	Soniox Route = "soniox"
+	// Cohere routes a chunk to the Cohere GPU worker pool, never to the Parakeet one.
+	Cohere Route = "cohere"
 )
 
 // Funding records who funds a chunk's compute. The edge decides it once at
@@ -139,6 +141,7 @@ type Chunk struct {
 
 // Session tracks the publication state of a group of captured chunks.
 type Session struct {
+	AllowanceHeld       bool
 	IncompleteRecord    bool // Retained multi-part admission still lacks at least one result.
 	UID                 string
 	ID                  string
@@ -291,6 +294,9 @@ type Metadata struct {
 	VendorResend string `json:"vendor_resend,omitempty"`
 	// V3 is Python's verdict that the owner's new speech feeds the v3 builder.
 	V3 bool `json:"v3,omitempty"`
+	// CohereFallback is the vendor Python chose for a chunk the Cohere GPU lane tries first.
+	// Only workerd sets it.
+	CohereFallback Route `json:"cohere_fallback,omitempty"`
 }
 
 // ResendRecovered marks a chunk an old worker failed and the one-time rescue sent again.
@@ -301,7 +307,7 @@ const ResendFinal = "second_error"
 
 // StoreOnly reports a value that only the store may set, so no request carries it.
 func (m Metadata) StoreOnly() bool {
-	return m.RetainedRecord || m.PhoneRetry || m.GPUHandover != nil || m.VendorJob != "" || m.VendorResend != ""
+	return m.RetainedRecord || m.PhoneRetry || m.GPUHandover != nil || m.VendorJob != "" || m.VendorResend != "" || m.CohereFallback != ""
 }
 
 // Geolocation mirrors backend/models/geolocation.py after Python validated and resolved it.

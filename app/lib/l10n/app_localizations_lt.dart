@@ -15929,7 +15929,7 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'Omi pažymi, kur vyko kiekvienas pokalbis, kad vėliau galėtumėte jį rasti pagal vietą. Tai bet kada galite pakeisti nustatymuose.';
+      'Omi naudoja jūsų vietovę, kad užfiksuotų, kur vyko pokalbiai, ir kad naudodama AI bei paiešką internete pateiktų vietinius atsakymus pokalbiuose (pavyzdžiui, apie orus ir netoliese esančias vietas). Tai bet kada galite pakeisti Nustatymuose.';
 
   @override
   String get permissionPrimingLocationCta => 'Leisti vietovės nustatymą';
@@ -15954,6 +15954,15 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get pairingConnected => 'Prijungta';
+
+  @override
+  String get pairingEmptyWake => 'Nėra šviesos? Vieną kartą paspauskite Omi mygtuką. Vis tiek neįsijungia? Įkraukite.';
+
+  @override
+  String get pairingEmptyBlue => 'Mėlyna šviesa? Atjunkite Omi nuo kito telefono.';
+
+  @override
+  String get pairingEmptyRed => 'Nepertraukiama arba mirksinti raudona šviesa? Laikykite Omi arti savo iPhone.';
 
   @override
   String get pairingClosedCheckLight => 'Nešviečia? Vieną kartą paspauskite mygtuką, kad įjungtumėte.';
@@ -18659,4 +18668,40 @@ class AppLocalizationsLt extends AppLocalizations {
   String homeLastUpdated(String time) {
     return 'Paskutinį kartą atnaujinta $time';
   }
+
+  @override
+  String get batteryAfterFirstCharge => 'Baterija rodoma po pirmo įkrovimo (~20–30 min)';
+
+  @override
+  String get batteryChargingFirstReading => 'Baterija įkraunama · rodmenys po ~20–30 min';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Baterijos rodmenys';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'Omi baterijos įkrovos lygio rodmuo tampa patikimas po pirmo įkrovimo. Iki tol jį slepiame, kad nematytumėte netikslaus skaičiaus.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'Patikimi rodmenys';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Apie 20–30 minučių įkroviklyje';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'Visiškas įkrovimas';
+
+  @override
+  String get batteryFirstChargeFullValue => 'Apie 45–60 minutes';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'Kol įkraunama, rodmenys gali likti paslėpti, kol trumpam išimsite Omi iš įkroviklio.';
+
+  @override
+  String get useLocationInChat => 'Naudoti vietovę pokalbiuose';
+
+  @override
+  String get useLocationInChatDesc =>
+      'Bendrinkite savo vietovę su Omi pokalbiais ir paieška internete, kad gautumėte vietinius atsakymus, pavyzdžiui, apie orus ir netoliese esančias vietas.';
 }

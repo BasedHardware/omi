@@ -92,6 +92,7 @@ class PortTaskTests(unittest.TestCase):
         mapped = self.families["finalization"][0]
         self.assertTrue(needs_go_check({mapped}, self.families))
         self.assertTrue(needs_go_check({"backend-go/internal/finalization/run.go"}, self.families))
+        self.assertTrue(needs_go_check({"contracts/recording_routes.json"}, self.families))
         self.assertTrue(needs_go_check({".github/workflows/backend-go-checks.yml"}, self.families))
         self.assertFalse(needs_go_check({"backend/tests/unit/test_finalizer.py"}, self.families))
 

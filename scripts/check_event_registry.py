@@ -211,8 +211,10 @@ def property_errors(label, key, spec):
         return [] if spec == {'type': 'record_reference', 'wire_name': 'object_id'} else [f'{prefix}: record references only admit a validated object_id']
     if kind != 'enum':
         return [f'{prefix}: only boolean, int, and closed enum admitted; never free String/Map/double']
-    if set(spec) != {'type', 'wire_name', 'values'}:
-        return [f'{prefix}: enum admits type, wire_name, and values']
+    if set(spec) != {'type', 'wire_name', 'values'} and not (
+        set(spec) == {'type', 'wire_name', 'values', 'optional'} and spec['optional'] is True
+    ):
+        return [f'{prefix}: enum admits type, wire_name, values and optional=true']
     values = spec.get('values')
     if not isinstance(values, list) or len(values) < 2:
         return [f'{prefix}: enum needs at least two closed values']
@@ -228,7 +230,7 @@ def property_errors(label, key, spec):
 
 def dart_field_type(event_id, key, spec):
     if spec['type'] == 'enum':
-        return enum_class_name(event_id, key)
+        return enum_class_name(event_id, key) + ('?' if spec.get('optional') else '')
     if spec['type'] == 'record_reference':
         return 'RecordReference?'
     return spec['type'] + ('?' if spec.get('optional') else '')
@@ -236,7 +238,7 @@ def dart_field_type(event_id, key, spec):
 
 def property_expression(key, spec):
     if spec['type'] == 'enum':
-        return f'{key}.wireName'
+        return f'{key}!.wireName' if spec.get('optional') else f'{key}.wireName'
     if spec['type'] == 'record_reference':
         return f'{key}!.value'
     return key + ('!' if spec.get('optional') else '')

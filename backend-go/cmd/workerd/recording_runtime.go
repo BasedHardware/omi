@@ -13,13 +13,14 @@ import (
 )
 
 func configureRecording(ctx context.Context, cfg config, store *sessionstore.Store, objects sessionstore.HeldCopier, logger *slog.Logger) {
-	if !cfg.allowanceColdline && !cfg.recordingShadow {
+	if !cfg.recordingReads && !cfg.allowanceColdline && !cfg.recordingShadow {
 		return
 	}
 	if !store.RecordingInstalled(ctx) {
-		logger.Warn("recording migration unavailable, shadow and allowance copying disabled until restart")
+		logger.Warn("recording migration unavailable, reads, shadow and allowance copying disabled until restart")
 		return
 	}
+	store.RecordingReads = cfg.recordingReads
 	if cfg.allowanceColdline {
 		store.HeldCopies = objects
 	}
@@ -34,6 +35,9 @@ func (s *sessionRuntime) startSessionLoops(ctx context.Context, logger *slog.Log
 		return
 	}
 	if s.store.RecordingFailure != nil {
+		if s.sealer != nil {
+			group.Go(func() { s.tick(ctx, logger, "recording_due", 30*time.Second, s.recordingDue) })
+		}
 		drain := &recordingfacts.Drain{Clock: clock.System{}, Docs: s.writer.Docs, Queue: s.gpu.queue, Store: s.store}
 		group.Go(func() { s.tick(ctx, logger, "recording_facts", time.Second, drain.Pass) })
 		group.Go(func() { s.tick(ctx, logger, "recording_gc", time.Minute, s.store.GCRecordingFacts) })

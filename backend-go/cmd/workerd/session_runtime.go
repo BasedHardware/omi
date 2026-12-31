@@ -29,6 +29,7 @@ import (
 )
 
 type sessionRuntime struct {
+	sealer  *recordingSealer
 	handler http.Handler
 	store   *sessionstore.Store
 	privacy sessionprivacy.Store
@@ -92,8 +93,9 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 		closeRuntime()
 		return nil, err
 	}
-	gpu := sessionGPU{logger: logger, queue: q, store: store, objects: objects, lease: cfg.policy.Lease, maxAttempts: cfg.policy.MaxAttempts, language: newLanguageGate(sessionstore.PreferenceReader{Docs: docs}, registry)}
-	writer := batchconv.SessionWriter{Docs: docs, Codec: codec, Clock: clock.System{},
+	gpu := sessionGPU{logger: logger, queue: q, store: store, objects: objects, lease: cfg.policy.Lease, maxAttempts: cfg.policy.MaxAttempts, language: newLanguageGate(sessionstore.PreferenceReader{Docs: docs}, registry),
+		cohere: openCohereLane(startup, store, registry, logger)}
+	writer := batchconv.SessionWriter{RecordingReads: store.RecordingReads, Docs: docs, Codec: codec, Clock: clock.System{},
 		ObserveAmbientText: newAmbientText(registry).Observe,
 		ObserveCaptureText: newCaptureText(registry),
 		Count:              func(path, op string, n int) { ops.WithLabelValues(path, op).Add(float64(n)) },
@@ -101,14 +103,14 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	}
 	privacy.DiscardProvisional = writer.ProvisionalCleanup(q)
 	vendors := sessionVendors(s, registry, &gpu, sampler, logger, store)
-	edge := sessionHTTP{queue: q, store: store, clock: clock.System{}, secret: []byte(s.edgeKey), vendor: vendors, byok: s.byok, admitUpload: privacy.AdmitPrepared,
+	edge := sessionHTTP{recordingSeal: cfg.recordingSeal && store.RecordingFailure != nil, retryEnabled: cfg.ownerRetry && store.RetryInstalled(startup), retrySeconds: cfg.retrySeconds, retryWriter: writer, queue: q, store: store, clock: clock.System{}, secret: []byte(s.edgeKey), vendor: vendors, byok: s.byok, admitUpload: privacy.AdmitPrepared,
 		ownerPending: func(ctx context.Context, uid string) (bool, error) {
 			return sessionprivacy.OwnerPending(ctx, docs, uid)
 		},
-		nativeRecord: s.nativeRecord,
-		recordSlots:  make(chan struct{}, recordReadSlots),
-		walkRecord:   s.recordReader(storage.Objects, docs, &codec),
-		saverKey:     []byte(s.saverKey), pullAudio: s.pullAudio,
+		nativeRecord: s.nativeRecord, cohere: gpu.cohere,
+		recordSlots: make(chan struct{}, recordReadSlots),
+		walkRecord:  s.recordReader(storage.Objects, docs, &codec),
+		saverKey:    []byte(s.saverKey), pullAudio: s.pullAudio,
 		intake:         session.Intake{Queue: q, Store: store, Objects: objects},
 		observeInvalid: func(detail string) { invalid.WithLabelValues(detail).Inc() },
 		observeIntake:  func(outcome string) { intakes.WithLabelValues(outcome).Inc() },
@@ -133,13 +135,14 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	}
 	configureSummaryMeasurement(store, &outbox, registry, logger)
 	writer.WakeV3 = v3Waker(outbox, steps)
-	closeWakes, err := openReceiptWakes(ctx, cfg, store, registry, logger)
+	flags, closeWakes, err := openReceiptWakes(ctx, cfg, store, registry, logger)
 	if err != nil {
 		closeRuntime()
 		return nil, err
 	}
+	gpu.cohere.follow(flags)
 	records := &recordPublisher{writer: batchconv.RecordWriter{SessionWriter: writer}, logger: logger, publicationSchedule: newPublicationSchedule(registry)}
-	return &sessionRuntime{chunkRecovery: s.chunkRecovery, handler: mux, store: store, steps: steps, privacy: privacy, purger: purger, ages: ages, writer: writer, records: records,
+	return &sessionRuntime{sealer: newRecordingSealer(cfg, docs), chunkRecovery: s.chunkRecovery, handler: mux, store: store, steps: steps, privacy: privacy, purger: purger, ages: ages, writer: writer, records: records,
 		nativeRecord: s.nativeRecord, gpu: gpu, vendors: vendors, vendorConcurrency: s.vendorConcurrency, sonioxConcurrency: s.sonioxConcurrency, outbox: outbox, audio: openAudioTasks(s.saveAudio, s.pullAudio, registry, outbox, store), close: func() { closeWakes(); sampler.Close(ctx); closeRuntime() }}, nil
 }
 
@@ -185,7 +188,7 @@ func quietUploads(registry *prometheus.Registry) func(session.Route) {
 			modulateFirst.Inc()
 		case session.Modulate:
 			sonioxFirst.Inc()
-		case session.GPU:
+		case session.GPU, session.Cohere:
 			return
 		}
 	}
@@ -388,7 +391,7 @@ func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
 			})
 		})
 	}
-	if s.chunkRecovery.on() {
+	if s.chunkRecovery.walk() {
 		group.Go(func() { s.recoverChunks(ctx, logger) })
 	}
 	group.Go(func() { s.tick(ctx, logger, "summary", 10*time.Second, s.summarize) })
@@ -409,6 +412,7 @@ func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
 	group.Go(func() { s.tick(ctx, logger, "unpublished_sessions", time.Minute, s.ages.refreshUnpublished) })
 	s.sample(ctx, logger, &group)
 	if s.gpu.routes != nil {
+		group.Go(func() { s.tick(ctx, logger, "foreground_demand", time.Minute, s.gpu.routes.refreshForeground) })
 		group.Go(func() { s.tick(ctx, logger, "route_depth", time.Minute, s.gpu.routes.refresh) })
 	}
 	group.Go(func() {
@@ -423,7 +427,7 @@ func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
 }
 
 func (s *sessionRuntime) expireCompute(ctx context.Context) error {
-	return s.store.ExpireAuthorized(ctx, s.gpu.attemptCap())
+	return errors.Join(s.store.ExpireAuthorized(ctx, s.gpu.attemptCap()), s.gpu.cohere.sweep(ctx))
 }
 
 func (s *sessionRuntime) tick(ctx context.Context, logger *slog.Logger, operation string, interval time.Duration, pass func(context.Context) error) {

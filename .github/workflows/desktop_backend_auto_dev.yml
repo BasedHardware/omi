@@ -212,6 +212,9 @@ jobs:
           context: .
           file: ./backend/Dockerfile.desktop_backend
           push: true
+          # Keep the image local for smoke tests. Loading disables the action's default provenance.
+          load: true
+          provenance: mode=max
           tags: gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}:${{ steps.candidate-identity.outputs.image_tag }}
           cache-from: type=registry,ref=gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}:buildcache
           cache-to: type=registry,ref=gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}:buildcache,mode=max
@@ -289,11 +292,9 @@ jobs:
             CLOUD_ADMISSION_GATE_ENABLED=false
             STT_CAP_DISPATCH_LANES=live
             DEMAND_PROCESSING_ENABLED=false
-            DEMAND_PROCESSING_LAZY_ENABLED=false
             DEMAND_PROCESSING_TOOL_ENABLED=false
             DEMAND_PROCESSING_SURFACE_REPORTING_ENABLED=false
             DEMAND_PROCESSING_UID_ALLOWLIST=
-            DEMAND_PROCESSING_PERCENT=0
             PROACTIVITY_V2_POSTHOG_TOKEN=phc_z3qUFhGUgYIOMYnfxVSrLmYISQvbgph8iREQv3sez3Y
             PROACTIVITY_V2_POSTHOG_HOST=https://us.posthog.com
             FIREBASE_AUTH_PROJECT_ID=${{ env.FIREBASE_AUTH_PROJECT_ID }}
@@ -305,7 +306,12 @@ jobs:
             OMI_FIRESTORE_DATA_PLANE_PROJECT=based-hardware
             FIRESTORE_READ_LEDGER=1
             FIRESTORE_READ_LEDGER_SERVICE=desktop-backend
+            GO_RECORDING_STATE_READS=false
+            GO_OWNER_RETRY=false
             GO_RECORDING_SHADOW=false
+            SYNC_PART_CUSTODY=false
+            SYNC_PART_TRANSCRIBE=false
+            GO_RECORD_SEAL=false
             ${{ steps.desktop-expected-env.outputs.ladder_price_env_vars }}
             ${{ steps.desktop-expected-env.outputs.firestore_read_env_vars }}
             ${{ steps.desktop-expected-env.outputs.conversations_v3_env_vars }}

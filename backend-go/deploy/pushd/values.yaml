@@ -1,4 +1,9 @@
+GO_RECORDING_STATE_READS: "false"
+GO_OWNER_RETRY: "false"
+GO_RECORD_SEAL: "false"
 GO_RECORDING_SHADOW: "false"
+SYNC_PART_CUSTODY: "false"
+SYNC_PART_TRANSCRIBE: "false"
 # Renders nothing unless enabled. Enabled, it renders a Deployment at `replicas` (0 by
 # default), its KSA and PodMonitoring, and a Service only on explicit opt-in.
 enabled: false

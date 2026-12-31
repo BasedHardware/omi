@@ -101,10 +101,10 @@ def test_a_source_the_patch_itself_takes_over_the_estimate_is_still_refused_befo
 def test_a_deleted_target_park_says_what_the_tombstoned_id_is_without_naming_it(strict):
     strict.rows[('users', 'synthetic', 'deleted_conversations', 'c')] = {'conversation_id': 'c'}
     with pytest.raises(Conflict, match='^target_deleted$') as parked:
-        commit(strict, recording({}), window())
-    assert parked.value.detail == 'targets=1 new=1 stored=0 patched=0 sources=1 pending_sources=1'
+        commit(strict, recording({'v3_pending': False}), window())
+    assert parked.value.detail == 'targets=1 new=1 stored=0 patched=0 sources=1 pending_sources=0'
     assert service.redacted_cause(parked.value) == parked.value.detail
-    assert CARD not in strict.rows and strict.rows[R] == recording({})
+    assert CARD not in strict.rows and strict.rows[R] == recording({'v3_pending': False})
 
 
 def test_an_existing_target_park_says_what_holds_the_new_windows_id_without_naming_it(strict):

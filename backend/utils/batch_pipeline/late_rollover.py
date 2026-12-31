@@ -272,7 +272,7 @@ def _same_phone(row: dict, upload: Upload) -> bool:
     return row.get('source') == upload.source and row.get('client_device_id') == upload.device
 
 
-def _closed_live(row: dict) -> bool:
+def is_closed_live(row: dict) -> bool:
     return row.get('record_lane_owner') == OWNER and bool(row.get('record_audio_closed'))
 
 
@@ -317,7 +317,7 @@ def compare(upload: Upload, files: list[Span]) -> Found:
             same_recording = (row.get('external_data') or {}).get('recording_origin_id') == upload.sid and same_phone
             if key == upload.cid and not (
                 same_recording
-                and _closed_live(row)
+                and is_closed_live(row)
                 and row.get('private_cloud_sync_enabled') is True
                 and _belongs(row, low, high)
             ):
@@ -335,7 +335,7 @@ def compare(upload: Upload, files: list[Span]) -> Found:
                     ordinary.append(span)
                 continue
             if row.get('recording') and row.get('client_device_id') == upload.device:
-                recordings.append((*span, _closed_live(row)))
+                recordings.append((*span, is_closed_live(row)))
             if same_recording or ONE_IPHONE.fullmatch(upload.device) and same_phone and touches:
                 if row.get('record_lane_owner') == OWNER and not row.get('record_audio_closed') and touches:
                     raise Refused('unfinished')
@@ -770,3 +770,50 @@ async def _send(upload: Upload, late_id: str, cuts, files, found: Found, created
         raise Refused(refusal)
     handoff_committed()
     return response
+
+
+async def accept_parts(store, uid, cid, sid, source, device, clock, content_id, paths, pin, admit):
+    """A refusal stays a refusal on any missed fence or readback."""
+    from config.refactor_modes import default_on
+    from utils.batch_pipeline import recording_parts as parts
+
+    try:
+        receipt, transcribe, manifest, payloads = await run_blocking(
+            storage_executor, parts.take, store, uid, cid, sid, source, device, clock, content_id, paths
+        )
+    except Exception as error:
+        logger.info('event=recording_parts_refused error_type=%s', type(error).__name__)
+        return None
+    if transcribe and default_on('SYNC_PART_TRANSCRIBE') and admit and pin and pin.admits_go:
+        try:
+            cuts = await run_blocking(sync_executor, parts.speech_cuts, store, uid, manifest, payloads, source, device)
+            cost = sum(math.ceil(len(pcm) / 32000) for _, pcm in cuts)
+            if cuts and await run_blocking(db_executor, parts.reserve, store.client, uid, receipt['job_id'], cost):
+
+                def decode(maximum):
+                    if not parts.status(uid, receipt['job_id']):
+                        raise Refused('deleted')
+                    for at, pcm in cuts:
+                        unit = audio_unit(at, pcm)
+                        if unit.duration_seconds > maximum:
+                            raise Refused('too_large')
+                        yield unit
+
+                job_id = receipt['job_id']
+                if not isinstance(job_id, str):
+                    raise Refused('invalid_job_id')
+                await admit(
+                    content_id=hashlib.sha256(job_id.encode()).hexdigest(),
+                    decode=decode,
+                    routing_pin=pin,
+                    v3_required=True,
+                )
+        except Exception as error:
+            logger.warning('event=recording_parts_transcription_failed error_type=%s', type(error).__name__)
+        try:
+            if await run_blocking(storage_executor, parts.status, uid, receipt['job_id']) != receipt:
+                return None
+        except Exception:
+            return None
+    handoff_committed()
+    return JSONResponse(status_code=202, content=receipt)

@@ -1,0 +1,3 @@
+{
+  "change": "Omi chat and voice questions now use your phone's current location (when location access is granted) to answer weather and nearby-place questions, with a new Settings > Permissions toggle to turn chat location off anytime."
+}

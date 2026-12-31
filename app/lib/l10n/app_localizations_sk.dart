@@ -15902,7 +15902,7 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'Omi zaznamenáva, kde sa každá konverzácia odohrala, aby ste ju neskôr našli podľa miesta. Toto môžete kedykoľvek zmeniť v Nastaveniach.';
+      'Omi používa vašu polohu na zaznamenávanie, kde sa konverzácie odohrali, a na poskytovanie lokálnych odpovedí v chate (napríklad počasie a okolité miesta) pomocou AI a vyhľadávania na webe. Toto môžete kedykoľvek zmeniť v Nastaveniach.';
 
   @override
   String get permissionPrimingLocationCta => 'Povoliť polohu';
@@ -15927,6 +15927,15 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get pairingConnected => 'Pripojené';
+
+  @override
+  String get pairingEmptyWake => 'Žiadne svetlo? Stlačte raz tlačidlo Omi. Stále vypnuté? Nabite prívesok.';
+
+  @override
+  String get pairingEmptyBlue => 'Modré svetlo? Odpojte Omi od druhého telefónu.';
+
+  @override
+  String get pairingEmptyRed => 'Trvalé alebo blikajúce červené svetlo? Priložte Omi k iPhonu.';
 
   @override
   String get pairingClosedCheckLight => 'Nesvieti? Raz stlačte tlačidlo a zapnite ho.';
@@ -18622,4 +18631,40 @@ class AppLocalizationsSk extends AppLocalizations {
   String homeLastUpdated(String time) {
     return 'Posledná aktualizácia $time';
   }
+
+  @override
+  String get batteryAfterFirstCharge => 'Batéria sa zobrazí po prvom nabití (~20–30 min)';
+
+  @override
+  String get batteryChargingFirstReading => 'Batéria sa nabíja · odčítanie za ~20–30 min';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Odčítanie batérie';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'Percento batérie vášho Omi sa po prvom nabití stane spoľahlivým. Dovtedy ho skrývame, aby ste nevideli nepresné číslo.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'Spoľahlivé odčítanie';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Asi 20–30 minút na nabíjačke';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'Plné nabitie';
+
+  @override
+  String get batteryFirstChargeFullValue => 'Asi 45–60 minút';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'Počas nabíjania môže odčítanie zostať skryté, kým Omi na chvíľu neodoberiete z nabíjačky.';
+
+  @override
+  String get useLocationInChat => 'Používať polohu v chate';
+
+  @override
+  String get useLocationInChatDesc =>
+      'Zdieľajte svoju polohu s chatom Omi a vyhľadávaním na webe, aby ste získavali lokálne odpovede, napríklad počasie a okolité miesta.';
 }

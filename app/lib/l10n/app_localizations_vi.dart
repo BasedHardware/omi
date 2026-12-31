@@ -15907,7 +15907,7 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'Omi ghi lại địa điểm diễn ra mỗi cuộc trò chuyện để bạn có thể tìm lại sau này theo địa điểm. Bạn có thể thay đổi bất cứ lúc nào trong Cài đặt.';
+      'Omi sử dụng vị trí của bạn để ghi lại các cuộc trò chuyện diễn ra ở đâu và cung cấp câu trả lời dựa trên vị trí trong trò chuyện (như thời tiết và các địa điểm lân cận) bằng AI và tìm kiếm web. Bạn có thể thay đổi bất kỳ lúc nào trong Cài đặt.';
 
   @override
   String get permissionPrimingLocationCta => 'Cho phép vị trí';
@@ -15932,6 +15932,15 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get pairingConnected => 'Đã kết nối';
+
+  @override
+  String get pairingEmptyWake => 'Không thấy đèn? Nhấn nút trên Omi một lần. Vẫn không sáng? Hãy sạc pin.';
+
+  @override
+  String get pairingEmptyBlue => 'Đèn xanh dương? Hãy ngắt kết nối Omi khỏi điện thoại khác của bạn.';
+
+  @override
+  String get pairingEmptyRed => 'Đèn đỏ sáng đều hoặc nhấp nháy? Giữ Omi gần iPhone của bạn.';
 
   @override
   String get pairingClosedCheckLight => 'Không có đèn? Nhấn nút một lần để bật.';
@@ -18633,4 +18642,40 @@ class AppLocalizationsVi extends AppLocalizations {
   String homeLastUpdated(String time) {
     return 'Cập nhật lần cuối $time';
   }
+
+  @override
+  String get batteryAfterFirstCharge => 'Pin sẽ hiển thị sau lần sạc đầu tiên (~20–30 phút)';
+
+  @override
+  String get batteryChargingFirstReading => 'Đang sạc pin · có chỉ số trong ~20–30 phút';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Chỉ số pin';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'Phần trăm pin trên Omi của bạn sẽ đáng tin cậy sau lần sạc đầu tiên. Trước đó, chúng tôi tạm ẩn để bạn không thấy con số không chính xác.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'Chỉ số đáng tin cậy';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Khoảng 20–30 phút trên bộ sạc';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'Sạc đầy';
+
+  @override
+  String get batteryFirstChargeFullValue => 'Khoảng 45–60 phút';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'Trong khi sạc, chỉ số có thể vẫn bị ẩn cho đến khi bạn tạm thời tháo Omi khỏi bộ sạc.';
+
+  @override
+  String get useLocationInChat => 'Sử dụng vị trí trong trò chuyện';
+
+  @override
+  String get useLocationInChatDesc =>
+      'Chia sẻ vị trí của bạn với trò chuyện Omi và tìm kiếm web để nhận câu trả lời dựa trên vị trí như thời tiết và các địa điểm lân cận.';
 }

@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Regenerates generated Dart wire schema (conversation_wire.g.dart) for the optional nullable parts field on SyncJobStatusResponse behind disabled SYNC_PART_CUSTODY. No app UI or behavior changes."
+}

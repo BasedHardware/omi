@@ -15947,7 +15947,7 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'Omi mencatat tempat setiap perbualan berlaku supaya anda boleh mencarinya semula mengikut tempat. Anda boleh mengubahnya pada bila-bila masa dalam Tetapan.';
+      'Omi menggunakan lokasi anda untuk mencatat di mana perbualan berlaku dan untuk memberikan jawapan tempatan dalam sembang (seperti cuaca dan tempat berdekatan) melalui AI dan carian web. Anda boleh menukar ini pada bila-bila masa dalam Tetapan.';
 
   @override
   String get permissionPrimingLocationCta => 'Benarkan lokasi';
@@ -15972,6 +15972,15 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get pairingConnected => 'Disambungkan';
+
+  @override
+  String get pairingEmptyWake => 'Tiada lampu? Tekan butang Omi sekali. Masih tidak menyala? Cas peranti itu.';
+
+  @override
+  String get pairingEmptyBlue => 'Lampu biru? Putuskan sambungan Omi dari telefon anda yang lain.';
+
+  @override
+  String get pairingEmptyRed => 'Lampu merah berterusan atau berkelip? Pegang Omi dekat dengan iPhone anda.';
 
   @override
   String get pairingClosedCheckLight => 'Tiada lampu? Tekan butang sekali untuk menghidupkannya.';
@@ -18679,4 +18688,40 @@ class AppLocalizationsMs extends AppLocalizations {
   String homeLastUpdated(String time) {
     return 'Dikemas kini kali terakhir $time';
   }
+
+  @override
+  String get batteryAfterFirstCharge => 'Bateri dipaparkan selepas pengecasan pertama (~20–30 min)';
+
+  @override
+  String get batteryChargingFirstReading => 'Bateri dicas · bacaan dalam ~20–30 min';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Bacaan bateri';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'Peratusan bateri Omi anda menjadi boleh dipercayai selepas pengecasan pertama. Sebelum itu, kami menyembunyikannya supaya anda tidak melihat angka yang tidak tepat.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'Bacaan boleh dipercayai';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Kira-kira 20–30 minit di pengecas';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'Pengecasan penuh';
+
+  @override
+  String get batteryFirstChargeFullValue => 'Kira-kira 45–60 minit';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'Semasa mengecas, bacaan mungkin kekal tersembunyi sehingga anda seketika mengeluarkan Omi daripada pengecas.';
+
+  @override
+  String get useLocationInChat => 'Gunakan lokasi dalam sembang';
+
+  @override
+  String get useLocationInChatDesc =>
+      'Kongsi lokasi anda dengan sembang Omi dan carian web untuk jawapan tempatan seperti cuaca dan tempat berdekatan.';
 }

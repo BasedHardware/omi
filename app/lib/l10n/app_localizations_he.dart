@@ -15787,7 +15787,7 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'Omi מתעד איפה כל שיחה התקיימה, כדי שתוכלו למצוא אותה בהמשך לפי המקום. אפשר לשנות זאת בכל עת בהגדרות.';
+      'Omi משתמש במיקום שלך כדי לציין היכן התקיימו שיחות ולתת תשובות מקומיות בצ\'אט (כמו מזג אוויר ומקומות בסביבה) באמצעות AI וחיפוש באינטרנט. אפשר לשנות זאת בכל עת בהגדרות.';
 
   @override
   String get permissionPrimingLocationCta => 'אישור גישה למיקום';
@@ -15812,6 +15812,15 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get pairingConnected => 'מחובר';
+
+  @override
+  String get pairingEmptyWake => 'אין אור? לחץ פעם אחת על הכפתור של Omi. עדיין כבוי? טען אותו.';
+
+  @override
+  String get pairingEmptyBlue => 'אור כחול? נתק את Omi מהטלפון השני שלך.';
+
+  @override
+  String get pairingEmptyRed => 'אור אדום קבוע או מהבהב? החזק את Omi קרוב לאייפון שלך.';
 
   @override
   String get pairingClosedCheckLight => 'אין אור? לחצו פעם אחת על הכפתור כדי להדליק אותו.';
@@ -18478,4 +18487,39 @@ class AppLocalizationsHe extends AppLocalizations {
   String homeLastUpdated(String time) {
     return 'עודכן לאחרונה $time';
   }
+
+  @override
+  String get batteryAfterFirstCharge => 'הסוללה מוצגת לאחר הטעינה הראשונה (כ־20–30 דקות)';
+
+  @override
+  String get batteryChargingFirstReading => 'סוללה בטעינה · קריאה בעוד כ־20–30 דקות';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'קריאת סוללה';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'אחוז הסוללה של ה־Omi שלך הופך אמין לאחר הטעינה הראשונה. עד אז נסתיר אותו כדי שלא תראה מספר לא מדויק.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'קריאה אמינה';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'כ־20–30 דקות על המטען';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'טעינה מלאה';
+
+  @override
+  String get batteryFirstChargeFullValue => 'כ־45–60 דקות';
+
+  @override
+  String get batteryFirstChargeUnplugTip => 'בזמן טעינה, ייתכן שהקריאה תישאר מוסתרת עד שתוציא לרגע את ה־Omi מהמטען.';
+
+  @override
+  String get useLocationInChat => 'שימוש במיקום בצ\'אט';
+
+  @override
+  String get useLocationInChatDesc =>
+      'שתף את המיקום שלך עם הצ\'אט של Omi ועם חיפוש באינטרנט כדי לקבל תשובות מקומיות כמו מזג אוויר ומקומות בסביבה.';
 }

@@ -64,6 +64,7 @@ type speechScan struct {
 	owner string
 	facts readmodel.OwnerFacts
 	zone  *time.Location
+	home  readmodel.HomeConfig
 }
 
 func (s *Store) newSpeechScan(tx docstore.TenantReadTx, uid string, b *viewBudget, zone string) (*speechScan, error) {
@@ -73,7 +74,7 @@ func (s *Store) newSpeechScan(tx docstore.TenantReadTx, uid string, b *viewBudge
 	}
 	facts := rowfacts.New(tx, uid, s.codec, b.clk, nil, &b.Budget)
 	facts.SuggestableVoices = voicefacts.New(tx, uid, s.codec, b.clk, &b.Budget)
-	return &speechScan{speechReader{tx, b, pageMarkers{}}, uid, facts, loc}, nil
+	return &speechScan{speechReader{tx, b, pageMarkers{}}, uid, facts, loc, s.CardHome}, nil
 }
 
 func speechVisible(fields mcpDoc, now time.Time) (bool, error) {
@@ -155,7 +156,7 @@ func (scan *speechScan) correct(id string, overlay any, row readmodel.Row) error
 }
 
 func (scan *speechScan) match(row readmodel.Row, q mcpoauth.ReadQuery) (mcpDoc, string, error) {
-	if err := homeproject.CardHold(row, q.Now); err != nil {
+	if err := homeproject.CardHold(row, q.Now, scan.home); err != nil {
 		return nil, "", errSpeechRow
 	}
 	card := mcpDoc{"id": row["id"], "structured": row["structured"]}

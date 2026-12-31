@@ -1,0 +1,169 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "mcp_api_keys/other": {
+        "fields": {
+          "hashed_key": {
+            "stringValue": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          },
+          "id": {
+            "stringValue": "other"
+          },
+          "name": {
+            "stringValue": "other"
+          },
+          "user_id": {
+            "stringValue": "uid-test-w1"
+          }
+        }
+      },
+      "mcp_api_keys/target": {
+        "fields": {
+          "hashed_key": {
+            "stringValue": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "id": {
+            "stringValue": "target"
+          },
+          "name": {
+            "stringValue": "target"
+          },
+          "user_id": {
+            "stringValue": "uid-test-w1"
+          }
+        }
+      },
+      "mcp_api_keys/third": {
+        "fields": {
+          "hashed_key": {
+            "stringValue": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          },
+          "id": {
+            "stringValue": "third"
+          },
+          "name": {
+            "stringValue": "third"
+          },
+          "user_id": {
+            "stringValue": "uid-test-w1"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "developer-key-writes-mcp-create",
+  "normalize": [],
+  "python": {
+    "commit": "2c642abd9d375d43c0a8f17cd43d27bbf481d098",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "developer-key-writes.mcp-create"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "app_id": "mcp-api",
+      "connector_access": {
+        "client_ids": [],
+        "default_scopes": [
+          "memories.read",
+          "conversations.read",
+          "action_items.read",
+          "goals.read",
+          "chat.read",
+          "screen_activity.read",
+          "people.read"
+        ],
+        "required_scopes": []
+      },
+      "created_at": "2026-01-02T03:04:05Z",
+      "id": "9e25de38-cfad-471e-92be-e68708bbe876",
+      "key": "omi_mcp_04427c9053d9a667be544c14e69fa482",
+      "key_prefix": "omi_mcp_0442...a482",
+      "last_used_at": null,
+      "name": "Calendar export",
+      "scopes": [
+        "conversations.read"
+      ],
+      "voice_inbox": null
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 1,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "mcp_api_keys/9e25de38-cfad-471e-92be-e68708bbe876": {
+        "fields": {
+          "app_id": {
+            "stringValue": "mcp-api"
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "explicit_scopes": {
+            "booleanValue": true
+          },
+          "hashed_key": {
+            "stringValue": "b4ec2bbd392242b092316f990b875764eef2d7a42b4e6c67d9b80f35210f11c4"
+          },
+          "id": {
+            "stringValue": "9e25de38-cfad-471e-92be-e68708bbe876"
+          },
+          "key_prefix": {
+            "stringValue": "omi_mcp_0442...a482"
+          },
+          "last_used_at": {
+            "nullValue": null
+          },
+          "name": {
+            "stringValue": "Calendar export"
+          },
+          "scopes": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "conversations.read"
+                }
+              ]
+            }
+          },
+          "user_id": {
+            "stringValue": "uid-test-w1"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "developer-key-writes",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer fixture-uid-test-w1"
+      ]
+    ],
+    "json": {
+      "name": "Calendar export",
+      "scopes": [
+        "conversations.read"
+      ]
+    },
+    "method": "POST",
+    "path": "/v1/mcp/keys",
+    "query": []
+  }
+}

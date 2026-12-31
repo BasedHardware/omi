@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/pagecursor"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/rowprep"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/storedcodec"
@@ -34,6 +35,8 @@ type Store struct {
 	CountUnreadableMCP func(float64)
 	ObserveDamage      func()
 
+	// CardHome carries the recording read switch even for stores without list reads.
+	CardHome      readmodel.HomeConfig
 	speechCursor  pagecursor.Codec
 	speechHistory func(context.Context, apix.Call) (string, bool)
 	docs          *docstore.Store
@@ -73,6 +76,7 @@ func (s *Store) WithMedia(shares ShareIndex, recordings RecordingObjects) *Store
 }
 
 type storedDetail struct {
+	recordingIDs      []string
 	mcpRevision       string
 	mcpCorrection     string
 	Language          *string                   `firestore:"language"`
@@ -308,7 +312,27 @@ func readOwnerRow(tx docstore.TenantReadTx, owner, id string, fields ...string) 
 	if version.IsZero() || row.ID != id || row.MergedInto != "" || row.Deleted {
 		return storedDetail{}, time.Time{}, ErrMissing
 	}
-	return row, version, nil
+	row.recordingIDs, err = ownerRecordingIDs(rows[0].Fields["v3_recording_ids"])
+	return row, version, err
+}
+
+func ownerRecordingIDs(raw any) ([]string, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	values, ok := raw.([]any)
+	if !ok {
+		return nil, ErrUnsupported
+	}
+	ids := make([]string, len(values))
+	for i, value := range values {
+		id, ok := value.(string)
+		if !ok {
+			return nil, ErrUnsupported
+		}
+		ids[i] = id
+	}
+	return ids, nil
 }
 
 func (row storedDetail) access() rules.Access {

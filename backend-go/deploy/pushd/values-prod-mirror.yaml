@@ -1,4 +1,9 @@
+GO_RECORDING_STATE_READS: "false"
+GO_OWNER_RETRY: "false"
+GO_RECORD_SEAL: "false"
 GO_RECORDING_SHADOW: "false"
+SYNC_PART_CUSTODY: "false"
+SYNC_PART_TRANSCRIBE: "false"
 # Explicit Release overlay only, after confirming the reader KSA binding.
 enabled: true
 mode: mirror

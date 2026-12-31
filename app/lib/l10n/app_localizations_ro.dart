@@ -15974,7 +15974,7 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'Omi notează unde a avut loc fiecare conversație, ca să o poți găsi ulterior după loc. Poți schimba oricând această opțiune în Setări.';
+      'Omi folosește locația ta pentru a nota unde au avut loc conversațiile și pentru a oferi răspunsuri locale în chat (cum ar fi vremea și locurile din apropiere), folosind AI și căutarea pe web. Poți schimba acest lucru oricând în Setări.';
 
   @override
   String get permissionPrimingLocationCta => 'Permite accesul la locație';
@@ -15999,6 +15999,15 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get pairingConnected => 'Conectat';
+
+  @override
+  String get pairingEmptyWake => 'Nicio lumină? Apasă o dată butonul lui Omi. Încă stins? Încarcă pandantivul.';
+
+  @override
+  String get pairingEmptyBlue => 'Lumină albastră? Deconectează Omi de la celălalt telefon.';
+
+  @override
+  String get pairingEmptyRed => 'Lumină roșie fixă sau intermitentă? Ține Omi aproape de iPhone-ul tău.';
 
   @override
   String get pairingClosedCheckLight => 'Nicio lumină? Apasă butonul o dată ca să-l pornești.';
@@ -18709,4 +18718,40 @@ class AppLocalizationsRo extends AppLocalizations {
   String homeLastUpdated(String time) {
     return 'Ultima actualizare $time';
   }
+
+  @override
+  String get batteryAfterFirstCharge => 'Bateria apare după prima încărcare (~20–30 min)';
+
+  @override
+  String get batteryChargingFirstReading => 'Bateria se încarcă · citire în ~20–30 min';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Citirea bateriei';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'Procentul bateriei Omi devine fiabil după prima încărcare. Până atunci, îl ascundem ca să nu vezi un număr inexact.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'Citire fiabilă';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Aproximativ 20–30 minute în încărcător';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'Încărcare completă';
+
+  @override
+  String get batteryFirstChargeFullValue => 'Aproximativ 45–60 minute';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'În timpul încărcării, citirea poate rămâne ascunsă până când scoți Omi pentru scurt timp din încărcător.';
+
+  @override
+  String get useLocationInChat => 'Folosește locația în chat';
+
+  @override
+  String get useLocationInChatDesc =>
+      'Partajează locația ta cu chatul Omi și căutarea pe web pentru răspunsuri locale, precum vremea și locurile din apropiere.';
 }

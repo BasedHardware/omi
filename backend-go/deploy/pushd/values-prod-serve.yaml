@@ -1,4 +1,9 @@
+GO_RECORDING_STATE_READS: "false"
+GO_OWNER_RETRY: "false"
+GO_RECORD_SEAL: "false"
 GO_RECORDING_SHADOW: "false"
+SYNC_PART_CUSTODY: "false"
+SYNC_PART_TRANSCRIBE: "false"
 # Serve step of the pushd cutover (margin-50 row 22E), layered on values-prod.yaml:
 #   -f values-prod.yaml -f values-prod-serve.yaml --set-string image.digest=sha256:...
 # The chart rejects this overlay until pushd supports per-POST delivery checks.

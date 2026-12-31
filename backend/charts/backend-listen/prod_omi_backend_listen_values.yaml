@@ -114,6 +114,16 @@ privateSecretEnv:
     - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
 
 env:
+  - name: SYNC_PART_CUSTODY
+    value: "false"
+  - name: SYNC_PART_TRANSCRIBE
+    value: "false"
+  - name: GO_RECORDING_STATE_READS
+    value: "false"
+  - name: GO_OWNER_RETRY
+    value: "false"
+  - name: GO_RECORD_SEAL
+    value: "false"
   - name: GO_RECORDING_SHADOW
     value: "false"
   - name: LISTEN_DRAIN_JITTER_SECONDS
@@ -257,16 +267,12 @@ env:
     value: "5184000"
   - name: DEMAND_PROCESSING_ENABLED
     value: "false"
-  - name: DEMAND_PROCESSING_LAZY_ENABLED
-    value: "false"
   - name: DEMAND_PROCESSING_TOOL_ENABLED
     value: "false"
   - name: DEMAND_PROCESSING_SURFACE_REPORTING_ENABLED
     value: "false"
   - name: DEMAND_PROCESSING_UID_ALLOWLIST
     value: ""
-  - name: DEMAND_PROCESSING_PERCENT
-    value: "0"
   - name: BATCH_CONTROL_CANDIDATE_FANOUT
     value: "16"
   - name: BATCH_ADMISSION_PARALLEL_CALLS
@@ -336,6 +342,8 @@ env:
     value: "3600"
   - name: PLAYBACK_ON_DEMAND_ENABLED
     value: "true"
+  - name: PLAYBACK_INDEX_READ_DERIVE
+    value: "shadow"
   - name: STALE_IN_PROGRESS_RECOVERY_ENABLED
     value: "true"
   - name: CONVERSATIONS_V3_RECORDING_ROTATION
@@ -761,8 +769,6 @@ env:
     value: "true"
   - name: STT_LIVE_DEMAND_ENABLED
     value: "true"
-  - name: STT_LIVE_DEMAND_PERCENT
-    value: "0"
   - name: LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT
     value: "0"
   - name: STT_LIVE_DEMAND_UID_ALLOWLIST
@@ -787,8 +793,6 @@ env:
     value: "true"
   - name: STT_LEARNED_LANGUAGE_PROFILE
     value: "true"
-  - name: STT_NON_EN_MULTI_PREFER_HINTABLE_PERCENT
-    value: "0"
   - name: SONIOX_IDLE_CLOSE_SECONDS
     value: "20"
   - name: PARAKEET_WINDOW_ALLOCATION_PERCENT

@@ -28,7 +28,7 @@ def main() -> int:
     target = root / SHADOW_EXPIRY_PATH
     registry = load_registry(root / "config/feature-flags.yaml")
     (root / SETTLEMENT_PATH).write_text(render_settlements(registry), encoding="utf-8")
-    target.write_text(render_shadow_expiry(registry), encoding="utf-8")
+    target.write_text(render_shadow_expiry(registry, root), encoding="utf-8")
     print(f"wrote {target.relative_to(root)} and {SETTLEMENT_PATH}")
     return 0
 

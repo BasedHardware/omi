@@ -177,7 +177,7 @@ from utils.conversations.projection_payload import (
     omit_null_processing_state,
     strip_client_processing,
 )
-from utils.conversations import demand_processing, task_dates
+from utils.conversations import task_dates
 from utils.conversations import lifecycle as lifecycle_service
 from utils.conversations.subjects import infer_subject_from_segments
 from utils.conversations.owner_attribution import (
@@ -326,6 +326,8 @@ from utils.conversations.meeting_notes_wiring import (
     rich_roster_inputs,
 )
 from utils.conversations.meeting_participants import MeetingRoster
+from config.playback_index import read_mode
+from utils.audio_index import warm
 from utils.cloud_tasks import is_audio_merge_dispatch_enabled
 from utils.other.storage import (
     compute_audio_files_fingerprint,
@@ -3505,18 +3507,11 @@ def _process_conversation_steps(
         payload[RELEVANCE_DECISION_FIELD] = relevance.as_record()
     if recovery_minimum_fallback or historical or empty_structure_minimum_applied:
         payload[TERMINAL_NO_DERIVED_EFFECTS_FIELD] = True
-    lazy_effects = (
-        not discarded
-        and not is_server_minimum(conversation)
-        and not getattr(conversation, '_pending_task_capture', None)
-        and demand_processing.lazy_enrichment_enabled(uid)
-    )
     # Persist the obligation with the notes. An unmarked completed row may be
     # an older capture whose tasks the user already deleted.
     if (
         finalization_fence is not None
         and not is_reprocess
-        and not lazy_effects
         and not conversation.discarded
         and not payload.get(TERMINAL_NO_DERIVED_EFFECTS_FIELD)
         and conversation.structured
@@ -3576,19 +3571,6 @@ def _process_conversation_steps(
 
     user_reprocess = trigger is ProcessingTrigger.USER_REPROCESS
     explicit_reprocess = user_reprocess and bool(app_id)
-
-    def mark_lazy_effects() -> None:
-        from utils.sync.reprocess import mark_effects
-
-        mark_effects(
-            uid,
-            conversation.id,
-            language_code,
-            immediate=trigger in {ProcessingTrigger.USER_REPROCESS, ProcessingTrigger.FIRST_OPEN},
-        )
-
-    if lazy_effects and not defer_derived_effects and not explicit_reprocess:
-        mark_lazy_effects()
 
     if relevance is not None:
         emit_recorded_decision(uid, conversation.id, relevance)
@@ -3723,15 +3705,8 @@ def _process_conversation_steps(
                     return
                 if insights_gained > 0:
                     record_usage(uid, insights_gained=insights_gained)
-                if lazy_effects and not defer_derived_effects:
-                    mark_lazy_effects()
             # Durable finalization owns indexing for deferred work and replays.
-            if (
-                not lazy_effects
-                and not defer_derived_effects
-                and not is_reprocess
-                and not is_server_minimum(conversation)
-            ):
+            if not defer_derived_effects and not is_reprocess and not is_server_minimum(conversation):
                 submit_with_context(postprocess_executor, save_structured_vector, uid, conversation)
             effects_transcript = (
                 derived_effects_transcript_digest(conversation.transcript_segments) if is_reprocess else None
@@ -3753,7 +3728,7 @@ def _process_conversation_steps(
                     'template-only reprocess: keeping derived effects uid=%s conversation=%s', uid, conversation.id
                 )
             memories_ran = False
-            owed = not lazy_effects and trigger is not ProcessingTrigger.FIRST_WEEK_FORCED_CLOSE and not template_only
+            owed = trigger is not ProcessingTrigger.FIRST_WEEK_FORCED_CLOSE and not template_only
             if owed and defer_memory_extraction and memory_deferred_observer is not None:
                 memory_deferred_observer()  # the caller runs memory extraction as its own stage and owes it now
             if owed and not defer_memory_extraction:
@@ -3770,9 +3745,7 @@ def _process_conversation_steps(
                         return  # Deleted while its memories were being made; none was stored.
                     raise SyncConversationPersistenceFenced(str(error)) from error
                 memories_ran = True
-            if lazy_effects:
-                pass  # Coalesced memory, vector and task work is durably owned above.
-            elif template_only or app_failed:
+            if template_only or app_failed:
                 pass
             elif is_reprocess:
                 # Same fail-closed idea as memory source replacement: a transient
@@ -3799,8 +3772,10 @@ def _process_conversation_steps(
         capture_audio = not is_recovery_trigger(trigger) and not v3_policy.flag(conversation, 'v3_derived')
         if not is_reprocess and conversation.private_cloud_sync_enabled and capture_audio:
             try:
-                files_payload = conversations_db.rebuild_playback_list(
-                    uid, conversation.id, caller='process_conversation'
+                files_payload = (
+                    warm(uid, conversation.id, 'completion')
+                    if read_mode() == 'serve'
+                    else conversations_db.rebuild_playback_list(uid, conversation.id, caller='process_conversation')
                 )
                 if files_payload:
                     conversation.audio_files = [AudioFile.model_validate(file) for file in files_payload]

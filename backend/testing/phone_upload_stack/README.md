@@ -10,6 +10,7 @@ backend/testing/phone_upload_stack/run.sh
 
 # Sweep of answers, clock changes, restarts and conversation changes. Prints ROW lines and fails on a broken
 # invariant: a recording still stuck 16 days after the trouble, or audio deleted without a stored receipt.
+# "life" and "go" cases only print a stuck recording, because their trouble may never end.
 PHONE_EXPLORE='503' backend/testing/phone_upload_stack/run.sh \
   --test test/harness/phone_sync/real_server_explore.dart
 

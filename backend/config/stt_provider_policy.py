@@ -212,6 +212,18 @@ LOCAL_PARAKEET_STREAMING_MODEL_ENV: Final = 'LOCAL_PARAKEET_STREAMING_MODEL'
 _LOCAL_DEV_STAGES: Final = frozenset({'local', 'offline'})
 
 
+# Mirrors CohereServes in backend-go/internal/batch/rules/compute_routes.go. The model answers any other language
+# with invented text instead of failing, so nothing else may reach it, an undeclared language included.
+COHERE_BATCH_LANGUAGES: Final[frozenset[str]] = frozenset({'ja', 'ko', 'zh', 'ar', 'vi'})
+
+
+def cohere_batch_serves(language: str | None) -> bool:
+    """Whether the Cohere batch lane may transcribe a declared language."""
+    tags = (language or '').lower().replace('_', '-').split('-')
+    # Hong Kong and Macau Chinese is usually spoken Cantonese.
+    return tags[0] in COHERE_BATCH_LANGUAGES and not (tags[0] == 'zh' and {'hk', 'mo'} & set(tags[1:]))
+
+
 def parakeet_model_for_surface(surface: STTServingSurface) -> str:
     """Return the Parakeet model that serves a surface on this deployment."""
     if surface == STTServingSurface.STREAMING and os.getenv('OMI_ENV_STAGE', '').strip().lower() in _LOCAL_DEV_STAGES:

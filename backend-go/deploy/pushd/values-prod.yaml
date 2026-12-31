@@ -1,4 +1,9 @@
+GO_RECORDING_STATE_READS: "false"
+GO_OWNER_RETRY: "false"
+GO_RECORD_SEAL: "false"
 GO_RECORDING_SHADOW: "false"
+SYNC_PART_CUSTODY: "false"
+SYNC_PART_TRANSCRIBE: "false"
 environment: prod
 # SCA-5987: keep out of us-central1-f, which has no pusher, workerd or batch nodes (every hop
 # from it crosses zones). Rollback: delete this block.

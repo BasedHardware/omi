@@ -7,6 +7,10 @@
     "policy": "storage",
     "reason": "Owner-scoped recording and claim fields determine whether an original is still needed. Returns no content."
   },
+  "backend/database/conversations_v3_leases.py:collection": {
+    "policy": "storage",
+    "reason": "Owner-scoped recording chase guard checks only go_record_chase and deleted metadata before queuing V3 recovery. Returns no content."
+  },
   "backend/database/archive_links.py:collection": {
     "policy": "storage",
     "reason": "Owner-scoped lifecycle and merge redirect metadata only, used to resolve archive delivery."
@@ -831,11 +835,11 @@
     "policy": "storage",
     "reason": "Marks a single owner-scoped recording in the same transaction that verifies the source sessions and reserves its private original."
   },
-  "backend/utils/batch_pipeline/retention.py:collection": {
+  "backend/utils/batch_pipeline/recording_parts.py:collection": {
     "policy": "both",
-    "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
+    "reason": "Owner-scoped catch-up reads the recording by ID to exclude already transcribed word spans. It returns no conversation content."
   },
-  "backend/utils/batch_pipeline/shadow_projection.py:collection": {
+  "backend/utils/batch_pipeline/retention.py:collection": {
     "policy": "both",
     "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
   },
@@ -1223,9 +1227,17 @@
     "policy": "both",
     "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
   },
+  "backend/utils/sync/playback.py:get_conversation_raw_snapshot": {
+    "policy": "both",
+    "reason": "Playback-index read-time derivation during precache: reads only owner-scoped audio_files, recording_pieces, and deleted fields; returns no transcript or content."
+  },
   "backend/utils/sync/playback_build.py:get_conversation_raw_snapshot": {
     "policy": "both",
     "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
+  },
+  "backend/utils/sync/playback_index_demand.py:get_conversation_raw_snapshot": {
+    "policy": "both",
+    "reason": "Playback-index bounded read-time derivation in serve mode: reads only owner-scoped audio_files and deleted fields after bounded discovery completes; returns no transcript or content."
   },
   "backend/utils/sync/playback_metadata.py:get_conversation_raw_snapshot": {
     "policy": "both",

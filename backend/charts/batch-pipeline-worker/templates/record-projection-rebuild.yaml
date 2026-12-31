@@ -57,7 +57,12 @@ spec:
                 - {name: metrics, containerPort: 9090}
               env:
 {{- include "batch-pipeline-worker.canonicalAudioEnv" $root | nindent 16 }}
+                - {name: GO_RECORDING_STATE_READS, value: {{ $root.Values.GO_RECORDING_STATE_READS | quote }}}
+                - {name: GO_OWNER_RETRY, value: {{ $root.Values.GO_OWNER_RETRY | quote }}}
+                - {name: GO_RECORD_SEAL, value: {{ $root.Values.GO_RECORD_SEAL | quote }}}
                 - {name: GO_RECORDING_SHADOW, value: {{ $root.Values.GO_RECORDING_SHADOW | quote }}}
+                - {name: SYNC_PART_CUSTODY, value: {{ $root.Values.SYNC_PART_CUSTODY | quote }}}
+                - {name: SYNC_PART_TRANSCRIBE, value: {{ $root.Values.SYNC_PART_TRANSCRIBE | quote }}}
                 - {name: FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED, value: {{ $root.Values.firstWeekSummaryGuaranteeEnabled | quote }}}
                 - {name: OMI_ENV_STAGE, value: prod}
                 - {name: OMI_FIRESTORE_DATA_PLANE_PROJECT, value: {{ $root.Values.dataPlaneProject | quote }}}

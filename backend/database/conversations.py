@@ -14,13 +14,11 @@ from database import conversation_visibility_counts, processing_backlog, speaker
 from database.live_speaker_diagnostics import merge_owner_diagnostics as _merge_owner_diagnostics
 from database.live_producer import LiveProducer, permits_flush
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch, bump_conversation_epochs
-from database import conversation_merge_policy
-from database import recording_writes
+from database import conversation_merge_policy, recording_writes, recording_facts
 from database import conversation_recorded_time, conversations_v3_backfill_runs, conversations_v3_fence
-from database import recording_facts
 from database import conversation_markers, home_feed_writer, home_visibility_index, pipeline_ledger
 from database.batch_privacy_masked_writes import masked_writes_enabled
-from utils.conversations import summary_delivery, lifecycle_clocks, terminal_settled
+from utils.conversations import summary_delivery, lifecycle_clocks, terminal_settled, recording_state
 from utils.conversations.end_checkpoint_receipt import late_tail_patch
 from utils.conversations.v3 import metrics as v3_metrics, policy as v3_policy
 from utils.observability import transcript_omissions
@@ -473,9 +471,7 @@ def _prepare_conversation_for_write(
     carried_first_week_stamp = isinstance(data.get('first_week_summary'), Mapping) or (
         conversation_state is not None and isinstance(conversation_state.get('first_week_summary'), Mapping)
     )
-    data.pop(list_transcript.FIELD, None)
-    data.pop(list_transcript.SOURCE_VERSION, None)
-    data.pop('home_list_transcript_evidence', None)
+    list_transcript.clear_derived(data, conversation_state)
 
     # Partial writes cannot certify an entire legacy row. Explicit prepare
     # reconciles them; full creates/processing results get compact content now.
@@ -545,18 +541,7 @@ def _prepare_conversation_for_write(
             data['transcript_segments'] = canonicalize_transcript_segments_for_storage(data['transcript_segments'])
         from utils.conversations.speaker_grouping_storage import protect_segments
 
-        # Private rows are inline. Avoid duplicating content that can be
-        # independently removed or crypto-shredded in the transcript lake.
-        home_row = data if home_list_context is None else home_list_context
-        compact = (
-            list_transcript.stamp(
-                uid, data['transcript_segments'], preview_needed=list_transcript.shows_preview(home_row)
-            )
-            if home_row.get('visibility') == 'private'
-            and home_row.get('status') == 'completed'
-            and not home_row.get('is_locked')
-            else None
-        )
+        compact = list_transcript.prepare(uid, data, conversation_state, home_list_context)
         data['transcript_segments'] = transcript_pointer.offload_or_inline(
             uid,
             conversation_id or data.get('id'),
@@ -1126,6 +1111,8 @@ def _reapply_current_manual_assignments(uid: str, write_data: dict, existing: di
     if existing.get('has_transcript_corrections'):
         # A reprocessor owns generated output, not captured speech or its legacy
         # anchors. Keep the exact committed blob and encoding across snapshots.
+        for hint in list_transcript.SYNC_HINT_FIELDS:
+            write_data.pop(hint, None)
         for field in ('transcript_segments', 'transcript_segments_compressed', 'data_protection_level'):
             if field in existing:
                 write_data[field] = existing[field]
@@ -1201,7 +1188,13 @@ def _stage_notes_identity(transaction, user_ref, write_data, existing, *, defer=
         decode_segments=_decode_transcript_segments_strict,
         decode_receipt=decode_manual_speaker_assignments,
         encode=lambda data, owner, level: _prepare_conversation_for_write(
-            data, owner, level, conversation_id=write_data.get('id'), allow_offload=False
+            data,
+            owner,
+            level,
+            conversation_id=write_data.get('id'),
+            allow_offload=False,
+            conversation_state={**(existing or {}), **write_data},
+            home_list_context=write_data,
         ),
     )
 
@@ -2109,6 +2102,7 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
             summary_receipt = summary_delivery.merge_result(existing, write_data, uid)
             stage_conversation_flow(transaction, existing, write_data)
             ledger_stages = pipeline_ledger.summary_stages(summary_receipt)
+            recording_state.stage_summary(existing, write_data, ledger_stages)
             delivery_outcome = summary_terminal_outcome(existing, write_data)
             summary_changed = processing_backlog.stage_transition(
                 transaction, uid, conversation_data['id'], existing, write_data, firestore_client=db
@@ -2466,6 +2460,7 @@ def persist_processing_result_with_lifecycle(
             for field in (
                 'transcript_segments',
                 'transcript_segments_compressed',
+                *list_transcript.SYNC_HINT_FIELDS,
                 'data_protection_level',
                 'audio_files',
                 'speaker_resolution',
@@ -2635,6 +2630,7 @@ def persist_processing_result_with_lifecycle(
             first_v3_summary = existing
         ledger_stages = pipeline_ledger.summary_stages(summary_receipt)
         delivery_outcome = summary_terminal_outcome(existing, write_data)
+        recording_state.stage_summary(existing, write_data, ledger_stages)
         summary_changed = processing_backlog.stage_transition(
             transaction, uid, conversation_data['id'], existing, write_data, firestore_client=db
         )
@@ -3355,6 +3351,8 @@ def get_conversations_without_photos(
                 'deleted_spans',
                 'send_blocked_spans',
                 'sync_live_target',
+                'sync_content_revision',
+                *list_transcript.SYNC_HINT_FIELDS,
                 'home_hidden',
                 'home_hidden_reason',
                 'pre_pairing_quarantined',
@@ -4855,6 +4853,7 @@ def migrate_conversations_level_batch(uid: str, conversation_ids: List[str], tar
                 target_level,
                 preserve_transcript_identity=bool(current.get('has_transcript_corrections')),
                 conversation_id=doc_snapshot.reference.id,
+                conversation_state=current,
             )
             guard_match_score_size(prepared, current, getattr(doc_snapshot.reference, 'path', None))
             if had_match_scores and match_scores.FIELD not in prepared:
@@ -6705,21 +6704,15 @@ def assign_sync_conversation(
     after_assign: Callable[[Any, tuple], None] | None = None,
     retry_contention: bool = False,
     timing: bool = False,
-    defer_index: Callable[[str, str, list[str]], None] | None = None,
+    defer_index: Callable[[str, str | None, list[str]], None] | None = None,
     absorb_contained_processed_donor: bool = False,
     exclude_recording_denied: bool = False,
 ):
     """Atomically choose, create or append a sync conversation; ``timing`` logs bounded sub-phases.
 
-    ``defer_index`` takes the post-commit search/people-stats step off this
-    call: it receives the canonical and its donor lineage, and the caller
-    converges each conversation once later (``index_sync_assignment``).
-
-    ``exclude_recording_denied`` is the fenced batch projector's opt-in (see
-    ``assign_in_transaction``). When the transaction refuses a discovered live
-    target as recording-policy denied, nothing is written and the call
-    reassigns once as an unbound unit, with a candidate lookup and live
-    discovery. Only that refusal pays those reads.
+    ``defer_index`` coalesces post-commit convergence by canonical (None for donor-only deletes).
+    Only the fenced batch projector sets ``exclude_recording_denied``. A denied discovered target
+    aborts before writes and retries unbound with a new candidate lookup and live discovery.
     """
     from utils.conversations.recorded_time import write_span
 
@@ -6738,6 +6731,7 @@ def assign_sync_conversation(
 
     discovery = SyncAssignmentDiscovery(lineage_eligible)
     absorbed: list[str] = []
+    skip_search_index_ids: list[str] = []
 
     score_snapshots: dict = {}
 
@@ -6804,6 +6798,7 @@ def assign_sync_conversation(
                 full_ids=full_ids,
                 live_candidate_ids=discovery.candidate_ids,
                 absorbed=absorbed,
+                skip_search_index_ids=skip_search_index_ids,
                 absorb_contained_processed_donor=absorb_contained_processed_donor,
                 exclude_recording_denied=exclude_recording_denied,
                 **({'record_obligations': record_obligations} if incoming.get('_batch_replace_live') else {}),
@@ -6865,18 +6860,24 @@ def assign_sync_conversation(
             epoch.add(conversation.get('id'), *absorbed)
         log_assignment_observations(conversation, lineage_eligible=lineage_eligible)
         output_ids = [conversation['id'], *(row['id'] for row, _ in conversation.get('_sync_size_rollover_rows', []))]
-        retired_ids = {*output_ids, *absorbed}
-        for retired_id in sorted(retired_ids):
+        for retired_id in sorted({*output_ids, *absorbed}):
             stop_quiet_check_for_conversation(uid, retired_id, firestore_client=client)
+        sync_output_ids = [cid for cid in output_ids if cid not in skip_search_index_ids]
+        donors = conversation.get('sync_merged_from') or []
         if defer_index is not None:
-            # Coalesce the lineage's retryable donor deletes once per flush.
             clock.donors = len(absorbed)
-            for output_id in output_ids:
-                defer_index(uid, output_id, sorted({*(conversation.get('sync_merged_from') or []), *absorbed}))
+            donors = sorted({*donors, *absorbed})
+            if sync_output_ids:
+                for output_id in sync_output_ids:
+                    defer_index(uid, output_id, donors)
+            elif donors:
+                defer_index(uid, None, donors)
+            else:
+                invalidate_people_stats_cache(uid)
         else:
             with clock.timed('index'):
-                clock.donors = len(conversation.get('sync_merged_from') or [])
-                index_sync_assignment(uid, output_ids, conversation.get('sync_merged_from') or [])
+                clock.donors = len(donors)
+                index_sync_assignment(uid, sync_output_ids, donors)
     return result
 
 
@@ -6891,12 +6892,7 @@ def _unbound_candidate_id(uid: str, incoming: dict) -> Optional[str]:
 
 
 def index_sync_assignment(uid: str, conversation_ids, donor_ids) -> None:
-    """Fail-open search and people-stats convergence after sync assignment commits.
-
-    Donors are redirect tombstones and are deleted directly. Every other id is
-    converged from its current durable state, so a late or coalesced call
-    cannot index stale content or resurrect a donor.
-    """
+    """Delete redirects directly and converge remaining survivors from current state after commit."""
     invalidate_people_stats_cache(uid)
     donors = list(dict.fromkeys(str(donor_id) for donor_id in donor_ids))
     for donor_id in donors:
