@@ -1165,6 +1165,16 @@ class RunIOSTests(unittest.TestCase):
                     self.assertTrue(summary.startswith(("ios=hold", "ios=held-health")), summary)
                     self.assertEqual(calls, [])
 
+    def test_paused_replacement_uses_approved_pin_after_newer_testflight_upload(self):
+        for approved_build, expected in (("1334", ["attach", "release"]), ("1333", [])):
+            asc = FakeASC(live_responses(
+                states={train.PENDING_STATE: [version("pend", "1.0.554", train.PENDING_STATE)]},
+                builds={"1.0.555": [build("b1340", "1340")]},
+            ))
+            summary, _, calls = self._during_phase(state="PAUSED", asc=asc, approved_build=approved_build)
+            self.assertEqual(calls, expected, summary)
+            self.assertIn("released approved 1.0.554" if expected else "does not match TRAIN_PIN_IOS", summary)
+
     def test_paused_replacement_respects_approved_build_pin_and_operator_hold(self):
         for options, reason in (
             ({"approved_build": "1333"}, "does not match TRAIN_PIN_IOS"),

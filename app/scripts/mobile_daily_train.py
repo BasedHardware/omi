@@ -1613,16 +1613,22 @@ def run_ios(
     live_id = _live_version_id(asc, state)
     live_build = ios_version_build_number(live_id)
     live_hold = ios_visibility_hold(state.live_version, live_build, f"{LIVE_STATE} {live_id}")
+    plan = None if advance_only else plan_ios(state)
+    approval = state.pending[0] if plan and plan.action in ("blocked", "leave") else None
+    scoped_blocked = scoped_daily and plan is not None and plan.action == "blocked"
     if scoped_pin is not None:
         selected = (state.candidate.version, str(state.candidate.build_number)) if state.candidate is not None else None
-        _require_candidate_match("TRAIN_PIN_IOS", scoped_pin, selected)
-    plan = None if advance_only else plan_ios(state)
-    scoped_blocked = scoped_daily and plan is not None and plan.action == "blocked"
+        if approval is not None and approval.version == scoped_pin.version:
+            # TestFlight can move on during review. Only a paused replacement may
+            # validate the pin against the approved binary instead of the latest upload.
+            if selected is None or not scoped_pin.matches(*selected):
+                scoped_blocked = True
+        else:
+            _require_candidate_match("TRAIN_PIN_IOS", scoped_pin, selected)
     replacing_paused = False
     jump_note = "phased release disabled"
     if PHASED_RELEASE and not urgent:
         submitting = plan is not None and plan.submit is not None
-        approval = state.pending[0] if plan and plan.action in ("blocked", "leave") else None
         during_phase = (
             scoped_pin is not None
             and (submitting or (approval is not None and approval.version == scoped_pin.version))
