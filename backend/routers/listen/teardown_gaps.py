@@ -92,7 +92,7 @@ def loss_details(processor, row, count: int, *, current_consent: bool | None = N
     try:
         recording = _recording(processor.host, row)
         if recording:
-            windows = []
+            windows: list[list[float]] = []
             unknown = 0
             pending = chain(processor.unsaved_segments, processor.segment_buffer, processor._v2_legacy_fallback)
             for raw in islice(pending, MAX_INSPECT):
@@ -103,7 +103,10 @@ def loss_details(processor, row, count: int, *, current_consent: bool | None = N
                     windows.append(interval)
                 if len(windows) == MAX_WINDOWS:
                     break
-            result = dict(unknown=unknown, omitted=count - unknown - len(windows))
+            result: dict[str, int | str | list[list[float]]] = {
+                'unknown': unknown,
+                'omitted': count - unknown - len(windows),
+            }
             if windows:
                 result.update(recording_correlation_id=sha256(recording[0].encode()).hexdigest()[:16], gaps_s=windows)
             return ' ' + json.dumps(result, separators=(',', ':'), allow_nan=False)
