@@ -2795,6 +2795,15 @@ _DEFAULT_GET_USER_SUBSCRIPTION = get_user_subscription
 _DEFAULT_GET_EXISTING_USER_SUBSCRIPTION = get_existing_user_subscription
 
 
+def get_cached_existing_user_subscription(uid: str, *, firestore_client: Any | None = None) -> Optional[Subscription]:
+    """Read just the stored subscription through S4, respecting substituted readers."""
+    if get_existing_user_subscription is not _DEFAULT_GET_EXISTING_USER_SUBSCRIPTION:
+        if firestore_client is None:
+            return get_existing_user_subscription(uid)
+        return get_existing_user_subscription(uid, firestore_client=firestore_client)
+    return get_existing_user_subscription_and_fields_cached(uid, (), firestore_client=firestore_client)[0]
+
+
 def get_existing_user_subscription_and_fields(
     uid: str, fields: tuple[str, ...], *, firestore_client: Any | None = None, transaction=None
 ) -> tuple[Optional[Subscription], dict]:

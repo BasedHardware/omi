@@ -200,3 +200,50 @@ def test_full_preserves_funded_listen(monkeypatch, funding):
     if funding == 'pairing':
         monkeypatch.setattr(sub.time, 'time', lambda: WINDOW_END)
         assert not sub.has_transcription_credits('u')
+
+
+@pytest.mark.parametrize(
+    'row,expected',
+    [
+        ('renewing', 'paid_renewal_grace'),
+        ('missing_end', 'paid_renewal_grace'),
+        ('zero_end', 'plan_allowance_exhausted'),
+        ('basic', 'plan_allowance_exhausted'),
+        ('missing', 'plan_allowance_exhausted'),
+        ('error', 'allowance_unavailable'),
+    ],
+)
+def test_supplied_basic_on_cold_subscription_cache(monkeypatch, row, expected):
+    from time import time
+    from unittest.mock import Mock
+
+    import fakeredis
+    from database import fsr_read_cache
+    from models.users import Subscription
+    from utils import subscription as sub
+
+    enroll_full(monkeypatch)
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"subscription_cache":100}')
+    redis = fakeredis.FakeRedis()
+    monkeypatch.setattr(fsr_read_cache, '_redis', lambda: redis)
+    now = int(time())
+    ends = {'renewing': now - 60, 'missing_end': None, 'zero_end': 0}
+    stored = Subscription() if row == 'basic' else None
+    if row in ends:
+        stored = Subscription(
+            plan='unlimited',
+            status='active',
+            cancel_at_period_end=False,
+            current_period_start=now - 31 * 86400,
+            current_period_end=ends[row],
+        )
+    read = Mock(return_value=(stored, {}), side_effect=TimeoutError if row == 'error' else None)
+    monkeypatch.setattr(sub.users_db, 'get_existing_user_subscription_and_fields', read)
+    monkeypatch.setattr(sub.cloud_admission_grace, 'read_funding', lambda *a, **kw: (None, None, None))
+    monkeypatch.setattr(sub.credits, 'enabled', lambda: False)
+    answer = sub.resolve_transcription_allowance(
+        'u', subscription=Subscription(), byok_active=False, firestore_client=Mock()
+    )
+    read.assert_called_once()
+    assert answer.reason == expected
+    assert answer.managed is (expected == 'paid_renewal_grace')
