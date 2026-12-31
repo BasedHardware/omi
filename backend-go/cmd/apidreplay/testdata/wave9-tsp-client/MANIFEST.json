@@ -1,0 +1,29 @@
+{
+  "cases": [
+    {
+      "id": "wave9-tsp-client-config",
+      "sha256": "c2a2e91d36ce29c63cc7a7edc6fea677899528f2693174d7bd0d08662c9de4d4"
+    },
+    {
+      "id": "wave9-tsp-client-home",
+      "sha256": "3a4e6c16e8873fa2cc2ea03b20523e444b281c1287c5b70006db887bbee7777e"
+    },
+    {
+      "id": "wave9-tsp-client-pending",
+      "sha256": "b06e81afe54e82e8513f14dec525a1a28db6bb4ab5e20cd3a611eeeed8e1904d"
+    }
+  ],
+  "python": {
+    "commit": "f283ba5727b925d123619deb07111d80207d0a7f",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/announcements.py": "6d71283825ebbebb041b10e36e9fbb0263d9d6b078a94f569402d6b68b4d67b3",
+    "backend/database/csat.py": "16315284852b11eb1f8cad962f2ea06d28a4dd59cf7e9960259c6d0dc84b6f61",
+    "backend/routers/announcements.py": "46b1d7446b90060a067e3412af74a1bb71b7a4622b46d8c20e47f73ea81ab894",
+    "backend/routers/client_telemetry.py": "3eda33247ec296173d898607b5330dcc6b66a6a2453d508f10864ccd3899c67b",
+    "backend/routers/csat.py": "fa0ff47632ab79f71bc6d4847ec0f49bfbbeb80048067e1aa237dfb43729712a"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave9-tsp-client"
+}
