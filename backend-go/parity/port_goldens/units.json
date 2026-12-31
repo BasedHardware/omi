@@ -1638,6 +1638,16 @@
         "GET /v1/users/analytics/memory_summary"
       ],
       "rules": []
+    },
+    "calendar-onboarding": {
+      "python_sources": [
+        "backend/routers/calendar_onboarding.py",
+        "backend/database/users.py"
+      ],
+      "routes": [
+        "POST /v1/calendar/onboarding/reset",
+        "POST /v1/calendar/onboarding/skip"
+      ]
     }
   },
   "version": 1
