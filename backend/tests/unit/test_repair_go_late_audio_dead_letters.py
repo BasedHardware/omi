@@ -3,6 +3,7 @@
 import json
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from google.api_core.exceptions import Aborted
@@ -118,7 +119,14 @@ def snapshot(client):
 
 @pytest.fixture(autouse=True)
 def settings(monkeypatch):
-    stored = SimpleNamespace(jobs=1)
+    stored = SimpleNamespace(jobs=1, enqueue=Mock(return_value=True), tasks=Mock())
+    for key in ('PROJECT', 'LOCATION', 'INVOKER_SA', 'OIDC_AUDIENCE'):
+        monkeypatch.setenv('SYNC_TASKS_' + key, 'configured')
+    monkeypatch.setenv('CONVERSATIONS_V3_TASKS_URL', 'https://example.test')
+    monkeypatch.setenv('CONVERSATIONS_V3_TASKS_QUEUE', 'test')
+    stored.tasks.return_value.get_queue.return_value.state = repair.cloud_tasks.tasks_v2.Queue.State.RUNNING
+    monkeypatch.setattr(repair.cloud_tasks, '_get_tasks_client', stored.tasks)
+    monkeypatch.setattr(repair.triggers, 'enqueue_summary', stored.enqueue)
     monkeypatch.setattr(repair, 'dead_letters', lambda client, *_: iter([snapshot(client)] * stored.jobs))
     decode = repair.decode_row
 
@@ -165,10 +173,12 @@ def test_repair_writes_only_the_failure_fields():
     assert client.rows == after
 
 
-def test_dry_run_writes_nothing():
+def test_dry_run_writes_nothing(settings):
     client = store()
     before = json.dumps({'/'.join(k): v for k, v in client.rows.items()}, default=str)
     report = go(client, apply=False)
+    settings.tasks.assert_not_called()
+    settings.enqueue.assert_not_called()
     assert json.dumps({'/'.join(k): v for k, v in client.rows.items()}, default=str) == before
     assert report['recordings'] == {'would_repair': 1}
     assert not any(value in json.dumps(report) for value in ('"u"', 'rec"', 'Lunch', 'Mine', 'bss'))
@@ -344,9 +354,10 @@ def test_card_waits_for_its_other_failed_recording():
     assert client.rows[CARD]['v3_process_pending'] is True
 
 
-def test_written_card_owes_no_pass():
+def test_written_card_owes_no_pass(settings):
     client = store(card_row=card(v3_notes_written=True, summary_covers_through=NOW))
     go(client)
+    settings.enqueue.assert_not_called()
     assert client.rows[CARD]['tile_state'] == 'done' and client.rows[CARD]['v3_process_pending'] is False
 
 
@@ -710,6 +721,7 @@ def test_a_message_that_became_possible_after_the_commit_stops_the_run(settings,
     report = go(client, record=disabled)
     assert report['recordings'] == {'repaired': 1} and report['stopped_by'] == 'outside_message'
     assert report['outside_messages']['age_guard_disabled'] == 1
+    settings.enqueue.assert_not_called()
 
 
 @pytest.mark.parametrize('amount', [None, '0', '-1', 'inf', 'nan'])
@@ -793,3 +805,84 @@ def test_one_line_outline_still_owes_notes():
 
 def test_exactly_three_days_is_not_old_enough():
     assert repair.outside({'card': card(finished_at=NOW - timedelta(days=3))}, NOW) == {'too_recent'}
+
+
+@pytest.mark.parametrize('created, counter', [(True, 'summary_tasks_created'), (False, 'summary_tasks_deduped')])
+def test_direct_summary_uses_committed_old_card(settings, created, counter):
+    end = NOW - timedelta(days=10)
+    client = store(card_row=card(started_at=end - timedelta(minutes=5), finished_at=end))
+    settings.enqueue.return_value = created
+    report = go(client)
+    assert report[counter] == 1
+    assert client.rows[CARD]['v3_quiet_repair'] is client.rows[CARD]['v3_process_pending'] is True
+    settings.enqueue.assert_called_once_with(
+        'u', {**client.rows[CARD], 'id': 'card'}, source='summary_handoff', user_ended=False
+    )
+
+
+def test_enqueue_failure_stops_after_commit_without_identifiers(settings):
+    settings.jobs = 2
+    settings.enqueue.side_effect = RuntimeError('private uid and card')
+    report = go(store())
+    assert report['recordings'] == {'repaired': 1}
+    assert report['summary_tasks_failed'] == 1 and report['stopped_by'] == 'summary_enqueue'
+    assert 'private' not in json.dumps(report)
+
+
+@pytest.mark.parametrize(
+    'missing',
+    ['CONVERSATIONS_V3_TASKS_URL', 'SYNC_TASKS_PROJECT', 'CONVERSATIONS_V3_TASKS_QUEUE', 'paused', 'unavailable'],
+)
+def test_summary_preflight_stops_before_writes(settings, monkeypatch, missing):
+    settings.jobs = 2
+    monkeypatch.delenv('SYNC_TASKS_HANDLER_URL', raising=False)
+    if missing == 'paused':
+        settings.tasks.return_value.get_queue.return_value.state = repair.cloud_tasks.tasks_v2.Queue.State.PAUSED
+    elif missing == 'unavailable':
+        settings.tasks.return_value.get_queue.side_effect = RuntimeError('private')
+    else:
+        monkeypatch.setenv(missing, '')
+    client = store()
+    before = {key: dict(value) for key, value in client.rows.items()}
+    report = go(client, record=lambda *_: pytest.fail('logged a write'))
+    assert report['recordings'] == {'error_summary_preflight': 1}
+    assert report['stopped_by'] == 'summary_preflight'
+    assert client.rows == before
+    settings.enqueue.assert_not_called()
+
+
+def test_resume_retries_failed_handoff_from_private_log(settings, monkeypatch, tmp_path, capsys):
+    client = store()
+    log = tmp_path / 'writes'
+    settings.enqueue.side_effect = RuntimeError('private')
+    with repair.open_log(log) as output:
+        assert go(client, record=repair.recorder(output))['summary_tasks_failed'] == 1
+    after = {key: dict(value) for key, value in client.rows.items()}
+    settings.enqueue.reset_mock(side_effect=True)
+    settings.tasks.reset_mock()
+    monkeypatch.setattr(repair, 'get_firestore_client', lambda: client)
+    monkeypatch.setattr(repair.logging, 'disable', lambda *_: None)
+    args = ['--resume', str(log), '--stop-file', str(tmp_path / 'stop')]
+    assert repair.main(args) == 0
+    settings.tasks.assert_not_called()
+    settings.enqueue.assert_not_called()
+    assert repair.main([*args, '--apply']) == 0
+    settings.enqueue.assert_called_once_with('u', after[CARD], source='summary_handoff', user_ended=False)
+    assert client.rows == after
+    assert 'private' not in capsys.readouterr().out
+    client.rows[CARD]['v3_process_pending'] = False
+    assert repair.main([*args, '--apply']) == 0
+    assert settings.enqueue.call_count == 1
+
+
+@pytest.mark.parametrize('change', [{'v3_quiet_repair': False}, {'sync_content_revision': 2}, {'is_locked': True}])
+def test_resume_refuses_changed_pending_cards(settings, tmp_path, change):
+    client = store()
+    log = tmp_path / 'writes'
+    with repair.open_log(log) as output:
+        go(client, record=repair.recorder(output))
+    settings.enqueue.reset_mock()
+    client.rows[CARD].update(change)
+    report = repair.resume(client, log.read_text().splitlines(), apply=True, stop_file=None)
+    assert report['error_summary_resume'] == 1
+    settings.enqueue.assert_not_called()
