@@ -2,12 +2,25 @@ package mcpoauth
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
-	"reflect"
 	"testing"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
+
+func sameJSON(t *testing.T, got, want any) bool {
+	t.Helper()
+	a, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(a) == string(b)
+}
 
 type batchCaller struct{ apix.Call }
 
@@ -65,7 +78,7 @@ func TestEventDiscovery(t *testing.T) {
 			m := object{"jsonrpc": "2.0", "method": method, "id": "one", "params": object{"clientInfo": object{"name": "openai-mcp"}}}
 			reply := p.dispatch(t.Context(), batchCaller{}, m, "/v1/mcp", false)
 			if method == "events/list" && !visible {
-				if !reflect.DeepEqual(reply, failure("one", -32601, "Method not found: events/list")) {
+				if !sameJSON(t, reply, failure("one", -32601, "Method not found: events/list")) {
 					t.Fatal(reply)
 				}
 				continue
@@ -85,7 +98,7 @@ func TestEventDiscovery(t *testing.T) {
 				want["events"] = object{}
 				want["extensions"] = object{"io.modelcontextprotocol/events": object{}}
 			}
-			if !reflect.DeepEqual(d["capabilities"], want) {
+			if !sameJSON(t, d["capabilities"], want) {
 				t.Fatal(d)
 			}
 		}
@@ -104,21 +117,28 @@ func TestEventListWire(t *testing.T) {
 		}
 		return out
 	}
-	got := run().Body.(object)["result"].(object)
-	if got["resultType"] != "complete" || !reflect.DeepEqual(got["_meta"], object{"io.modelcontextprotocol/serverInfo": serverInfo()}) {
+	bodyObj, ok := run().Body.(object)
+	if !ok {
+		t.Fatal("expected object body")
+	}
+	got, ok := bodyObj["result"].(object)
+	if !ok {
+		t.Fatal(bodyObj)
+	}
+	if got["resultType"] != "complete" || !sameJSON(t, got["_meta"], object{"io.modelcontextprotocol/serverInfo": serverInfo()}) {
 		t.Fatal(got)
 	}
-	rows := got["events"].([]object)
-	if len(rows) != 1 || rows[0]["name"] != "button.pressed" || !reflect.DeepEqual(rows[0]["delivery"], []string{"webhook"}) {
+	rows, ok := got["events"].([]object)
+	if !ok || len(rows) != 1 || rows[0]["name"] != "button.pressed" || !sameJSON(t, rows[0]["delivery"], []string{"webhook"}) {
 		t.Fatal(rows)
 	}
-	payload := rows[0]["payloadSchema"].(object)
-	if payload["additionalProperties"] != false || !reflect.DeepEqual(payload["required"], []string{"message_id", "text", "spoken_at"}) {
+	payload, ok := rows[0]["payloadSchema"].(object)
+	if !ok || payload["additionalProperties"] != false || !sameJSON(t, payload["required"], []string{"message_id", "text", "spoken_at"}) {
 		t.Fatal(payload)
 	}
 	headers["Mcp-Name"] = "button.pressed"
 	out := run()
-	if out.Status != 400 || !reflect.DeepEqual(out.Body, failure("one", -32020, "Mcp-Name header does not match the params.name for this message.")) {
+	if out.Status != 400 || !sameJSON(t, out.Body, failure("one", -32020, "Mcp-Name header does not match the params.name for this message.")) {
 		t.Fatal(out)
 	}
 }
@@ -144,7 +164,7 @@ func TestEventVersions(t *testing.T) {
 			return ""
 		}}
 		got, err := (Ports{}).handleRPC(t.Context(), batchCaller{}, in, "/v1/mcp")
-		if err != nil || got.Status != tc.status || !reflect.DeepEqual(got.Body, tc.want) {
+		if err != nil || got.Status != tc.status || !sameJSON(t, got.Body, tc.want) {
 			t.Fatalf("%s: %+v %v", tc.body, got, err)
 		}
 	}

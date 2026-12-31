@@ -115,7 +115,7 @@ func handshakeVersion(params object) string {
 	return "2025-11-25"
 }
 
-func protocol(in apix.Input, m object, batch bool) (string, object) {
+func checkHeaders(in apix.Input, m object, batch bool) (string, object) {
 	v, method, name := in.Header("Mcp-Protocol-Version"), in.Header("Mcp-Method"), in.Header("Mcp-Name")
 	if !batch && m["method"] == "initialize" {
 		v = ""
@@ -132,6 +132,14 @@ func protocol(in apix.Input, m object, batch bool) (string, object) {
 	params := valueOrZero[object](m["params"])
 	if name != "" && (m["method"] != "tools/call" || name != params["name"]) {
 		return "", failure(m["id"], -32020, "Mcp-Name header does not match the params.name for this message.")
+	}
+	return v, nil
+}
+
+func protocol(in apix.Input, m object, batch bool) (string, object) {
+	v, errObj := checkHeaders(in, m, batch)
+	if errObj != nil {
+		return "", errObj
 	}
 	if declared, ok := meta(m, "protocolVersion").(string); ok && declared != "" {
 		if !batch && v != "" && v != declared {
@@ -154,6 +162,16 @@ func (p Ports) rpc(path string) handler {
 	}
 }
 
+func singleVersionReply(m object, v string, sse bool) (output, error) {
+	if bad := envelope(m); bad != nil {
+		return frames([]object{bad}, false, sse)
+	}
+	if m["id"] == nil {
+		return frames(nil, false, sse)
+	}
+	return frames([]object{unsupportedVersion(m["id"], v)}, false, sse)
+}
+
 func (p Ports) handleRPC(ctx context.Context, c apix.Call, in apix.Input, path string) (output, error) {
 	ms, batch, bad := messages(in.Body)
 	sse := strings.Contains(in.Header("Accept"), "text/event-stream")
@@ -170,13 +188,7 @@ func (p Ports) handleRPC(ctx context.Context, c apix.Call, in apix.Input, path s
 			return output{Status: 400, Body: e}, nil
 		}
 		if !batch && v != "" && !slices.Contains(versions(), v) {
-			if bad := envelope(m); bad != nil {
-				return frames([]object{bad}, false, sse)
-			}
-			if m["id"] == nil {
-				return frames(nil, false, sse)
-			}
-			return frames([]object{unsupportedVersion(m["id"], v)}, false, sse)
+			return singleVersionReply(m, v, sse)
 		}
 	}
 	if batch {
