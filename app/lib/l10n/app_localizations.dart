@@ -32456,6 +32456,60 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Last updated {time}'**
   String homeLastUpdated(String time);
+
+  /// Single-sentence status line in Device Settings when a newly paired Omi pendant has not yet produced a reliable battery reading and is not currently charging.
+  ///
+  /// In en, this message translates to:
+  /// **'Battery shows after first charge (~20–30 min)'**
+  String get batteryAfterFirstCharge;
+
+  /// Single-sentence status line in Device Settings while a newly paired Omi pendant is on its first charge before its battery percentage becomes reliable.
+  ///
+  /// In en, this message translates to:
+  /// **'Battery charging · reading in ~20–30 min'**
+  String get batteryChargingFirstReading;
+
+  /// Title of the bottom sheet explaining why a newly paired Omi pendant's battery reading is hidden until its first charge.
+  ///
+  /// In en, this message translates to:
+  /// **'Battery reading'**
+  String get batteryFirstChargeSheetTitle;
+
+  /// Main explanation paragraph in the bottom sheet opened when tapping the hidden Battery stat for a newly paired Omi pendant.
+  ///
+  /// In en, this message translates to:
+  /// **'Your Omi\'s battery percentage becomes reliable after its first charge. Before then, we hide it so you don\'t see an inaccurate number.'**
+  String get batteryFirstChargeSheetBody;
+
+  /// Label for the estimated time on the charger before a newly paired Omi pendant shows a reliable battery percentage.
+  ///
+  /// In en, this message translates to:
+  /// **'Reliable reading'**
+  String get batteryFirstChargeReliableLabel;
+
+  /// Value showing the typical charging duration before a newly paired Omi pendant reports a reliable battery percentage.
+  ///
+  /// In en, this message translates to:
+  /// **'About 20–30 minutes on the charger'**
+  String get batteryFirstChargeReliableValue;
+
+  /// Label for the estimated full-charge duration of an Omi pendant.
+  ///
+  /// In en, this message translates to:
+  /// **'Full charge'**
+  String get batteryFirstChargeFullLabel;
+
+  /// Value showing the typical full-charge duration of an Omi pendant.
+  ///
+  /// In en, this message translates to:
+  /// **'About 45–60 minutes'**
+  String get batteryFirstChargeFullValue;
+
+  /// Additional tip shown in the first-charge battery sheet for firmware versions (3.0.24 and 3.0.26) that freeze a low battery percentage while docked.
+  ///
+  /// In en, this message translates to:
+  /// **'While charging, the reading may stay hidden until you briefly take Omi off the charger.'**
+  String get batteryFirstChargeUnplugTip;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

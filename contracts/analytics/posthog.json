@@ -4442,6 +4442,15 @@
    ],
    "note": "SCA-3665 Package A (2026-12-16): off the keep list, 2% default sample; zero insights and zero query_log reads. Readers weight by omi_sample_pct."
   },
+  "Battery Reading Revealed": {
+   "est_events_per_day": 150,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/battery-reading-revealed.sql"
+   ],
+   "note": "Measures elapsed seconds from a withheld Omi battery reading until the first believable reading appears, segmented by first_charge, initial hide reason, and firmware family."
+  },
   "Pendant Reconnect Nudge Eligible": {
    "est_events_per_day": 170,
    "identified": true,

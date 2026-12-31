@@ -5543,5 +5543,14 @@
     "connectDotSetUp": "الإعداد في Dot",
     "homeOfflineUpdated": "دون اتصال · تم التحديث {time}",
     "homeCouldNotRefreshUpdated": "تعذّر التحديث · تم التحديث {time}",
-    "homeLastUpdated": "آخر تحديث {time}"
+    "homeLastUpdated": "آخر تحديث {time}",
+    "batteryAfterFirstCharge": "تظهر البطارية بعد الشحن الأول (~20–30 دقيقة)",
+    "batteryChargingFirstReading": "جاري شحن البطارية · القراءة خلال ~20–30 دقيقة",
+    "batteryFirstChargeSheetTitle": "قراءة البطارية",
+    "batteryFirstChargeSheetBody": "تصبح نسبة بطارية Omi موثوقة بعد الشحن الأول. وقبل ذلك، نخفيها حتى لا ترى رقماً غير دقيق.",
+    "batteryFirstChargeReliableLabel": "قراءة موثوقة",
+    "batteryFirstChargeReliableValue": "حوالي 20–30 دقيقة على الشاحن",
+    "batteryFirstChargeFullLabel": "شحنة كاملة",
+    "batteryFirstChargeFullValue": "حوالي 45–60 دقيقة",
+    "batteryFirstChargeUnplugTip": "أثناء الشحن، قد تبقى القراءة مخفية حتى تفصل Omi عن الشاحن لفترة وجيزة."
 }

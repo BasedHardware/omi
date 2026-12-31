@@ -5578,5 +5578,14 @@
     "connectDotSetUp": "Siapkan di Dot",
     "homeOfflineUpdated": "Offline · Diperbarui {time}",
     "homeCouldNotRefreshUpdated": "Gagal menyegarkan · Diperbarui {time}",
-    "homeLastUpdated": "Terakhir diperbarui {time}"
+    "homeLastUpdated": "Terakhir diperbarui {time}",
+    "batteryAfterFirstCharge": "Baterai muncul setelah pengisian pertama (~20–30 menit)",
+    "batteryChargingFirstReading": "Baterai mengisi daya · pembacaan dalam ~20–30 menit",
+    "batteryFirstChargeSheetTitle": "Pembacaan baterai",
+    "batteryFirstChargeSheetBody": "Persentase baterai Omi Anda menjadi andal setelah pengisian pertama. Sebelum itu, kami menyembunyikannya agar Anda tidak melihat angka yang tidak akurat.",
+    "batteryFirstChargeReliableLabel": "Pembacaan andal",
+    "batteryFirstChargeReliableValue": "Sekitar 20–30 menit di pengisi daya",
+    "batteryFirstChargeFullLabel": "Pengisian penuh",
+    "batteryFirstChargeFullValue": "Sekitar 45–60 menit",
+    "batteryFirstChargeUnplugTip": "Saat mengisi daya, pembacaan mungkin tetap tersembunyi sampai Anda melepas Omi dari pengisi daya sebentar."
 }

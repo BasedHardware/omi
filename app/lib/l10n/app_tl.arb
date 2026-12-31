@@ -13017,5 +13017,14 @@
     "connectDotSetUp": "I-set up sa Dot",
     "homeOfflineUpdated": "Offline · Na-update {time}",
     "homeCouldNotRefreshUpdated": "Hindi na-refresh · Na-update {time}",
-    "homeLastUpdated": "Huling na-update {time}"
+    "homeLastUpdated": "Huling na-update {time}",
+    "batteryAfterFirstCharge": "Magpapakita ang battery pagkatapos ng unang charge (~20–30 min)",
+    "batteryChargingFirstReading": "Nagcha-charge ang battery · may reading sa loob ng ~20–30 min",
+    "batteryFirstChargeSheetTitle": "Reading ng battery",
+    "batteryFirstChargeSheetBody": "Magiging maaasahan ang porsyento ng battery ng iyong Omi pagkatapos ng unang charge nito. Bago pa iyon, itinatago namin ito para hindi mo makita ang numerong hindi tama.",
+    "batteryFirstChargeReliableLabel": "Maaasahang reading",
+    "batteryFirstChargeReliableValue": "Humigit-kumulang 20–30 minuto sa charger",
+    "batteryFirstChargeFullLabel": "Buong charge",
+    "batteryFirstChargeFullValue": "Humigit-kumulang 45–60 minuto",
+    "batteryFirstChargeUnplugTip": "Habang nagcha-charge, maaaring manatiling nakatago ang reading hanggang saglit mong alisin ang Omi sa charger."
 }

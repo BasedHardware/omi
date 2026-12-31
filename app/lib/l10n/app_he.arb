@@ -13017,5 +13017,14 @@
     "connectDotSetUp": "הגדר ב-Dot",
     "homeOfflineUpdated": "לא מקוון · עודכן {time}",
     "homeCouldNotRefreshUpdated": "לא ניתן לרענן · עודכן {time}",
-    "homeLastUpdated": "עודכן לאחרונה {time}"
+    "homeLastUpdated": "עודכן לאחרונה {time}",
+    "batteryAfterFirstCharge": "הסוללה מוצגת לאחר הטעינה הראשונה (כ־20–30 דקות)",
+    "batteryChargingFirstReading": "סוללה בטעינה · קריאה בעוד כ־20–30 דקות",
+    "batteryFirstChargeSheetTitle": "קריאת סוללה",
+    "batteryFirstChargeSheetBody": "אחוז הסוללה של ה־Omi שלך הופך אמין לאחר הטעינה הראשונה. עד אז נסתיר אותו כדי שלא תראה מספר לא מדויק.",
+    "batteryFirstChargeReliableLabel": "קריאה אמינה",
+    "batteryFirstChargeReliableValue": "כ־20–30 דקות על המטען",
+    "batteryFirstChargeFullLabel": "טעינה מלאה",
+    "batteryFirstChargeFullValue": "כ־45–60 דקות",
+    "batteryFirstChargeUnplugTip": "בזמן טעינה, ייתכן שהקריאה תישאר מוסתרת עד שתוציא לרגע את ה־Omi מהמטען."
 }

@@ -29,7 +29,7 @@ class _RecordingChoiceStepState extends State<RecordingChoiceStep> {
 
   void _select(bool manual) {
     if (_busy || manual == _manual) return;
-    OmiHaptics.selection();
+    OmiHaptics.rigid();
     setState(() {
       _manual = manual;
       _failed = false;
@@ -40,7 +40,12 @@ class _RecordingChoiceStepState extends State<RecordingChoiceStep> {
     if (_busy) return;
     setState(() => _busy = true);
     final saved = await widget.onConfirm(_manual);
-    if (!mounted || saved) return;
+    if (!mounted) return;
+    if (saved) {
+      OmiHaptics.success();
+      return;
+    }
+    OmiHaptics.error();
     setState(() {
       _busy = false;
       _failed = true;
@@ -109,6 +114,7 @@ class _RecordingChoiceStepState extends State<RecordingChoiceStep> {
             key: const Key('record_confirm'),
             label: action,
             onPressed: _confirm,
+            haptic: OmiHaptic.medium,
             isLoading: _busy,
             expand: true,
             pill: true,

@@ -13017,5 +13017,14 @@
     "connectDotSetUp": "Подеси у апликацији Dot",
     "homeOfflineUpdated": "Офлајн · Ажурирано {time}",
     "homeCouldNotRefreshUpdated": "Није могуће освежити · Ажурирано {time}",
-    "homeLastUpdated": "Последње ажурирање {time}"
+    "homeLastUpdated": "Последње ажурирање {time}",
+    "batteryAfterFirstCharge": "Батерија се приказује након првог пуњења (~20–30 мин)",
+    "batteryChargingFirstReading": "Батерија се пуни · очитавање за ~20–30 мин",
+    "batteryFirstChargeSheetTitle": "Очитавање батерије",
+    "batteryFirstChargeSheetBody": "Напуњеност батерије вашег Omi-ја постаје поуздана након првог пуњења. До тада је скривамо да не видите нетачан број.",
+    "batteryFirstChargeReliableLabel": "Поуздано очитавање",
+    "batteryFirstChargeReliableValue": "Око 20–30 минута на пуњачу",
+    "batteryFirstChargeFullLabel": "Потпуно пуњење",
+    "batteryFirstChargeFullValue": "Око 45–60 минута",
+    "batteryFirstChargeUnplugTip": "Током пуњења очитавање може остати скривено док на кратко не извадите Omi са пуњача."
 }

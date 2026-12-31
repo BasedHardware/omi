@@ -318,6 +318,7 @@ final class QuickActionsIconPatcher: NSObject {
       }
     }
     OmiPostHogSetup.register(messenger: messenger)
+    OmiHapticsPlugin.register(messenger: messenger)
     FlutterMethodChannel(name: "com.omi/live_wal_receipt_durability", binaryMessenger: messenger)
       .setMethodCallHandler { call, result in
         guard call.method == "syncDirectory" else {

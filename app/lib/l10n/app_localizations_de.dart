@@ -18784,4 +18784,33 @@ class AppLocalizationsDe extends AppLocalizations {
   String homeLastUpdated(String time) {
     return 'Zuletzt aktualisiert: $time';
   }
+
+  @override
+  String get batteryAfterFirstCharge => 'Akku wird nach dem ersten Laden angezeigt (~20–30 Min.)';
+
+  @override
+  String get batteryChargingFirstReading => 'Akku wird geladen · Anzeige in ~20–30 Min.';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Akku-Anzeige';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'Der Akkustand Ihres Omi wird nach dem ersten Laden zuverlässig. Bis dahin blenden wir ihn aus, damit Sie keinen ungenauen Wert sehen.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'Zuverlässige Anzeige';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Etwa 20–30 Minuten am Ladegerät';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'Volle Ladung';
+
+  @override
+  String get batteryFirstChargeFullValue => 'Etwa 45–60 Minuten';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'Während des Ladens kann die Anzeige ausgeblendet bleiben, bis Sie Omi kurz vom Ladegerät nehmen.';
 }

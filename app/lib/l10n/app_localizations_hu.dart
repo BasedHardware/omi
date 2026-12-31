@@ -18704,4 +18704,33 @@ class AppLocalizationsHu extends AppLocalizations {
   String homeLastUpdated(String time) {
     return 'Utoljára frissítve: $time';
   }
+
+  @override
+  String get batteryAfterFirstCharge => 'Az akkumulátor az első töltés után jelenik meg (~20–30 perc)';
+
+  @override
+  String get batteryChargingFirstReading => 'Akkumulátor töltés alatt · leolvasás ~20–30 perc múlva';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Akkumulátor leolvasása';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'Az Omi akkumulátorszázaléka az első töltés után válik megbízhatóvá. Addig elrejtjük, hogy ne láss pontatlan számot.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'Megbízható leolvasás';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Körülbelül 20–30 perc a töltőn';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'Teljes töltés';
+
+  @override
+  String get batteryFirstChargeFullValue => 'Körülbelül 45–60 perc';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'Töltés közben a leolvasás rejtve maradhat, amíg egy pillanatra le nem veszed az Omit a töltőről.';
 }
