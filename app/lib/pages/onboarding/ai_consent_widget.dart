@@ -92,10 +92,8 @@ class _AiConsentWidgetState extends State<AiConsentWidget> {
           label: context.l10n.agreeAndContinue,
           expand: true,
           maxLines: null,
-          onPressed: () {
-            OmiHaptics.selection();
-            widget.onAgree();
-          },
+          haptic: OmiHaptic.medium,
+          onPressed: widget.onAgree,
         ),
         const SizedBox(height: OmiSpacing.xxs),
         OmiButton(

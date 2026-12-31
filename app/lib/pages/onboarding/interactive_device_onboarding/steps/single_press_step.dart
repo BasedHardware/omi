@@ -40,6 +40,8 @@ class _SinglePressStepState extends State<SinglePressStep> with TickerProviderSt
   late AnimationController _bounceController;
 
   bool _wasListening = false;
+  bool _hadAnswer = false;
+  bool _hadFailure = false;
   bool _showPressAgain = false;
   Timer? _pressAgainTimer;
   bool _resuming = false;
@@ -48,7 +50,6 @@ class _SinglePressStepState extends State<SinglePressStep> with TickerProviderSt
   Future<void> _resumeRecording() async {
     if (_resuming) return;
     final capture = context.read<CaptureProvider>();
-    OmiHaptics.medium();
     setState(() => _resuming = true);
     try {
       await capture.resumeCapture(source: CaptureMuteSource.deviceSettings);
@@ -64,6 +65,10 @@ class _SinglePressStepState extends State<SinglePressStep> with TickerProviderSt
   @override
   void initState() {
     super.initState();
+    final initial = context.read<DeviceOnboardingProvider>();
+    _wasListening = initial.voiceSessionActive;
+    _hadAnswer = initial.aiResponse != null;
+    _hadFailure = initial.questionFailed;
     _animController = AnimationController(vsync: this, duration: const Duration(seconds: 4))..repeat();
     _bounceController = AnimationController(vsync: this, duration: const Duration(milliseconds: 1200))..repeat();
   }
@@ -84,6 +89,7 @@ class _SinglePressStepState extends State<SinglePressStep> with TickerProviderSt
       builder: (context, provider, _) {
         if (provider.voiceSessionActive && !_wasListening) {
           _wasListening = true;
+          unawaited(OmiHaptics.medium());
           _bounceController.stop();
           // Give the user a few seconds to speak before nudging the second press.
           _pressAgainTimer?.cancel();
@@ -94,6 +100,18 @@ class _SinglePressStepState extends State<SinglePressStep> with TickerProviderSt
           _wasListening = false;
           _pressAgainTimer?.cancel();
           _showPressAgain = false;
+        }
+        if (provider.aiResponse != null && !_hadAnswer) {
+          _hadAnswer = true;
+          unawaited(OmiHaptics.success());
+        } else if (provider.aiResponse == null && _hadAnswer) {
+          _hadAnswer = false;
+        }
+        if (provider.questionFailed && !_hadFailure) {
+          _hadFailure = true;
+          unawaited(OmiHaptics.error());
+        } else if (!provider.questionFailed && _hadFailure) {
+          _hadFailure = false;
         }
 
         // A paused Omi sends no sound, so nothing can be asked, or heard, until recording resumes.
@@ -149,6 +167,7 @@ class _SinglePressStepState extends State<SinglePressStep> with TickerProviderSt
           label: context.l10n.resumeRecording,
           expand: true,
           maxLines: null,
+          haptic: OmiHaptic.medium,
           isLoading: _resuming,
           onPressed: _resumeRecording,
         ),
