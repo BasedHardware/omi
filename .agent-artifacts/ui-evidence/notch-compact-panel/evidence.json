@@ -14,6 +14,27 @@
       "description": "Open notch with Compact notch panel on, Omi off and no tasks (left box fills the panel)",
       "captured_by": "agent",
       "source": "screencapture"
+    },
+    {
+      "file": "003-desktop-macos-notch-tightened-before.png",
+      "platform": "desktop-macos",
+      "description": "Open notch before tightening: Omi release build, no agents, Audio on",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "004-desktop-macos-notch-tightened-after.png",
+      "platform": "desktop-macos",
+      "description": "Open notch after tightening: same scale and state, no agents, Audio on",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "005-desktop-macos-notch-tightened-two-agents.png",
+      "platform": "desktop-macos",
+      "description": "Open notch after tightening with two seeded agent pills",
+      "captured_by": "agent",
+      "source": "screencapture"
     }
   ]
 }
