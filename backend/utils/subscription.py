@@ -49,7 +49,8 @@ from utils.byok import get_byok_key, get_byok_uid, get_cached_byok_state, has_va
 from utils.log_sanitizer import sanitize
 from utils.metrics import OMI_NEW_BUYER_CHECKOUT_REJECTED
 from utils.plan_wire_capabilities import understands_plan_identity
-from utils.transcription_allowance import FIRST_PAIRING_WINDOW_REASON, TranscriptionAllowance
+from database.firestore_tier_context import capture_subscription
+from utils.transcription_allowance import FIRST_PAIRING_WINDOW_REASON, PAID_RENEWAL_GRACE_REASON, TranscriptionAllowance
 from utils.observability.fallback import record_fallback
 import logging
 from config import ladder_v1 as ladder_policy
@@ -1668,11 +1669,36 @@ def _percentage_pairing_window(uid, subscription, now, firestore_client, *, cred
     return first_pairing_window_live(first_paired_at, now)
 
 
+PAID_RENEWAL_GRACE_SECONDS = 86400
+
+
+def _renewing_plan(uid, stored, now, firestore_client):
+    if stored is _UNRESOLVED:
+        # A caller supplied only the effective plan. Respect substituted readers.
+        if users_db.get_existing_user_subscription is users_db._DEFAULT_GET_EXISTING_USER_SUBSCRIPTION:
+            stored, _ = users_db.get_existing_user_subscription_and_fields_cached(
+                uid, (), firestore_client=firestore_client
+            )
+        else:
+            kwargs = {} if firestore_client is None else {'firestore_client': firestore_client}
+            stored = users_db.get_existing_user_subscription(uid, **kwargs)
+    if (
+        stored is not None
+        and is_paid_plan(stored.plan)
+        and stored.status == SubscriptionStatus.active
+        and not getattr(stored, 'cancel_at_period_end', False)
+        and (stored.current_period_end is None or now - stored.current_period_end < PAID_RENEWAL_GRACE_SECONDS)
+    ):
+        return stored
+    return None
+
+
 def resolve_transcription_allowance(
     uid: str,
     source: Optional[str] = None,
     *,
     subscription: Any = _UNRESOLVED,
+    stored_subscription: Any = _UNRESOLVED,
     usage: Any = _UNRESOLVED,
     byok_active: Any = _UNRESOLVED,
     omi_funded: bool = False,
@@ -1709,10 +1735,17 @@ def resolve_transcription_allowance(
         else:
             if subscription is _UNRESOLVED:
                 kwargs = {} if provision_subscription else {'provision': False}
-                subscription = users_db.get_user_valid_subscription(uid, **kwargs)
+                with capture_subscription(uid) as rows:
+                    subscription = users_db.get_user_valid_subscription(uid, **kwargs)
+                stored_subscription = rows[-1] if rows else None
             if subscription is None or (not enforce and not subscription):
                 facts = Facts(now, active=False)
             else:
+                renewal = None
+                if enforce and subscription.plan == PlanType.basic:
+                    renewal = _renewing_plan(uid, stored_subscription, now, firestore_client)
+                    if renewal is not None:
+                        subscription = renewal
                 limit = transcription_allowance_seconds(subscription.plan)
                 if not enforce:
                     if limit is None:
@@ -1749,6 +1782,8 @@ def resolve_transcription_allowance(
                     now,
                     usage_read=usage_read,
                 )
+                if renewal is not None and facts.paid:
+                    facts = Facts(now, paid_renewal_grace=True)
     except Exception as exc:
         logger.warning('transcription allowance unavailable for uid=%s: %s', uid, type(exc).__name__)
         facts = Facts(now, unavailable=True)
@@ -1764,6 +1799,11 @@ def resolve_transcription_allowance(
         case FundingReason.SUPPORT_CREDIT:
             credit = TranscriptionAllowance('managed', facts.support_seconds, credits.REASON, limit_seconds=limit)
             return _with_go_published(credit, usage_read[-1] if usage_read else None)
+        case FundingReason.PAID_RENEWAL_GRACE:
+            plan = TranscriptionAllowance(
+                TRANSCRIPTION_MODE_MANAGED, remaining, PAID_RENEWAL_GRACE_REASON, limit_seconds=limit
+            )
+            return _with_go_published(plan, usage_read[-1] if usage_read else None)
         case FundingReason.PAID | FundingReason.TRIAL:
             reason_code = 'plan_unlimited' if remaining is None else 'plan_within_allowance'
             plan = TranscriptionAllowance('managed', remaining, reason_code, limit_seconds=limit)
