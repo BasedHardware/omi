@@ -63,6 +63,7 @@ func (s *Store) ByIDs(ctx context.Context, call apix.Call, ids []string) ([]apps
 		return nil, err
 	}
 	refs := make([]docstore.Ref, 0, len(ids))
+	requested := make([]string, 0, len(ids))
 	seen := make(map[string]bool, len(ids))
 	for _, id := range ids {
 		if seen[id] {
@@ -74,16 +75,21 @@ func (s *Store) ByIDs(ctx context.Context, call apix.Call, ids []string) ([]apps
 			continue
 		}
 		refs = append(refs, ref)
+		requested = append(requested, id)
 	}
 	snapshots, err := s.docs.ReadGlobals(ctx, refs)
 	if err != nil {
 		return nil, err
 	}
 	records := make([]map[string]any, 0, len(snapshots))
-	for _, snap := range snapshots {
-		if snap.Exists {
-			records = append(records, appscatalog.Redact(snap.Fields))
+	for i, snap := range snapshots {
+		if !snap.Exists {
+			continue
 		}
+		if storedID, ok := snap.Fields["id"].(string); !ok || storedID != requested[i] {
+			continue
+		}
+		records = append(records, appscatalog.Redact(snap.Fields))
 	}
 	return build(records), nil
 }
