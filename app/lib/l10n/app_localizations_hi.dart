@@ -15917,6 +15917,15 @@ class AppLocalizationsHi extends AppLocalizations {
   String get pairingConnected => 'कनेक्ट हो गया';
 
   @override
+  String get pairingEmptyWake => 'लाइट नहीं आ रही? Omi का बटन एक बार दबाएं। फिर भी बंद है? इसे चार्ज करें।';
+
+  @override
+  String get pairingEmptyBlue => 'नीली लाइट? Omi को अपने दूसरे फ़ोन से डिसकनेक्ट करें।';
+
+  @override
+  String get pairingEmptyRed => 'लाल लाइट स्थिर है या टिमटिमा रही है? Omi को अपने iPhone के पास रखें।';
+
+  @override
   String get pairingClosedCheckLight => 'कोई लाइट नहीं? इसे चालू करने के लिए बटन एक बार दबाएं।';
 
   @override

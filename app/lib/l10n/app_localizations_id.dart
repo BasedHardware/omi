@@ -15949,6 +15949,15 @@ class AppLocalizationsId extends AppLocalizations {
   String get pairingConnected => 'Terhubung';
 
   @override
+  String get pairingEmptyWake => 'Tidak ada lampu? Tekan tombol Omi sekali. Masih belum menyala? Cas perangkatnya.';
+
+  @override
+  String get pairingEmptyBlue => 'Lampu biru? Putuskan sambungan Omi dari ponsel lain Anda.';
+
+  @override
+  String get pairingEmptyRed => 'Lampu merah menyala terus atau berkedip? Pegang Omi dekat dengan iPhone Anda.';
+
+  @override
   String get pairingClosedCheckLight => 'Tidak ada lampu? Tekan tombol sekali untuk menyalakannya.';
 
   @override

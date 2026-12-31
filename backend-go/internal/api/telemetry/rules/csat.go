@@ -1,6 +1,9 @@
 package rules
 
-import "strings"
+import (
+	"math"
+	"strings"
+)
 
 // CSAT limits and defaults (backend/database/csat.py).
 const (
@@ -68,10 +71,11 @@ func clampedInt(raw any, fallback, low, high int64) int64 {
 	case int:
 		value = int64(v)
 	case float64:
-		if v != v || v > 9e18 || v < -9e18 {
+		if math.IsNaN(v) || math.IsInf(v, 0) {
 			return fallback
 		}
-		value = int64(v)
+		// Python converts finite floats to arbitrary precision integers before clamping.
+		value = int64(max(float64(low), min(float64(high), v)))
 	case bool:
 		if v {
 			value = 1

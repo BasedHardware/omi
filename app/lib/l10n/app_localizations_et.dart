@@ -15929,6 +15929,15 @@ class AppLocalizationsEt extends AppLocalizations {
   String get pairingConnected => 'Ühendatud';
 
   @override
+  String get pairingEmptyWake => 'Valgust pole? Vajutage korra Omi nuppu. Ikka ei sütti? Laadige seda.';
+
+  @override
+  String get pairingEmptyBlue => 'Sinine tuli? Lahutage Omi oma teisest telefonist.';
+
+  @override
+  String get pairingEmptyRed => 'Püsiv või vilkuv punane tuli? Hoidke Omi oma iPhone\'i lähedal.';
+
+  @override
   String get pairingClosedCheckLight => 'Tuld pole? Vajuta nuppu üks kord, et see sisse lülitada.';
 
   @override

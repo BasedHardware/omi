@@ -48,7 +48,7 @@ func TestMCPPostRouting(t *testing.T) {
 		if len(reg.Tools) != 29 || native != mode.native {
 			t.Fatal(len(reg.Tools), native)
 		}
-		for _, method := range []string{"initialize", "ping", "notifications/initialized", "server/discover", "tools/list"} {
+		for _, method := range []string{"initialize", "events/list", "ping", "notifications/initialized", "server/discover", "tools/list"} {
 			if got := classify([]byte(fmt.Sprintf(`{"method":%q}`, method))); got.Forward || got.Reason != "protocol" {
 				t.Fatal(got)
 			}
@@ -58,9 +58,11 @@ func TestMCPPostRouting(t *testing.T) {
 			`[{"method":"ping"},{"method":"private-name"}]`:                         {true, "unknown", "batch_unknown_method"},
 			`{"method":"tools/call","params":{"name":"private-name"}}`:              {true, "unknown", "unknown_tool"},
 			`{"method":"ping"}{}`:                                                   {Tool: "unknown", Reason: "invalid"},
-			`{"method":"initialize","params":{"clientInfo":{"name":"openai-mcp"}}}`: {true, "initialize", "python_events"},
-			`{"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/clientInfo":{"name":"openai-mcp (Codex)"}}}}`: {true, "server/discover", "python_events"},
+			`{"method":"initialize","params":{"clientInfo":{"name":"openai-mcp"}}}`: {Tool: "initialize", Reason: "protocol"},
+			`{"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/clientInfo":{"name":"openai-mcp (Codex)"}}}}`: {Tool: "server/discover", Reason: "protocol"},
 			`{"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/clientInfo":{"name":"claude-ai"}}}}`:          {Tool: "server/discover", Reason: "protocol"},
+			`[{"method":"events/list"},{"method":"events/unsubscribe"}]`:                                                           {true, "unknown", "batch_unknown_method"},
+			`[{"method":"initialize"},{"method":"events/list"}]`:                                                                   {Tool: "batch", Reason: "native_batch"},
 			`{"method":"events/subscribe","params":{"name":"button.pressed"}}`:                                                     {true, "unknown", "unknown_method"},
 		} {
 			if got := classify([]byte(payload)); got != want {

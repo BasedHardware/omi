@@ -15984,6 +15984,15 @@ class AppLocalizationsKn extends AppLocalizations {
   String get pairingConnected => 'ಸಂಪರ್ಕಗೊಂಡಿದೆ';
 
   @override
+  String get pairingEmptyWake => 'ಬೆಳಕು ಕಾಣಿಸುತ್ತಿಲ್ಲವೇ? ಓಮಿಯ ಬಟನ್ ಅನ್ನು ಒಮ್ಮೆ ಒತ್ತಿ. ಇನ್ನೂ ಆಫ್ ಆಗಿದೆಯಾ? ಚಾರ್ಜ್ ಮಾಡಿ.';
+
+  @override
+  String get pairingEmptyBlue => 'ನೀಲಿ ಬೆಳಕು ಕಾಣಿಸುತ್ತಿದೆಯಾ? ನಿಮ್ಮ ಇನ್ನೊಂದು ಫೋನ್‌ನಿಂದ ಓಮಿಯನ್ನು ಡಿಸ್ಕನೆಕ್ಟ್ ಮಾಡಿ.';
+
+  @override
+  String get pairingEmptyRed => 'ಸ್ಥಿರ ಅಥವಾ ಮಿನುಗುವ ಕೆಂಪು ಬೆಳಕು ಕಾಣಿಸುತ್ತಿದೆಯಾ? ಓಮಿಯನ್ನು ನಿಮ್ಮ iPhone ಹತ್ತಿರ ಹಿಡಿಯಿರಿ.';
+
+  @override
   String get pairingClosedCheckLight => 'ಯಾವುದೇ ಬೆಳಕು ಇಲ್ಲವೇ? ಆನ್ ಮಾಡಲು ಬಟನ್ ಅನ್ನು ಒಮ್ಮೆ ಒತ್ತಿರಿ.';
 
   @override

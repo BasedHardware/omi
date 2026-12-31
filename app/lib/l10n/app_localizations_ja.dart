@@ -15686,6 +15686,15 @@ class AppLocalizationsJa extends AppLocalizations {
   String get pairingConnected => '接続済み';
 
   @override
+  String get pairingEmptyWake => 'ライトが点灯しない場合は、Omiのボタンを一度押してください。それでも点かない場合は、充電してください。';
+
+  @override
+  String get pairingEmptyBlue => '青いライトが点灯している場合は、Omiを別のスマートフォンから切断してください。';
+
+  @override
+  String get pairingEmptyRed => '赤いライトが点灯または点滅している場合は、OmiをiPhoneに近づけてください。';
+
+  @override
   String get pairingClosedCheckLight => 'ランプが点いていませんか？ボタンを1回押して電源を入れてください。';
 
   @override
