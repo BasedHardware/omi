@@ -3,7 +3,6 @@
 import copy
 from datetime import timedelta
 from types import SimpleNamespace
-from typing import cast
 from unittest.mock import MagicMock
 
 import pytest
@@ -191,7 +190,7 @@ def world(monkeypatch):
 
         def remove_source(uid, cid, merged_into=None, **_):
             db.erase(uid, cid)
-            merge._delete_document(uid, cid, merged_into)  # pyright: ignore[reportPrivateUsage]
+            merge._delete_document(uid, cid, merged_into)
 
         # The real one also clears memories, tasks, photos and vectors, before the row as here.
         monkeypatch.setattr(merge, '_delete_conversation_and_related_data', remove_source)
@@ -242,7 +241,7 @@ def later_pass(db, age):
         db.files -= {name for name in db.files for cid in cids if name.startswith(f'chunks/{uid}/{cid}/')}
 
     for path in [path for path in db.rows if path[0] == later_erasures.SESSION_AUDIO_COLLECTION]:
-        db.rows[path]['armed_at'] = later_erasures._now() - age  # pyright: ignore[reportPrivateUsage]
+        db.rows[path]['armed_at'] = later_erasures._now() - age
         later_erasures.run(path[1], 0, erase=erase, firestore_client=db)
 
 
@@ -263,7 +262,7 @@ def three_kinds(world):
 
 
 def counted(outcome, reason):
-    return merged_sources.SOURCES.labels(outcome, reason)._value.get()  # pyright: ignore[reportPrivateUsage]
+    return merged_sources.SOURCES.labels(outcome, reason)._value.get()
 
 
 BROKEN = {
@@ -292,13 +291,12 @@ def test_a_source_that_moved_to_a_living_conversation_stays_whole(world, bound):
     assert db.held('l') == len(PLACES) and db.fenced == ['s', 'e'] and 'd' not in db.notices()
     assert db.state('s')[0] is None and db.state('e') == (None, True, 0)
     assert counted('kept', 'moved') == count + 1
-    purge = cast(MagicMock, merge._purge_rederive_priors)  # pyright: ignore[reportPrivateUsage]
-    assert [call.args[1] for call in purge.call_args_list] == [['s', 'e']]
+    assert [call.args[1] for call in merge._purge_rederive_priors.call_args_list] == [['s', 'e']]
 
 
 def test_a_manual_merge_that_stopped_half_way(world, monkeypatch):
     db = world(s={'sync_merged_from': ['d']}, d=into('s'), l={})
-    remove = merge._delete_document  # pyright: ignore[reportPrivateUsage]
+    remove = merge._delete_document
 
     def stop(uid, cid, merged_into, claim=None):
         if cid == 's':
@@ -572,16 +570,12 @@ def test_a_repeated_delete_adds_to_what_it_wrote_down_and_never_clears_it(world)
         db.rows[row_of('s')]['sync_merged_from'] = listed
         with conversation_tombstones.defer_batch_purges('u'):
             conversation_tombstones.record_deletion('u', 's')
-        owed = later_erasures._delete_ref(db, 'u', 's').get().to_dict()  # pyright: ignore[reportPrivateUsage]
+        owed = later_erasures._delete_ref(db, 'u', 's').get().to_dict()
         clock = clock or owed['due_at']
         assert owed['due_at'] == clock
     request_delete(db, 's')
     request_delete(db, 's')  # The conversation and its list are gone.
-    assert db.rows[mark_of('s')] == {
-        **mark,
-        'review_history_excluded': True,
-        later_erasures.UNRESOLVED_SOURCES: ['lost', 'other-lost'],
-    }
+    assert db.rows[mark_of('s')] == {**mark, later_erasures.UNRESOLVED_SOURCES: ['lost', 'other-lost']}
     assert later_list(db) == ['own', 'moved', 's'] and db.held('lost') == 0
 
 
@@ -702,7 +696,7 @@ def test_a_merge_that_is_undone_leaves_the_source_on_its_first_list_only(world, 
 
 
 def test_a_delete_that_stops_after_a_source_still_finishes_what_that_source_was_passed(world):
-    db = world(m={'sync_merged_from': ['n']}, n=into('m', True, **{FIELD: ['lost']}), lost={})
+    db = world(m={'sync_merged_from': ['n']}, n=into('m', **{FIELD: ['lost']}), lost={})
     del db.rows[row_of('lost')]
     erase = db.erase
 
@@ -753,7 +747,7 @@ SAYS = {
 @pytest.mark.parametrize('order', ['s, l', 'l, s'])
 def test_the_originals_of_a_source_that_moved_go_with_the_conversation_it_moved_to(world, bound, order):
     db = world(s={'sync_merged_from': ['d']}, d=into('l', bound), l={'sync_merged_from': ['d']}, other={})
-    originals = Originals(db, keep_shared=False, **SAYS)
+    originals = Originals(db, **SAYS)
     first, second = order.split(', ')
     request_delete(db, first)
     assert set(originals.kept) == set(SAYS)
@@ -766,8 +760,8 @@ def test_the_originals_of_a_source_that_moved_go_with_the_conversation_it_moved_
 @pytest.mark.parametrize('deleted', ['s, l', 'l, s', 'l'])
 def test_the_originals_of_a_source_go_after_a_manual_merge_that_stopped_half_way(world, monkeypatch, deleted):
     db = world(s={'sync_merged_from': ['d']}, d=into('s'), l={}, other={})
-    originals = Originals(db, keep_shared=False, **SAYS)
-    remove = merge._delete_document  # pyright: ignore[reportPrivateUsage]
+    originals = Originals(db, **SAYS)
+    remove = merge._delete_document
 
     def stop(uid, cid, merged_into, claim=None):
         if cid == 's':
@@ -877,7 +871,7 @@ def test_merge_cleanup_passes_on_a_long_chain(world):
     chain = {f'd{i}': into(f'd{i + 1}') for i in range(go_conversation_purge.MAX_MERGE_HOPS + 1)}
     db = world(s={'sync_merged_from': ['d0']}, **chain)
     before = counted('passed_on', 'hop_limit')
-    assert merged_sources.claim('u', 's', ['d0'], merging='target') == []
+    assert merged_sources.claim('u', 's', ['d0'], merging=True) == []
     assert mark_of('d0') not in db.rows and counted('passed_on', 'hop_limit') == before + 1
 
 
@@ -885,7 +879,6 @@ def test_a_long_redirect_does_not_skip_other_late_erasures(world):
     chain = {f'd{i}': into(f'd{i + 1}', v3_audio_erased=True) for i in range(go_conversation_purge.MAX_MERGE_HOPS + 1)}
     db = world(s={}, **chain)
     db.rows[mark_of('s')] = {}
-    job = later_erasures._row('u', ['d0', 's'], timedelta())  # pyright: ignore[reportPrivateUsage]
-    db.rows[(later_erasures.SESSION_AUDIO_COLLECTION, 'job')] = job
+    db.rows[(later_erasures.SESSION_AUDIO_COLLECTION, 'job')] = later_erasures._row('u', ['d0', 's'], timedelta())
     later_pass(db, timedelta(days=2))
     assert db.held('d0') == len(PLACES) and db.held('s') == len(PLACES) - 1

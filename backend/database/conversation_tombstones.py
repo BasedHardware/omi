@@ -1197,8 +1197,10 @@ def record_deletion(
         else:
             flags = {ERASES_VOICE_SAMPLES: voices_too, UNUSED_RECORDING: unused}
             added: dict[str, Any] = {field: True for field, value in flags.items() if value}
-            added.update(scope_fields(scope, tombstone.to_dict() or {}))
-            if (tombstone.to_dict() or {}).get('review_history_excluded') is not exclude_history:
+            existing = tombstone.to_dict() or {}
+            added.update(scope_fields(scope, existing))
+            # Cleaning up a claimed source must preserve its owner's pending cascade.
+            if (owes is not None or kept_by_merge) and existing.get('review_history_excluded') is not exclude_history:
                 added['review_history_excluded'] = exclude_history
             if added:
                 transaction.update(tombstone_ref, added)

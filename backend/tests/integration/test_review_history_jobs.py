@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
+from unittest.mock import MagicMock
 
 import pytest
 from google.api_core.exceptions import Aborted, DeadlineExceeded
@@ -9,6 +10,7 @@ from google.api_core.exceptions import Aborted, DeadlineExceeded
 from database import conversation_batch_purge_jobs as jobs
 from database import conversation_tombstones as tombstones
 from database import legal_holds, review_history, review_store
+from database.go_conversation_purge import ERASED_WITH
 from tests.integration.test_correction_history_emulator import (  # noqa: F401
     delete_card,
     run_erasures,
@@ -19,7 +21,7 @@ from tests.integration.test_correction_history_emulator import (  # noqa: F401
     route,
 )
 from tests.integration.test_wider_delete_firestore import developer_delete  # noqa: F401
-from utils.conversations import wider_delete
+from utils.conversations import merge_conversations, wider_delete
 
 __all__ = ['cards', 'plane', 'route', 'history', 'developer_delete', 'history_job', 'mark_deleted', 'history_present']
 
@@ -261,3 +263,29 @@ def test_repeat_requires_explicit_owner_mark(cards, route, history, certificatio
     mark_deleted(cards, delete_scope=FULL.value, **fields)
     assert delete_card(route).status_code == 204
     assert not history_job(cards).get().exists and history_present(history) == [True, True]
+
+
+@pytest.mark.parametrize('checkpoint', [True, False])
+def test_parent_delete_preserves_pending_owner_cascade(cards, route, history, monkeypatch, checkpoint):
+    monkeypatch.setattr(merge_conversations, 'delete_conversation_audio_files', MagicMock())
+    monkeypatch.setattr(merge_conversations, 'delete_vector', MagicMock())
+    rows = conversation_rows(cards)
+    rows.document('parent').set({'id': 'parent', 'status': 'completed', 'sync_merged_from': ['gone']})
+    assert not rows.document('gone').get().to_dict().get('sync_merged_into')
+    with monkeypatch.context() as interrupted:
+        if checkpoint:
+            interrupted.setattr(review_history, 'REQUEST_PAGES', 0)
+        else:
+            interrupted.setattr(wider_delete, 'history_complete', lambda *args: False)
+        assert delete_card(route).status_code == 204
+    job = history_job(cards)
+    initial = job.get().to_dict()
+    assert initial and (CURSOR in initial) is checkpoint
+    assert history_present(history) == [True, True]
+    assert delete_card(route, 'parent', cascade=False).status_code == 204
+    mark = tombstones.deletion_of(cards.client, cards.uid, 'gone')
+    assert mark and mark[ERASED_WITH] == 'parent'
+    assert mark['review_history_excluded'] is False
+    assert history_present(history) == [True, True]
+    assert run_erasures(monkeypatch, route, passes=1) == ['erased']
+    assert not job.get().exists and history_present(history) == [False, False]
