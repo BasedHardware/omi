@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from database import conversations as db
+from models.conversation_photo import ConversationPhoto
 from routers.listen import transcripts
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_audio_timeline_round3 import T0, UID, _processor, _seed_row, _v2_segment
@@ -38,7 +39,9 @@ def drain(monkeypatch):
         if clock.ms >= 2000:
             raise asyncio.CancelledError
 
-    monkeypatch.setattr(transcripts, 'time', SimpleNamespace(monotonic=lambda: clock.ms / 1000))
+    monkeypatch.setattr(
+        transcripts, 'time', SimpleNamespace(monotonic=lambda: clock.ms / 1000, time=lambda: T0 + clock.ms / 1000)
+    )
     monkeypatch.setattr(transcripts, 'asyncio', SimpleNamespace(**{**vars(asyncio), 'sleep': pause}))
     return clock
 
@@ -166,3 +169,79 @@ async def test_cancellation_during_write_keeps_unconfirmed_head(drain):
         await p.process_loop()
     assert [raw['id'] for raw in p._v2_legacy_fallback] == ['1', '2']
     assert p._v2_legacy_fallback_ids == {'1', '2'}
+
+
+@pytest.mark.parametrize('phase', ['read', 'success', 'failure', 'lost_reply'])
+async def test_mixed_deletion_stops_same_turn_writes(drain, phase):
+    p = drain.processor
+    queue(p, 1)
+    drain.row['audio_timeline'] = {'version': 2}
+    ordinary = _v2_segment('ordinary', T0, T0 + 1, 'current')
+    photo = ConversationPhoto(id='photo', base64='ZmFrZQ==')
+    p.segment_buffer.append(ordinary)
+    p.photo_buffer.append(photo)
+    blocked = p.host.request.owner_persistence_blocked
+    read, call = p.cache.get, p.host.persistence.call
+    attempts = []
+
+    async def read_owner(*args, **kwargs):
+        data = await read(*args, **kwargs)
+        if phase == 'read':
+            blocked.set()
+        return data
+
+    async def dispatch(fn, *args, **kwargs):
+        attempts.append((fn, blocked.is_set()))
+        if fn is db.update_conversation_segments and not blocked.is_set():
+            blocked.set()
+            if phase == 'failure':
+                raise TimeoutError
+            result = await call(fn, *args, **kwargs)
+            if phase == 'lost_reply':
+                raise TimeoutError
+            return result
+        return await call(fn, *args, **kwargs)
+
+    p._process_v2_batches = AsyncMock(wraps=p._process_v2_batches)
+    p.cache.get = read_owner
+    p.host.persistence.call = dispatch
+    if phase == 'read':
+        with pytest.raises(asyncio.CancelledError):
+            await p.process_loop()
+    else:
+        await p.process_loop()
+    assert attempts == ([] if phase == 'read' else [(db.update_conversation_segments, False)])
+    p._process_v2_batches.assert_not_awaited()
+    assert list(p.segment_buffer) == [ordinary]
+    assert list(p.photo_buffer) == [photo]
+    pending = [] if phase == 'success' else ['0']
+    assert [raw['id'] for raw in p._v2_legacy_fallback] == pending
+    assert p._v2_legacy_fallback_ids == set(pending)
+    written = db._decode_transcript_segments_strict(
+        UID, drain.row['transcript_segments'], bool(drain.row.get('transcript_segments_compressed'))
+    )
+    assert [s['id'] for s in written] == (['0'] if phase in ('success', 'lost_reply') else [])
+
+
+async def test_deletion_during_ordinary_commit_keeps_only_photo_pending(drain):
+    p = drain.processor
+    drain.row['audio_timeline'] = {'version': 2}
+    p.segment_buffer.append(_v2_segment('ordinary', T0, T0 + 1, 'current'))
+    photo = ConversationPhoto(id='photo', base64='ZmFrZQ==')
+    p.photo_buffer.append(photo)
+    call = p.host.persistence.call
+    attempts = []
+
+    async def dispatch(fn, *args, **kwargs):
+        attempts.append(fn)
+        if fn is db.update_conversation_segments:
+            p.host.request.owner_persistence_blocked.set()
+        return await call(fn, *args, **kwargs)
+
+    p.host.persistence.call = dispatch
+    with pytest.raises(asyncio.CancelledError):
+        await p.process_loop()
+    assert attempts == [db.update_conversation_segments]
+    assert p._v2_committed_ids == {'ordinary'}
+    assert not p.segment_buffer and not p._v2_legacy_fallback
+    assert list(p.photo_buffer) == [photo]
