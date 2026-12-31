@@ -1,0 +1,128 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-w1/advice/a": {
+        "fields": {
+          "category": {
+            "stringValue": "focus"
+          },
+          "content": {
+            "stringValue": "Take a break a"
+          },
+          "created_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          },
+          "id": {
+            "stringValue": "a"
+          },
+          "is_dismissed": {
+            "booleanValue": false
+          },
+          "is_read": {
+            "booleanValue": true
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-w1/advice/b": {
+        "fields": {
+          "category": {
+            "stringValue": "focus"
+          },
+          "content": {
+            "stringValue": "Take a break b"
+          },
+          "created_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          },
+          "id": {
+            "stringValue": "b"
+          },
+          "is_dismissed": {
+            "booleanValue": false
+          },
+          "is_read": {
+            "booleanValue": false
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-w1/advice/c": {
+        "fields": {
+          "category": {
+            "stringValue": "focus"
+          },
+          "content": {
+            "stringValue": "Take a break c"
+          },
+          "created_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          },
+          "id": {
+            "stringValue": "c"
+          },
+          "is_dismissed": {
+            "booleanValue": false
+          },
+          "is_read": {
+            "booleanValue": false
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave9-awi-insights-delete",
+  "normalize": [],
+  "python": {
+    "commit": "e665e03441fd11cc5bdb78440b37ef8b50c23a44",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave9-awi-insights.delete"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "status": "ok"
+    },
+    "cost": {
+      "firestore_deletes": 1,
+      "firestore_reads": 4,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-w1/advice/b": null
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "wave9-awi-insights",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "method": "DELETE",
+    "path": "/v1/advice/b",
+    "query": []
+  }
+}

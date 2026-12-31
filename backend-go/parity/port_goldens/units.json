@@ -1638,6 +1638,76 @@
         "GET /v1/users/analytics/memory_summary"
       ],
       "rules": []
+    },
+    "wave9-awi-insights": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/advice.py",
+        "backend/database/advice.py",
+        "backend/models/advice.py",
+        "backend/routers/knowledge_graph.py",
+        "backend/database/knowledge_graph.py",
+        "backend/utils/memory/canonical_graph.py"
+      ],
+      "routes": [
+        "POST /v1/advice",
+        "PATCH /v1/advice/{advice_id}",
+        "DELETE /v1/advice/{advice_id}",
+        "POST /v1/advice/mark-all-read",
+        "GET /v1/knowledge-graph",
+        "DELETE /v1/knowledge-graph",
+        "GET /v1/knowledge-graph/canonical"
+      ],
+      "rules": []
+    },
+    "wave9-awi-workstreams": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/workstreams.py",
+        "backend/routers/canonical_task_access.py",
+        "backend/database/workstreams.py",
+        "backend/models/workstream.py",
+        "backend/routers/focus_sessions.py",
+        "backend/database/focus_sessions.py",
+        "backend/models/focus_session.py",
+        "backend/routers/pending_work.py",
+        "backend/database/processing_attention.py",
+        "backend/models/pending_work.py"
+      ],
+      "routes": [
+        "GET /v1/focus-sessions",
+        "GET /v1/focus-stats",
+        "POST /v1/focus-sessions",
+        "DELETE /v1/focus-sessions/{session_id}",
+        "GET /v1/attention-items",
+        "POST /v1/attention-items/seen",
+        "POST /v1/attention-items/{item_id}/dismiss",
+        "GET /v1/workstreams/{workstream_id}/events",
+        "GET /v1/workstreams/{workstream_id}/artifacts",
+        "GET /v1/workstreams/{workstream_id}/checkpoints",
+        "POST /v1/workstreams/{workstream_id}/events",
+        "POST /v1/workstreams/{workstream_id}/artifacts",
+        "PATCH /v1/workstreams/{workstream_id}/artifacts/{artifact_id}/status",
+        "PUT /v1/workstreams/{workstream_id}/checkpoints/{runtime_id}"
+      ],
+      "rules": []
+    },
+    "wave9-awi-items": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/action_items.py",
+        "backend/database/action_items.py",
+        "backend/models/action_item.py",
+        "backend/utils/action_item_visibility.py",
+        "backend/database/conversations.py"
+      ],
+      "routes": [
+        "GET /v1/action-items/ids",
+        "GET /v1/action-items/pending-sync",
+        "GET /v1/conversations/{conversation_id}/action-items",
+        "GET /v1/conversations/{conversation_id}/action-items/count"
+      ],
+      "rules": []
     }
   },
   "version": 1
