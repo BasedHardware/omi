@@ -59,7 +59,7 @@ def get_status(uid: str, job_id: str) -> dict | None:
         state = outcome = job['phase']
     elif job['status'] == 'completed':
         state, outcome = 'completed', 'success'
-    elif job['status'] == 'dead_letter':
+    elif job['status'] in ('dead_letter', merge_cleanup.OWED):
         state, outcome = 'dead_letter', 'failed'
     else:
         state = 'queued' if job['status'] == 'queued' else 'running'
