@@ -357,7 +357,7 @@ func TestShareTokensRoundTripAndAnAcceptIsFirstOnlyOnce(t *testing.T) {
 		t.Errorf("changed grant: %v", err)
 	}
 	b.docs.Mark(t, b.uid, map[string]any{"wipe_status": "wipe_in_progress"})
-	if _, err := b.store.ReadGranted(t.Context(), b.call, token, share); !errors.Is(err, actionitemstore.ErrGrantReadUnavailable) {
+	if _, err := b.store.ReadGranted(t.Context(), b.call, token, share); !errors.Is(err, actionitems.ErrSharerDeleting) {
 		t.Errorf("deleting owner: %v", err)
 	}
 }

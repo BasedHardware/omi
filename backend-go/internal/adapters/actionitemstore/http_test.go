@@ -406,6 +406,13 @@ func TestSharePreviewAndRecipientAcceptance(t *testing.T) {
 	if again := a.refused(t, recipient, "POST /v1/action-items/accept", accept); again.Status != 409 {
 		t.Errorf("second accept = %v", again)
 	}
+	a.docs.Mark(t, a.uid, map[string]any{"wipe_status": "wipe_in_progress"})
+	if gone := a.refused(t, public, "GET /v1/action-items/shared/{token}", preview); gone.Status != 404 || gone.Detail != "Share link expired or not found" || gone.Header["Retry-After"] != "" {
+		t.Errorf("preview while deleting the sharer = %+v", gone)
+	}
+	if gone := a.refused(t, recipient, "POST /v1/action-items/accept", accept); gone.Status != 404 {
+		t.Errorf("accept while deleting the sharer = %+v", gone)
+	}
 	unknown := request{path: map[string]string{"token": "no-such-token"}, body: `{"token":"no-such-token"}`}
 	for _, route := range []string{"GET /v1/action-items/shared/{token}", "POST /v1/action-items/accept"} {
 		if gone := a.refused(t, recipient, route, unknown); gone.Status != 404 || gone.Detail != "Share link expired or not found" {

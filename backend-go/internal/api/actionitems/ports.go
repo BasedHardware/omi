@@ -21,6 +21,8 @@ var (
 	ErrSourceUnavailable = errors.New("action items: task source conversation is unavailable")
 	// ErrContention means the write kept colliding with other writers and gave up.
 	ErrContention = errors.New("action items: transaction contention exhausted")
+	// ErrSharerDeleting means the owner's deletion fence has invalidated the share.
+	ErrSharerDeleting = errors.New("action items: sharer is being deleted")
 	// ErrGrantReadUnavailable means the store cannot read a sharer's tasks for a recipient.
 	ErrGrantReadUnavailable = errors.New("action items: share-grant read is not available")
 	// ErrShareUnavailable means an acceptance could not be recorded or checked.
