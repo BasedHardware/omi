@@ -185,7 +185,7 @@ def run(api, operation, backup, sha, run_id, *, commit=False, source=None):
         execute(api, actions)
 
 
-if __name__ == '__main__':
+def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('operation', choices=['plan', 'apply', 'restore'], nargs='?', default='plan')
     parser.add_argument('--commit', action='store_true')
@@ -201,3 +201,7 @@ if __name__ == '__main__':
         commit=args.commit,
         source=(temp / 'cleanup-restore' / filename, os.getenv('SOURCE_SHA'), os.getenv('SOURCE_RUN_ID')),
     )
+
+
+if __name__ == '__main__':
+    main()
