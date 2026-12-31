@@ -161,7 +161,15 @@ func TestProviderProjection(t *testing.T) {
 	if err := json.Unmarshal(got["soniox"][0], &first); err != nil {
 		t.Fatal(err)
 	}
-	if first["id"] != "b" || first["original_text"] != "words" || first["stt_provider"] != "soniox" || first["speech_profile_processed"] != false || first["audio_capture_start"] != nil || len(first["translations"].([]any)[0].(map[string]any)) != 2 {
+	translations, ok := first["translations"].([]any)
+	if !ok || len(translations) != 1 {
+		t.Fatalf("unexpected translations %v", first["translations"])
+	}
+	firstTranslation, ok := translations[0].(map[string]any)
+	if !ok || len(firstTranslation) != 2 {
+		t.Fatalf("unexpected translation %v", translations[0])
+	}
+	if first["id"] != "b" || first["original_text"] != "words" || first["stt_provider"] != "soniox" || first["speech_profile_processed"] != false || first["audio_capture_start"] != nil {
 		t.Errorf("unexpected segment %v", first)
 	}
 }

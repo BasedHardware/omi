@@ -29,45 +29,46 @@ func (s *Store) readMedia(ctx context.Context, call apix.Call, q conversations.D
 	owner := call.Tenant()
 	return s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
 		path := []string{"conversations", q.ID}
-		var row map[string]any
-		exists, err := tx.Get(path, &row)
-		if err != nil {
+		if err := s.checkMediaAccess(tx, owner, q.ID, path, allowRecording, history); err != nil {
 			return err
-		}
-		if !exists || row["id"] != q.ID || truthy(row["deleted"]) || truthy(row["sync_merged_into"]) || !allowRecording && truthy(row["recording"]) {
-			return ErrMissing
-		}
-		gone, err := hasTombstone(tx, q.ID)
-		if err != nil {
-			return err
-		}
-		if gone {
-			return ErrMissing
-		}
-		allowed, err := disclosure.New(tx, owner).PairingAllows(row)
-		if err != nil {
-			return ErrUnsupported
-		}
-		if !allowed {
-			return ErrMissing
-		}
-		if allowRecording {
-			visible, err := disclosure.WholeRecording(row, tx.DeletedConversations)
-			if err != nil {
-				return err
-			}
-			if !visible {
-				return ErrMissing
-			}
-		}
-		if truthy(row["is_locked"]) {
-			return ErrLocked
-		}
-		if history != nil && hiddenHistory(tx, history, row, s.list.clk.Now()) {
-			return conversations.ErrHistory
 		}
 		return read(tx, path)
 	})
+}
+
+func (s *Store) checkMediaAccess(tx docstore.TenantReadTx, owner, id string, path []string, allowRecording bool, history *historyRule) error {
+	var row map[string]any
+	exists, err := tx.Get(path, &row)
+	if err != nil {
+		return err
+	}
+	if !exists || row["id"] != id || truthy(row["deleted"]) || truthy(row["sync_merged_into"]) || !allowRecording && truthy(row["recording"]) {
+		return ErrMissing
+	}
+	if gone, err := hasTombstone(tx, id); err != nil {
+		return err
+	} else if gone {
+		return ErrMissing
+	}
+	if allowed, err := disclosure.New(tx, owner).PairingAllows(row); err != nil {
+		return ErrUnsupported
+	} else if !allowed {
+		return ErrMissing
+	}
+	if allowRecording {
+		if visible, err := disclosure.WholeRecording(row, tx.DeletedConversations); err != nil {
+			return err
+		} else if !visible {
+			return ErrMissing
+		}
+	}
+	if truthy(row["is_locked"]) {
+		return ErrLocked
+	}
+	if history != nil && hiddenHistory(tx, history, row, s.list.clk.Now()) {
+		return conversations.ErrHistory
+	}
+	return nil
 }
 
 // Photos reads the named conversation's photo metadata.
@@ -237,24 +238,10 @@ func (s *Store) mediaChildren(tx docstore.TenantReadTx, parent []string, collect
 			return nil, err
 		}
 		for _, child := range page {
-			fields := child.Fields
-			if protection := fields["data_protection_level"]; protection != nil && protection != "standard" {
-				return nil, ErrUnsupported
+			if err := s.prepareMediaChild(child.Fields, photos); err != nil {
+				return nil, err
 			}
-			if photos {
-				if _, ok := fields["created_at"]; !ok {
-					if s.list == nil {
-						return nil, ErrUnsupported
-					}
-					fields["created_at"] = s.list.clk.Now().UTC().Truncate(time.Microsecond)
-				}
-			} else {
-				fields["original_text"] = fields["text"]
-				if !truthy(fields["id"]) {
-					fields["id"] = uuid.NewString()
-				}
-			}
-			rows = append(rows, fields)
+			rows = append(rows, child.Fields)
 		}
 		if len(page) < scan.Limit {
 			break
@@ -269,4 +256,24 @@ func (s *Store) mediaChildren(tx docstore.TenantReadTx, parent []string, collect
 		return nil, ErrUnsupported
 	}
 	return out, nil
+}
+
+func (s *Store) prepareMediaChild(fields map[string]any, photos bool) error {
+	if protection := fields["data_protection_level"]; protection != nil && protection != "standard" {
+		return ErrUnsupported
+	}
+	if photos {
+		if _, ok := fields["created_at"]; !ok {
+			if s.list == nil {
+				return ErrUnsupported
+			}
+			fields["created_at"] = s.list.clk.Now().UTC().Truncate(time.Microsecond)
+		}
+		return nil
+	}
+	fields["original_text"] = fields["text"]
+	if !truthy(fields["id"]) {
+		fields["id"] = uuid.NewString()
+	}
+	return nil
 }

@@ -216,22 +216,9 @@ func WholeRecording(row map[string]any, deleted func([]string) (docstore.Deleted
 	if !ok || truthy(row["v3_audio_purge_pending"]) {
 		return false, nil
 	}
-	ids := make([]string, 0, len(items))
-	var live claims
-	for _, item := range items {
-		claim := as[map[string]any](item)
-		id, ok := validID(claim["conversation_id"])
-		if !ok {
-			return false, nil
-		}
-		ids = append(ids, id)
-		if len(cuts.waiting) > 0 && claim["start"] != nil && claim["end"] != nil {
-			w, err := claimWindow(claim)
-			if err != nil {
-				return false, nil
-			}
-			live.allowed = append(live.allowed, w)
-		}
+	ids, live, ok := collectWholeRecordingClaims(items, len(cuts.waiting) > 0)
+	if !ok {
+		return false, nil
 	}
 	markers, err := deleted(ids)
 	if err != nil {
@@ -248,4 +235,25 @@ func WholeRecording(row map[string]any, deleted func([]string) (docstore.Deleted
 		}
 	}
 	return true, nil
+}
+
+func collectWholeRecordingClaims(items []any, needWindows bool) ([]string, claims, bool) {
+	ids := make([]string, 0, len(items))
+	var live claims
+	for _, item := range items {
+		claim := as[map[string]any](item)
+		id, ok := validID(claim["conversation_id"])
+		if !ok {
+			return nil, claims{}, false
+		}
+		ids = append(ids, id)
+		if needWindows && claim["start"] != nil && claim["end"] != nil {
+			w, windowErr := claimWindow(claim)
+			if windowErr != nil {
+				return nil, claims{}, false
+			}
+			live.allowed = append(live.allowed, w)
+		}
+	}
+	return ids, live, true
 }
