@@ -79,7 +79,7 @@ subprojects {
 }
 
 // flutter_foreground_task 10.0.0 loads preferences and builds its notification
-// before promotion. Its rejected background location start can also leave the
+// before promotion. Its rejected microphone start can also leave the
 // Android 14+ foreground-service deadline armed. Patch a native onCreate
 // promotion before those paths, plus the stop-path guard from round 1.
 // evaluationDependsOn(':app') has already evaluated that plugin, so

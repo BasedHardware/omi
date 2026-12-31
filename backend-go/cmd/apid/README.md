@@ -201,7 +201,7 @@ allowlist before any client opens.
 | user-content | 23 | 8 | 8 | 1 | 1 |
 | user-migration | 1 | 0 | 0 | 0 | 0 |
 | user-notifications | 8 | 0 | 0 | 0 | 0 |
-| users | 18 | 9 | 9 | 9 | 9 |
+| users | 16 | 8 | 8 | 8 | 8 |
 | userstail | 2 | 0 | 0 | 0 | 0 |
 | voice-inbox | 2 | 2 | 2 | 2 | 2 |
 | voice-proxy | 6 | 5 | 5 | 2 | 2 |

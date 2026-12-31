@@ -391,7 +391,6 @@
 {"method": "GET", "path": "/v1/users/assistant-settings", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/users/available-languages", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/users/language", "python": "served", "records": "get_current_user_uid"}
-{"method": "GET", "path": "/v1/users/location-context-consent", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/users/private-cloud-sync", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/users/profile", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/users/store-recording-permission", "python": "served", "records": "get_current_user_uid"}
@@ -404,7 +403,6 @@
 {"method": "PATCH", "path": "/v1/users/transcription-preferences", "python": "served", "records": "get_current_user_uid"}
 {"method": "POST", "path": "/v1/users/pendant-stop-feedback", "python": "served", "records": "get_current_user_uid"}
 {"method": "POST", "path": "/v1/users/store-recording-permission", "python": "served", "records": "get_current_user_uid"}
-{"method": "PUT", "path": "/v1/users/location-context-consent", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/users/me/subscription", "python": "served", "records": "get_current_user_uid_no_byok_validation"}
 {"method": "POST", "path": "/v1/users/processing-backlog/process", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/mcp/voice-inbox/guide", "python": "served", "records": null}
