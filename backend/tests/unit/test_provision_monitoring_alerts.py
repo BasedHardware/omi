@@ -685,9 +685,66 @@ def test_builder_scope_only_writes_the_two_silent_rules(provisioner, tmp_path, m
     assert json.loads(backup.read_text())['rules'] == []
 
 
+def test_staging_erase_scope_installs_and_pauses_only_its_two_rules(provisioner, tmp_path, monkeypatch):
+    scope = provisioner.monitoring_scope.resolve('staging-erase')
+    assert (scope.dashboards, scope.alert_sources) == ((), ())
+    rules = provisioner.load_rules(provisioner.RULES)
+    desired = provisioner.scoped_rules(rules, scope)
+    two = {'omi-go-session-staging-erase-overdue', 'omi-go-session-staging-erase-unmeasured'}
+    assert set(desired) == two
+    for item in desired.values():
+        assert item['notification_settings']['mute_time_intervals'] == ['omi-tier-silent']
+    others = {uid: item for uid, item in rules.items() if uid not in two}
+    others['omi-redis-cache-conn-page']['title'] = 'changed by hand'
+    api = FakeGrafana(others)
+    monkeypatch.setitem(provisioner.reconcile.__globals__, 'probe_datasources', lambda api, canaries: [])
+
+    first = tmp_path / 'first.json'
+    assert provisioner.reconcile(api, desired, backup=first, scope=scope.name, canary_rules=rules) == []
+    assert sorted((method, body['uid']) for method, _, body, _ in api.writes) == [('POST', uid) for uid in sorted(two)]
+    assert {uid: item for uid, item in api.live.items() if uid not in two} == others
+    saved = json.loads(first.read_text())
+    assert (saved['scope'], saved['rules'], saved['created_uids']) == ('staging-erase', [], sorted(two))
+
+    installed, api.writes = copy.deepcopy(api.live), []
+    paused = {uid: {**item, 'isPaused': True} for uid, item in desired.items()}
+    second = tmp_path / 'second.json'
+    assert provisioner.reconcile(api, paused, backup=second, scope=scope.name, canary_rules=rules) == []
+    assert sorted((method, body['uid']) for method, _, body, _ in api.writes) == [('PUT', uid) for uid in sorted(two)]
+    assert all(api.live[uid]['isPaused'] for uid in two)
+    assert {uid: item for uid, item in api.live.items() if uid not in two} == others
+    saved = json.loads(second.read_text())
+    assert {item['uid']: item for item in saved['rules']} == {uid: installed[uid] for uid in two}
+    assert saved['created_uids'] == []
+
+
+@pytest.mark.parametrize(
+    'change',
+    [
+        {'dashboard_files': ['batch-stuck-census.json']},
+        {'alert_sources': ['alerts/go-batch.json']},
+        {'alert_uids': ['omi-go-session-staging-erase-overdue']},
+        {
+            'alert_uids': [
+                'omi-go-session-staging-erase-overdue',
+                'omi-go-session-staging-erase-unmeasured',
+                'omi-go-session-audio-overdue',
+            ]
+        },
+    ],
+)
+def test_staging_erase_scope_cannot_be_widened(provisioner, tmp_path, change):
+    entries = json.loads(provisioner.monitoring_scope.SCOPES.read_text())
+    entries['staging-erase'].update(change)
+    path = tmp_path / 'scopes.json'
+    path.write_text(json.dumps(entries))
+    with pytest.raises(ValueError, match='staging-erase must select only its two reviewed rules'):
+        provisioner.monitoring_scope.load(path)
+
+
 def test_shipped_scopes_resolve_against_the_repo_trees(provisioner):
     scopes = provisioner.monitoring_scope.load()
-    assert set(scopes) == {'census', 'device-signals', 'conversations-v3'}
+    assert set(scopes) == {'census', 'device-signals', 'conversations-v3', 'staging-erase'}
     for scope in scopes.values():
         assert provisioner.monitoring_scope.select_uids(scope)
 

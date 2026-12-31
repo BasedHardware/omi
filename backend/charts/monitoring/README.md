@@ -176,6 +176,24 @@ folder, verify desired fields on readback and never follow credentialed redirect
 is production-only because it uses production datasource UIDs. Query/visible
 acceptance remains required; POST success and a version are not rendering proof.
 
+The two tickets on staged Go Batch copies have a scope of their own. It writes
+`omi-go-session-staging-erase-overdue` and `omi-go-session-staging-erase-unmeasured`,
+no dashboard and no other rule, and runs only from `main` with `environment=prod`:
+
+```bash
+gh workflow run grafana_dashboard_provisioning.yml --repo BasedHardware/omi \
+  --ref main -f environment=prod -f scope=staging-erase
+```
+
+To switch off just these two, set `"isPaused": true` on both in
+`alerts/go-batch.json` and in `alert-rules.json`, merge, and dispatch the same
+scope: it updates the two and touches nothing else. To go back to an earlier
+definition, revert it in both files and dispatch the same scope. The backup of
+each run lists the definitions it replaced under `rules` and the ones it created
+under `created_uids`. If a dispatch is not possible, delete exactly the created
+rules by UID with `DELETE /api/v1/provisioning/alert-rules/<uid>`; the next
+dispatch of this scope installs them again.
+
 The protected production metrics-egress workflow additionally layers
 [`gmp/frontend-values.prod.yaml`](gmp/frontend-values.prod.yaml) onto the pinned
 stack. This adds Google's digest-pinned frontend, two node-separated replicas,

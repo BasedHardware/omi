@@ -126,7 +126,7 @@ def test_scoped_dispatch_wiring_is_pinned():
     inputs = workflow['on']['workflow_dispatch']['inputs']
     steps = workflow['jobs']['provision']['steps']
 
-    assert inputs['scope']['options'] == ['full', 'census', 'device-signals', 'conversations-v3']
+    assert inputs['scope']['options'] == ['full', 'census', 'device-signals', 'conversations-v3', 'staging-erase']
     assert inputs['scope']['default'] == 'full'
 
     refusal = step_by_name(steps, 'Refuse a scoped dispatch outside production')
@@ -368,10 +368,23 @@ def run_alert_validation(cwd, **overrides):
         {'ALERT_OPERATION': 'restore'},
     ],
 )
-@pytest.mark.parametrize('scope', ['device-signals', 'conversations-v3'])
+@pytest.mark.parametrize('scope', ['device-signals', 'conversations-v3', 'staging-erase'])
 def test_alert_only_scopes_reject_other_alert_modes_or_targets(override, scope):
     inputs = {'ALERT_SCOPE': 'all', 'MONITORING_SCOPE': scope, **override}
     assert run_alert_validation(WORKFLOW.parents[2], **inputs).returncode != 0
+
+
+def test_a_scoped_dispatch_names_its_rules_before_the_approval():
+    result = run_alert_validation(WORKFLOW.parents[2], ALERT_SCOPE='all', MONITORING_SCOPE='staging-erase')
+    assert result.returncode == 0, result.stderr
+    named = [line for line in result.stdout.splitlines() if line.startswith('SCOPE ')]
+    assert named == [
+        'SCOPE staging-erase: 2 rule(s): '
+        'omi-go-session-staging-erase-overdue,omi-go-session-staging-erase-unmeasured'
+    ]
+    full = run_alert_validation(WORKFLOW.parents[2], ALERT_SCOPE='all', MONITORING_SCOPE='full')
+    assert full.returncode == 0, full.stderr
+    assert 'SCOPE ' not in full.stdout
 
 
 @pytest.mark.parametrize(

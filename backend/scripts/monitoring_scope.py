@@ -10,7 +10,8 @@ dashboard files, alert sources, and individually named alert UIDs it selects.
 Fail-closed rules, all enforced offline before any Grafana call:
 
 * a scope must name an existing alert source and at least one dashboard,
-  except for the alert-only device-signals and conversations-v3 scopes;
+  except for the alert-only device-signals and conversations-v3 scopes and for
+  staging-erase, which names its two rules and nothing else;
 * dashboard files are bare filenames resolved under the dashboards tree, and
   alert sources are paths under ``alerts/``; nothing is globbed or guessed;
 * two scopes may not select the same dashboard file or alert UID, so no object
@@ -38,6 +39,7 @@ ALERTS = MONITORING / 'alerts'
 NAME = re.compile(r'[a-z][a-z0-9-]*\Z')
 FIELDS = ('description', 'dashboard_files', 'alert_sources', 'alert_uids')
 DEVICE_SIGNAL_SHADOWS = ('omi-device-wal-backlog-over-cap-prom', 'omi-device-wedge-count-cap-prom')
+STAGING_ERASE_RULES = ('omi-go-session-staging-erase-overdue', 'omi-go-session-staging-erase-unmeasured')
 
 
 @dataclass(frozen=True)
@@ -118,13 +120,20 @@ def load(path: Path = SCOPES, *, dashboards: Path = DASHBOARDS, monitoring: Path
             ):
                 raise ValueError('device-signals must select only the Prometheus shadow source')
             dashboards_in_scope = ()
+        elif name == 'staging-erase':
+            if (
+                entry['dashboard_files'] != []
+                or entry['alert_sources'] != []
+                or entry['alert_uids'] != list(STAGING_ERASE_RULES)
+            ):
+                raise ValueError('staging-erase must select only its two reviewed rules')
+            dashboards_in_scope = ()
         else:
             dashboards_in_scope = tuple(
                 _dashboard(item, name, paths[1]) for item in _names(entry['dashboard_files'], 'dashboard_files', name)
             )
-        sources = tuple(
-            _alert_source(item, name, paths[2]) for item in _names(entry['alert_sources'], 'alert_sources', name)
-        )
+        source_names = [] if name == 'staging-erase' else _names(entry['alert_sources'], 'alert_sources', name)
+        sources = tuple(_alert_source(item, name, paths[2]) for item in source_names)
         alert_uids = tuple(_uid_selectors(entry['alert_uids'], name))
         for item in dashboards_in_scope:
             if item in seen_dashboards:
