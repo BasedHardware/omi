@@ -389,7 +389,7 @@ func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
 			})
 		})
 	}
-	if s.chunkRecovery.on() {
+	if s.chunkRecovery.walk() {
 		group.Go(func() { s.recoverChunks(ctx, logger) })
 	}
 	group.Go(func() { s.tick(ctx, logger, "summary", 10*time.Second, s.summarize) })

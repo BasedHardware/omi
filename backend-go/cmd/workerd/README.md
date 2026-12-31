@@ -56,7 +56,7 @@ Lane B needs to provide a bounded drain and fenced handback API before enabling 
 | `GO_BATCH_KEEP_STAGED_AUDIO` | `on` | `on` or `off`. Settled chunks keep their staged source audio until the bucket lifecycle or a privacy purge removes it; `off` deletes it at settlement |
 | `GO_BATCH_AUDIO_SAVER_KEY` | unset | Separate key of at least 32 bytes for the ownerless audio claim and the three owner-scoped audio routes only. Required for pull. |
 | `GO_BATCH_SAVE_SESSION_AUDIO` | `on` | `pull` leases up to 64 owed sessions at a time to the saver, and sends a task only for those it hands back. With `on`, a published session asks Python to save its playable audio, one save at a time, again 15 minutes after a save that never answered. `off` asks for nothing: sessions stay owed and are asked for once it is on again. `omi_go_batch_session_audio_unsaved` counts them either way |
-| `GO_BATCH_CHUNK_RECOVERY` | `off` | Production uses `count`, which only counts older failures. Both `count` and a numeric recovery limit enable the extra try after two errors, with its own 10 h/24 h cap. `off` stops scheduling, reopening and granting it. |
+| `GO_BATCH_CHUNK_RECOVERY` | `off` | `retry` enables the extra try after two errors (10 h/24 h cap) without running the startup `CollectRecovery` full-table scan. `count` also counts older failures; a numeric recovery limit resends up to that many. `off` stops scheduling, reopening and granting it. |
 | `GO_BATCH_REPEAT_CHECK_ENABLED` | `on` | `on` or `off`. A metered iPhone file waits to be counted until its owner's live recordings can show it is a repeat; `off` counts new files at settlement. Files already waiting still resolve |
 
 Run `workerd migrate` with the migrator's Postgres URL before starting the worker against a
