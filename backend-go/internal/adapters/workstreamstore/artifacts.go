@@ -58,7 +58,7 @@ func (s *Store) TransitionArtifact(ctx context.Context, call apix.Call, in works
 	}
 	now := s.clock.Now().UTC().Truncate(time.Microsecond)
 	return s.mutateArtifact(ctx, call, in.Mutation, in.ArtifactID, "artifact-status:"+in.WorkstreamID+":"+in.ArtifactID, hash, now,
-		func(a artifactTxn) (workstreams.Artifact, error) { return a.transition(in.Status) })
+		func(a artifactTxn) (workstreams.Artifact, error) { return a.transition(in) })
 }
 
 func (s *Store) mutateArtifact(ctx context.Context, call apix.Call, in workstreams.Mutation, id, operation, hash string, now time.Time,
@@ -189,7 +189,8 @@ func (a artifactTxn) checkEvidence(base workstreams.Artifact) error {
 	return nil
 }
 
-func (a artifactTxn) transition(status string) (workstreams.Artifact, error) {
+func (a artifactTxn) transition(in workstreams.ArtifactTransition) (workstreams.Artifact, error) {
+	status := in.Status
 	row, found, err := readArtifact(a.tx, a.artifact)
 	if err != nil {
 		return workstreams.Artifact{}, err
@@ -208,9 +209,13 @@ func (a artifactTxn) transition(status string) (workstreams.Artifact, error) {
 		return workstreams.Artifact{}, err
 	}
 	row.Status = status
-	id := stableDocumentID("wse", a.owner, row.WorkstreamID, "artifact-status", row.ID, status)
+	id := stableDocumentID("wse", a.owner, in.WorkstreamID, "artifact-status", in.ArtifactID, status)
 	summary := fmt.Sprintf("Artifact %s version %d moved to %s", row.LogicalKey, row.Version, status)
-	return row, a.appendJournal(row, id, "system", summary)
+	// The stored descriptor is returned as-is. Its embedded IDs must never
+	// redirect a journal write away from the requested workstream.
+	journal := row
+	journal.WorkstreamID = in.WorkstreamID
+	return row, a.appendJournal(journal, id, "system", summary)
 }
 
 func (a artifactTxn) appendJournal(row workstreams.Artifact, id, kind, summary string) error {

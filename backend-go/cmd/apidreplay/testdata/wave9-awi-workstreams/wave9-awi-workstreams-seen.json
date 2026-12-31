@@ -1,0 +1,165 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-w1/processing_attention_items/a": {
+        "fields": {
+          "active": {
+            "booleanValue": false
+          },
+          "conversation_id": {
+            "stringValue": "source-a"
+          },
+          "created_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          },
+          "failure_code": {
+            "stringValue": "timeout"
+          },
+          "generation": {
+            "stringValue": "v1"
+          },
+          "id": {
+            "stringValue": "a"
+          },
+          "retryable": {
+            "booleanValue": true
+          },
+          "seen": {
+            "booleanValue": false
+          }
+        }
+      },
+      "users/uid-test-w1/processing_attention_items/b": {
+        "fields": {
+          "active": {
+            "booleanValue": true
+          },
+          "conversation_id": {
+            "stringValue": "source-b"
+          },
+          "created_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          },
+          "failure_code": {
+            "stringValue": "timeout"
+          },
+          "generation": {
+            "stringValue": "v1"
+          },
+          "id": {
+            "stringValue": "b"
+          },
+          "retryable": {
+            "booleanValue": true
+          },
+          "seen": {
+            "booleanValue": false
+          }
+        }
+      },
+      "users/uid-test-w1/processing_attention_items/c": {
+        "fields": {
+          "active": {
+            "booleanValue": false
+          },
+          "conversation_id": {
+            "stringValue": "source-c"
+          },
+          "created_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          },
+          "failure_code": {
+            "stringValue": "timeout"
+          },
+          "generation": {
+            "stringValue": "v1"
+          },
+          "id": {
+            "stringValue": "c"
+          },
+          "retryable": {
+            "booleanValue": true
+          },
+          "seen": {
+            "booleanValue": false
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave9-awi-workstreams-seen",
+  "normalize": [],
+  "python": {
+    "commit": "b2fed48c3d57e724085f7ae548f3e86da67d535c",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave9-awi-workstreams.seen"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": null,
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-w1/processing_attention_items/b": {
+        "fields": {
+          "active": {
+            "booleanValue": true
+          },
+          "conversation_id": {
+            "stringValue": "source-b"
+          },
+          "created_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          },
+          "failure_code": {
+            "stringValue": "timeout"
+          },
+          "generation": {
+            "stringValue": "v1"
+          },
+          "id": {
+            "stringValue": "b"
+          },
+          "retryable": {
+            "booleanValue": true
+          },
+          "seen": {
+            "booleanValue": true
+          }
+        }
+      }
+    },
+    "headers": {},
+    "status": 204
+  },
+  "unit": "wave9-awi-workstreams",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "json": {
+      "ids": [
+        "b"
+      ]
+    },
+    "method": "POST",
+    "path": "/v1/attention-items/seen",
+    "query": []
+  }
+}

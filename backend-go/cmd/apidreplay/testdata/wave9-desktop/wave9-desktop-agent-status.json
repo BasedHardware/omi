@@ -1,0 +1,43 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave9-desktop-agent-status",
+  "normalize": [],
+  "python": {
+    "commit": "fe57c9d816a129dd6b26ed912d5f7de732d09022",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave9-desktop.agent-status"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": null,
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 0,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "wave9-desktop",
+  "when": {
+    "headers": [],
+    "method": "GET",
+    "path": "/v2/agent/status",
+    "query": []
+  }
+}

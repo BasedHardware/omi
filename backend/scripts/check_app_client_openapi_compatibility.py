@@ -54,6 +54,10 @@ DELIBERATELY_REMOVED_ENDPOINTS: frozenset[str] = frozenset(
         # referral page; claimed trials keep their stored subscription.
         '/v1/users/me/referral',
         '/v1/users/me/referral/claim',
+        # Server-side chat location consent retired: zero client callers ever
+        # wired this route; chat location is now sent per request by the mobile
+        # client alongside time_zone.
+        '/v1/users/location-context-consent',
     }
 )
 

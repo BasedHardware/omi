@@ -1,0 +1,95 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "client_telemetry_channel_roster/uid-test-left": {
+        "fields": {
+          "channel": {
+            "stringValue": "production"
+          },
+          "owner": {
+            "stringValue": "uid-test-left"
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-01T08:30:00Z"
+          }
+        }
+      },
+      "client_telemetry_channel_roster/uid-test-right": {
+        "fields": {
+          "channel": {
+            "stringValue": "production"
+          },
+          "owner": {
+            "stringValue": "uid-test-right"
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-01T08:30:00Z"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave9-tsp-ops-aggregates",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "06d1bfd6774067591ade4a7a0cbef2fd478454bd",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave9-tsp-ops.aggregates"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "available": false,
+      "complete_through": null,
+      "coverage_start": null,
+      "generated_at": "2026-01-02T03:04:05Z",
+      "partial": true,
+      "rows": [],
+      "schema_version": 1,
+      "voice_rows": []
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "wave9-tsp-ops",
+  "when": {
+    "headers": [
+      [
+        "X-Admin-Key",
+        "apitest-admin-key-0123456789abcdef"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/telemetry/client/aggregates",
+    "query": [
+      [
+        "days",
+        "2"
+      ],
+      [
+        "channel",
+        "beta"
+      ]
+    ]
+  }
+}

@@ -118,11 +118,18 @@ def settle_interrupted_delete(uid: str, conversation_id: str, scope: conversatio
 
 
 def run_session_audio(job: str, generation: int) -> str:
+    # Keep batch_pipeline/storage imports deferred so routers importing deletion_batch_purge stay lightweight.
     from database import session_audio_purge_jobs
-    from utils.batch_pipeline.go_session_audio import erase_saved_audio
+    from utils.batch_pipeline.go_session_audio import erase_cut_generation, erase_saved_audio
     from utils.other.storage import sweep_originals
 
-    return session_audio_purge_jobs.run(job, generation, erase=erase_saved_audio, sweep_originals=sweep_originals)
+    return session_audio_purge_jobs.run(
+        job,
+        generation,
+        erase=erase_saved_audio,
+        erase_cut=erase_cut_generation,
+        sweep_originals=sweep_originals,
+    )
 
 
 def run_source(job: str, generation: int) -> str:

@@ -2496,6 +2496,7 @@
         "omi_conversations_v3_sweep_outside_window",
         "omi_conversations_v3_backoff_owners_total",
         "omi_conversations_v3_recent_speech_blocked_total",
+        "omi_conversations_v3_set_aside_total",
         "omi_conversations_v3_reconcile_final_refusals_total",
         "cloudtasks_googleapis_com:queue_task_attempt_count",
         "logging_googleapis_com:user_omi_cloud_run_instance_start_failures",

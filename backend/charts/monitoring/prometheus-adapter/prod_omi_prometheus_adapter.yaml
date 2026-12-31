@@ -405,16 +405,16 @@ rules:
     # Since 2026-12-22 the floor is the measured one, omi:batch_gpu_auto_floor_replicas
     # (monitoring/batch-cost/auto-floor-recording-rules.yaml); 10 / 6 answers while that
     # series is absent or 15 m old.
-    - seriesQuery: 'omi_batch_pipeline_claimable_refreshed_at_seconds{namespace!="",worker_release!=""}'
+    - seriesQuery: 'omi_batch_pipeline_worker_present{namespace!="",worker_release!=""}'
       resources:
         overrides:
           namespace: {resource: namespace}
       name:
-        matches: '^omi_batch_pipeline_claimable_refreshed_at_seconds$'
+        matches: '^omi_batch_pipeline_worker_present$'
         as: omi_batch_pipeline_scheduled_floor_replicas
       metricsQuery: |-
         max by (namespace, worker_release) (
-          0 * omi_batch_pipeline_claimable_refreshed_at_seconds{<<.LabelMatchers>>}
+          0 * omi_batch_pipeline_worker_present{<<.LabelMatchers>>}
         )
         + scalar(
           max(last_over_time(omi:batch_gpu_auto_floor_replicas[15m]))

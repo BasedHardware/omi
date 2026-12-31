@@ -4843,6 +4843,9 @@
     "firstMemoryKeepTalking": "Continua parlant…",
     "permissionPrimingLocationSample": "Cafè amb Sam · Centre",
     "firstMemoryListeningPhone": "Escoltant a través del telèfon",
+    "pairingEmptyWake": "No hi ha llum? Premeu el botó d'Omi una vegada. Encara està apagat? Carregueu-lo.",
+    "pairingEmptyBlue": "Llum blava? Desconnecteu Omi del vostre altre telèfon.",
+    "pairingEmptyRed": "Vermell fix o parpellejant? Manteniu Omi a prop del vostre iPhone.",
     "pairingClosedCheckLight": "No hi ha llum? Prem el botó un cop per encendre'l.",
     "pairingClosedCheckCharge": "Encara no hi ha llum? Carrega'l uns minuts.",
     "pairingClosedCheckNear": "Acosta el dispositiu al telèfon i torna-ho a provar.",
@@ -4859,7 +4862,7 @@
     "localAudioKeepDays": "{days} dies",
     "permissionPrimingNotificationsSample": "El teu xat amb Sam: 3 seguiments per enviar",
     "pairingConnectFailed": "No s'ha pogut connectar. Comprova que la llum sigui vermella i que el dispositiu sigui al costat del telèfon, o tria'n un altre.",
-    "permissionPrimingLocationBody": "Omi anota on ha tingut lloc cada conversa perquè després la puguis trobar per lloc. Pots canviar-ho en qualsevol moment a Configuració.",
+    "permissionPrimingLocationBody": "Omi utilitza la vostra ubicació per prendre nota d'on han tingut lloc les converses i per donar respostes locals al xat (com el temps i llocs propers) amb IA i cerques web. Podeu canviar-ho en qualsevol moment a Configuració.",
     "firstMemoryListeningDevice": "Escoltant a través del teu Omi",
     "deviceOnboardingEndConversationSaved": "Desat. S'ha iniciat una conversa nova.",
     "permissionPrimingNotificationsCta": "Permet les notificacions",
@@ -5552,5 +5555,7 @@
     "batteryFirstChargeReliableValue": "Uns 20–30 minuts al carregador",
     "batteryFirstChargeFullLabel": "Càrrega completa",
     "batteryFirstChargeFullValue": "Uns 45–60 minuts",
-    "batteryFirstChargeUnplugTip": "Mentre es carrega, la lectura pot romandre oculta fins que traieu l'Omi del carregador un moment."
+    "batteryFirstChargeUnplugTip": "Mentre es carrega, la lectura pot romandre oculta fins que traieu l'Omi del carregador un moment.",
+    "useLocationInChat": "Utilitza la ubicació al xat",
+    "useLocationInChatDesc": "Compartiu la vostra ubicació amb el xat d'Omi i la cerca web per obtenir respostes locals com el temps i llocs propers."
 }

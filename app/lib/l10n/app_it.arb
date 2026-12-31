@@ -4843,6 +4843,9 @@
     "firstMemoryKeepTalking": "Continua a parlare…",
     "permissionPrimingLocationSample": "Caffè con Sam · Centro",
     "firstMemoryListeningPhone": "In ascolto tramite il telefono",
+    "pairingEmptyWake": "Nessuna luce? Premi una volta il pulsante di Omi. Resta spento? Caricalo.",
+    "pairingEmptyBlue": "Luce blu? Disconnetti Omi dal tuo altro telefono.",
+    "pairingEmptyRed": "Luce rossa fissa o lampeggiante? Tieni Omi vicino al tuo iPhone.",
     "pairingClosedCheckLight": "Nessuna luce? Premi il pulsante una volta per accenderlo.",
     "pairingClosedCheckCharge": "Ancora nessuna luce? Ricaricalo per qualche minuto.",
     "pairingClosedCheckNear": "Tieni il dispositivo vicino al telefono, poi riprova.",
@@ -4859,7 +4862,7 @@
     "localAudioKeepDays": "{days} giorni",
     "permissionPrimingNotificationsSample": "La tua conversazione con Sam: 3 promemoria da inviare",
     "pairingConnectFailed": "Impossibile connettersi. Controlla che la luce sia rossa e che il dispositivo sia accanto al telefono, oppure scegline un altro.",
-    "permissionPrimingLocationBody": "Omi registra il luogo di ogni conversazione, così potrai ritrovarla in seguito in base al posto. Puoi modificarlo in qualsiasi momento nelle Impostazioni.",
+    "permissionPrimingLocationBody": "Omi usa la tua posizione per annotare dove sono avvenute le conversazioni e per darti risposte locali in chat (come meteo e posti vicini) tramite IA e ricerca sul web. Puoi cambiare questa opzione in qualsiasi momento nelle Impostazioni.",
     "firstMemoryListeningDevice": "In ascolto tramite Omi",
     "deviceOnboardingEndConversationSaved": "Salvato. Nuova conversazione avviata.",
     "permissionPrimingNotificationsCta": "Consenti notifiche",
@@ -5552,5 +5555,7 @@
     "batteryFirstChargeReliableValue": "Circa 20–30 minuti sul caricatore",
     "batteryFirstChargeFullLabel": "Carica completa",
     "batteryFirstChargeFullValue": "Circa 45–60 minuti",
-    "batteryFirstChargeUnplugTip": "Durante la carica, la lettura potrebbe restare nascosta finché non togli brevemente Omi dal caricatore."
+    "batteryFirstChargeUnplugTip": "Durante la carica, la lettura potrebbe restare nascosta finché non togli brevemente Omi dal caricatore.",
+    "useLocationInChat": "Usa la posizione in chat",
+    "useLocationInChatDesc": "Condividi la tua posizione con la chat di Omi e la ricerca sul web per risposte locali come meteo e posti vicini."
 }

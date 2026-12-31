@@ -54,12 +54,13 @@ type FlagDocs interface {
 
 // held is the process's snapshot and when each source was last asked.
 type held struct {
-	loaded      bool
-	version     int64
-	rules       []rules.FlagRule
-	redisAt     time.Time
-	storeAt     time.Time
-	confirmedAt time.Time
+	refreshFailed bool
+	loaded        bool
+	version       int64
+	rules         []rules.FlagRule
+	redisAt       time.Time
+	storeAt       time.Time
+	confirmedAt   time.Time
 }
 
 // Flags is the process's snapshot of the flag store (utils/omi_flags.py:118-172). The
@@ -110,7 +111,7 @@ func (f *Flags) store(next held) {
 func view(state held, now time.Time) rules.FlagSnapshot {
 	return rules.FlagSnapshot{
 		Configured: true, Loaded: state.loaded, Version: state.version, Rules: state.rules,
-		Age: now.Sub(state.confirmedAt),
+		RefreshFailed: state.refreshFailed, Age: now.Sub(state.confirmedAt),
 	}
 }
 
@@ -170,6 +171,7 @@ func (f *Flags) refresh(ctx context.Context, state held, now time.Time) held {
 	}
 	state.storeAt = now
 	version, loaded, err := f.read(ctx, state)
+	state.refreshFailed = err != nil
 	if err != nil {
 		f.log.WarnContext(ctx, "flag store refresh failed; keeping the held snapshot",
 			slog.Bool("loaded", state.loaded), slog.String("cause", refreshCause(err)))

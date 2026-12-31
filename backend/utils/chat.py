@@ -532,6 +532,8 @@ async def process_voice_message_segment_stream(
     language: str = 'multi',
     platform: Optional[str] = None,
     *,
+    client_tz: Optional[str] = None,
+    location: Optional[Any] = None,
     register_answer: Callable[[str, Callable[[], Awaitable[int]]], None],
     lead_agent: Optional[LeadAgent] = None,
     can_ask_agent: bool = False,
@@ -739,6 +741,8 @@ async def process_voice_message_segment_stream(
             cited=False,
             callback_data=callback_data,
             platform=platform,
+            client_tz=client_tz,
+            location=location,
             voice_message_id=message.id,
             can_ask_agent=can_ask_agent,
         ):

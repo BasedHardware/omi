@@ -242,6 +242,15 @@ func TestPendingAnnouncementsCountAStoreFaultServedEmpty(t *testing.T) {
 	}
 }
 
+func TestHistoryNoticeWithoutRuleDoesNotWriteADismissal(t *testing.T) {
+	t.Parallel()
+	ports := &recorder{found: true}
+	got := serve(t, newUnit(t, ports), request{method: "POST", path: "/v1/announcements/free-history-notice-v1/dismiss", body: []byte(`{}`)})
+	if got.status != 200 || got.body != (actionBody{Success: false, Message: "Announcement dismissed"}) || slices.Contains(ports.reached, "Announcements.Dismiss") {
+		t.Fatalf("notice: %+v, calls %v", got, ports.reached)
+	}
+}
+
 // TestDismissNeedsAnAnnouncementOrANoticeID checks the dismiss route: an id with no
 // document is 404 unless it is a maintenance-notice id, and a store fault is a declared 503.
 func TestDismissNeedsAnAnnouncementOrANoticeID(t *testing.T) {

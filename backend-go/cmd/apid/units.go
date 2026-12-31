@@ -374,17 +374,17 @@ func (b *batch) workstreams() (apix.Unit, error) {
 
 func (b *batch) actionItems() (apix.Unit, error) {
 	c := clock.System{}
-	s := b.itemStore()
+	s := actionitemstore.New(b.docs, b.redis, b.jobs, c, actionitemstore.Config{SourceLinks: true})
 	return actionitems.Unit(actionitems.Ports{
 		Reader:        s,
 		Conversations: s,
 		Writer:        s,
 		Cache:         s,
 		Shares:        s,
-		Search:        darkProviders{},
-		Directory:     darkProviders{},
+		Search:        taskSearch{s},
+		Directory:     taskDirectory{b},
 		Throttle:      b,
-		Links:         darkProviders{},
+		Links:         s,
 	}, actionitems.Config{
 		Clock:            c,
 		ShareBaseURL:     actionitems.DefaultShareBaseURL,

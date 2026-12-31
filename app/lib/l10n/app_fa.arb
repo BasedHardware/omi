@@ -12295,6 +12295,9 @@
     "firstMemoryGotYourVoice": "صدایتان را شناختیم",
     "paywallTrialPerMonth": "{price}/ماه",
     "firstMemoryKeepTalking": "به صحبت ادامه دهید…",
+    "pairingEmptyWake": "چراغی روشن نیست؟ یک بار دکمه Omi را فشار دهید. هنوز روشن نشد؟ آن را شارژ کنید.",
+    "pairingEmptyBlue": "چراغ آبی روشن است؟ اتصال Omi را از گوشی دیگر خود قطع کنید.",
+    "pairingEmptyRed": "چراغ قرمز ثابت یا چشمک‌زن است؟ Omi را نزدیک آیفون خود نگه دارید.",
     "pairingClosedCheckLight": "چراغی روشن نیست؟ یک بار دکمه را فشار دهید تا روشن شود.",
     "pairingClosedCheckCharge": "هنوز چراغ روشن نیست؟ چند دقیقه شارژش کنید.",
     "pairingClosedCheckNear": "دستگاهتان را کنار تلفن خود نگه دارید و دوباره امتحان کنید.",
@@ -12342,7 +12345,7 @@
     "firstMemoryFreeTalkTitle": "درباره هفته‌تان به Omi بگویید",
     "onTheWayMovingFromOmi": "صدا از Omi شما به این گوشی منتقل می‌شود. گفتگوها با رسیدن صدا تکمیل می‌شوند.",
     "pairingConnectFailed": "اتصال برقرار نشد. بررسی کنید چراغ قرمز باشد و دستگاه کنار تلفنتان قرار داشته باشد، یا دستگاه دیگری انتخاب کنید.",
-    "permissionPrimingLocationBody": "Omi مکان هر گفتگو را یادداشت می‌کند تا بعداً بتوانید آن را بر اساس مکان پیدا کنید. هر زمان بخواهید می‌توانید این گزینه را در تنظیمات تغییر دهید.",
+    "permissionPrimingLocationBody": "Omi از موقعیت مکان شما برای ثبت مکان گفتگوها و ارائه پاسخ‌های محلی در گفتگو (مانند آب‌وهوا و مکان‌های نزدیک) به کمک هوش مصنوعی و جستجوی وب استفاده می‌کند. می‌توانید این مورد را هر زمان در تنظیمات تغییر دهید.",
     "deviceOnboardingEndConversationSaved": "ذخیره شد. گفتگوی جدید آغاز شد.",
     "permissionPrimingNotificationsCta": "اجازه دادن به اعلان‌ها",
     "localAudioKeepUntilDeleted": "تا وقتی حذفش کنید",
@@ -13026,5 +13029,7 @@
     "batteryFirstChargeReliableValue": "حدود ۲۰ تا ۳۰ دقیقه روی شارژر",
     "batteryFirstChargeFullLabel": "شارژ کامل",
     "batteryFirstChargeFullValue": "حدود ۴۵ تا ۶۰ دقیقه",
-    "batteryFirstChargeUnplugTip": "هنگام شارژ، ممکن است نمایش پنهان بماند تا زمانی که Omi را برای لحظه‌ای از شارژر بردارید."
+    "batteryFirstChargeUnplugTip": "هنگام شارژ، ممکن است نمایش پنهان بماند تا زمانی که Omi را برای لحظه‌ای از شارژر بردارید.",
+    "useLocationInChat": "استفاده از موقعیت مکان در گفتگو",
+    "useLocationInChatDesc": "موقعیت مکان خود را با گفتگوی Omi و جستجوی وب به اشتراک بگذارید تا پاسخ‌های محلی مانند آب‌وهوا و مکان‌های نزدیک دریافت کنید."
 }

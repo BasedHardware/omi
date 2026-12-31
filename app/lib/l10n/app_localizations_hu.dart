@@ -15964,7 +15964,7 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'Az Omi feljegyzi, hol zajlottak a beszélgetések, így később hely szerint is megtalálhatod őket. Ezt bármikor módosíthatod a Beállításokban.';
+      'Az Omi a helyadataidat használja annak rögzítésére, hol zajlottak a beszélgetések, és arra, hogy a chatben helyi válaszokat adjon (pl. időjárás, közeli helyek) MI és webes keresés segítségével. Ezt bármikor módosíthatod a Beállításokban.';
 
   @override
   String get permissionPrimingLocationCta => 'Helyhozzáférés engedélyezése';
@@ -15989,6 +15989,16 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get pairingConnected => 'Csatlakoztatva';
+
+  @override
+  String get pairingEmptyWake =>
+      'Nem világít? Nyomd meg egyszer az Omi gombját. Még mindig nem kapcsol be? Töltsd fel.';
+
+  @override
+  String get pairingEmptyBlue => 'Kék fény? Válaszd le az Omit a másik telefonodról.';
+
+  @override
+  String get pairingEmptyRed => 'A piros fény egyenletesen ég vagy villog? Tartsd az Omit az iPhone-od közelében.';
 
   @override
   String get pairingClosedCheckLight => 'Nincs fény? Nyomd meg egyszer a gombot a bekapcsoláshoz.';
@@ -18733,4 +18743,11 @@ class AppLocalizationsHu extends AppLocalizations {
   @override
   String get batteryFirstChargeUnplugTip =>
       'Töltés közben a leolvasás rejtve maradhat, amíg egy pillanatra le nem veszed az Omit a töltőről.';
+
+  @override
+  String get useLocationInChat => 'Helyadatok használata a chatben';
+
+  @override
+  String get useLocationInChatDesc =>
+      'Ha megosztod a helyadataidat az Omi chatjével és a webes kereséssel, helyi válaszokat kaphatsz, például az időjárásról és a közeli helyekről.';
 }

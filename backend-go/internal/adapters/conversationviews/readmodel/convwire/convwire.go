@@ -18,9 +18,11 @@
 package convwire
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
@@ -343,4 +345,42 @@ func decodeDefault(text string) (any, error) {
 		return nil, unproven("dict default %q", text)
 	}
 	return v, nil
+}
+
+// EncodeMedia validates standalone owner media with the same nested models
+// as detail. Provider rows are sorted stably, including ties across pages.
+func EncodeMedia(rows []map[string]any, photos bool) ([]json.RawMessage, error) {
+	modelName := "TranscriptSegment"
+	if photos {
+		modelName = "ConversationPhoto"
+	}
+	e := newEncoder(nil)
+	models := make([]*obj, 0, len(rows))
+	for _, row := range rows {
+		o, err := e.validateModel(modelName, row)
+		if err != nil {
+			return nil, err
+		}
+		models = append(models, o)
+	}
+	if !photos {
+		slices.SortStableFunc(models, func(a, b *obj) int {
+			x, _ := number(a.vals["start"])
+			y, _ := number(b.vals["start"])
+			return cmp.Compare(x, y)
+		})
+	}
+	result := make([]json.RawMessage, 0, len(models))
+	for _, o := range models {
+		tree, err := serializeModel(o)
+		if err != nil {
+			return nil, err
+		}
+		var b strings.Builder
+		if err := writeJSON(&b, tree); err != nil {
+			return nil, err
+		}
+		result = append(result, json.RawMessage(b.String()))
+	}
+	return result, nil
 }

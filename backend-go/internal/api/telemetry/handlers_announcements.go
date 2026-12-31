@@ -180,6 +180,11 @@ func (u *unit) dismiss(ctx context.Context, call apix.Call, req dismissRequest) 
 	if req.id == "" {
 		return actionBody{}, missing
 	}
+	// The dark mount has no free-history rule. Its reserved notice never
+	// creates a regular dismissal, even if a document uses the same ID.
+	if req.id == "free-history-notice-v1" {
+		return actionBody{Success: false, Message: "Announcement dismissed"}, nil
+	}
 	// An unreadable rule leaves only the default notice id acceptable, as in Python.
 	rule := u.noticeRule(ctx, call)
 	allowMissing := slices.Contains(rules.NoticeIDs(rule.RulePayload), req.id)

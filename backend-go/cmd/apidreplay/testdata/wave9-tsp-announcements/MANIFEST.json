@@ -1,0 +1,27 @@
+{
+  "cases": [
+    {
+      "id": "wave9-tsp-announcements-create",
+      "sha256": "31bb24ab1059dcea2a1bd868f04ee5e34e3f4efcf3e3731ef84e9d039d32a77b"
+    },
+    {
+      "id": "wave9-tsp-announcements-delete",
+      "sha256": "144209705c518af016318956f35c2ea0f08d6223112bacdac8318952957685bb"
+    },
+    {
+      "id": "wave9-tsp-announcements-update",
+      "sha256": "d937040fdacbffff3b8d85cabd20216c2a693222143cceca43291e2e0d323a32"
+    }
+  ],
+  "python": {
+    "commit": "f283ba5727b925d123619deb07111d80207d0a7f",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/announcements.py": "6d71283825ebbebb041b10e36e9fbb0263d9d6b078a94f569402d6b68b4d67b3",
+    "backend/models/announcement.py": "2abd9db5f6bb7aa6f1cee4ba719148d93618cc52fa7d2a7d0f509db78d903d91",
+    "backend/routers/announcements.py": "46b1d7446b90060a067e3412af74a1bb71b7a4622b46d8c20e47f73ea81ab894"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave9-tsp-announcements"
+}

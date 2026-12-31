@@ -18,7 +18,7 @@ func TestGeolocationCacheWritesAndDeduplicates(t *testing.T) {
 	uid := redistest.Unique(t, "uid-test-location-")
 	call := apitest.CallForTest(t, uid)
 	store := userstore.New(nil, cache, "", nil)
-	lat, lon, address := 1.0, 2.0, "Sample"
+	lat, lon, address := 1.0002, 2.0, "Sample"
 	location := users.Geolocation{Latitude: &lat, Longitude: &lon, Address: &address}
 	if unchanged, err := store.CacheGeolocation(t.Context(), call, location); err != nil || unchanged {
 		t.Fatalf("first location update: unchanged=%t err=%v", unchanged, err)
@@ -41,5 +41,9 @@ func TestGeolocationCacheWritesAndDeduplicates(t *testing.T) {
 	var stored users.Geolocation
 	if err := json.Unmarshal([]byte(raw), &stored); err != nil || stored.Address == nil || *stored.Address != "Sample" {
 		t.Fatalf("unexpected cached location: %s (%v)", raw, err)
+	}
+	lat = 1.00025 // Python round(..., 4) is 1.0003.
+	if unchanged, err := store.CacheGeolocation(t.Context(), call, location); err != nil || unchanged {
+		t.Fatalf("changed location at rounding boundary: unchanged=%t err=%v", unchanged, err)
 	}
 }
