@@ -87,6 +87,20 @@ def test_released_event_can_add_an_optional_integer_without_changing_existing_ca
     assert registry.validate(doc, prior=prior)
 
 
+def test_released_event_can_add_an_optional_closed_enum():
+    prior = source()
+    doc = copy.deepcopy(prior)
+    field = {'type': 'enum', 'wire_name': 'entry', 'values': ['auth', 'connect'], 'optional': True}
+    doc['events'][0]['properties']['entry'] = field
+    assert registry.validate(doc, prior=prior) == []
+    code, _plan = registry.render(doc)
+    assert 'if (entry != null) "entry": entry!.wireName' in code
+    field['optional'] = 'true'
+    assert registry.validate(doc, prior=prior)
+    field.pop('optional')
+    assert registry.validate(doc, prior=prior)
+
+
 def test_released_event_can_add_an_optional_boolean_without_changing_existing_calls():
     prior = source()
     doc = copy.deepcopy(prior)
