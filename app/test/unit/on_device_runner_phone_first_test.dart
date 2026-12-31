@@ -1,8 +1,10 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
@@ -143,44 +145,126 @@ void main() {
     controller.dispose();
   });
 
-  test('a failed native engine call backs off that recording and the next one still transcribes', () async {
+  test('speech denied and no speech pack: the recording stays, others run, it retries after recovery and restart',
+      () async {
     recording('broken.bin');
     recording('good.bin');
     // Newest first: the broken one is tried before the good one.
     final broken = phoneWal('broken.bin', start: 1700000100, kept: true);
     final good = phoneWal('good.bin', start: 1700000000, kept: true);
-    final sync = LocalWalSyncImpl(_Listener(), persistWals: (_) async {})..testWals = [broken, good];
-    final controller = OnDeviceTranscriptionController(model: FakeOnDeviceModel(), power: FakePhonePowerSource());
-    controller.debugActivate(
-        settings: const OnDeviceSettings(enabled: false, keepEverythingOnDevice: true),
-        storefront: false,
-        phoneFirst: true);
+    var permission = LivePreviewPermission.blocked;
+    var packInstalled = false;
     var calls = 0;
+    var cloudRequests = 0;
     var clock = DateTime.utc(2027, 1, 1, 12);
-    final runner = OnDeviceRunner(
-        sync: sync,
-        controller: controller,
-        publish: (_) {},
-        transcribeChunk: (bytes, language) async {
-          if (++calls == 1) throw PlatformException(code: 'ON_DEVICE_FAILED');
-          return const OnDeviceBatchResult(
-              engine: 'synthetic', text: 'Kept on the phone.', words: [OnDeviceWord('Kept on the phone.', 0, 1)]);
-        })
-      ..now = () => clock;
+    final published = <String>[];
 
+    // One app process: fresh controller, custody and runner over the persisted recordings.
+    Future<(OnDeviceTranscriptionController, OnDeviceRunner)> launch(List<Wal> wals) async {
+      final controller = OnDeviceTranscriptionController(
+        model: FakeOnDeviceModel(null, 'sfspeech'),
+        power: FakePhonePowerSource(),
+        store: OnDeviceSettingsStore(),
+        readGate: () async => true,
+        readStorefrontGate: () async => false,
+        readPhoneFirstGate: () async => true,
+        speechPermission: () async => permission,
+      );
+      await controller.ensureLoaded();
+      await controller.updateSettings(const OnDeviceSettings(keepEverythingOnDevice: true));
+      final runner = OnDeviceRunner(
+          sync: LocalWalSyncImpl(_Listener(), persistWals: (_) async {})..testWals = wals,
+          controller: controller,
+          publish: (conversation) => published.add(conversation.id),
+          cloudBaseUrl: 'http://127.0.0.1:1/',
+          send: (_) async {
+            cloudRequests++;
+            throw StateError('local-only recordings never leave the phone');
+          },
+          transcribeChunk: (bytes, language) async {
+            // The good recording is the second call; the broken one fails until the pack arrives.
+            if (++calls != 2 && !packInstalled) throw PlatformException(code: 'ON_DEVICE_FAILED');
+            return const OnDeviceBatchResult(
+                engine: 'synthetic', text: 'Kept on the phone.', words: [OnDeviceWord('Kept on the phone.', 0, 1)]);
+          })
+        ..now = () => clock;
+      return (controller, runner);
+    }
+
+    final (controller, runner) = await launch([broken, good]);
+    expect(PhoneFirst.headers(), isEmpty);
     await runner.run(transcribeNow: true);
 
     expect(calls, 2);
     expect(broken.onDeviceConversation, isNull);
+    expect(broken.onDeviceOnly, isTrue);
+    expect(File('${directory.path}/broken.bin').existsSync(), isTrue);
     expect(good.onDeviceConversation, isNotNull);
     expect(runner.lastError, 'PlatformException');
-
     await runner.run(transcribeNow: true);
     expect(calls, 2, reason: 'the failed recording waits out its backoff');
-
     clock = clock.add(const Duration(minutes: 31));
     await runner.run(transcribeNow: true);
-    expect(broken.onDeviceConversation, isNotNull, reason: 'it was released and is retried');
+    expect(calls, 3, reason: 'it was released and is retried, and fails again');
+    runner.dispose();
+    controller.dispose();
+
+    // The app restarts with permission allowed and the speech pack installed.
+    permission = LivePreviewPermission.authorized;
+    packInstalled = true;
+    published.clear();
+    final restored = [
+      for (final wal in [broken, good]) Wal.fromJson(jsonDecode(jsonEncode(wal.toJson())) as Map<String, dynamic>),
+    ];
+    final (restarted, next) = await launch(restored);
+    expect(PhoneFirst.headers(), {'X-Omi-Phone-First': '1'});
+    await next.run(transcribeNow: true);
+    await next.run(transcribeNow: true);
+
+    expect(calls, 4, reason: 'only the preserved recording is transcribed again');
+    expect(restored.first.onDeviceConversation, isNotNull);
+    expect(published, unorderedEquals([for (final wal in restored) wal.onDeviceConversation!['id']]));
+    expect(cloudRequests, 0);
+    next.dispose();
+    restarted.dispose();
+  });
+
+  test('speech permission revoked during an upload backoff still stops the header', () async {
+    recording('kept.bin');
+    var permission = LivePreviewPermission.authorized;
+    var uploads = 0;
+    final controller = OnDeviceTranscriptionController(
+      model: FakeOnDeviceModel(null, 'sfspeech'),
+      power: FakePhonePowerSource(),
+      store: OnDeviceSettingsStore(),
+      readGate: () async => true,
+      readStorefrontGate: () async => false,
+      readPhoneFirstGate: () async => true,
+      speechPermission: () async => permission,
+    );
+    await controller.ensureLoaded();
+    final sync = LocalWalSyncImpl(_Listener(), persistWals: (_) async {})
+      ..testWals = [phoneWal('kept.bin', start: 1700000000, kept: true)];
+    final runner = OnDeviceRunner(
+        sync: sync,
+        controller: controller,
+        publish: (_) {},
+        cloudBaseUrl: 'http://127.0.0.1:1/',
+        send: (_) async {
+          uploads++;
+          return http.Response('', 429, headers: {'retry-after': '600'});
+        },
+        transcribeChunk: (bytes, language) async => const OnDeviceBatchResult(
+            engine: 'synthetic', text: 'Kept on the phone.', words: [OnDeviceWord('Kept on the phone.', 0, 1)]));
+
+    await runner.run(transcribeNow: true);
+    expect(runner.lastError, 'rate_limited');
+    expect(PhoneFirst.headers(), {'X-Omi-Phone-First': '1'});
+
+    permission = LivePreviewPermission.blocked;
+    await runner.run(transcribeNow: true);
+    expect(uploads, 1, reason: 'the upload backoff still holds');
+    expect(PhoneFirst.headers(), isEmpty);
     runner.dispose();
     controller.dispose();
   });

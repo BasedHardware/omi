@@ -234,14 +234,15 @@ class OnDeviceRunner with WidgetsBindingObserver {
 
   Future<void> run({bool transcribeNow = false, bool forceOverflowScan = false}) async {
     if (!controller.runnerEnabled) return;
-    final backoff = _backoffUntil;
-    if (backoff != null && now().isBefore(backoff)) return;
     // Rechecked every run (cached for ten minutes), here and in the Android background worker.
     if (!await OnDeviceRunnerGate.enabled()) {
       await controller.deactivateForKill();
       return;
     }
     if (controller.phoneFirstActive) await controller.refreshPhoneFirst();
+    // Only after the refresh: a paused upload must not freeze what sync advertises.
+    final backoff = _backoffUntil;
+    if (backoff != null && now().isBefore(backoff)) return;
     if (_busy) {
       await _runDone?.future;
       return;
