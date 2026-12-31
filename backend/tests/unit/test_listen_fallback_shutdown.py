@@ -4,7 +4,7 @@ import asyncio
 from datetime import datetime, timezone
 from itertools import groupby
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -202,6 +202,7 @@ async def test_mixed_deletion_stops_same_turn_writes(drain, phase):
             return result
         return await call(fn, *args, **kwargs)
 
+    p._deliver_segments = AsyncMock()
     p._process_v2_batches = AsyncMock(wraps=p._process_v2_batches)
     p.cache.get = read_owner
     p.host.persistence.call = dispatch
@@ -212,6 +213,7 @@ async def test_mixed_deletion_stops_same_turn_writes(drain, phase):
         await p.process_loop()
     assert attempts == ([] if phase == 'read' else [(db.update_conversation_segments, False)])
     p._process_v2_batches.assert_not_awaited()
+    p._deliver_segments.assert_not_awaited()
     assert list(p.segment_buffer) == [ordinary]
     assert list(p.photo_buffer) == [photo]
     pending = [] if phase == 'success' else ['0']
@@ -245,3 +247,138 @@ async def test_deletion_during_ordinary_commit_keeps_only_photo_pending(drain):
     assert p._v2_committed_ids == {'ordinary'}
     assert not p.segment_buffer and not p._v2_legacy_fallback
     assert list(p.photo_buffer) == [photo]
+
+
+@pytest.mark.parametrize('v2', [False, True], ids=['legacy', 'v2'])
+@pytest.mark.parametrize('phase', ['speech', 'photo', 'delivery', 'integration'])
+async def test_block_after_dispatch_stops_remaining_effects(drain, monkeypatch, v2, phase):
+    p = drain.processor
+    host = p.host
+    host.state.capture_timeline_v2 = v2
+    if v2:
+        drain.row['audio_timeline'] = {'version': 2}
+    start = T0 if v2 else 0
+    p.segment_buffer.append(_v2_segment('speech', start, start + 1, 'current'))
+    if phase == 'photo':
+        p.photo_buffer.append(ConversationPhoto(id='photo', base64='ZmFrZQ=='))
+    blocked = host.request.owner_persistence_blocked
+    call = host.persistence.call
+    writes = []
+
+    async def dispatch(fn, *args, **kwargs):
+        writes.append((fn, blocked.is_set()))
+        if (phase == 'speech' and fn is db.update_conversation_segments) or (
+            phase == 'photo' and fn is db.store_conversation_photos
+        ):
+            blocked.set()
+        return await call(fn, *args, **kwargs)
+
+    update = p._update_live_conversation
+
+    async def with_removal(*args, **kwargs):
+        conversation, updated, _ = await update(*args, **kwargs)
+        return conversation, updated, ['merged']
+
+    host.persistence.call = dispatch
+    p._update_live_conversation = with_removal
+    host.send_event = Mock()
+    host.pusher_enabled = False
+    host.complete_live_transcription = Mock()
+    p._deliver_segments = AsyncMock(
+        side_effect=(lambda *a, **kw: blocked.set()) if phase == 'delivery' else None, return_value=True
+    )
+    integration = AsyncMock(side_effect=(lambda *a, **kw: blocked.set()) if phase == 'integration' else None)
+    monkeypatch.setattr(transcripts, 'trigger_realtime_integrations', integration)
+    p._translate = AsyncMock()
+    p._speaker_detection = AsyncMock()
+    if v2:
+        with pytest.raises(asyncio.CancelledError):
+            await p.process_loop()
+    else:
+        await p.process_loop()
+    assert blocked.is_set()
+    assert not any(after for _, after in writes)
+    assert sum(fn is db.update_conversation_segments for fn, _ in writes) == 1
+    assert len(drain.row.get('photos', [])) == int(phase == 'photo')
+    assert not p._has_unsaved_work()
+    assert host.state.words_transcribed_since_last_record == 1
+    assert host.send_event.call_count == int(phase in ('delivery', 'integration'))
+    assert p._deliver_segments.await_count == int(phase in ('delivery', 'integration'))
+    assert host.complete_live_transcription.call_count == int(phase == 'integration')
+    assert integration.await_count == int(phase == 'integration')
+    p._translate.assert_not_awaited()
+    p._speaker_detection.assert_not_awaited()
+    host.speakers.drain.assert_not_awaited()
+
+
+@pytest.mark.parametrize('v2,accepted,refused,evicted,unsaved', [(False, 1001, 0, 1, 1000), (True, 2000, 1, 0, 2000)])
+async def test_outage_at_capacity(drain, v2, accepted, refused, evicted, unsaved):
+    p = drain.processor
+    p.host.state.capture_timeline_v2 = v2
+    losses = []
+    p._report_lost_segments = lambda count, reason: losses.append((count, reason))
+    p.host.persistence.call = AsyncMock(side_effect=TimeoutError)
+    capacity = p.segment_buffer.maxlen * (2 if v2 else 1)
+    p.enqueue([_v2_segment(str(i), i, i + 1, 'current') for i in range(capacity)])
+    extra = [_v2_segment('extra', capacity, capacity + 1, 'current')]
+    if v2:
+        with pytest.raises(RuntimeError, match='capacity exhausted'):
+            p.enqueue(extra)
+    else:
+        p.enqueue(extra)
+    with pytest.raises(asyncio.CancelledError):
+        await p.process_loop()
+    assert p.host.persistence.call.await_count > 0
+    pending = [*p.segment_buffer, *p.unsaved_segments, *p._v2_legacy_fallback]
+    assert len(pending) == len({s['id'] for s in pending}) == unsaved
+    assert ('extra' in {s['id'] for s in pending}) == (refused == 0)
+    assert sum(n for n, reason in losses if reason == 'capacity_full') == evicted
+    assert capacity + 1 == accepted + refused
+    assert accepted == evicted + unsaved
+    assert not drain.row['transcript_segments']
+
+
+@pytest.mark.parametrize('phase', ['read', 'commit'])
+async def test_block_during_translation_stops_new_write_or_event(drain, monkeypatch, phase):
+    p = drain.processor
+    p.host.state.active = True
+    p.host.translation_language = 'fr'
+    p.translation_lock = asyncio.Lock()
+    p.host.send_event = Mock()
+    monkeypatch.setattr(transcripts, 'resolve_ondemand_config', lambda: SimpleNamespace(gate_enabled=False))
+    segments = [{'id': 'speech', 'text': 'hello'}]
+
+    async def read(*args, **kwargs):
+        if phase == 'read':
+            p.host.request.owner_persistence_blocked.set()
+        return {'transcript_segments': segments}
+
+    async def commit(*args, **kwargs):
+        p.host.request.owner_persistence_blocked.set()
+        return segments
+
+    p.cache.get = read
+    p.host.persistence.call = AsyncMock(side_effect=commit)
+    confirmed = await p._on_translation_ready('speech', 'bonjour', 'en', 'current')
+    assert confirmed == (phase == 'commit')
+    assert p.host.persistence.call.await_count == int(phase == 'commit')
+    p.host.send_event.assert_not_called()
+
+
+async def test_block_during_speaker_lookup_stops_person_creation(drain, monkeypatch):
+    p = drain.processor
+    p.host.request.create_speakers = True
+    p.host.send_event = Mock()
+    p.host.speakers.named_speakers_allowed = AsyncMock(return_value=True)
+    p.host.speakers.resolve_owner_name = AsyncMock(return_value=None)
+    monkeypatch.setattr(transcripts, 'name_only_allowed', lambda uid: True)
+
+    async def lookup(fn, *args, **kwargs):
+        assert fn is transcripts.user_db.get_person_by_name
+        p.host.request.owner_persistence_blocked.set()
+
+    p.host.persistence.call = AsyncMock(side_effect=lookup)
+    segment = transcripts.TranscriptSegment(**_v2_segment('speech', 0, 1, 'current', text="Hi, I'm Alice"))
+    await p._speaker_detection([segment], T0)
+    p.host.persistence.call.assert_awaited_once()
+    p.host.send_event.assert_not_called()
