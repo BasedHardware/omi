@@ -634,6 +634,7 @@
     "response": [
       {
         "job_id": "good",
+        "cancellation_pending": false,
         "status": "completed",
         "source_type": "limitless",
         "total_files": null,
@@ -669,6 +670,7 @@
     "response": [
       {
         "job_id": "good",
+        "cancellation_pending": false,
         "status": "completed",
         "source_type": null,
         "total_files": null,
@@ -698,6 +700,7 @@
     "status": 200,
     "response": {
       "job_id": "bad",
+      "cancellation_pending": false,
       "status": "failed",
       "source_type": null,
       "total_files": null,
