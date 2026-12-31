@@ -115,8 +115,12 @@ def test_a_promoted_task(person, monkeypatch, sources, visible):
     client, user, uid = person
     client.app.include_router(staged_tasks.router)
     client.app.dependency_overrides[staged_tasks.auth.get_current_user_uid] = lambda: uid
-    made = client.post('/v1/staged-tasks', json={'description': TEXT}).json()
-    promote = lambda: client.post(f"/v1/staged-tasks/{made['id']}/promote")
+    candidate = staged_tasks._materialize_historical_candidate(
+        uid,
+        {'id': 'compat-test', 'description': TEXT},
+        account_generation=staged_tasks._control(uid).account_generation,
+    )
+    promote = lambda: client.post(f'/v1/staged-tasks/{candidate.candidate_id}/promote')
     task = promote().json()['promoted_task']
     assert task['description'] == TEXT
     refs = [{'kind': 'conversation', 'scope': 'canonical', 'id': source} for source in sources]

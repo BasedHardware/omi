@@ -273,7 +273,6 @@ _ensure_package_path("utils.other", BACKEND_DIR / "utils" / "other")
 from routers.chat_sessions import SaveMessageRequest, RateMessageRequest  # noqa: E402
 from routers.focus_sessions import CreateFocusSessionRequest  # noqa: E402
 from routers.advice import CreateAdviceRequest  # noqa: E402
-from routers.staged_tasks import BatchUpdateScoresRequest, BatchScoreEntry  # noqa: E402
 import routers.staged_tasks as staged_router  # noqa: E402
 
 # Cannot import routers.users directly — it pulls in database.conversations
@@ -2344,29 +2343,6 @@ class TestFocusStatsDurationBoundary:
         with patch.object(focus_sessions_db, 'get_focus_sessions', return_value=sessions):
             result = focus_sessions_db.get_focus_stats('uid', '2026-04-06')
         assert result['focused_minutes'] == 0
-
-
-# ============================================================================
-# TESTER-REQUESTED: BatchUpdateScoresRequest max_length=500 validation
-# ============================================================================
-
-
-class TestBatchScoresOverflow:
-    """Verify batch-scores rejects >500 items via Pydantic validation."""
-
-    def test_501_scores_rejected(self):
-        """BatchUpdateScoresRequest rejects list with 501 entries."""
-        with pytest.raises(ValidationError):
-            BatchUpdateScoresRequest(
-                scores=[BatchScoreEntry(id=f'id-{i}', relevance_score=i % 1000) for i in range(501)]
-            )
-
-    def test_500_scores_accepted(self):
-        """BatchUpdateScoresRequest accepts list with exactly 500 entries."""
-        req = BatchUpdateScoresRequest(
-            scores=[BatchScoreEntry(id=f'id-{i}', relevance_score=i % 1000) for i in range(500)]
-        )
-        assert len(req.scores) == 500
 
 
 # ============================================================================

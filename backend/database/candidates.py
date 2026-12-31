@@ -14,7 +14,7 @@ from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
 import database.action_items as action_items_db
-from database._client import db, get_firestore_client
+from database._client import db
 from database.action_items_cache import bump_action_items_list_version
 from database.conversation_effect_fence import require_conversation_not_tombstoned
 from database.firestore_index_registry import CANDIDATES_COMPATIBILITY_QUERY
@@ -760,42 +760,6 @@ def is_staged_compatibility_candidate(candidate: CandidateRecord) -> bool:
             )
         )
     )
-
-
-@invalidate_after_write
-def update_staged_scores(
-    uid: str, scores: dict[str, int], *, account_generation: int, firestore_client=None
-) -> set[str]:
-    """Return recognized public IDs, including immutable terminal Candidates.
-
-    BatchGet has no ordering guarantee. Read control and records in the same
-    transaction and consume the stream before issuing any writes.
-    """
-    client = firestore_client if firestore_client is not None else get_firestore_client()
-    user = client.collection('users').document(uid)
-    control = user.collection(TASK_INTELLIGENCE_CONTROL_COLLECTION).document(TASK_INTELLIGENCE_CONTROL_DOCUMENT)
-    collection = user.collection(CANDIDATES_COLLECTION)
-    refs = [control, *(collection.document(key) for key in scores)]
-
-    @firestore.transactional
-    def apply(transaction):
-        snapshots = {snap.reference.path: snap for snap in client.get_all(refs, transaction=transaction)}
-        _validate_write_control(snapshots[control.path], uid=uid, account_generation=account_generation)
-        matched = set()
-        for ref in refs[1:]:
-            candidate = parse_snapshot_or_none(CandidateRecord, snapshots[ref.path])
-            if candidate is None or candidate.account_generation != account_generation:
-                continue
-            if not is_staged_compatibility_candidate(candidate):
-                continue
-            matched.add(ref.id)
-            if candidate.status == CandidateStatus.pending:
-                metadata = candidate.compatibility or CandidateCompatibilityMetadata()
-                updated = metadata.model_copy(update={'relevance_score': scores[ref.id]})
-                transaction.update(ref, {'compatibility': updated.model_dump(mode='python')})
-        return matched
-
-    return apply(client.transaction())
 
 
 @invalidate_after_write
