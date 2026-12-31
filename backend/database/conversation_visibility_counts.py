@@ -46,6 +46,21 @@ PENDING_LAYER_FIELDS = HIDDEN_LAYER_FIELDS + (
 )
 
 
+def count_revision(uid: str, *, firestore_client=None) -> Optional[tuple[str, datetime]]:
+    """The Home commit hook rotates this token atomically with deletions and tombstones."""
+    from database._client import get_firestore_client
+    from database.home_feed_writer import CONTROL
+
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    control = client.collection('users').document(uid).collection('episode_links').document(CONTROL)
+    snapshot = control.get(field_paths=['generation'], retry=_NO_RETRY, timeout=1.0)
+    generation = (snapshot.to_dict() or {}).get('generation')
+    # A retried Commit can reuse an earlier token. Include the server revision of this write.
+    if not isinstance(generation, str) or not generation or not isinstance(snapshot.update_time, datetime):
+        return None
+    return generation, snapshot.update_time
+
+
 def matches_list_predicates(
     data: Mapping[str, Any],
     *,
