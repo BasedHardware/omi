@@ -5,10 +5,8 @@ Tests the admin and user-facing endpoints with reduced thresholds.
 """
 
 import os
-import sys
 import time
-import types
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -159,7 +157,7 @@ class TestPublicCaseStatusEndpoint:
 
     def test_valid_case_ref_returns_status(self):
         """Public endpoint returns stage, message, timestamps, support_email."""
-        _state_store[TEST_UID] = {'stage': 'warning'}
+        _state_store[TEST_UID] = {'stage': 'warning', 'warning_until': datetime.now(timezone.utc) + timedelta(days=1)}
         _events.append(
             {
                 'uid': TEST_UID,
@@ -214,46 +212,12 @@ class TestPublicCaseStatusEndpoint:
 class TestCaseRefFormat:
     """Test case reference generation format using production _generate_case_ref."""
 
-    def _load_generate_case_ref(self):
-        """Load _generate_case_ref from production source file (avoids stubbed sys.modules).
-
-        Uses spec_from_file_location with a package-qualified name and injects
-        the ._client parent so the relative import succeeds.
-        """
-        import importlib.util
-
-        # Create a minimal database package with _client stub
-        _client_stub = types.ModuleType('database._client')
-        _client_stub.db = MagicMock()
-        saved = sys.modules.get('database._client')
-        sys.modules['database._client'] = _client_stub
-
-        src_path = os.path.join(os.path.dirname(__file__), '..', '..', 'database', 'fair_use.py')
-        spec = importlib.util.spec_from_file_location(
-            'database.fair_use_prod',
-            src_path,
-            submodule_search_locations=[],
-        )
-        mod = importlib.util.module_from_spec(spec)
-        mod.__package__ = 'database'
-        spec.loader.exec_module(mod)
-
-        # Restore original stub
-        if saved is not None:
-            sys.modules['database._client'] = saved
-        else:
-            sys.modules.pop('database._client', None)
-
-        return mod._generate_case_ref
-
     def test_case_ref_format_and_length(self):
         """Case ref should be FU- prefix + 12 uppercase hex chars."""
         import re
 
-        _generate_case_ref = self._load_generate_case_ref()
-
         for _ in range(20):
-            ref = _generate_case_ref()
+            ref = _fair_use_db_module._generate_case_ref()
             assert ref.startswith('FU-')
             hex_part = ref[3:]
             assert len(hex_part) == 12
@@ -261,9 +225,7 @@ class TestCaseRefFormat:
 
     def test_case_refs_are_unique(self):
         """Generated refs should be unique (from UUID4)."""
-        _generate_case_ref = self._load_generate_case_ref()
-
-        refs = {_generate_case_ref() for _ in range(100)}
+        refs = {_fair_use_db_module._generate_case_ref() for _ in range(100)}
         assert len(refs) == 100
 
 
@@ -356,6 +318,7 @@ class TestListenPathFairUseImports:
         assert len(accum_calls) >= 2, f'Expected >=2 dg_usage_ms_pending accumulation points, found {len(accum_calls)}'
 
         # Periodic and final writes share one flush implementation.
-        assert 'record_dg_usage_ms, self.request.uid, self.state.dg_usage_ms_pending' in runtime_source
+        assert 'pending_ms = self.state.dg_usage_ms_pending' in runtime_source
+        assert 'record_dg_usage_ms, self.request.uid, pending_ms' in runtime_source
         assert '_flush_usage(final=False)' in runtime_source
         assert '_flush_usage(final=True)' in runtime_source
