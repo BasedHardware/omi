@@ -12342,7 +12342,7 @@
     "firstMemoryFreeTalkTitle": "Ispričajte Omi uređaju o svojoj sedmici",
     "onTheWayMovingFromOmi": "Prebacujemo zvuk s vašeg Omi uređaja na ovaj telefon. Razgovori će se pojavljivati kako budu stizali.",
     "pairingConnectFailed": "Povezivanje nije uspjelo. Provjerite da li svjetlo svijetli crveno i da li je uređaj pored telefona ili izaberite drugi uređaj.",
-    "permissionPrimingLocationBody": "Omi bilježi gdje se svaki razgovor dogodio kako biste ga kasnije mogli pronaći prema mjestu. Ovo možete promijeniti u Postavkama u bilo kojem trenutku.",
+    "permissionPrimingLocationBody": "Omi koristi vašu lokaciju da zabilježi gdje su se odvijali razgovori i da daje lokalne odgovore u četu (poput vremenske prognoze i obližnjih mjesta) koristeći AI i pretraživanje interneta. To možete promijeniti bilo kada u Postavkama.",
     "deviceOnboardingEndConversationSaved": "Sačuvano. Započet je novi razgovor.",
     "permissionPrimingNotificationsCta": "Dozvoli obavještenja",
     "localAudioKeepUntilDeleted": "Dok ga ne izbrišete",
@@ -13026,5 +13026,7 @@
     "batteryFirstChargeReliableValue": "Oko 20–30 minuta na punjaču",
     "batteryFirstChargeFullLabel": "Puno punjenje",
     "batteryFirstChargeFullValue": "Oko 45–60 minuta",
-    "batteryFirstChargeUnplugTip": "Tokom punjenja, očitanje može ostati skriveno dok na kratko ne skinete Omi s punjača."
+    "batteryFirstChargeUnplugTip": "Tokom punjenja, očitanje može ostati skriveno dok na kratko ne skinete Omi s punjača.",
+    "useLocationInChat": "Koristi lokaciju u četu",
+    "useLocationInChatDesc": "Podijelite svoju lokaciju s Omi četom i pretraživanjem interneta za lokalne odgovore poput vremenske prognoze i obližnjih mjesta."
 }

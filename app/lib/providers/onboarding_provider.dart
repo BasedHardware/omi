@@ -23,6 +23,7 @@ import 'package:omi/services/devices/accessory_setup.dart';
 import 'package:omi/services/devices/bluetooth_readiness.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/pairing_failure.dart';
+import 'package:omi/services/chat_location_service.dart';
 import 'package:omi/services/notifications.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/analytics/registry/typed_events.dart';
@@ -381,6 +382,9 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
         return (false, PermissionStatus.denied);
       }
       var res = await Permission.locationWhenInUse.request();
+      if (res.isGranted) {
+        unawaited(ChatLocationService.instance.refreshIfNeeded(force: true));
+      }
       _recordOnboardingPermission(
         permission: OnboardingPermissionResultPermission.location,
         granted: res.isGranted,

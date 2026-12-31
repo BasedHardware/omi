@@ -12342,7 +12342,7 @@
     "firstMemoryFreeTalkTitle": "Omi-কে আপনার সপ্তাহের কথা বলুন",
     "onTheWayMovingFromOmi": "আপনার Omi থেকে এই ফোনে অডিও সরানো হচ্ছে। আসার সঙ্গে সঙ্গে কথোপকথন দেখা যাবে।",
     "pairingConnectFailed": "সংযোগ করা যায়নি। দেখুন আলোটি লাল কি না এবং এটি আপনার ফোনের পাশে আছে কি না, অথবা অন্য ডিভাইস বেছে নিন।",
-    "permissionPrimingLocationBody": "Omi প্রতিটি কথোপকথন কোথায় হয়েছে তা নোট করে, যাতে পরে স্থান দিয়ে খুঁজে পেতে পারেন। সেটিংসে যেকোনো সময় এটি বদলাতে পারেন।",
+    "permissionPrimingLocationBody": "Omi আপনার অবস্থান ব্যবহার করে কথোপকথন কোথায় হয়েছিল তা নোট করতে এবং এআই ও ওয়েব সার্চ ব্যবহার করে চ্যাটে স্থানীয় উত্তর দিতে (যেমন আবহাওয়া এবং কাছাকাছি জায়গা)। আপনি সেটিংস থেকে যেকোনো সময় এটি পরিবর্তন করতে পারেন।",
     "deviceOnboardingEndConversationSaved": "সংরক্ষিত। নতুন কথোপকথন শুরু।",
     "permissionPrimingNotificationsCta": "নোটিফিকেশনের অনুমতি দিন",
     "localAudioKeepUntilDeleted": "আপনি মুছে না ফেলা পর্যন্ত",
@@ -13026,5 +13026,7 @@
     "batteryFirstChargeReliableValue": "চার্জারে প্রায় ২০–৩০ মিনিট",
     "batteryFirstChargeFullLabel": "সম্পূর্ণ চার্জ",
     "batteryFirstChargeFullValue": "প্রায় ৪৫–৬০ মিনিট",
-    "batteryFirstChargeUnplugTip": "চার্জের সময় রিডিং লুকানো থাকতে পারে, যতক্ষণ না আপনি চার্জার থেকে Omi সাময়িকভাবে নামিয়ে নেন।"
+    "batteryFirstChargeUnplugTip": "চার্জের সময় রিডিং লুকানো থাকতে পারে, যতক্ষণ না আপনি চার্জার থেকে Omi সাময়িকভাবে নামিয়ে নেন।",
+    "useLocationInChat": "চ্যাটে অবস্থান ব্যবহার করুন",
+    "useLocationInChatDesc": "আবহাওয়া এবং কাছাকাছি জায়গার মতো স্থানীয় উত্তরের জন্য Omi চ্যাট ও ওয়েব সার্চের সাথে আপনার অবস্থান শেয়ার করুন।"
 }

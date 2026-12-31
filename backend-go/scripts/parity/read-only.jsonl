@@ -100,7 +100,6 @@
 {"method":"GET","path":"/v1/users/assistant-settings"}
 {"method":"GET","path":"/v1/users/available-languages"}
 {"method":"GET","path":"/v1/users/language"}
-{"method":"GET","path":"/v1/users/location-context-consent"}
 {"method":"GET","path":"/v1/users/private-cloud-sync"}
 {"method":"GET","path":"/v1/users/profile"}
 {"method":"GET","path":"/v1/users/store-recording-permission"}
