@@ -170,7 +170,7 @@ def deleted_ids(
     read_deadline=None,
     export_context=None,
     timeout_limit: float = 2.0,
-    read_retry_timeout_limit: float | None = None,
+    query_retry_timeout_limit: float | None = None,
 ) -> set[str]:
     from database._client import db
     from database.firestore_retry import FIRESTORE_NO_RETRY
@@ -212,6 +212,9 @@ def deleted_ids(
         # Skip the extra probe, without switching to a slower point-read stream.
         probe = False
         grouped = True
+    # Only the REST card reader arms this observation. A later disclosure
+    # or retry must never replace the first completed group.
+    observe_first = isinstance(budget, ListReadBudget) and budget.first_primary_group_s == 'pending'
     deleted: set[str] = set()
     start = 0
     while start < len(keys):
@@ -236,6 +239,8 @@ def deleted_ids(
                     if attempt:
                         marker_retry()
                     if not has_markers(uid, client=client, budget=budget, timeout_limit=timeout):
+                        if observe_first:
+                            budget.first_primary_group_s = budget.elapsed_seconds
                         if budget is not None:
                             budget.visibility_pending = False
                         return set()
@@ -284,6 +289,8 @@ def deleted_ids(
                     if seen.keys() != set(batch):
                         raise MarkerReadUnavailable()
                     deleted.update(key for key, exists in seen.items() if exists)
+                if observe_first and start == 0:
+                    budget.first_primary_group_s = budget.elapsed_seconds
                 start += len(batch)
                 break
             except Exception as exc:
@@ -293,6 +300,8 @@ def deleted_ids(
                         export_context.marker_seconds_remaining = remaining
                 operation = 'probe' if probe else 'query' if grouped else 'batch_get'
                 if reserve or attempt or isinstance(exc, ListReadBudgetExhausted):
+                    if observe_first and start == 0:
+                        budget.first_primary_group_s = 'failed'
                     failure: MarkerReadUnavailable
                     if start and (budget is not None or compact):
                         failure = PartialMarkerCheck(set(keys[:start]), deleted)
@@ -313,13 +322,9 @@ def deleted_ids(
                 )
                 if timed_out:
                     first_timeout_operation = operation
-                if (
-                    operation in ('query', 'batch_get')
-                    and isinstance(exc, DeadlineExceeded)
-                    and read_retry_timeout_limit is not None
-                ):
-                    # Only the failed primary batch gets more time. Recompute the half-budget cap above.
-                    attempt_limit = read_retry_timeout_limit
+                if operation == 'query' and isinstance(exc, DeadlineExceeded) and query_retry_timeout_limit is not None:
+                    # Only this batch's retry gets more time. Recheck the remaining budget before the RPC.
+                    attempt_limit = query_retry_timeout_limit
                 if large_page_budget is not None and grouped and timed_out:
                     # Spend the existing retry on an independent BatchGet.
                     # A timeout never proves that any of these keys is absent.

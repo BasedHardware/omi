@@ -42,7 +42,7 @@ from models.conversation import AppResult
 from models.screen_activity import ScreenActivityCoverage
 from utils.conversations.render import populate_speaker_names
 from utils.observability import transcript_omissions
-from utils.observability.conversation_list_failures import record_mcp_list_page
+from utils.observability.conversation_list_failures import observe_mcp_page, record_mcp_list_page
 from utils.conversations.mcp_transcript_search import attach_match_snippets_to_conversations
 from utils.apps import update_personas_async
 from utils.llm.memories import identify_category_for_memory
@@ -709,7 +709,9 @@ async def get_conversations(
                 ),
                 None,
             )
-        return _card_list_payload(page, zone), next_cursor
+        payload = _card_list_payload(page, zone)
+        observe_mcp_page(budget, bool(payload), bool(next_cursor and next_cursor != cursor))
+        return payload, next_cursor
 
     try:
         payload, next_cursor = await _read_within_budget(read_page, budget)
@@ -757,14 +759,9 @@ async def _read_within_budget(read: Any, budget: ListReadBudget, *, executor: An
         budget.mark_exhausted('deadline')
         raise ListReadBudgetExhausted('deadline')
     context = contextvars.copy_context()
-    # The card worker can reserve part of this budget for verification as soon as it starts.
-    # The outer wait must count dispatch time but keep the original deadline.
-    now = asyncio.get_running_loop().time
-    deadline = now() + budget.remaining_seconds if budget.route == 'mcp_conversations' else None
     future = executor.submit(context.run, read)
     try:
-        timeout = deadline - now() if deadline is not None else budget.remaining_seconds
-        return await asyncio.wait_for(asyncio.wrap_future(future), timeout=timeout)
+        return await asyncio.wait_for(asyncio.wrap_future(future), timeout=budget.remaining_seconds)
     except (asyncio.TimeoutError, TimeoutError):
         budget.mark_exhausted('deadline')
         if not future.cancelled():
@@ -895,6 +892,7 @@ def _conversations_with_transcripts(
         last_returned = conv
     headers = {"X-Next-Cursor": next_cursor} if next_cursor else None
     response = JSONResponse(content=items, headers=headers)
+    observe_mcp_page(budget, bool(items), bool(next_cursor and next_cursor != cursor))
     finish_list_budget(response, budget)
     return response
 

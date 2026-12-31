@@ -14,7 +14,6 @@ import sys
 import threading
 import time
 from collections import OrderedDict
-from contextlib import contextmanager
 from typing import Any, cast
 
 from prometheus_client import REGISTRY, Counter
@@ -273,30 +272,15 @@ def projected_stream_list(query: Any, budget: Any = None, *, surface: str, _sour
     return snapshots
 
 
-@contextmanager
-def _scan_window(surface: str, budget: Any):
-    if surface != 'mcp_cards' or not isinstance(budget, ListReadBudget) or budget.route != 'mcp_conversations':
-        yield
-        return
-    budget.begin_list_scan(time.perf_counter_ns())
-    try:
-        # Restore the request deadline before yielding even the first partial row for verification.
-        with budget.reserve_time(2.0):
-            yield
-    finally:
-        budget.end_list_scan(time.perf_counter_ns())
-
-
 def projected_stream_iter(query: Any, budget: Any = None, *, surface: str, offset_reads: int | None = None) -> Any:
     """Preserve MCP's verified partial prefix when a bounded stream times out."""
     try:
-        with _scan_window(surface, budget):
-            snapshots = projected_stream_list(
-                query,
-                budget,
-                surface=surface,
-                _source=functools.partial(_source_iter_read, offset_reads=offset_reads),
-            )
+        snapshots = projected_stream_list(
+            query,
+            budget,
+            surface=surface,
+            _source=functools.partial(_source_iter_read, offset_reads=offset_reads),
+        )
     except ListReadBudgetExhausted as exc:
         yield from getattr(exc, 'partial_snapshots', [])
         raise
@@ -308,12 +292,27 @@ def _source_iter_read(query: Any, budget: Any, *, offset_reads: int | None = Non
     if budget is not None and isinstance(offset, int) and offset > 0:
         budget.charge(offset)
     snapshots = []
+    observe = isinstance(budget, ListReadBudget) and budget.route == 'mcp_conversations'
+    if observe:
+        budget.begin_list_scan(time.perf_counter_ns())
+        if budget.first_candidate_s == 'unreached':
+            budget.first_candidate_s = 'unavailable'
     try:
         for snapshot in budgeted_stream_iter(query, budget):
+            # The projection materializes every row before yielding to the page reader.
+            if observe and not snapshots and budget.first_candidate_s == 'unavailable':
+                budget.first_candidate_s = budget.elapsed_seconds
             snapshots.append(snapshot)
+        if observe and budget.first_candidate_s == 'unavailable':
+            budget.first_candidate_s = 'empty'
     except ListReadBudgetExhausted as exc:
         setattr(exc, 'partial_snapshots', snapshots)
         raise
+    finally:
+        if observe:
+            budget.end_list_scan(time.perf_counter_ns())
+            if budget.first_candidate_s == 'unavailable':
+                budget.first_candidate_s = 'failed'
     return snapshots
 
 

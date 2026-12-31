@@ -104,7 +104,13 @@ def _checked_cards(
         if marker_timeout_limit is not None:
             marker_options['timeout_limit'] = marker_timeout_limit
         elif isinstance(budget, ListReadBudget) and budget.route == 'mcp_conversations':
-            marker_options['read_retry_timeout_limit'] = 2 * BATCH_READ_SECONDS
+            marker_options['query_retry_timeout_limit'] = 2 * BATCH_READ_SECONDS
+        if (
+            isinstance(budget, ListReadBudget)
+            and budget.route == 'mcp_conversations'
+            and budget.first_primary_group_s == 'unreached'
+        ):
+            budget.first_primary_group_s = 'pending'
         try:
             removed = deleted_ids(uid, [doc.id for doc in pending], client=client, **marker_options)
         except PartialMarkerCheck as exc:
