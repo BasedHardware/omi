@@ -32,20 +32,18 @@ func mirrorProbe(args []string, lookup lookupEnv, out io.Writer) int {
 	uid := flags.String("uid", "", "synthetic owner")
 	seed := flags.String("seed", "", "fixture seed")
 	if flags.Parse(args) != nil || flags.NArg() != 0 || strings.TrimSpace(*uid) == "" || *seed == "" {
-		fmt.Fprintln(out, "usage: pushd mirror-probe -uid SYNTHETIC_OWNER -seed SEED")
-		return 2
+		return probeFailure(out, 2, "usage: pushd mirror-probe -uid SYNTHETIC_OWNER -seed SEED")
 	}
 	cfg, err := readConfig(lookup)
 	if err != nil || !cfg.mirrorOnly {
-		fmt.Fprintln(out, "mirror-probe requires configured mirror mode")
-		return 2
+		return probeFailure(out, 2, "mirror-probe requires configured mirror mode")
 	}
 	_, port, err := net.SplitHostPort(cfg.addr)
 	if err != nil {
 		return 2
 	}
 	var id [16]byte
-	if _, err := rand.Read(id[:]); err != nil {
+	if _, randErr := rand.Read(id[:]); randErr != nil {
 		return 1
 	}
 	key := sha256.Sum256([]byte(*seed))
@@ -60,28 +58,39 @@ func mirrorProbe(args []string, lookup lookupEnv, out io.Writer) int {
 	req.Header.Set("X-Mirror-Owner", *uid)
 	req.Header.Set("X-Mirror-Key", hex.EncodeToString(key[:]))
 	if !sendProbe(req, out) {
-		fmt.Fprintln(out, "mirror-probe stream failed")
-		return 1
+		return probeFailure(out, 1, "mirror-probe stream failed")
 	}
 	return 0
 }
 
+func probeFailure(out io.Writer, code int, message string) int {
+	if _, err := fmt.Fprintln(out, message); err != nil {
+		return 1
+	}
+	return code
+}
+
 // The route logs its result asynchronously. Compute the expected row from
 // the exact frames sent, so Release can join it to that log by mirror_id.
-func sendProbe(req *http.Request, out io.Writer) bool {
+func sendProbe(req *http.Request, out io.Writer) (ok bool) {
 	ctx := req.Context()
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	ws, _, err := websocket.Dial(ctx, req.URL.String(), &websocket.DialOptions{HTTPClient: client, HTTPHeader: req.Header})
-	if err != nil {
+	ws, resp, dialErr := websocket.Dial(ctx, req.URL.String(), &websocket.DialOptions{HTTPClient: client, HTTPHeader: req.Header})
+	if resp != nil && resp.Body != nil {
+		if closeErr := resp.Body.Close(); closeErr != nil {
+			return false
+		}
+	}
+	if dialErr != nil {
 		return false
 	}
 	defer func() {
-		if err := ws.CloseNow(); err != nil && !errors.Is(err, net.ErrClosed) {
-			fmt.Fprintln(out, "mirror-probe socket cleanup failed")
+		if closeErr := ws.CloseNow(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
+			ok = false
 		}
 	}()
-	kind, ack, err := ws.Read(ctx)
-	if err != nil || kind != websocket.MessageBinary || !bytes.Equal(ack, pushd.AudioTimelineAckFrame()) {
+	kind, ack, readErr := ws.Read(ctx)
+	if readErr != nil || kind != websocket.MessageBinary || !bytes.Equal(ack, pushd.AudioTimelineAckFrame()) {
 		return false
 	}
 
@@ -90,8 +99,8 @@ func sendProbe(req *http.Request, out io.Writer) bool {
 	defer session.Close()
 	saw103 := false
 	for _, data := range probeFrames() {
-		f, err := pushd.ParseFrame(data)
-		if err != nil || m.accept(session.Handle(f, time.Time{})) != nil {
+		f, parseErr := pushd.ParseFrame(data)
+		if parseErr != nil || m.accept(session.Handle(f, time.Time{})) != nil {
 			return false
 		}
 		saw103 = saw103 || f.Op == pushd.OpConversationID
@@ -102,7 +111,7 @@ func sendProbe(req *http.Request, out io.Writer) bool {
 	if m.cut() != nil || ws.Close(websocket.StatusNormalClosure, "") != nil {
 		return false
 	}
-	_, err = fmt.Fprintf(out, "mirror_id=%s windows=%d samples=%d digest=%s saw103=%t close_code=%d\n",
+	_, err := fmt.Fprintf(out, "mirror_id=%s windows=%d samples=%d digest=%s saw103=%t close_code=%d\n",
 		m.id, m.windows, m.samples, m.digest(), saw103, websocket.StatusNormalClosure)
 	return err == nil
 }
