@@ -229,6 +229,7 @@
 {"unit":"memories","method":"GET","path":"/v3/memories/review-queue/{review_id}","effect":"pure_read","auth_activity":"read_only","python_activity":"records","mountable_in_mode":true}
 {"unit":"memory-history","method":"GET","path":"/v3/memories/ledger-history","effect":"pure_read","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}
 {"unit":"memory-list","method":"GET","path":"/v3/memories","effect":"pure_read","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}
+{"unit":"memory-review-writes","method":"GET","path":"/v3/memories/review-queue","effect":"mutation","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}
 {"unit":"memory-search","method":"GET","path":"/memory/search","effect":"pure_read","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}
 {"unit":"messaging-proofs","method":"POST","path":"/v1/messaging/link-proofs","effect":"mutation","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}
 {"unit":"pending-work","method":"GET","path":"/v1/pending-work","effect":"mutation","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}

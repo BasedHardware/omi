@@ -66,8 +66,15 @@ func projectReview(tx docstore.TenantReadTx, owner string, row map[string]any) e
 	memoryID := reviewID(f["fact_id"])
 	candidateID := reviewID(f.object("candidate")["id"])
 	reason, err := reviewSourceReason(tx, owner, memoryID, row)
-	if err != nil || reason == "" {
-		return err
+	if err == nil {
+		redactReview(row, memoryID, candidateID, reason)
+	}
+	return err
+}
+
+func redactReview(row map[string]any, memoryID, candidateID, reason string) {
+	if reason == "" {
+		return
 	}
 	redacted := map[string]any{}
 	if id := firstNonempty(memoryID, candidateID); id != "" {
@@ -78,7 +85,6 @@ func projectReview(tx docstore.TenantReadTx, owner string, row map[string]any) e
 		row["status"] = "tombstoned"
 		row["reason"] = "canonical_review_" + reason
 	}
-	return nil
 }
 
 func reviewSourceReason(tx docstore.TenantReadTx, owner, id string, row map[string]any) (string, error) {
@@ -94,20 +100,24 @@ func reviewSourceReason(tx docstore.TenantReadTx, owner, id string, row map[stri
 	if err != nil {
 		return "", err
 	}
+	return sourceMismatch(owner, id, row, fields, found), nil
+}
+
+func sourceMismatch(owner, id string, row, fields map[string]any, found bool) string {
 	if !found {
-		return "source_missing", nil
+		return "source_missing"
 	}
 	source, valid := decodeReviewSource(fields)
 	if !valid || source.owner != owner || source.id != id {
-		return "source_invalid", nil
+		return "source_invalid"
 	}
 	revision, ok := integer(row["source_item_revision"])
 	ok = ok && !isString(row["source_item_revision"])
 	if !source.active || source.route != "review" || !equalString(source.commit, row["source_commit_id"]) ||
 		!ok || source.revision != revision || !equalString(source.hash, row["source_content_hash"]) {
-		return "source_stale", nil
+		return "source_stale"
 	}
-	return "", nil
+	return ""
 }
 
 // Python applies str(value or "").strip() to both IDs. Firestore

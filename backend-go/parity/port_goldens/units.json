@@ -118,6 +118,18 @@
         "GET /v3/memories"
       ]
     },
+    "memory-review-writes": {
+      "python_sources": [
+        "backend/routers/memories.py",
+        "backend/database/review_queue.py",
+        "backend/database/conversation_sources.py",
+        "backend/database/conversation_markers.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": [
+        "GET /v3/memories/review-queue"
+      ]
+    },
     "memory-search": {
       "python_sources": [
         "backend/routers/memory_product.py",
