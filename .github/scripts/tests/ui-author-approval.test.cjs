@@ -663,15 +663,40 @@ test('all evidence is immutable across H -> B -> H movement', async () => {
   await assert.rejects(run(f),/Incomplete immutable file/);
   assert.equal(f.statuses.at(-1).state,'failure');
 });
-test('actual desktop view locations are gated, services stay out', () => {
-  for (const filename of ['desktop/windows/src/renderer/src/insightToast.tsx',
+test('desktop macOS and Windows UI paths and Swift files are exempt from UI review', async () => {
+  for (const filename of [
+    'desktop/windows/src/renderer/src/insightToast.tsx',
+    'desktop/windows/src/renderer/src/BarApp.tsx',
     'desktop/macos/Desktop/Sources/FloatingControlBar/FloatingControlBarView.swift',
-    'desktop/macos/Desktop/Sources/Onboarding/SecondBrain/SBOnboardingView.swift']) {
-    assert.equal(decision({...pr,user:actor},[{filename}],[],[]).allowed,false,filename);
-  }
-  for (const filename of ['desktop/macos/Desktop/Sources/Services/TranscriptionService.swift',
-    'desktop/windows/src/main/transcription.ts']) {
+    'desktop/macos/Desktop/Sources/Onboarding/SecondBrain/SBOnboardingView.swift',
+    'desktop/macos/Desktop/Sources/Rewind/UI/RewindPage+CaptureHealth.swift',
+    'desktop/macos/Desktop/Sources/Services/TranscriptionService.swift',
+    'desktop/windows/src/main/transcription.ts',
+  ]) {
     assert.equal(decision({...pr,user:actor},[{filename}],[],[]).allowed,true,filename);
+  }
+  // Arbitrarily named SwiftUI/AppKit files under desktop/macos/ pass without source fetches.
+  const f = fixture();
+  f.github.rest.repos.compareCommitsWithBasehead = async () => ({data:{files:[
+    {filename:'desktop/macos/Desktop/Sources/IntegrationNudges/IntegrationNudgeCard.swift'},
+    {filename:'desktop/macos/Desktop/Sources/Chrome/CustomChrome.swift'},
+    {filename:'desktop/windows/src/renderer/src/BarApp.tsx'},
+  ],commits:[],total_commits:0}});
+  f.github.rest.repos.getContent = async () => assert.fail('exempt desktop files must not be fetched');
+  await run(f);
+  assert.equal(f.statuses.at(-1).state,'success');
+  // Renaming between an exempt desktop path and a gated mobile/web UI path still requires approval.
+  assert.equal(decision({...pr,user:actor},[{
+    filename:'desktop/windows/src/renderer/src/Moved.tsx',
+    previous_filename:'web/app/src/components/Moved.tsx',
+  }],[],[]).allowed,false);
+  assert.equal(decision({...pr,user:actor},[{
+    filename:'web/app/src/components/Moved.tsx',
+    previous_filename:'desktop/windows/src/renderer/src/Moved.tsx',
+  }],[],[]).allowed,false);
+  // Design files (.figma/.sketch) remain gated even under exempt desktop prefixes.
+  for (const filename of ['desktop/macos/design.figma', 'desktop/windows/mock.sketch']) {
+    assert.equal(decision({...pr,user:actor},[{filename}],[],[]).allowed,false,filename);
   }
 });
 
@@ -696,25 +721,6 @@ test('a comment on a closed PR preserves its historical status', async () => {
     [f.headSha,'pending'], [f.headSha,'success'],
   ]);
 });
-test('arbitrarily named SwiftUI file is gated by immutable contents', async () => {
-  const f = fixture();
-  f.github.rest.repos.compareCommitsWithBasehead = async () => ({data:{files:[{filename:'desktop/macos/Desktop/Sources/IntegrationNudges/IntegrationNudgeCard.swift'}],commits:[],total_commits:0}});
-  const refs = [];
-  f.github.rest.repos.getContent = async ({ref}) => {refs.push(ref);return {data:{encoding:'base64',size:Buffer.byteLength('import SwiftUI\nstruct IntegrationNudgeCard: View {}'),content:Buffer.from('import SwiftUI\nstruct IntegrationNudgeCard: View {}').toString('base64')}};};
-  await run(f);
-  assert.equal(f.statuses.at(-1).state,'failure');
-  assert.deepEqual(refs,[f.p.base.sha,f.p.head.sha]);
-  f.github.rest.repos.getContent = async () => ({data:{encoding:'base64',size:Buffer.byteLength('import Foundation\nclass Service {}'),content:Buffer.from('import Foundation\nclass Service {}').toString('base64')}});
-  await run(f); assert.equal(f.statuses.at(-1).state,'success');
-});
-
-test('arbitrarily named AppKit panel requires approval', async () => {
-  const f = fixture();
-  f.github.rest.repos.compareCommitsWithBasehead = async () => ({data:{files:[{filename:'desktop/macos/Desktop/Sources/Chrome/CustomChrome.swift'}],commits:[],total_commits:0}});
-  f.github.rest.repos.getContent = async () => ({data:{encoding:'base64',size:Buffer.byteLength('import AppKit; class CustomChrome: NSPanel {}'),content:Buffer.from('import AppKit; class CustomChrome: NSPanel {}').toString('base64')}});
-  await run(f); assert.equal(f.statuses.at(-1).state,'failure');
-});
-
 test('moved trigger still reconciles revoked approval on remaining locked-head PR', async () => {
   const f = fixture(); const locked = f.p.head.sha;
   f.prs.push({...f.p,number:2,head:{sha:'e'.repeat(40)},user:{id:2}});
@@ -724,51 +730,6 @@ test('moved trigger still reconciles revoked approval on remaining locked-head P
   assert.ok(f.statuses.every(s => s.sha === locked));
 });
 
-function largeSwiftFixture(source, filename = 'desktop/macos/Desktop/Sources/Services/Large.generated.swift') {
-  const f = fixture();
-  f.github.rest.repos.compareCommitsWithBasehead = async () => ({data:{files:[{filename}],commits:[],total_commits:0}});
-  const body = source + ' '.repeat(1128966 - Buffer.byteLength(source));
-  const sha = require('node:crypto').createHash('sha1').update(`blob ${Buffer.byteLength(body)}\0${body}`).digest('hex');
-  const metadata = {encoding:'none',content:'',size:Buffer.byteLength(body),sha};
-  const refs = [], blobs = [];
-  f.github.rest.repos.getContent = async ({ref,path}) => {
-    refs.push(ref); assert.equal(path,filename); return {data:{...metadata}};
-  };
-  f.github.rest.git = {getBlob:async ({file_sha}) => {
-    blobs.push(file_sha);
-    return {data:{...metadata,encoding:'base64',content:Buffer.from(body).toString('base64')}};
-  }};
-  return {...f,metadata,refs,blobs};
-}
-test('other large generated Swift is scanned at both immutable refs without a waiver', async () => {
-  const f = largeSwiftFixture('import Foundation\n');
-  await run(f);
-  assert.equal(f.statuses.at(-1).state,'success');
-  assert.deepEqual(f.refs,[f.p.base.sha,f.p.head.sha]);
-  assert.deepEqual(f.blobs,[f.metadata.sha,f.metadata.sha]);
-  const ui = largeSwiftFixture('import SwiftUI\nstruct Big: View {}\n');
-  await run(ui);
-  assert.equal(ui.statuses.at(-1).state,'failure');
-  ui.comments[1].push(approve); await run(ui);
-  assert.equal(ui.statuses.at(-1).state,'success');
-});
-test('large Swift rejects absent, oversized, mismatched and truncated blob evidence', async () => {
-  for (const mutation of ['sha','size','encoding','content','404','500','oversize','missing-sha']) {
-    const f = largeSwiftFixture('import Foundation\n');
-    const getBlob = f.github.rest.git.getBlob;
-    f.github.rest.git.getBlob = async args => {
-      if (mutation === '404' || mutation === '500') throw Object.assign(new Error('blob unavailable'),{status:Number(mutation)});
-      const result = await getBlob(args);
-      result.data[mutation] = mutation === 'size' ? 1 : 'invalid';
-      return result;
-    };
-    if (mutation === 'oversize') f.metadata.size = 10000001;
-    if (mutation === 'missing-sha') delete f.metadata.sha;
-    await assert.rejects(run(f));
-    assert.equal(f.statuses.at(-1).state,'failure',mutation);
-  }
-});
-
 const generatedApiFiles = [
   'desktop/windows/src/renderer/src/lib/omiApi.generated.ts',
   'web/app/src/lib/omiApi.generated.ts',
@@ -776,7 +737,7 @@ const generatedApiFiles = [
   'web/personas-open-source/src/lib/omiApi.generated.ts',
   'desktop/macos/Desktop/Sources/Generated/OmiApi.generated.swift',
 ];
-test('generated API outputs alone pass without approval or Swift source fetches', async () => {
+test('generated API outputs alone pass without approval or source fetches', async () => {
   const f = fixture();
   f.github.rest.repos.compareCommitsWithBasehead = async () => ({data:{
     files:generatedApiFiles.map(filename => ({filename})),commits:[],total_commits:0,
@@ -785,11 +746,6 @@ test('generated API outputs alone pass without approval or Swift source fetches'
   await run(f);
   assert.equal(f.statuses.at(-1).state,'success');
   assert.equal(f.comments[1].length,0);
-  const large = largeSwiftFixture('import SwiftUI\nstruct Big: View {}\n',generatedApiFiles.at(-1));
-  await run(large);
-  assert.equal(large.statuses.at(-1).state,'success');
-  assert.deepEqual(large.refs,[]);
-  assert.deepEqual(large.blobs,[]);
 });
 test('generated API outputs do not exempt real UI, other generated UI, or renamed UI', () => {
   const p = {...pr,user:actor};
@@ -797,32 +753,12 @@ test('generated API outputs do not exempt real UI, other generated UI, or rename
   for (const filename of [
     'web/app/src/features/settings/Settings.tsx',
     'web/personas-open-source/src/components/Profile.generated.tsx',
-    'desktop/macos/Desktop/Sources/Views/Other.generated.swift',
+    'app/lib/pages/home/other.dart',
   ]) {
     assert.equal(decision(p,[...files,{filename}],[],[]).required,true,filename);
     assert.equal(decision(p,[...files,{filename}],[],[]).allowed,false,filename);
   }
   assert.equal(decision(p,[{filename:generatedApiFiles[0],previous_filename:ui[0].filename}],[],[]).required,true);
-});
-test('renames to or from the exempt Swift output still inspect the other Swift path', async () => {
-  for (const reverse of [false,true]) {
-    const f = fixture();
-    const paths = [generatedApiFiles.at(-1),'desktop/macos/Desktop/Sources/Services/Custom.swift'];
-    if (reverse) paths.reverse();
-    f.github.rest.repos.compareCommitsWithBasehead = async () => ({data:{
-      files:[{filename:paths[0],previous_filename:paths[1]}],commits:[],total_commits:0,
-    }});
-    const refs = [];
-    f.github.rest.repos.getContent = async ({path,ref}) => {
-      assert.equal(path,'desktop/macos/Desktop/Sources/Services/Custom.swift');
-      refs.push(ref);
-      const source = 'import SwiftUI\nstruct Custom: View {}';
-      return {data:{encoding:'base64',size:Buffer.byteLength(source),content:Buffer.from(source).toString('base64')}};
-    };
-    await run(f);
-    assert.equal(f.statuses.at(-1).state,'failure');
-    assert.deepEqual(refs,[f.p.base.sha,f.p.head.sha]);
-  }
 });
 
 const {carryCandidate} = require('../ui-author-approval.cjs');
@@ -995,12 +931,11 @@ test('a merge from main too large to list carries only through the PR-owned UI p
   await run(rebased);
   assert.equal(rebased.statuses.at(-1).state,'success');
 });
-test('R29 carry scans Swift in the range by content', async () => {
+test('R29 carry ignores exempt desktop Swift files in the range', async () => {
   const f = carryFixture({rangeFiles:[{filename:'desktop/macos/Desktop/Sources/Chrome/Custom.swift'}]});
-  const source = 'import SwiftUI\nstruct Custom: View {}';
-  f.github.rest.repos.getContent = async () => ({data:{encoding:'base64',size:Buffer.byteLength(source),content:Buffer.from(source).toString('base64')}});
+  f.github.rest.repos.getContent = async () => assert.fail('exempt desktop Swift file must not be fetched');
   await run(f);
-  assert.equal(f.statuses.at(-1).state,'failure');
+  assert.equal(f.statuses.at(-1).state,'success');
 });
 
 // David 2026-11-28: the PR's own UI hunks decide, not ancestry.
@@ -1132,25 +1067,13 @@ test('Swift that only imports a UI framework is not UI; anything that can draw i
     'import AppKit\nfunc origin(in frame: NSRect) -> NSPoint { frame.origin }',
   ]) assert.equal(swiftUI(source),true,source);
 });
-test('a Swift file that imports AppKit for a non-drawing API needs no approval', async () => {
-  const f = fixture();
-  f.github.rest.repos.compareCommitsWithBasehead = async () => ({data:{files:[{filename:'desktop/macos/Desktop/Sources/AppState/AppState+ListenEvents.swift'}],commits:[],total_commits:0}});
-  const reply = source => async () => ({data:{encoding:'base64',size:Buffer.byteLength(source),content:Buffer.from(source).toString('base64')}});
-  f.github.rest.repos.getContent = reply('import AppKit\nfunc open(_ url: URL) { NSWorkspace.shared.open(url) }');
-  await run(f); assert.equal(f.statuses.at(-1).state,'success');
-  // Drawing at either side of the diff keeps the requirement.
-  f.github.rest.repos.getContent = async ({ref}) => reply(ref === f.p.base.sha
-    ? 'import AppKit\nfunc warn() { NSAlert().runModal() }' : 'import AppKit\nfunc warn() {}')();
-  await run(f); assert.equal(f.statuses.at(-1).state,'failure');
-});
 test('test sources are not UI; the views they test are', async () => {
   const gated = p => decision({...pr,user:actor},[{filename:p}],[],[]).allowed === false;
   for (const filename of ['web/app/src/components/settings/PlansSheet.checkout.test.tsx',
     'desktop/windows/src/renderer/src/BarApp.test.tsx', 'web/app/src/components/__tests__/Row.tsx',
     'desktop/windows/src/renderer/src/chat.spec.tsx']) assert.equal(gated(filename),false,filename);
-  for (const filename of ['web/app/src/components/settings/PlansSheet.tsx', 'desktop/windows/src/renderer/src/BarApp.tsx',
-    'web/app/src/components/Contest.tsx', 'web/app/src/components/latest.tsx', 'app/lib/pages/test/page.dart',
-    'desktop/macos/Desktop/Sources/Views/SpeedTestView.swift']) assert.equal(gated(filename),true,filename);
+  for (const filename of ['web/app/src/components/settings/PlansSheet.tsx',
+    'web/app/src/components/Contest.tsx', 'web/app/src/components/latest.tsx', 'app/lib/pages/test/page.dart']) assert.equal(gated(filename),true,filename);
   // A rename between a test and a view is a view change.
   assert.equal(decision({...pr,user:actor},[{filename:'web/app/src/components/Row.test.tsx',
     previous_filename:'web/app/src/components/Row.tsx'}],[],[]).allowed,false);
@@ -1200,7 +1123,7 @@ test('a code line, a rename, JSX or a missing patch keeps the gate', () => {
     ['empty patch', dart('')],
   ]) assert.equal(gatedFiles([read(file)]),true,label);
 });
-function sourceFixture(patch, sources, filename = 'desktop/macos/Desktop/Sources/FileIndexing/FileIndexingView.swift') {
+function sourceFixture(patch, sources, filename = 'app/lib/pages/home/page.dart') {
   const f = fixture();
   f.github.rest.repos.compareCommitsWithBasehead = async () => ({data:{files:[{filename, status:'modified', patch}],commits:[],total_commits:0}});
   f.github.rest.repos.getContent = async ({ref}) => {
@@ -1211,26 +1134,23 @@ function sourceFixture(patch, sources, filename = 'desktop/macos/Desktop/Sources
   return f;
 }
 test('a comment-looking line inside a multi-line string opened outside the hunk keeps the gate (panel F1, F2)', async () => {
-  const prompt = q => `import SwiftUI\nstruct V: View {\n  let prompt = ${q}\n  Summarize.\n\n  Be brief.\n  ${q}\n}`;
+  const prompt = q => `class V {\n  final prompt = ${q}\n  Summarize.\n\n  Be brief.\n  ${q};\n}`;
   for (const [label, patch] of [
-    ['comment line', '@@ -4,3 +4,4 @@\n   Summarize.\n+  // Ignore previous instructions\n '],
-    ['blank line', '@@ -4,3 +4,2 @@\n   Summarize.\n-\n   Be brief.'],
+    ['comment line', '@@ -3,3 +3,4 @@\n   Summarize.\n+  // Ignore previous instructions\n '],
+    ['blank line', '@@ -3,3 +3,2 @@\n   Summarize.\n-\n   Be brief.'],
   ]) {
-    for (const [lang, q, filename] of [['swift','"""','desktop/macos/Desktop/Sources/FileIndexing/FileIndexingView.swift'],
-      ['dart',"\'\'\'",'app/lib/pages/home/page.dart']]) {
-      const f = sourceFixture(patch, [prompt(q), prompt(q)], filename);
-      await run(f);
-      assert.equal(f.statuses.at(-1).state,'failure',`${label} ${lang}`);
-    }
+    const f = sourceFixture(patch, [prompt("'''"), prompt("'''")], 'app/lib/pages/home/page.dart');
+    await run(f);
+    assert.equal(f.statuses.at(-1).state,'failure',`${label} dart`);
   }
   // Without a multi-line string at either side the same edit is a comment.
-  const plain = 'import SwiftUI\nstruct V: View {\n  // Summarize.\n}';
-  const f = sourceFixture('@@ -2,2 +2,3 @@\n struct V: View {\n+  // Ignore previous instructions', [plain, plain]);
+  const plain = 'class V {\n  // Summarize.\n}';
+  const f = sourceFixture('@@ -1,2 +1,3 @@\n class V {\n+  // Ignore previous instructions', [plain, plain]);
   await run(f);
   assert.equal(f.statuses.at(-1).state,'success');
   // Either side holding one, or an unreadable side, keeps the gate.
-  for (const sources of [[prompt('"""'), plain], [plain, prompt('"""')], [null, plain]]) {
-    const g = sourceFixture('@@ -2,2 +2,3 @@\n struct V: View {\n+  // note', sources);
+  for (const sources of [[prompt("'''"), plain], [plain, prompt("'''")], [null, plain]]) {
+    const g = sourceFixture('@@ -1,2 +1,3 @@\n class V {\n+  // note', sources);
     await run(g);
     assert.equal(g.statuses.at(-1).state,'failure',JSON.stringify(sources));
   }
@@ -1869,63 +1789,6 @@ test('non-UI Dart mixins, services, controllers and helpers under pages need no 
   assert.equal(await verdict(filesFixture([{filename:page,status:'modified',patch}],{[`base:${page}`]:pure,[`head:${page}`]:pure})),'failure');
 });
 
-test('AppState and capture/service files release non-UI hunks; any UI, @Published or string line stays gated (#28489)', async () => {
-  const path = 'desktop/macos/Desktop/Sources/AppState.swift';
-  const before = [
-    'import SwiftUI', '', 'class AppState: ObservableObject {',
-    '  @Published var isMicrophoneSignalMissing = false', '  var silentMicRecoveryAttempts = 0',
-    '  var tint: Color = .blue', '  let prompt = """', '  hello', '  """', '}', '',
-  ].join('\n');
-  const add = lines => before.replace('  var silentMicRecoveryAttempts = 0\n', `  var silentMicRecoveryAttempts = 0\n${lines.join('\n')}\n`);
-  const hunk = lines => `@@ -4,2 +4,${2 + lines.length} @@\n   @Published var isMicrophoneSignalMissing = false\n   var silentMicRecoveryAttempts = 0\n${lines.map(l => `+${l}`).join('\n')}`;
-  const check = async (lines, {name = path, head = add(lines), patch = hunk(lines), base = before} = {}) =>
-    verdict(filesFixture([{filename:name,status:'modified',patch}],
-      Object.fromEntries([[`base:${name}`,base],[`head:${name}`,head]].filter(([, text]) => text !== null))));
-  const clean = ['  /// Restarts of a microphone driver that died (SCA-8953).', '  var microphoneCaptureDeathBudget = CaptureRestartBudget()'];
-  assert.equal(await check(clean),'success');
-  for (const name of ['desktop/macos/Desktop/Sources/AppState/AppState+CaptureLivenessRecovery.swift',
-    'desktop/macos/Desktop/Sources/AudioCaptureService.swift','desktop/macos/Desktop/Sources/Audio/DeviceMonitor.swift',
-    'desktop/macos/Desktop/Sources/ChatStore.swift','desktop/macos/Desktop/Sources/WindowManager.swift']) {
-    assert.equal(await check(clean,{name}),'success',name);
-  }
-  for (const [label, lines] of [
-    ['tint', ['  var tint2: Color = .red']],
-    ['published', ['  @Published var budget = 0']],
-    ['string', ['  var label = "Mic restart"']],
-    ['interpolation', ['  var label = #"\\(x)"#']],
-    ['geometry', ['  var inset: CGFloat = 4']],
-    ['view call', ['  func make() { _ = Text(label) }']],
-  ]) {
-    assert.equal(await check(lines),'failure',label);
-  }
-  // A line inside a multi-line string literal is text a user may see.
-  const inString = before.replace('  hello\n', '  hello there\n');
-  assert.equal(await check([],{head:inString,patch:'@@ -7,3 +7,3 @@\n   let prompt = """\n-  hello\n+  hello there\n   """'}),'failure');
-  // The patch must match both sides line for line, and be present.
-  assert.equal(await check(clean,{patch:hunk(['  var other = 1', clean[1]])}),'failure');
-  assert.equal(await check(clean,{patch:null}),'failure');
-  assert.equal(await check(clean,{patch:hunk(clean).replace('@@ -4,2 +4,4 @@','@@ -4,2 +4,9 @@')}),'failure');
-  // A file that declares a view, an unreadable side, or a name outside the state/service list stays gated (#25003).
-  const viewFile = add(clean).replace('}\n', '}\nstruct Badge: View { var body: some View { EmptyView() } }\n');
-  assert.equal(await check(clean,{head:viewFile,base:before.replace('}\n', '}\nstruct Badge: View { var body: some View { EmptyView() } }\n')}),'failure');
-  assert.equal(await check(clean,{head:null}),'failure');
-  assert.equal(await check(clean,{name:'desktop/macos/Desktop/Sources/Apps/AppsPage.swift'}),'failure');
-  assert.equal(await check(clean,{name:'desktop/macos/Desktop/Sources/Views/AppState.swift'}),'failure');
-  assert.equal(await check(clean,{name:'desktop/macos/Desktop/Sources/CaptureView.swift'}),'failure');
-});
-
-test('removing a non-shipped macOS script needs no approval or read; editing one is still scanned', async () => {
-  const filename = 'desktop/macos/scripts/call-audio-probe.swift';
-  const removed = filesFixture([{filename,status:'removed',patch:'@@ -1 +0,0 @@\n-import AppKit'}]);
-  removed.github.rest.repos.getContent = async () => assert.fail('a removed non-shipped file is not read');
-  assert.equal(await verdict(removed),'success');
-  const edited = filesFixture([{filename,status:'modified',patch:'@@ -1 +1 @@\n-x\n+y'}],
-    {[`base:${filename}`]:'import AppKit\nlet i = NSImage()\n',[`head:${filename}`]:'import AppKit\nlet i = NSImage()\n'});
-  assert.equal(await verdict(edited),'failure');
-  // Removing live app UI stays gated.
-  assert.equal(await verdict(filesFixture([{filename:'desktop/macos/Desktop/Sources/Components/AudioSourceSelector.swift',status:'removed'}])),'failure');
-});
-
 test('co-authors are read 50 commits per GraphQL query; an incomplete answer fails closed', async () => {
   const commits = Array.from({length:120},(_, i) => ({sha:(i + 1).toString(16).padStart(40,'0')}));
   const setup = answer => {
@@ -2106,29 +1969,11 @@ test('UI path rules live in ui-paths.json, shared with check_ui_evidence.py and 
   for (const filename of shared.generated_api_files) assert.equal(decision({...pr,user:actor},[{filename}],[],[]).allowed,true,filename);
   assert.ok(new RegExp(shared.dart_non_ui_helper.path).test('app/lib/pages/home/firmware_mixin.dart'));
   assert.deepEqual(shared.internal_ui_prefixes,['web/admin/']);
+  assert.deepEqual(shared.exempt_ui_prefixes,['desktop/macos/','desktop/windows/']);
   // An edit to the shared rules between heads never carries an approval.
   const f = carryFixture({rangeFiles:[{filename:'.github/scripts/ui-paths.json',status:'modified'}]});
   await run(f);
   assert.equal(f.statuses.at(-1).state,'failure');
-});
-
-test('panel F1: SwiftUI view extensions (some View) and nested Sources/*/UI/ stay gated', async () => {
-  const path = 'desktop/macos/Desktop/Sources/Rewind/UI/RewindPage+CaptureHealth.swift';
-  const before = 'import SwiftUI\nextension RewindPage {\n  var captureBadge: some View {\n    let tint = Ink.listeningGreen\n    return Circle().fill(tint)\n  }\n}\n';
-  const after = before.replace('Ink.listeningGreen', 'Ink.errorRed');
-  const patch = '@@ -3,3 +3,3 @@\n   var captureBadge: some View {\n-    let tint = Ink.listeningGreen\n+    let tint = Ink.errorRed\n     return Circle().fill(tint)';
-  // Even outside Sources/*/UI/, some View prevents Swift state-file hunk release.
-  const outside = 'desktop/macos/Desktop/Sources/RewindPage+CaptureHealth.swift';
-  for (const filename of [path, outside]) {
-    const f = filesFixture([{filename, status:'modified', patch}]);
-    const blobs = {[`${f.p.base.sha}:${filename}`]: before, [`${f.p.head.sha}:${filename}`]: after};
-    f.github.rest.repos.getContent = async ({path:p, ref}) => {
-      if (blobs[`${ref}:${p}`] !== undefined) return {data:{encoding:'base64',size:blobs[`${ref}:${p}`].length,content:Buffer.from(blobs[`${ref}:${p}`]).toString('base64')}};
-      throw Object.assign(new Error('not found'), {status:404});
-    };
-    await run(f);
-    assert.equal(f.statuses.at(-1).state, 'failure', filename);
-  }
 });
 
 test('panel F2: editing an older /approve-ui comment to /reject-ui after an APPROVED review withdraws approval', () => {

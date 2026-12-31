@@ -18779,4 +18779,33 @@ class AppLocalizationsEl extends AppLocalizations {
   String homeLastUpdated(String time) {
     return 'Τελευταία ενημέρωση $time';
   }
+
+  @override
+  String get batteryAfterFirstCharge => 'Η μπαταρία εμφανίζεται μετά την πρώτη φόρτιση (~20–30 λεπτά)';
+
+  @override
+  String get batteryChargingFirstReading => 'Φόρτιση μπαταρίας · ένδειξη σε ~20–30 λεπτά';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Ένδειξη μπαταρίας';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'Το ποσοστό της μπαταρίας του Omi γίνεται αξιόπιστο μετά την πρώτη φόρτιση. Έως τότε το αποκρύπτουμε, ώστε να μη βλέπετε ανακριβή αριθμό.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'Αξιόπιστη ένδειξη';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Περίπου 20–30 λεπτά στον φορτιστή';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'Πλήρης φόρτιση';
+
+  @override
+  String get batteryFirstChargeFullValue => 'Περίπου 45–60 λεπτά';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'Κατά τη φόρτιση, η ένδειξη μπορεί να παραμείνει κρυφή έως ότου αφαιρέσετε για λίγο το Omi από τον φορτιστή.';
 }

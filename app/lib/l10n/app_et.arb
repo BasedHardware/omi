@@ -5543,5 +5543,14 @@
     "connectDotSetUp": "Seadista Dot-is",
     "homeOfflineUpdated": "Võrguühenduseta · Uuendatud {time}",
     "homeCouldNotRefreshUpdated": "Värskendamine nurjus · Uuendatud {time}",
-    "homeLastUpdated": "Viimati uuendatud {time}"
+    "homeLastUpdated": "Viimati uuendatud {time}",
+    "batteryAfterFirstCharge": "Aku kuvatakse pärast esimest laadimist (~20–30 min)",
+    "batteryChargingFirstReading": "Aku laadimine · näit ~20–30 min pärast",
+    "batteryFirstChargeSheetTitle": "Aku näit",
+    "batteryFirstChargeSheetBody": "Teie Omi akuprotsendi näit muutub usaldusväärseks pärast esimest laadimist. Seni hoiame seda peidus, et te ei näeks ebatäpset numbrit.",
+    "batteryFirstChargeReliableLabel": "Usaldusväärne näit",
+    "batteryFirstChargeReliableValue": "Ligikaudu 20–30 minutit laadijal",
+    "batteryFirstChargeFullLabel": "Täislaadimine",
+    "batteryFirstChargeFullValue": "Ligikaudu 45–60 minutit",
+    "batteryFirstChargeUnplugTip": "Laadimise ajal võib näit jääda peidetuks, kuni võtate Omi hetkeks laadijalt maha."
 }

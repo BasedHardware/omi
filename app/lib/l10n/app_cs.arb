@@ -5543,5 +5543,14 @@
     "connectDotSetUp": "Nastavit v Dotu",
     "homeOfflineUpdated": "Offline · Aktualizováno {time}",
     "homeCouldNotRefreshUpdated": "Obnovení se nezdařilo · Aktualizováno {time}",
-    "homeLastUpdated": "Naposledy aktualizováno {time}"
+    "homeLastUpdated": "Naposledy aktualizováno {time}",
+    "batteryAfterFirstCharge": "Baterie se zobrazí po prvním nabití (~20–30 min)",
+    "batteryChargingFirstReading": "Nabíjení baterie · odečet za ~20–30 min",
+    "batteryFirstChargeSheetTitle": "Odečet baterie",
+    "batteryFirstChargeSheetBody": "Procento nabití baterie vašeho Omi se po prvním nabití stane spolehlivým. Do té doby ho skrýváme, abyste neviděli nepřesnou hodnotu.",
+    "batteryFirstChargeReliableLabel": "Spolehlivý odečet",
+    "batteryFirstChargeReliableValue": "Zhruba 20–30 minut na nabíječce",
+    "batteryFirstChargeFullLabel": "Plné nabití",
+    "batteryFirstChargeFullValue": "Zhruba 45–60 minut",
+    "batteryFirstChargeUnplugTip": "Během nabíjení může odečet zůstat skrytý, dokud Omi na chvíli nesundáte z nabíječky."
 }

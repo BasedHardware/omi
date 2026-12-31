@@ -18789,4 +18789,33 @@ class AppLocalizationsTl extends AppLocalizations {
   String homeLastUpdated(String time) {
     return 'Huling na-update $time';
   }
+
+  @override
+  String get batteryAfterFirstCharge => 'Magpapakita ang battery pagkatapos ng unang charge (~20–30 min)';
+
+  @override
+  String get batteryChargingFirstReading => 'Nagcha-charge ang battery · may reading sa loob ng ~20–30 min';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Reading ng battery';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'Magiging maaasahan ang porsyento ng battery ng iyong Omi pagkatapos ng unang charge nito. Bago pa iyon, itinatago namin ito para hindi mo makita ang numerong hindi tama.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'Maaasahang reading';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Humigit-kumulang 20–30 minuto sa charger';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'Buong charge';
+
+  @override
+  String get batteryFirstChargeFullValue => 'Humigit-kumulang 45–60 minuto';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'Habang nagcha-charge, maaaring manatiling nakatago ang reading hanggang saglit mong alisin ang Omi sa charger.';
 }

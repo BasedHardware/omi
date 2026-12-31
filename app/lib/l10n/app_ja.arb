@@ -5543,5 +5543,14 @@
     "connectDotSetUp": "Dotでセットアップ",
     "homeOfflineUpdated": "オフライン · {time}に更新",
     "homeCouldNotRefreshUpdated": "更新できませんでした · {time}に更新",
-    "homeLastUpdated": "最終更新 {time}"
+    "homeLastUpdated": "最終更新 {time}",
+    "batteryAfterFirstCharge": "バッテリーは初回充電後に表示されます（約20〜30分）",
+    "batteryChargingFirstReading": "バッテリー充電中 · 約20〜30分後に表示",
+    "batteryFirstChargeSheetTitle": "バッテリーの測定値",
+    "batteryFirstChargeSheetBody": "Omiのバッテリー残量（%）は、初回充電後に信頼できる値になります。それまでは、不正確な数値が表示されないように隠しています。",
+    "batteryFirstChargeReliableLabel": "信頼できる測定値",
+    "batteryFirstChargeReliableValue": "充電器に約20〜30分",
+    "batteryFirstChargeFullLabel": "満充電",
+    "batteryFirstChargeFullValue": "約45〜60分",
+    "batteryFirstChargeUnplugTip": "充電中は、Omiを一時的に充電器から外すまで、測定値が非表示のままになることがあります。"
 }

@@ -5543,5 +5543,14 @@
     "connectDotSetUp": "Määritä Dotissa",
     "homeOfflineUpdated": "Offline · Päivitetty {time}",
     "homeCouldNotRefreshUpdated": "Päivitys ei onnistunut · Päivitetty {time}",
-    "homeLastUpdated": "Viimeksi päivitetty {time}"
+    "homeLastUpdated": "Viimeksi päivitetty {time}",
+    "batteryAfterFirstCharge": "Akun varaustila näkyy ensimmäisen latauksen jälkeen (~20–30 min)",
+    "batteryChargingFirstReading": "Akku latautuu · lukema noin 20–30 min kuluttua",
+    "batteryFirstChargeSheetTitle": "Akun lukema",
+    "batteryFirstChargeSheetBody": "Omin akun prosenttilukema muuttuu luotettavaksi ensimmäisen latauksen jälkeen. Sitä ennen piilotamme sen, ettet näkisi epätarkkaa lukua.",
+    "batteryFirstChargeReliableLabel": "Luotettava lukema",
+    "batteryFirstChargeReliableValue": "Noin 20–30 minuuttia laturissa",
+    "batteryFirstChargeFullLabel": "Täysi lataus",
+    "batteryFirstChargeFullValue": "Noin 45–60 minuuttia",
+    "batteryFirstChargeUnplugTip": "Latauksen aikana lukema voi pysyä piilotettuna, kunnes irrotat Omin hetkeksi laturista."
 }
