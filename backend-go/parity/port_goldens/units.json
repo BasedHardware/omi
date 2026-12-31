@@ -1638,6 +1638,81 @@
         "GET /v1/users/analytics/memory_summary"
       ],
       "rules": []
+    },
+    "wave9-appscatalog": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/apps.py",
+        "backend/utils/apps.py",
+        "backend/database/apps.py",
+        "backend/database/apps_catalog_cache.py",
+        "backend/database/redis_db.py",
+        "backend/models/app.py"
+      ],
+      "routes": [
+        "GET /v1/app-capabilities",
+        "GET /v1/app-categories",
+        "GET /v1/app/payment-plans",
+        "GET /v1/app/plans",
+        "GET /v1/app/proactive-notification-scopes",
+        "GET /v1/approved-apps",
+        "GET /v1/apps",
+        "GET /v1/apps/enabled",
+        "GET /v1/apps/popular",
+        "GET /v1/apps/tester/check",
+        "GET /v1/apps/{app_id}/reviews",
+        "GET /v2/apps",
+        "GET /v2/apps/capability/{capability_id}/grouped",
+        "GET /v2/apps/search"
+      ],
+      "rules": []
+    },
+    "wave9-integrations": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/calendar_meetings.py",
+        "backend/database/calendar_meetings.py",
+        "backend/models/calendar_context.py",
+        "backend/routers/calendar_onboarding.py",
+        "backend/routers/integrations.py",
+        "backend/database/users.py",
+        "backend/routers/messaging.py",
+        "backend/database/messaging.py",
+        "backend/config/messaging.py",
+        "backend/routers/x_connector.py",
+        "backend/utils/x_connector.py",
+        "backend/database/x_posts.py"
+      ],
+      "routes": [
+        "GET /v1/calendar/meetings",
+        "GET /v1/calendar/meetings/{meeting_id}",
+        "GET /v1/calendar/onboarding/status",
+        "GET /v1/integrations/{app_key}",
+        "GET /v1/messaging/links",
+        "GET /v1/x/connection-status",
+        "GET /v1/x/posts"
+      ],
+      "rules": []
+    },
+    "wave9-mcp-metadata": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/mcp_sse.py",
+        "backend/utils/mcp_server/metadata.py",
+        "backend/database/mcp_oauth.py",
+        "backend/config/mcp_resource_urls.py"
+      ],
+      "routes": [
+        "GET /.well-known/oauth-authorization-server",
+        "GET /.well-known/oauth-protected-resource",
+        "GET /.well-known/oauth-protected-resource/v1/mcp",
+        "GET /.well-known/oauth-protected-resource/v1/mcp/sse",
+        "HEAD /.well-known/oauth-authorization-server",
+        "HEAD /.well-known/oauth-protected-resource",
+        "HEAD /.well-known/oauth-protected-resource/v1/mcp",
+        "HEAD /.well-known/oauth-protected-resource/v1/mcp/sse"
+      ],
+      "rules": []
     }
   },
   "version": 1
