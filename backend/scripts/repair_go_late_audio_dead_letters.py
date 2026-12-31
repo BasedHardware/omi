@@ -5,8 +5,8 @@ Their words were saved, but finalization asked for a live audio registration tha
 dead-lettered. v3 then closed every card built from the recording as a failed transcription. The
 finalization job stays dead-lettered as history: a finished recording row owes nothing a rerun would do.
 
-One transaction per recording clears the row's failure, resolves its attention item, and hands each card that
-lacks notes covering its end to the ordinary v3 sweep. The sweep writes full notes, makes a short task
+One transaction per recording clears the row's failure, resolves its attention item, and marks cards quiet. After commit,
+each card still owed notes gets a background summary task. The worker writes full notes, makes a short task
 call, or no model call under the task word minimum. It writes no transcript, title, audio, sync or privacy field, makes
 no tasks, and leaves the tasks a card has as they are: these conversations are past the app's three-day task limit.
 
@@ -16,7 +16,7 @@ With ``--max-cards``, skip recordings larger than the entire batch and stop befo
 
 A card is left as it is, and counted, if its owner deleted part of one of its recordings between its start and end.
 
-A recording with no card to release is left alone, with its failure and its Retry: no v3 sweep would write its notes.
+A recording with no card to release is left alone, with its failure and its Retry: no summary task would write its notes.
 
 Firestore cannot prove that Go finished an upload, so ``--go-done`` lists the settled ones from SQL, one
 ``uid,conversation_id,session_id,revision`` line each. A row whose published revision differs is left.
@@ -39,6 +39,7 @@ import sys
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -65,10 +66,11 @@ from database.go_conversation_purge import GO_SESSION_BINDING
 from database.recording_cuts import SEND_BLOCKED
 from models.finalization_owner import python_owns_finalization
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
+from utils import cloud_tasks
 from utils.conversations.finalizer import _go_holds_only_audio  # pyright: ignore[reportPrivateUsage] -- the fix's rule
 from utils.conversations.lifecycle_clocks import utc
 from utils.conversations.task_export_age import conversation_ended_at, too_old_to_auto_export
-from utils.conversations.v3 import backfill, policy
+from utils.conversations.v3 import backfill, handoff, policy, triggers
 from utils.conversations.v3.word_floor import MIN_HOME_WORDS, MIN_TASK_WORDS, text_word_count
 
 FAILURE_CODE = 'processing_failed'
@@ -363,6 +365,34 @@ def tokens_usd(tokens_in, tokens_out):
     return (tokens_in * backfill.INPUT_USD_PER_MILLION + tokens_out * backfill.OUTPUT_USD_PER_MILLION) / 1e6
 
 
+def check_summary_queues():
+    """Check both possible background destinations before the recording can change."""
+    target = urlsplit(triggers.task_base())
+    project = os.getenv('SYNC_TASKS_PROJECT', '')
+    location = os.getenv('SYNC_TASKS_LOCATION', '')
+    if (
+        target.scheme != 'https'
+        or not target.hostname
+        or not all(
+            value.strip()
+            for value in (
+                project,
+                location,
+                triggers.queue(),
+                os.getenv('SYNC_TASKS_INVOKER_SA', ''),
+                os.getenv('SYNC_TASKS_OIDC_AUDIENCE') or os.getenv('SYNC_TASKS_HANDLER_URL', ''),
+            )
+        )
+    ):
+        raise ValueError('incomplete summary task binding')
+    client = cloud_tasks._get_tasks_client()  # pyright: ignore[reportPrivateUsage] -- same client as enqueue_named_task
+    for rewrite in (False, True):
+        queue = triggers.queue(handoff.summary_queue(user_ended=False, rewrite=rewrite))
+        name = client.queue_path(project, location, queue)
+        if client.get_queue(name=name, timeout=5, retry=None).state != cloud_tasks.tasks_v2.Queue.State.RUNNING:
+            raise ValueError('summary queue is not running')
+
+
 def repair(client, job_snapshot, *, apply, proof=None, record=None, budget=None, plan=None, max_cards=None, released=0):
     job = job_snapshot.to_dict() or {}
 
@@ -376,13 +406,31 @@ def repair(client, job_snapshot, *, apply, proof=None, record=None, budget=None,
     if not apply:
         outcome, totals, cards = commit(client.transaction(read_only=True))
     else:
+        try:
+            check_summary_queues()
+        except Exception:
+            return 'error_summary_preflight', Counter()
         epochs = [job.get('conversation_id')]
         with bump_conversation_epochs(job.get('uid'), epochs, writer=EpochWriter.TERMINAL_REPAIR):
             outcome, totals, cards = commit(client.transaction())
     if cards and apply:
         rows = user_conversations(client, job['uid'])
-        found = outside({cid: _data(rows.document(cid).get()) for cid in cards}, datetime.now(timezone.utc), True)
+        committed = {cid: _data(rows.document(cid).get()) for cid in cards}
+        found = outside(committed, datetime.now(timezone.utc), True)
         totals.update({'outside_' + reason: 1 for reason in found})
+        if not found:
+            for cid, card in committed.items():
+                if card.get('v3_process_pending') is not True or card.get('v3_quiet_repair') is not True:
+                    continue
+                try:
+                    created = triggers.enqueue_summary(
+                        job['uid'], {**card, 'id': cid}, source='summary_handoff', user_ended=False
+                    )
+                except Exception:
+                    # Finish this committed recording's siblings, then stop before the next write.
+                    totals['summary_tasks_failed'] += 1
+                else:
+                    totals['summary_tasks_created' if created else 'summary_tasks_deduped'] += 1
     return outcome, totals
 
 
@@ -455,6 +503,9 @@ def _run(client, *, since, until, limit, apply, max_usd=None, proof=None, record
         totals.update(counts)
         if outcome == done:
             people.add((snapshot.to_dict() or {}).get('uid'))
+        if outcome == 'error_summary_preflight' or counts['summary_tasks_failed']:
+            stopped = 'summary_preflight' if outcome == 'error_summary_preflight' else 'summary_enqueue'
+            break
         if any(counts['outside_' + reason] for reason in OUTSIDE):
             stopped = 'outside_message'
             break
@@ -614,7 +665,8 @@ def main(argv=None):
     else:
         report = run(client, **options)
     print(json.dumps(report, sort_keys=True))
-    return 1 if 'error_' in json.dumps(report) or report['stopped_by'] in {'outside_message', 'unknown_outcome'} else 0
+    failed = report['stopped_by'] in {'outside_message', 'unknown_outcome', 'summary_enqueue', 'summary_preflight'}
+    return 1 if failed or 'error_' in json.dumps(report) else 0
 
 
 if __name__ == '__main__':
