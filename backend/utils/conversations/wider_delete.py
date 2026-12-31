@@ -67,6 +67,16 @@ def _advance_history(uid: str, conversation_id: str, scope: DeleteScope, *, runn
             if replay or (mark is None and not observed) or (mark or {}).get('review_history_excluded'):
                 # Excluded sources follow a verified claim on the surviving conversation.
                 return False
+            # A legacy audio-only arm can settle its own revision. It grants no Review authority.
+            if (
+                not runner
+                and mark
+                and mark.get('conversation_id') == conversation_id
+                and tombstones.DELETE_SCOPE not in mark
+                and observed.get('audio_purge_revision')
+                and not observed.get('review_history_cursor')
+            ):
+                return False
             logger.warning('event=review_history_cleanup outcome=undecided_scope')
             raise tombstones.SourcesUndecided(conversation_id)
     if replay and observed and (scope is DeleteScope.EVERYTHING or observed.get('retract_memories') is True):
@@ -115,6 +125,7 @@ def scheduled(uid: str, conversation_id: str, scope: DeleteScope, voices=False) 
         owed = job.get().to_dict() or {}
         return bool(
             owed
+            and not owed.get('recording_cut_owed')
             and (scope is DeleteScope.EVERYTHING or owed.get('retract_memories') is True)
             and tombstones.covers_history(mark, conversation_id, scope, owed)
             and (not voices or (mark or {}).get(tombstones.ERASES_VOICE_SAMPLES) is True)

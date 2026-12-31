@@ -40,7 +40,11 @@ def entries():
     return (
         DriverEntry(
             'database.review_history.clear',
-            base={'uid': UID, 'owners': {'card'}, 'job': None, 'transfers': ()},
+            base={'uid': UID, 'owners': {'card'}},
+            neutrals={
+                'job': (None, 'the job receives transfer metadata only on a committed page'),
+                'transfers': ((), 'prior transfers classify page results without changing the query'),
+            },
             patchers=(_history_budget,),
             domains={
                 'cursor': [None, {'collection': 0, 'after': 'example'}],

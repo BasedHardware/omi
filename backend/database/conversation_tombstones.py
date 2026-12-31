@@ -517,6 +517,8 @@ def accept_deletion(
             return
         arm(transaction, client, uid, conversation_id, row, owner_deleted=True)
         owed_fields = accept_fields(uid, conversation_id, audio_source_ids=sources)
+        if not write_recordings:
+            owed_fields['recording_cut_owed'] = True
         if owes is DeleteScope.WITH_MEMORIES:
             owed_fields['retract_memories'] = True
         if owed.exists:
@@ -791,6 +793,7 @@ def _owe_rest(
     scope: DeleteScope,
     *,
     voice_pending: bool = False,
+    recording_cut_owed: bool = False,
 ) -> None:
     from database.conversation_batch_purge_jobs import INTERRUPTED_DELETE_SECONDS, accept_fields
 
@@ -807,6 +810,8 @@ def _owe_rest(
         stage_queue_rows(transaction, 'conversation_erasure', 'in')
     elif sources != known:
         fields['audio_source_ids'] = sources
+    if recording_cut_owed:
+        fields['recording_cut_owed'] = True
     if voice_pending and scope is DeleteScope.EVERYTHING:
         fields['audio_purge_revision'] = None
     if scope is DeleteScope.WITH_MEMORIES and prior.get('retract_memories') is not True:
@@ -1198,7 +1203,16 @@ def record_deletion(
         for reference, fields in obligations:
             transaction.set(reference, fields, merge=True)
         if owed is not None and owes is not None:
-            _owe_rest(transaction, owed_ref, owed, uid, conversation_id, donors + unresolved, owes)
+            _owe_rest(
+                transaction,
+                owed_ref,
+                owed,
+                uid,
+                conversation_id,
+                donors + unresolved,
+                owes,
+                recording_cut_owed=not write_recordings,
+            )
         if owes_audio:
             schedule(transaction, db, uid, sources, conversation_id, covered)
         if unresolved:

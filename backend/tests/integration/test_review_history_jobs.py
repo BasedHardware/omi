@@ -1,7 +1,6 @@
 """Review cleanup across owner scopes and erasure job generations."""
 
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
 from threading import Event
 
 import pytest
@@ -11,17 +10,18 @@ from database import conversation_batch_purge_jobs as jobs
 from database import conversation_tombstones as tombstones
 from database import legal_holds, review_history, review_store
 from tests.integration.test_correction_history_emulator import (  # noqa: F401
-    _delete,
-    _hold,
-    _rows,
+    delete_card,
+    run_erasures,
+    conversation_rows,
     cards,
     history,
     plane,
     route,
 )
-from tests.integration.test_merge_sources_follow_the_delete_firestore import _run_erasures
 from tests.integration.test_wider_delete_firestore import developer_delete  # noqa: F401
 from utils.conversations import wider_delete
+
+__all__ = ['cards', 'plane', 'route', 'history', 'developer_delete', 'history_job', 'mark_deleted', 'history_present']
 
 pytestmark = pytest.mark.integration
 FULL = tombstones.DeleteScope.EVERYTHING
@@ -29,17 +29,17 @@ PARTIAL = tombstones.DeleteScope.WITH_MEMORIES
 CURSOR = 'review_history_cursor'
 
 
-def _job(cards, scope=FULL):
+def history_job(cards, scope=FULL):
     return jobs.erasure_job_ref(cards.client, cards.uid, 'gone', collection=scope.collection)
 
 
-def _present(history):
+def history_present(history):
     assert all(ref.get().exists for ref in history['kept'])
     return [ref.get().exists for ref in history['gone']]
 
 
-def _mark(cards, **fields):
-    _rows(cards).document('gone').delete()
+def mark_deleted(cards, **fields):
+    conversation_rows(cards).document('gone').delete()
     review_store.user(cards.uid).collection(tombstones.COLLECTION).document('gone').set(
         {'conversation_id': 'gone', **fields}
     )
@@ -61,32 +61,32 @@ def _mark(cards, **fields):
     ids=['legacy-merge', 'internal-purge', 'unknown', 'conversation', 'merge', 'redirect', 'developer', 'app'],
 )
 def test_repeat_uses_the_recorded_scope(cards, route, history, monkeypatch, mark, pages):
-    _mark(cards, **mark)
+    mark_deleted(cards, **mark)
     monkeypatch.setattr(review_history, 'REQUEST_PAGES', pages)
     scope = mark.get('delete_scope')
     if scope == PARTIAL.value:
         assert wider_delete.finish_history(cards.uid, 'gone', PARTIAL)
     else:
-        assert _delete(route, cascade=scope != 'conversation').status_code == 204
+        assert delete_card(route, cascade=scope != 'conversation').status_code == 204
     owes = scope in (FULL.value, PARTIAL.value) and not mark.get('kept_by_merge')
-    assert _present(history) == [True, True]
-    assert _job(cards).get().exists == (owes and scope == FULL.value)
-    assert _job(cards, PARTIAL).get().exists == (owes and scope == PARTIAL.value)
-    _run_erasures(monkeypatch, route, passes=2)
-    assert _present(history) == [not owes] * 2
+    assert history_present(history) == [True, True]
+    assert history_job(cards).get().exists == (owes and scope == FULL.value)
+    assert history_job(cards, PARTIAL).get().exists == (owes and scope == PARTIAL.value)
+    run_erasures(monkeypatch, route, passes=2)
+    assert history_present(history) == [not owes] * 2
 
 
 def test_wider_request_finishes_both_jobs(cards, route, history, monkeypatch):
     tombstones.accept_deletion(cards.uid, 'gone', owes=PARTIAL)
-    job = _job(cards, PARTIAL)
+    job = history_job(cards, PARTIAL)
     with monkeypatch.context() as small:
         small.setattr(review_history, 'RUNNER_PAGES', 1)
-        _run_erasures(monkeypatch, route, passes=1)
+        run_erasures(monkeypatch, route, passes=1)
     assert job.get().to_dict()[CURSOR]['collection'] == 1
-    assert _delete(route).status_code == 204
-    _run_erasures(monkeypatch, route, passes=3)
-    assert _present(history) == [False, False]
-    assert not job.get().exists and not _job(cards).get().exists
+    assert delete_card(route).status_code == 204
+    run_erasures(monkeypatch, route, passes=3)
+    assert history_present(history) == [False, False]
+    assert not job.get().exists and not history_job(cards).get().exists
 
 
 def _unavailable(*args, **kwargs):
@@ -96,32 +96,32 @@ def _unavailable(*args, **kwargs):
 @pytest.mark.parametrize('scope', [FULL, PARTIAL])
 def test_checkpoint_retry(cards, route, history, monkeypatch, scope):
     tombstones.accept_deletion(cards.uid, 'gone', owes=scope)
-    job = _job(cards, scope)
+    job = history_job(cards, scope)
     accepted = job.get().to_dict()['accepted_at']
     with monkeypatch.context() as fault:
         fault.setattr(review_history, 'RUNNER_PAGES', 0)
         fault.setattr(tombstones, 'save_history_cursor', _unavailable)
         with pytest.raises(tombstones.SourcesUndecided):
-            _run_erasures(monkeypatch, route, passes=1)
-    assert _present(history) == [True, True]
+            run_erasures(monkeypatch, route, passes=1)
+    assert history_present(history) == [True, True]
     assert job.get().to_dict()['accepted_at'] == accepted
-    assert _run_erasures(monkeypatch, route) == ['erased']
-    assert not job.get().exists and _present(history) == [False, False]
+    assert run_erasures(monkeypatch, route) == ['erased']
+    assert not job.get().exists and history_present(history) == [False, False]
 
 
 def test_repeat_during_contention(cards, route, history, monkeypatch):
-    _mark(cards, delete_scope=FULL.value)
+    mark_deleted(cards, delete_scope=FULL.value)
     with legal_holds.destructive_operation_gate(cards.uid, firestore_client=cards.client):
-        assert _delete(route).status_code == 204
-        assert _present(history) == [True, True]
-        assert _job(cards).get().exists
-    assert _run_erasures(monkeypatch, route) == ['erased']
-    assert _present(history) == [False, False]
+        assert delete_card(route).status_code == 204
+        assert history_present(history) == [True, True]
+        assert history_job(cards).get().exists
+    assert run_erasures(monkeypatch, route) == ['erased']
+    assert history_present(history) == [False, False]
 
 
 def test_repeat_does_not_acquire(cards, route, history, monkeypatch):
-    _mark(cards, delete_scope=FULL.value)
-    real = legal_holds._acquire_destructive_operation_transaction
+    mark_deleted(cards, delete_scope=FULL.value)
+    real = legal_holds._acquire_destructive_operation_transaction  # pyright: ignore[reportPrivateUsage]
 
     def delayed(*args, **kwargs):
         real(*args, **kwargs)
@@ -129,35 +129,37 @@ def test_repeat_does_not_acquire(cards, route, history, monkeypatch):
 
     with monkeypatch.context() as fault:
         fault.setattr(legal_holds, '_acquire_destructive_operation_transaction', delayed)
-        assert _delete(route).status_code == 204
+        assert delete_card(route).status_code == 204
     gate = cards.client.document(f'legal_hold_deletion_gates/{cards.uid}').get().to_dict() or {}
     assert gate.get('state') != 'running'
-    assert _job(cards).get().exists
-    assert _delete(route, 'kept').headers['X-Omi-Delete-Outcome'] == 'tombstoned'
-    assert _run_erasures(monkeypatch, route) == ['erased']
+    assert history_job(cards).get().exists
+    assert delete_card(route, 'kept').headers['X-Omi-Delete-Outcome'] == 'tombstoned'
+    assert run_erasures(monkeypatch, route) == ['erased']
     assert all(not ref.get().exists for pair in history.values() for ref in pair)
 
 
 def test_repeat_requires_a_durable_job(cards, route, history, monkeypatch):
-    _mark(cards, delete_scope=FULL.value)
+    mark_deleted(cards, delete_scope=FULL.value)
     with monkeypatch.context() as fault:
         fault.setattr(review_history, 'REQUEST_PAGES', 0)
         fault.setattr(tombstones, 'save_history_cursor', _unavailable)
         fault.setattr(tombstones, 'accept_deletion', _unavailable)
-        response = _delete(route)
+        response = delete_card(route)
     assert (response.status_code, response.json()) == (409, {'detail': 'account_gate_busy'})
     assert response.headers['retry-after'] == '2'
-    assert not _job(cards).get().exists and _present(history) == [True, True]
-    assert _delete(route).status_code == 204
-    assert _run_erasures(monkeypatch, route) == ['erased']
-    assert _present(history) == [False, False]
+    assert not history_job(cards).get().exists and history_present(history) == [True, True]
+    assert delete_card(route).status_code == 204
+    assert run_erasures(monkeypatch, route) == ['erased']
+    assert history_present(history) == [False, False]
 
 
 def test_repeat_and_duplicate_delivery_during_a_page(cards, route, history, monkeypatch):
-    _mark(cards, delete_scope=FULL.value)
-    assert _delete(route).status_code == 204
-    job = _job(cards)
-    generation, _ = jobs.claim_dispatch(job.id, collection=FULL.collection, now=jobs._now() + timedelta(hours=2))
+    mark_deleted(cards, delete_scope=FULL.value)
+    assert delete_card(route).status_code == 204
+    job = history_job(cards)
+    claim = jobs.claim_dispatch(job.id, collection=FULL.collection, now=job.get().to_dict()['due_at'])
+    assert claim is not None
+    generation, _ = claim
     entered, resume = Event(), Event()
     original = review_history.clear
 
@@ -177,45 +179,54 @@ def test_repeat_and_duplicate_delivery_during_a_page(cards, route, history, monk
             assert entered.wait(30)
             before = job.get().to_dict()
             assert pool.submit(run).result(timeout=10) != 'erased'
-            assert _delete(route).status_code == 204
-            assert job.get().to_dict() == before and _present(history) == [True, True]
+            assert delete_card(route).status_code == 204
+            assert job.get().to_dict() == before and history_present(history) == [True, True]
         finally:
             resume.set()
         assert first.result(timeout=30) == 'erased'
-    assert not job.get().exists and _present(history) == [False, False]
+    assert not job.get().exists and history_present(history) == [False, False]
 
 
 @pytest.mark.parametrize('scope', [FULL, PARTIAL])
 def test_accepted_repeat_uses_the_active_job(cards, route, history, scope, monkeypatch, developer_delete):
     tombstones.accept_deletion(cards.uid, 'gone', owes=scope)
-    job = _job(cards, scope)
+    job = history_job(cards, scope)
     original = job.get()
     if scope is FULL:
-        assert _delete(route).headers['X-Omi-Delete-Outcome'] == 'already_deleted'
+        assert delete_card(route).headers['X-Omi-Delete-Outcome'] == 'already_deleted'
     else:
         assert developer_delete() == {'success': True}
-    assert job.get().update_time == original.update_time and _present(history) == [True, True]
-    assert _run_erasures(monkeypatch, route) == ['erased']
-    assert not job.get().exists and _present(history) == [False, False]
+    assert job.get().update_time == original.update_time and history_present(history) == [True, True]
+    assert run_erasures(monkeypatch, route) == ['erased']
+    assert not job.get().exists and history_present(history) == [False, False]
+
+
+def test_legacy_audio_revision_never_authorizes_history(cards, route, history):
+    mark_deleted(cards)
+    revision = tombstones.owe_audio_purge(cards.uid, 'gone', source_ids=[], due_in_seconds=60)
+    assert revision is not None
+    route.routes._delete_privacy_audio_after_response(cards.uid, 'gone', source_ids=[], owed_revision=revision)
+    assert not history_job(cards).get().exists
+    assert history_present(history) == [True, True]
 
 
 def test_checkpoint_requires_owner_authority(cards, route, history, monkeypatch):
     tombstones.accept_deletion(cards.uid, 'gone', owes=FULL)
-    job = _job(cards)
+    job = history_job(cards)
     job.update({CURSOR: {'collection': 0}})
-    _mark(cards)
+    mark_deleted(cards)
     initial = job.get().to_dict()
     with pytest.raises(tombstones.SourcesUndecided):
-        _run_erasures(monkeypatch, route, passes=1)
-    assert _present(history) == [True, True]
+        run_erasures(monkeypatch, route, passes=1)
+    assert history_present(history) == [True, True]
     assert job.get().to_dict()['accepted_at'] == initial['accepted_at']
-    _mark(cards, delete_scope=FULL.value)
-    assert _run_erasures(monkeypatch, route) == ['erased']
-    assert not job.get().exists and _present(history) == [False, False]
+    mark_deleted(cards, delete_scope=FULL.value)
+    assert run_erasures(monkeypatch, route) == ['erased']
+    assert not job.get().exists and history_present(history) == [False, False]
 
 
 def test_repeat_checks_a_committed_checkpoint(cards, route, history, monkeypatch):
-    _mark(cards, delete_scope=FULL.value)
+    mark_deleted(cards, delete_scope=FULL.value)
     save = tombstones.save_history_cursor
 
     def lose_reply(*args, **kwargs):
@@ -224,7 +235,7 @@ def test_repeat_checks_a_committed_checkpoint(cards, route, history, monkeypatch
 
     with monkeypatch.context() as fault:
         fault.setattr(tombstones, 'save_history_cursor', lose_reply)
-        assert _delete(route).status_code == 204
-    assert _job(cards).get().exists and _present(history) == [True, True]
-    assert _run_erasures(monkeypatch, route) == ['erased']
-    assert _present(history) == [False, False]
+        assert delete_card(route).status_code == 204
+    assert history_job(cards).get().exists and history_present(history) == [True, True]
+    assert run_erasures(monkeypatch, route) == ['erased']
+    assert history_present(history) == [False, False]

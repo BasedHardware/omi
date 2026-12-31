@@ -2840,11 +2840,10 @@ def delete_conversation(
     conditional = 'X-Omi-Expected-Updated-At' in headers
     try:
         deleted = not conditional and conversation_tombstones.is_deleted(uid, conversation_id)
-        observed_row = conversations_db.get_conversation_raw_snapshot(
-            uid,
-            conversation_id,
-            field_paths=['id', 'deleted', 'status', 'sync_merged_into', 'transcript_corrections_moved_to'],
-        )
+        fields = ['id', 'status', 'sync_merged_into', 'transcript_corrections_moved_to']
+        if deleted and cascade:
+            fields.append('deleted')
+        observed_row = conversations_db.get_conversation_raw_snapshot(uid, conversation_id, field_paths=fields)
         if conditional:
             # A concurrent DELETE may have removed the row since a previous negative marker read.
             deleted = conversation_tombstones.is_deleted(uid, conversation_id, live_only=True)
@@ -2879,9 +2878,7 @@ def delete_conversation(
             if gone and not asked_again and not _legal_hold_defers_delete(uid):
                 conversations_db.delete_pipeline_ledger_row(uid, conversation_id)
         except Exception as error:
-            raise HTTPException(
-                status_code=503, detail='Conversation storage deletion is busy, please retry'
-            ) from error
+            raise HTTPException(503, 'Conversation storage deletion is busy, please retry') from error
         if observed_row and observed_row.get('sync_merged_into'):
             return Response(status_code=204, headers={'X-Omi-Delete-Outcome': 'already_deleted'})
 
