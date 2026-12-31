@@ -3,6 +3,7 @@ from contextvars import copy_context
 from datetime import datetime, timezone
 import hashlib
 import json
+import os
 import types
 from unittest.mock import AsyncMock, ANY, MagicMock, patch
 
@@ -123,22 +124,6 @@ def test_delete_account_maps_unexpected_service_error_to_500():
 
     assert exc.value.status_code == 500
     assert exc.value.detail == 'Could not delete account. Please try again.'
-
-
-def test_invalid_geolocation_is_ignored_without_cache_access():
-    cache_read = MagicMock()
-    cache_write = MagicMock()
-
-    with patch.object(users_router, 'get_cached_user_geolocation', cache_read), patch.object(
-        users_router, 'cache_user_geolocation', cache_write
-    ):
-        result = users_router.set_user_geolocation(
-            users_router.GeolocationInput(latitude=90.1, longitude=0), uid='uid1'
-        )
-
-    assert result == {'status': 'ok', 'message': 'Location ignored because its coordinates are invalid.'}
-    cache_read.assert_not_called()
-    cache_write.assert_not_called()
 
 
 @pytest.mark.parametrize(('setting', 'armed'), [(None, False), ('false', False), ('true', False), ('false', True)])
@@ -479,46 +464,6 @@ def test_export_all_user_data_returns_500_before_streaming_headers_when_memory_p
     assert 'content-disposition' not in response.headers
 
 
-def test_task_assistant_prompt_contract_accepts_shipped_default_size_and_rejects_oversize():
-    accepted = users_router.UpdateAssistantSettingsRequest(
-        task={'analysis_prompt': 'x' * users_router.ASSISTANT_ANALYSIS_PROMPT_MAX_LENGTH}
-    )
-
-    assert len(accepted.task.analysis_prompt) == users_router.ASSISTANT_ANALYSIS_PROMPT_MAX_LENGTH
-    with pytest.raises(ValueError):
-        users_router.UpdateAssistantSettingsRequest(
-            task={'analysis_prompt': 'x' * (users_router.ASSISTANT_ANALYSIS_PROMPT_MAX_LENGTH + 1)}
-        )
-
-
-def test_task_assistant_prompt_contract_counts_unicode_code_points():
-    flag = '🇺🇸'
-    prompt = flag * (users_router.ASSISTANT_ANALYSIS_PROMPT_MAX_LENGTH // len(flag) + 1)
-
-    assert len(prompt) == users_router.ASSISTANT_ANALYSIS_PROMPT_MAX_LENGTH + 2
-    with pytest.raises(ValueError):
-        users_router.UpdateAssistantSettingsRequest(task={'analysis_prompt': prompt})
-
-
-def test_update_person_name_missing_returns_404():
-    # A well-formed PATCH for a nonexistent/stale person id must 404, not 500. update_person now
-    # returns False for a missing person (instead of Firestore .update() raising NotFound).
-    with patch.object(users_router, 'update_person', MagicMock(return_value=False)):
-        with pytest.raises(HTTPException) as exc:
-            users_router.update_person_name(person_id='missing', value='Alice', uid='uid1')
-
-    assert exc.value.status_code == 404
-
-
-def test_update_person_name_existing_returns_ok():
-    update_person = MagicMock(return_value=True)
-    with patch.object(users_router, 'update_person', update_person):
-        result = users_router.update_person_name(person_id='p1', value='Alice', uid='uid1')
-
-    assert result == {'status': 'ok'}
-    update_person.assert_called_once_with('uid1', 'p1', 'Alice')
-
-
 def _managed_allowance():
     from utils.subscription import TranscriptionAllowance
 
@@ -614,7 +559,7 @@ def test_byok_llm_deepgram_subscription_returns_fully_unlimited_plan(real_subscr
 def test_marketplace_reviewer_subscription_endpoint_returns_unlimited_plan(real_subscription_authority):
     # Same missing import on the reviewer branch (routers/users.py:1193).
     with patch.object(users_router.users_db, 'is_byok_active', MagicMock(return_value=False)), patch.dict(
-        users_router.os.environ, {'MARKETPLACE_APP_REVIEWERS': 'reviewer-uid'}
+        os.environ, {'MARKETPLACE_APP_REVIEWERS': 'reviewer-uid'}
     ):
         response = read_subscription_endpoint(request=Request({'type': 'http', 'headers': []}), uid='reviewer-uid')
 
@@ -960,7 +905,7 @@ def test_subscription_snapshot_reuses_its_own_reads_for_the_allowance(
         'wire_plan_for_client',
         MagicMock(return_value=users_router.PlanType.unlimited),
     ), patch.dict(
-        users_router.os.environ, {'MARKETPLACE_APP_REVIEWERS': ''}
+        os.environ, {'MARKETPLACE_APP_REVIEWERS': ''}
     ):
         response = read_subscription_endpoint(
             request=Request(
@@ -1061,7 +1006,7 @@ def test_an_expired_paid_subscription_is_downgraded_to_basic_by_the_real_lookup(
     ), patch.object(
         subscription_module.cloud_admission_grace, 'read_funding', return_value=(None, None, None)
     ), patch.dict(
-        users_router.os.environ, {'MARKETPLACE_APP_REVIEWERS': ''}
+        os.environ, {'MARKETPLACE_APP_REVIEWERS': ''}
     ):
         assert genuine_users_db.get_user_valid_subscription('expired-plus-uid').plan is users_router.PlanType.basic
         allowance = subscription_module.resolve_transcription_allowance('expired-plus-uid')
@@ -1106,7 +1051,7 @@ def test_llm_only_byok_usage_is_for_display_and_does_not_fund_stt(monkeypatch):
     ), patch.object(
         subscription_module.cloud_admission_grace, 'read_funding', return_value=(None, None, None)
     ), patch.dict(
-        users_router.os.environ, {'MARKETPLACE_APP_REVIEWERS': ''}
+        os.environ, {'MARKETPLACE_APP_REVIEWERS': ''}
     ):
         response = read_subscription_endpoint(
             request=Request({'type': 'http', 'headers': []}), uid='uid1', x_app_platform='ios'
@@ -1121,126 +1066,6 @@ def test_llm_only_byok_usage_is_for_display_and_does_not_fund_stt(monkeypatch):
         'reason': 'plan_allowance_exhausted',
         'monthly_cloud_minutes': True,
         'uploads_use_cloud_minutes': True,
-    }
-
-
-def _route_dependency_names(path: str, method: str) -> list[str]:
-    app = FastAPI()
-    app.include_router(users_router.router)
-    route = next(
-        candidate
-        for candidate in app.routes
-        if getattr(candidate, 'path', None) == path and method in getattr(candidate, 'methods', set())
-    )
-    names: list[str] = []
-    stack = [route.dependant]
-    while stack:
-        current = stack.pop()
-        for dependency in getattr(current, 'dependencies', []) or []:
-            names.append(getattr(dependency.call, '__name__', None))
-            stack.append(dependency)
-    return names
-
-
-def test_get_memory_summary_rating_route_requires_auth():
-    assert 'get_current_user_uid' in _route_dependency_names('/v1/users/analytics/memory_summary', 'GET')
-
-
-def test_get_memory_summary_rating_returns_stored_score():
-    rating_patch = patch.object(
-        users_router, 'get_conversation_summary_rating_score', return_value={'uid': 'owner', 'value': 1}
-    )
-    owner_patch = patch.object(users_router.conversations_db, 'get_conversation_raw_snapshot', return_value={})
-    marker_patch = patch('database.conversation_markers.deleted_ids', return_value=set())
-    with rating_patch as fetch, owner_patch, marker_patch:
-        result = users_router.get_memory_summary_rating(memory_id='mem-1', uid='owner')
-
-    fetch.assert_called_once_with('mem-1')
-    assert result == {'has_rating': True, 'rating': 1}
-
-
-@pytest.mark.parametrize('stored_rating', [None, {'uid': 'another-owner', 'value': 1}])
-def test_get_memory_summary_rating_without_an_owned_score(stored_rating):
-    with patch.object(users_router, 'get_conversation_summary_rating_score', return_value=stored_rating):
-        result = users_router.get_memory_summary_rating(memory_id='mem-1', uid='owner')
-
-    assert result == {'has_rating': False}
-
-
-@pytest.mark.parametrize(
-    'owner_record',
-    [
-        None,
-        {'deleted': True},
-        {'pre_pairing_quarantined': True},
-        {'home_hidden_reason': 'pre_account_untrusted_capture'},
-    ],
-)
-def test_get_memory_summary_rating_requires_an_active_owner_record(owner_record):
-    rating_patch = patch.object(
-        users_router, 'get_conversation_summary_rating_score', return_value={'uid': 'owner', 'value': 1}
-    )
-    owner_patch = patch.object(
-        users_router.conversations_db, 'get_conversation_raw_snapshot', return_value=owner_record
-    )
-    with rating_patch, owner_patch as read:
-        result = users_router.get_memory_summary_rating(memory_id='mem-1', uid='owner')
-
-    assert result == {'has_rating': False}
-    fields = ['id', 'deleted', 'pre_pairing_quarantined', 'home_hidden_reason', 'recording']
-    read.assert_called_once_with('owner', 'mem-1', field_paths=fields)
-
-
-def test_chat_rating_reporting_requires_a_saved_owner_rating():
-    update_patch = patch.object(users_router.chat_db, 'update_message_rating', return_value=None)
-    score_patch = patch.object(users_router, 'set_chat_message_rating_score')
-    report_patch = patch.object(users_router, 'record_chat_message_feedback')
-    with update_patch as update, score_patch as score, report_patch as report:
-        assert users_router.set_chat_message_analytics('message', 1, uid='owner') == {'status': 'ok'}
-
-    update.assert_called_once_with('owner', 'message', 1)
-    score.assert_not_called()
-    report.assert_not_called()
-
-
-@pytest.mark.parametrize(
-    'payload',
-    [
-        {'completed': True},
-        {'acquisition_source': 'Friend'},
-        {'device_onboarding_completed': True},
-        {'completed': False, 'acquisition_source': ''},
-        {},
-    ],
-)
-def test_onboarding_patch_writes_only_submitted_fields(payload):
-    with patch.object(users_router, 'get_user_onboarding_state') as read, patch.object(
-        users_router, 'set_user_onboarding_state'
-    ) as write:
-        result = users_router.update_onboarding_state(users_router.OnboardingStateUpdate(**payload), uid='owner')
-    assert result == {'status': 'ok'}
-    read.assert_not_called()
-    write.assert_called_once_with('owner', payload)
-
-
-def test_onboarding_patch_http_preserves_previous_completion(monkeypatch):
-    state = {'completed': False, 'acquisition_source': '', 'future_field': 'keep'}
-    monkeypatch.setattr(users_router, 'get_user_onboarding_state', lambda uid: dict(state))
-    monkeypatch.setattr(users_router, 'set_user_onboarding_state', lambda uid, updates: state.update(updates))
-    app = FastAPI()
-    app.include_router(users_router.router)
-    app.dependency_overrides[users_router.auth.get_current_user_uid] = lambda: 'fixture-owner'
-    with TestClient(app) as client:
-        completed = client.patch('/v1/users/onboarding', json={'completed': True})
-        source = client.patch('/v1/users/onboarding', json={'acquisition_source': 'Friend'})
-        tutorial = client.patch('/v1/users/onboarding', json={'device_onboarding_completed': True})
-    assert completed.status_code == source.status_code == tutorial.status_code == 200
-    assert completed.json() == {'status': 'ok', 'message': None}
-    assert state == {
-        'completed': True,
-        'acquisition_source': 'Friend',
-        'device_onboarding_completed': True,
-        'future_field': 'keep',
     }
 
 

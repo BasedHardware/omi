@@ -4,7 +4,6 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
-from google.api_core.exceptions import Aborted
 
 from database.legal_holds import DestructiveGateTakeover, DestructiveOperationInProgress, LegalHoldAuthorityUnavailable
 from utils.other.account_gate_http import (
@@ -324,84 +323,3 @@ def test_review_answer_route_maps_destructive_gate_to_retryable_503(monkeypatch)
     assert response.status_code == 503
     assert response.json() == {"detail": ACCOUNT_GATE_BUSY_DETAIL}
     assert response.headers["Retry-After"] == str(ACCOUNT_GATE_BUSY_RETRY_AFTER_SECONDS)
-
-
-@pytest.fixture
-def person_delete_route(monkeypatch):
-    from unittest.mock import Mock
-    from fastapi import FastAPI
-    from fastapi.testclient import TestClient
-
-    from routers import users as users_router
-
-    writes = Mock()
-    monkeypatch.setattr(users_router, "delete_person", writes.delete_person)
-    monkeypatch.setattr(users_router, "delete_user_person_speech_samples", writes.delete_user_person_speech_samples)
-    app = FastAPI()
-    register_account_gate_handlers(app)
-    app.include_router(users_router.router)
-    app.dependency_overrides[users_router.auth.get_current_user_uid] = lambda: "uid"
-    with TestClient(app, raise_server_exceptions=False) as client:
-        yield client, writes
-
-
-@pytest.mark.parametrize(
-    "error_type", [DestructiveGateTakeover, DestructiveOperationInProgress, LegalHoldAuthorityUnavailable]
-)
-def test_person_delete_route_maps_destructive_gate_to_409(person_delete_route, error_type):
-    client, writes = person_delete_route
-    writes.delete_person.side_effect = error_type("external data write blocked by destructive operation")
-
-    response = client.delete("/v1/users/people/person-1")
-
-    assert response.status_code == 409
-    assert response.json() == {"detail": "account_gate_busy"}
-    assert response.headers["Retry-After"] == "2"
-    writes.delete_person.assert_called_once_with("uid", "person-1")
-    writes.delete_user_person_speech_samples.assert_not_called()
-
-
-@pytest.mark.parametrize(
-    "error",
-    [
-        Aborted("cross-transaction contention"),
-        ValueError("Failed to commit transaction in 5 attempts."),
-    ],
-)
-def test_person_delete_route_maps_firestore_contention_to_409(person_delete_route, error):
-    client, writes = person_delete_route
-    writes.delete_person.side_effect = error
-
-    response = client.delete("/v1/users/people/person-1")
-
-    assert response.status_code == 409
-    assert response.json() == {"detail": "account_gate_busy"}
-    assert response.headers["Retry-After"] == "2"
-    writes.delete_person.assert_called_once_with("uid", "person-1")
-    writes.delete_user_person_speech_samples.assert_not_called()
-
-
-def test_person_delete_route_keeps_unrelated_value_error_as_500(person_delete_route):
-    client, writes = person_delete_route
-    writes.delete_person.side_effect = ValueError("person record is malformed")
-
-    response = client.delete("/v1/users/people/person-1")
-
-    assert response.status_code == 500
-    writes.delete_person.assert_called_once_with("uid", "person-1")
-    writes.delete_user_person_speech_samples.assert_not_called()
-
-
-def test_person_delete_route_returns_204_after_speech_sample_cleanup(person_delete_route):
-    from unittest.mock import call
-
-    client, writes = person_delete_route
-
-    response = client.delete("/v1/users/people/person-1")
-
-    assert response.status_code == 204
-    assert response.content == b""
-    assert writes.mock_calls == [
-        call.delete_person("uid", "person-1"),
-        call.delete_user_person_speech_samples("uid", "person-1"),
-    ]

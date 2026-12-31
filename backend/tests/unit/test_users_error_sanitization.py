@@ -6,7 +6,7 @@ are never leaked in HTTP 500 error responses from routers/users.py.
 
 import os
 import sys
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 import pytest
 from fastapi import HTTPException
 
@@ -186,18 +186,4 @@ class TestUsersSettingsSanitization:
 
             assert exc_info.value.status_code == 400
             assert exc_info.value.detail == "Invalid hour. Must be between 0 and 23."
-            assert SENSITIVE_TRACE not in str(exc_info.value.detail)
-
-    def test_mentor_notification_frequency_sanitized(self):
-        data = users_router.MentorNotificationSettingsUpdate(frequency=3)
-        with patch.object(
-            users_router.notification_db,
-            "set_mentor_notification_frequency",
-            side_effect=ValueError(f"Internal DB connection leak: {SENSITIVE_TRACE}"),
-        ):
-            with pytest.raises(HTTPException) as exc_info:
-                users_router.update_mentor_notification_settings(data=data, uid="test-uid-1")
-
-            assert exc_info.value.status_code == 400
-            assert exc_info.value.detail == "Invalid frequency. Must be between 0 and 5."
             assert SENSITIVE_TRACE not in str(exc_info.value.detail)

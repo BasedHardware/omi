@@ -76,42 +76,6 @@ async def test_synthesize_ai_profile_maps_unaffordable_request_to_503(monkeypatc
     assert exc.value.detail == 'ai_profile_synthesis_insufficient_credits'
 
 
-def test_get_ai_profile_hands_its_read_to_the_scheduler(monkeypatch):
-    scheduled: list[tuple] = []
-    monkeypatch.setattr(
-        users_router.ai_profile_refresh,
-        'schedule_refresh',
-        lambda uid, profile, known=False: scheduled.append((uid, profile, known)),
-    )
-    stale = {'profile_text': '- fact', 'source': 'client'}
-    monkeypatch.setattr(users_router.users_db, 'get_ai_user_profile', lambda uid: stale)
-
-    assert users_router.get_ai_profile(uid=UID) is stale
-    assert scheduled == [(UID, stale, True)]
-
-
-def test_patch_ai_profile_records_source(monkeypatch):
-    seen: dict = {}
-
-    def fake_update(uid, **kwargs):
-        seen.update(kwargs)
-        return {'profile_text': kwargs['profile_text'], 'source': kwargs['source']}
-
-    monkeypatch.setattr(users_router.users_db, 'update_ai_user_profile', fake_update)
-    response = users_router.update_ai_profile(
-        users_router.UpdateAIUserProfileRequest(profile_text='- edited', source='user_edit'), uid=UID
-    )
-    assert response['source'] == 'user_edit'
-    assert seen['source'] == 'user_edit'
-
-
-def test_delete_ai_profile(monkeypatch):
-    deleted: list[str] = []
-    monkeypatch.setattr(users_router.users_db, 'delete_ai_user_profile', deleted.append)
-    assert users_router.delete_ai_profile(uid=UID).status_code == 204
-    assert deleted == [UID]
-
-
 @pytest.mark.parametrize(
     'code, status',
     [

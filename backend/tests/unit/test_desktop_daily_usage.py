@@ -1,14 +1,11 @@
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
-import pytest
-from pydantic import ValidationError
 
 import database.daily_summaries as daily_summaries_db
 import database.memories as memories_db
 import database.notifications as notifications_db
-import routers.users as users_router
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 
 
@@ -204,59 +201,3 @@ def test_set_user_time_zone_if_missing_leaves_a_mobile_written_zone_alone():
     store = StrictFirestore({path: {'time_zone': 'Asia/Tokyo'}})
     assert notifications_db.set_user_time_zone_if_missing('uid1', 'America/New_York', firestore_client=store) is False
     assert store.rows[path] == {'time_zone': 'Asia/Tokyo'}
-
-
-def _heartbeat_request(users_router):
-    return users_router.DesktopDailyUsageRequest(
-        date=datetime.now(timezone.utc).strftime('%Y-%m-%d'),
-        timezone='UTC',
-        client_device_id='macos_abc123',
-        watching_seconds=10,
-        listening_seconds=0,
-        proactive_cards_shown=0,
-        proactive_cards_acted=0,
-        ptt_turns=0,
-    )
-
-
-def test_heartbeat_fills_a_missing_time_zone_once_and_then_trusts_the_flag():
-    patches = {
-        'daily_summaries_db': MagicMock(),
-        'notification_db': MagicMock(),
-        'get_generic_cache': MagicMock(side_effect=[None, {'time_zone': 'UTC'}]),
-        'set_generic_cache': MagicMock(),
-    }
-    with patch.multiple(users_router, **patches):
-        users_router.record_desktop_daily_usage(_heartbeat_request(users_router), uid='u1')
-        users_router.record_desktop_daily_usage(_heartbeat_request(users_router), uid='u1')
-
-    patches['daily_summaries_db'].upsert_desktop_daily_usage.assert_called()
-    assert patches['daily_summaries_db'].upsert_desktop_daily_usage.call_count == 2
-    # One document read across two heartbeats: the flag carries the answer for the second.
-    patches['notification_db'].set_user_time_zone_if_missing.assert_called_once_with('u1', 'UTC')
-    patches['set_generic_cache'].assert_called_once()
-    key, value = patches['set_generic_cache'].call_args.args[:2]
-    assert key == 'desktop_usage_time_zone_known:u1'
-    assert value == {'time_zone': 'UTC'}
-
-
-def test_unsent_day_retried_later_is_accepted_but_impossible_dates_are_not():
-    today = datetime.now(timezone.utc).date()
-
-    def request(day):
-        return users_router.DesktopDailyUsageRequest(
-            date=day,
-            timezone='UTC',
-            client_device_id='macos_abc123',
-            watching_seconds=10,
-            listening_seconds=0,
-            proactive_cards_shown=0,
-            proactive_cards_acted=0,
-            ptt_turns=0,
-        )
-
-    assert request((today - timedelta(days=9)).isoformat())
-    # Future days, and the year a non-Gregorian system calendar would produce.
-    for day in ((today + timedelta(days=4)).isoformat(), f'{today.year + 543}-01-01', '1448-07-12'):
-        with pytest.raises(ValidationError):
-            request(day)

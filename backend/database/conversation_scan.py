@@ -1,6 +1,6 @@
 """Single-pass, snapshot-cursor conversation reader for bounded scans.
 
-People stats and speaker browsing walk the newest conversations. The retired
+Speaker browsing walks the newest conversations. The retired
 ``fetch_page(limit, offset)`` contract made each page restart an unbounded
 scan at the newest row and skip already-returned rows in Python, so a ten-page
 scan re-read the same prefix ten times (5,500 documents for 1,000 visible
@@ -33,7 +33,6 @@ from .conversations import (
 )
 from . import transcript_multipart
 from utils.observability.fallback import record_fallback
-from utils.people_stats import PEOPLE_STATS_SCAN_CAP
 from utils.other.list_budget import (
     LIST_READ_MIN_PAGE_SECONDS,
     ListReadBudget,
@@ -57,9 +56,6 @@ CONVERSATION_SCAN_SECONDS = 20.0
 # The speaker-browse recipe reads up to 1,000 visible rows in 50-row pages.
 SPEAKER_BROWSE_SCAN_CAP = 1000
 SPEAKER_BROWSE_BATCH = 50
-
-# The People-stats recipe pages the projected scan in 100-row reads.
-PEOPLE_STATS_BATCH = 100
 
 # Fields the People-stats scan reads: visibility predicates (discarded,
 # deleted, dream_duplicate_of), the lock gate, both transcript encodings plus
@@ -214,23 +210,6 @@ def iter_conversations(
             return
 
     return _scan()
-
-
-def people_stats_scan(
-    uid: str,
-    *,
-    budget: ListReadBudget,
-    firestore_client: Any = None,
-) -> Iterator[Dict[str, Any]]:
-    """The People-stats recipe: the projection below over the shared reader."""
-    return iter_conversations(
-        uid,
-        limit=PEOPLE_STATS_SCAN_CAP,
-        batch=PEOPLE_STATS_BATCH,
-        field_paths=PEOPLE_STATS_FIELD_PATHS,
-        budget=budget,
-        firestore_client=firestore_client,
-    )
 
 
 def speaker_browse_scan(

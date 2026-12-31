@@ -366,15 +366,6 @@ def _run_search_overview(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture
     assert len(capture.calls) == 2, f'expected the starred and folder count call sites, got {capture.calls}'
 
 
-def _run_people_stats(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
-    _stub(monkeypatch, users_router, 'get_people', lambda uid: [{'id': 'p1', 'name': 'Person'}])
-    trial(capture, users_router.get_all_people, include_speech_samples=False, include_stats=True, uid='u1')
-
-
-def _run_people_stats_recipe(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
-    trial(capture, conversation_scan.people_stats_scan, 'u1', budget=None)
-
-
 def _run_speaker_browse_recipe(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
     for discarded in _DISCARDED:
         for start, end in _DATE_PAIRS:
@@ -716,22 +707,6 @@ WITNESSES: dict[str, CallerWitness] = {
             2,
             _run_search_overview,
             abort=False,
-        ),
-        CallerWitness(
-            'routers/users.py:get_all_people:database.conversation_scan.people_stats_scan',
-            'database.conversation_scan.people_stats_scan',
-            'routers.users.people_stats_scan',
-            ('people-stats-recipe',),
-            1,
-            _run_people_stats,
-        ),
-        CallerWitness(
-            'database/conversation_scan.py:people_stats_scan:database.conversation_scan.iter_conversations',
-            'database.conversation_scan.iter_conversations',
-            'database.conversation_scan.iter_conversations',
-            ('people-stats',),
-            1,
-            _run_people_stats_recipe,
         ),
         CallerWitness(
             'routers/users.py:regenerate_daily_summary:database.conversations.get_conversations',

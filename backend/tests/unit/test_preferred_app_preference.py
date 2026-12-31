@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import pytest
-from fastapi import HTTPException
 
 from database import redis_db
 from routers import users as users_router
@@ -47,38 +46,6 @@ def test_clear_is_idempotent(monkeypatch):
     assert redis_db.get_user_preferred_app(UID) is None
 
 
-def test_delete_route_clears_for_the_caller(monkeypatch):
-    cleared: list[str] = []
-    monkeypatch.setattr(users_router, 'clear_user_preferred_app', cleared.append)
-
-    response = users_router.clear_preferred_app_for_user(uid=UID)
-
-    assert cleared == [UID]
-    assert response['status'] == 'ok'
-
-
-def test_delete_route_reports_a_store_failure(monkeypatch):
-    def fail(uid):
-        raise RuntimeError('redis down')
-
-    monkeypatch.setattr(users_router, 'clear_user_preferred_app', fail)
-
-    with pytest.raises(HTTPException) as exc:
-        users_router.clear_preferred_app_for_user(uid=UID)
-
-    assert exc.value.status_code == 500
-
-
-def test_delete_route_is_registered_beside_put():
-    methods = {
-        method
-        for route in users_router.router.routes
-        if getattr(route, 'path', None) == '/v1/users/preferences/app'
-        for method in getattr(route, 'methods', set())
-    }
-    assert {'PUT', 'DELETE'} <= methods
-
-
 def test_builtin_preference_persists_without_marketplace_install_and_omi_clears(monkeypatch):
     from utils.default_summary_template import DEFAULT_SUMMARY_APP_ID
 
@@ -93,5 +60,5 @@ def test_builtin_preference_persists_without_marketplace_install_and_omi_clears(
     assert response['status'] == 'ok'
     assert redis_db.get_user_preferred_app(UID) == DEFAULT_SUMMARY_APP_ID
 
-    users_router.clear_preferred_app_for_user(uid=UID)
+    redis_db.clear_user_preferred_app(uid=UID)
     assert redis_db.get_user_preferred_app(UID) is None

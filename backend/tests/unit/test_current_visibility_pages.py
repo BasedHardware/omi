@@ -50,14 +50,6 @@ def test_browse(checked, monkeypatch):
     assert result == ([('next', None)], False)
 
 
-def test_rating(checked, monkeypatch):
-    from routers import users
-
-    monkeypatch.setattr(users, 'get_conversation_summary_rating_score', lambda key: {'uid': 'u', 'value': 1})
-    monkeypatch.setattr(users.conversations_db, 'get_conversation_raw_snapshot', lambda *args, **kwargs: {'id': 'c'})
-    assert users.get_memory_summary_rating('c', 'u') == {'has_rating': False}
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize('checked_count', [0, 1])
 async def test_browse_checkpoint(monkeypatch, checked_count):

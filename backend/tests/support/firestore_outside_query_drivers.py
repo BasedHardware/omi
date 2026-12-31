@@ -9,7 +9,6 @@ from types import SimpleNamespace
 from tests.support.firestore_query_drivers import (
     FROZEN_LATER as T1,
     FROZEN_NOW as T0,
-    FROZEN_TODAY as D0,
     SHAPE_UID as UID,
     CallerProfile,
     CoveredByEntry,
@@ -600,12 +599,4 @@ _driver(
     base={'space_id': UID, 'entity_id': 'conversation-1'},
     profile='maintenance-lake-conversation-erasure',
     serving=False,
-)
-
-_driver(
-    'utils.memory.recap_review._source_successor',
-    base={'uid': UID},
-    domains={'memory_id': ['retired-memory', 'another-retired-memory']},
-    neutrals={'deadline': (None, 'RPC wall-time bound only; no query-shape change')},
-    profile='recap-learning-source-successor',
 )

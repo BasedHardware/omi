@@ -40,9 +40,6 @@ from tests.unit.fixtures.strict_firestore_transaction import (
     StrictFirestoreSnapshot,
     StrictFirestoreTransaction,
 )
-from tests.unit.test_conversation_scan import _people_client, _segments, _stored
-from utils.other.list_budget import ListReadBudget
-from utils.people_stats import collect_people_stats
 
 UID = 'test-uid'
 T0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -100,16 +97,6 @@ def _cache_key(path: str) -> str:
     return f'cache:{base64.b64encode(path.encode("utf-8")).decode("utf-8")}'
 
 
-def _budget(max_documents: int = 25000, seconds: float = 20.0, clock=None) -> ListReadBudget:
-    now = clock() if clock else 1000.0
-    return ListReadBudget(
-        deadline_monotonic=now + seconds,
-        max_documents=max_documents,
-        clock=clock or (lambda: now),
-        started_monotonic=now,
-    )
-
-
 @pytest.fixture
 def fake_redis(monkeypatch):
     now = [1000.0]
@@ -117,79 +104,6 @@ def fake_redis(monkeypatch):
     monkeypatch.setattr(redis_db, 'r', fake)
     monkeypatch.setattr(people_stats_cache, '_bounded_client', fake)
     return fake, now
-
-
-def _scan_docs(count: int = 1100) -> List[dict]:
-    return [_stored(f'c{i}', i) for i in range(count)]
-
-
-def test_repeated_route_calls_scan_once_then_serve_the_cache_hit(monkeypatch, fake_redis):
-    fake, _now = fake_redis
-    http, client = _people_client(monkeypatch, _scan_docs(1100))
-    params = {'include_stats': 'true', 'include_speech_samples': 'false'}
-
-    first = http.get('/v1/users/people', params=params)
-    assert first.status_code == 200
-    assert client.raw_reads == 1000
-    assert first.json()[0]['conversation_count'] == 1000
-
-    second = http.get('/v1/users/people', params=params)
-    assert second.status_code == 200
-    assert client.raw_reads == 1000
-    assert second.json() == first.json()
-
-
-def test_cache_hit_is_per_user_and_per_scan_cap(monkeypatch, fake_redis):
-    fake, _now = fake_redis
-    first_rows, first_pulled = _pull_counted([_conv('pA') for _ in range(3)])
-    first = collect_people_stats(first_rows, scan_cap=2, uid='u-a', budget=_budget())
-    assert first['pA']['conversation_count'] == 2
-    assert len(first_pulled) == 2
-
-    same_key_rows, same_key_pulled = _pull_counted([_conv('pA')])
-    same_key = collect_people_stats(same_key_rows, scan_cap=2, uid='u-a', budget=_budget())
-    assert same_key == first
-    assert same_key_pulled == []
-
-    other_user_rows, other_user_pulled = _pull_counted([_conv('pB')])
-    other_user = collect_people_stats(other_user_rows, scan_cap=2, uid='u-b', budget=_budget())
-    assert other_user['pB']['conversation_count'] == 1
-    assert len(other_user_pulled) == 1
-
-    other_cap_rows, other_cap_pulled = _pull_counted([_conv('pA') for _ in range(3)])
-    other_cap = collect_people_stats(other_cap_rows, scan_cap=3, uid='u-a', budget=_budget())
-    assert other_cap['pA']['conversation_count'] == 3
-    assert len(other_cap_pulled) == 3
-
-
-def test_route_without_include_stats_performs_no_cache_io(monkeypatch, fake_redis):
-    fake, _now = fake_redis
-    http, client = _people_client(monkeypatch, _scan_docs(0))
-    resp = http.get('/v1/users/people', params={'include_speech_samples': 'false'})
-    assert resp.status_code == 200
-    assert client.raw_reads == 0
-    assert fake.ops == []
-
-
-def test_entry_ttl_expiry_forces_a_rescan(monkeypatch, fake_redis):
-    fake, now = fake_redis
-    http, client = _people_client(monkeypatch, _scan_docs(3))
-    params = {'include_stats': 'true', 'include_speech_samples': 'false'}
-
-    assert http.get('/v1/users/people', params=params).status_code == 200
-    assert client.raw_reads == 3
-
-    now[0] += people_stats_cache.PEOPLE_STATS_ENTRY_TTL_SECONDS + 1
-    assert http.get('/v1/users/people', params=params).status_code == 200
-    assert client.raw_reads == 6
-
-
-def _conv(person_id: str, **extra):
-    return {
-        'started_at': T0,
-        'transcript_segments': _segments(person_id),
-        **extra,
-    }
 
 
 def _generation(fake, uid=UID):
@@ -200,24 +114,11 @@ def _seed_entry(fake, uid, generation, payload, cap=1000):
     fake.set(_cache_key(people_stats_cache._entry_path(uid, generation, cap)), json.dumps(payload), ex=60)
 
 
-def _pull_counted(rows):
-    pulled = []
-
-    def gen():
-        for row in rows:
-            pulled.append(row)
-            yield row
-
-    return gen(), pulled
-
-
 def test_empty_stats_map_is_a_legitimate_hit(monkeypatch, fake_redis):
     fake, _now = fake_redis
     generation = people_stats_cache.current_generation(UID)
     _seed_entry(fake, UID, generation, {'schema_version': 1, 'stats': {}})
-    rows, pulled = _pull_counted([_conv('p1')])
-    assert collect_people_stats(rows, uid=UID, budget=_budget()) == {}
-    assert pulled == []
+    assert people_stats_cache.read_people_stats_cache(UID, generation, 1000) == {}
 
 
 @pytest.mark.parametrize(
@@ -278,10 +179,7 @@ def test_corrupted_entry_is_a_clean_miss(monkeypatch, fake_redis, payload):
     fake, _now = fake_redis
     generation = people_stats_cache.current_generation(UID)
     _seed_entry(fake, UID, generation, payload)
-    rows, pulled = _pull_counted([_conv('p1')])
-    stats = collect_people_stats(rows, uid=UID, budget=_budget())
-    assert stats['p1']['conversation_count'] == 1
-    assert pulled != []
+    assert people_stats_cache.read_people_stats_cache(UID, generation, 1000) is None
 
 
 def test_oversized_entry_is_a_miss_and_oversized_result_is_not_stored(monkeypatch, fake_redis):
@@ -295,9 +193,7 @@ def test_oversized_entry_is_a_miss_and_oversized_result_is_not_stored(monkeypatc
         'stats': {'p' * 2000: {'conversation_count': 1, 'auto_conversation_count': 0, 'talk_seconds': 0.0}},
     }
     _seed_entry(fake, UID, generation, big)
-    rows, pulled = _pull_counted([_conv('p1')])
-    assert collect_people_stats(rows, uid=UID, budget=_budget())['p1']['conversation_count'] == 1
-    assert pulled != []
+    assert people_stats_cache.read_people_stats_cache(UID, generation, 1000) is None
 
     huge_stats = {
         f'p{i}': {
@@ -355,15 +251,6 @@ def test_naive_last_heard_at_restores_as_utc(monkeypatch, fake_redis):
     assert restored['p1']['last_heard_at'] == datetime(2026, 1, 5, 12, 30, tzinfo=timezone.utc)
 
 
-@pytest.mark.parametrize('op', ['get', 'set'])
-def test_redis_failures_fail_open_and_the_request_still_succeeds(monkeypatch, fake_redis, op):
-    fake, _now = fake_redis
-    fake.fail_ops.add(op)
-    rows = [_conv('p1')]
-    stats = collect_people_stats(iter(rows), uid=UID, budget=_budget())
-    assert stats['p1']['conversation_count'] == 1
-
-
 def test_redis_failure_on_generation_lookups_disables_cache_only(monkeypatch, fake_redis):
     fake, _now = fake_redis
     fake.fail_ops.update({'get', 'set'})
@@ -405,46 +292,29 @@ def test_invalid_stats_are_never_stored(monkeypatch, fake_redis):
         assert _cache_key(people_stats_cache._entry_path(UID, 'g1', 1000)) not in fake._store
 
 
-def test_truncated_scan_is_never_stored_and_the_next_call_rescans(monkeypatch, fake_redis):
-    fake, _now = fake_redis
-    budget = _budget(max_documents=2)
-    budget.mark_exhausted('documents')
-    collect_people_stats(iter([_conv('p1'), _conv('p1')]), uid=UID, budget=budget)
-    assert [key for key in fake._store if key.startswith('cache:')] == []
-    rows, pulled = _pull_counted([_conv('p1')])
-    assert collect_people_stats(rows, uid=UID, budget=_budget())['p1']['conversation_count'] == 1
-    assert pulled != []
-
-
-def test_invalidation_during_the_scan_retires_the_pending_write(monkeypatch, fake_redis):
+def test_late_write_to_invalidated_generation_is_unreachable(monkeypatch, fake_redis):
     fake, _now = fake_redis
     initial_generation = people_stats_cache.current_generation(UID)
     assert initial_generation is not None
     retired_path = _cache_key(people_stats_cache._entry_path(UID, initial_generation, 1000))
 
-    def gen():
-        yield _conv('p1')
-        invalidate_people_stats_cache(UID)
-        yield _conv('p2')
-
-    stats = collect_people_stats(gen(), uid=UID, budget=_budget())
-    assert stats['p1']['conversation_count'] == 1
+    invalidate_people_stats_cache(UID)
+    people_stats_cache.write_people_stats_cache(UID, initial_generation, 1000, {})
     generation = _generation(fake)
     assert generation != initial_generation
-    assert retired_path not in fake._store
+    assert retired_path in fake._store
     assert people_stats_cache.read_people_stats_cache(UID, generation, 1000) is None
 
 
 def test_invalidation_after_a_write_makes_the_entry_unreachable(monkeypatch, fake_redis):
     fake, _now = fake_redis
-    collect_people_stats(iter([_conv('p1')]), uid=UID, budget=_budget())
-    generation_before = _generation(fake)
+    generation_before = people_stats_cache.current_generation(UID)
+    people_stats_cache.write_people_stats_cache(UID, generation_before, 1000, {})
+    assert people_stats_cache.read_people_stats_cache(UID, generation_before, 1000) == {}
     invalidate_people_stats_cache(UID)
-    assert _generation(fake) != generation_before
-    rows, pulled = _pull_counted([_conv('p1'), _conv('p1')])
-    stats = collect_people_stats(rows, uid=UID, budget=_budget())
-    assert stats['p1']['conversation_count'] == 2
-    assert pulled != []
+    generation = _generation(fake)
+    assert generation != generation_before
+    assert people_stats_cache.read_people_stats_cache(UID, generation, 1000) is None
 
 
 def _apply_patch(row: dict, patch: dict) -> None:
@@ -1039,8 +909,7 @@ def test_redis_client_construction_failure_fails_open(monkeypatch):
     fallback_events = []
     monkeypatch.setattr(people_stats_cache, 'record_fallback', lambda **kwargs: fallback_events.append(kwargs))
 
-    stats = collect_people_stats(iter([_conv('p1')]), uid=UID, budget=_budget())
-    assert stats['p1']['conversation_count'] == 1
+    assert people_stats_cache.current_generation(UID) is None
     people_stats_cache.invalidate_people_stats_cache(UID)
     assert fallback_events
     assert all(event['to_mode'] == 'uncached' for event in fallback_events)

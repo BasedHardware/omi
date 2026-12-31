@@ -1,4 +1,4 @@
-"""Global-search support routes: recap search and the overview tile counts.
+"""Global-search overview tile counts.
 
 Hermetic: every Firestore read is patched at the router's module references or
 served by a MagicMock client injected into the database helpers.
@@ -17,8 +17,6 @@ import database.memories as memories_db
 import database.users as users_db
 from database.ports.folders import FolderEntity
 from routers import search as search_router
-from routers import users as users_router
-from utils.daily_summary_search import DAILY_SUMMARY_SEARCH_WINDOW, filter_daily_summaries
 
 
 def _client(router_module) -> TestClient:
@@ -26,96 +24,6 @@ def _client(router_module) -> TestClient:
     app.include_router(router_module.router)
     app.dependency_overrides[router_module.auth.get_current_user_uid] = lambda: 'uid1'
     return TestClient(app)
-
-
-def _summary(summary_id: str, date: str, **fields) -> dict:
-    return {'id': summary_id, 'date': date, 'headline': '', 'overview': '', **fields}
-
-
-SUMMARIES = [
-    _summary('s3', '2026-09-03', headline='Launch Day', overview='Shipped the mobile search screen.'),
-    _summary(
-        's2',
-        '2026-09-02',
-        headline='Quiet day',
-        highlights=[{'topic': 'Hiking', 'summary': 'Walked the coastal trail with Maya.'}],
-    ),
-    _summary(
-        's1',
-        '2026-09-01',
-        headline='Planning',
-        overview='Roadmap review for SEARCH.',
-        decisions_made=[{'decision': 'Ship the mobile build Friday'}],
-    ),
-]
-
-
-# --- recap search ---------------------------------------------------------
-
-
-def test_search_path_is_not_captured_as_summary_id():
-    get_one = MagicMock(return_value={'id': 'search'})
-    with patch.object(
-        users_router.daily_summaries_db, 'get_daily_summaries', MagicMock(return_value=SUMMARIES)
-    ) as get_list, patch.object(users_router.daily_summaries_db, 'get_daily_summary', get_one):
-        response = _client(users_router).get('/v1/users/daily-summaries/search', params={'query': 'launch'})
-
-    assert response.status_code == 200
-    assert [s['id'] for s in response.json()['summaries']] == ['s3']
-    get_one.assert_not_called()
-    get_list.assert_called_once_with('uid1', limit=DAILY_SUMMARY_SEARCH_WINDOW, offset=0)
-
-
-def test_summary_id_route_still_serves_other_ids():
-    with patch.object(
-        users_router.daily_summaries_db, 'get_daily_summary', MagicMock(return_value=_summary('abc', '2026-09-01'))
-    ):
-        response = _client(users_router).get('/v1/users/daily-summaries/abc')
-
-    assert response.status_code == 200
-    assert response.json()['id'] == 'abc'
-
-
-def test_search_matches_case_insensitively_across_readable_fields_newest_first():
-    with patch.object(users_router.daily_summaries_db, 'get_daily_summaries', MagicMock(return_value=SUMMARIES)):
-        client = _client(users_router)
-        by_overview = client.get('/v1/users/daily-summaries/search', params={'query': 'SeArCh'})
-        by_highlight = client.get('/v1/users/daily-summaries/search', params={'query': 'maya'})
-
-    assert [s['id'] for s in by_overview.json()['summaries']] == ['s3', 's1']
-    assert [s['id'] for s in by_highlight.json()['summaries']] == ['s2']
-    # Items keep the list endpoint's shape.
-    assert by_highlight.json()['summaries'][0]['highlights'][0]['topic'] == 'Hiking'
-
-
-def test_search_requires_every_term():
-    with patch.object(users_router.daily_summaries_db, 'get_daily_summaries', MagicMock(return_value=SUMMARIES)):
-        response = _client(users_router).get('/v1/users/daily-summaries/search', params={'query': 'mobile friday'})
-
-    # s3 mentions "mobile" but not "friday"; s1 has both (overview + decision).
-    assert [s['id'] for s in response.json()['summaries']] == ['s1']
-
-
-def test_search_respects_limit():
-    with patch.object(users_router.daily_summaries_db, 'get_daily_summaries', MagicMock(return_value=SUMMARIES)):
-        response = _client(users_router).get('/v1/users/daily-summaries/search', params={'query': 'search', 'limit': 1})
-
-    assert [s['id'] for s in response.json()['summaries']] == ['s3']
-
-
-def test_search_validates_query_and_limit():
-    with patch.object(users_router.daily_summaries_db, 'get_daily_summaries', MagicMock(return_value=SUMMARIES)):
-        client = _client(users_router)
-        assert client.get('/v1/users/daily-summaries/search', params={'query': ''}).status_code == 422
-        assert client.get('/v1/users/daily-summaries/search').status_code == 422
-        assert client.get('/v1/users/daily-summaries/search', params={'query': 'x', 'limit': 51}).status_code == 422
-        assert client.get('/v1/users/daily-summaries/search', params={'query': 'x', 'limit': 0}).status_code == 422
-
-
-def test_filter_ignores_blank_query_and_malformed_fields():
-    summaries = [_summary('a', '2026-09-01', headline=None, highlights='not-a-list', action_items=[None, {'x': 1}])]
-    assert filter_daily_summaries(summaries, '   ', 10) == []
-    assert filter_daily_summaries(summaries, 'anything', 10) == []
 
 
 # --- overview counts ------------------------------------------------------

@@ -42,8 +42,6 @@ from google.cloud import firestore
 
 import database._client as database_client
 import database.conversation_scan as conversation_scan
-import database.conversations as conversations_db
-import routers.users as users_router
 import routers.conversations as conversations_router
 import utils.other.endpoints as auth_endpoints
 import utils.encryption as encryption
@@ -64,7 +62,6 @@ from utils.other.list_budget import (
     resolve_list_read_budget_seconds,
     resolve_list_read_max_documents,
 )
-from utils.people_stats import aggregate_people_stats, collect_people_stats
 from utils.conversations.search import browse_conversations_by_speaker
 
 UID = 'u1'
@@ -337,16 +334,6 @@ def test_single_pass_scan_reads_1000_rows_across_10_bounded_queries():
     assert [query['cursor'] for query in client.queries] == [False] + [True] * 9
 
 
-def test_scan_stats_match_the_window_the_legacy_scan_covered():
-    docs = [_stored(f'c{i}', i) for i in range(1200)]
-    client = _StrictClient(UID, docs)
-    stats = collect_people_stats(
-        iter_conversations(UID, limit=1000, batch=100, budget=_budget(), firestore_client=client)
-    )
-    assert stats['p1']['conversation_count'] == 1000
-    assert client.raw_reads == 1000
-
-
 # ---------------------------------------------------------------------------
 # Visibility, cursors, and budgets
 # ---------------------------------------------------------------------------
@@ -371,10 +358,6 @@ def test_invisible_rows_advance_the_cursor_without_ending_the_scan():
     # server-side, the deleted tombstone streams and is skipped in Python.
     assert client.raw_reads == 5
     assert len(client.queries) == 3
-    # Aggregation excludes every invisible row: the tombstone and discarded row
-    # never arrive, and the yielded locked row is ignored by the aggregator.
-    stats = aggregate_people_stats(conversations)
-    assert stats['p1']['conversation_count'] == 3
 
 
 def test_dream_duplicate_capture_is_invisible_through_the_projected_scan():
@@ -386,8 +369,6 @@ def test_dream_duplicate_capture_is_invisible_through_the_projected_scan():
     client, conversations = _scan(docs, field_paths=PEOPLE_STATS_FIELD_PATHS, limit=10, batch=10)
     assert [c['id'] for c in conversations] == ['kept']
     assert client.raw_reads == 2
-    stats = aggregate_people_stats(conversations)
-    assert stats['p1']['conversation_count'] == 1
 
 
 def test_stats_reads_only_to_the_raw_budget_through_mostly_deleted_rows():
@@ -396,9 +377,9 @@ def test_stats_reads_only_to_the_raw_budget_through_mostly_deleted_rows():
     docs = [_stored('v0', 0)] + [_stored(f'd{i}', 1 + i, deleted=True) for i in range(2000)] + [_stored('v1', 2001)]
     budget = _budget(max_documents=2000)
     client = _StrictClient(UID, docs)
-    stats = collect_people_stats(iter_conversations(UID, limit=1000, batch=100, budget=budget, firestore_client=client))
+    rows = list(iter_conversations(UID, limit=1000, batch=100, budget=budget, firestore_client=client))
     assert client.raw_reads == 2000
-    assert stats['p1']['conversation_count'] == 1  # only v0; v1 is beyond the allowance
+    assert [row['id'] for row in rows] == ['v0']
     assert budget.truncated and budget.exhaustion_reason == 'documents'
 
 
@@ -530,9 +511,9 @@ def test_budget_exhaustion_closes_the_stream():
     assert client.streams_abandoned == 1
 
 
-def test_browse_and_collect_release_the_reader_when_they_stop_early():
+def test_browse_releases_the_reader_when_it_stops_early():
     # browse fills the requested page (2 matches > wanted=1) with the stream
-    # suspended mid-page and must close it; collect hits scan_cap the same way.
+    # suspended mid-page and must close it.
     docs = [_stored('m0', 0), _stored('m1', 1)] + [
         _stored(f'n{i}', 2 + i, transcript_segments=_segments('other')) for i in range(58)
     ]
@@ -546,13 +527,6 @@ def test_browse_and_collect_release_the_reader_when_they_stop_early():
     assert len(result['items']) == 1
     assert client.raw_reads == 2  # one match plus the lookahead, then close the stream
     assert client.streams_abandoned == 1
-
-    client2 = _StrictClient(UID, [_stored(f'c{i}', i) for i in range(10)])
-    stats = collect_people_stats(
-        iter_conversations(UID, limit=10, batch=10, budget=_budget(), firestore_client=client2), scan_cap=2
-    )
-    assert stats['p1']['conversation_count'] == 2
-    assert client2.streams_abandoned == 1
 
 
 def test_unrelated_rpc_errors_propagate():
@@ -618,7 +592,7 @@ def _encrypted_uncompressed(segments, uid: str) -> str:
 
 
 def test_projected_scan_matches_full_reads_across_storage_shapes():
-    """Stats over the PEOPLE_STATS_FIELD_PATHS projection equal stats over full reads.
+    """Projected transcripts match full reads.
 
     Covers standard compressed bytes, enhanced encrypted+compressed, enhanced
     legacy compressed bytes, uncompressed enhanced encrypted JSON, and legacy
@@ -692,19 +666,9 @@ def test_projected_scan_matches_full_reads_across_storage_shapes():
         },
     ]
 
-    expected = aggregate_people_stats([prepare_conversation_for_read(dict(doc), UID) for doc in stored])
-    assert expected['p1']['conversation_count'] == 4  # std + enh + enh-legacy-compressed + enh-plain
-    assert expected['p1']['talk_seconds'] == 8.0
-    assert expected['p1']['auto_conversation_count'] == 4
-    assert expected['p2']['conversation_count'] == 1  # receipt rewrote p1 -> p2
-    assert expected['p2']['auto_conversation_count'] == 0  # receipt clears the auto marker
-    assert expected['p3']['conversation_count'] == 2
-    assert expected['p3']['talk_seconds'] == 4.0
-    assert expected['p3']['auto_conversation_count'] == 1  # compressed auto + plain unmarked
-
+    expected = {doc['id']: prepare_conversation_for_read(dict(doc), UID)['transcript_segments'] for doc in stored}
     client, conversations = _scan(stored, field_paths=PEOPLE_STATS_FIELD_PATHS, limit=10, batch=2)
-    actual = aggregate_people_stats(conversations)
-    assert actual == expected
+    assert {row['id']: row['transcript_segments'] for row in conversations} == expected
 
     # The receipt read: person_id rewrote and the automatic-match marker cleared.
     receipted = next(c for c in conversations if c['id'] == 'receipted')
@@ -733,12 +697,9 @@ def test_manual_receipt_overrides_under_every_protection_level(level):
             'data_protection_level': level,
         },
     ]
-    expected = aggregate_people_stats([prepare_conversation_for_read(dict(doc), UID) for doc in stored])
+    expected = {doc['id']: prepare_conversation_for_read(dict(doc), UID)['transcript_segments'] for doc in stored}
     _client, conversations = _scan(stored, field_paths=PEOPLE_STATS_FIELD_PATHS, limit=10, batch=1)
-    actual = aggregate_people_stats(conversations)
-    assert actual == expected
-    assert actual['p2']['conversation_count'] == 1
-    assert actual['p2']['talk_seconds'] == 2.0
+    assert {row['id']: row['transcript_segments'] for row in conversations} == expected
     segment = conversations[0]['transcript_segments'][0]
     assert segment['person_id'] == 'p2' and segment['speaker_match_source'] is None
 
@@ -907,89 +868,8 @@ def test_browse_scan_cap_and_budget_truncation_both_report_more():
 
 
 # ---------------------------------------------------------------------------
-# Route-level wiring: people stats and speaker browse under TestClient
+# Route-level wiring: speaker browse under TestClient
 # ---------------------------------------------------------------------------
-
-
-def _people_client(monkeypatch, docs, *, people=None, tick=None, budget=None):
-    monkeypatch.setattr(
-        users_router,
-        'get_people',
-        lambda uid: people if people is not None else [{'id': 'p1', 'name': 'Ann'}],
-    )
-    client = _StrictClient('test-uid', docs, tick=tick)
-    monkeypatch.setattr(conversation_scan, 'get_firestore_client', lambda: client)
-    if budget is not None:
-        monkeypatch.setattr(users_router, 'conversation_scan_budget', lambda *a, **k: budget)
-    app = FastAPI()
-    app.include_router(users_router.router)
-    app.dependency_overrides[users_router.auth.get_current_user_uid] = lambda: 'test-uid'
-    return TestClient(app, raise_server_exceptions=False), client
-
-
-def test_people_route_returns_stats(monkeypatch):
-    http, client = _people_client(monkeypatch, [_stored('c0', 0)])
-    resp = http.get('/v1/users/people', params={'include_stats': 'true', 'include_speech_samples': 'false'})
-    assert resp.status_code == 200
-    body = resp.json()
-    assert body[0]['conversation_count'] == 1
-    assert body[0]['talk_seconds'] == 2.0
-    assert OMI_LIST_TRUNCATED_HEADER not in resp.headers
-    assert client.queries and all(q['limit'] for q in client.queries)
-
-
-def test_people_route_marks_truncated_when_document_budget_runs_out(monkeypatch):
-    monkeypatch.setenv('OMI_LIST_READ_MAX_DOCUMENTS', '1')
-    http, client = _people_client(monkeypatch, [_stored(f'c{i}', i) for i in range(5)])
-    resp = http.get('/v1/users/people', params={'include_stats': 'true', 'include_speech_samples': 'false'})
-    assert resp.status_code == 200
-    assert resp.headers[OMI_LIST_TRUNCATED_HEADER] == 'true'
-    # The partial stats still shipped.
-    assert resp.json()[0]['conversation_count'] == 1
-
-
-def test_people_route_marks_truncated_when_the_deadline_passes(monkeypatch):
-    monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '0')
-    http, _client_fake = _people_client(monkeypatch, [_stored('c0', 0)])
-    resp = http.get('/v1/users/people', params={'include_stats': 'true', 'include_speech_samples': 'false'})
-    assert resp.status_code == 200
-    assert resp.headers[OMI_LIST_TRUNCATED_HEADER] == 'true'
-    assert resp.json()[0]['conversation_count'] == 0
-
-
-def test_people_route_scans_past_tombstones_to_the_raw_budget(monkeypatch):
-    # Default stats scan against >2,000 raw rows (mostly deleted): reads
-    # exactly the 2,000-document ceiling, ships the honest prefix, header set.
-    monkeypatch.delenv('OMI_LIST_READ_MAX_DOCUMENTS', raising=False)
-    monkeypatch.delenv('OMI_LIST_READ_BUDGET_SECONDS', raising=False)
-    docs = [_stored('v0', 0)] + [_stored(f'd{i}', 1 + i, deleted=True) for i in range(2000)] + [_stored('v1', 2001)]
-    http, client = _people_client(monkeypatch, docs)
-    resp = http.get('/v1/users/people', params={'include_stats': 'true', 'include_speech_samples': 'false'})
-    assert resp.status_code == 200
-    assert client.raw_reads == 2000
-    assert resp.headers[OMI_LIST_TRUNCATED_HEADER] == 'true'
-    assert resp.json()[0]['conversation_count'] == 1
-
-
-def test_people_route_returns_the_prefix_when_the_deadline_hits_mid_scan(monkeypatch):
-    # Each streamed row costs 5s on the injected clock; the 12s deadline lands
-    # on the third row, so the route ships the two-row prefix with truncation.
-    clock_now = [1000.0]
-    budget = ListReadBudget(
-        deadline_monotonic=1012.0,
-        max_documents=2000,
-        clock=lambda: clock_now[0],
-        started_monotonic=1000.0,
-    )
-    docs = [_stored(f'c{i}', i) for i in range(5)]
-    http, _client = _people_client(
-        monkeypatch, docs, tick=lambda: clock_now.__setitem__(0, clock_now[0] + 5.0), budget=budget
-    )
-    resp = http.get('/v1/users/people', params={'include_stats': 'true', 'include_speech_samples': 'false'})
-    assert resp.status_code == 200
-    assert resp.headers[OMI_LIST_TRUNCATED_HEADER] == 'true'
-    assert budget.exhaustion_reason == 'deadline'
-    assert resp.json()[0]['conversation_count'] == 2
 
 
 def _speaker_client(monkeypatch, docs, budget=None):

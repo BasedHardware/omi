@@ -1,48 +1,7 @@
 import asyncio
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from pydantic import ValidationError
-
-from routers.users import ButtonEventRequest, post_developer_button_event
-
-
-@pytest.mark.asyncio
-async def test_button_event_route_forwards_validated_contract():
-    body = ButtonEventRequest.model_validate(
-        {
-            'button_event': 'double_tap',
-            'device_id': 'omi-1',
-            'event_id': 'a02765ac-c962-4118-bfcc-a06c0d7750d9',
-            'timestamp': '2026-08-21T04:15:00Z',
-            'session_id': 'session-1',
-        }
-    )
-
-    with patch('routers.users.button_event_webhook', new_callable=AsyncMock) as mock_webhook:
-        response = await post_developer_button_event(body, uid='uid-1')
-
-    assert response == {'status': 'ok'}
-    mock_webhook.assert_awaited_once_with(
-        'uid-1',
-        button_event='double_tap',
-        device_id='omi-1',
-        event_id='a02765ac-c962-4118-bfcc-a06c0d7750d9',
-        timestamp='2026-08-21T04:15:00+00:00',
-        session_id='session-1',
-    )
-
-
-def test_button_event_contract_rejects_naive_timestamp():
-    with pytest.raises(ValidationError):
-        ButtonEventRequest.model_validate(
-            {
-                'button_event': 'single_tap',
-                'device_id': 'omi-1',
-                'event_id': 'a02765ac-c962-4118-bfcc-a06c0d7750d9',
-                'timestamp': '2026-08-21T04:15:00',
-            }
-        )
 
 
 @pytest.mark.asyncio

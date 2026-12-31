@@ -255,7 +255,6 @@ redis_stub.try_acquire_user_platform_write_lock = MagicMock(return_value=True)
 # ---------------------------------------------------------------------------
 import database.users as users_db  # noqa: E402
 import database.chat as chat_db  # noqa: E402
-import database.action_items as action_items_db  # noqa: E402
 import database.llm_usage as llm_usage_db  # noqa: E402
 import database.staged_tasks as staged_tasks_db  # noqa: E402
 
@@ -278,11 +277,6 @@ import routers.staged_tasks as staged_router  # noqa: E402
 
 # Cannot import routers.users directly — it pulls in database.conversations
 # which has heavy deps. Mirror the models here and verify parity via AST test below.
-
-
-class UpdateNotificationSettingsRequest(BaseModel):
-    enabled: bool | None = None
-    frequency: int | None = Field(None, ge=0, le=5)
 
 
 class RecordLlmUsageBucketRequest(BaseModel):
@@ -348,22 +342,6 @@ class TestRateMessageRequestValidation:
     def test_rating_none_passes(self):
         r = RateMessageRequest(rating=None)
         assert r.rating is None
-
-
-class TestUpdateNotificationSettingsValidation:
-    def test_frequency_6_fails(self):
-        """UpdateNotificationSettingsRequest with frequency=6 (max is 5) should fail."""
-        with pytest.raises(ValidationError) as exc_info:
-            UpdateNotificationSettingsRequest(frequency=6)
-        assert 'frequency' in str(exc_info.value)
-
-    def test_frequency_5_passes(self):
-        r = UpdateNotificationSettingsRequest(frequency=5)
-        assert r.frequency == 5
-
-    def test_frequency_0_passes(self):
-        r = UpdateNotificationSettingsRequest(frequency=0)
-        assert r.frequency == 0
 
 
 class TestRecordDesktopLlmUsageValidation:
@@ -1940,25 +1918,6 @@ class TestFocusStatsWireCompat:
 
 class TestModelParity:
     """Verify inline test models match the real router models via AST."""
-
-    def test_notification_settings_fields_match_source(self):
-        """Inline UpdateNotificationSettingsRequest matches routers/users.py definition."""
-        import ast
-
-        source = (BACKEND_DIR / 'routers' / 'users.py').read_text(encoding='utf-8')
-        tree = ast.parse(source)
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ClassDef) and node.name == 'UpdateNotificationSettingsRequest':
-                field_names = [
-                    stmt.target.id
-                    for stmt in node.body
-                    if isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name)
-                ]
-                break
-        else:
-            pytest.fail("UpdateNotificationSettingsRequest not found in routers/users.py")
-        expected = [f.alias or name for name, f in UpdateNotificationSettingsRequest.model_fields.items()]
-        assert set(field_names) == set(expected), f"Field mismatch: source={field_names} test={expected}"
 
     def test_llm_usage_fields_match_source(self):
         """Inline RecordLlmUsageBucketRequest matches routers/users.py definition."""

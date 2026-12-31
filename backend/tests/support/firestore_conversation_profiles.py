@@ -7,7 +7,6 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
-from database.conversation_scan import PEOPLE_STATS_FIELD_PATHS
 from tests.support.firestore_query_drivers import CallerProfile, FROZEN_LATER, FROZEN_NOW
 
 TARGETS = frozenset(
@@ -17,7 +16,6 @@ TARGETS = frozenset(
     }
     | {
         'database.conversation_scan.iter_conversations',
-        'database.conversation_scan.people_stats_scan',
         'database.conversation_scan.speaker_browse_scan',
     }
 )
@@ -92,13 +90,6 @@ WITHOUT_PHOTOS_PROFILES = (
 
 SCAN_PROFILES = (
     _scan_profile(
-        'people-stats',
-        include_discarded=[False],
-        start_date=[None],
-        end_date=[None],
-        field_paths=[PEOPLE_STATS_FIELD_PATHS],
-    ),
-    _scan_profile(
         'speaker-search-fallback',
         include_discarded=[False, True],
         start_date=[None, FROZEN_NOW],
@@ -107,10 +98,7 @@ SCAN_PROFILES = (
     ),
 )
 
-# The recipe helpers' own parameter surface: people_stats_scan carries no
-# caller-facing filter dims; speaker_browse_scan forwards only the filter args.
 RECIPE_PROFILES = (
-    _scan_profile('people-stats-recipe'),
     _scan_profile(
         'speaker-search-fallback-recipe',
         include_discarded=[False, True],
@@ -210,8 +198,7 @@ PROFILES = {
     'database.conversations.get_conversations_count': COUNT_PROFILES,
     'database.conversations.get_conversations_without_photos': WITHOUT_PHOTOS_PROFILES,
     'database.conversation_scan.iter_conversations': SCAN_PROFILES,
-    'database.conversation_scan.people_stats_scan': (RECIPE_PROFILES[0],),
-    'database.conversation_scan.speaker_browse_scan': (RECIPE_PROFILES[1],),
+    'database.conversation_scan.speaker_browse_scan': RECIPE_PROFILES,
 }
 
 

@@ -5,7 +5,7 @@ from pydantic import TypeAdapter
 
 from routers.apps import UnapprovedPublicAppResponse
 from routers.mcp import McpScreenActivitySummaryResponse
-from routers.users import AIUserProfileResponse, AssistantSettingsResponse
+from routers.users import AIUserProfileResponse
 
 
 def test_ai_profile_response_preserves_missing_profile_null():
@@ -21,18 +21,6 @@ def test_ai_profile_response_serves_stored_timestamp_and_preserves_client_string
         profile = AIUserProfileResponse.model_validate({'generated_at': stored, 'profile_text': 'example'})
         assert profile.model_dump(mode='json')['generated_at'] == expected
         assert profile.profile_text == 'example'
-
-
-def test_assistant_settings_response_keeps_forward_compatible_sections():
-    response = AssistantSettingsResponse.model_validate(
-        {
-            'focus': {'enabled': True},
-            'update_channel': 'beta',
-            'future_section': {'enabled': False, 'threshold': 3},
-        }
-    )
-
-    assert response.model_dump()['future_section'] == {'enabled': False, 'threshold': 3}
 
 
 def test_unapproved_public_app_response_tolerates_legacy_partial_docs():

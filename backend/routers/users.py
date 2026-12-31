@@ -1,5 +1,5 @@
-"""User-account HTTP surface: profile, onboarding, people/contacts, webhooks,
-tokens, geolocation, and the account-deletion wipe runner.
+"""User-account HTTP surface: profile, onboarding, webhooks,
+tokens, subscriptions, and the account-deletion wipe runner.
 
 The OIDC-posted wipe endpoint is the sole wipe executor in production (startup
 rejects inline or incomplete dispatch), so destructive-lifecycle invariants
@@ -12,18 +12,15 @@ from utils.conversations.retry_unreadable import retry_if_unreadable
 from utils.conversations.layer import read_live_product
 import re
 import uuid
-from typing import Annotated, List, Dict, Any, Literal, Union, Optional
+from typing import Annotated, List, Dict, Any, Union, Optional
 import functools
-import hashlib
-import os
 import asyncio
 
 import pytz
 from google.api_core.exceptions import DeadlineExceeded, ServiceUnavailable
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
-from fastapi.responses import JSONResponse, StreamingResponse
-from google.api_core.exceptions import NotFound
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from database import (
     conversations as conversations_db,
@@ -32,7 +29,6 @@ from database import (
     notifications as notification_db,
     daily_summaries as daily_summaries_db,
     llm_usage as llm_usage_db,
-    people as people_db,
     recurring_voice_privacy,
     rpc_deadline,
     users as users_db,
@@ -53,30 +49,19 @@ from database.app_review_config import should_hide_subscription_ui
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from database.webhook_health import record_dev_webhook_success
 from database.conversation_markers import ConversationMarkersUnavailable
-from database.conversation_scan import conversation_scan_budget, people_stats_scan
 from database.conversations import get_in_progress_conversation, get_conversation
 from database.redis_db import (
-    cache_user_geolocation,
-    get_cached_user_geolocation,
-    refresh_user_geolocation_ttl,
-    set_user_webhook_db,
     set_user_webhook_url_only_db,
-    get_user_webhook_db,
     disable_user_webhook_db,
     enable_user_webhook_db,
-    user_webhook_status_db,
     set_user_preferred_app,
-    clear_user_preferred_app,
     set_user_data_protection_level,
     get_generic_cache,
     release_generic_cache,
     set_generic_cache,
-    store_daily_summary_to_uid,
-    remove_daily_summary_to_uid,
 )
 
 from utils.storefront_copy import format_money
-from utils.chat_rating_triage import extract_rating_triage_fields, normalize_rating_reason
 from database.users import (
     claim_deletion_wipe_for_task,
     resolve_deletion_wipe_job_id,
@@ -93,23 +78,18 @@ from config import prepaid_code_redeem as prepaid_code_config
 from config import shopify_prepaid_grant as shopify_grant_config
 from utils import shopify_prepaid_grants, subscription_mutation
 import database.play_subscriptions as play_subscriptions_db
-from config.daily_summary_depth import DEFAULT_DAILY_SUMMARY_DEPTH, DailySummaryDepth
+from config.daily_summary_depth import DailySummaryDepth
 from utils.sync.held_audio_summary import attach_subscription_batch_held_audio, attach_subscription_held_audio
 from config.stt_cap_dispatch import any_execution_admission_enabled as funded_processing_enabled
 from utils.generated_compute import require_generated_compute, generated_compute_configured
 from models.users import PlayBillingConfig, ProcessingBacklog
 from config.stt_provider_policy import supports_live_multilingual_mode
 from utils.user_language import normalize_user_language
-from utils.feedback import record_chat_message_feedback
-from utils.product_metrics import sanitize_app_build
 from utils.marketplace_reviewers import is_marketplace_reviewer
 from database.users import *
-from models.conversation import Conversation
-from models.geolocation import Geolocation, GeolocationInput, validated_geolocation_or_none
 from utils.conversations import deletion_batch_purge
 from utils.conversations.factory import deserialize_conversation, deserialize_conversations
 from utils.conversations.outgoing import ask_again_if_unread
-from models.other import Person, CreatePerson
 from typing import Optional
 from datetime import datetime, time, timedelta
 
@@ -192,32 +172,21 @@ from utils.other.notifications import (
     local_day_start,
 )
 from models.notification_message import NotificationMessage
-from models.daily_summary import DailySummariesResponse, DailySummaryResponse
-from utils.daily_summary_search import DAILY_SUMMARY_SEARCH_WINDOW, filter_daily_summaries
+from models.daily_summary import DailySummaryResponse
 from utils.daily_summary_validation import (
     DailySummaryUnavailable,
-    read_daily_summary_page,
     require_daily_summary,
-    validate_daily_summaries,
 )
 from utils.other.daily_recap import delivery_allowed as daily_summary_delivery_allowed
 from utils.memory.learned_today import memories_learned_payload, memory_review_card_block
-from utils.memory.recap_review import refresh_recap_learning_refs
 from utils.other import endpoints as auth
 from utils.other import recap_window
-from utils.other.list_budget import finish_list_budget
 from utils.billing_reads import billing_read_budget, read_billing_db, read_billing_stripe, run_billing_read, stripe_read
 from utils.other.storage import (
     delete_all_conversation_recordings,
-    get_speech_sample_signed_urls,
-    delete_user_person_speech_samples,
-    delete_user_person_speech_sample,
 )
-from utils.people_stats import apply_people_stats, collect_people_stats
-from utils.webhooks import button_event_webhook, webhook_first_time_setup
 from utils.byok import (
     get_byok_key,
-    has_byok_keys,
     invalidate_byok_state_cache,
     peppered_fingerprint,
 )
@@ -257,18 +226,6 @@ class UserStatusResponse(BaseModel):
     message: Optional[str] = None
 
 
-class UserWebhooksStatusResponse(BaseModel):
-    audio_bytes: bool
-    memory_created: bool
-    realtime_transcript: bool
-    day_summary: bool
-    button_event: bool = False
-
-
-class UserWebhookUrlResponse(BaseModel):
-    url: Optional[str] = None
-
-
 class UserDataExportResponse(BaseModel):
     profile: Dict[str, Any] = Field(default_factory=dict)
     conversations: List[Dict[str, Any]] = Field(default_factory=list)
@@ -297,42 +254,9 @@ class UserLanguageUpdateResponse(UserStatusResponse):
     single_language_mode: bool
 
 
-class MemorySummaryRatingResponse(BaseModel):
-    has_rating: bool
-    rating: Optional[int] = None
-
-
 class DailySummaryTestResponse(UserStatusResponse):
     summary_id: str
     conversations_count: int
-
-
-class PendantStopFeedbackRequest(BaseModel):
-    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
-
-    reason: Literal[
-        'uncomfortable_to_wear',
-        'forgot_or_no_habit',
-        'charging_is_a_hassle',
-        'not_useful_enough',
-        'device_problem',
-        'other',
-        'note_only',
-    ]
-    details: Annotated[str, Field(min_length=1, max_length=4000)]
-    days_without_connection: Annotated[int, Field(strict=True, ge=3, le=100_000_000)]
-
-
-@router.post('/v1/users/pendant-stop-feedback', tags=['v1'], status_code=204)
-def submit_pendant_stop_feedback(
-    data: PendantStopFeedbackRequest,
-    uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, 'memories:modify')),
-):
-    """Store the optional note on the authenticated user's existing profile."""
-    try:
-        users_db.set_user_pendant_stop_feedback(uid, data.reason, data.details, data.days_without_connection)
-    except NotFound as exc:
-        raise HTTPException(status_code=404, detail='User profile not found') from exc
 
 
 # response_model omitted: include_in_schema=False Cloud Tasks handler; JSONResponse
@@ -505,40 +429,6 @@ async def run_conversation_batch_purge(
     return JSONResponse(status_code=200, content={'status': 'done', 'outcome': outcome})
 
 
-@router.patch('/v1/users/geolocation', tags=['v1'], response_model=UserStatusResponse)
-def set_user_geolocation(geolocation: GeolocationInput, uid: str = Depends(auth.get_current_user_uid)):
-    validated_geolocation = validated_geolocation_or_none(geolocation)
-    if validated_geolocation is None:
-        # Preserve the released endpoint's success-shaped input contract while
-        # ensuring out-of-range coordinates cannot enter the cache or any provider path.
-        return {'status': 'ok', 'message': 'Location ignored because its coordinates are invalid.'}
-
-    last_location_data = get_cached_user_geolocation(uid)
-    if last_location_data:
-        try:
-            last_location = Geolocation(**last_location_data)
-
-            last_lat = round(last_location.latitude, 4)
-            last_lon = round(last_location.longitude, 4)
-            new_lat = round(validated_geolocation.latitude, 4)
-            new_lon = round(validated_geolocation.longitude, 4)
-
-            # Only update if location has changed up to 4 decimal places
-            if last_lat == new_lat and last_lon == new_lon:
-                refresh_user_geolocation_ttl(uid)
-                return {'status': 'ok', 'message': 'Location not changed significantly.'}
-
-            cache_user_geolocation(uid, validated_geolocation.model_dump())
-        except Exception as e:
-            logger.error(f"Error processing geolocation update, caching new location anyway. Error: {e}")
-            cache_user_geolocation(uid, validated_geolocation.model_dump())
-    else:
-        # No previous location, so cache the new one
-        cache_user_geolocation(uid, validated_geolocation.model_dump())
-
-    return {'status': 'ok'}
-
-
 # ***********************************************
 # ************* DEVELOPER WEBHOOKS **************
 # ***********************************************
@@ -548,22 +438,11 @@ class SetUserWebhookUrlRequest(BaseModel):
     url: str
 
 
-@router.post('/v1/users/developer/webhook/{wtype}', tags=['v1'], response_model=UserStatusResponse)
-def set_user_webhook_endpoint(
-    wtype: WebhookType, data: SetUserWebhookUrlRequest, uid: str = Depends(auth.get_current_user_uid)
-):
-    return _write_user_webhook(wtype, data, uid, enable_on_save=True)
-
-
 @router.put('/v1/users/developer/webhook/{wtype}', tags=['v1'], response_model=UserStatusResponse)
 def update_user_webhook_endpoint(
     wtype: WebhookType, data: SetUserWebhookUrlRequest, uid: str = Depends(auth.get_current_user_uid)
 ):
     """Update the URL without implicitly enabling delivery; the explicit switch owns that state."""
-    return _write_user_webhook(wtype, data, uid, enable_on_save=False)
-
-
-def _write_user_webhook(wtype, data, uid, *, enable_on_save):
     url = data.url
     # Reject a non-public target at configuration time, so an internal/loopback/metadata address
     # is a 400 here rather than an SSRF from the backend's network position at delivery time.
@@ -576,26 +455,9 @@ def _write_user_webhook(wtype, data, uid, *, enable_on_save):
             # validator raises it for a malformed URL (e.g. an invalid IPv6 literal) — both are a
             # bad configuration, so answer 400 rather than letting it escape as a 500.
             raise HTTPException(status_code=400, detail='Webhook URL must be a valid public http(s) address')
-    if enable_on_save:
-        set_user_webhook_db(uid, wtype, url)
-    else:
-        set_user_webhook_url_only_db(uid, wtype, url)
-    if not webhook_url_from_setting(wtype, url):
+    set_user_webhook_url_only_db(uid, wtype, url)
+    if not target:
         disable_user_webhook_db(uid, wtype)
-    elif enable_on_save:
-        enable_user_webhook_db(uid, wtype)
-        record_dev_webhook_success(uid, wtype)
-    return {'status': 'ok'}
-
-
-@router.get('/v1/users/developer/webhook/{wtype}', tags=['v1'], response_model=UserWebhookUrlResponse)
-def get_user_webhook_endpoint(wtype: WebhookType, uid: str = Depends(auth.get_current_user_uid)):
-    return {'url': get_user_webhook_db(uid, wtype)}
-
-
-@router.post('/v1/users/developer/webhook/{wtype}/disable', tags=['v1'], response_model=UserStatusResponse)
-def disable_user_webhook_endpoint(wtype: WebhookType, uid: str = Depends(auth.get_current_user_uid)):
-    disable_user_webhook_db(uid, wtype)
     return {'status': 'ok'}
 
 
@@ -606,64 +468,9 @@ def enable_user_webhook_endpoint(wtype: WebhookType, uid: str = Depends(auth.get
     return {'status': 'ok'}
 
 
-class ButtonEventRequest(BaseModel):
-    button_event: Literal['single_tap', 'double_tap', 'long_tap']
-    device_id: str = Field(min_length=1, max_length=128)
-    event_id: uuid.UUID = Field(description='Stable id for the physical gesture across retries')
-    timestamp: AwareDatetime
-    session_id: Optional[str] = Field(default=None, min_length=1, max_length=128)
-
-
-@router.post('/v1/users/developer/button-event', tags=['v1'], response_model=UserStatusResponse)
-async def post_developer_button_event(body: ButtonEventRequest, uid: str = Depends(auth.get_current_user_uid)):
-    """App → backend forward of an opt-in hardware button gesture (#11719)."""
-    await button_event_webhook(
-        uid,
-        button_event=body.button_event,
-        device_id=body.device_id,
-        event_id=str(body.event_id),
-        timestamp=body.timestamp.isoformat(),
-        session_id=body.session_id,
-    )
-    return {'status': 'ok'}
-
-
-@router.get('/v1/users/developer/webhooks/status', tags=['v1'], response_model=UserWebhooksStatusResponse)
-def get_user_webhooks_status(uid: str = Depends(auth.get_current_user_uid)):
-    # This only happens the first time because the user_webhook_status_db function will return None for existing users
-    audio_bytes = user_webhook_status_db(uid, WebhookType.audio_bytes)
-    if audio_bytes is None:
-        audio_bytes = webhook_first_time_setup(uid, WebhookType.audio_bytes)
-    memory_created = user_webhook_status_db(uid, WebhookType.memory_created)
-    if memory_created is None:
-        memory_created = webhook_first_time_setup(uid, WebhookType.memory_created)
-    realtime_transcript = user_webhook_status_db(uid, WebhookType.realtime_transcript)
-    if realtime_transcript is None:
-        realtime_transcript = webhook_first_time_setup(uid, WebhookType.realtime_transcript)
-    day_summary = user_webhook_status_db(uid, WebhookType.day_summary)
-    if day_summary is None:
-        day_summary = webhook_first_time_setup(uid, WebhookType.day_summary)
-    button_event = user_webhook_status_db(uid, WebhookType.button_event)
-    if button_event is None:
-        button_event = webhook_first_time_setup(uid, WebhookType.button_event)
-    return {
-        'audio_bytes': audio_bytes,
-        'memory_created': memory_created,
-        'realtime_transcript': realtime_transcript,
-        'day_summary': day_summary,
-        'button_event': button_event,
-    }
-
-
 # *************************************************
 # ************* RECORDING PERMISSION **************
 # *************************************************
-
-
-@router.post('/v1/users/store-recording-permission', tags=['v1'], response_model=UserStatusResponse)
-def store_recording_permission(value: bool, uid: str = Depends(auth.get_current_user_uid)):
-    set_user_store_recording_permission(uid, value)
-    return {'status': 'ok'}
 
 
 @router.delete('/v1/users/store-recording-permission', tags=['v1'], response_model=UserStatusResponse)
@@ -691,26 +498,6 @@ def get_onboarding_state(uid: str = Depends(auth.get_current_user_uid)):
         'acquisition_source': state.get('acquisition_source', ''),
         'device_onboarding_completed': state.get('device_onboarding_completed', False),
     }
-
-
-class OnboardingStateUpdate(BaseModel):
-    completed: Optional[bool] = None
-    acquisition_source: Optional[str] = None
-    device_onboarding_completed: Optional[bool] = None
-
-
-@router.patch('/v1/users/onboarding', tags=['v1'], response_model=UserStatusResponse)
-def update_onboarding_state(data: OnboardingStateUpdate, uid: str = Depends(auth.get_current_user_uid)):
-    """Update the user's onboarding state."""
-    updates = {}
-    if data.completed is not None:
-        updates['completed'] = data.completed
-    if data.acquisition_source is not None:
-        updates['acquisition_source'] = data.acquisition_source
-    if data.device_onboarding_completed is not None:
-        updates['device_onboarding_completed'] = data.device_onboarding_completed
-    set_user_onboarding_state(uid, updates)
-    return {'status': 'ok'}
 
 
 # *************************************************
@@ -757,131 +544,6 @@ def resume_recurring_voice_privacy(_retry_count: int = Depends(verify_cloud_task
 # ****************************************
 
 
-# Person photo deferred — see models.other.Person (no photo field / storage yet).
-@router.post('/v1/users/people', tags=['v1'], response_model=Person)
-def get_or_create_person(data: CreatePerson, uid: str = Depends(auth.get_current_user_uid)):
-    """Create a new person or return existing one with same name (idempotent by name).
-
-    This enables backward compatibility: old apps can call this API and get the
-    same person that backend already created, preventing duplicates.
-    """
-    # Check if person with same name already exists
-    existing_person = get_person_by_name(uid, data.name)
-    if existing_person:
-        return existing_person
-
-    # Create new person unless a concurrent or retried request with this name just did
-    person_data = {
-        'id': str(uuid.uuid4()),
-        'name': data.name,
-        'created_at': datetime.now(timezone.utc),
-        'updated_at': datetime.now(timezone.utc),
-    }
-    return people_db.get_or_create_person_by_name(uid, person_data).model_dump(exclude_unset=True)
-
-
-@router.get('/v1/users/people/{person_id}', tags=['v1'], response_model=Person)
-def get_single_person(
-    person_id: str, include_speech_samples: bool = False, uid: str = Depends(auth.get_current_user_uid)
-):
-    person = get_person(uid, person_id)
-    if not person:
-        raise HTTPException(status_code=404, detail="Person not found")
-    # A malformed/legacy doc (e.g. missing the required name) must read as not-found, not 500:
-    # the list endpoint already skips these via Person.deserialize_many_safe (#8264).
-    people = Person.deserialize_many_safe([person])
-    if not people:
-        raise HTTPException(status_code=404, detail="Person not found")
-    person = people[0]
-    if include_speech_samples:
-        # Convert stored GCS paths to signed URLs
-        stored_paths = person.speech_samples
-        person.speech_samples = get_speech_sample_signed_urls(stored_paths)
-    return person
-
-
-@router.get('/v1/users/people', tags=['v1'], response_model=List[Person])
-def get_all_people(
-    include_speech_samples: bool = True,
-    include_stats: bool = False,
-    uid: str = Depends(auth.get_current_user_uid),
-    request: Request = None,  # type: ignore[assignment]
-    response: Response = None,  # type: ignore[assignment]
-):
-    logger.info(f'get_all_people {include_speech_samples}')
-    budget = conversation_scan_budget(request, route='people-stats') if include_stats else None
-    people = Person.deserialize_many_safe(get_people(uid))
-    if include_stats and people:
-        stats = collect_people_stats(people_stats_scan(uid, budget=budget), uid=uid, budget=budget)
-        apply_people_stats(people, stats)
-    if budget is not None:
-        finish_list_budget(response, budget)
-    if include_speech_samples:
-        # Convert GCS paths to signed URLs for each person
-        for i, person in enumerate(people):
-            stored_paths = person.speech_samples
-            people[i].speech_samples = get_speech_sample_signed_urls(stored_paths)
-    return people
-
-
-@router.patch('/v1/users/people/{person_id}/name', tags=['v1'], response_model=UserStatusResponse)
-def update_person_name(
-    person_id: str,
-    value: str,  # = Field(min_length=2, max_length=40),
-    uid: str = Depends(auth.get_current_user_uid),
-):
-    if not update_person(uid, person_id, value):
-        raise HTTPException(status_code=404, detail="Person not found")
-    return {'status': 'ok'}
-
-
-@router.delete('/v1/users/people/{person_id}', tags=['v1'], status_code=204)
-def delete_person_endpoint(person_id: str, uid: str = Depends(auth.get_current_user_uid)):
-    delete_person(uid, person_id)
-    delete_user_person_speech_samples(uid, person_id)
-
-
-@router.delete(
-    '/v1/users/people/{person_id}/speech-samples/{sample_index}',
-    tags=['v1'],
-    response_model=UserStatusResponse,
-)
-def delete_person_speech_sample_endpoint(
-    person_id: str,
-    sample_index: int,
-    sample_id: Optional[str] = Query(
-        None,
-        description='File name of the sample in its signed URL. Refused with 409 when another sample holds the index.',
-    ),
-    uid: str = Depends(auth.get_current_user_uid),
-):
-    """Delete a specific speech sample for a person by index."""
-    person = get_person(uid, person_id)
-    if not person:
-        raise HTTPException(status_code=404, detail="Person not found")
-
-    speech_samples = person.get('speech_samples', [])
-    if sample_index < 0 or sample_index >= len(speech_samples):
-        raise HTTPException(status_code=404, detail="Sample not found")
-
-    path_to_delete = speech_samples[sample_index]
-
-    # Extract filename from path for GCS deletion
-    filename = path_to_delete.split('/')[-1]
-    if sample_id is not None and sample_id != filename:
-        raise HTTPException(status_code=409, detail="Sample list changed")
-
-    # Delete from GCS
-    delete_user_person_speech_sample(uid, person_id, filename)
-
-    # Remove from Firestore
-    from database.users import remove_person_speech_sample
-
-    remove_person_speech_sample(uid, person_id, path_to_delete)
-
-    return {'status': 'ok'}
-
-
 # **********************************************************
 # ************* RANDOM JOAN SPECIFIC FEATURES **************
 # **********************************************************
@@ -915,120 +577,6 @@ def delete_followup_question_endpoint(memory_id: str, uid: str = Depends(auth.ge
 # **************************************
 
 
-@router.post('/v1/users/analytics/memory_summary', tags=['v1'], response_model=UserStatusResponse)
-def set_memory_summary_rating(
-    memory_id: str,
-    value: int,  # 0, 1, -1 (shown)
-    uid: str = Depends(auth.get_current_user_uid),
-):
-    # The conversation-summary rating UI has been unreachable since 2025-04-11
-    # (bbfe540bc4 / PR #2178) while field builds kept writing ~1,105 impression
-    # rows/day. No-op the server first so every client version stops writing —
-    # including into the unified feedback ledger, which would otherwise record
-    # a "rating" that no user action produced.
-    return {'status': 'ok'}
-
-
-@router.get(
-    '/v1/users/analytics/memory_summary',
-    tags=['v1'],
-    response_model=MemorySummaryRatingResponse,
-)
-def get_memory_summary_rating(memory_id: str, uid: str = Depends(auth.get_current_user_uid)):
-    rating = get_conversation_summary_rating_score(memory_id)
-    if not rating or rating.get('uid') != uid:
-        return {'has_rating': False}
-    fields = ['id', 'deleted', 'pre_pairing_quarantined', 'home_hidden_reason']
-    with retry_if_unreadable('conversation_visibility'):
-        owner_record = read_live_product(
-            conversations_db.get_conversation_raw_snapshot, uid, memory_id, field_paths=fields
-        )
-    if owner_record is None or owner_record.get('deleted') or is_pre_pairing_quarantined(owner_record):
-        return {'has_rating': False}
-    return {'has_rating': rating.get('value', -1) != -1, 'rating': rating.get('value', -1)}
-
-
-@router.post('/v1/users/analytics/chat_message', tags=['v1'], response_model=UserStatusResponse)
-def set_chat_message_analytics(
-    message_id: str,
-    value: int,
-    reason: str = None,  # Reason for thumbs down (e.g. 'too_verbose', 'incorrect_or_hallucination')
-    x_app_version: Optional[str] = Header(None, alias='X-App-Version'),
-    x_app_build: Optional[str] = Header(None, alias='X-App-Build'),
-    uid: str = Depends(auth.get_current_user_uid),
-):
-    """
-    Submit feedback rating for a chat message.
-
-    Args:
-        message_id: ID of the message being rated
-        value: Rating value (1 = thumbs up, -1 = thumbs down, 0 = user cleared)
-        reason: Optional reason for thumbs down. Enum keys only.
-    """
-    rating_value = None if value == 0 else value
-    snapshot = chat_db.update_message_rating(uid, message_id, rating_value)
-    if snapshot is None:
-        return {'status': 'ok'}
-    triage = extract_rating_triage_fields(snapshot)
-    normalized_reason = normalize_rating_reason(reason)
-    app_version = (x_app_version or '').strip()[:64] or None
-    app_build = sanitize_app_build(x_app_build, x_app_version)
-    set_chat_message_rating_score(
-        uid,
-        message_id,
-        value,
-        reason=normalized_reason,
-        platform='mobile',
-        app_version=app_version,
-        app_build=app_build if app_build != 'unknown' else None,
-        notification_kind=triage.get('notification_kind'),
-        app_id=triage.get('app_id'),
-    )
-
-    # Unified feedback ledger — the daily thumbs-down report reads from here.
-    record_chat_message_feedback(
-        uid,
-        message_id,
-        value,
-        reason=normalized_reason,
-        platform='mobile',
-        app_version=app_version,
-        app_build=app_build if app_build != 'unknown' else None,
-    )
-
-    # Try to submit feedback to LangSmith if the message has a run_id
-    try:
-        from utils.observability import submit_langsmith_feedback
-
-        # Look up the message to get langsmith_run_id
-        message_result = chat_db.get_message(uid, message_id)
-        if message_result:
-            message, _ = message_result
-            langsmith_run_id = getattr(message, 'langsmith_run_id', None)
-            if not langsmith_run_id and isinstance(message, dict):
-                langsmith_run_id = message.get('langsmith_run_id')
-
-            if langsmith_run_id:
-                # Map value to score: 1 (thumbs up) -> 1.0, -1 (thumbs down) -> 0.0
-                score = 1.0 if value == 1 else (0.0 if value == -1 else 0.5)
-
-                # Build comment from reason if provided
-                comment = reason if reason else None
-
-                # Submit feedback to LangSmith (non-blocking, errors are logged)
-                submit_langsmith_feedback(
-                    run_id=langsmith_run_id,
-                    score=score,
-                    key="chat_message_rating",
-                    comment=comment,
-                )
-    except Exception as e:
-        # Don't fail the request if LangSmith feedback fails
-        logger.error(f"⚠️  LangSmith feedback submission error (non-fatal): {e}")
-
-    return {'status': 'ok'}
-
-
 # Language
 
 
@@ -1053,28 +601,6 @@ def set_user_language(data: SetUserLanguageRequest, uid: str = Depends(auth.get_
 # *************************************************
 # ********** Transcription Preferences ************
 # *************************************************
-
-
-class TranscriptionPreferencesUpdate(BaseModel):
-    single_language_mode: Optional[bool] = None
-    vocabulary: Optional[List[str]] = None
-
-
-@router.patch('/v1/users/transcription-preferences', tags=['v1'], response_model=UserStatusResponse)
-def update_transcription_preferences_endpoint(
-    data: TranscriptionPreferencesUpdate, uid: str = Depends(auth.get_current_user_uid)
-):
-    """
-    Update user's transcription preferences.
-
-    - single_language_mode: If True, uses exact language for higher accuracy but disables translation
-    - vocabulary: List of custom keywords/terms (max 100) for better transcription accuracy
-    """
-    # Refuse a longer list: storing only its first 100 terms and answering ok made the rest look saved.
-    if data.vocabulary is not None and len(data.vocabulary) > 100:
-        raise HTTPException(status_code=400, detail='Custom vocabulary is limited to 100 terms')
-    set_user_transcription_preferences(uid, single_language_mode=data.single_language_mode, vocabulary=data.vocabulary)
-    return {'status': 'ok'}
 
 
 # **************************************
@@ -1216,18 +742,6 @@ def set_preferred_app_for_user(
         raise HTTPException(status_code=500, detail="Failed to store app preference.")
 
     return {"status": "ok", "message": f"App {app_id_to_set} set as preferred app for user {uid}."}
-
-
-@router.delete('/v1/users/preferences/app', tags=['v1'], response_model=UserStatusResponse)
-def clear_preferred_app_for_user(uid: str = Depends(auth.get_current_user_uid)):
-    """Clears the user's preferred app: future processing uses Omi's own summary. Idempotent."""
-    try:
-        clear_user_preferred_app(uid)
-    except Exception as e:
-        logger.error(f"Failed to clear preferred app in Redis for user {uid}: {type(e).__name__}")
-        raise HTTPException(status_code=500, detail="Failed to clear app preference.")
-
-    return {"status": "ok", "message": "Preferred app cleared."}
 
 
 # **************************************
@@ -1901,12 +1415,6 @@ def get_user_chat_usage_quota(
 # **************************************
 
 
-class DailySummarySettingsResponse(BaseModel):
-    enabled: bool
-    hour: int  # Local hour (0-23) in user's timezone
-    depth: DailySummaryDepth = DEFAULT_DAILY_SUMMARY_DEPTH
-
-
 class DailySummarySettingsUpdate(BaseModel):
     enabled: Optional[bool] = None
     hour: Optional[int] = None  # Local hour (0-23), e.g., 22 for 10 PM, 8 for 8 AM
@@ -1917,28 +1425,6 @@ class DailySummarySettingsUpdateResponse(UserStatusResponse):
     # An echo lets a new desktop client detect an older backend that silently
     # ignores the additive PATCH field instead of falsely claiming it was saved.
     depth: Optional[DailySummaryDepth] = None
-
-
-@router.get('/v1/users/daily-summary-settings', tags=['v1'], response_model=DailySummarySettingsResponse)
-def get_daily_summary_settings(uid: str = Depends(auth.get_current_user_uid)):
-    """
-    Get user's daily summary notification settings.
-
-    Returns:
-        - enabled: Whether daily summary notifications are enabled (default: True)
-        - hour: Preferred hour in user's local timezone (0-23, default: 22 for 10 PM)
-        - depth: Recap detail level (brief by default)
-    """
-    enabled = notification_db.get_daily_summary_enabled(uid)
-    local_hour = notification_db.get_daily_summary_hour_local(uid)
-
-    # Default to 22 (10 PM) local time if not set
-    if local_hour is None:
-        local_hour = notification_db.DEFAULT_DAILY_SUMMARY_HOUR_LOCAL
-
-    return DailySummarySettingsResponse(
-        enabled=enabled, hour=local_hour, depth=notification_db.get_daily_summary_depth(uid)
-    )
 
 
 @router.patch('/v1/users/daily-summary-settings', tags=['v1'], response_model=DailySummarySettingsUpdateResponse)
@@ -2134,116 +1620,8 @@ def test_daily_summary(
 # Daily Summaries API
 
 
-DesktopUsageSeconds = Annotated[int, Field(strict=True, ge=0, le=86400)]
-DesktopUsageCount = Annotated[int, Field(strict=True, ge=0, le=10000)]
-
-# How long the desktop-usage heartbeat may assume the user document's ``time_zone`` state is
-# unchanged before it checks again.
-_DESKTOP_TIME_ZONE_RECHECK_SECONDS = 6 * 60 * 60
-
-
-class DesktopDailyUsageRequest(BaseModel):
-    date: str
-    timezone: str
-    client_device_id: str = Field(min_length=1, max_length=200)
-    watching_seconds: DesktopUsageSeconds
-    listening_seconds: DesktopUsageSeconds
-    proactive_cards_shown: DesktopUsageCount
-    proactive_cards_acted: DesktopUsageCount
-    ptt_turns: DesktopUsageCount
-
-    @field_validator('date')
-    @classmethod
-    def validate_date_format(cls, value: str) -> str:
-        try:
-            parsed = datetime.strptime(value, '%Y-%m-%d').date()
-        except ValueError as exc:
-            raise ValueError('date must be a real date in YYYY-MM-DD format') from exc
-        if parsed.strftime('%Y-%m-%d') != value:
-            raise ValueError('date must be a real date in YYYY-MM-DD format')
-        return value
-
-    @field_validator('timezone')
-    @classmethod
-    def validate_timezone(cls, value: str) -> str:
-        try:
-            pytz.timezone(value)
-        except pytz.UnknownTimeZoneError as exc:
-            raise ValueError('timezone must be a valid IANA timezone') from exc
-        return value
-
-    @field_validator('client_device_id')
-    @classmethod
-    def validate_client_device_id(cls, value: str) -> str:
-        if not value.strip():
-            raise ValueError('client_device_id cannot be blank')
-        return value
-
-    @model_validator(mode='after')
-    def validate_date_window(self):
-        target_date = datetime.strptime(self.date, '%Y-%m-%d').date()
-        local_today = datetime.now(pytz.timezone(self.timezone)).date()
-        # macOS retries each unsent day until it is accepted, so a late upload is normal. The year
-        # floor still rejects non-Gregorian date keys.
-        if not -365 <= (target_date - local_today).days <= 2:
-            raise ValueError('date must be within the past year or 2 days ahead in the supplied timezone')
-        return self
-
-
-class DesktopDailyUsageResponse(BaseModel):
-    ok: bool
-
-
-@router.post('/v1/users/desktop-usage/daily', tags=['v1'], response_model=DesktopDailyUsageResponse)
-def record_desktop_daily_usage(
-    data: DesktopDailyUsageRequest,
-    uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, 'users:desktop_usage_daily')),
-):
-    daily_summaries_db.upsert_desktop_daily_usage(
-        uid,
-        data.date,
-        data.timezone,
-        data.client_device_id,
-        {
-            'watching_seconds': data.watching_seconds,
-            'listening_seconds': data.listening_seconds,
-            'proactive_cards_shown': data.proactive_cards_shown,
-            'proactive_cards_acted': data.proactive_cards_acted,
-            'ptt_turns': data.ptt_turns,
-        },
-    )
-    # The daily-summary cron selects owners by the user document's ``time_zone``, and the only
-    # other writer of that field is the mobile FCM registration — so a desktop-only owner was
-    # never scheduled, and their on-demand recap was bounded to the UTC day. This heartbeat already
-    # carries a validated IANA zone; fill the gap once. The Redis flag keeps a five-minute heartbeat
-    # from re-reading the user document all day; a zone mobile already wrote is left alone.
-    time_zone_known_key = f'desktop_usage_time_zone_known:{uid}'
-    if not get_generic_cache(time_zone_known_key):
-        notification_db.set_user_time_zone_if_missing(uid, data.timezone)
-        set_generic_cache(time_zone_known_key, {'time_zone': data.timezone}, ttl=_DESKTOP_TIME_ZONE_RECHECK_SECONDS)
-    return {'ok': True}
-
-
 class CreateDailySummaryRequest(BaseModel):
     date: str  # YYYY-MM-DD
-
-
-@router.get('/v1/users/daily-summaries', tags=['v1'], response_model=DailySummariesResponse)
-def get_daily_summaries(
-    limit: int = Query(30, ge=1, le=100),
-    offset: int = Query(0, ge=0),
-    uid: str = Depends(auth.get_current_user_uid),
-    request: Request = None,
-):
-    """
-    Get list of daily summaries for the authenticated user.
-    Returns summaries in reverse chronological order.
-    """
-    try:
-        summaries = read_daily_summary_page(uid, limit=limit, offset=offset, request=request)
-        return {'summaries': refresh_recap_learning_refs(uid, summaries)}
-    except DailySummaryUnavailable:
-        raise HTTPException(status_code=503, detail='Daily recap data is temporarily unavailable') from None
 
 
 @router.post('/v1/users/daily-summaries', tags=['v1'], response_model=DailySummaryResponse)
@@ -2320,77 +1698,6 @@ def create_user_daily_summary(
         # empty at the exact moment it was being summarized.
         raise HTTPException(status_code=409, detail='This recap is already being generated. Try again in a moment.')
     raise HTTPException(status_code=400, detail=f'Nothing to summarize for {date_str}')
-
-
-# Declared before `/v1/users/daily-summaries/{summary_id}` so `search` is not captured as an id.
-@router.get('/v1/users/daily-summaries/search', tags=['v1'], response_model=DailySummariesResponse)
-def search_daily_summaries(
-    query: str = Query(..., min_length=1),
-    limit: int = Query(10, ge=1, le=50),
-    uid: str = Depends(auth.get_current_user_uid),
-):
-    """
-    Search the user's recent daily summaries, newest first.
-
-    Case-insensitive substring match: every whitespace-separated term must appear
-    in the recap's readable text (headline, overview, highlights, action items,
-    questions, decisions, knowledge nuggets, learned memories, place addresses).
-    Only the latest 365 summaries are scanned.
-    """
-    summaries = daily_summaries_db.get_daily_summaries(uid, limit=DAILY_SUMMARY_SEARCH_WINDOW, offset=0)
-    try:
-        valid = validate_daily_summaries(summaries, uid=uid, operation='search')
-    except DailySummaryUnavailable:
-        raise HTTPException(status_code=503, detail='Daily recap data is temporarily unavailable') from None
-    filtered = filter_daily_summaries([item.model_dump() for item in valid], query, limit)
-    matches = [DailySummaryResponse.model_validate(item) for item in filtered]
-    return {'summaries': refresh_recap_learning_refs(uid, matches)}
-
-
-@router.get('/v1/users/daily-summaries/{summary_id}', tags=['v1'], response_model=DailySummaryResponse)
-def get_daily_summary(summary_id: str, uid: str = Depends(auth.get_current_user_uid)):
-    """
-    Get a single daily summary by ID.
-    """
-    summary = daily_summaries_db.get_daily_summary(uid, summary_id)
-    if not summary:
-        raise HTTPException(status_code=404, detail='Daily summary not found')
-    try:
-        validated = require_daily_summary(summary, uid=uid, operation='detail')
-        return refresh_recap_learning_refs(uid, [validated])[0]
-    except DailySummaryUnavailable:
-        raise HTTPException(status_code=503, detail='Daily recap data is temporarily unavailable') from None
-
-
-@router.patch('/v1/users/daily-summaries/{summary_id}/visibility', tags=['v1'], response_model=UserStatusResponse)
-def set_daily_summary_visibility(summary_id: str, value: str, uid: str = Depends(auth.get_current_user_uid)):
-    """
-    Set the visibility of a daily summary. Use value='shared' to make it shareable.
-    """
-    if value not in ('shared', 'private'):
-        raise HTTPException(status_code=400, detail="Invalid visibility value. Must be 'shared' or 'private'")
-    summary = daily_summaries_db.get_daily_summary(uid, summary_id)
-    if not summary:
-        raise HTTPException(status_code=404, detail='Daily summary not found')
-    daily_summaries_db.set_daily_summary_visibility(uid, summary_id, value)
-    if value == 'private':
-        remove_daily_summary_to_uid(summary_id)
-    else:
-        store_daily_summary_to_uid(summary_id, uid)
-    return {'status': 'Ok'}
-
-
-@router.delete('/v1/users/daily-summaries/{summary_id}', tags=['v1'], response_model=UserStatusResponse)
-def delete_daily_summary(summary_id: str, uid: str = Depends(auth.get_current_user_uid)):
-    """
-    Delete a daily summary by ID.
-    """
-    summary = daily_summaries_db.get_daily_summary(uid, summary_id, for_delete=True)
-    if not summary:
-        raise HTTPException(status_code=404, detail='Daily summary not found')
-
-    daily_summaries_db.delete_daily_summary(uid, summary_id)
-    return {'status': 'ok'}
 
 
 # Cooldown between user-initiated regenerations of the same summary. Cheap
@@ -2522,58 +1829,6 @@ def regenerate_daily_summary(
         raise HTTPException(status_code=503, detail='Daily recap data is temporarily unavailable') from None
 
 
-# ***********************************
-# *** Mentor Notification Settings ***
-# ***********************************
-
-
-class MentorNotificationSettingsResponse(BaseModel):
-    frequency: int  # 0-5 where 0=disabled, 1=most selective, 5=most proactive
-
-
-class MentorNotificationSettingsUpdate(BaseModel):
-    frequency: int  # 0-5 where 0=disabled, 1=most selective, 5=most proactive
-
-
-@router.get('/v1/users/mentor-notification-settings', tags=['v1'], response_model=MentorNotificationSettingsResponse)
-def get_mentor_notification_settings(uid: str = Depends(auth.get_current_user_uid)):
-    """
-    Get user's mentor notification frequency preference.
-
-    Returns:
-        - frequency: Notification frequency (0-5)
-          - 0 = disabled
-          - 1 = ultra selective (least frequent)
-          - 3 = balanced (default)
-          - 5 = very proactive (most frequent)
-    """
-    frequency = notification_db.get_mentor_notification_frequency(uid)
-    return MentorNotificationSettingsResponse(frequency=frequency)
-
-
-@router.patch('/v1/users/mentor-notification-settings', tags=['v1'], response_model=UserStatusResponse)
-def update_mentor_notification_settings(
-    data: MentorNotificationSettingsUpdate, uid: str = Depends(auth.get_current_user_uid)
-):
-    """
-    Update user's mentor notification frequency preference.
-
-    Parameters:
-        - frequency: Notification frequency (0-5)
-          - 0 = disabled
-          - 1 = ultra selective (least frequent)
-          - 3 = balanced (default)
-          - 5 = very proactive (most frequent)
-    """
-    try:
-        notification_db.set_mentor_notification_frequency(uid, data.frequency)
-    except ValueError as e:
-        logger.error(f"Failed to set mentor notification frequency: {sanitize(str(e))}", exc_info=True)
-        raise HTTPException(status_code=400, detail="Invalid frequency. Must be between 0 and 5.")
-
-    return {'status': 'ok'}
-
-
 # LLM Usage Tracking Endpoints
 
 
@@ -2622,159 +1877,12 @@ def export_all_user_data(
         ) from exc
 
 
-# ============================================================================
-# Notification Settings
-# ============================================================================
-
-
-class UpdateNotificationSettingsRequest(BaseModel):
-    enabled: bool | None = None
-    frequency: int | None = Field(None, ge=0, le=5)
-
-
-class NotificationSettingsResponse(BaseModel):
-    enabled: bool
-    frequency: int
-
-
-@router.get('/v1/users/notification-settings', tags=['users'], response_model=NotificationSettingsResponse)
-def get_notification_settings(uid: str = Depends(auth.get_current_user_uid)):
-    return users_db.get_notification_settings(uid)
-
-
-@router.patch('/v1/users/notification-settings', tags=['users'], response_model=NotificationSettingsResponse)
-def update_notification_settings(
-    request: UpdateNotificationSettingsRequest,
-    uid: str = Depends(auth.get_current_user_uid),
-):
-    return users_db.update_notification_settings(uid, enabled=request.enabled, frequency=request.frequency)
-
-
-# ============================================================================
-# Assistant Settings
-# ============================================================================
-
-
-class SharedAssistantSettings(BaseModel):
-    cooldown_interval: int | None = None
-    glow_overlay_enabled: bool | None = None
-    analysis_delay: int | None = None
-    screen_analysis_enabled: bool | None = None
-
-
-class FocusAssistantSettings(BaseModel):
-    enabled: bool | None = None
-    analysis_prompt: str | None = Field(None, max_length=10000)
-    cooldown_interval: int | None = None
-    notifications_enabled: bool | None = None
-    excluded_apps: list[str] | None = None
-
-
 ASSISTANT_ANALYSIS_PROMPT_MAX_LENGTH = 10000
-
-
-class TaskAssistantSettings(BaseModel):
-    enabled: bool | None = None
-    analysis_prompt: str | None = Field(None, max_length=ASSISTANT_ANALYSIS_PROMPT_MAX_LENGTH)
-    extraction_interval: float | None = None
-    min_confidence: float | None = Field(None, ge=0.0, le=1.0)
-    notifications_enabled: bool | None = None
-    allowed_apps: list[str] | None = None
-    browser_keywords: list[str] | None = None
-
-
-class AdviceAssistantSettings(BaseModel):
-    enabled: bool | None = None
-    analysis_prompt: str | None = Field(None, max_length=10000)
-    extraction_interval: float | None = None
-    min_confidence: float | None = Field(None, ge=0.0, le=1.0)
-    notifications_enabled: bool | None = None
-    excluded_apps: list[str] | None = None
-
-
-class MemoryAssistantSettings(BaseModel):
-    enabled: bool | None = None
-    analysis_prompt: str | None = Field(None, max_length=10000)
-    extraction_interval: float | None = None
-    min_confidence: float | None = Field(None, ge=0.0, le=1.0)
-    notifications_enabled: bool | None = None
-    excluded_apps: list[str] | None = None
-
-
-class FloatingBarSettings(BaseModel):
-    voice_answers_enabled: bool | None = None
-    elevenlabs_voice_id: str | None = Field(None, max_length=200)
-
-
-class WebSearchAssistantSettings(BaseModel):
-    enabled: bool | None = None
-
-
-class UpdateAssistantSettingsRequest(BaseModel):
-    shared: SharedAssistantSettings | None = None
-    focus: FocusAssistantSettings | None = None
-    task: TaskAssistantSettings | None = None
-    advice: AdviceAssistantSettings | None = None
-    memory: MemoryAssistantSettings | None = None
-    floating_bar: FloatingBarSettings | None = None
-    web_search: WebSearchAssistantSettings | None = None
-    update_channel: str | None = Field(None, max_length=50)
-
-
-class AssistantSettingsResponse(UpdateAssistantSettingsRequest):
-    model_config = ConfigDict(extra='allow')
-
-
-@router.patch('/v1/users/assistant-settings', tags=['users'], response_model=AssistantSettingsResponse)
-def update_assistant_settings(
-    request: UpdateAssistantSettingsRequest,
-    uid: str = Depends(auth.get_current_user_uid),
-):
-    settings = request.model_dump(exclude_unset=True)
-    return users_db.update_assistant_settings(uid, settings)
 
 
 # ============================================================================
 # AI User Profile
 # ============================================================================
-
-
-class UpdateAIUserProfileRequest(BaseModel):
-    profile_text: str | None = Field(None, max_length=50000)
-    # Released desktop builds still mirror their own generation with these two.
-    generated_at: Optional[str] = None
-    data_sources_used: int | None = Field(None, ge=0)
-    # Current clients say who wrote the text; the backend folds it into the next refresh.
-    source: Literal['user_edit', 'exploration'] | None = None
-
-
-@router.get('/v1/users/ai-profile', tags=['users'], response_model=AIUserProfileResponse | None)
-def get_ai_profile(uid: str = Depends(auth.get_current_user_uid)):
-    """The backend-owned profile. Never blocks on generation; a stale one is refreshed in the background."""
-    profile = users_db.get_ai_user_profile(uid)
-    ai_profile_refresh.schedule_refresh(uid, profile, known=True)
-    return profile
-
-
-@router.patch('/v1/users/ai-profile', tags=['users'], response_model=AIUserProfileResponse)
-def update_ai_profile(
-    request: UpdateAIUserProfileRequest,
-    uid: str = Depends(auth.get_current_user_uid),
-):
-    return users_db.update_ai_user_profile(
-        uid,
-        profile_text=request.profile_text,
-        generated_at=request.generated_at,
-        data_sources_used=request.data_sources_used,
-        source=request.source,
-    )
-
-
-@router.delete('/v1/users/ai-profile', tags=['users'], status_code=204)
-def delete_ai_profile(uid: str = Depends(auth.get_current_user_uid)):
-    """Forget the profile; the backend builds a new one on the next refresh trigger."""
-    users_db.delete_ai_user_profile(uid)
-    return Response(status_code=204)
 
 
 _AI_PROFILE_REFRESH_STATUS = {
