@@ -84,14 +84,27 @@ func sharedAttachmentIDs(tx *docstore.Tx, parent docstore.Ref, sessionID string,
 	if len(batch) == 0 {
 		return map[string]bool{}, nil
 	}
-	sessions, err := tx.ScanChildren(parent, docstore.GroupScan{
+	shared := make(map[string]bool)
+	scan := docstore.GroupScan{
 		Collection: "chat_sessions", Limit: 100, Fields: []string{"file_ids"},
 		Filters: []docstore.Filter{{Field: "file_ids", Operator: "array-contains-any", Value: batch}},
-	})
-	if err != nil {
-		return nil, err
 	}
-	shared := make(map[string]bool)
+	for {
+		sessions, err := tx.ScanChildren(parent, scan)
+		if err != nil {
+			return nil, err
+		}
+		collectSharedIDs(shared, sessions, sessionID)
+		if len(sessions) < scan.Limit || allBatchShared(shared, batch) {
+			return shared, nil
+		}
+		if scan, err = scan.AfterRow(sessions[len(sessions)-1]); err != nil {
+			return nil, err
+		}
+	}
+}
+
+func collectSharedIDs(shared map[string]bool, sessions []docstore.ScanRow, sessionID string) {
 	for _, s := range sessions {
 		if rowID(s) == sessionID {
 			continue
@@ -106,7 +119,16 @@ func sharedAttachmentIDs(tx *docstore.Tx, parent docstore.Ref, sessionID string,
 			}
 		}
 	}
-	return shared, nil
+}
+
+func allBatchShared(shared map[string]bool, batch []any) bool {
+	for _, v := range batch {
+		id, ok := v.(string)
+		if ok && !shared[id] {
+			return false
+		}
+	}
+	return true
 }
 
 func removeFileText(tx *docstore.Tx, ref docstore.Ref, fields map[string]any) error {

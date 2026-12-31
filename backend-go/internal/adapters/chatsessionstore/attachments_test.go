@@ -188,3 +188,27 @@ func TestDeleteSessionPreservesSharedAttachment(t *testing.T) {
 		t.Fatalf("shared provider file damaged: %v", row)
 	}
 }
+
+func TestDeleteSessionPreservesSharedAttachmentAcrossPages(t *testing.T) {
+	t.Parallel()
+	b, store, call, _ := fixture(t, nil)
+	put(t, b, owner, "/chat_sessions/s-del", map[string]any{"file_ids": []string{"shared-a", "shared-b", "solo"}})
+	for i := range 100 {
+		put(t, b, owner, fmt.Sprintf("/chat_sessions/a-%03d", i), map[string]any{"file_ids": []string{"shared-a"}})
+	}
+	put(t, b, owner, "/chat_sessions/z-late", map[string]any{"file_ids": []string{"shared-b"}})
+	for _, id := range []string{"shared-a", "shared-b", "solo"} {
+		put(t, b, owner, "/files/"+id, map[string]any{"id": id, "document_text": "text-" + id})
+	}
+	if _, err := store.Delete(t.Context(), call, "s-del"); err != nil {
+		t.Fatal(err)
+	}
+	if b.Exists(t, "users/"+owner+"/chat_sessions/s-del") || b.Exists(t, "users/"+owner+"/files/solo") {
+		t.Fatal("deleted session or solo attachment survived")
+	}
+	for _, id := range []string{"shared-a", "shared-b"} {
+		if row := get(t, b, "/files/"+id); row["document_text"] != "text-"+id {
+			t.Fatalf("shared file %s damaged across pages: %v", id, row)
+		}
+	}
+}
