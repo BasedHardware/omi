@@ -187,18 +187,6 @@ def stored_range(summary: Dict[str, Any]) -> Optional[Tuple[datetime, datetime]]
     return (start, end) if start and end else None
 
 
-# Detail a share link must not expose: the hourly screen-use timeline.
-_PRIVATE_STATS = ('watching_by_hour',)
-
-
-def public_projection(summary: Dict[str, Any], fields: set) -> Dict[str, Any]:
-    """The allowlisted fields of a shared recap, without private nested stats."""
-    public = {key: value for key, value in summary.items() if key in fields}
-    if isinstance(public.get('stats'), dict):
-        public['stats'] = {key: value for key, value in public['stats'].items() if key not in _PRIVATE_STATS}
-    return public
-
-
 def window_fields(start: datetime, end: datetime) -> Dict[str, Any]:
     return {
         'window_start': start.isoformat(),

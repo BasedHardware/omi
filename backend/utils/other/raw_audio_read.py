@@ -1,5 +1,6 @@
 """Require complete, verified raw coverage before retiring any PCM write."""
 
+from collections.abc import Callable
 import hashlib
 import json
 import threading
@@ -7,11 +8,10 @@ import time
 from bisect import bisect_right
 from collections import Counter
 from datetime import datetime
-from itertools import chain
 from google.api_core.exceptions import NotFound, PreconditionFailed
 from config.record_wal_storage import canonical_regional_bucket, raw_live_regional_bucket
 from database.raw_live_routes import receipt_for_path
-from utils.other.raw_live_source import receipt_bucket, regional_objects
+from utils.other.raw_live_source import receipt_bucket, regional_reads
 from database.audio_timeline import chunk_span, span_valid
 
 from utils import encryption
@@ -115,6 +115,7 @@ def list_packs(
     memo: ReadMemo | None = None,
     refusals: list | None = None,
     skipped: list | None = None,
+    regional_map: Callable = map,
 ):
     """``refusals``: a pack ``strict`` would raise on is appended (span or None) and skipped instead,
     so the caller can raise only when that pack is needed for uncovered coverage.
@@ -147,10 +148,9 @@ def list_packs(
             **discovery_fields(),
         )
     )
-    routed = regional_objects(bucket, uid, conversation_id, deadline=deadline, timeout=timeout, limit=max_count)
-    for index, (source_bucket, blob, receipt) in enumerate(chain(((bucket, blob, None) for blob in legacy), routed)):
-        if index >= max_count or (deadline is not None and time.monotonic() >= deadline):
-            raise TimeoutError('raw capture index budget exhausted')
+
+    def project(source_bucket, blob, receipt):
+        nonlocal manifests
         metadata = blob.metadata or {}
 
         def skip(reason, metadata=metadata, blob=blob, source_bucket=source_bucket):
@@ -174,7 +174,7 @@ def list_packs(
             # capture timeline. Keep them recoverable by immutable receipt;
             # ordinary playback uses the legacy continuous PCM projection.
             skip('arrival_clock')
-            continue
+            return []
         start = end = None
         try:
             start, end = float(metadata['capture_start']), float(metadata['capture_end'])
@@ -182,19 +182,19 @@ def list_packs(
             gapped = not framed and int(metadata['gap_count']) != 0
             if gapped and not gapped_enabled:
                 skip('disabled')
-                continue
+                return []
             if not span_valid(start, end):
                 skip('bounds')
-                continue
+                return []
             if int(metadata['channels']) != 1:
                 skip('channels')
-                continue
+                return []
             if metadata['codec'] not in {'opus', 'flac', 'pcm16', 'pcm8'}:
                 skip('codec')
-                continue
+                return []
             if metadata.get('source_layout', 'mono') != 'mono':
                 skip('layout')
-                continue
+                return []
             source = {
                 'timestamp': start,
                 'path': blob.name,
@@ -224,16 +224,12 @@ def list_packs(
                 frames, rate = receipt_frames(
                     source_bucket, uid, receipt, deadline=deadline, memo=memo, unframed=not framed
                 )
-                packs.extend(entries(frames, rate, source, allow_empty=not framed))
-                if len(packs) > max_count:
-                    raise TimeoutError('raw capture index budget exhausted')
+                return entries(frames, rate, source, allow_empty=not framed)
             elif framed:
                 frames, rate = committed_frames(bucket, blob, uid, deadline=deadline, memo=memo)
                 if sum(frame['gap_before'] for frame in frames) != int(metadata['gap_count']):
                     raise CoverageMismatch('capture gap count differs from frame table')
-                packs.extend(entries(frames, rate, source))
-                if len(packs) > max_count:
-                    raise TimeoutError('raw capture index budget exhausted')
+                return entries(frames, rate, source)
             elif gapped:
                 # The writer kept the exact frame positions in the custody
                 # manifest even though the media metadata omits the frame
@@ -252,7 +248,7 @@ def list_packs(
                         raise ValueError(RAW_CAPTURE_NO_MANIFEST)
                     if refusals is not None:
                         refusals.append(_refusal(start, end, RAW_CAPTURE_NO_MANIFEST, code))
-                    continue
+                    return []
                 frames, rate = unframed_frames(
                     bucket,
                     blob,
@@ -278,11 +274,9 @@ def list_packs(
                 ):
                     source['admission_manifest'] = (manifest.name, manifest.generation, manifest.metageneration)
                 remember_gapped_manifest(memo, bucket, blob, uid, manifest)
-                packs.extend(entries(frames, rate, source, allow_empty=True))
-                if len(packs) > max_count:
-                    raise TimeoutError('raw capture index budget exhausted')
+                return entries(frames, rate, source, allow_empty=True)
             else:
-                packs.append(source)
+                return [source]
         except (KeyError, ValueError, TypeError, NotFound) as error:
             skip('invalid')
             if strict:
@@ -290,7 +284,30 @@ def list_packs(
             if refusals is not None:
                 code = FRAME_TABLE_REFUSALS.get(str(error))
                 refusals.append(_refusal(start, end, UNCOVERED_RAW_INVALID, code, broken=broken_pack_refusal(error)))
-            continue
+            return []
+
+    def extend(items):
+        if len(packs) + len(items) > max_count:
+            raise TimeoutError('raw capture index budget exhausted')
+        packs.extend(items)
+
+    count = 0
+    for blob in legacy:
+        count += 1
+        if count > max_count:
+            raise TimeoutError('raw capture index budget exhausted')
+        io_timeout(deadline)
+        extend(project(bucket, blob, None))
+
+    def project_receipt(read):
+        return project(*read())
+
+    # Playback maps only strict, fresh reads with no shared memo or diagnostics.
+    # Reduce in route order to preserve tie-breaking for identical timestamps.
+    reads = regional_reads(bucket, uid, conversation_id, deadline=deadline, timeout=timeout, limit=max_count - count)
+    for items in regional_map(project_receipt, reads):
+        io_timeout(deadline)
+        extend(items)
     result = sorted(packs, key=lambda item: item['timestamp'])
     if source_metadata or skipped is not None:
         return result
@@ -483,9 +500,11 @@ def _read_pack(
             if generation and int(generation) != int(receipt['generation']):
                 raise ValueError('regional raw-live media generation mismatch')
             generation = int(receipt['generation'])
-            download_kwargs = {**download_kwargs, 'if_generation_match': generation, 'timeout': io_timeout(deadline)}
+            download_kwargs['if_generation_match'] = generation
         elif bucket.name == regional:
             raise ValueError('regional raw-live media has no committed route')
+        # A legacy object also spent part of its read budget checking the route.
+        download_kwargs['timeout'] = io_timeout(deadline)
     else:
         receipt = None
     blob = bucket.blob(path, generation=int(generation)) if generation else bucket.blob(path)

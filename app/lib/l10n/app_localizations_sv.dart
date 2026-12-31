@@ -15919,7 +15919,7 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'Omi antecknar var varje konversation ägde rum, så att du kan hitta den senare utifrån platsen. Du kan ändra detta när som helst i Inställningar.';
+      'Omi använder din plats för att notera var konversationer har ägt rum och för att ge lokala svar i chatten (som väder och platser i närheten) med hjälp av AI och webbsökning. Du kan ändra detta när som helst i Inställningar.';
 
   @override
   String get permissionPrimingLocationCta => 'Tillåt platsåtkomst';
@@ -18680,4 +18680,11 @@ class AppLocalizationsSv extends AppLocalizations {
   @override
   String get batteryFirstChargeUnplugTip =>
       'Under laddningen kan avläsningen förbli dold tills du kort tar bort Omi från laddaren.';
+
+  @override
+  String get useLocationInChat => 'Använd plats i chatten';
+
+  @override
+  String get useLocationInChatDesc =>
+      'Dela din plats med Omi-chatten och webbsökning för lokala svar som väder och platser i närheten.';
 }

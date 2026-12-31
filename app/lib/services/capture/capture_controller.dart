@@ -74,6 +74,7 @@ import 'package:omi/services/capture/capture_metrics_tracker.dart';
 import 'package:omi/services/capture/capture_mute_source.dart';
 import 'package:omi/services/capture/device_mute_sync.dart';
 import 'package:omi/services/capture/conversation_source_for_device.dart';
+import 'package:omi/services/chat_location_service.dart';
 import 'package:omi/services/capture/conversation_location_capture.dart';
 import 'package:omi/services/capture/native_ble_stream_config.dart';
 import 'package:omi/services/capture/freemium_threshold_tracker.dart';
@@ -808,16 +809,6 @@ class CaptureController extends ChangeNotifier
       _blePhotoStream?.cancel();
       _bleButtonStream?.cancel();
     });
-  }
-
-  Future<void> setHomeForegroundRequired(bool required) async {
-    await _sessionOwner?.setHomeForegroundRequired(required);
-  }
-
-  Future<void> _setCaptureForegroundRequired(bool required) async {
-    final owner = _sessionOwner;
-    if (owner == null) return;
-    await owner.setForegroundRequired(required);
   }
 
   bool get _calendarCaptureOwns => _capture.state.pendantOwns || _capture.state.callActive;
@@ -3532,7 +3523,7 @@ class CaptureController extends ChangeNotifier
     unawaited(_setIngressAuthorized(false));
     _captureInstance?.dispose();
     _rollCaptureSession('disposed');
-    unawaited(_setCaptureForegroundRequired(false));
+    unawaited(_sessionOwner?.setForegroundRequired(false));
     _clearSessionLocation();
     _recordingTelemetry.complete(reason: 'pipeline_closed');
     _socket?.unsubscribe(this);
@@ -3715,6 +3706,7 @@ class CaptureController extends ChangeNotifier
     _sessionTransportInterrupted = false;
     _clearSessionLocation();
     unawaited(_captureSessionLocation(promptIfDenied: promptLocation));
+    unawaited(ChatLocationService.instance.refreshIfNeeded());
 
     await _resetStateVariables();
     // A fresh start must verify its own ingress or explicitly commit a muted start.

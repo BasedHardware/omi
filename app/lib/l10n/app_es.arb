@@ -4859,7 +4859,7 @@
     "localAudioKeepDays": "{days} días",
     "permissionPrimingNotificationsSample": "Tu chat con Sam: 3 seguimientos por enviar",
     "pairingConnectFailed": "No se pudo conectar. Comprueba que la luz esté roja y que esté junto al teléfono, o elige otro dispositivo.",
-    "permissionPrimingLocationBody": "Omi anota dónde tuvo lugar cada conversación para que luego puedas encontrarla por el lugar. Puedes cambiarlo en cualquier momento en Ajustes.",
+    "permissionPrimingLocationBody": "Omi usa tu ubicación para registrar dónde ocurrieron tus conversaciones y para dar respuestas locales en el chat (como el clima y lugares cercanos) mediante IA y búsqueda web. Puedes cambiarlo en cualquier momento en Configuración.",
     "firstMemoryListeningDevice": "Escuchando a través de tu Omi",
     "deviceOnboardingEndConversationSaved": "Guardado. Nueva conversación iniciada.",
     "permissionPrimingNotificationsCta": "Permitir notificaciones",
@@ -5552,5 +5552,7 @@
     "batteryFirstChargeReliableValue": "Unos 20–30 minutos en el cargador",
     "batteryFirstChargeFullLabel": "Carga completa",
     "batteryFirstChargeFullValue": "Unos 45–60 minutos",
-    "batteryFirstChargeUnplugTip": "Mientras se carga, la lectura puede permanecer oculta hasta que retires brevemente Omi del cargador."
+    "batteryFirstChargeUnplugTip": "Mientras se carga, la lectura puede permanecer oculta hasta que retires brevemente Omi del cargador.",
+    "useLocationInChat": "Usar ubicación en el chat",
+    "useLocationInChatDesc": "Comparte tu ubicación con el chat de Omi y la búsqueda web para obtener respuestas locales como el clima y lugares cercanos."
 }

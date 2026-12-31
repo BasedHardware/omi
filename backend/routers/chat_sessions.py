@@ -145,17 +145,6 @@ def get_chat_sessions(
     return chat_db.get_chat_sessions(uid, app_id=app_id, limit=limit, offset=offset, starred=starred)
 
 
-@router.get('/v2/chat-sessions/{session_id}', tags=['chat-sessions'], response_model=ChatSessionResponse)
-def get_chat_session(
-    session_id: str,
-    uid: str = Depends(auth.get_current_user_uid),
-):
-    result = chat_db.get_chat_session_by_id(uid, session_id)
-    if result is None:
-        raise HTTPException(status_code=404, detail='Chat session not found')
-    return result
-
-
 @router.patch('/v2/chat-sessions/{session_id}', tags=['chat-sessions'], response_model=ChatSessionResponse)
 def update_chat_session(
     session_id: str,

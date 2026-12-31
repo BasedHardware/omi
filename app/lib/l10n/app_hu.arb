@@ -4952,7 +4952,7 @@
     "localAudioKeepDays": "{days} nap",
     "permissionPrimingNotificationsSample": "Beszélgetés Sammel: 3 elküldendő teendő",
     "pairingConnectFailed": "Nem sikerült csatlakozni. Ellenőrizd, hogy pirosan világít-e, és a telefonod mellett van-e, vagy válassz másik eszközt.",
-    "permissionPrimingLocationBody": "Az Omi feljegyzi, hol zajlottak a beszélgetések, így később hely szerint is megtalálhatod őket. Ezt bármikor módosíthatod a Beállításokban.",
+    "permissionPrimingLocationBody": "Az Omi a helyadataidat használja annak rögzítésére, hol zajlottak a beszélgetések, és arra, hogy a chatben helyi válaszokat adjon (pl. időjárás, közeli helyek) MI és webes keresés segítségével. Ezt bármikor módosíthatod a Beállításokban.",
     "firstMemoryListeningDevice": "Hallgatás az Omin keresztül",
     "deviceOnboardingEndConversationSaved": "Mentve. Új beszélgetés indult.",
     "permissionPrimingNotificationsCta": "Értesítések engedélyezése",
@@ -5645,5 +5645,7 @@
     "batteryFirstChargeReliableValue": "Körülbelül 20–30 perc a töltőn",
     "batteryFirstChargeFullLabel": "Teljes töltés",
     "batteryFirstChargeFullValue": "Körülbelül 45–60 perc",
-    "batteryFirstChargeUnplugTip": "Töltés közben a leolvasás rejtve maradhat, amíg egy pillanatra le nem veszed az Omit a töltőről."
+    "batteryFirstChargeUnplugTip": "Töltés közben a leolvasás rejtve maradhat, amíg egy pillanatra le nem veszed az Omit a töltőről.",
+    "useLocationInChat": "Helyadatok használata a chatben",
+    "useLocationInChatDesc": "Ha megosztod a helyadataidat az Omi chatjével és a webes kereséssel, helyi válaszokat kaphatsz, például az időjárásról és a közeli helyekről."
 }
