@@ -2190,6 +2190,59 @@
         "POST /v1/dev/keys",
         "POST /v1/mcp/keys"
       ]
+    },
+    "messaging-links": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/messaging.py",
+        "backend/models/messaging.py",
+        "backend/database/messaging.py",
+        "backend/database/messaging_lines.py",
+        "backend/config/messaging.py"
+      ],
+      "routes": [
+        "DELETE /v1/messaging/links/{link_id}",
+        "PATCH /v1/messaging/links/{link_id}"
+      ]
+    },
+    "spaces": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/spaces.py",
+        "backend/models/space_sync.py",
+        "backend/config/spaces_sync_api.py"
+      ],
+      "routes": [
+        "GET /v1/spaces/{sid}/snapshot",
+        "POST /v1/spaces/{sid}/mutations",
+        "POST /v1/spaces/{sid}/cursors"
+      ]
+    },
+    "compat": {
+      "python_sources": [
+        "backend/routers/episodes.py",
+        "backend/routers/pendant_journal.py",
+        "backend/routers/legacy_referral_links.py",
+        "backend/models/episode.py",
+        "backend/models/recording_speakers.py",
+        "backend/utils/conversations/beta_client_marker.py",
+        "backend/database/episodes_client_seen.py",
+        "backend/config/conversations_v3.py",
+        "backend/config/app_channel.py",
+        "backend/database/redis_db.py"
+      ],
+      "routes": [
+        "GET /v1/episodes",
+        "GET /v1/episodes/live",
+        "GET /v1/episodes/by-conversation/{conversation_id}",
+        "GET /v1/episodes/{episode_id}",
+        "POST /v1/episodes/{episode_id}/wrap-up",
+        "POST /v1/episodes/{episode_id}/items/{item_id}/dismiss",
+        "PATCH /v1/episodes/{episode_id}/assign-speaker",
+        "GET /v1/pendant-journal/capabilities",
+        "POST /v1/pendant-journal/epochs",
+        "GET /r/{code}"
+      ]
     }
   },
   "version": 1

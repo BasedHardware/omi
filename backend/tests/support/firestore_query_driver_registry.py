@@ -201,6 +201,7 @@ RECEIPT_PAYLOAD_BODY_DIGESTS = {
 }
 
 BODY_DIGEST = {
+    'database.chat.unlink_session_files': '4ca2186bfefb386a94951157d61b334a6dbbf00bf0894a88e406c9af95bd7808',
     'database.action_item_refresh._membership': 'dec819c81c4d33403d2e63a699665a52d2f56d6df793b8b7ad05984279820fc0',
     'database.sync_capture_clock._anchor_probe': '7c792e031505a86736b52aabb9e918326e269fd11d48d0a77e4981f5f3415108',
     'database.conversation_batch_purge_jobs.owner_batch': 'bda70df9bc1a88e5f02ef92e8c43da2cf56bb2f6431b894e9a433595c6a063c9',
@@ -1519,6 +1520,22 @@ _add(
     )
 )
 _add(DriverEntry('database.chat.get_chat_session', base={'uid': UID}, domains={'app_id': [None, 'app-1']}))
+_add(
+    DriverEntry(
+        'database.chat.get_shared_file_ids',
+        base={'uid': UID, 'exclude_session_id': 's1', 'file_ids': ['f1']},
+        domains={'transaction': [None, ref_transaction()]},
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.chat.unlink_session_files',
+        covered_by=('database.chat.get_shared_file_ids',),
+        reason='Only the shared-link lookup queries a collection. Session and file reads use document references.',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.chat.unlink_session_files'],
+    )
+)
 _add(DriverEntry('database.chat.get_session_ids_with_files', base={'uid': UID}, domains={'app_id': [None, 'app-1']}))
 _add(
     DriverEntry(
