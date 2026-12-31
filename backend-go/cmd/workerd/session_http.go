@@ -60,6 +60,8 @@ type sessionHTTP struct {
 	nativeRecord bool
 	walkRecord   recordaudio.Walk
 	recordSlots  chan struct{}
+	// cohere is nil until its migration is installed.
+	cohere *cohereLane
 }
 
 // sessionOwnerProof is the signed edge claim. Funding is only present on an
@@ -222,7 +224,7 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof session
 	}
 	details.AcceptBy = proof.expires
 	details.Allowance = proof.allowance
-	input, spans, reason, detail := s.admissionChunks(uid, details.Kind, wire.Chunks, proof.funding)
+	input, spans, reason, detail := s.admissionChunks(r.Context(), uid, details.Kind, wire.Chunks, proof.funding)
 	if reason != "" {
 		s.rejectSession(w, r, http.StatusUnprocessableEntity, reason, detail)
 		return
@@ -308,7 +310,7 @@ func (s sessionHTTP) recordIntake(err error) {
 // admissionChunks stamps every chunk with the proof's funding. Funding in the
 // unsigned body is refused, so a caller cannot widen an exemption it was not
 // signed for. A retry of an admitted chunk keeps its first funding decision.
-func (s sessionHTTP) admissionChunks(uid string, kind session.Kind, chunks []sessionAudioWire, funding session.Funding) ([]session.Audio, []sessionprivacy.Capture, string, string) {
+func (s sessionHTTP) admissionChunks(ctx context.Context, uid string, kind session.Kind, chunks []sessionAudioWire, funding session.Funding) ([]session.Audio, []sessionprivacy.Capture, string, string) {
 	input := make([]session.Audio, len(chunks))
 	spans := make([]sessionprivacy.Capture, len(chunks))
 	for i, c := range chunks {
@@ -331,11 +333,10 @@ func (s sessionHTTP) admissionChunks(uid string, kind session.Kind, chunks []ses
 		}
 		c.Meta.Funding = funding
 		if c.Route != session.GPU {
-			measured, vadErr := session.SpeechLength(c.Meta.VendorSpans, duration)
-			if vadErr != nil || !c.Meta.VendorSkip && measured <= 0 {
+			var measured bool
+			if silent, measured = s.vendorChunk(ctx, uid, kind, &c, duration); !measured {
 				return nil, nil, "vendor_spans", ""
 			}
-			silent = c.Meta.VendorSkip
 		}
 		meta, err := json.Marshal(c.Meta)
 		if err != nil {

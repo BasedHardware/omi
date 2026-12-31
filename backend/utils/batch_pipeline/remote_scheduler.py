@@ -19,6 +19,8 @@ from google.auth.exceptions import GoogleAuthError
 from google.auth.transport.requests import Request as GoogleRequest
 from google.oauth2.id_token import fetch_id_token
 
+from config.go_batch import compute_route
+from config.stt_provider_policy import cohere_batch_serves
 from utils.batch_pipeline import leaf_timings
 from utils.batch_pipeline.artifacts import ArtifactStore
 from utils.batch_pipeline.compute_client import InvalidReceipt
@@ -134,7 +136,7 @@ class RemoteScheduler:
     completion replays need no process-local lease index or expiry memo.
     """
 
-    def __init__(self, base_url, audience, *, token_source=None, send=None):
+    def __init__(self, base_url, audience, *, route='parakeet', token_source=None, send=None):
         parsed = urlsplit(base_url)
         if (
             parsed.scheme != 'https'
@@ -147,6 +149,7 @@ class RemoteScheduler:
             or not audience
         ):
             raise ValueError('explicit HTTPS Go compute origin and OIDC audience required')
+        self._route = route
         self._url = base_url.rstrip('/') + _PATH
         if send is None:
             self._client = httpx.Client()
@@ -208,7 +211,7 @@ class RemoteScheduler:
         return reply
 
     @staticmethod
-    def _lease(value):
+    def _lease(value, route='parakeet'):
         identity = {key: value[key] for key in _IDENTITY}
         token, epoch = identity['token'], identity['engine_epoch']
         attempt, operation = value['attempt'], value['operation']
@@ -228,7 +231,8 @@ class RemoteScheduler:
             or not 1 <= len(operation) <= 256
             or not isinstance(identity['job_key'], str)
             or not 1 <= len(identity['job_key']) <= 512
-            or item['route'] != 'parakeet'
+            or item['route'] != route
+            or (route == 'cohere' and not cohere_batch_serves(item.get('language')))
             # Go decides the grant at authorize; BYOK is its admission-time funding label.
             or item['funding'] not in {'platform', 'already_paid', 'byok'}
             or type(item['privacy_generation']) is not int
@@ -284,6 +288,8 @@ class RemoteScheduler:
                 # Mixed flights try both engines. One immediate claim per turn,
                 # then the pump's existing idle backoff if both were empty.
                 'wait_ms': 0,
+                # Absent for Parakeet, so a workerd without the lane still serves it.
+                **({} if self._route == 'parakeet' else {'route': self._route}),
             },
         )
         try:
@@ -292,7 +298,7 @@ class RemoteScheduler:
             values = reply['leases']
             if reply.keys() != {'version', 'leases'} or not isinstance(values, list) or len(values) > limit:
                 raise ValueError('unexpected claims')
-            leases = [self._lease(value) for value in values]
+            leases = [self._lease(value, self._route) for value in values]
             if len({lease.item.segment_id for lease in leases}) != len(leases):
                 raise ValueError('ambiguous segment claims')
             return leases
@@ -565,7 +571,7 @@ def _persist_for_both_engines(artifacts, persist_local, timings, item, payload):
 
 
 def mixed_pump_factory(artifacts, base_url, audience):
-    remote = RemoteScheduler(base_url, audience)
+    remote = RemoteScheduler(base_url, audience, route=compute_route())
 
     def build(scheduler, worker, **kwargs):
         worker.worker.persist = partial(_persist_for_both_engines, artifacts, worker.worker.persist, kwargs['timings'])

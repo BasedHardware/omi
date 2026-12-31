@@ -10,10 +10,16 @@ TestMemoryHistoryPython includes two pages across a 501-row scan.
 TestMemoryListPython covers canonical and legacy rows, mixed pages, device
 scope, encrypted content, locked previews, archive reads and signed cursors.
 
+The dark memory-review-writes unit serves GET /v3/memories/review-queue.
+It requires full mode because a list can redact stale candidates, backfill
+ranking fields and rotate the legacy cursor. TestMemoryReviewPython replays
+the FastAPI responses and Firestore deltas. Canonical memory changes remain
+on Python because each changed item commits projection and vector sync events.
+
 ## Refresh the Python comparisons
 
 Use one unit at a time with the emulator running and FIRESTORE_EMULATOR_HOST
-set. The same procedure applies to memory-history, memory-list, and memory-search. Each archive
+set. The same procedure applies to memory-history, memory-list, memory-review-writes, and memory-search. Each archive
 contains the recorder inputs, Python responses, state changes and manifest.
 Preserve the recorded owner for signed continuations.
 The verbose replay logs MEMORY-READS with the Go and Python Firestore

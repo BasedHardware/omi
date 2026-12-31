@@ -1,6 +1,160 @@
 {
   "note": "Trimmed on lane/apid-conv-read (SCA-9191) to the one unit recorded here, conversations-read, whose DESIGN note is docs/ports/conversations-read/DESIGN.md. The W1-corpus entries return with W1's own PR and their notes. The port_goldens recorder reads python_sources and routes from this file. conversations-count (SCA-9191) is the count and hidden-noise-counts routes of the same port, recorded apart so their cases carry no component taps.",
   "units": {
+    "wave11h-staged": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/staged_tasks.py",
+        "backend/routers/candidates.py",
+        "backend/database/staged_tasks.py",
+        "backend/database/candidates.py",
+        "backend/models/staged_task.py",
+        "backend/models/candidate.py",
+        "backend/models/action_item.py"
+      ],
+      "routes": [
+        "GET /v1/candidates"
+      ],
+      "rules": []
+    },
+    "wave11h-stats": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/chat_sessions.py",
+        "backend/database/chat.py",
+        "backend/models/chat_session.py"
+      ],
+      "routes": [
+        "GET /v1/users/stats/chat-messages"
+      ],
+      "rules": []
+    },
+    "wave11h-memories": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/memories.py",
+        "backend/database/review_queue.py"
+      ],
+      "routes": [
+        "GET /v3/memories/review-queue/{review_id}"
+      ],
+      "rules": []
+    },
+    "wave11h-review": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/review.py",
+        "backend/utils/entity_pages.py",
+        "backend/database/review_changes.py"
+      ],
+      "routes": [
+        "GET /v1/entities",
+        "GET /v1/review/changes"
+      ],
+      "rules": []
+    },
+    "task-context-wave11h-items": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/action_items.py",
+        "backend/database/action_items.py",
+        "backend/models/action_item.py",
+        "backend/utils/action_item_visibility.py",
+        "backend/database/conversations.py"
+      ],
+      "routes": [
+        "POST /v1/action-items",
+        "POST /v1/action-items/batch",
+        "POST /v1/action-items/batch-delete",
+        "PATCH /v1/action-items/sync-batch",
+        "PATCH /v1/action-items/{action_item_id}",
+        "PATCH /v1/action-items/{action_item_id}/completed",
+        "DELETE /v1/action-items/{action_item_id}"
+      ],
+      "rules": []
+    },
+    "candidate-wave11h-candidates": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/staged_tasks.py",
+        "backend/routers/candidates.py",
+        "backend/database/staged_tasks.py",
+        "backend/database/candidates.py",
+        "backend/models/staged_task.py",
+        "backend/models/candidate.py",
+        "backend/models/action_item.py"
+      ],
+      "routes": [
+        "POST /v1/candidates/{candidate_id}/expire",
+        "POST /v1/candidates/{candidate_id}/reject"
+      ],
+      "rules": []
+    },
+    "wave11h-chat": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/chat_sessions.py",
+        "backend/database/chat.py",
+        "backend/models/chat_session.py"
+      ],
+      "routes": [
+        "DELETE /v2/chat-sessions/{session_id}"
+      ],
+      "rules": []
+    },
+    "wave11h-imports": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/imports.py",
+        "backend/database/import_jobs.py",
+        "backend/models/import_job.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": [
+        "GET /v1/import/jobs"
+      ],
+      "rules": []
+    },
+    "wave11h-apps": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/apps.py",
+        "backend/utils/apps.py",
+        "backend/database/apps.py",
+        "backend/database/apps_catalog_cache.py",
+        "backend/database/redis_db.py",
+        "backend/models/app.py"
+      ],
+      "routes": [
+        "GET /v1/apps/{app_id}"
+      ],
+      "rules": []
+    },
+    "workstream-detail-wave11h-workstreams": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/workstreams.py",
+        "backend/routers/canonical_task_access.py",
+        "backend/database/workstreams.py",
+        "backend/models/workstream.py",
+        "backend/models/action_item.py"
+      ],
+      "routes": [
+        "PATCH /v1/workstreams/{workstream_id}"
+      ],
+      "rules": []
+    },
+    "wave11h-presence": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/conversation_tasks.py",
+        "backend/database/conversation_task_links.py"
+      ],
+      "routes": [
+        "POST /v1/conversations/task-presence"
+      ],
+      "rules": []
+    },
     "conversations-read": {
       "case_floor": 50,
       "go_paths": [
@@ -116,6 +270,18 @@
       ],
       "routes": [
         "GET /v3/memories"
+      ]
+    },
+    "memory-review-writes": {
+      "python_sources": [
+        "backend/routers/memories.py",
+        "backend/database/review_queue.py",
+        "backend/database/conversation_sources.py",
+        "backend/database/conversation_markers.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": [
+        "GET /v3/memories/review-queue"
       ]
     },
     "memory-search": {
@@ -787,6 +953,25 @@
       ],
       "routes": [
         "GET /v1/entities/{entity_id}/page"
+      ]
+    },
+    "developer-reads": {
+      "python_sources": [
+        "backend/routers/developer_key.py",
+        "backend/routers/developer_read.py",
+        "backend/dependencies.py",
+        "backend/database/users.py",
+        "backend/database/screen_activity.py",
+        "backend/database/api_key_metadata.py",
+        "backend/utils/mcp_data.py",
+        "backend/utils/mcp_server/handlers/other.py",
+        "backend/utils/mcp_server/handlers/profile.py"
+      ],
+      "routes": [
+        "GET /v1/dev/key",
+        "GET /v1/dev/user/people",
+        "GET /v1/dev/user/profile",
+        "GET /v1/dev/user/screen-activity"
       ]
     },
     "developer-goals": {
@@ -2231,6 +2416,116 @@
         "POST /v1/pendant-journal/epochs",
         "GET /r/{code}"
       ]
+    },
+    "wave11c-account": {
+      "python_sources": [
+        "backend/routers/account_cutover.py",
+        "backend/routers/account_deletion.py"
+      ],
+      "routes": [
+        "GET /v1/account/cutover/control",
+        "GET /v1/users/deletion-status"
+      ],
+      "rules": []
+    },
+    "wave11c-advice": {
+      "python_sources": [
+        "backend/routers/advice.py"
+      ],
+      "routes": [
+        "GET /v1/advice"
+      ],
+      "rules": []
+    },
+    "wave11c-entitlements": {
+      "python_sources": [
+        "backend/routers/users.py"
+      ],
+      "routes": [
+        "GET /v1/users/me/llm-usage",
+        "GET /v1/users/me/llm-usage/top-features",
+        "GET /v1/users/me/llm-usage/total",
+        "GET /v1/users/me/paywall",
+        "GET /v1/users/me/trial",
+        "GET /v1/users/me/usage"
+      ],
+      "rules": []
+    },
+    "wave11c-folder": {
+      "python_sources": [
+        "backend/routers/folders.py"
+      ],
+      "routes": [
+        "GET /v1/folders/{folder_id}"
+      ],
+      "rules": []
+    },
+    "wave11c-folders": {
+      "python_sources": [
+        "backend/routers/folders.py"
+      ],
+      "routes": [
+        "GET /v1/folders"
+      ],
+      "rules": []
+    },
+    "wave11c-goals": {
+      "python_sources": [
+        "backend/routers/goals.py",
+        "backend/routers/scores.py"
+      ],
+      "routes": [
+        "GET /v1/daily-score",
+        "GET /v1/goals",
+        "GET /v1/goals/all",
+        "GET /v1/goals/{goal_id}/progress-events",
+        "GET /v1/scores"
+      ],
+      "rules": []
+    },
+    "wave11c-preferences": {
+      "python_sources": [
+        "backend/routers/users.py"
+      ],
+      "routes": [
+        "GET /v1/users/assistant-settings",
+        "GET /v1/users/available-languages",
+        "GET /v1/users/language",
+        "GET /v1/users/private-cloud-sync",
+        "GET /v1/users/profile",
+        "GET /v1/users/store-recording-permission",
+        "GET /v1/users/training-data-opt-in",
+        "GET /v1/users/transcription-preferences"
+      ],
+      "rules": []
+    },
+    "wave11c-speech": {
+      "python_sources": [
+        "backend/routers/speech_profile.py"
+      ],
+      "routes": [
+        "GET /v3/speech-profile/stt-availability"
+      ],
+      "rules": []
+    },
+    "wave11c-tasks": {
+      "python_sources": [
+        "backend/routers/task_integrations.py"
+      ],
+      "routes": [
+        "GET /v1/task-integrations",
+        "GET /v1/task-integrations/default"
+      ],
+      "rules": []
+    },
+    "wave11c-users": {
+      "python_sources": [
+        "backend/routers/users.py"
+      ],
+      "routes": [
+        "GET /v1/users/me/usage-quota"
+      ],
+      "rules": []
     },
     "wave11n-screens": {
       "kind": "http",

@@ -145,6 +145,7 @@ allowlist before any client opens.
 | developer-goals | 5 | 0 | 0 | 0 | 0 |
 | developer-key-writes | 4 | 0 | 0 | 0 | 0 |
 | developer-keys | 3 | 3 | 3 | 3 | 3 |
+| developer-reads | 4 | 0 | 0 | 0 | 0 |
 | device-diagnostics | 1 | 0 | 0 | 0 | 0 |
 | dream-cohort | 1 | 0 | 0 | 0 | 0 |
 | edge | 16 | 16 | 11 | 16 | 11 |
@@ -165,6 +166,7 @@ allowlist before any client opens.
 | memories | 1 | 1 | 1 | 1 | 1 |
 | memory-history | 1 | 1 | 1 | 0 | 0 |
 | memory-list | 1 | 1 | 1 | 0 | 0 |
+| memory-review-writes | 1 | 0 | 0 | 0 | 0 |
 | memory-search | 1 | 1 | 1 | 0 | 0 |
 | messaging-links | 2 | 0 | 0 | 0 | 0 |
 | messaging-proofs | 1 | 0 | 0 | 0 | 0 |

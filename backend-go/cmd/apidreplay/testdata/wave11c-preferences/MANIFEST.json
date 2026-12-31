@@ -1,0 +1,45 @@
+{
+  "cases": [
+    {
+      "id": "wave11c-preferences-assistant-settings",
+      "sha256": "fc69192af2dfa009e7aa1485512c50c753f8cc5317b23c096ad88de39ec8da4d"
+    },
+    {
+      "id": "wave11c-preferences-available-languages",
+      "sha256": "3e44036e4c6bff35e36c8325c7c30dcce7bf36b3a35ab8842efab6bdb656cd79"
+    },
+    {
+      "id": "wave11c-preferences-language",
+      "sha256": "008b2018c87f11a8d9ef4b5c7d70d301b8c7149ecf95376515de239581aed664"
+    },
+    {
+      "id": "wave11c-preferences-private-cloud-sync",
+      "sha256": "2107d6efb484915478a5f886a9872ca49cf3985c8fa6341480b285058197e103"
+    },
+    {
+      "id": "wave11c-preferences-profile",
+      "sha256": "570d6f94abe1aacae24749c0a291883c86bdf57b422622c30cf84c6503854457"
+    },
+    {
+      "id": "wave11c-preferences-store-recording-permission",
+      "sha256": "4ced35da3fe791c5b2cc8a499ef99ac0d0eefd0b49a36f1dea065cfb5e55f71c"
+    },
+    {
+      "id": "wave11c-preferences-training-data-opt-in",
+      "sha256": "0da896b8e8ce05492626caaa784437272a604055e48da606135a959beb976e6f"
+    },
+    {
+      "id": "wave11c-preferences-transcription-preferences",
+      "sha256": "eb00f226243691a3ede40c7133c4bd82bf4f0e88eb160d8fa6ada87f8c30ad9f"
+    }
+  ],
+  "python": {
+    "commit": "d057cdd7da749418bdd72383055d14f7a6a2f084",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/routers/users.py": "471ddce85a1a9e170896607f1dccf46cd6f42740f6355b196b8c261c6b337405"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave11c-preferences"
+}

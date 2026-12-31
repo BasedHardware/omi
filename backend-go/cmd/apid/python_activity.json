@@ -138,6 +138,10 @@
 {"method": "GET", "path": "/v1/dev/keys", "python": "served", "records": null}
 {"method": "GET", "path": "/v1/mcp/keys", "python": "served", "records": null}
 {"method": "GET", "path": "/v1/mcp/keys/scopes", "python": "served", "records": null}
+{"method": "GET", "path": "/v1/dev/key", "python": "served", "records": null}
+{"method": "GET", "path": "/v1/dev/user/people", "python": "served", "records": null}
+{"method": "GET", "path": "/v1/dev/user/profile", "python": "served", "records": null}
+{"method": "GET", "path": "/v1/dev/user/screen-activity", "python": "served", "records": null}
 {"method": "POST", "path": "/v1/mobile/device-diagnostics", "python": "served", "records": "get_current_user_uid"}
 {"method": "PUT", "path": "/v1/users/release-channel", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/metrics", "python": "served", "records": null}
@@ -239,6 +243,7 @@
 {"method": "GET", "path": "/v3/memories/review-queue/{review_id}", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v3/memories/ledger-history", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v3/memories", "python": "served", "records": "get_current_user_uid"}
+{"method": "GET", "path": "/v3/memories/review-queue", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/memory/search", "python": "served", "records": "get_current_user_uid"}
 {"method": "DELETE", "path": "/v1/messaging/links/{link_id}", "python": "served", "records": "get_current_user_uid"}
 {"method": "PATCH", "path": "/v1/messaging/links/{link_id}", "python": "served", "records": "get_current_user_uid"}

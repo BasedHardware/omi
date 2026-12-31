@@ -138,6 +138,10 @@
 {"unit":"developer-keys","method":"GET","path":"/v1/dev/keys","effect":"pure_read","auth_activity":"read_only","python_activity":"none","mountable_in_mode":true}
 {"unit":"developer-keys","method":"GET","path":"/v1/mcp/keys","effect":"pure_read","auth_activity":"read_only","python_activity":"none","mountable_in_mode":true}
 {"unit":"developer-keys","method":"GET","path":"/v1/mcp/keys/scopes","effect":"pure_read","auth_activity":"read_only","python_activity":"none","mountable_in_mode":true}
+{"unit":"developer-reads","method":"GET","path":"/v1/dev/key","effect":"mutation","auth_activity":"read_only","python_activity":"none","mountable_in_mode":false}
+{"unit":"developer-reads","method":"GET","path":"/v1/dev/user/people","effect":"mutation","auth_activity":"read_only","python_activity":"none","mountable_in_mode":false}
+{"unit":"developer-reads","method":"GET","path":"/v1/dev/user/profile","effect":"mutation","auth_activity":"read_only","python_activity":"none","mountable_in_mode":false}
+{"unit":"developer-reads","method":"GET","path":"/v1/dev/user/screen-activity","effect":"mutation","auth_activity":"read_only","python_activity":"none","mountable_in_mode":false}
 {"unit":"device-diagnostics","method":"POST","path":"/v1/mobile/device-diagnostics","effect":"mutation","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}
 {"unit":"dream-cohort","method":"PUT","path":"/v1/users/release-channel","effect":"mutation","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}
 {"unit":"edge","method":"GET","path":"/metrics","effect":"pure_read","auth_activity":"read_only","python_activity":"none","mountable_in_mode":true}
@@ -239,6 +243,7 @@
 {"unit":"memories","method":"GET","path":"/v3/memories/review-queue/{review_id}","effect":"pure_read","auth_activity":"read_only","python_activity":"records","mountable_in_mode":true}
 {"unit":"memory-history","method":"GET","path":"/v3/memories/ledger-history","effect":"pure_read","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}
 {"unit":"memory-list","method":"GET","path":"/v3/memories","effect":"pure_read","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}
+{"unit":"memory-review-writes","method":"GET","path":"/v3/memories/review-queue","effect":"mutation","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}
 {"unit":"memory-search","method":"GET","path":"/memory/search","effect":"pure_read","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}
 {"unit":"messaging-links","method":"DELETE","path":"/v1/messaging/links/{link_id}","effect":"mutation","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}
 {"unit":"messaging-links","method":"PATCH","path":"/v1/messaging/links/{link_id}","effect":"mutation","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}
