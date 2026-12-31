@@ -30,6 +30,7 @@ from utils.conversations import pre_pairing_quarantine as pairing
 from database import conversation_disclosure
 from utils.conversations import recording_intervals as copies
 from database.recording_cuts import SEND_BLOCKED, shows_deletion
+from utils.observability.conversation_list_failures import record_mcp_source_read
 from utils.other.list_budget import ListReadBudget, budgeted_get_all
 
 # A read that failed. It never means that the conversation is gone.
@@ -493,13 +494,19 @@ def _load_page(client: Any, user: Any, ids: list[str], budget: ListReadBudget | 
         batch = ids[start : start + 100]
         timeout = BATCH_READ_SECONDS
         for attempt in range(2):
+            remaining = None
             if budget is not None:
-                limits['timeout'] = min(timeout, budget.rpc_timeout())
+                remaining = budget.rpc_timeout()
+                limits['timeout'] = min(timeout, remaining)
                 budget.charge(2 * len(batch))
+            outcome = 'error'
             try:
                 sources.update(_load(client, user, batch, **limits))
+                outcome = 'ok'
                 break
             except READ_ERRORS as exc:
+                if isinstance(exc, DeadlineExceeded):
+                    outcome = 'deadline'
                 if attempt:
                     raise
                 if (
@@ -511,6 +518,9 @@ def _load_page(client: Any, user: Any, ids: list[str], budget: ListReadBudget | 
                     # two marker windows when there is still one left for disclosure.
                     spare = budget.remaining_seconds - BATCH_READ_SECONDS
                     timeout = max(BATCH_READ_SECONDS, min(2 * BATCH_READ_SECONDS, spare))
+            finally:
+                if isinstance(budget, ListReadBudget) and budget.route == 'mcp_conversations' and remaining is not None:
+                    record_mcp_source_read(len(batch), attempt + 1, remaining, budget, outcome)
     return sources
 
 

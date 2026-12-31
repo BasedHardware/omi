@@ -42,6 +42,7 @@ from models.conversation import AppResult
 from models.screen_activity import ScreenActivityCoverage
 from utils.conversations.render import populate_speaker_names
 from utils.observability import transcript_omissions
+from utils.observability.conversation_list_failures import observe_mcp_page, record_mcp_list_page
 from utils.conversations.mcp_transcript_search import attach_match_snippets_to_conversations
 from utils.apps import update_personas_async
 from utils.llm.memories import identify_category_for_memory
@@ -673,6 +674,8 @@ async def get_conversations(
         raise HTTPException(status_code=400, detail=f"Invalid category {str(e)}")
 
     budget = list_read_budget_for_request(request, route='mcp_conversations')
+    if request is not None:
+        request.state.mcp_list_budget = budget
     start_dt, end_dt, zone = rest_datetime_window(uid, start_date, end_date, timezone)
 
     def read_page() -> Tuple[Union[List[SimpleConversation], JSONResponse], Optional[str]]:
@@ -706,7 +709,9 @@ async def get_conversations(
                 ),
                 None,
             )
-        return _card_list_payload(page, zone), next_cursor
+        payload = _card_list_payload(page, zone)
+        observe_mcp_page(budget, bool(payload), bool(next_cursor and next_cursor != cursor))
+        return payload, next_cursor
 
     try:
         payload, next_cursor = await _read_within_budget(read_page, budget)
@@ -722,6 +727,8 @@ async def get_conversations(
         next_cursor = cursor or mcp_conversation_handlers.rest_conversation_retry_cursor(
             uid, offset, start_dt, end_dt, category_list
         )
+    if request is not None:
+        record_mcp_list_page(request, budget)
     if isinstance(payload, JSONResponse):
         return payload
     _next_cursor_header(response, next_cursor)
@@ -885,6 +892,7 @@ def _conversations_with_transcripts(
         last_returned = conv
     headers = {"X-Next-Cursor": next_cursor} if next_cursor else None
     response = JSONResponse(content=items, headers=headers)
+    observe_mcp_page(budget, bool(items), bool(next_cursor and next_cursor != cursor))
     finish_list_budget(response, budget)
     return response
 

@@ -25,6 +25,7 @@ from database.memory_collections import (
 )
 from utils.observability.fallback import record_fallback
 from utils.other.list_budget import (
+    ListReadBudget,
     ListReadBudgetExhausted,
     budgeted_document_get,
     budgeted_stream_iter,
@@ -291,12 +292,27 @@ def _source_iter_read(query: Any, budget: Any, *, offset_reads: int | None = Non
     if budget is not None and isinstance(offset, int) and offset > 0:
         budget.charge(offset)
     snapshots = []
+    observe = isinstance(budget, ListReadBudget) and budget.route == 'mcp_conversations'
+    if observe:
+        budget.begin_list_scan(time.perf_counter_ns())
+        if budget.first_candidate_s == 'unreached':
+            budget.first_candidate_s = 'unavailable'
     try:
         for snapshot in budgeted_stream_iter(query, budget):
+            # The projection materializes every row before yielding to the page reader.
+            if observe and not snapshots and budget.first_candidate_s == 'unavailable':
+                budget.first_candidate_s = budget.elapsed_seconds
             snapshots.append(snapshot)
+        if observe and budget.first_candidate_s == 'unavailable':
+            budget.first_candidate_s = 'empty'
     except ListReadBudgetExhausted as exc:
         setattr(exc, 'partial_snapshots', snapshots)
         raise
+    finally:
+        if observe:
+            budget.end_list_scan(time.perf_counter_ns())
+            if budget.first_candidate_s == 'unavailable':
+                budget.first_candidate_s = 'failed'
     return snapshots
 
 

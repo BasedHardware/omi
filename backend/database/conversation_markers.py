@@ -212,6 +212,9 @@ def deleted_ids(
         # Skip the extra probe, without switching to a slower point-read stream.
         probe = False
         grouped = True
+    # Only the REST card reader arms this observation. A later disclosure
+    # or retry must never replace the first completed group.
+    observe_first = isinstance(budget, ListReadBudget) and budget.first_primary_group_s == 'pending'
     deleted: set[str] = set()
     start = 0
     while start < len(keys):
@@ -236,6 +239,8 @@ def deleted_ids(
                     if attempt:
                         marker_retry()
                     if not has_markers(uid, client=client, budget=budget, timeout_limit=timeout):
+                        if observe_first:
+                            budget.first_primary_group_s = budget.elapsed_seconds
                         if budget is not None:
                             budget.visibility_pending = False
                         return set()
@@ -284,6 +289,8 @@ def deleted_ids(
                     if seen.keys() != set(batch):
                         raise MarkerReadUnavailable()
                     deleted.update(key for key, exists in seen.items() if exists)
+                if observe_first and start == 0:
+                    budget.first_primary_group_s = budget.elapsed_seconds
                 start += len(batch)
                 break
             except Exception as exc:
@@ -293,6 +300,8 @@ def deleted_ids(
                         export_context.marker_seconds_remaining = remaining
                 operation = 'probe' if probe else 'query' if grouped else 'batch_get'
                 if reserve or attempt or isinstance(exc, ListReadBudgetExhausted):
+                    if observe_first and start == 0:
+                        budget.first_primary_group_s = 'failed'
                     failure: MarkerReadUnavailable
                     if start and (budget is not None or compact):
                         failure = PartialMarkerCheck(set(keys[:start]), deleted)

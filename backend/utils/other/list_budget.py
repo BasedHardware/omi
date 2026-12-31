@@ -197,6 +197,10 @@ class ListReadBudget:
         # A page reader may consume the exception and return a truncated page.
         # Keep the underlying SDK deadline distinct from our own clock expiring.
         self.firestore_deadline_operation: str | None = None
+        # Request-relative observations only. No stage affects read admission.
+        self.first_candidate_s: float | str = 'unreached'
+        self.first_primary_group_s: float | str = 'unreached'
+        self.first_resumable_prefix_s: float | str = 'unreached'
         self._list_scan: tuple[int, int | None] = (0, None)
         self._list_markers: tuple[int, int | None] = (0, None)
         self.visibility_pending = False
