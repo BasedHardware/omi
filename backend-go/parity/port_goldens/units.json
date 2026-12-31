@@ -2118,6 +2118,29 @@
         "POST /v1/users/store-recording-permission"
       ],
       "rules": []
+    },
+    "developer-key-writes": {
+      "python_sources": [
+        "backend/routers/api_key_management.py",
+        "backend/dependencies.py",
+        "backend/database/dev_api_key.py",
+        "backend/database/mcp_api_key.py",
+        "backend/database/api_key_metadata.py",
+        "backend/utils/dev_api_keys.py",
+        "backend/utils/mcp_api_keys.py",
+        "backend/models/dev_api_key.py",
+        "backend/models/mcp_api_key.py",
+        "backend/models/connector_access.py",
+        "backend/utils/mcp_scopes.py",
+        "backend/utils/scopes.py",
+        "backend/config/mcp_scopes.py"
+      ],
+      "routes": [
+        "DELETE /v1/dev/keys/{key_id}",
+        "DELETE /v1/mcp/keys/{key_id}",
+        "POST /v1/dev/keys",
+        "POST /v1/mcp/keys"
+      ]
     }
   },
   "version": 1

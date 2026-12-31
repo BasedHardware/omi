@@ -140,6 +140,7 @@ allowlist before any client opens.
 | desktop-realtime | 1 | 0 | 0 | 0 | 0 |
 | developer-cards | 1 | 0 | 0 | 0 | 0 |
 | developer-goals | 5 | 0 | 0 | 0 | 0 |
+| developer-key-writes | 4 | 0 | 0 | 0 | 0 |
 | developer-keys | 3 | 3 | 3 | 3 | 3 |
 | device-diagnostics | 1 | 0 | 0 | 0 | 0 |
 | dream-cohort | 1 | 0 | 0 | 0 | 0 |
