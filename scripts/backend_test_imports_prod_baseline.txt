@@ -213,7 +213,6 @@ test_memory_accuracy_gateway.py
 test_memory_api_egress_contract.py
 test_memory_import_static_guards.py
 test_memory_ledger_fence_probes.py
-test_memory_summary_rating_noop.py
 test_memory_temporal_brain.py
 test_memory_tools_sanitization.py
 test_messaging_maintenance_chart.py

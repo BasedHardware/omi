@@ -708,7 +708,6 @@ tests/unit/test_skip_day_silence_push.py	3.4
 tests/unit/test_conversations_v3_outline_language.py	3.4
 tests/unit/test_modulate_bench_escalation.py	3.4
 tests/unit/test_record_seal_row_import_graph.py	3.4
-tests/unit/test_pendant_stop_feedback.py	3.4
 tests/unit/test_speaker_targeted_fairness.py	3.4
 tests/unit/test_batch_dispatch_admission_wait.py	3.4
 tests/unit/test_v3_f6_pre_gcp_aggregate.py	3.4
