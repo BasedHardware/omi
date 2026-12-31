@@ -680,16 +680,16 @@ def test_a_wave_below_the_request_floor_needs_a_named_acceptance(tmp_path):
     assert wave_plan.current_weight(apply(live, wave_plan.plan(live, "2D", 0, 10, "David")), "2D") == 10
     staged = snapshot(wave_plan.rule(wave_plan.wave("2D"), 10))
     assert wave_plan.current_weight(apply(staged, wave_plan.plan(staged, "2D", 10, 0)), "2D") == 0  # inverse open
-    # The CLI, without the fixtures: refused on the floor, then planned once accepted (the real
-    # values-prod.yaml carries the boost since #28647), echoing who accepted for the receipt.
+    # Exercise the real CLI on a low-traffic wave that still has a Python inverse.
+    live = wave_plan.convert(snapshot())
     (tmp_path / "map.json").write_text(json.dumps(live))
-    cli = [sys.executable, HERE / "wave_plan.py", "plan", tmp_path / "map.json", "--wave", "2D",
+    cli = [sys.executable, HERE / "wave_plan.py", "plan", tmp_path / "map.json", "--wave", "user-migration",
            "--from-weight", "0", "--to-weight", "10"]
     out = subprocess.run(cli, capture_output=True, text=True)
     assert out.returncode == 2 and "accept-low-traffic" in out.stderr
     out = subprocess.run([*cli, "--accept-low-traffic", "David"], capture_output=True, text=True)
     assert out.returncode == 0 and "low traffic accepted by: David" in out.stderr
-    assert wave_plan.current_weight(apply(live, json.loads(out.stdout)), "2D") == 10
+    assert wave_plan.current_weight(apply(live, json.loads(out.stdout)), "user-migration") == 10
 
 
 MCP_PATH = "/.well-known/oauth-authorization-server"
@@ -1455,7 +1455,7 @@ def test_sync_upload_requires_pinned_env_and_exact_writes(tmp_path):
 
 # --- Graduated routes: the Python handler is deleted -----------------------------------------
 
-@pytest.mark.parametrize("name", ["2A", "2B", "2C", "receipts-wait", "2E"])
+@pytest.mark.parametrize("name", ["2A", "2B", "2C", "2D", "receipts-wait", "2E"])
 def test_a_wave_with_a_graduated_route_never_goes_below_100(name):
     w = wave_plan.wave(name)
     assert wave_plan.graduated(w)
@@ -1470,7 +1470,9 @@ def test_a_wave_with_a_graduated_route_never_goes_below_100(name):
 
 
 def test_a_wave_without_graduated_routes_keeps_its_inverse():
-    w = wave_plan.wave("2D")
+    w = wave_plan.wave("P1")
     assert not wave_plan.graduated(w)
-    live = snapshot(wave_plan.rule(w, 100))
-    assert wave_plan.current_weight(apply(live, wave_plan.plan(live, "2D", 100, 0)), "2D") == 0
+    live = wave_plan.convert(snapshot())
+    for frm, to in ((0, 10), (10, 100), (100, 0)):
+        live = apply(live, wave_plan.plan(live, w["name"], frm, to))
+        assert wave_plan.current_weight(live, w["name"]) == to

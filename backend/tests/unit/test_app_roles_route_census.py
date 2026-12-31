@@ -267,6 +267,13 @@ def test_graduated_reads_are_absent_from_deployable_roles():
     assert ('POST', '/v1/users/private-cloud-sync') in operations
 
 
+def test_legacy_restore_is_served_only_by_apid():
+    operations = _deployed_operations()
+    assert ('POST', '/v1/action-items/restore-legacy-conversation-items') not in operations
+    assert ('POST', '/v1/staged-tasks/migrate') in operations
+    assert ('POST', '/v1/staged-tasks/migrate-conversation-items') in operations
+
+
 def _deployed_operations():
     return {
         (method, route.path)

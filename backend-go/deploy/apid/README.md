@@ -178,7 +178,7 @@ marks update-policy. A route graduates in the PR that deletes its handler, after
 - There is no inverse to Python. `wave_plan.py plan` and `canary.py plan` refuse
   `--to-weight` below 100 for a graduated route and for a wave that holds one. Roll back apid
   (the previous image), or revert the deletion and deploy `backend` before moving the map.
-- A wave is one URL-map rule, so waves 2A, 2B, 2C and 2E also lose the planner inverse for
+- A wave is one URL-map rule, so waves 2A, 2B, 2C, 2D and 2E also lose the planner inverse for
   their other routes until the graduated ones have a rule of their own. A `gate` `ROLLBACK`
   on those waves cannot be planned.
 - `wave_plan.py restore` (back to the pre-conversion map) refuses a saved map that would send
@@ -194,6 +194,13 @@ marks update-policy. A route graduates in the PR that deletes its handler, after
   exceeding the 2 h Tier-1 window) with zero `5xx` responses (`p99 = 100 ms` on
   `/v1/candidates/control`, `p99 = 900 ms` on `/v1/static-map`, well within Wave 2B's
   `20000 ms` SLO) and zero matching `GET` requests on Cloud Run `backend`.
+- Wave 2D `POST /v1/action-items/restore-legacy-conversation-items` graduated on
+  `2026-12-31` (SCA-10339). The Go handler validates the query and returns the same inert
+  receipt. From `2026-12-28T05:45Z` to `2026-12-31T06:45Z`, apid recorded zero `5xx`
+  responses and p95/p99 of 5 ms (1,000 ms cap). Cloud Run recorded no matching requests
+  on `backend` or `desktop-backend`. At readback the rule sent 100% to apid, with 6/6
+  ready on `63253c49980f` (`sha256:901d1c5dfefcc605aeaf5fb85742fd8c21d1b9cbfb2155f55cb5ae4ccfd67414`).
+  The previous image (`1eff1700b5f5`) passed the live map's rollback guard.
 
 ## Domain-unit waves
 
