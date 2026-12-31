@@ -21,6 +21,7 @@ import 'package:omi/pages/shop/omi_shop.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/onboarding_provider.dart';
 import 'package:omi/services/devices/accessory_setup.dart';
+import 'package:omi/services/devices/paired_watch.dart';
 import 'package:omi/services/retention_tuning.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
@@ -41,7 +42,8 @@ final omiOrdersUrl = Uri.parse('https://www.omi.me/account');
 ///
 /// Three readers get "Not Now" instead: one who connected an Omi here before ([mayLeave]), one whose
 /// account already uses Omi ([DeviceGateStanding.customer]), and everyone once the tuning payload no
-/// longer asks for connect-first onboarding ([RetentionKnob.onboardingConnectFirst]).
+/// longer asks for connect-first onboarding ([RetentionKnob.onboardingConnectFirst]). One whose iPhone
+/// has an Apple Watch paired gets it in the waiting room only: the Watch may be all they use.
 class DeviceGateStep extends StatefulWidget {
   const DeviceGateStep({
     super.key,
@@ -51,6 +53,7 @@ class DeviceGateStep extends StatefulWidget {
     this.onBack,
     this.mayLeave = false,
     this.readStanding = readDeviceGateStanding,
+    this.readWatch = readPairedWatch,
     this.refreshTuning = RetentionTuning.refresh,
     this.openShop,
   });
@@ -68,8 +71,9 @@ class DeviceGateStep extends StatefulWidget {
   /// This reader connected an Omi here already; the step only waits for it to come back.
   final bool mayLeave;
 
-  /// Tests replace the account read, the payload read and the store.
+  /// Tests replace the account read, the Watch read, the payload read and the store.
   final Future<DeviceGateStanding> Function() readStanding;
+  final Future<bool?> Function() readWatch;
   final Future<void> Function() refreshTuning;
   final Future<bool> Function(BuildContext context)? openShop;
 
@@ -91,6 +95,9 @@ class _DeviceGateStepState extends State<DeviceGateStep> with WidgetsBindingObse
   /// The server did not say who the reader is: they see that, and can ask again themselves.
   bool _unanswered = false;
 
+  /// The phone said an Apple Watch is paired; no answer counts as none.
+  bool _watchPaired = false;
+
   /// The reader is through, and the step only stays drawn under what comes next (an offer, the training).
   bool _done = false;
 
@@ -110,7 +117,10 @@ class _DeviceGateStepState extends State<DeviceGateStep> with WidgetsBindingObse
         if (mounted) setState(() => _accessorySetup = active);
       }));
     }
-    if (_view == _GateView.waiting) _track(OnboardingWaitingRoomAction.shown);
+    if (_view == _GateView.waiting) {
+      _track(OnboardingWaitingRoomAction.shown);
+      unawaited(_readWatch());
+    }
     WidgetsBinding.instance.addObserver(this);
     unawaited(_readStanding());
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -131,6 +141,13 @@ class _DeviceGateStepState extends State<DeviceGateStep> with WidgetsBindingObse
     if (_standing == DeviceGateStanding.newcomer) _standing = DeviceGateStanding.unknown;
     unawaited(_readStanding());
     unawaited(widget.refreshTuning());
+    if (_view == _GateView.waiting) unawaited(_readWatch());
+  }
+
+  Future<void> _readWatch() async {
+    final paired = await widget.readWatch() ?? false;
+    if (!mounted || _done || paired == _watchPaired) return;
+    setState(() => _watchPaired = paired);
   }
 
   /// Asks who the reader is until the server says: again after 5 seconds, then at doubling intervals up
@@ -236,6 +253,7 @@ class _DeviceGateStepState extends State<DeviceGateStep> with WidgetsBindingObse
       if (_wait == DeviceWait.none) _setWait(DeviceWait.browsing);
       _view = _GateView.waiting;
     });
+    unawaited(_readWatch());
   }
 
   /// An order stays on file until the Omi connects; without one there is nothing to come back to.
@@ -344,7 +362,7 @@ class _DeviceGateStepState extends State<DeviceGateStep> with WidgetsBindingObse
           onOrderedChanged: _setOrdered,
           onTrackOrder: () => unawaited(_trackOrder()),
           onHaveOmi: _haveOmi,
-          onSkip: mayLeave ? gate.onExit : null,
+          onSkip: mayLeave || _watchPaired ? () => _finish(false) : null,
           onUseMac: () => unawaited(openSettingsDestination(context, SettingsDestination.getOmiForMac)),
         );
     }
