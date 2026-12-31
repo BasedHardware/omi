@@ -97,7 +97,8 @@ struct NotchSystemControlsView: View {
     // One row per configurable shortcut, named the way Settings advertises it
     // ("Open Omi Shortcut"). The fixed window-summon chord is deliberately not
     // listed: two near-identical "open" rows read as a bug, not a feature.
-    VStack(alignment: .trailing, spacing: 3) {
+    // One line, not a column: the column left a band of empty black above the pills.
+    HStack(spacing: OmiSpacing.sm) {
       if shortcuts.pttEnabled {
         shortcutRow("Talk", keys: shortcuts.pttShortcut.displayTokens)
       }
@@ -203,4 +204,12 @@ struct NotchSystemControlsView: View {
     let outcome = SystemCaptureControls.setAudioRecording(!audioRecordingOn)
     audioRecordingOn = outcome.resultingIsOn
   }
+}
+
+/// Sizes for the notch's control panel, shared with the window so the hover surface is only as
+/// tall as what it shows.
+enum NotchSystemControlsLayout {
+  /// The panel under the chrome: the "watching" line, the shortcut line and the pill row, with
+  /// the stack's spacing between them and above. It was 92, which left a band of empty black.
+  static let panelHeight: CGFloat = 66
 }
