@@ -44,30 +44,45 @@ class WallV2Contract(unittest.TestCase):
                          {"frames.funnel", "frames.funnelWeekly", "frames.funnelPlatforms"})
 
     def test_wall_board_slots_activation_funnel_and_trial_conversion(self):
-        from build_wall_dashboard import MAGENTA, NEUTRAL, REVENUE
+        from build_wall_dashboard import MAGENTA, NEUTRAL, REVENUE, TOTAL
         board = load("omi-tv-v2")
         funnel = next(p for p in board["panels"] if p["title"] == "Activation funnel")
         self.assertEqual(funnel["gridPos"]["x"], 5)
         self.assertEqual(funnel["type"], "barchart")
         self.assertEqual(funnel["options"]["orientation"], "horizontal")
-        self.assertEqual(funnel["targets"][0]["root_selector"], "frames.funnel")
+        self.assertEqual(funnel["targets"][0]["root_selector"], "frames.wallFunnel")
+        self.assertEqual(funnel["fieldConfig"]["defaults"]["max"], 115)
         funnel_colors = {o["matcher"]["options"]: {p["id"]: p["value"] for p in o["properties"]}
                          for o in funnel["fieldConfig"]["overrides"]}
         self.assertEqual(funnel_colors["Device"]["color"]["fixedColor"], MAGENTA)
         self.assertEqual(funnel_colors["Organic"]["color"]["fixedColor"], NEUTRAL)
+        self.assertEqual(funnel_colors["Device"]["custom.axisPlacement"], "hidden")
+        self.assertEqual(funnel_colors["Organic"]["custom.axisPlacement"], "hidden")
         self.assertNotIn("Week-one capture", {p["title"] for p in board["panels"]})
+        self.assertNotIn("Margin by plan", {p["title"] for p in board["panels"]})
         trial = next(p for p in board["panels"] if p["title"] == "Trial → Paid")
         self.assertEqual(trial["gridPos"]["x"], 15)
+        self.assertEqual(trial["gridPos"]["h"], 8)
         self.assertEqual(trial["type"], "timeseries")
-        self.assertEqual(trial["timeFrom"], "60d")
+        self.assertEqual(trial["timeFrom"], "45d")
+        self.assertIsNone(trial["fieldConfig"]["defaults"]["custom"]["axisSoftMin"])
         self.assertEqual(trial["targets"][0]["root_selector"], "frames.trialConversion")
         self.assertEqual([c["selector"] for c in trial["targets"][0]["columns"]],
-                         ["date", "organic", "headline", "standardTrials", "activeTrials"])
+                         ["date", "monthly", "organic", "yearly", "headline", "standardTrials", "activeTrials"])
         trial_styled = {o["matcher"]["options"]: {p["id"]: p["value"] for p in o["properties"]}
                         for o in trial["fieldConfig"]["overrides"]}
+        self.assertEqual(trial_styled["Monthly"]["color"]["fixedColor"], TOTAL)
         self.assertEqual(trial_styled["Organic"]["color"]["fixedColor"], REVENUE)
+        self.assertEqual(trial_styled["Yearly"]["color"]["fixedColor"], MAGENTA)
+        self.assertEqual(trial_styled["Yearly"]["custom.lineStyle"]["fill"], "dash")
+        self.assertEqual(trial_styled["All trials"]["custom.axisPlacement"], "hidden")
+        self.assertEqual(trial_styled["All trials"]["custom.hideFrom"]["legend"], True)
         self.assertEqual(trial_styled["Standard trials"]["custom.axisPlacement"], "hidden")
         self.assertEqual(trial_styled["Active trials"]["custom.axisPlacement"], "hidden")
+        rev = next(p for p in board["panels"] if p["title"] == "Revenue")
+        self.assertEqual([o["matcher"]["options"] for o in rev["fieldConfig"]["overrides"]],
+                         ["MRR", "Trial→paid", "Hardware"])
+        self.assertEqual(rev["options"]["text"], {"titleSize": 12, "valueSize": 22})
 
     def test_checked_in_boards_match_builder(self):
         from build_wall_dashboard import build_funnel_board, build_wall_board
@@ -164,6 +179,9 @@ class WallV2Contract(unittest.TestCase):
             if len(keys) < len(head["targets"]):  # Uptime brings its own change
                 self.assertEqual(strip["targets"][1]["root_selector"], "frames.strip")
                 self.assertEqual(strip["targets"][1]["columns"][0]["selector"], "uptime")
+                # Multi-target strip must merge into one frame before organize reorders fields.
+                self.assertEqual(strip["transformations"][0], {"id": "merge", "options": {}})
+                self.assertEqual(strip["transformations"][1]["id"], "organize")
             colors = {m["options"]["pattern"]: m["options"]["result"]["color"]
                       for m in strip["fieldConfig"]["defaults"]["mappings"]}
             self.assertEqual(set(colors), {f".*{GOOD_MARK}.*", f".*{BAD_MARK}.*"})
@@ -204,12 +222,14 @@ class WallV2Contract(unittest.TestCase):
 
     def test_legacy_panel_is_exactly_the_pre_ledger_panel(self):
         """Rollback must render as before: the pre-ledger panel JSON is pinned."""
-        from build_wall_dashboard import legacy_cost_panel
+        from build_wall_dashboard import legacy_cost_panel, margin_by_plan
         pinned = json.loads((HERE / "test_fixtures/pre_ledger_panels.json").read_text())["panels"]
         self.assertEqual(legacy_cost_panel(), pinned["Cost vs revenue"])
         board = load("omi-tv-v2")
-        margin = dict(next(p for p in board["panels"] if p["title"] == "Margin by plan"))
-        margin.pop("id"), margin.pop("gridPos"), margin.pop("description")
+        # Margin by plan is no longer on the main TV wall (decluttered to 3 Revenue charts),
+        # but the helper keeps the pinned pre-ledger panel contract intact.
+        margin = dict(margin_by_plan())
+        margin.pop("description")
         # Compare the original fields independently of the new System cost tooltip.
         self.assertEqual(margin["targets"][0]["columns"].pop()["selector"], "systemCost")
         self.assertEqual(margin["fieldConfig"]["overrides"].pop()["matcher"]["options"], "System cost/day")
@@ -237,11 +257,11 @@ class WallV2Contract(unittest.TestCase):
         self.assertEqual(set(variables), {*board_help, "costTitle", "costLabel", "gmLabel"})
         self.assertEqual(
             variables["costLabel"]["query"]["infinityQuery"]["root_selector"],
-            help_selector("Sw profit/mo", "All-in/day"),
+            help_selector("Profit/mo", "All-in/day"),
         )
         self.assertEqual(
             variables["gmLabel"]["query"]["infinityQuery"]["root_selector"],
-            help_selector("Gross margin", "Cash MRR"),
+            help_selector("Margin", "Cash MRR"),
         )
         for name, (ledger, legacy) in board_help.items():
             v = variables[name]
@@ -278,7 +298,7 @@ class WallV2Contract(unittest.TestCase):
             if name == "healthHelp":
                 # Gross margin folded into Health's top stat after the recorded run;
                 # legacy rollback wording remains byte-for-byte pinned.
-                self.assertIn("Sw profit/mo and Gross margin:", ledger)
+                self.assertIn("Profit/mo and Margin:", ledger)
             else:
                 self.assertEqual(with_gmp_uptime_source(golden["help_values"]["ledger"][name]), ledger, name)
             self.assertEqual(with_gmp_uptime_source(golden["help_values"]["legacy"][name]), legacy, name)
@@ -566,13 +586,19 @@ class WallV2Contract(unittest.TestCase):
         uptime = next(t for t in health["targets"] if t["url"] == UPTIME_URL)
         self.assertEqual(uptime["root_selector"], "frames.headline")
 
-    def test_margin_by_plan_keeps_its_frame_and_closes_the_column(self):
-        from build_wall_dashboard import FREE, PLAN_NAMES
+    def test_margin_by_plan_helper_keeps_its_frame_and_shopify_closes_revenue(self):
+        from build_wall_dashboard import FREE, PLAN_NAMES, WALL_H, margin_by_plan
         board = load("omi-tv-v2")
-        panel = next(p for p in board["panels"] if p["title"] == "Margin by plan")
-        # The Revenue column's tall closing chart.
-        self.assertEqual(panel["gridPos"]["x"], 15)
-        self.assertGreaterEqual(panel["gridPos"]["h"], 6)
+        # Main wall Revenue column holds 3 spacious charts (MRR 7, Trial→Paid 8, Shopify 8);
+        # Shopify closes the Revenue column and margin_by_plan() helper stays contract-tested.
+        self.assertNotIn("Margin by plan", {p["title"] for p in board["panels"]})
+        shopify = next(p for p in board["panels"] if p["title"] == "Shopify sales per week")
+        self.assertEqual(shopify["gridPos"]["x"], 15)
+        self.assertEqual(shopify["gridPos"]["h"], 8)
+        self.assertEqual(shopify["gridPos"]["y"] + shopify["gridPos"]["h"], WALL_H)
+        roots = {t.get("root_selector") for p in board["panels"] for t in p.get("targets", [])}
+        self.assertNotIn("frames.marginStatus", roots)
+        panel = margin_by_plan()
         target = panel["targets"][0]
         self.assertTrue(target["url"].endswith("/health"))
         self.assertEqual(target["root_selector"], "frames.marginByPlan")
@@ -611,12 +637,6 @@ class WallV2Contract(unittest.TestCase):
         for phrase in ("cost-active user-days", "both cost totals", "reconcile to the ledger",
                        "unattributed amount", "Each plan's share is an estimate"):
             self.assertIn(phrase, panel["description"])
-        # It closes the Revenue column; its data-through text stays in the API
-        # (frames.marginStatus), not as a tiny line on the wall (David 2026-11-06).
-        from build_wall_dashboard import WALL_H
-        self.assertEqual(panel["gridPos"]["y"] + panel["gridPos"]["h"], WALL_H)
-        roots = {t.get("root_selector") for p in board["panels"] for t in p.get("targets", [])}
-        self.assertNotIn("frames.marginStatus", roots)
 
     def test_all_in_tiles_name_their_scope(self):
         board = load("omi-tv-v2")
@@ -624,16 +644,17 @@ class WallV2Contract(unittest.TestCase):
         # stat names stay short (no wrap at 1440), the description carries scope.
         health = next(p for p in board["panels"] if p["title"] == "Health")
         blob = json.dumps(health, ensure_ascii=False)
-        self.assertIn("Sw profit/mo", blob)
-        self.assertIn("Gross margin", blob)
+        self.assertIn("Profit/mo", blob)
+        self.assertIn("Margin", blob)
         self.assertIn("Uptime", blob)
+        self.assertEqual(health["options"]["text"], {"titleSize": 12, "valueSize": 20})
         from build_wall_dashboard import help_texts
-        fc_override = next(o for o in health["fieldConfig"]["overrides"] if o["matcher"]["options"] == "Sw profit/mo")
+        fc_override = next(o for o in health["fieldConfig"]["overrides"] if o["matcher"]["options"] == "Profit/mo")
         fc_props = {p["id"]: p["value"] for p in fc_override["properties"]}
         # Sign color only: negative red, zero and up green. No absolute cap number.
         self.assertEqual(fc_props["thresholds"]["steps"][1]["value"], 0)
         self.assertEqual(fc_props["color"]["mode"], "thresholds")
-        gm_override = next(o for o in health["fieldConfig"]["overrides"] if o["matcher"]["options"] == "Gross margin")
+        gm_override = next(o for o in health["fieldConfig"]["overrides"] if o["matcher"]["options"] == "Margin")
         gm_props = {p["id"]: p["value"] for p in gm_override["properties"]}
         self.assertEqual(gm_props["thresholds"]["steps"][1]["value"], 0)
         self.assertEqual(gm_props["color"]["mode"], "thresholds")

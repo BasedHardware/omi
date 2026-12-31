@@ -13017,5 +13017,14 @@
     "connectDotSetUp": "راه‌اندازی در Dot",
     "homeOfflineUpdated": "آفلاین · {time} به‌روزرسانی شد",
     "homeCouldNotRefreshUpdated": "بازخوانی نشد · {time} به‌روزرسانی شد",
-    "homeLastUpdated": "آخرین به‌روزرسانی: {time}"
+    "homeLastUpdated": "آخرین به‌روزرسانی: {time}",
+    "batteryAfterFirstCharge": "باتری پس از اولین شارژ نمایش داده می‌شود (حدود ۲۰ تا ۳۰ دقیقه)",
+    "batteryChargingFirstReading": "درحال شارژ باتری · نمایش تا حدود ۲۰ تا ۳۰ دقیقه دیگر",
+    "batteryFirstChargeSheetTitle": "نمایش باتری",
+    "batteryFirstChargeSheetBody": "درصد باتری Omi شما پس از اولین شارژ قابل اعتماد می‌شود. تا آن زمان، آن را پنهان می‌کنیم تا عدد نادرستی نبینید.",
+    "batteryFirstChargeReliableLabel": "نمایش قابل اعتماد",
+    "batteryFirstChargeReliableValue": "حدود ۲۰ تا ۳۰ دقیقه روی شارژر",
+    "batteryFirstChargeFullLabel": "شارژ کامل",
+    "batteryFirstChargeFullValue": "حدود ۴۵ تا ۶۰ دقیقه",
+    "batteryFirstChargeUnplugTip": "هنگام شارژ، ممکن است نمایش پنهان بماند تا زمانی که Omi را برای لحظه‌ای از شارژر بردارید."
 }

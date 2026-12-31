@@ -1,0 +1,4 @@
+{
+  "change": "Pairing gives Bluetooth time to search for your Omi and retries once if the search cannot start.",
+  "platforms": ["android"]
+}

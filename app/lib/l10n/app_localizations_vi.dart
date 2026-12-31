@@ -18633,4 +18633,33 @@ class AppLocalizationsVi extends AppLocalizations {
   String homeLastUpdated(String time) {
     return 'Cập nhật lần cuối $time';
   }
+
+  @override
+  String get batteryAfterFirstCharge => 'Pin sẽ hiển thị sau lần sạc đầu tiên (~20–30 phút)';
+
+  @override
+  String get batteryChargingFirstReading => 'Đang sạc pin · có chỉ số trong ~20–30 phút';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Chỉ số pin';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'Phần trăm pin trên Omi của bạn sẽ đáng tin cậy sau lần sạc đầu tiên. Trước đó, chúng tôi tạm ẩn để bạn không thấy con số không chính xác.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'Chỉ số đáng tin cậy';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Khoảng 20–30 phút trên bộ sạc';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'Sạc đầy';
+
+  @override
+  String get batteryFirstChargeFullValue => 'Khoảng 45–60 phút';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'Trong khi sạc, chỉ số có thể vẫn bị ẩn cho đến khi bạn tạm thời tháo Omi khỏi bộ sạc.';
 }

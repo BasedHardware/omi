@@ -11,6 +11,7 @@ import asyncio
 import copy
 import os
 from typing import Any
+from unittest.mock import AsyncMock, Mock
 from urllib.parse import parse_qs, urlsplit
 
 os.environ.setdefault('OPENAI_API_KEY', 'sk-test-not-real')
@@ -174,7 +175,7 @@ def test_a_retry_never_erases_tokens_a_callback_saved_during_discovery(route, mo
         monkeypatch.setattr(apps_router, 'consume_mcp_oauth_state', lambda _state: ('app-1', 'owner'))
         monkeypatch.setattr(apps_router, 'exchange_oauth_code', exchange)
         monkeypatch.setattr(apps_router, 'discover_mcp_tools', tools)
-        monkeypatch.setattr(apps_router, 'enable_app', lambda *_args: None)
+        monkeypatch.setattr(apps_router, 'enable_app', Mock())
 
         retry = asyncio.create_task(apps_router.authorize_mcp_server('app-1', uid='owner'))
         await entered.wait()
@@ -188,6 +189,22 @@ def test_a_retry_never_erases_tokens_a_callback_saved_during_discovery(route, mo
         assert tokens.get('refresh_token') == 'synthetic-refresh'
 
     asyncio.run(scenario())
+
+
+def test_mcp_oauth_callback_auto_enable_saves_requested_access(route, monkeypatch):
+    route['app']['capabilities'] = ['external_integration']
+    enable = Mock()
+    monkeypatch.setattr(apps_router, 'enable_app', enable)
+    monkeypatch.setattr(
+        apps_router, 'exchange_oauth_code', AsyncMock(return_value={'access_token': 'synthetic-access'})
+    )
+    monkeypatch.setattr(apps_router, 'discover_mcp_tools', AsyncMock(return_value=[]))
+
+    state = mcp_client.create_mcp_oauth_state('app-1', 'owner')
+    response = asyncio.run(apps_router.mcp_oauth_callback(code='synthetic-code', state=state))
+
+    assert response.status_code == 200
+    enable.assert_called_once_with('owner', 'app-1', access={'capability:external_integration'})
 
 
 @pytest.mark.parametrize('held_stage', ['exchange', 'discovery'])
@@ -215,7 +232,7 @@ def test_an_old_callback_cannot_overwrite_a_retry_or_its_completed_tokens(
 
         monkeypatch.setattr(apps_router, 'exchange_oauth_code', exchange)
         monkeypatch.setattr(apps_router, 'discover_mcp_tools', tools)
-        monkeypatch.setattr(apps_router, 'enable_app', lambda uid, app_id: enabled.append((uid, app_id)))
+        monkeypatch.setattr(apps_router, 'enable_app', lambda uid, app_id, access: enabled.append((uid, app_id)))
 
         original_state = mcp_client.create_mcp_oauth_state('app-1', 'owner')
         old = asyncio.create_task(apps_router.mcp_oauth_callback(code='old-code', state=original_state))

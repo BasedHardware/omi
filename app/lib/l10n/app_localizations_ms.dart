@@ -18679,4 +18679,33 @@ class AppLocalizationsMs extends AppLocalizations {
   String homeLastUpdated(String time) {
     return 'Dikemas kini kali terakhir $time';
   }
+
+  @override
+  String get batteryAfterFirstCharge => 'Bateri dipaparkan selepas pengecasan pertama (~20–30 min)';
+
+  @override
+  String get batteryChargingFirstReading => 'Bateri dicas · bacaan dalam ~20–30 min';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Bacaan bateri';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'Peratusan bateri Omi anda menjadi boleh dipercayai selepas pengecasan pertama. Sebelum itu, kami menyembunyikannya supaya anda tidak melihat angka yang tidak tepat.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'Bacaan boleh dipercayai';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Kira-kira 20–30 minit di pengecas';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'Pengecasan penuh';
+
+  @override
+  String get batteryFirstChargeFullValue => 'Kira-kira 45–60 minit';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'Semasa mengecas, bacaan mungkin kekal tersembunyi sehingga anda seketika mengeluarkan Omi daripada pengecas.';
 }

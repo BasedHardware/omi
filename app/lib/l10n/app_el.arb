@@ -5543,5 +5543,14 @@
     "connectDotSetUp": "Ρύθμιση στο Dot",
     "homeOfflineUpdated": "Εκτός σύνδεσης · Ενημερώθηκε {time}",
     "homeCouldNotRefreshUpdated": "Δεν ήταν δυνατή η ανανέωση · Ενημερώθηκε {time}",
-    "homeLastUpdated": "Τελευταία ενημέρωση {time}"
+    "homeLastUpdated": "Τελευταία ενημέρωση {time}",
+    "batteryAfterFirstCharge": "Η μπαταρία εμφανίζεται μετά την πρώτη φόρτιση (~20–30 λεπτά)",
+    "batteryChargingFirstReading": "Φόρτιση μπαταρίας · ένδειξη σε ~20–30 λεπτά",
+    "batteryFirstChargeSheetTitle": "Ένδειξη μπαταρίας",
+    "batteryFirstChargeSheetBody": "Το ποσοστό της μπαταρίας του Omi γίνεται αξιόπιστο μετά την πρώτη φόρτιση. Έως τότε το αποκρύπτουμε, ώστε να μη βλέπετε ανακριβή αριθμό.",
+    "batteryFirstChargeReliableLabel": "Αξιόπιστη ένδειξη",
+    "batteryFirstChargeReliableValue": "Περίπου 20–30 λεπτά στον φορτιστή",
+    "batteryFirstChargeFullLabel": "Πλήρης φόρτιση",
+    "batteryFirstChargeFullValue": "Περίπου 45–60 λεπτά",
+    "batteryFirstChargeUnplugTip": "Κατά τη φόρτιση, η ένδειξη μπορεί να παραμείνει κρυφή έως ότου αφαιρέσετε για λίγο το Omi από τον φορτιστή."
 }

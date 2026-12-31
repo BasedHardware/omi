@@ -13017,5 +13017,14 @@
     "connectDotSetUp": "Postavi u Dotu",
     "homeOfflineUpdated": "Offline · Ažurirano {time}",
     "homeCouldNotRefreshUpdated": "Osvježavanje nije uspjelo · Ažurirano {time}",
-    "homeLastUpdated": "Zadnje ažuriranje: {time}"
+    "homeLastUpdated": "Zadnje ažuriranje: {time}",
+    "batteryAfterFirstCharge": "Baterija se prikazuje nakon prvog punjenja (~20–30 min)",
+    "batteryChargingFirstReading": "Baterija se puni · očitanje za ~20–30 min",
+    "batteryFirstChargeSheetTitle": "Očitanje baterije",
+    "batteryFirstChargeSheetBody": "Postotak baterije tvog Omi postaje pouzdan nakon prvog punjenja. Do tada ga skrivamo da ne vidiš netočan broj.",
+    "batteryFirstChargeReliableLabel": "Pouzdano očitanje",
+    "batteryFirstChargeReliableValue": "Oko 20–30 minuta na punjaču",
+    "batteryFirstChargeFullLabel": "Potpuno punjenje",
+    "batteryFirstChargeFullValue": "Oko 45–60 minuta",
+    "batteryFirstChargeUnplugTip": "Tijekom punjenja očitanje može ostati skriveno dok na kratko ne skineš Omi s punjača."
 }

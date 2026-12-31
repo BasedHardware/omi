@@ -2301,7 +2301,7 @@ describe("funnelFrames", () => {
   );
 
   it("splits the latest cohort by paired and shows Kept from the older one", () => {
-    const { funnel } = funnelFrames({ deviceFunnel }, now);
+    const { funnel, wallFunnel } = funnelFrames({ deviceFunnel }, now);
     expect(funnel[0]).toEqual({
       step: "New users",
       Device: 20,
@@ -2314,6 +2314,25 @@ describe("funnelFrames", () => {
     });
     expect(funnel.at(-1)).toEqual({
       step: "Kept, weeks 2–5",
+      Device: 50,
+      Organic: 3.3,
+    });
+    // Wall funnel drops the synthetic New users split row and uses concise <=10-char step labels.
+    expect(wallFunnel.map((r) => r.step)).toEqual([
+      "Onboarded",
+      "D1 capture",
+      "W1 capture",
+      "Activated",
+      "Kept W2–5",
+    ]);
+    expect(wallFunnel.every((r) => String(r.step).length <= 10)).toBe(true);
+    expect(wallFunnel[3]).toEqual({
+      step: "Activated",
+      Device: 70,
+      Organic: 23.1,
+    });
+    expect(wallFunnel[4]).toEqual({
+      step: "Kept W2–5",
       Device: 50,
       Organic: 3.3,
     });
@@ -2354,6 +2373,7 @@ describe("funnelFrames", () => {
   it("is empty when the leg has not filled", () => {
     expect(funnelFrames({}, now)).toEqual({
       funnel: [],
+      wallFunnel: [],
       funnelPlatforms: [],
       funnelWeekly: [],
     });
@@ -2458,6 +2478,8 @@ it("emits trialConversion series and headline 7d pp delta plus grossMargin headl
     trialConversion: {
       "2026-12-21": {
         organicPct: 55.0,
+        monthlyPct: 58.0,
+        yearlyPct: 48.0,
         headlinePct: 46.0,
         standardTrials: 300,
         longTrials: 50,
@@ -2465,6 +2487,8 @@ it("emits trialConversion series and headline 7d pp delta plus grossMargin headl
       },
       "2026-12-28": {
         organicPct: 52.0,
+        monthlyPct: 55.5,
+        yearlyPct: 45.0,
         headlinePct: 44.0,
         standardTrials: 320,
         longTrials: 60,
@@ -2477,6 +2501,8 @@ it("emits trialConversion series and headline 7d pp delta plus grossMargin headl
     {
       date: "2026-12-21T00:00:00Z",
       organic: 55,
+      monthly: 58,
+      yearly: 48,
       headline: 46,
       standardTrials: 300,
       activeTrials: 500,
@@ -2484,6 +2510,8 @@ it("emits trialConversion series and headline 7d pp delta plus grossMargin headl
     {
       date: "2026-12-28T00:00:00Z",
       organic: 52,
+      monthly: 55.5,
+      yearly: 45,
       headline: 44,
       standardTrials: 320,
       activeTrials: 550,
@@ -2604,6 +2632,8 @@ it("loads the ledger leg on /series/revenue in ledger mode for trialConversion f
       {
         date: "2026-10-13T00:00:00Z",
         organic: 54,
+        monthly: null,
+        yearly: null,
         headline: null,
         standardTrials: null,
         activeTrials: null,

@@ -892,7 +892,12 @@ FIELD_SITES = {
         )
     ],
     'database/marketplace_drafts.py': [
-        ('moderate.commit', 'status', "'approved'", ('approved', 'baseline_revision', 'has_draft', 'status')),
+        (
+            'moderate.commit',
+            'status',
+            "'approved'",
+            ('approved', 'baseline_revision', 'has_draft', 'legacy_access', 'status'),
+        ),
         ('moderate.commit', 'status', "'rejected'", ('app_id', 'fields', 'revision', 'status', 'uid')),
         ('moderate.commit', 'status', "'rejected'", ('status',)),
         ('resolve', 'status', "app['status']", ('status',)),

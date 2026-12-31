@@ -5543,5 +5543,14 @@
     "connectDotSetUp": "Configurar en Dot",
     "homeOfflineUpdated": "Sin conexión · Actualizado: {time}",
     "homeCouldNotRefreshUpdated": "No se pudo actualizar · Actualizado: {time}",
-    "homeLastUpdated": "Última actualización: {time}"
+    "homeLastUpdated": "Última actualización: {time}",
+    "batteryAfterFirstCharge": "La batería se muestra tras la primera carga (~20–30 min)",
+    "batteryChargingFirstReading": "Batería en carga · lectura en ~20–30 min",
+    "batteryFirstChargeSheetTitle": "Lectura de batería",
+    "batteryFirstChargeSheetBody": "El porcentaje de batería de tu Omi se vuelve fiable tras su primera carga. Hasta entonces, lo ocultamos para que no veas una cifra imprecisa.",
+    "batteryFirstChargeReliableLabel": "Lectura fiable",
+    "batteryFirstChargeReliableValue": "Unos 20–30 minutos en el cargador",
+    "batteryFirstChargeFullLabel": "Carga completa",
+    "batteryFirstChargeFullValue": "Unos 45–60 minutos",
+    "batteryFirstChargeUnplugTip": "Mientras se carga, la lectura puede permanecer oculta hasta que retires brevemente Omi del cargador."
 }

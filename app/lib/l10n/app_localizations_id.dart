@@ -18656,4 +18656,33 @@ class AppLocalizationsId extends AppLocalizations {
   String homeLastUpdated(String time) {
     return 'Terakhir diperbarui $time';
   }
+
+  @override
+  String get batteryAfterFirstCharge => 'Baterai muncul setelah pengisian pertama (~20–30 menit)';
+
+  @override
+  String get batteryChargingFirstReading => 'Baterai mengisi daya · pembacaan dalam ~20–30 menit';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Pembacaan baterai';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'Persentase baterai Omi Anda menjadi andal setelah pengisian pertama. Sebelum itu, kami menyembunyikannya agar Anda tidak melihat angka yang tidak akurat.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'Pembacaan andal';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Sekitar 20–30 menit di pengisi daya';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'Pengisian penuh';
+
+  @override
+  String get batteryFirstChargeFullValue => 'Sekitar 45–60 menit';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'Saat mengisi daya, pembacaan mungkin tetap tersembunyi sampai Anda melepas Omi dari pengisi daya sebentar.';
 }

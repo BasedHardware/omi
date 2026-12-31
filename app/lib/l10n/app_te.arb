@@ -13017,5 +13017,14 @@
     "connectDotSetUp": "Dot లో సెటప్ చేయండి",
     "homeOfflineUpdated": "ఆఫ్‌లైన్ · {time} నవీకరించబడింది",
     "homeCouldNotRefreshUpdated": "రిఫ్రెష్ చేయలేకపోయింది · {time} నవీకరించబడింది",
-    "homeLastUpdated": "చివరిగా నవీకరించబడిన సమయం {time}"
+    "homeLastUpdated": "చివరిగా నవీకరించబడిన సమయం {time}",
+    "batteryAfterFirstCharge": "మొదటి ఛార్జ్ తర్వాత బ్యాటరీ కనిపిస్తుంది (~20–30 నిమిషాలు)",
+    "batteryChargingFirstReading": "బ్యాటరీ ఛార్జ్ అవుతోంది · రీడింగ్ ~20–30 నిమిషాల్లో",
+    "batteryFirstChargeSheetTitle": "బ్యాటరీ రీడింగ్",
+    "batteryFirstChargeSheetBody": "మీ Omi బ్యాటరీ శాతం మొదటి ఛార్జ్ తర్వాతే నమ్మదగినది అవుతుంది. అంత వరకు మేము దాన్ని దాచిపెడతాము, దీని వల్ల మీకు తప్పు సంఖ్య కనిపించదు.",
+    "batteryFirstChargeReliableLabel": "నమ్మదగిన రీడింగ్",
+    "batteryFirstChargeReliableValue": "ఛార్జర్‌లో సుమారు 20–30 నిమిషాలు",
+    "batteryFirstChargeFullLabel": "పూర్తి ఛార్జ్",
+    "batteryFirstChargeFullValue": "సుమారు 45–60 నిమిషాలు",
+    "batteryFirstChargeUnplugTip": "ఛార్జ్ అవుతున్న సమయంలో, మీరు Omiని కొద్దిసేపు ఛార్జర్ నుండి తీసేవరకు రీడింగ్ దాగి ఉండవచ్చు."
 }

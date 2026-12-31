@@ -18619,4 +18619,33 @@ class AppLocalizationsCs extends AppLocalizations {
   String homeLastUpdated(String time) {
     return 'Naposledy aktualizováno $time';
   }
+
+  @override
+  String get batteryAfterFirstCharge => 'Baterie se zobrazí po prvním nabití (~20–30 min)';
+
+  @override
+  String get batteryChargingFirstReading => 'Nabíjení baterie · odečet za ~20–30 min';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Odečet baterie';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'Procento nabití baterie vašeho Omi se po prvním nabití stane spolehlivým. Do té doby ho skrýváme, abyste neviděli nepřesnou hodnotu.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'Spolehlivý odečet';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Zhruba 20–30 minut na nabíječce';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'Plné nabití';
+
+  @override
+  String get batteryFirstChargeFullValue => 'Zhruba 45–60 minut';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'Během nabíjení může odečet zůstat skrytý, dokud Omi na chvíli nesundáte z nabíječky.';
 }
