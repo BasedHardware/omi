@@ -1479,6 +1479,82 @@
       ],
       "rules": []
     },
+    "wave9-held-manifest": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/held_local_replay.py",
+        "backend/utils/sync/held_local_replay.py",
+        "backend/utils/sync/stage.py"
+      ],
+      "routes": [
+        "GET /v2/sync-local-files/held-audio"
+      ],
+      "rules": []
+    },
+    "wave9-action-items": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/action_items.py",
+        "backend/database/action_items.py",
+        "backend/database/redis_db.py"
+      ],
+      "routes": [
+        "GET /v1/action-items/shared/{token}"
+      ],
+      "rules": []
+    },
+    "wave9-insights": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/wrapped.py",
+        "backend/database/wrapped.py"
+      ],
+      "routes": [
+        "GET /v1/wrapped/{year}"
+      ],
+      "rules": []
+    },
+    "wave9-edge": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/retired_app_client_contracts.py",
+        "backend/routers/proactivity.py",
+        "backend/models/proactivity.py"
+      ],
+      "routes": [
+        "GET /v1/frame-requests/temporary/{request_id}/image",
+        "POST /v1/proactivity/items/{item_id}/outcomes"
+      ],
+      "rules": []
+    },
+    "wave9-staged-tasks": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/candidates.py",
+        "backend/models/candidate.py",
+        "backend/database/task_intelligence_control.py",
+        "backend/database/staged_tasks.py",
+        "backend/utils/task_intelligence/staged_migration.py"
+      ],
+      "routes": [
+        "POST /v1/candidates/migrate-staged"
+      ],
+      "rules": []
+    },
+    "wave9-desktop": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/desktop_core.py",
+        "backend/routers/desktop_agent_vm.py"
+      ],
+      "routes": [
+        "GET /.well-known/apple-developer-domain-association.txt",
+        "GET /v2/agent/status",
+        "POST /v2/agent/provision",
+        "POST /v2/agent/vm/stop-self"
+      ],
+      "rules": []
+    },
     "wave-edge": {
       "kind": "http",
       "python_sources": [

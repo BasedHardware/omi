@@ -243,7 +243,6 @@ def test_graduated_reads_are_absent_from_deployable_roles():
         '/v1/goals',
         '/v1/goals/{goal_id}/progress-events',
         '/v1/jit/rollout-decision',
-        '/v1/users/location-context-consent',
         '/v1/users/me/llm-usage',
         '/v1/users/me/llm-usage/top-features',
         '/v1/users/me/paywall',

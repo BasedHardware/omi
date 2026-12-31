@@ -15912,7 +15912,7 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'Omi merkitsee jokaisen keskustelun paikan, jotta löydät sen myöhemmin sijainnin perusteella. Voit muuttaa tätä milloin tahansa asetuksissa.';
+      'Omi käyttää sijaintiasi merkitsemään, missä keskustelut käytiin, ja antamaan chatissa paikallisia vastauksia (kuten sään ja lähipaikkoja) tekoälyn ja verkkohaun avulla. Voit muuttaa tämän milloin tahansa asetuksissa.';
 
   @override
   String get permissionPrimingLocationCta => 'Salli sijainti';
@@ -18672,4 +18672,11 @@ class AppLocalizationsFi extends AppLocalizations {
   @override
   String get batteryFirstChargeUnplugTip =>
       'Latauksen aikana lukema voi pysyä piilotettuna, kunnes irrotat Omin hetkeksi laturista.';
+
+  @override
+  String get useLocationInChat => 'Käytä sijaintia chatissa';
+
+  @override
+  String get useLocationInChatDesc =>
+      'Jaa sijaintisi Omi chatin ja verkkohaun kanssa, jotta saat paikallisia vastauksia, kuten sään ja lähipaikkoja.';
 }

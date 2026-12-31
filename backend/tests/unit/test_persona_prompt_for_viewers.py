@@ -85,7 +85,6 @@ def routes(monkeypatch, persona):
     monkeypatch.setattr(persona_llm, 'get_llm', lambda *args, **kwargs: SimpleNamespace(invoke=invoke))
     monkeypatch.setattr(agentic, '_run_openai_agent_stream', run_agent)
     monkeypatch.setattr(agentic, 'load_app_tools', lambda uid: [])
-    monkeypatch.setattr(agentic, 'get_mobile_city', AsyncMock(return_value=None))
     monkeypatch.setattr(graph, '_current_prompt_metadata', AsyncMock(return_value=('<dt/>', 'UTC')))
     monkeypatch.setattr(langsmith_prompts, 'get_agentic_system_prompt_template', no_template)
     monkeypatch.setattr(llm_chat, 'get_user_name', lambda uid, *args, **kwargs: 'Bob')

@@ -332,7 +332,6 @@ test_product_capability_synthetics.py
 test_production_import_disposition.py
 test_projection_finish_guard_metrics_are_scraped.py
 test_projection_followup_real_claim_rule.py
-test_prompt_cache_integration.py
 test_prompt_cache_optimization.py
 test_provision_batch_idle_backlog.py
 test_provision_firestore_cost_alerts.py

@@ -1841,54 +1841,6 @@
         "title": "LlmUsageResponse",
         "type": "object"
       },
-      "LocationContextConsentResponse": {
-        "properties": {
-          "disclosed_providers": {
-            "default": [
-              "Google Maps",
-              "the configured AI chat provider"
-            ],
-            "maxItems": 2,
-            "minItems": 2,
-            "prefixItems": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "string"
-              }
-            ],
-            "title": "Disclosed Providers",
-            "type": "array"
-          },
-          "enabled": {
-            "title": "Enabled",
-            "type": "boolean"
-          },
-          "expires_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Expires At"
-          },
-          "purpose": {
-            "default": "chat_city_context",
-            "title": "Purpose",
-            "type": "string"
-          }
-        },
-        "required": [
-          "enabled"
-        ],
-        "title": "LocationContextConsentResponse",
-        "type": "object"
-      },
       "MemoryAssistantSettings": {
         "properties": {
           "analysis_prompt": {
@@ -5423,84 +5375,6 @@
           }
         ],
         "summary": "Get User Language",
-        "tags": [
-          "v1"
-        ]
-      }
-    },
-    "/v1/users/location-context-consent": {
-      "get": {
-        "description": "Return the current city-context disclosure and active server-side consent state.",
-        "operationId": "get_location_context_consent_v1_users_location_context_consent_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "title": "Authorization",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-App-Platform",
-            "required": false,
-            "schema": {
-              "title": "X-App-Platform",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Device-Id-Hash",
-            "required": false,
-            "schema": {
-              "title": "X-Device-Id-Hash",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-App-Version",
-            "required": false,
-            "schema": {
-              "title": "X-App-Version",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/LocationContextConsentResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "$ref": "#/components/responses/Error401"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "firebaseBearer": []
-          }
-        ],
-        "summary": "Get Location Context Consent",
         "tags": [
           "v1"
         ]

@@ -672,16 +672,15 @@ def test_each_wave_needs_half_its_expected_requests_between_the_floor_and_the_ce
 
 
 def test_a_wave_below_the_request_floor_needs_a_named_acceptance(tmp_path):
-    live = snapshot()
-    with pytest.raises(ValueError, match="accept-low-traffic"):
-        wave_plan.plan(live, "2D", 0, 10)
-    with pytest.raises(ValueError, match="accept-low-traffic"):
-        wave_plan.plan(live, "2D", 0, 10, "  ")
-    assert wave_plan.current_weight(apply(live, wave_plan.plan(live, "2D", 0, 10, "David")), "2D") == 10
-    staged = snapshot(wave_plan.rule(wave_plan.wave("2D"), 10))
-    assert wave_plan.current_weight(apply(staged, wave_plan.plan(staged, "2D", 10, 0)), "2D") == 0  # inverse open
-    # Exercise the real CLI on a low-traffic wave that still has a Python inverse.
     live = wave_plan.convert(snapshot())
+    with pytest.raises(ValueError, match="accept-low-traffic"):
+        wave_plan.plan(live, "user-migration", 0, 10)
+    with pytest.raises(ValueError, match="accept-low-traffic"):
+        wave_plan.plan(live, "user-migration", 0, 10, "  ")
+    staged = apply(live, wave_plan.plan(live, "user-migration", 0, 10, "David"))
+    assert wave_plan.current_weight(staged, "user-migration") == 10
+    assert wave_plan.current_weight(apply(staged, wave_plan.plan(staged, "user-migration", 10, 0)), "user-migration") == 0  # inverse open
+    # Exercise the real CLI on a low-traffic wave that still has a Python inverse.
     (tmp_path / "map.json").write_text(json.dumps(live))
     cli = [sys.executable, HERE / "wave_plan.py", "plan", tmp_path / "map.json", "--wave", "user-migration",
            "--from-weight", "0", "--to-weight", "10"]
