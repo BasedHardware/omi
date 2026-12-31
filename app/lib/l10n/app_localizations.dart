@@ -32472,31 +32472,31 @@ abstract class AppLocalizations {
   /// Android pairing screen. Shown during a Bluetooth power transition.
   ///
   /// In en, this message translates to:
-  /// **'Waiting for Bluetooth. Omi will search when it’s ready.'**
+  /// **'Omi will search as soon as Bluetooth is ready.'**
   String get pairingBluetoothWaiting;
 
   /// Android pairing screen. Shown if the Bluetooth scanner cannot be used.
   ///
   /// In en, this message translates to:
-  /// **'Bluetooth is unavailable. Check your phone’s Bluetooth settings and try again.'**
+  /// **'Check your phone’s Bluetooth settings and try again.'**
   String get pairingBluetoothUnavailable;
 
-  /// Android pairing screen. Name of the Android 12+ Bluetooth runtime permission group.
+  /// Android pairing headline asking for the Android 12+ Nearby Devices permission.
   ///
   /// In en, this message translates to:
-  /// **'Nearby Devices'**
+  /// **'Allow Nearby Devices'**
   String get pairingNearbyDevices;
 
   /// Android pairing screen. Why Android 12+ needs Nearby Devices permission, before the system dialog.
   ///
   /// In en, this message translates to:
-  /// **'Omi needs Nearby Devices access to find and connect to your wearable.'**
+  /// **'Omi needs this permission to find and connect to your wearable.'**
   String get pairingNearbyReason;
 
   /// Android pairing screen. Why Android 11 and older need Location permission for Bluetooth discovery.
   ///
   /// In en, this message translates to:
-  /// **'This version of Android requires Location access to find nearby Bluetooth devices.'**
+  /// **'This version of Android needs Location access to find your Omi.'**
   String get pairingLocationReason;
 
   /// Android pairing screen. Recovery when Android no longer prompts for Nearby Devices.
@@ -32510,6 +32510,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'In Settings, tap Permissions and allow Location for Omi while using the app.'**
   String get pairingLocationSettings;
+
+  /// Android pairing screen headline about the phone’s Bluetooth state.
+  ///
+  /// In en, this message translates to:
+  /// **'Turn on Bluetooth'**
+  String get pairingBluetoothOffTitle;
+
+  /// Android pairing screen headline about the phone’s Bluetooth state.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting for Bluetooth'**
+  String get pairingBluetoothWaitingTitle;
+
+  /// Android pairing screen headline about the phone’s Bluetooth state.
+  ///
+  /// In en, this message translates to:
+  /// **'Bluetooth unavailable'**
+  String get pairingBluetoothUnavailableTitle;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

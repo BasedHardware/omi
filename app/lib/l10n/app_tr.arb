@@ -5581,11 +5581,14 @@
     "homeLastUpdated": "Son güncelleme {time}",
     "pairingTurnBluetoothOn": "Turn Bluetooth On",
     "pairingAndroidBluetoothOff": "Bluetooth is off. Turn it on to find your Omi.",
-    "pairingBluetoothWaiting": "Waiting for Bluetooth. Omi will search when it’s ready.",
-    "pairingBluetoothUnavailable": "Bluetooth is unavailable. Check your phone’s Bluetooth settings and try again.",
-    "pairingNearbyDevices": "Nearby Devices",
-    "pairingNearbyReason": "Omi needs Nearby Devices access to find and connect to your wearable.",
-    "pairingLocationReason": "This version of Android requires Location access to find nearby Bluetooth devices.",
+    "pairingBluetoothWaiting": "Omi will search as soon as Bluetooth is ready.",
+    "pairingBluetoothUnavailable": "Check your phone’s Bluetooth settings and try again.",
+    "pairingNearbyDevices": "Allow Nearby Devices",
+    "pairingNearbyReason": "Omi needs this permission to find and connect to your wearable.",
+    "pairingLocationReason": "This version of Android needs Location access to find your Omi.",
     "pairingNearbySettings": "In Settings, tap Permissions and allow Nearby Devices for Omi.",
-    "pairingLocationSettings": "In Settings, tap Permissions and allow Location for Omi while using the app."
+    "pairingLocationSettings": "In Settings, tap Permissions and allow Location for Omi while using the app.",
+    "pairingBluetoothOffTitle": "Turn on Bluetooth",
+    "pairingBluetoothWaitingTitle": "Waiting for Bluetooth",
+    "pairingBluetoothUnavailableTitle": "Bluetooth unavailable"
 }

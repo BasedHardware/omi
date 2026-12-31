@@ -49,12 +49,14 @@ class PairingFailureCard extends StatefulWidget {
       required this.onDismiss,
       required this.onGuide,
       this.onRetry,
-      this.adapterState,
+      this.footer = false,
       this.onEnableBluetooth,
       this.onOpenSettings,
       this.emit});
   final DeviceConnectFailureShownFailureReason reason;
-  final BluetoothAdapterState? adapterState;
+
+  /// Android readiness already has a headline and instructions on the page.
+  final bool footer;
   final Future<void> Function()? onEnableBluetooth;
   final VoidCallback onDismiss;
   final VoidCallback onGuide;
@@ -107,10 +109,58 @@ class _PairingFailureCardState extends State<PairingFailureCard> {
 
   @override
   Widget build(BuildContext context) {
-    final waiting = widget.adapterState == BluetoothAdapterState.resetting;
     final settingsReason = widget.onOpenSettings == null ? null : _settingsReason(widget.reason);
-    final labelStyle = OmiType.callout
-        .copyWith(fontWeight: FontWeight.w600, fontFamily: Theme.of(context).textTheme.labelLarge?.fontFamily);
+    final labelStyle = widget.footer
+        ? null
+        : OmiType.callout
+            .copyWith(fontWeight: FontWeight.w600, fontFamily: Theme.of(context).textTheme.labelLarge?.fontFamily);
+    final actions = Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (settingsReason != null) ...[
+        OmiButton(
+            key: const Key('pairing_failure_open_settings'),
+            labelStyle: labelStyle,
+            maxLines: null,
+            pill: widget.footer,
+            label: context.l10n.openSettings,
+            onPressed: () => _openSettings(settingsReason),
+            expand: true),
+        SizedBox(height: widget.footer ? 10 : OmiSpacing.sm),
+      ],
+      if (widget.onEnableBluetooth != null)
+        OmiButton(
+            key: const Key('pairing_failure_enable_bluetooth'),
+            labelStyle: labelStyle,
+            maxLines: null,
+            pill: widget.footer,
+            label: context.l10n.pairingTurnBluetoothOn,
+            onPressed: widget.onEnableBluetooth,
+            expand: true)
+      else if (widget.onRetry != null)
+        OmiButton(
+            key: const Key('pairing_failure_retry'),
+            variant: settingsReason == null ? OmiButtonVariant.primary : OmiButtonVariant.secondary,
+            labelStyle: labelStyle,
+            maxLines: null,
+            pill: widget.footer,
+            label: context.l10n.tryAgain,
+            onPressed: widget.onRetry,
+            expand: true),
+      // Dark Connect already has a persistent Connection Guide link.
+      if (!widget.footer || (settingsReason == null && OmiFreshScope.of(context))) ...[
+        SizedBox(height: widget.footer ? 10 : OmiSpacing.sm),
+        OmiButton(
+          variant: OmiButtonVariant.secondary,
+          labelStyle: labelStyle,
+          maxLines: null,
+          pill: widget.footer,
+          key: const Key('pairing_failure_guide'),
+          label: context.l10n.pairingHowTo,
+          onPressed: widget.onGuide,
+          expand: true,
+        ),
+      ],
+    ]);
+    if (widget.footer) return actions;
     return Material(
       color: OmiColors.surface1,
       borderRadius: OmiRadius.lgAll,
@@ -120,18 +170,13 @@ class _PairingFailureCardState extends State<PairingFailureCard> {
           Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Padding(
               padding: const EdgeInsets.only(top: OmiSpacing.sm),
-              child: ExcludeSemantics(
-                  child: waiting
-                      ? Icon(Icons.bluetooth_searching, color: OmiColors.textPrimary)
-                      : Icon(Icons.error_outline, color: OmiColors.danger)),
+              child: ExcludeSemantics(child: Icon(Icons.error_outline, color: OmiColors.danger)),
             ),
             const SizedBox(width: OmiSpacing.sm),
             Expanded(
               child: Semantics(
                 liveRegion: true,
-                child: Text(
-                    pairingFailureCopy(context.l10n, widget.reason,
-                        needsSettings: settingsReason != null, adapterState: widget.adapterState),
+                child: Text(pairingFailureCopy(context.l10n, widget.reason, needsSettings: settingsReason != null),
                     style: OmiType.body),
               ),
             ),
@@ -142,41 +187,7 @@ class _PairingFailureCardState extends State<PairingFailureCard> {
             ),
           ]),
           const SizedBox(height: OmiSpacing.sm),
-          if (settingsReason != null) ...[
-            OmiButton(
-                key: const Key('pairing_failure_open_settings'),
-                labelStyle: labelStyle,
-                label: context.l10n.openSettings,
-                onPressed: () => _openSettings(settingsReason),
-                expand: true),
-            const SizedBox(height: OmiSpacing.sm),
-          ],
-          if (widget.onEnableBluetooth != null) ...[
-            OmiButton(
-                key: const Key('pairing_failure_enable_bluetooth'),
-                labelStyle: labelStyle,
-                label: context.l10n.pairingTurnBluetoothOn,
-                onPressed: widget.onEnableBluetooth,
-                expand: true),
-            const SizedBox(height: OmiSpacing.sm),
-          ] else if (widget.onRetry != null) ...[
-            OmiButton(
-                key: const Key('pairing_failure_retry'),
-                variant: settingsReason == null ? OmiButtonVariant.primary : OmiButtonVariant.secondary,
-                labelStyle: labelStyle,
-                label: context.l10n.tryAgain,
-                onPressed: widget.onRetry,
-                expand: true),
-            const SizedBox(height: OmiSpacing.sm),
-          ],
-          OmiButton(
-            variant: OmiButtonVariant.secondary,
-            labelStyle: labelStyle,
-            key: const Key('pairing_failure_guide'),
-            label: context.l10n.pairingHowTo,
-            onPressed: widget.onGuide,
-            expand: true,
-          ),
+          actions,
         ]),
       ),
     );

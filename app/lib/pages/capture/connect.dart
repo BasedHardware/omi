@@ -50,6 +50,32 @@ class ConnectDevicePage extends StatefulWidget {
 }
 
 class _ConnectDevicePageState extends State<ConnectDevicePage> {
+  Widget _scanRecovery(PairingRecovery recovery) {
+    return Padding(
+      padding: const EdgeInsets.all(OmiSpacing.lg),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Semantics(
+            liveRegion: true,
+            child: Column(children: [
+              Semantics(
+                header: true,
+                child: Text(recovery.title,
+                    textAlign: TextAlign.center, style: OmiType.title3.copyWith(color: OmiColors.textPrimary)),
+              ),
+              const SizedBox(height: OmiSpacing.xs),
+              Text(recovery.body,
+                  textAlign: TextAlign.center, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
+            ]),
+          ),
+          const SizedBox(height: OmiSpacing.lg),
+          recovery.actions,
+        ],
+      ),
+    );
+  }
+
   /// iOS 18+ with AccessorySetupKit: "Add Device" (Apple's picker) instead of the scan list.
   late final Future<bool> _accessorySetup = AccessorySetup.instance.isActive();
 
@@ -141,42 +167,56 @@ class _ConnectDevicePageState extends State<ConnectDevicePage> {
   /// The same scan, device list and tap-to-connect in connect-first onboarding. The list stays mounted
   /// when the Omi connected: it settles the connection and calls [ConnectDevicePage.onConnected].
   Widget _gatePage(DeviceGate gate) {
-    return Consumer<OnboardingProvider>(
-      builder: (context, pairing, _) {
+    return FindDevicesPage(
+      isFromOnboarding: true,
+      goNext: _onConnected,
+      includeSkip: false,
+      builder: (context, pairing, devices, recovery) {
         final l10n = context.l10n;
         final connected = pairing.isConnected;
-        final failed = pairing.pairingFailureReason != null;
+        final inlineFailure = recovery == null && pairing.pairingFailureReason != null;
         final none = pairing.foundNothing;
         final around = OmiFreshChrome.of(context);
         final page = OmiFreshPage(
           aura: connected ? OmiAura.bottom : OmiAura.none,
-          header: [
-            OmiFreshHead(
-              kicker: l10n.connect,
-              title: connected
-                  ? l10n.pairingReadyTitle
-                  : none
-                      ? l10n.findDeviceNoneTitle
-                      : l10n.pairingHoldCloseTitle,
-            ),
-          ],
-          hero: failed
+          header: recovery != null
+              ? const []
+              : [
+                  OmiFreshHead(
+                    kicker: l10n.connect,
+                    title: connected
+                        ? l10n.pairingReadyTitle
+                        : none
+                            ? l10n.findDeviceNoneTitle
+                            : l10n.pairingHoldCloseTitle,
+                  ),
+                ],
+          hero: inlineFailure
               ? null
               : OmiFreshPendant(
                   light: connected ? OmiLight.blue : OmiLight.red,
                   // Gives its room to the list once there is one.
                   size: connected
                       ? 276
-                      : pairing.visibleDeviceList.isEmpty
+                      : pairing.visibleDeviceList.isEmpty || recovery != null
                           ? 200
                           : 128,
-                  listening: !connected && !none,
+                  listening: !connected && !none && (recovery == null || pairing.pairingPermissionPrompt != null),
                 ),
           content: [
-            FindDevicesPage(isFromOnboarding: true, goNext: _onConnected, includeSkip: false),
-            const SizedBox(height: OmiSpacing.md),
+            if (recovery != null)
+              Semantics(
+                liveRegion: true,
+                child: OmiFreshHead(kicker: l10n.connect, title: recovery.title, body: recovery.body),
+              ),
+            devices,
+            SizedBox(height: recovery == null ? OmiSpacing.md : OmiSpacing.xl),
           ],
           footer: [
+            if (recovery != null) ...[
+              recovery.actions,
+              const SizedBox(height: OmiSpacing.xxs),
+            ],
             if (!connected)
               OmiButton.tertiary(
                 key: const Key('connect_exit'),
@@ -201,36 +241,53 @@ class _ConnectDevicePageState extends State<ConnectDevicePage> {
 
   /// Android and iOS 17 and older: the scan, nearby device list and tap-to-connect.
   Widget _scanBody() {
-    return Consumer<OnboardingProvider>(
-      builder: (context, onboardingProvider, child) {
-        return ListView(
+    return FindDevicesPage(
+      isFromOnboarding: widget.onConnected != null,
+      goNext: _onConnected,
+      includeSkip: widget.onSkip != null,
+      onSkip: widget.onSkip,
+      builder: (context, pairing, devices, recovery) {
+        final compact = pairing.pairingFailureReason != null && recovery == null;
+        final hero = Stack(
+          alignment: Alignment.center,
           children: [
-            const SizedBox(height: 16),
-            Stack(
-              alignment: Alignment.center,
-              children: [
-                if (!onboardingProvider.isConnected)
-                  ScanningRippleWidget(
-                    isScanning: !onboardingProvider.isConnected,
-                    size: (MediaQuery.sizeOf(context).height <= 700 ? 280.0 : 360.0) *
-                        (onboardingProvider.pairingFailureReason == null ? 1 : 0.5),
-                  ),
-                DeviceAnimationWidget(
-                  sizeMultiplier: onboardingProvider.pairingFailureReason == null ? 1 : 0.5,
-                  isConnected: onboardingProvider.isConnected,
-                  deviceName: onboardingProvider.deviceName,
-                  deviceType: onboardingProvider.deviceType,
-                  animatedBackground: onboardingProvider.isConnected,
-                ),
-              ],
-            ),
-            FindDevicesPage(
-              isFromOnboarding: widget.onConnected != null,
-              goNext: _onConnected,
-              includeSkip: widget.onSkip != null,
-              onSkip: widget.onSkip,
+            if (!pairing.isConnected && recovery == null)
+              ScanningRippleWidget(
+                isScanning: true,
+                size: (MediaQuery.sizeOf(context).height <= 700 ? 280.0 : 360.0) * (compact ? 0.5 : 1),
+              ),
+            DeviceAnimationWidget(
+              sizeMultiplier: recovery != null
+                  ? 0.8
+                  : compact
+                      ? 0.5
+                      : 1,
+              isConnected: pairing.isConnected,
+              deviceName: pairing.deviceName,
+              deviceType: pairing.deviceType,
+              animatedBackground: pairing.isConnected,
             ),
           ],
+        );
+        // Keep the discovery listener mounted even when large text pushes the footer off screen.
+        return LayoutBuilder(
+          builder: (context, box) => SingleChildScrollView(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minHeight: box.maxHeight),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisAlignment: recovery == null ? MainAxisAlignment.start : MainAxisAlignment.spaceBetween,
+                children: [
+                  const SizedBox(height: OmiSpacing.md),
+                  hero,
+                  Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    if (recovery != null) _scanRecovery(recovery),
+                    devices,
+                  ]),
+                ],
+              ),
+            ),
+          ),
         );
       },
     );

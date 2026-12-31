@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 
 import 'package:collection/collection.dart';
 import 'package:flutter_provider_utilities/flutter_provider_utilities.dart';
-import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/backend/preferences.dart';
@@ -16,7 +15,6 @@ import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/onboarding_provider.dart';
 import 'package:omi/services/devices/bee_key_store.dart';
 import 'package:omi/services/devices/bluetooth_readiness.dart';
-import 'package:omi/ui/components/omi_permission_row.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/discovery/rayban_meta_discoverer.dart';
 import 'package:omi/utils/error_message.dart';
@@ -26,8 +24,6 @@ import 'package:omi/utils/device.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
-import 'package:omi/widgets/connection_guide_sheet.dart';
-import 'pairing_failure_card.dart';
 
 class FoundDevices extends StatefulWidget {
   final bool isFromOnboarding;
@@ -39,11 +35,13 @@ class FoundDevices extends StatefulWidget {
     required this.isFromOnboarding,
     this.onRescan,
     this.showStatus = true,
+    this.failure,
   });
 
   /// Draws the "Searching for devices" / "N devices found" line. Off once a scan has ended with
   /// nothing found, where the page shows its own empty state instead.
   final bool showStatus;
+  final Widget? failure;
 
   /// Scans again; offered by the pairing failure card's retry.
   final Future<void> Function()? onRescan;
@@ -91,16 +89,6 @@ class _FoundDevicesState extends State<FoundDevices> with WidgetsBindingObserver
       if (!await context.read<OnboardingProvider>().recheckPairingBlock() || !mounted) return;
       await widget.onRescan?.call();
     }());
-  }
-
-  Future<void> _allowPermission() async {
-    if (await context.read<OnboardingProvider>().requestPairingPermission() && mounted) {
-      await widget.onRescan?.call();
-    }
-  }
-
-  Future<void> _enableBluetooth() async {
-    await BluetoothReadiness.instance.requestEnable(BluetoothUse.discovery);
   }
 
   Future<void> _handleRayBanMetaOnboarding(BtDevice device, OnboardingProvider provider) async {
@@ -244,7 +232,6 @@ class _FoundDevicesState extends State<FoundDevices> with WidgetsBindingObserver
     return Consumer<OnboardingProvider>(
       builder: (context, provider, child) {
         final visibleDevices = provider.visibleDeviceList;
-        final needsLocation = provider.pairingPermissionPrompt == PairingPermission.location;
         final isLiveDevice = liveDeviceId != null && liveDeviceId == provider.deviceId;
         final pairingType = isLiveDevice ? liveType : provider.deviceType;
         final showOmiStatus = isLiveDevice && pairingType == DeviceType.omi;
@@ -253,7 +240,7 @@ class _FoundDevicesState extends State<FoundDevices> with WidgetsBindingObserver
             : -1;
         return MessageListener<OnboardingProvider>(
           showError: (error) {
-            // The inline card owns connect-failure recovery and its shown event.
+            // The pairing UI owns connect-failure recovery and its shown event.
             if (error != 'DEVICE_CONNECT_FAILED') OmiFeedback.error(context, error);
           },
           showInfo: (info) {
@@ -273,18 +260,7 @@ class _FoundDevicesState extends State<FoundDevices> with WidgetsBindingObserver
             mainAxisAlignment: MainAxisAlignment.start,
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              if (provider.pairingPermissionPrompt != null && !provider.isConnected)
-                Padding(
-                  padding: const EdgeInsets.all(OmiSpacing.lg),
-                  child: OmiPermissionRow(
-                    icon: needsLocation ? Icons.location_on_outlined : Icons.bluetooth,
-                    title: needsLocation ? context.l10n.location : context.l10n.pairingNearbyDevices,
-                    reason: needsLocation ? context.l10n.pairingLocationReason : context.l10n.pairingNearbyReason,
-                    status: OmiPermissionStatus.askable,
-                    onAllow: _allowPermission,
-                  ),
-                )
-              else if (!widget.showStatus && !provider.isConnected)
+              if (!widget.showStatus && !provider.isConnected)
                 const SizedBox.shrink()
               else if (!provider.isConnected)
                 Text(
@@ -295,21 +271,7 @@ class _FoundDevicesState extends State<FoundDevices> with WidgetsBindingObserver
                 )
               else if (!showOmiStatus)
                 Text(context.l10n.pairingSuccessful, style: OmiType.footnote.copyWith(color: OmiColors.textSecondary)),
-              if (provider.pairingFailureReason != null && !provider.isConnected)
-                Padding(
-                  padding: const EdgeInsets.all(OmiSpacing.lg),
-                  child: PairingFailureCard(
-                    key: ValueKey(provider.pairingFailureVersion),
-                    reason: provider.pairingFailureReason!,
-                    onDismiss: provider.dismissPairingFailure,
-                    adapterState: provider.pairingAdapterState,
-                    onEnableBluetooth:
-                        provider.pairingAdapterState == BluetoothAdapterState.off ? _enableBluetooth : null,
-                    onRetry: provider.canRequestPairingPermission ? _allowPermission : widget.onRescan,
-                    onOpenSettings: provider.pairingBlockNeedsSettings ? openAppSettings : null,
-                    onGuide: () => ConnectionGuideSheet.show(context),
-                  ),
-                ),
+              if (widget.failure != null) Padding(padding: const EdgeInsets.all(OmiSpacing.lg), child: widget.failure),
               if (visibleDevices.isNotEmpty) const SizedBox(height: 16),
               if (!provider.isConnected) ..._devicesList(provider),
               if (provider.isConnected)

@@ -18696,25 +18696,32 @@ class AppLocalizationsKn extends AppLocalizations {
   String get pairingAndroidBluetoothOff => 'Bluetooth is off. Turn it on to find your Omi.';
 
   @override
-  String get pairingBluetoothWaiting => 'Waiting for Bluetooth. Omi will search when it’s ready.';
+  String get pairingBluetoothWaiting => 'Omi will search as soon as Bluetooth is ready.';
 
   @override
-  String get pairingBluetoothUnavailable =>
-      'Bluetooth is unavailable. Check your phone’s Bluetooth settings and try again.';
+  String get pairingBluetoothUnavailable => 'Check your phone’s Bluetooth settings and try again.';
 
   @override
-  String get pairingNearbyDevices => 'Nearby Devices';
+  String get pairingNearbyDevices => 'Allow Nearby Devices';
 
   @override
-  String get pairingNearbyReason => 'Omi needs Nearby Devices access to find and connect to your wearable.';
+  String get pairingNearbyReason => 'Omi needs this permission to find and connect to your wearable.';
 
   @override
-  String get pairingLocationReason =>
-      'This version of Android requires Location access to find nearby Bluetooth devices.';
+  String get pairingLocationReason => 'This version of Android needs Location access to find your Omi.';
 
   @override
   String get pairingNearbySettings => 'In Settings, tap Permissions and allow Nearby Devices for Omi.';
 
   @override
   String get pairingLocationSettings => 'In Settings, tap Permissions and allow Location for Omi while using the app.';
+
+  @override
+  String get pairingBluetoothOffTitle => 'Turn on Bluetooth';
+
+  @override
+  String get pairingBluetoothWaitingTitle => 'Waiting for Bluetooth';
+
+  @override
+  String get pairingBluetoothUnavailableTitle => 'Bluetooth unavailable';
 }

@@ -781,30 +781,85 @@ void main() {
     });
 
     for (final scenario in [
-      (sdk: 31, permission: 1, radio: 'off', name: 'android-bt-recovery'),
-      (sdk: 31, permission: 1, radio: 'resetting', name: 'android-bt-waiting'),
-      (sdk: 31, permission: 1, radio: 'unavailable', name: 'android-bt-unavailable'),
-      (sdk: 31, permission: 0, radio: 'unauthorized', name: 'android-bt-nearby'),
-      (sdk: 30, permission: 0, radio: 'unauthorized', name: 'android-bt-location'),
-      (sdk: 31, permission: 4, radio: 'unauthorized', name: 'android-bt-nearby-settings'),
-      (sdk: 30, permission: 4, radio: 'unauthorized', name: 'android-bt-location-settings'),
+      (sdk: 31, permission: 1, radio: 'off', name: 'off'),
+      (sdk: 31, permission: 1, radio: 'resetting', name: 'waiting'),
+      (sdk: 31, permission: 1, radio: 'unavailable', name: 'unavailable'),
+      (sdk: 31, permission: 0, radio: 'unauthorized', name: 'nearby'),
+      (sdk: 30, permission: 0, radio: 'unauthorized', name: 'location'),
+      (sdk: 31, permission: 4, radio: 'unauthorized', name: 'nearby-settings'),
+      (sdk: 30, permission: 4, radio: 'unauthorized', name: 'location-settings'),
     ]) {
-      testWidgets('render Connect recovery: ${scenario.name}', (tester) async {
-        await tester.runAsync(loadFonts);
-        provider.debugSetAndroidSdk(scenario.sdk);
-        status = scenario.permission;
-        adapter = scenario.radio;
-        final gate = DeviceGate(exitLabel: l10n.onboardingNoOmiYet, onExit: () {});
+      for (final fresh in [true, false]) {
+        final name = 'android-bt-v2-${fresh ? '' : 'dark-'}${scenario.name}';
+        testWidgets('render Connect recovery: $name', (tester) async {
+          await tester.runAsync(loadFonts);
+          provider.debugSetAndroidSdk(scenario.sdk);
+          status = scenario.permission;
+          adapter = scenario.radio;
+          final gate = fresh ? DeviceGate(exitLabel: l10n.onboardingNoOmiYet, onExit: () {}) : null;
+          await pumpRenderApp(tester, polish.connect(provider, device: device, gate: gate),
+              includeDefaultProviders: false,
+              platform: TargetPlatform.android,
+              brightness: fresh ? Brightness.light : Brightness.dark,
+              fresh: fresh);
+          expect(device.sources, isEmpty);
+          expect(find.byKey(const Key('omi_permission_allow')), status == 0 ? findsOneWidget : findsNothing);
+          expect(find.byKey(const Key('pairing_failure_open_settings')), status == 4 ? findsOneWidget : findsNothing);
+          expect(find.text(l10n.pairingTurnBluetoothOn), adapter == 'off' ? findsOneWidget : findsNothing);
+          expect(find.byIcon(Icons.error_outline), findsNothing);
+          expect(find.byKey(const Key('pairing_failure_dismiss')), findsNothing);
+          final title = switch (adapter) {
+            'off' => l10n.pairingBluetoothOffTitle,
+            'resetting' => l10n.pairingBluetoothWaitingTitle,
+            'unavailable' => l10n.pairingBluetoothUnavailableTitle,
+            _ => scenario.sdk == 31 ? l10n.pairingNearbyDevices : l10n.permissionPrimingLocationCta,
+          };
+          final primary = find.byKey(Key(switch (status) {
+            0 => 'omi_permission_allow',
+            4 => 'pairing_failure_open_settings',
+            _ => adapter == 'off' ? 'pairing_failure_enable_bluetooth' : 'pairing_failure_retry',
+          }));
+          expect(primary.hitTestable(), findsOneWidget);
+          expect(tester.getSize(primary).width, greaterThanOrEqualTo(340));
+          expect(tester.getRect(find.text(title)).bottom, lessThan(tester.getRect(primary).top));
+          if (fresh) {
+            expect(tester.getRect(find.byType(OmiFreshPendant)).bottom,
+                lessThan(tester.getRect(find.byType(OmiFreshHead)).top));
+            final exit = find.byKey(const Key('connect_exit'));
+            expect(tester.getRect(primary).bottom, lessThan(tester.getRect(exit).top));
+            expect(tester.getRect(exit).bottom, greaterThan(800));
+            expect(find.byKey(const Key('pairing_failure_guide')), status == 1 ? findsOneWidget : findsNothing);
+          } else {
+            expect(find.byKey(const Key('connection_guide_button')), findsOneWidget);
+          }
+          await captureRenderFrame(tester, name, pixelRatio: 2);
+          await tester.pumpWidget(const SizedBox());
+        });
+      }
+    }
+
+    for (final fresh in [true, false]) {
+      testWidgets('small Connect keeps recovery reachable and resumes once (fresh: $fresh)', (tester) async {
+        provider.debugSetAndroidSdk(31);
+        status = 4;
+        final gate = fresh ? DeviceGate(exitLabel: l10n.onboardingNoOmiYet, onExit: () {}) : null;
         await pumpRenderApp(tester, polish.connect(provider, device: device, gate: gate),
+            viewport: const Size(320, 568),
             includeDefaultProviders: false,
             platform: TargetPlatform.android,
-            brightness: Brightness.light,
-            fresh: true);
-        expect(device.sources, isEmpty);
-        expect(find.byKey(const Key('omi_permission_allow')), status == 0 ? findsOneWidget : findsNothing);
-        expect(find.byKey(const Key('pairing_failure_open_settings')), status == 4 ? findsOneWidget : findsNothing);
-        expect(find.text(l10n.pairingTurnBluetoothOn), adapter == 'off' ? findsOneWidget : findsNothing);
-        await captureRenderFrame(tester, scenario.name, pixelRatio: 2);
+            brightness: fresh ? Brightness.light : Brightness.dark,
+            fresh: fresh);
+        final retry = find.byKey(const Key('pairing_failure_retry'));
+        await tester.ensureVisible(retry);
+        expect(retry.hitTestable(), findsOneWidget);
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        status = 1;
+        adapter = 'on';
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        await settle(tester);
+        expect(device.sources, ['Onboarding']);
+        expect(retry, findsNothing);
+        expect(find.text(l10n.searchingForDevices), findsOneWidget);
         await tester.pumpWidget(const SizedBox());
       });
     }

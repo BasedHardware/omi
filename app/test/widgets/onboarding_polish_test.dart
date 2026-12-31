@@ -176,9 +176,8 @@ void main() {
     final copies = {
       Reason.bluetoothOff: 'Turn on Bluetooth on your phone, then try again.',
       Reason.bluetoothPermissionDenied: 'Allow Bluetooth access for Omi in Settings, then try again.',
-      Reason.nearbyDevicesDenied: 'Omi needs Nearby Devices access to find and connect to your wearable.',
-      Reason.locationPermissionMissing:
-          'This version of Android requires Location access to find nearby Bluetooth devices.',
+      Reason.nearbyDevicesDenied: 'Omi needs this permission to find and connect to your wearable.',
+      Reason.locationPermissionMissing: 'This version of Android needs Location access to find your Omi.',
       Reason.notFoundOrDropped:
           "Couldn't reach your Omi. Make sure it's charged, close to your phone, and its light is blinking, then try again.",
       Reason.staleBond: 'Forget Omi in your phone’s Bluetooth settings, then try pairing again.',

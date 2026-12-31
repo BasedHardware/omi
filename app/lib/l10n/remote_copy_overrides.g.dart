@@ -2838,9 +2838,12 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'pairingAddDeviceHint',
     'pairingAndroidBluetoothOff',
     'pairingBluetoothOff',
+    'pairingBluetoothOffTitle',
     'pairingBluetoothPermission',
     'pairingBluetoothUnavailable',
+    'pairingBluetoothUnavailableTitle',
     'pairingBluetoothWaiting',
+    'pairingBluetoothWaitingTitle',
     'pairingBondRecovery',
     'pairingChooseDifferentDevice',
     'pairingClosedCheckCharge',
@@ -17274,6 +17277,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
       RemoteCopy.active?.text('pairingBluetoothOff', localeName) ?? super.pairingBluetoothOff;
 
   @override
+  String get pairingBluetoothOffTitle =>
+      RemoteCopy.active?.text('pairingBluetoothOffTitle', localeName) ?? super.pairingBluetoothOffTitle;
+
+  @override
   String get pairingBluetoothPermission =>
       RemoteCopy.active?.text('pairingBluetoothPermission', localeName) ?? super.pairingBluetoothPermission;
 
@@ -17282,8 +17289,16 @@ mixin RemoteCopyOverrides on AppLocalizations {
       RemoteCopy.active?.text('pairingBluetoothUnavailable', localeName) ?? super.pairingBluetoothUnavailable;
 
   @override
+  String get pairingBluetoothUnavailableTitle =>
+      RemoteCopy.active?.text('pairingBluetoothUnavailableTitle', localeName) ?? super.pairingBluetoothUnavailableTitle;
+
+  @override
   String get pairingBluetoothWaiting =>
       RemoteCopy.active?.text('pairingBluetoothWaiting', localeName) ?? super.pairingBluetoothWaiting;
+
+  @override
+  String get pairingBluetoothWaitingTitle =>
+      RemoteCopy.active?.text('pairingBluetoothWaitingTitle', localeName) ?? super.pairingBluetoothWaitingTitle;
 
   @override
   String get pairingBondRecovery =>
