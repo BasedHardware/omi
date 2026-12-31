@@ -4,17 +4,19 @@ The server assigns each arm once, stores it, and checkout refuses free days on a
 reader stored in ``yearly_only``. Released builds never ask, so they are never assigned or refused.
 """
 
+import asyncio
 import os
 import sys
 from datetime import datetime, timezone
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
-from fastapi import HTTPException
+from fastapi import BackgroundTasks, HTTPException
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..'))
 
+from database import onboarding_paywall_tests as paywall_db  # noqa: E402
 import routers.payment as payment  # noqa: E402
 from models.users import PlanType  # noqa: E402
 import routers.paywall_tests as paywall_tests_router  # noqa: E402
@@ -351,7 +353,7 @@ def test_endpoint_assigns_and_stores_only_on_unreserved_platform(ios_superwall, 
         ),
     ):
         response = paywall_tests_router.onboarding_paywall_tests_endpoint(
-            assign=True, uid='uid_3', x_app_platform=platform, x_app_build='1000'
+            background_tasks=BackgroundTasks(), assign=True, uid='uid_3', x_app_platform=platform, x_app_build='1000'
         )
     if reserved:
         assert response.trial_terms is None and response.placement is None
@@ -379,7 +381,7 @@ def test_endpoint_for_a_play_build_returns_no_arms(stored):
         patch.object(paywall_tests_router.users_db, 'set_paywall_test_arm') as store,
     ):
         response = paywall_tests_router.onboarding_paywall_tests_endpoint(
-            assign=True, uid='uid_3', x_app_platform='android', x_app_build='1000'
+            background_tasks=BackgroundTasks(), assign=True, uid='uid_3', x_app_platform='android', x_app_build='1000'
         )
     assert response.trial_terms is None and response.placement is None
     store.assert_not_called()
@@ -590,13 +592,29 @@ def _endpoint(
     uid='uid_3',
     subscription=None,
     also_active=(),
+    tasks=None,
+    records=None,
+    winner=None,
 ):
     rules = {tests.HARD_POSITION_FLAG_KEY: omi_flags.FlagRule.from_doc(tests.HARD_POSITION_FLAG_KEY, rule_doc)}
     for key in also_active:
         rules[key] = omi_flags.FlagRule.from_doc(key, {'active': True, 'rollout_percentage': 100})
     monkeypatch.setattr(omi_flags, 'snapshot', lambda: omi_flags.Snapshot(version=1, rules=rules))
     writes = []
+
+    def store(uid, test, record):
+        if winner:
+            return winner
+        writes.append((test, record['arm']))
+        if records is not None:
+            records[test] = record
+
     with (
+        patch.object(
+            paywall_tests_router,
+            'claim_hard_position',
+            side_effect=lambda uid, record: store(uid, 'hard_position', record),
+        ),
         patch.object(
             paywall_tests_router,
             'should_hide_subscription_ui',
@@ -608,7 +626,7 @@ def _endpoint(
         patch.object(
             paywall_tests_router.users_db,
             'set_paywall_test_arm',
-            side_effect=lambda uid, test, record: writes.append((test, record['arm'])),
+            side_effect=store,
         ),
         patch.object(
             paywall_tests_router.users_db,
@@ -617,6 +635,7 @@ def _endpoint(
         ),
     ):
         response = paywall_tests_router.onboarding_paywall_tests_endpoint(
+            background_tasks=tasks or BackgroundTasks(),
             assign=assign,
             paywall_plan=paywall_plan,
             paywall_after_connect=paywall_after_connect,
@@ -626,6 +645,68 @@ def _endpoint(
             x_app_version=version,
         )
     return response, writes
+
+
+def test_new_hard_position_captures_stored_timestamp_once_after_response(monkeypatch):
+    doc = {'active': True, 'rollout_percentage': 100, 'payload': FOUR_ARMS}
+    tasks = BackgroundTasks()
+    records = {}
+    with patch('utils.product_telemetry.get_server_posthog_client') as client:
+        response, _ = _endpoint(doc, platform='ios', tasks=tasks, records=records, monkeypatch=monkeypatch)
+        client.assert_not_called()
+        for assign in (True, False):
+            _endpoint(doc, platform='ios', stored=records, assign=assign, tasks=tasks, monkeypatch=monkeypatch)
+        _endpoint(doc, platform='ios', assign=False, tasks=tasks, monkeypatch=monkeypatch)
+        asyncio.run(tasks())
+    client.assert_called_once_with('$feature_flag_called', server_assigned=True)
+    capture = client.return_value.capture
+    capture.assert_called_once()
+    args = capture.call_args.kwargs
+    record = records['hard_position']
+    assert args['event'] == '$feature_flag_called' and args['distinct_id'] == 'uid_3'
+    assert args['timestamp'] == record['assigned_at']
+    props = args['properties']
+    assert props['assigned_at'] == record['assigned_at'].astimezone(timezone.utc).isoformat()
+    assert props['$feature_flag'] == 'onboarding-paywall-hard-position'
+    assert props['$feature_flag_response'] == record['arm'] == response.hard_position
+    assert props['assignment_source'] == 'server' and props['$is_identified'] is True
+    assert (props['platform'], props['app_version'], props['app_build']) == ('ios', '1.0.700', '1000')
+
+
+def test_hard_position_transaction_preserves_first_timestamp(monkeypatch):
+    db = paywall_db
+    client = Mock()
+    ref = client.collection.return_value.document.return_value
+    transaction = Mock()
+    monkeypatch.setattr(db, 'transactional', lambda fn: fn)
+    monkeypatch.setattr(db, 'run_transactional', lambda client, fn: fn(transaction))
+    first = {'arm': 'hard_start', 'assigned_at': NOW}
+    ref.get.return_value.to_dict.return_value = {}
+    assert db.claim_hard_position('uid', first, firestore_client=client) is None
+    ref.get.assert_called_once_with(transaction=transaction, field_paths=['paywall_tests'])
+    ref.get.return_value.to_dict.return_value = {'paywall_tests': {'hard_position': first}}
+    later = {'arm': 'soft_start', 'assigned_at': NOW.replace(hour=1)}
+    assert db.claim_hard_position('uid', later, firestore_client=client) == 'hard_start'
+    transaction.update.assert_called_once_with(ref, {'paywall_tests.hard_position': first})
+
+
+def test_concurrent_assignment_returns_winner_without_capture(monkeypatch):
+    doc = {'active': True, 'rollout_percentage': 100, 'payload': FOUR_ARMS}
+    tasks = BackgroundTasks()
+    response, writes = _endpoint(doc, platform='ios', tasks=tasks, winner='hard_start', monkeypatch=monkeypatch)
+    assert response.hard_position == 'hard_start'
+    assert not writes and not tasks.tasks
+
+
+def test_capture_failure_keeps_assignment(monkeypatch):
+    doc = {'active': True, 'rollout_percentage': 100, 'payload': FOUR_ARMS}
+    tasks = BackgroundTasks()
+    response, writes = _endpoint(doc, platform='ios', tasks=tasks, monkeypatch=monkeypatch)
+    with patch('utils.product_telemetry.get_server_posthog_client') as client:
+        client.return_value.capture.side_effect = TimeoutError()
+        asyncio.run(tasks())
+        client.return_value.capture.assert_called_once()
+    assert response.hard_position and writes == [('hard_position', response.hard_position)]
 
 
 def test_endpoint_never_assigns_a_build_that_cannot_place_the_paywall(monkeypatch):
