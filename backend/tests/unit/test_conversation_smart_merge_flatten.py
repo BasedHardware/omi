@@ -560,13 +560,16 @@ def test_flatten_off_persisted_patches_equal_absorb_payloads_output(world, monke
         UID, survivor_patch['transcript_segments'], bool(survivor_patch.get('transcript_segments_compressed'))
     )
     decoded_patch.pop('transcript_segments_compressed', None)
-    # Recording metadata is global even when ancestor flattening is disabled.
+    # Recording metadata and the revision-bound sync hint are stamped by the write path,
+    # outside absorb_payloads, even when ancestor flattening is disabled.
     expected_survivor.update(
         recorded_start=T0,
         recorded_end=T0 + timedelta(minutes=25),
         arrival_at=survivor_in['arrival_at'],
         clock='device',
         recording_speaker_scopes=['legacy-conversation:n:0'],
+        has_sync_speech=False,
+        has_sync_speech_revision=3,
     )
     # The survivor must keep its original creation epoch for the first-week
     # stamp; this metadata is carried by the write path, outside absorb_payloads.
