@@ -1,5 +1,6 @@
 """``leave`` counts linked files and records custody before cleanup."""
 
+from contextlib import nullcontext
 import json
 from unittest.mock import Mock
 
@@ -78,15 +79,19 @@ def test_only_the_cleanup_of_a_merge_records_the_destination(monkeypatch, merged
     for name in ('_delete_owner_bucket_prefix', 'delete_owner_bucket_prefix', 'invalidate_pack_index'):
         monkeypatch.setattr(storage, name, Mock())
     monkeypatch.setattr(storage, 'canonical_regional_bucket', lambda: None)
-    leave, erase = Mock(), Mock()
+    leave, check, erase = Mock(), Mock(), Mock()
+    monkeypatch.setattr(storage, 'audio_purge_gate', lambda *_: nullcontext())
     monkeypatch.setattr(storage.kept_originals, 'leave', leave)
+    monkeypatch.setattr(storage.kept_originals, 'check_cleanup', check)
     monkeypatch.setattr(storage.audio_purge, 'delete_linked_originals', erase)
 
     storage.delete_conversation_audio_files('u', 'a', merged_into=merged_into, keep_shared_originals=paused)
 
     if merged_into:
         leave.assert_called_once_with(bucket, 'u', 'a', 'm')
+        check.assert_called_once_with('u', 'a', 'm', None, None)
         erase.assert_not_called()
     else:
         leave.assert_not_called()
+        check.assert_not_called()
         assert erase.call_args.kwargs['keep_shared'] is paused

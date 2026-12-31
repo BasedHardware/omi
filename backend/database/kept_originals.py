@@ -200,22 +200,25 @@ def forward(uid, source, target, ancestors):
 
 def owe(uid, sources):
     """Rearm each ancestor before removing the last list that names it."""
-    client = get_firestore_client()
-
-    def arm(tx, ref):
-        with external_write_fence(uid, firestore_client=client, transaction=tx):
-            row = ref.get(transaction=tx, timeout=5, retry=None).to_dict() or {}
-            if row.get('original_merged_into'):
-                if row.get('original_owner') != uid:
-                    raise ValueError('original owner changed')
-                fields = jobs.owed_fields(row.get('original_owed_at') or datetime.now(timezone.utc))
-                if row.get('last_outcome') == 'lineage':
-                    # Look once for late uploads on dispatch. Empty records need no shared turn.
-                    fields['last_outcome'] = 'open'
-                tx.update(ref, fields)
-
     try:
-        for source in dict.fromkeys(sources()):
+        ids = list(dict.fromkeys(sources()))
+        if not ids:
+            return
+        client = get_firestore_client()
+
+        def arm(tx, ref):
+            with external_write_fence(uid, firestore_client=client, transaction=tx):
+                row = ref.get(transaction=tx, timeout=5, retry=None).to_dict() or {}
+                if row.get('original_merged_into'):
+                    if row.get('original_owner') != uid:
+                        raise ValueError('original owner changed')
+                    fields = jobs.owed_fields(row.get('original_owed_at') or datetime.now(timezone.utc))
+                    if row.get('last_outcome') == 'lineage':
+                        # Look once for late uploads on dispatch. Empty records need no shared turn.
+                        fields['last_outcome'] = 'open'
+                    tx.update(ref, fields)
+
+        for source in ids:
             ref = jobs.originals_ref(client, uid, source)
             run_in_transaction(client, arm, ref)
     except Exception:

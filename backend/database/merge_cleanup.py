@@ -70,7 +70,7 @@ def reserve(client, tx, ref, job, now, reason):
     )
     patch['cleanup_result'] = state
     if state == 'deleted':
-        patch[DELETED] = since
+        patch[DELETED] = job.get(DELETED, now)
     if state == 'missing':
         patch[MISSING] = job.get(MISSING, now)
     elif MISSING in job:

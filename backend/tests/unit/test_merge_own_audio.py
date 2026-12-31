@@ -9,6 +9,7 @@ Conversation rows are in memory; tests/integration/test_merge_own_audio_firestor
 Firestore.
 """
 
+from contextlib import nullcontext
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 
@@ -177,6 +178,10 @@ def world(monkeypatch, tmp_path):
     monkeypatch.setattr(conversations_v3, 'transfer_claims', transfer_claims)
 
     deleted = set()
+
+    monkeypatch.setattr(storage, 'audio_purge_gate', lambda *args, **kwargs: nullcontext())
+    monkeypatch.setattr(storage.kept_originals, 'leave', lambda *args, **kwargs: None)
+    monkeypatch.setattr(storage.kept_originals, 'check_cleanup', lambda *args, **kwargs: None)
 
     def delete_source(uid, cid, *, merged_into, **_kw):
         storage.delete_conversation_audio_files(uid, cid, merged_into=merged_into)

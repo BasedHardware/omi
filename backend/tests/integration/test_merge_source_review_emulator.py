@@ -323,12 +323,17 @@ def test_review_tracks_a_later_owner_deletion(merged, monkeypatch):
     ref, target, notice, blob = prepare(merged, monkeypatch)
     jobs.claim(ref.id)
     assert due(ref) == 'cleanup_owed'
+    earlier = ref.get().get(merge_cleanup.SINCE) - timedelta(hours=2)
+    ref.update({merge_cleanup.SINCE: earlier})
     before = sources(merged)
     count = owner_debts()
     conversation_tombstones.accept_deletion(merged.uid, target, expected_exists=True, voice_samples_too=True)
     assert due(ref) == 'cleanup_owed'
+    row = ref.get().to_dict()
     assert owner_debts() == count + 1
-    assert 'reconcile_after_at' not in ref.get().to_dict()
+    assert 'reconcile_after_at' not in row
+    assert row[merge_cleanup.SINCE] == earlier
+    assert row[merge_cleanup.DELETED] == row['updated_at'] > earlier
     assert sources(merged) == before and blob.exists()
     notice.assert_called_once_with(merged.uid, target, ['a', 'b'])
 
