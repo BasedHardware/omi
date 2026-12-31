@@ -219,6 +219,8 @@
 {"method": "GET", "path": "/v3/memories/ledger-history", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v3/memories", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/memory/search", "python": "served", "records": "get_current_user_uid"}
+{"method": "DELETE", "path": "/v1/messaging/links/{link_id}", "python": "served", "records": "get_current_user_uid"}
+{"method": "PATCH", "path": "/v1/messaging/links/{link_id}", "python": "served", "records": "get_current_user_uid"}
 {"method": "POST", "path": "/v1/messaging/link-proofs", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/pending-work", "python": "served", "records": "get_current_user_uid"}
 {"method": "DELETE", "path": "/v1/phone/numbers/{phone_number_id}", "python": "served", "records": "get_current_user_uid"}
@@ -250,6 +252,9 @@
 {"method": "POST", "path": "/v1/frame-requests/{request_id}/upload", "python": "served", "records": "get_current_user_uid"}
 {"method": "POST", "path": "/v1/screen-activity/sync", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/search/overview", "python": "served", "records": "get_current_user_uid"}
+{"method": "GET", "path": "/v1/spaces/{sid}/snapshot", "python": "served", "records": "get_current_user_uid"}
+{"method": "POST", "path": "/v1/spaces/{sid}/cursors", "python": "served", "records": "get_current_user_uid"}
+{"method": "POST", "path": "/v1/spaces/{sid}/mutations", "python": "served", "records": "get_current_user_uid"}
 {"method": "DELETE", "path": "/v1/users/people/{person_id}", "python": "served", "records": "get_current_user_uid"}
 {"method": "DELETE", "path": "/v1/users/people/{person_id}/speech-samples/{sample_index}", "python": "served", "records": "get_current_user_uid"}
 {"method": "DELETE", "path": "/v3/speech-profile/expand", "python": "served", "records": "get_current_user_uid"}

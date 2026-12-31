@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"regexp"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -115,22 +116,31 @@ type patch struct {
 }
 
 func settings(in apix.Input) (patch, *apix.Error) {
-	var fields map[string]json.RawMessage
+	fields, problem := linkBody(in)
 	r := patch{fields: map[string]bool{}}
-	if json.Unmarshal(in.Body, &fields) != nil {
-		return r, invalid()
+	if problem != nil {
+		return r, problem
 	}
+	var issues []apix.Issue
 	for _, k := range []string{"visible_in_app", "voice_notes", "keep_private_memories_in_app", "insights"} {
-		if v := fields[k]; v != nil && string(v) != "null" {
-			var b bool
-			if json.Unmarshal(v, &b) != nil {
-				return r, invalid()
+		if v := fields[k]; v != nil {
+			b, kind := settingBool(v)
+			if kind != "" {
+				msg := "Input should be a valid boolean"
+				if kind == "bool_parsing" {
+					msg += ", unable to interpret input"
+				}
+				issues = append(issues, apix.Issue{Loc: []any{"body", k}, Type: kind, Msg: msg, Input: v})
+			} else {
+				r.fields[k] = b
 			}
-			r.fields[k] = b
 		}
 	}
+	if len(issues) > 0 {
+		return r, apix.Invalid(issues...)
+	}
 	if len(r.fields) == 0 {
-		return r, invalid()
+		return r, apix.Invalid(apix.Issue{Loc: []any{"body"}, Type: "value_error", Msg: "Value error, At least one setting is required", Input: fields, Context: map[string]any{"error": struct{}{}}})
 	}
 	id, err := linkID(in)
 	r.id = id
@@ -139,8 +149,26 @@ func settings(in apix.Input) (patch, *apix.Error) {
 func (p Ports) patch(ctx context.Context, c apix.Call, r patch) (result, error) {
 	return result{"status": "updated"}, p.Settings.Patch(ctx, c, r.id, r.fields)
 }
-func (p Ports) unlink(ctx context.Context, c apix.Call, id string) (result, error) {
-	return result{"status": "unlinked"}, p.Messaging.Unlink(ctx, c, id)
+func settingBool(value any) (bool, string) {
+	switch v := value.(type) {
+	case bool:
+		return v, ""
+	case string:
+		switch strings.ToLower(v) {
+		case "1", "on", "yes", "y", "true", "t":
+			return true, ""
+		case "0", "off", "no", "n", "false", "f":
+			return false, ""
+		}
+		return false, "bool_parsing"
+	case json.Number:
+		n, err := v.Float64()
+		if err == nil && (n == 0 || n == 1) {
+			return n == 1, ""
+		}
+		return false, "bool_parsing"
+	}
+	return false, "bool_type"
 }
 
 type delivery struct {
@@ -180,19 +208,37 @@ func (p Ports) messageRoutes() []apix.Route {
 	hook.Policy.Deletion = apix.GateNone
 	hook.Policy.Surface = apix.SurfaceWebhook
 	hook.Verify = p.verify
+	hook.Policy.DataDomain = apix.DomainChat
+	routes := append([]apix.Route{proofRoute(p.mint)}, linkRoutes(p.Settings, func(ctx context.Context, c apix.Call, id string) error { return p.Messaging.Unlink(ctx, c, id) })...)
+	return append(routes, hook)
+}
+
+type unlinkFunc func(context.Context, apix.Call, string) error
+
+func linkRoutes(store Settings, unlink unlinkFunc) []apix.Route {
 	const linkPath = "/v1/messaging/links/{link_id}"
-	routes := []apix.Route{
-		proofRoute(p.mint),
-		route("DELETE", linkPath, apix.BodyNone, apix.Typed(linkID, p.unlink, body[result])),
-		route("PATCH", linkPath, 8192, apix.Typed(settings, p.patch, body[result])), hook,
+	revoke := func(ctx context.Context, c apix.Call, id string) (result, error) {
+		return result{"status": "unlinked"}, unlink(ctx, c, id)
 	}
+	routes := []apix.Route{
+		route("DELETE", linkPath, apix.BodyNone, apix.Typed(linkID, revoke, body[result])),
+		route("PATCH", linkPath, 1<<20, apix.Typed(settings, Ports{Settings: store}.patch, body[result])),
+	}
+	routes[1].Policy.JSONBody = true
 	for i := range routes {
 		routes[i].Policy.DataDomain = apix.DomainChat
-		if routes[i].Pattern == linkPath {
-			routes[i].Policy.Auth = []apix.AuthClass{apix.AuthFirebaseUser}
-		}
+		routes[i].Policy.Auth = []apix.AuthClass{apix.AuthFirebaseUser}
 	}
 	return routes
+}
+
+// LinksUnit excludes proof minting and provider webhooks.
+func LinksUnit(store Settings, unlink unlinkFunc) apix.Unit {
+	routes := linkRoutes(store, unlink)
+	for i := range routes {
+		routes[i].Policy.AuthActivity = apix.AuthWithActivityHooks
+	}
+	return apix.Unit{Name: "messaging-links", Reasons: Reasons(), Routes: routes}
 }
 
 // ProofUnit admits first-party link requests without accepting provider events.
