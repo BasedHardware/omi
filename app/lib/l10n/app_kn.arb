@@ -13017,5 +13017,14 @@
     "connectDotSetUp": "Dot ನಲ್ಲಿ ಸೆಟಪ್ ಮಾಡಿ",
     "homeOfflineUpdated": "ಆಫ್‌ಲೈನ್ · {time} ನಲ್ಲಿ ನವೀಕರಣ ಮಾಡಲಾಗಿದೆ",
     "homeCouldNotRefreshUpdated": "ರಿಫ್ರೆಶ್ ಮಾಡಲಾಗಲಿಲ್ಲ · {time} ನಲ್ಲಿ ನವೀಕರಣ ಮಾಡಲಾಗಿದೆ",
-    "homeLastUpdated": "ಕೊನೆಯ ನವೀಕರಣ {time}"
+    "homeLastUpdated": "ಕೊನೆಯ ನವೀಕರಣ {time}",
+    "batteryAfterFirstCharge": "Battery shows after first charge (~20–30 min)",
+    "batteryChargingFirstReading": "Battery charging · reading in ~20–30 min",
+    "batteryFirstChargeSheetTitle": "Battery reading",
+    "batteryFirstChargeSheetBody": "Your Omi's battery percentage becomes reliable after its first charge. Before then, we hide it so you don't see an inaccurate number.",
+    "batteryFirstChargeReliableLabel": "Reliable reading",
+    "batteryFirstChargeReliableValue": "About 20–30 minutes on the charger",
+    "batteryFirstChargeFullLabel": "Full charge",
+    "batteryFirstChargeFullValue": "About 45–60 minutes",
+    "batteryFirstChargeUnplugTip": "While charging, the reading may stay hidden until you briefly take Omi off the charger."
 }
