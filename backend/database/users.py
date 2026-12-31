@@ -331,11 +331,6 @@ def get_meeting_note_screenshots_enabled(uid: str, *, rpc_timeout: Optional[floa
     return user_data.get('meeting_note_screenshots_enabled', True)
 
 
-def set_meeting_note_screenshots_enabled(uid: str, value: bool):
-    user_ref = db.collection('users').document(uid)
-    user_ref.update({'meeting_note_screenshots_enabled': value})
-
-
 def get_user_private_cloud_sync_enabled(uid: str) -> bool:
     """Check if user has private cloud sync enabled."""
     user_ref = db.collection('users').document(uid)

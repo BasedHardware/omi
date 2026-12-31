@@ -6,7 +6,6 @@
 # Remove keys from this file as routes get reviewed and added to the manifest.
 backend-main:http:DELETE:/v1/action-items/{action_item_id}
 backend-main:http:DELETE:/v1/advice/{advice_id}
-backend-main:http:DELETE:/v1/announcements/{announcement_id}
 backend-main:http:DELETE:/v1/apps/tester/access
 backend-main:http:DELETE:/v1/apps/{app_id}
 backend-main:http:DELETE:/v1/apps/{app_id}/keys/{key_id}
@@ -35,7 +34,6 @@ backend-main:http:DELETE:/v1/mcp/sse
 backend-main:http:DELETE:/v1/messages
 backend-main:http:DELETE:/v1/payments/subscription
 backend-main:http:DELETE:/v1/personas/{persona_id}
-backend-main:http:DELETE:/v1/phone/numbers/{phone_number_id}
 backend-main:http:DELETE:/v1/staged-tasks
 backend-main:http:DELETE:/v1/staged-tasks/{task_id}
 backend-main:http:DELETE:/v1/summary-app-ids/{app_id}
@@ -68,7 +66,6 @@ backend-main:http:GET:/v1/admin/fair-use/case/{case_ref}
 backend-main:http:GET:/v1/admin/fair-use/flagged
 backend-main:http:GET:/v1/admin/fair-use/user/{uid}
 backend-main:http:GET:/v1/agent/tools
-backend-main:http:GET:/v1/announcements/pending
 backend-main:http:GET:/v1/app-capabilities
 backend-main:http:GET:/v1/app-categories
 backend-main:http:GET:/v1/app/generate-prompts
@@ -157,7 +154,6 @@ backend-main:http:GET:/v1/personas/twitter/initial-message
 backend-main:http:GET:/v1/personas/twitter/profile
 backend-main:http:GET:/v1/personas/twitter/verify-ownership
 backend-main:http:GET:/v1/personas/{persona_id}
-backend-main:http:GET:/v1/phone/numbers
 backend-main:http:GET:/v1/staged-tasks
 backend-main:http:GET:/v1/stripe/onboarded
 backend-main:http:GET:/v1/stripe/return/{account_id}
@@ -286,8 +282,6 @@ backend-main:http:POST:/v1/admin/fair-use/user/{uid}/set-stage
 backend-main:http:POST:/v1/advice
 backend-main:http:POST:/v1/advice/mark-all-read
 backend-main:http:POST:/v1/agent/execute-tool
-backend-main:http:POST:/v1/announcements
-backend-main:http:POST:/v1/announcements/{announcement_id}/dismiss
 backend-main:http:POST:/v1/app/generate
 backend-main:http:POST:/v1/app/generate-description
 backend-main:http:POST:/v1/app/generate-description-emoji
@@ -423,7 +417,6 @@ backend-main:http:POST:/v3/memories/review-queue/{review_id}/resolve
 backend-main:http:POST:/v3/memories/{memory_id}/review
 backend-main:http:POST:/v3/memory-imports/batch
 backend-main:http:POST:/v3/upload-audio
-backend-main:http:PUT:/v1/announcements/{announcement_id}
 backend-main:http:PUT:/v1/integrations/apple-health/sync
 backend-main:http:PUT:/v1/integrations/{app_key}
 backend-main:http:PUT:/v1/task-integrations/default

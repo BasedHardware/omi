@@ -23,7 +23,6 @@ from utils.twilio_service import (
     generate_access_token,
     start_caller_id_verification,
     check_caller_id_verified,
-    delete_caller_id,
     get_caller_id,
     validate_twilio_signature,
 )
@@ -81,22 +80,6 @@ class CheckVerificationRequest(BaseModel):
 class CheckVerificationResponse(BaseModel):
     verified: bool
     phone_number_id: Optional[str] = None
-
-
-class PhoneNumberResponse(BaseModel):
-    id: str
-    phone_number: str
-    friendly_name: Optional[str] = None
-    verified_at: str
-    is_primary: bool
-
-
-class PhoneNumbersResponse(BaseModel):
-    numbers: list[PhoneNumberResponse]
-
-
-class PhoneMutationResponse(BaseModel):
-    success: bool
 
 
 class TokenResponse(BaseModel):
@@ -198,31 +181,6 @@ def check_phone_verification(
     phone_calls_db.delete_pending_verification(phone_number)
 
     return CheckVerificationResponse(verified=True, phone_number_id=phone_number_id)
-
-
-@router.get("/v1/phone/numbers", response_model=PhoneNumbersResponse, tags=['phone-calls'])
-def list_phone_numbers(uid: str = Depends(auth.get_current_user_uid)):
-    """List all verified phone numbers for the user."""
-    check_call_access(uid)
-    numbers = phone_calls_db.get_phone_numbers(uid)
-    return {'numbers': numbers}
-
-
-@router.delete("/v1/phone/numbers/{phone_number_id}", response_model=PhoneMutationResponse, tags=['phone-calls'])
-def remove_phone_number(phone_number_id: str, uid: str = Depends(auth.get_current_user_uid)):
-    """Remove a verified phone number."""
-    check_call_access(uid)
-    phone_number = phone_calls_db.get_phone_number(uid, phone_number_id)
-    if not phone_number:
-        raise HTTPException(status_code=404, detail="Phone number not found")
-
-    # Delete from Twilio if we have the SID
-    twilio_sid = phone_number.get('twilio_sid')
-    if twilio_sid and not delete_caller_id(twilio_sid):
-        raise HTTPException(status_code=503, detail="Could not remove the phone number. Please try again.")
-
-    phone_calls_db.delete_phone_number(uid, phone_number_id)
-    return {'success': True}
 
 
 # ************************************************

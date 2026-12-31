@@ -166,19 +166,6 @@ def _delete_caller_id_status(sid: str) -> str:
         return 'failed'
 
 
-def delete_caller_id(sid: str) -> bool:
-    """
-    Delete a verified caller ID.
-
-    Args:
-        sid: The Twilio SID of the outgoing caller ID
-
-    Returns:
-        True if deleted successfully
-    """
-    return _delete_caller_id_status(sid) in ('deleted', 'already_deleted')
-
-
 def _delete_user_caller_ids(uid: str, *, strict: bool) -> int:
     try:
         numbers = phone_calls_db.get_phone_numbers(uid)

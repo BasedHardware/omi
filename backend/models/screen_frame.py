@@ -74,27 +74,6 @@ class ScreenFrameSharingUpdateRequest(BaseModel):
     enabled: bool
 
 
-class ScreenFrameSettings(BaseModel):
-    """The account-level setting gating screen-frame egress admission
-    (contract §6, setting_key="meeting_note_screenshots_enabled"). Shared and
-    authoritative across every device — desktop, web, a reinstall — because
-    it protects the user from themselves (accidentally leaving the feature
-    on), not third parties from the user; the privacy judge is what protects
-    people appearing in frames. It does not need to be tamper-proof, only
-    consistent, so it is a plain user-profile field, not a signed claim.
-    """
-
-    model_config = ConfigDict(extra="forbid")
-
-    meeting_note_screenshots_enabled: bool
-
-
-class ScreenFrameSettingsUpdateRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    meeting_note_screenshots_enabled: bool
-
-
 # ---------------------------------------------------------------------------
 # Stored / response wire types
 # ---------------------------------------------------------------------------

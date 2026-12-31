@@ -2,20 +2,12 @@ import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List, Optional, Tuple, cast
 
-from google.api_core.exceptions import NotFound
 from google.cloud.firestore_v1 import FieldFilter
 
 from ._client import db
 from models.announcement import Announcement, AnnouncementType, TriggerType
 
 logger = logging.getLogger(__name__)
-
-
-def _clean_uid(uid: Optional[str]) -> str:
-    cleaned = (uid or "").strip()
-    if not cleaned:
-        raise ValueError("uid cannot be empty")
-    return cleaned
 
 
 def _clean_test_uids(values: Iterable[object]) -> set[str]:
@@ -25,13 +17,6 @@ def _clean_test_uids(values: Iterable[object]) -> set[str]:
 
 def _has_uid(uid: Optional[str]) -> bool:
     return bool(uid and uid.strip())
-
-
-def _clean_id(id_val: Optional[str], name: str = "id") -> str:
-    cleaned = (id_val or "").strip()
-    if not cleaned:
-        raise ValueError(f"{name} cannot be empty")
-    return cleaned
 
 
 def _ensure_utc(dt: Optional[datetime]) -> Optional[datetime]:
@@ -54,22 +39,6 @@ def _doc_to_announcement(doc: Any) -> Optional[Announcement]:
     except Exception as exc:
         logger.warning(f"Skipping malformed announcement doc {getattr(doc, 'id', 'unknown')}: {exc}")
         return None
-
-
-def get_announcement_by_id(announcement_id: str, *, firestore_client: Optional[Any] = None) -> Optional[Announcement]:
-    """Get a single announcement by ID."""
-    clean_id = (announcement_id or "").strip()
-    if not clean_id:
-        return None
-    client = firestore_client if firestore_client is not None else db
-    try:
-        doc_ref = client.collection("announcements").document(clean_id)
-        doc = doc_ref.get()
-        if getattr(doc, "exists", False):
-            return _doc_to_announcement(doc)
-    except Exception as exc:
-        logger.warning(f"Failed to fetch announcement id={clean_id}: {exc}")
-    return None
 
 
 def get_app_changelogs(
@@ -155,70 +124,6 @@ def get_recent_changelogs(
     # Return only the most recent N changelogs. Clamp defensively: a negative limit would
     # otherwise slice from the end (Python semantics) and return the wrong set.
     return changelogs[: max(0, limit)]
-
-
-def create_announcement(announcement: Announcement, *, firestore_client: Optional[Any] = None) -> Announcement:
-    """Create a new announcement."""
-    client = firestore_client if firestore_client is not None else db
-    doc_ref = client.collection("announcements").document(announcement.id)
-    doc_ref.create(announcement.to_dict())
-    return announcement
-
-
-def update_announcement(
-    announcement_id: str, updates: Dict[str, Any], *, firestore_client: Optional[Any] = None
-) -> Optional[Announcement]:
-    """Update an existing announcement."""
-    clean_id = (announcement_id or "").strip()
-    if not clean_id:
-        return None
-    client = firestore_client if firestore_client is not None else db
-    doc_ref = client.collection("announcements").document(clean_id)
-    doc = doc_ref.get()
-    if not getattr(doc, "exists", False):
-        return None
-
-    try:
-        doc_ref.update(updates)
-    except NotFound:
-        return None
-    return get_announcement_by_id(clean_id, firestore_client=client)
-
-
-def delete_announcement(announcement_id: str, *, firestore_client: Optional[Any] = None) -> bool:
-    """Delete an announcement."""
-    clean_id = (announcement_id or "").strip()
-    if not clean_id:
-        return False
-    client = firestore_client if firestore_client is not None else db
-    doc_ref = client.collection("announcements").document(clean_id)
-    doc = doc_ref.get()
-    if not getattr(doc, "exists", False):
-        return False
-
-    try:
-        doc_ref.delete()
-    except NotFound:
-        return False
-    return True
-
-
-def deactivate_announcement(announcement_id: str, *, firestore_client: Optional[Any] = None) -> bool:
-    """Soft delete - set active to False."""
-    clean_id = (announcement_id or "").strip()
-    if not clean_id:
-        return False
-    client = firestore_client if firestore_client is not None else db
-    doc_ref = client.collection("announcements").document(clean_id)
-    doc = doc_ref.get()
-    if not getattr(doc, "exists", False):
-        return False
-
-    try:
-        doc_ref.update({"active": False})
-    except NotFound:
-        return False
-    return True
 
 
 # Helper functions for version comparison
@@ -326,50 +231,6 @@ def get_dismissed_announcement_ids(uid: str, *, firestore_client: Optional[Any] 
     except Exception as exc:
         logger.warning(f"Failed to fetch dismissed announcements for uid={uid.strip()}: {exc}")
         return set()
-
-
-def dismiss_announcement(
-    uid: str, announcement_id: str, cta_clicked: bool = False, *, firestore_client: Optional[Any] = None
-) -> bool:
-    """
-    Mark an announcement as dismissed for a user.
-    Returns True if successful.
-    """
-    clean_uid = _clean_uid(uid)
-    clean_announcement_id = _clean_id(announcement_id, "announcement_id")
-    client = firestore_client if firestore_client is not None else db
-    dismissed_ref = (
-        client.collection("users")
-        .document(clean_uid)
-        .collection("dismissed_announcements")
-        .document(clean_announcement_id)
-    )
-    dismissed_ref.set(
-        {
-            "dismissed_at": datetime.now(timezone.utc),
-            "cta_clicked": cta_clicked,
-        }
-    )
-    return True
-
-
-def is_announcement_dismissed(uid: str, announcement_id: str, *, firestore_client: Optional[Any] = None) -> bool:
-    """Check if a user has dismissed a specific announcement."""
-    if not _has_uid(uid) or not (announcement_id and announcement_id.strip()):
-        return False
-    client = firestore_client if firestore_client is not None else db
-    try:
-        dismissed_ref = (
-            client.collection("users")
-            .document(uid.strip())
-            .collection("dismissed_announcements")
-            .document(announcement_id.strip())
-        )
-        doc = dismissed_ref.get()
-        return bool(getattr(doc, "exists", False))
-    except Exception as exc:
-        logger.warning(f"Failed to check announcement dismissal uid={uid.strip()} id={announcement_id.strip()}: {exc}")
-        return False
 
 
 # ============================================================================

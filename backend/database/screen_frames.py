@@ -294,10 +294,6 @@ def list_screen_frame_cleanups(bucket: str, limit: int) -> List[Dict[str, Any]]:
     return [{**(doc.to_dict() or {}), 'id': doc.id} for doc in query.stream()]
 
 
-def delete_screen_frame_cleanup(doc_id: str) -> None:
-    get_firestore_client().collection(_CLEANUP_COLLECTION).document(doc_id).delete()
-
-
 def _state_key(bucket: str) -> str:
     return re.sub(r'[^A-Za-z0-9_]', '_', bucket)
 

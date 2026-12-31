@@ -37,7 +37,6 @@ from routers import (
     folders,
     integration,
     mcp_sse,
-    screen_frames,
     sync,
 )
 from tests.unit.test_data_export_cursor_pagination import _Firestore
@@ -270,16 +269,6 @@ def shared_link_chat(world):
     ).conversation
 
 
-def shared_link_screenshots(world):
-    world.patch(screen_frames, account_deletion_blocks_user_work=lambda _uid: False)
-    world.patch(screen_frames.users_db, get_meeting_note_screenshots_enabled=lambda _uid: True)
-    world.patch(screen_frames.conversation_tombstones, is_deleted=lambda *_a: False)
-    frames = screen_frames.EMPTY_FRAME_SET.model_copy(update={'revision': 7})
-    world.patch(screen_frames.enforcement, build_frame_set_response=lambda *_a, **_k: frames)
-    revision = screen_frames.get_shared_conversation_screenshots('old').revision
-    return 'Ancient' if revision == 7 else 'empty'
-
-
 def mcp_list(world):
     pages = mcp_handlers.mcp_conversation_pages
     world.patch(pages, get_mcp_conversation_cards_page=lambda *_a, **_k: (world.list(), None))
@@ -430,7 +419,7 @@ def test_hidden_while_free_and_back_unchanged_after_paying(surface, world):
     assert world.rows == before
 
 
-@pytest.mark.parametrize('surface', [shared_link, shared_link_chat, shared_link_screenshots], ids=lambda s: s.__name__)
+@pytest.mark.parametrize('surface', [shared_link, shared_link_chat], ids=lambda s: s.__name__)
 def test_a_shared_link_stays_open_in_full_for_everyone_who_has_it(surface, world):
     world.rule = False
     original = refused(lambda: surface(world))

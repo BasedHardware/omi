@@ -7,7 +7,7 @@ import pytest
 from fastapi import HTTPException
 
 from database import redis_db
-from routers import conversations as routes, screen_frames
+from routers import conversations as routes
 from tests.unit.test_integration_deleted_pieces import SHAPES, SPEECH, _add, _by_id, _claim, _install, _source, app
 from tests.unit.test_mcp_developer_deleted_pieces import (
     AT,
@@ -109,22 +109,16 @@ def test_merged_pages_keep_their_bytes_and_reads(store, donor, locked, recording
     assert _observe_page(store, row, True, allow_claimed_sources=True)[0] == b'[]'
 
 
-def test_other_readers_stay_strict(store, app, monkeypatch):
+def test_other_readers_stay_strict(store, app):
     _add(store, 'card', sources=['source'])
     source = _source(store, 'source', [_claim('card')])
     redis_db.store_conversation_to_uid('card', UID)
-    monkeypatch.setattr(screen_frames, 'account_deletion_blocks_user_work', lambda uid: False)
-    monkeypatch.setattr(screen_frames.screen_frames_db, 'get_conversation_screenshot_sharing_enabled', lambda row: True)
-    monkeypatch.setattr(screen_frames.users_db, 'get_meeting_note_screenshots_enabled', lambda uid: True)
-    frames = object()
-    monkeypatch.setattr(screen_frames.enforcement, 'build_frame_set_response', lambda *args: frames)
 
     def recap():
         row = routes.conversations_db.get_conversation(UID, 'card')
         return recap_cards.app_cards(UID, [row])
 
     assert routes._get_conversation_to_email(UID, 'card')
-    assert screen_frames.get_shared_conversation_screenshots('card') is frames
     assert shared_chat.resolve_shared_public_conversation('card')
     assert recap()
     for endpoint in ('list', 'search'):
@@ -136,7 +130,6 @@ def test_other_readers_stay_strict(store, app, monkeypatch):
     with pytest.raises(HTTPException) as error:
         routes._get_conversation_to_email(UID, 'card')
     assert error.value.status_code == 404
-    assert screen_frames.get_shared_conversation_screenshots('card') is screen_frames.EMPTY_FRAME_SET
     with pytest.raises(shared_chat.SharedConversationUnavailable):
         shared_chat.resolve_shared_public_conversation('card')
     assert not recap()

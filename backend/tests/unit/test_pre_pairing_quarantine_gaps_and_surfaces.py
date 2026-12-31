@@ -8,12 +8,10 @@ from types import SimpleNamespace
 from database import conversations as conversations_db
 from database import daily_summaries as daily_summaries_db
 from database import device_pairing_state as device_pairing_state_db
-from database import redis_db
 from models.conversation import Conversation
 from models.conversation_enums import ConversationStatus
 from models.pre_pairing_quarantine import QUARANTINE_FIELD, QUARANTINE_REASON, hash_device_key
 from models.structured import Structured
-from routers import screen_frames as screen_frames_router
 from utils.agent_capabilities import reads as agent_reads
 from utils.conversations import pre_pairing_quarantine, process_conversation, search as conv_search
 from utils.other import notifications as notifications_mod, recap_window
@@ -386,11 +384,6 @@ def test_search_shared_preview_and_process_exclude_quarantined(monkeypatch):
         conversations_db.get_public_shared_conversation_bounded('owner-synth', 'q-share', firestore_client=db_share)
         is None
     )
-
-    monkeypatch.setattr(redis_db, 'get_conversation_uid', lambda cid: 'owner-synth')
-    monkeypatch.setattr(screen_frames_router, 'account_deletion_blocks_user_work', lambda uid: False)
-    monkeypatch.setattr(screen_frames_router, 'read_product_conversation', lambda fn, uid, cid: q_shared)
-    assert screen_frames_router.get_shared_conversation_screenshots('q-share') == screen_frames_router.EMPTY_FRAME_SET
 
     assert 'pre_pairing_quarantined' in agent_reads._CONVERSATION_PREVIEW_FIELDS
     assert 'home_hidden_reason' in agent_reads._CONVERSATION_PREVIEW_FIELDS

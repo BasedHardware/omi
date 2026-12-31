@@ -19,7 +19,7 @@ from google.api_core.exceptions import ServiceUnavailable
 from database import _client, conversation_tombstones, conversations_v3, redis_db, sync_capture_clock, vector_db
 from database import transcript_multipart, transcript_pointer
 from models.conversation import SearchRequest
-from routers import conversations as routes, integration, screen_frames, sync
+from routers import conversations as routes, integration, sync
 from tests.unit.test_mcp_conversation_cards_dream_duplicates import UID, _Client, _Snapshot
 from utils.conversations import media_disclosure, pre_pairing_quarantine as policy, retry_unreadable, shared_chat
 from utils.llm.gateway_error_contract import RETRYABLE_CONVERSATION_PROCESSING_ERROR_DETAIL
@@ -212,7 +212,7 @@ def test_ask_literal_search_rechecks_exact_reference(store):
             assert not sources
 
 
-@pytest.mark.parametrize('surface', ['link', 'screenshots', 'chat'])
+@pytest.mark.parametrize('surface', ['link', 'chat'])
 def test_public_reader_rechecks_recording_after_owner_discovery(store, monkeypatch, surface):
     # A shared legacy conversation can become a hidden backfill source between the reads.
     donor = _row('donor')
@@ -232,8 +232,6 @@ def test_public_reader_rechecks_recording_after_owner_discovery(store, monkeypat
         with pytest.raises(HTTPException) as error:
             routes.get_shared_conversation_by_id('donor', Response())
         assert error.value.status_code == 404
-    elif surface == 'screenshots':
-        assert screen_frames.get_shared_conversation_screenshots('donor') is screen_frames.EMPTY_FRAME_SET
     else:
         with pytest.raises(shared_chat.SharedConversationUnavailable):
             shared_chat.resolve_shared_public_conversation('donor')
@@ -346,7 +344,6 @@ def test_unstamped_pre_pairing_row_is_hidden_on_shared_surfaces(store, monkeypat
     assert error.value.status_code == 404
     with pytest.raises(shared_chat.SharedConversationUnavailable):
         shared_chat.resolve_shared_public_conversation('visible')
-    assert screen_frames.get_shared_conversation_screenshots('visible') is screen_frames.EMPTY_FRAME_SET
 
     monkeypatch.setattr(policy, 'resolve_pairing_anchor', lambda *a, **kw: AT - timedelta(days=1))
     assert routes.get_shared_conversation_by_id('visible', Response()).id == 'visible'

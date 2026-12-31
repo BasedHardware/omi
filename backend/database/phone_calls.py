@@ -69,18 +69,6 @@ def get_phone_numbers(uid: str) -> List[Dict[str, Any]]:
     return out
 
 
-@prepare_for_read(decrypt_func=_prepare_phone_number_for_read)
-def get_phone_number(uid: str, phone_number_id: str) -> Optional[Dict[str, Any]]:
-    """Get a specific verified phone number."""
-    user_ref = db.collection('users').document(uid)
-    phone_ref = user_ref.collection(phone_numbers_collection).document(phone_number_id)
-    doc = phone_ref.get()
-    if getattr(doc, "exists", False):
-        raw: object = doc.to_dict()
-        return cast(Dict[str, Any], raw) if isinstance(raw, dict) else None
-    return None
-
-
 def get_phone_number_by_number(uid: str, phone_number: str) -> Optional[Dict[str, Any]]:
     """Get a verified phone number by the actual phone number string.
 
@@ -106,13 +94,6 @@ def get_phone_number_by_number(uid: str, phone_number: str) -> Optional[Dict[str
         return cast(Dict[str, Any], raw) if isinstance(raw, dict) else None
 
     return None
-
-
-def delete_phone_number(uid: str, phone_number_id: str) -> None:
-    """Delete a verified phone number."""
-    user_ref = db.collection('users').document(uid)
-    phone_ref = user_ref.collection(phone_numbers_collection).document(phone_number_id)
-    phone_ref.delete()
 
 
 @prepare_for_read(decrypt_func=_prepare_phone_number_for_read)

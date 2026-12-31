@@ -20,25 +20,21 @@ from typing import Any, Dict, List
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 
-from database.account_deletion_marker import account_deletion_blocks_user_work
 from database import conversation_tombstones
 import database.conversations as conversations_db
 import database.redis_db as redis_db
 import database.screen_frames as screen_frames_db
 import database.users as users_db
-from models.conversation_enums import ConversationStatus, ConversationVisibility
-from utils.conversations.media_disclosure import pairing_allows, project_card
+from models.conversation_enums import ConversationStatus
 from models.screen_frame import (
     ConversationScreenFrameSet,
     ScreenFrameAdjudicationRequest,
     ScreenFrameAdjudicationResponse,
     ScreenFrameCandidateIn,
-    ScreenFrameSettings,
-    ScreenFrameSettingsUpdateRequest,
     ScreenFrameSharingUpdateRequest,
 )
 import utils.other.storage as storage
-from utils.executors import llm_executor, storage_executor, submit_with_context
+from utils.executors import llm_executor, submit_with_context
 from utils.other import endpoints as auth
 from utils.screen_frames import enforcement, store as screen_frame_store
 from utils.screen_frames.availability import screen_frame_storage_ready
@@ -171,33 +167,6 @@ def _request_fingerprint(request: ScreenFrameAdjudicationRequest) -> str:
     }
     canonical = json.dumps(payload, separators=(",", ":"), sort_keys=True)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-
-
-@router.get(
-    "/v1/screen-frame-egress/settings",
-    response_model=ScreenFrameSettings,
-    tags=["screen_frames"],
-)
-def get_screen_frame_settings(uid: str = Depends(auth.get_current_user_uid)):
-    """Account-level, shared across every device (desktop, web, a
-    reinstall) — this is the setting the adjudication route's admission
-    check reads (contract §6). It protects the user from themselves, not
-    third parties from the user (the privacy judge does that), so it lives
-    as a plain user-profile field rather than a signed claim.
-    """
-    return ScreenFrameSettings(meeting_note_screenshots_enabled=users_db.get_meeting_note_screenshots_enabled(uid))
-
-
-@router.patch(
-    "/v1/screen-frame-egress/settings",
-    response_model=ScreenFrameSettings,
-    tags=["screen_frames"],
-)
-def update_screen_frame_settings(
-    request: ScreenFrameSettingsUpdateRequest, uid: str = Depends(auth.get_current_user_uid)
-):
-    users_db.set_meeting_note_screenshots_enabled(uid, request.meeting_note_screenshots_enabled)
-    return ScreenFrameSettings(meeting_note_screenshots_enabled=request.meeting_note_screenshots_enabled)
 
 
 @router.post(
@@ -353,28 +322,6 @@ def adjudicate_screen_frames(
     return response
 
 
-@router.get(
-    "/v1/conversations/{conversation_id}/screenshots",
-    response_model=ConversationScreenFrameSet,
-    tags=["screen_frames"],
-)
-def get_conversation_screenshots(conversation_id: str, uid: str = Depends(auth.get_current_user_uid)):
-    conversation = _get_owned_conversation(uid, conversation_id)
-    history_gate.require_readable(uid, conversation)
-    window = _trusted_content_window(conversation)
-    trusted = {'trusted_selection_fingerprint': _selection_fingerprint(*window) if window else None}
-    # Opportunistic, bounded: bytes the other environment recorded as undeletable in this
-    # environment's bucket (utils/screen_frames/store.py). No scheduled job owns this bucket.
-    submit_with_context(storage_executor, screen_frame_store.drain_screen_frame_cleanups)
-    # Contract §9: the account setting off means existing frames stay hidden. Enforced here
-    # rather than in each client so every surface hides them the way the macOS gate already
-    # does locally — without this, turning the setting off on desktop leaves the web banner
-    # rendering the persisted set.
-    if not users_db.get_meeting_note_screenshots_enabled(uid):
-        return EMPTY_FRAME_SET.model_copy(update=trusted)
-    return enforcement.build_frame_set_response(uid, conversation_id).model_copy(update=trusted)
-
-
 @router.delete(
     "/v1/conversations/{conversation_id}/screenshots/{frame_id}",
     response_model=ConversationScreenFrameSet,
@@ -415,59 +362,4 @@ def update_conversation_screenshot_sharing(
     if request.enabled:
         history_gate.require_readable(uid, conversation)
     screen_frames_db.set_conversation_screenshot_sharing_enabled(uid, conversation_id, request.enabled)
-    return enforcement.build_frame_set_response(uid, conversation_id)
-
-
-@router.get(
-    "/v1/conversations/{conversation_id}/shared/screenshots",
-    response_model=ConversationScreenFrameSet,
-    tags=["screen_frames"],
-)
-def get_shared_conversation_screenshots(conversation_id: str):
-    """Public, unauthenticated. Returns an empty set unless the conversation
-    is currently shareable AND screenshot_sharing_enabled is true — never a
-    404, so this route cannot be used to probe whether a conversation_id
-    exists (contract §1/§9, and matches the existing
-    GET /v1/conversations/{id}/shared 404-avoidance pattern for public
-    conversation lookups... except this one specifically must not leak
-    existence via status code, so it always returns 200).
-    """
-    uid = redis_db.get_conversation_uid(conversation_id)
-    if not uid:
-        return EMPTY_FRAME_SET
-
-    try:
-        if account_deletion_blocks_user_work(uid):
-            return EMPTY_FRAME_SET
-    except Exception as exc:
-        raise HTTPException(status_code=503, detail='Shared conversation unavailable') from exc
-
-    try:
-        conversation = read_product_conversation(conversations_db.get_conversation, uid, conversation_id)
-    except Exception as exc:
-        raise HTTPException(status_code=503, detail='Shared conversation unavailable') from exc
-    if conversation is None or conversations_db.is_soft_deleted(conversation) or not pairing_allows(uid, conversation):
-        return EMPTY_FRAME_SET
-
-    visibility = conversation.get('visibility', ConversationVisibility.private)
-    if not visibility or visibility == ConversationVisibility.private:
-        return EMPTY_FRAME_SET
-
-    try:
-        if (
-            conversation_tombstones.is_deleted(uid, conversation_id)
-            or project_card(uid, conversation_id, conversation) is not conversation
-        ):
-            return EMPTY_FRAME_SET
-    except Exception as exc:
-        raise HTTPException(status_code=503, detail='Shared conversation unavailable') from exc
-
-    if not screen_frames_db.get_conversation_screenshot_sharing_enabled(conversation):
-        return EMPTY_FRAME_SET
-
-    # The owner's account-level gate (contract §9): off hides existing frames here
-    # too, not just on the owner's own devices. Still an empty set, never a 404.
-    if not users_db.get_meeting_note_screenshots_enabled(uid):
-        return EMPTY_FRAME_SET
-
     return enforcement.build_frame_set_response(uid, conversation_id)

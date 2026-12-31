@@ -38,7 +38,6 @@ GATES: tuple[tuple[str, str, str, str], ...] = (
     ('backend/database/home_visibility_index.py', 'visible', QUARANTINE_CALL, '#28822'),
     ('backend/utils/conversations/shared_chat.py', 'resolve_shared_public_conversation', TOMBSTONE_CALL, '#29027'),
     ('backend/routers/conversations.py', 'get_shared_conversation_by_id', TOMBSTONE_CALL, '#29027'),
-    ('backend/routers/screen_frames.py', 'get_shared_conversation_screenshots', TOMBSTONE_CALL, '#29027'),
     ('backend/utils/sync/held_local_replay.py', 'fetch_held_unit_audio', DELETED_REASON, '#28716'),
 )
 

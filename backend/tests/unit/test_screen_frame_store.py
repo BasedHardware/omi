@@ -149,38 +149,3 @@ class TestFramesBelongToTheBucketThatHoldsTheirBytes:
         except RuntimeError:
             pass
         fake_db.delete_conversation_screen_frame_docs.assert_not_called()
-
-
-class TestCleanupDrain:
-    def _fakes(self, monkeypatch, records, configured=LEGACY_SCREEN_FRAMES_BUCKET):
-        fake_db = MagicMock()
-        fake_db.list_screen_frame_cleanups.return_value = records
-        monkeypatch.setattr(store_mod, "screen_frames_db", fake_db)
-        fake_storage = MagicMock()
-        fake_storage.configured_screen_frames_bucket.return_value = configured
-        monkeypatch.setattr(store_mod, "storage", fake_storage)
-        return fake_db, fake_storage
-
-    def test_the_owning_environment_deletes_the_bytes_then_the_record(self, monkeypatch):
-        record = {"id": "r1", "uid": UID, "conversation_id": CONVERSATION_ID, "frame_id": "legacy"}
-        fake_db, fake_storage = self._fakes(monkeypatch, [record])
-
-        assert store_mod.drain_screen_frame_cleanups() == 1
-        fake_db.list_screen_frame_cleanups.assert_called_once_with(LEGACY_SCREEN_FRAMES_BUCKET, 5)
-        fake_storage.delete_screen_frame_blobs.assert_called_once_with(
-            UID, CONVERSATION_ID, "legacy", bucket=LEGACY_SCREEN_FRAMES_BUCKET
-        )
-        fake_db.delete_screen_frame_cleanup.assert_called_once_with("r1")
-
-    def test_a_failed_delete_keeps_the_record(self, monkeypatch):
-        record = {"id": "r1", "uid": UID, "conversation_id": CONVERSATION_ID, "frame_id": "legacy"}
-        fake_db, fake_storage = self._fakes(monkeypatch, [record])
-        fake_storage.delete_screen_frame_blobs.side_effect = RuntimeError("gcs 503")
-
-        assert store_mod.drain_screen_frame_cleanups() == 0
-        fake_db.delete_screen_frame_cleanup.assert_not_called()
-
-    def test_no_bucket_drains_nothing(self, monkeypatch):
-        fake_db, _fake_storage = self._fakes(monkeypatch, [], configured=None)
-        assert store_mod.drain_screen_frame_cleanups() == 0
-        fake_db.list_screen_frame_cleanups.assert_not_called()
