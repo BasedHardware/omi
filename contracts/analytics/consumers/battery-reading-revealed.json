@@ -1,0 +1,13 @@
+{
+  "id": "battery-reading-revealed",
+  "kind": "question",
+  "owner": "dazheng",
+  "events": [
+    "batteryReadingRevealed"
+  ],
+  "namespace_property": "$app_namespace",
+  "question": "How long does a withheld Omi battery reading take to resolve to a believable reading, segmented by first_charge, initial hide reason, and firmware family?",
+  "zero_policy": "Zero events is expected on builds without reveal tracking, when the mobile-battery-display-guard-off kill switch is true, or when no hidden battery reading has resolved yet.",
+  "query": "contracts/analytics/consumers/battery-reading-revealed.sql",
+  "posthog_query": "SELECT properties['first_charge'], properties['reason'], properties['firmware_family'], quantileExact(0.5)(toInt64OrZero(toString(properties['elapsed_seconds']))), quantileExact(0.75)(toInt64OrZero(toString(properties['elapsed_seconds']))), count() FROM events WHERE event = 'Battery Reading Revealed' AND properties['$app_namespace'] = '{app_namespace}' AND coalesce(properties['app_build'], properties['build_number']) = '{build_number}' GROUP BY properties['first_charge'], properties['reason'], properties['firmware_family']"
+}

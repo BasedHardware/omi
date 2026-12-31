@@ -1735,12 +1735,7 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String devicesFoundNearby(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'ESZKÖZ',
-      one: 'ESZKÖZ',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: 'ESZKÖZ', one: 'ESZKÖZ');
     return '$count $_temp0 TALÁLHATÓ A KÖZELBEN';
   }
 
@@ -9278,16 +9273,13 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String subscriptionCodeResult(String result) {
-    String _temp0 = intl.Intl.selectLogic(
-      result,
-      {
-        'applied': 'A kódot alkalmaztuk a jelenlegi csomagodra.',
-        'refused': 'Ez a kód nem alkalmazható. Ellenőrizd a kódot és a szükséges csomagot.',
-        'conflict': 'A kódot már felhasználták, vagy a csomagod már kedvezményes.',
-        'rateLimited': 'Túl sok próbálkozás. Várj, és próbáld újra később.',
-        'other': 'Nem sikerült alkalmazni a kódot. Próbáld újra.',
-      },
-    );
+    String _temp0 = intl.Intl.selectLogic(result, {
+      'applied': 'A kódot alkalmaztuk a jelenlegi csomagodra.',
+      'refused': 'Ez a kód nem alkalmazható. Ellenőrizd a kódot és a szükséges csomagot.',
+      'conflict': 'A kódot már felhasználták, vagy a csomagod már kedvezményes.',
+      'rateLimited': 'Túl sok próbálkozás. Várj, és próbáld újra később.',
+      'other': 'Nem sikerült alkalmazni a kódot. Próbáld újra.',
+    });
     return '$_temp0';
   }
 
@@ -10031,15 +10023,12 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String voiceRecognitionStatus(String status) {
-    String _temp0 = intl.Intl.selectLogic(
-      status,
-      {
-        'ready': 'A hang készen áll a felismerésre',
-        'saved_sample_awaiting_embedding': 'Minta mentve, a hang feldolgozása még szükséges',
-        'not_learned': 'A hang nincs megtanulva',
-        'other': 'A hang állapota ismeretlen',
-      },
-    );
+    String _temp0 = intl.Intl.selectLogic(status, {
+      'ready': 'A hang készen áll a felismerésre',
+      'saved_sample_awaiting_embedding': 'Minta mentve, a hang feldolgozása még szükséges',
+      'not_learned': 'A hang nincs megtanulva',
+      'other': 'A hang állapota ismeretlen',
+    });
     return '$_temp0';
   }
 
@@ -10054,16 +10043,13 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String chatStarterPrompt(String kind) {
-    String _temp0 = intl.Intl.selectLogic(
-      kind,
-      {
-        'capabilities': 'Mit tudsz tenni értem?',
-        'goal': 'Segíts kitűzni egy célt',
-        'activity': 'Foglald össze a legutóbbi tevékenységeimet',
-        'improve': 'Hogyan fejlődhetek?',
-        'other': '',
-      },
-    );
+    String _temp0 = intl.Intl.selectLogic(kind, {
+      'capabilities': 'Mit tudsz tenni értem?',
+      'goal': 'Segíts kitűzni egy célt',
+      'activity': 'Foglald össze a legutóbbi tevékenységeimet',
+      'improve': 'Hogyan fejlődhetek?',
+      'other': '',
+    });
     return '$_temp0';
   }
 
@@ -10148,23 +10134,13 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String conversationCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count beszélgetés',
-      one: '1 beszélgetés',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count beszélgetés', one: '1 beszélgetés');
     return '$_temp0';
   }
 
   @override
   String taskCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count feladat',
-      one: '1 feladat',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count feladat', one: '1 feladat');
     return '$_temp0';
   }
 
@@ -10268,12 +10244,7 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String tasksCountLabel(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count feladat',
-      one: '1 feladat',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count feladat', one: '1 feladat');
     return '$_temp0';
   }
 
@@ -10312,12 +10283,7 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String sharedTasksTitle(String name, int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count feladatot',
-      one: '1 feladatot',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count feladatot', one: '1 feladatot');
     return '$name megosztott $_temp0';
   }
 
@@ -10501,12 +10467,7 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String vocabularyWordCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count szó',
-      one: '1 szó',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count szó', one: '1 szó');
     return '$_temp0';
   }
 
@@ -10757,12 +10718,7 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String appRatingCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count értékelés',
-      one: '1 értékelés',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count értékelés', one: '1 értékelés');
     return '$_temp0';
   }
 
@@ -10932,12 +10888,7 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String categoryAppCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count alkalmazás',
-      one: '1 alkalmazás',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count alkalmazás', one: '1 alkalmazás');
     return '$_temp0';
   }
 
@@ -10998,12 +10949,7 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String captureRecordingsCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count felvétel',
-      one: '1 felvétel',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count felvétel', one: '1 felvétel');
     return '$_temp0';
   }
 
@@ -11513,12 +11459,7 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String peopleCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count személy',
-      one: '1 személy',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count személy', one: '1 személy');
     return '$_temp0';
   }
 
@@ -11631,12 +11572,7 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String peoplePinnedCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count kitűzött',
-      one: '1 kitűzött',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count kitűzött', one: '1 kitűzött');
     return '$_temp0';
   }
 
@@ -12112,12 +12048,7 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String transcriptSpeakerCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count beszélő',
-      one: '1 beszélő',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count beszélő', one: '1 beszélő');
     return '$_temp0';
   }
 
@@ -12147,29 +12078,23 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String speakerLabelVoiceStatus(String state) {
-    String _temp0 = intl.Intl.selectLogic(
-      state,
-      {
-        'learned': 'Hang megtanulva',
-        'pending': 'Hang tanulása…',
-        'disabled': 'A hang mentése ki van kapcsolva',
-        'other': 'A hang még nincs megtanulva',
-      },
-    );
+    String _temp0 = intl.Intl.selectLogic(state, {
+      'learned': 'Hang megtanulva',
+      'pending': 'Hang tanulása…',
+      'disabled': 'A hang mentése ki van kapcsolva',
+      'other': 'A hang még nincs megtanulva',
+    });
     return '$_temp0';
   }
 
   @override
   String speakerLabelVoiceDetail(String state, String name) {
-    String _temp0 = intl.Intl.selectLogic(
-      state,
-      {
-        'learned': 'Az Omi legközelebb felismeri őt: $name.',
-        'pending': 'Ez néhány másodpercig tart.',
-        'disabled': 'Kapcsold be a hangok mentését a Beállításokban, hogy az Omi felismerhesse őt: $name.',
-        'other': 'Az Ominak több tiszta beszédre van szüksége tőle: $name, és tovább próbálkozik.',
-      },
-    );
+    String _temp0 = intl.Intl.selectLogic(state, {
+      'learned': 'Az Omi legközelebb felismeri őt: $name.',
+      'pending': 'Ez néhány másodpercig tart.',
+      'disabled': 'Kapcsold be a hangok mentését a Beállításokban, hogy az Omi felismerhesse őt: $name.',
+      'other': 'Az Ominak több tiszta beszédre van szüksége tőle: $name, és tovább próbálkozik.',
+    });
     return '$_temp0';
   }
 
@@ -12186,18 +12111,15 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String speakerLabelText(String part, String name) {
-    String _temp0 = intl.Intl.selectLogic(
-      part,
-      {
-        'likely': 'Valószínű',
-        'soundsLike': '$name hangjához hasonlít',
-        'notPerson': 'Nem $name',
-        'alsoTitle': 'Ő is $name?',
-        'alsoBody': 'Az Omi ugyanezt a hangot megtalálta korábbi beszélgetésekben.',
-        'confirmed': 'Megerősítetted ezt a címkét',
-        'other': 'Áttekintés',
-      },
-    );
+    String _temp0 = intl.Intl.selectLogic(part, {
+      'likely': 'Valószínű',
+      'soundsLike': '$name hangjához hasonlít',
+      'notPerson': 'Nem $name',
+      'alsoTitle': 'Ő is $name?',
+      'alsoBody': 'Az Omi ugyanezt a hangot megtalálta korábbi beszélgetésekben.',
+      'confirmed': 'Megerősítetted ezt a címkét',
+      'other': 'Áttekintés',
+    });
     return '$_temp0';
   }
 
@@ -12738,18 +12660,8 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String dreamReportFound(int fixes, int asks) {
-    String _temp0 = intl.Intl.pluralLogic(
-      fixes,
-      locale: localeName,
-      other: '$fixes javítás',
-      one: '1 javítás',
-    );
-    String _temp1 = intl.Intl.pluralLogic(
-      asks,
-      locale: localeName,
-      other: '$asks javaslat',
-      one: '1 javaslat',
-    );
+    String _temp0 = intl.Intl.pluralLogic(fixes, locale: localeName, other: '$fixes javítás', one: '1 javítás');
+    String _temp1 = intl.Intl.pluralLogic(asks, locale: localeName, other: '$asks javaslat', one: '1 javaslat');
     return '$_temp0 · $_temp1';
   }
 
@@ -13337,25 +13249,13 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String billingRecurringPrice(String price, String interval) {
-    String _temp0 = intl.Intl.selectLogic(
-      interval,
-      {
-        'year': '/év',
-        'other': '/hónap',
-      },
-    );
+    String _temp0 = intl.Intl.selectLogic(interval, {'year': '/év', 'other': '/hónap'});
     return '$price$_temp0';
   }
 
   @override
   String billingTrialPrice(int days, String price, String interval) {
-    String _temp0 = intl.Intl.selectLogic(
-      interval,
-      {
-        'year': '/év',
-        'other': '/hónap',
-      },
-    );
+    String _temp0 = intl.Intl.selectLogic(interval, {'year': '/év', 'other': '/hónap'});
     return '$days nap ingyen, utána $price$_temp0';
   }
 
@@ -13686,12 +13586,7 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String onTheWayRecordingCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count felvétel',
-      one: '1 felvétel',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count felvétel', one: '1 felvétel');
     return '$_temp0';
   }
 
@@ -14265,12 +14160,7 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String heldAudioAndMore(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'és még $count',
-      one: 'és még 1',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: 'és még $count', one: 'és még 1');
     return '$_temp0';
   }
 
@@ -14330,12 +14220,7 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String episodeMomentsCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count pillanat',
-      one: '1 pillanat',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count pillanat', one: '1 pillanat');
     return '$_temp0';
   }
 
@@ -14618,12 +14503,7 @@ class AppLocalizationsHu extends AppLocalizations {
       other: '$count felvétel feldolgozása még folyamatban van. A fiókodban maradnak még ',
       one: '1 felvétel feldolgozása még folyamatban van. A fiókodban marad még ',
     );
-    String _temp1 = intl.Intl.pluralLogic(
-      days,
-      locale: localeName,
-      other: '$days napig.',
-      one: '1 napig.',
-    );
+    String _temp1 = intl.Intl.pluralLogic(days, locale: localeName, other: '$days napig.', one: '1 napig.');
     return '$_temp0$_temp1';
   }
 
@@ -14828,23 +14708,13 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String reviewChangeConversationCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count beszélgetés',
-      one: '1 beszélgetés',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count beszélgetés', one: '1 beszélgetés');
     return '$_temp0';
   }
 
   @override
   String reviewChangePlaceCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count helyen',
-      one: '1 helyen',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count helyen', one: '1 helyen');
     return '$_temp0';
   }
 
@@ -14968,14 +14838,11 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String speakerRenameIssue(String reason) {
-    String _temp0 = intl.Intl.selectLogic(
-      reason,
-      {
-        'limit': 'A felvétel túl nagy. Válasszon kevesebb sort egy beszélgetésből.',
-        'partial': 'Néhány sort mentettünk. Válassza ki a többit, és próbálja újra.',
-        'other': 'Néhány sort mentettünk. Válassza ki a többit, és próbálja újra.',
-      },
-    );
+    String _temp0 = intl.Intl.selectLogic(reason, {
+      'limit': 'A felvétel túl nagy. Válasszon kevesebb sort egy beszélgetésből.',
+      'partial': 'Néhány sort mentettünk. Válassza ki a többit, és próbálja újra.',
+      'other': 'Néhány sort mentettünk. Válassza ki a többit, és próbálja újra.',
+    });
     return '$_temp0';
   }
 
@@ -14987,13 +14854,10 @@ class AppLocalizationsHu extends AppLocalizations {
       other: '$count sor átnevezve csak az elérhető beszélgetésekben.',
       one: '1 sor átnevezve csak az elérhető beszélgetésekben.',
     );
-    String _temp1 = intl.Intl.selectLogic(
-      state,
-      {
-        'scope': 'A hang további sorai (a felvétel lefedettsége nem igazolt)',
-        'other': '$_temp0',
-      },
-    );
+    String _temp1 = intl.Intl.selectLogic(state, {
+      'scope': 'A hang további sorai (a felvétel lefedettsége nem igazolt)',
+      'other': '$_temp0',
+    });
     return '$_temp1';
   }
 
@@ -15781,19 +15645,16 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String prepaidCodeResult(String reason) {
-    String _temp0 = intl.Intl.selectLogic(
-      reason,
-      {
-        'invalid': 'Ez a kód érvénytelen. Ellenőrizd, és próbáld újra.',
-        'used': 'Ezt a kódot már felhasználták.',
-        'expired': 'Ez a kód lejárt.',
-        'hasPlan': 'Már van csomagod. A kódodat nem használtuk fel. Váltsd be, amikor a csomagod lejár.',
-        'notPrepaid': 'Ez a kód itt nem váltható be. Használd, amikor csomagot választasz.',
-        'notEligible': 'Ez a kód ezen a fiókon nem használható.',
-        'rateLimited': 'Túl sok próbálkozás. Próbáld újra később.',
-        'other': 'Hiba történt. Próbáld újra.',
-      },
-    );
+    String _temp0 = intl.Intl.selectLogic(reason, {
+      'invalid': 'Ez a kód érvénytelen. Ellenőrizd, és próbáld újra.',
+      'used': 'Ezt a kódot már felhasználták.',
+      'expired': 'Ez a kód lejárt.',
+      'hasPlan': 'Már van csomagod. A kódodat nem használtuk fel. Váltsd be, amikor a csomagod lejár.',
+      'notPrepaid': 'Ez a kód itt nem váltható be. Használd, amikor csomagot választasz.',
+      'notEligible': 'Ez a kód ezen a fiókon nem használható.',
+      'rateLimited': 'Túl sok próbálkozás. Próbáld újra később.',
+      'other': 'Hiba történt. Próbáld újra.',
+    });
     return '$_temp0';
   }
 
@@ -15964,7 +15825,7 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'Az Omi feljegyzi, hol zajlottak a beszélgetések, így később hely szerint is megtalálhatod őket. Ezt bármikor módosíthatod a Beállításokban.';
+      'Az Omi a helyadataidat használja annak rögzítésére, hol zajlottak a beszélgetések, és arra, hogy a chatben helyi válaszokat adjon (pl. időjárás, közeli helyek) MI és webes keresés segítségével. Ezt bármikor módosíthatod a Beállításokban.';
 
   @override
   String get permissionPrimingLocationCta => 'Helyhozzáférés engedélyezése';
@@ -16993,12 +16854,7 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String yourDaysDayCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count nap',
-      one: '1 nap',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count nap', one: '1 nap');
     return '$_temp0';
   }
 
@@ -17193,12 +17049,7 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String activityLogMoreChanges(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '+$count további',
-      one: '+1 további',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '+$count további', one: '+1 további');
     return '$_temp0';
   }
 
@@ -17695,12 +17546,7 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String chatSourcesCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count forrás',
-      one: '1 forrás',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count forrás', one: '1 forrás');
     return '$_temp0';
   }
 
@@ -18551,23 +18397,13 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String processingAboutMinutes(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'Kb. $count perc',
-      one: 'Kb. $count perc',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: 'Kb. $count perc', one: 'Kb. $count perc');
     return '$_temp0';
   }
 
   @override
   String processingAboutHours(num count, String hours) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'Kb. $hours óra',
-      one: 'Kb. $hours óra',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: 'Kb. $hours óra', one: 'Kb. $hours óra');
     return '$_temp0';
   }
 
@@ -18771,4 +18607,50 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get trialReminderNotificationTitle => 'Your Omi Pro free trial ends soon';
+
+  @override
+  String get batteryAfterFirstCharge => 'Az akkumulátor az első töltés után jelenik meg (~20–30 perc)';
+
+  @override
+  String get batteryChargingFirstReading => 'Akkumulátor töltés alatt · leolvasás ~20–30 perc múlva';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'Teljes töltés';
+
+  @override
+  String get batteryFirstChargeFullValue => 'Körülbelül 45–60 perc';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'Megbízható leolvasás';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Körülbelül 20–30 perc a töltőn';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'Az Omi akkumulátorszázaléka az első töltés után válik megbízhatóvá. Addig elrejtjük, hogy ne láss pontatlan számot.';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Akkumulátor leolvasása';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'Töltés közben a leolvasás rejtve maradhat, amíg egy pillanatra le nem veszed az Omit a töltőről.';
+
+  @override
+  String get pairingEmptyBlue => 'Kék fény? Válaszd le az Omit a másik telefonodról.';
+
+  @override
+  String get pairingEmptyRed => 'A piros fény egyenletesen ég vagy villog? Tartsd az Omit az iPhone-od közelében.';
+
+  @override
+  String get pairingEmptyWake =>
+      'Nem világít? Nyomd meg egyszer az Omi gombját. Még mindig nem kapcsol be? Töltsd fel.';
+
+  @override
+  String get useLocationInChat => 'Helyadatok használata a chatben';
+
+  @override
+  String get useLocationInChatDesc =>
+      'Ha megosztod a helyadataidat az Omi chatjével és a webes kereséssel, helyi válaszokat kaphatsz, például az időjárásról és a közeli helyekről.';
 }

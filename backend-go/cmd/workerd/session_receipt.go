@@ -106,7 +106,7 @@ func (s sessionHTTP) admitReplay(ctx context.Context, uid string, wire sessionAd
 			return nil, err
 		}
 		var reason string
-		input, spans, reason, _ = s.admissionChunks(uid, details.Kind, kept, proof.funding)
+		input, spans, reason, _ = s.admissionChunks(ctx, uid, details.Kind, kept, proof.funding)
 		if reason != "" {
 			return nil, session.ErrInvalid
 		}

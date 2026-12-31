@@ -7,6 +7,7 @@ from typing import Any, Callable
 
 from google.cloud import firestore
 
+from utils.conversations import recording_state
 from models.finalization_owner import python_owns_finalization
 
 from database import conversation_finalization_jobs as jobs
@@ -46,7 +47,7 @@ def _stamp_processing_admission_if_absent_txn(
     if not getattr(snapshot, 'exists', False):
         return False
     data = snapshot.to_dict() or {}
-    if not python_owns_finalization(data) or data.get('status') != 'processing':
+    if recording_state.owns_audio(data) or not python_owns_finalization(data) or data.get('status') != 'processing':
         return False
     if data.get('deleted') or data.get('discarded') or data.get('deferred'):
         return False
@@ -90,7 +91,7 @@ def _complete_unstampable_orphan_conversation_txn(
     if not getattr(snapshot, 'exists', False):
         return False
     data = snapshot.to_dict() or {}
-    if not python_owns_finalization(data) or data.get('status') != 'processing':
+    if recording_state.owns_audio(data) or not python_owns_finalization(data) or data.get('status') != 'processing':
         return False
     if data.get('deleted') or data.get('discarded') or data.get('deferred'):
         return False
@@ -170,7 +171,7 @@ def _complete_orphan_conversation_txn(
     if not getattr(snapshot, 'exists', False):
         return False
     data = snapshot.to_dict() or {}
-    if not python_owns_finalization(data) or data.get('status') != 'processing':
+    if recording_state.owns_audio(data) or not python_owns_finalization(data) or data.get('status') != 'processing':
         return False
     if data.get('deleted') or data.get('discarded') or data.get('deferred'):
         return False

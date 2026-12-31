@@ -118,6 +118,7 @@ from utils.client_device import resolve_client_device_from_request
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.processing_retry import ProcessingNotCompleted
+from routers import conversation_retry
 from utils.conversations.reprocess_contract import DERIVED_EFFECTS_TRANSCRIPT_FIELD, FIRST_PARTY_SUMMARY_SOURCE
 from utils.conversations.analytics import build_conversation_analytics
 from utils.conversations.render import (
@@ -1467,21 +1468,17 @@ def _prepare_reprocess(
     # on the raw doc because the Conversation model does not carry `deleted`.
     if conversations_db.is_soft_deleted(conversation):
         raise HTTPException(status_code=404, detail="Conversation not found")
+    retry = conversation_retry.retry_recording(
+        uid, conversation_id, conversation, lambda: _release_reprocess_slot(uid, rate_limit_expiry)
+    )
+    if retry is not None:
+        return retry
     if not python_owns_finalization(conversation):
         raise HTTPException(status_code=409, detail='Conversation finalization is in progress')
     if app_id and historical_tier.is_historical(conversation):
         raise HTTPException(status_code=400, detail='Historical conversations can only be reprocessed with Omi notes')
-    awaiting_end_transcript = v3_policy.awaiting_end_transcript(conversation)
-    if awaiting_end_transcript or transcribing_hold.retry_pending(conversation):
-        pending = None if awaiting_end_transcript else transcribing_hold.retry_wire(conversation)
-        if pending is None:
-            raise HTTPException(
-                status_code=409,
-                detail={
-                    'code': 'transcription_pending',
-                    'message': 'Audio is awaiting transcription; summary retry cannot transcribe it',
-                },
-            )
+    pending = conversation_retry.pending_transcript(conversation)
+    if pending is not None:
         return pending
     try:
         card = read_card(uid, conversation_id, conversation, for_notes=True)
@@ -2839,14 +2836,14 @@ def delete_conversation(
     uid: str = Depends(auth.get_current_user_uid),
 ):
     # Only the authenticated owner's collection and marker confer delete authority.
-    # A public/shared read or a redirect lookup cannot supply it.
     headers = http_request.headers if http_request is not None else Headers()
     conditional = 'X-Omi-Expected-Updated-At' in headers
     try:
         deleted = not conditional and conversation_tombstones.is_deleted(uid, conversation_id)
-        observed_row = conversations_db.get_conversation_raw_snapshot(
-            uid, conversation_id, field_paths=['id', 'status', 'sync_merged_into', 'transcript_corrections_moved_to']
-        )
+        fields = ['id', 'status', 'sync_merged_into', 'transcript_corrections_moved_to']
+        if deleted and cascade:
+            fields.append('deleted')
+        observed_row = conversations_db.get_conversation_raw_snapshot(uid, conversation_id, field_paths=fields)
         if conditional:
             # A concurrent DELETE may have removed the row since a previous negative marker read.
             deleted = conversation_tombstones.is_deleted(uid, conversation_id, live_only=True)
@@ -2861,7 +2858,7 @@ def delete_conversation(
     condition = None
     voice_samples_too = cascade and delete_was_tapped(http_request)
     everything = conversation_tombstones.DeleteScope.EVERYTHING
-    asked_again = wider = already_deleted = False
+    asked_again = wider = False
     if values:
         condition = conversation_tombstones.DeleteCondition(_parse_delete_revision(values), cascade, voice_samples_too)
     else:
@@ -2878,18 +2875,24 @@ def delete_conversation(
                 asked_again = conversation_tombstones.left_voice_samples(uid, conversation_id)
             wider = deleted and cascade and wider_delete.adds(uid, conversation_id, everything)
             asked_again = asked_again or (wider and observed_row is None)
-            if (already_deleted := gone and not asked_again) and not _legal_hold_defers_delete(uid):
+            if gone and not asked_again and not _legal_hold_defers_delete(uid):
                 conversations_db.delete_pipeline_ledger_row(uid, conversation_id)
         except Exception as error:
-            raise HTTPException(
-                status_code=503, detail='Conversation storage deletion is busy, please retry'
-            ) from error
-        if already_deleted or (observed_row and observed_row.get('sync_merged_into')):
+            raise HTTPException(503, 'Conversation storage deletion is busy, please retry') from error
+        if observed_row and observed_row.get('sync_merged_into'):
             return Response(status_code=204, headers={'X-Omi-Delete-Outcome': 'already_deleted'})
 
     try:
         if deleted and condition is not None:
             conversation_tombstones.check_delete_replay(uid, conversation_id, condition)
+        elif deleted and not asked_again:
+            if observed_row is None or (
+                cascade
+                and not wider
+                and observed_row.get('deleted')
+                and wider_delete.scheduled(uid, conversation_id, everything, voice_samples_too)
+            ):
+                raise conversation_tombstones.DeleteAlreadyAccepted
         response = _delete_observed_conversation(
             uid,
             conversation_id,
@@ -2906,6 +2909,8 @@ def delete_conversation(
             wider_delete.accept_sources(uid, conversation_id, everything)
         return response
     except conversation_tombstones.DeleteAlreadyAccepted:
+        if cascade and observed_row is None:
+            wider_delete.finish_history(uid, conversation_id, everything)
         return Response(status_code=204, headers={'X-Omi-Delete-Outcome': 'already_deleted'})
     except conversation_tombstones.RecordingInUse:
         # As for a merged source: the words and audio belong to conversations that are still here.
@@ -2916,9 +2921,7 @@ def delete_conversation(
     except conversation_tombstones.ConversationRevisionChanged as error:
         raise HTTPException(status_code=412, detail='conversation_revision_changed') from error
     except conversation_tombstones.ConversationDeleteTargetChanged as error:
-        raise HTTPException(
-            status_code=409, detail='Conversation changed during deletion; refresh and retry'
-        ) from error
+        raise HTTPException(409, 'Conversation changed during deletion; refresh and retry') from error
     except (LegalHoldActive, LegalHoldAuthorityUnavailable) as error:
         if not wider:
             raise
@@ -3202,12 +3205,7 @@ class _DeferredCleanup:
 
 
 def erase_accepted_conversation(uid: str, conversation_id: str, audio_source_ids: List[str]) -> None:
-    """The obligation runner's cascade erasure of an accepted delete; raises while the gate is busy.
-
-    It is the request's own cascade, serialized behind same-account erasures and
-    re-run whole on retry (every step is idempotent). Merge donors recorded at
-    acceptance keep their canonical audio owed even after the row is gone.
-    """
+    """Retry the accepted cascade under the account gate, including donor audio recorded at acceptance."""
     db_client = getattr(db_client_module, 'db', None)
     memory_service = MemoryService(db_client=db_client)
     cleanup = _DeferredCleanup()
@@ -3298,7 +3296,7 @@ def _delete_privacy_audio_after_response(
             conversation_tombstones.defer_audio_erasure(uid, conversation_id, source_ids=source_ids)
         logger.info('event=conversation_audio_purge outcome=gate_busy')
         return
-    if owed_revision is not None:
+    if wider_delete.history_complete(uid, conversation_id) and owed_revision is not None:
         conversation_tombstones.settle_audio_purge(uid, conversation_id, revision=owed_revision, source_ids=source_ids)
 
 
@@ -3374,9 +3372,7 @@ def _delete_conversation_under_gate(
                 sync_action_item_reminder(
                     user_id=uid, action_item_id=item['id'], description='', completed=True, due_at=None
                 )
-        # The rows are gone from Firestore but their Pinecone vectors would survive as ghosts:
-        # find_similar_action_items feeds the extraction prompt so the LLM can suppress duplicate
-        # tasks, and a deleted task's vector makes a real new task look like a duplicate.
+        # Remove task vectors so extraction can recognize a new task with the same wording.
         if armed:
             try:
                 delete_action_item_vectors_batch(uid, [item['id'] for item in armed])
@@ -3487,8 +3483,11 @@ def _delete_conversation_under_gate(
             ):
                 memory_service.retract_inactive_conversation_memories(uid, conversation_id, cascade_sources)
                 delete_conversation_and_frame_evidence(uid, conversation_id)
+                wider_delete.run_history(uid, conversation_id, conversation_tombstones.DeleteScope.WITH_MEMORIES)
         else:
             delete_conversation_and_frame_evidence(uid, conversation_id)
+            if cascade and not record_event:
+                wider_delete.run_history(uid, conversation_id, conversation_tombstones.DeleteScope.EVERYTHING)
     except object_lake.LakeFetchError as error:
         raise HTTPException(503, 'Conversation storage deletion is busy, please retry') from error
 
@@ -3505,11 +3504,7 @@ def _delete_conversation_under_gate(
 def erase_interrupted_delete(
     uid: str, conversation_id: str, audio_source_ids: List[str], *, retract_memories: bool = False
 ) -> None:
-    """The obligation runner's erasure of a delete that keeps the tasks; raises while a gate is busy.
-
-    The same steps as the request that did not finish, each of them idempotent. Memories go only
-    where that request asked for it.
-    """
+    """Retry a delete that keeps tasks. Retract memories only when the original request included them."""
     db_client = getattr(db_client_module, 'db', None)
     with deferred_batch_purges(uid):
         memory_service = None

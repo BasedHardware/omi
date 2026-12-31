@@ -69,8 +69,27 @@ class Sources(dict):
 def has_sync(row):
     lines = row.get('transcript_segments')
     if not isinstance(lines, list):
-        return bool(row.get('sync_content_revision') or row.get('sync_live_target') is False)
+        revision = row.get('sync_content_revision')
+        return not (
+            row.get('has_sync_speech') is False
+            and row.get('sync_live_target') is not False
+            and 'has_sync_speech_revision' in row
+            and (revision is None or type(revision) is int)
+            and type(row['has_sync_speech_revision']) is type(revision)
+            and row['has_sync_speech_revision'] == revision
+        )
     return any(isinstance(s, dict) and sync_repeats.is_sync(s, row) for s in lines)
+
+
+def needs_evidence(row, *, cards=False):
+    # Legacy projections without source references never opted into copy checks.
+    return has_sync(row) and bool(
+        isinstance(row.get('transcript_segments'), list)
+        or (cards and 'transcript_segments' not in row and row.get('v3_recording_ids'))
+        or row.get('has_sync_speech') is True
+        or row.get('sync_content_revision')
+        or row.get('sync_live_target') is False
+    )
 
 
 def live_batch(row, source):
@@ -79,6 +98,7 @@ def live_batch(row, source):
         source is not None
         and source.get('record_lane_owner') == 'batch_live_v1'
         and source.get('recording') is True
+        and source.get('has_sync_speech') is not True
         and not source.get('sync_merged_into')
         and not source.get('sync_merged_from')
         and source.get('sync_live_target') is not False
@@ -130,8 +150,12 @@ def _row_window(row, *, cards=True):
 
 
 def _windows(targets, *, cards):
+    return _merge_windows(sorted(_row_window(row, cards=cards) for row in targets))
+
+
+def _merge_windows(ordered):
     merged = []
-    for a, b in sorted(_row_window(row, cards=cards) for row in targets):
+    for a, b in ordered:
         if merged and a <= merged[-1][1]:
             merged[-1] = (merged[-1][0], max(b, merged[-1][1]))
         else:
@@ -209,9 +233,7 @@ def _interval_state(raw, cuts):
 
 def evidence(uid, rows, *, client=None, budget=None, cards=False, versions=None, transaction=None, prefetched=None):
     """Incomplete sources still prove what they hold. Two separate queries include documents that lack the other field."""
-    targets = [
-        r for r in rows if has_sync(r) or (cards and 'transcript_segments' not in r and r.get('v3_recording_ids'))
-    ]
+    targets = [r for r in rows if needs_evidence(r, cards=cards)]
     if not targets and transaction is None:
         return {}
 
@@ -263,31 +285,51 @@ def evidence(uid, rows, *, client=None, budget=None, cards=False, versions=None,
             found.update((doc.id, doc) for doc in docs)
         if not found and versions is None:
             return loaded
-        windows = [recheck['window']] if recheck else _windows(targets, cards=cards and versions is None)
-        left, right = windows[0][0], windows[-1][1]
-        # The builder must fence the same range on both passes.
-        if versions is not None or not cards:
-            windows = [(left, right)]
-        pages = recheck.get('pages', _PAGES) if recheck else _PAGES
+        windows = recheck['windows'] if recheck else _windows(targets, cards=cards and versions is None)
+        if recheck and overflow and not recheck['bounded']:
+            # The previously exhaustive query no longer fits. Replan without
+            # scanning a window that could never satisfy this commit fence.
+            return None
+        if not overflow and (versions is not None or not cards):
+            windows = [(windows[0][0], windows[-1][1])]
+        pages = cap = _PAGES
         window_ids = set()
+        covered = 0
         if overflow:
-            query = coll.where(filter=FieldFilter('started_at', '>=', left - timedelta(days=1)))
-            query = query.where(filter=FieldFilter('started_at', '<=', right)).order_by('started_at')
-            for page in range(pages):
-                try:
-                    docs = read(query, _LIMIT)
-                except _READ_ERRORS:
-                    if transaction is not None:
-                        raise
-                    loaded.incomplete = loaded.retryable = True
-                    pages = page
+            # Coalesce the smallest gaps first. The ordered windows and tie
+            # break are identical when the transaction repeats the selection.
+            scans = _merge_windows((a - timedelta(days=1), b) for a, b in windows)
+            while len(scans) > _PAGES:
+                at = min(range(1, len(scans)), key=lambda i: scans[i][0] - scans[i - 1][1])
+                scans[at - 1 : at + 1] = [(scans[at - 1][0], scans[at][1])]
+            # Each split can cost one extra partial page, even for an empty scan.
+            cap = _PAGES + len(scans) - 1
+            pages = recheck['pages'] if recheck else cap
+            used = 0
+            for left, right in scans:
+                query = coll.where(filter=FieldFilter('started_at', '>=', left))
+                query = query.where(filter=FieldFilter('started_at', '<=', right)).order_by('started_at')
+                while used < pages:
+                    try:
+                        docs = read(query, _LIMIT)
+                    except _READ_ERRORS:
+                        if transaction is not None:
+                            raise
+                        loaded.retryable = True
+                        pages = used
+                        break
+                    used += 1
+                    window_ids.update(doc.id for doc in docs)
+                    found.update((doc.id, doc) for doc in docs)
+                    if len(docs) < _LIMIT:
+                        covered += 1
+                        break
+                    query = query.start_after(docs[-1])
+                if used == pages:
                     break
-                window_ids.update(doc.id for doc in docs)
-                found.update((doc.id, doc) for doc in docs)
-                if len(docs) < _LIMIT:
-                    break
-                query = query.start_after(docs[-1])
-            else:
+            # A concurrent insertion can push an entire later window past the
+            # page cap. Loss of coverage must invalidate even an empty selection.
+            if covered != len(scans):
                 loaded.incomplete = True
         near, states, intersecting = {}, {}, {}
         for rid, doc in found.items():
@@ -318,9 +360,9 @@ def evidence(uid, rows, *, client=None, budget=None, cards=False, versions=None,
             return None
         if versions is not None:
             # The bounded window alone usually covers every hit, including after paging.
-            if overflow and near.keys() <= window_ids and pages == _PAGES:
+            if overflow and near.keys() <= window_ids and pages == cap:
                 probes = []
-            versions.update(window=(left, right), bounded=overflow, probes=probes, pages=pages, near=states)
+            versions.update(windows=windows, bounded=overflow, probes=probes, pages=pages, covered=covered, near=states)
             if transaction is None:
                 versions['unread'] = set(near)
         if intersecting:
@@ -401,6 +443,10 @@ def evidence(uid, rows, *, client=None, budget=None, cards=False, versions=None,
             return None
         loaded.incomplete = True
         return loaded
+
+
+def unavailable(sources):
+    return can_retry(sources) or getattr(sources, 'incomplete', False)
 
 
 def can_retry(sources):
@@ -638,12 +684,21 @@ def builder_evidence(uid, eligible, existing, recordings, *, derive, page=None, 
     by_recording = dict.fromkeys(recordings, sources)
     held = set()
     now = datetime.now(timezone.utc)
+    retries = {}
     for row in fresh:
         probe, local = versions, sources
         if len(fresh) > 1 and (local is None or (probe and probe.get('unread'))):
-            probe = {}
-            local = evidence(uid, [row], versions=probe)
-        elif local and len(fresh) > 1:
+            # A failed transcript fetch may be outside this recording. Retry
+            # once per distinct interval, keeping its own commit fence.
+            try:
+                window = _row_window(row, cards=False)
+            except (KeyError, TypeError, ValueError, OverflowError):
+                window = row['id']
+            if window not in retries:
+                probe = {}
+                retries[window] = probe, evidence(uid, [row], versions=probe)
+            probe, local = retries[window]
+        if local and len(fresh) > 1:
             # Share marker reads, but a failed marker affects only rows matching that marker.
             local = copy(local)
         _, omitted = selection(row, local, existing=existing, new_card=True)

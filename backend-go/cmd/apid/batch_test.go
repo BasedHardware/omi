@@ -483,3 +483,17 @@ func TestGateFailsClosedWhenRedisAndFirestoreFail(t *testing.T) {
 		t.Fatal("an unreadable marker was read as absent")
 	}
 }
+
+func TestTaskShareProfileFallback(t *testing.T) {
+	t.Parallel()
+	for text, want := range map[string]string{"- Sam Smith is a designer\n- interests": "Sam", "- Loves hiking": "", "Biography\n- Sam Smith": "", "- 李明 (Li Ming)": "李明"} {
+		user := map[string]any{"ai_user_profile": map[string]any{"profile_text": text}}
+		if got := taskFirstName(user); got != want {
+			t.Errorf("%q: %q, want %q", text, got, want)
+		}
+		user["name"] = "Alex Doe"
+		if got := taskFirstName(user); got != "Alex" {
+			t.Errorf("explicit name: %q", got)
+		}
+	}
+}

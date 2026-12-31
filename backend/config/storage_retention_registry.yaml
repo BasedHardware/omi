@@ -45,6 +45,8 @@ firestore_collections:
   sync_archive_links_dev: {"retention_class": "user_data", "owner": "field:owner", "notes": "Pending archive links until resolved or owner erasure"}
   sync_archive_links_local: {"retention_class": "user_data", "owner": "field:owner", "notes": "Pending archive links until resolved or owner erasure"}
   sync_archive_links_offline: {"retention_class": "user_data", "owner": "field:owner", "notes": "Pending archive links until resolved or owner erasure"}
+  recording_part_jobs: {"retention_class": "user_data", "notes": "Owner-scoped per-conversation WAL custody intents and receipts. Keep through crash recovery and erase with account."}
+  recording_part_budget: {"retention_class": "user_data", "owner": "none", "notes": "Aggregate admission counters only. No user identifiers or audio."}
   recording_facts: {"retention_class": "internal_ttl:7d", "notes": "Immutable workerd observations. Delete on drain, conversation deletion or account erasure."}
   recording_sessions: {"retention_class": "internal_ttl:30d", "notes": "Live capture session bookkeeping"}
   import_jobs: {"retention_class": "internal_ttl:30d", "notes": "Import job state", "owner": "field:uid"}
@@ -166,7 +168,7 @@ firestore_collections:
   x_connector_users: {"retention_class": "user_data", "owner": "doc_id"}
 
 gcs_prefixes:
-  raw-mobile-batch/: {"retention_class": "user_data", "notes": "Private originals. final_conversation_ids and final_conversation_ids_uncertain are owner-scoped metadata."}
+  raw-mobile-batch/: {"retention_class": "user_data", "notes": "Private originals. Refused WAL parts are linked to one conversation each. Covered parts expire seven days after proof only via the audio purge gate with fresh proof, pause and legal hold checks. Uncovered parts stay until words are saved, then follow playback retention. No bucket lifecycle expiry. final_conversation_ids and final_conversation_ids_uncertain are owner-scoped metadata."}
   raw-sync/: {"retention_class": "user_data", "notes": "Private originals. final_conversation_ids and final_conversation_ids_uncertain are owner-scoped metadata."}
   merged/: {"retention_class": "internal_ttl:3d", "notes": "Derived merged audio cache (prod.json Delete 3d)"}
   playback/: {"retention_class": "internal_ttl:30d", "notes": "Derived playback audio cache (prod.json Delete 30d)"}

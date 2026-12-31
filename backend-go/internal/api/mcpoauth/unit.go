@@ -35,6 +35,7 @@ type Ports struct {
 	Issuer   string
 	registry registry
 	hosted   HostedProduct
+	events   bool // Only advertise subscriptions when writes can reach Python.
 }
 
 const rejected apix.Reason = "mcp_rejected"

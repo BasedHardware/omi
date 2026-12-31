@@ -1111,13 +1111,20 @@ class WorkflowContractTests(unittest.TestCase):
                 (root / "target").write_text(json.dumps(changed))
                 result = run(preflight)
                 self.assertEqual(result.returncode == 0, ok, result.stderr)
-            # SCA-11601: fixed production retained-record buckets and recording switches may appear on a running worker.
+            # SCA-11601: fixed production retained-record buckets and recording controls may appear on a running worker.
             for env_entry, ok in (
                 ({"name": "BUCKET_PRIVATE_CLOUD_SYNC", "value": "omi-private-cloud-sync"}, True),
                 ({"name": "BUCKET_AUDIO_CANONICAL_REGIONAL", "value": "omi-audio-canonical-uc1"}, True),
                 ({"name": "BUCKET_AUDIO_DERIVED", "value": "omi-audio-derived-uc1"}, True),
                 ({"name": "BUCKET_AUDIO_DERIVED", "value": "other-bucket"}, False),
                 ({"name": "GO_RECORDING_SHADOW", "value": "false"}, True),
+                ({"name": "SYNC_PART_CUSTODY", "value": "false"}, True),
+                ({"name": "SYNC_PART_TRANSCRIBE", "value": "false"}, True),
+                ({"name": "SYNC_PART_UNKNOWN", "value": "false"}, False),
+                ({"name": "GO_RECORDING_STATE_READS", "value": "false"}, True),
+                ({"name": "GO_OWNER_RETRY", "value": "false"}, True),
+                ({"name": "GO_OWNER_RETRY_DAILY_HOURS", "value": "1"}, True),
+                ({"name": "GO_OWNER_RETRY_UNKNOWN", "value": "1"}, False),
                 ({"name": "GO_ALLOWANCE_COLDLINE_COPY_ENABLED", "value": "false"}, True),
                 ({"name": "GO_RECORD_SEAL", "value": "false"}, True),
                 ({"name": "GO_RECORD_SEAL", "value": "true"}, False),

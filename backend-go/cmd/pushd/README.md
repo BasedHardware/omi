@@ -226,7 +226,7 @@ delivery adapters below.
    get `durable_job_required`. Actionable jobs, read errors and shadow requests
    retain the nonterminal `job_queued` fallback. Live job reads time out after 2 s.
    Custody applies the recording-close action before any legacy reply. See the [rollout and rollback order](../../../backend/docs/listen_pusher_pipeline/changes/2026-12-11-pushd-external-finalization.md).
-5. **Speaker learning** (`speakerLearner`): the dark port schedules unnamed tasks.
+5. **Speaker learning** (`speakerLearner`): shadow counts requests. Only the live port schedules unnamed tasks.
    A successful seal calls `pushdlearn.Tasks.ProjectionApplied` when the transaction sees
    published audio on an open recording. A debt marker alone never wakes learning.
    `TestSealWakesLearningOnlyWithPublishedAudio` covers this distinction. Rebuilds that
@@ -333,7 +333,9 @@ Shadow mode sends no notifications.
   an identity with FCM send (`roles/firebasecloudmessaging.admin` or a custom role with
   `cloudmessaging.messages.create`) and Firestore write on `users/*/fcm_tokens`, in the
   Firebase project named by `FIRESTORE_PROJECT`. That is an IAM change for David to
-  approve; the chart renders neither `PUSHD_FCM` nor such an identity.
+  approve. The chart renders `PUSHD_FCM` only in serve mode. Mirror reads live settings
+  with app integrations off, FCM in shadow and speaker learning in shadow.
+  `TestMirrorKeepsDeliveryAdaptersDark` checks these defaults and rejects live overrides.
 - **Image**: set `PUSHD_FCM=live` only on an image built from a commit that contains #30743
   (`c982ea0fc0d9d897274eed455fd4f6b51af5aa17`). An older one deletes a token registered
   moments ago when FCM does not know it yet.

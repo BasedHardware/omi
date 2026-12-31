@@ -814,7 +814,6 @@ class RecordingUploadTelemetry {
 
   static String parkReason(String? serverCode) => switch (serverCode) {
         'record_capture_privacy_blocked' || 'sync_batch_privacy_blocked' => 'privacy',
-        'record_capture_byok_conflict' => 'own_key',
         _ => 'other',
       };
 

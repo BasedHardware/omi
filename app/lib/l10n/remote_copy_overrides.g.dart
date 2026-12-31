@@ -389,8 +389,17 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'baselineMemory',
     'basicPlan',
     'battery',
+    'batteryAfterFirstCharge',
+    'batteryChargingFirstReading',
     'batteryDrainIncrease',
     'batteryDrainSignificantly',
+    'batteryFirstChargeFullLabel',
+    'batteryFirstChargeFullValue',
+    'batteryFirstChargeReliableLabel',
+    'batteryFirstChargeReliableValue',
+    'batteryFirstChargeSheetBody',
+    'batteryFirstChargeSheetTitle',
+    'batteryFirstChargeUnplugTip',
     'batteryFullyChargedBody',
     'batteryFullyChargedTitle',
     'batteryHistory',
@@ -2864,6 +2873,9 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'pairingDeviceOptions',
     'pairingDeviceStillConnecting',
     'pairingDeviceTapToRetry',
+    'pairingEmptyBlue',
+    'pairingEmptyRed',
+    'pairingEmptyWake',
     'pairingHavingTrouble',
     'pairingHelpKeepClose',
     'pairingHelpLightBlinking',
@@ -4412,6 +4424,8 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'useDifferentAccount',
     'useDifferentAccountMessage',
     'useFreePlan',
+    'useLocationInChat',
+    'useLocationInChatDesc',
     'useMcpApiKey',
     'useMobileAppToCapture',
     'useTemplateFrom',
@@ -4719,7 +4733,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'yourVerifiedNumbers',
     'youreAllSet',
     'youreOnAnnualPlan',
-    'youtube'
+    'youtube',
   },
   placeholders: {
     'aboutMinutesRemaining': ['minutes'],
@@ -5351,7 +5365,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'yourDaysRecapTonight': ['time'],
     'yourDaysSummarizePrompt': ['range'],
     'yourPlanEndsOn': ['plan', 'date'],
-    'yourPlanWillRenewOn': ['plan', 'date']
+    'yourPlanWillRenewOn': ['plan', 'date'],
   },
   excluded: {
     'activityAttentionUploadRecordings',
@@ -5458,7 +5472,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'uploadsSafeOnPhone',
     'vocabularyWordCount',
     'voiceRecognitionStatus',
-    'yourDaysDayCount'
+    'yourDaysDayCount',
   },
 );
 
@@ -6848,12 +6862,48 @@ mixin RemoteCopyOverrides on AppLocalizations {
   String get battery => RemoteCopy.active?.text('battery', localeName) ?? super.battery;
 
   @override
+  String get batteryAfterFirstCharge =>
+      RemoteCopy.active?.text('batteryAfterFirstCharge', localeName) ?? super.batteryAfterFirstCharge;
+
+  @override
+  String get batteryChargingFirstReading =>
+      RemoteCopy.active?.text('batteryChargingFirstReading', localeName) ?? super.batteryChargingFirstReading;
+
+  @override
   String get batteryDrainIncrease =>
       RemoteCopy.active?.text('batteryDrainIncrease', localeName) ?? super.batteryDrainIncrease;
 
   @override
   String get batteryDrainSignificantly =>
       RemoteCopy.active?.text('batteryDrainSignificantly', localeName) ?? super.batteryDrainSignificantly;
+
+  @override
+  String get batteryFirstChargeFullLabel =>
+      RemoteCopy.active?.text('batteryFirstChargeFullLabel', localeName) ?? super.batteryFirstChargeFullLabel;
+
+  @override
+  String get batteryFirstChargeFullValue =>
+      RemoteCopy.active?.text('batteryFirstChargeFullValue', localeName) ?? super.batteryFirstChargeFullValue;
+
+  @override
+  String get batteryFirstChargeReliableLabel =>
+      RemoteCopy.active?.text('batteryFirstChargeReliableLabel', localeName) ?? super.batteryFirstChargeReliableLabel;
+
+  @override
+  String get batteryFirstChargeReliableValue =>
+      RemoteCopy.active?.text('batteryFirstChargeReliableValue', localeName) ?? super.batteryFirstChargeReliableValue;
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      RemoteCopy.active?.text('batteryFirstChargeSheetBody', localeName) ?? super.batteryFirstChargeSheetBody;
+
+  @override
+  String get batteryFirstChargeSheetTitle =>
+      RemoteCopy.active?.text('batteryFirstChargeSheetTitle', localeName) ?? super.batteryFirstChargeSheetTitle;
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      RemoteCopy.active?.text('batteryFirstChargeUnplugTip', localeName) ?? super.batteryFirstChargeUnplugTip;
 
   @override
   String get batteryFullyChargedBody =>
@@ -10822,8 +10872,11 @@ mixin RemoteCopyOverrides on AppLocalizations {
 
   @override
   String deviceOnboardingAllSetReplayHint(String settings, String deviceSettings, String deviceTutorial) =>
-      RemoteCopy.active
-          ?.format('deviceOnboardingAllSetReplayHint', localeName, [settings, deviceSettings, deviceTutorial]) ??
+      RemoteCopy.active?.format('deviceOnboardingAllSetReplayHint', localeName, [
+        settings,
+        deviceSettings,
+        deviceTutorial,
+      ]) ??
       super.deviceOnboardingAllSetReplayHint(settings, deviceSettings, deviceTutorial);
 
   @override
@@ -17379,6 +17432,15 @@ mixin RemoteCopyOverrides on AppLocalizations {
       RemoteCopy.active?.text('pairingDeviceTapToRetry', localeName) ?? super.pairingDeviceTapToRetry;
 
   @override
+  String get pairingEmptyBlue => RemoteCopy.active?.text('pairingEmptyBlue', localeName) ?? super.pairingEmptyBlue;
+
+  @override
+  String get pairingEmptyRed => RemoteCopy.active?.text('pairingEmptyRed', localeName) ?? super.pairingEmptyRed;
+
+  @override
+  String get pairingEmptyWake => RemoteCopy.active?.text('pairingEmptyWake', localeName) ?? super.pairingEmptyWake;
+
+  @override
   String get pairingHavingTrouble =>
       RemoteCopy.active?.text('pairingHavingTrouble', localeName) ?? super.pairingHavingTrouble;
 
@@ -23841,6 +23903,13 @@ mixin RemoteCopyOverrides on AppLocalizations {
   String get useFreePlan => RemoteCopy.active?.text('useFreePlan', localeName) ?? super.useFreePlan;
 
   @override
+  String get useLocationInChat => RemoteCopy.active?.text('useLocationInChat', localeName) ?? super.useLocationInChat;
+
+  @override
+  String get useLocationInChatDesc =>
+      RemoteCopy.active?.text('useLocationInChatDesc', localeName) ?? super.useLocationInChatDesc;
+
+  @override
   String get useMcpApiKey => RemoteCopy.active?.text('useMcpApiKey', localeName) ?? super.useMcpApiKey;
 
   @override
@@ -25162,54 +25231,54 @@ class _Zh extends AppLocalizationsZh with RemoteCopyOverrides {}
 
 /// [lookupAppLocalizations], with the remote copy consulted before each built-in message.
 AppLocalizations lookupRemoteCopyLocalizations(Locale locale) => switch (locale.languageCode) {
-      'ar' => _Ar(),
-      'be' => _Be(),
-      'bg' => _Bg(),
-      'bn' => _Bn(),
-      'bs' => _Bs(),
-      'ca' => _Ca(),
-      'cs' => _Cs(),
-      'da' => _Da(),
-      'de' => _De(),
-      'el' => _El(),
-      'en' => _En(),
-      'es' => _Es(),
-      'et' => _Et(),
-      'fa' => _Fa(),
-      'fi' => _Fi(),
-      'fr' => _Fr(),
-      'he' => _He(),
-      'hi' => _Hi(),
-      'hr' => _Hr(),
-      'hu' => _Hu(),
-      'id' => _Id(),
-      'it' => _It(),
-      'ja' => _Ja(),
-      'kn' => _Kn(),
-      'ko' => _Ko(),
-      'lt' => _Lt(),
-      'lv' => _Lv(),
-      'mk' => _Mk(),
-      'mr' => _Mr(),
-      'ms' => _Ms(),
-      'nl' => _Nl(),
-      'no' => _No(),
-      'pl' => _Pl(),
-      'pt' => _Pt(),
-      'ro' => _Ro(),
-      'ru' => _Ru(),
-      'sk' => _Sk(),
-      'sl' => _Sl(),
-      'sr' => _Sr(),
-      'sv' => _Sv(),
-      'ta' => _Ta(),
-      'te' => _Te(),
-      'th' => _Th(),
-      'tl' => _Tl(),
-      'tr' => _Tr(),
-      'uk' => _Uk(),
-      'ur' => _Ur(),
-      'vi' => _Vi(),
-      'zh' => _Zh(),
-      _ => lookupAppLocalizations(locale),
-    };
+  'ar' => _Ar(),
+  'be' => _Be(),
+  'bg' => _Bg(),
+  'bn' => _Bn(),
+  'bs' => _Bs(),
+  'ca' => _Ca(),
+  'cs' => _Cs(),
+  'da' => _Da(),
+  'de' => _De(),
+  'el' => _El(),
+  'en' => _En(),
+  'es' => _Es(),
+  'et' => _Et(),
+  'fa' => _Fa(),
+  'fi' => _Fi(),
+  'fr' => _Fr(),
+  'he' => _He(),
+  'hi' => _Hi(),
+  'hr' => _Hr(),
+  'hu' => _Hu(),
+  'id' => _Id(),
+  'it' => _It(),
+  'ja' => _Ja(),
+  'kn' => _Kn(),
+  'ko' => _Ko(),
+  'lt' => _Lt(),
+  'lv' => _Lv(),
+  'mk' => _Mk(),
+  'mr' => _Mr(),
+  'ms' => _Ms(),
+  'nl' => _Nl(),
+  'no' => _No(),
+  'pl' => _Pl(),
+  'pt' => _Pt(),
+  'ro' => _Ro(),
+  'ru' => _Ru(),
+  'sk' => _Sk(),
+  'sl' => _Sl(),
+  'sr' => _Sr(),
+  'sv' => _Sv(),
+  'ta' => _Ta(),
+  'te' => _Te(),
+  'th' => _Th(),
+  'tl' => _Tl(),
+  'tr' => _Tr(),
+  'uk' => _Uk(),
+  'ur' => _Ur(),
+  'vi' => _Vi(),
+  'zh' => _Zh(),
+  _ => lookupAppLocalizations(locale),
+};

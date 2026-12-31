@@ -31,7 +31,7 @@ async def test_active_consumers_require_vendor(monkeypatch, consumer):
 @pytest.mark.asyncio
 async def test_unverifiable_consumer_keeps_vendor(monkeypatch):
     monkeypatch.setenv('STT_LIVE_DEMAND_ENABLED', 'true')
-    monkeypatch.setenv('STT_LIVE_DEMAND_PERCENT', '100')
+    monkeypatch.setenv('STT_LIVE_DEMAND_UID_ALLOWLIST', 'user')
     receiver = SimpleNamespace(host=SimpleNamespace(request=SimpleNamespace(uid='user')))
     demand = demand_routing.LiveDemandRouting(receiver, eligible=True)
     demand.policy.observe({'foreground': False, 'transcript_visible': False})
@@ -44,7 +44,7 @@ async def test_unverifiable_consumer_keeps_vendor(monkeypatch):
 @pytest.mark.asyncio
 async def test_failed_consumer_probe_backs_off_while_vendor_keeps_serving(monkeypatch):
     monkeypatch.setenv('STT_LIVE_DEMAND_ENABLED', 'true')
-    monkeypatch.setenv('STT_LIVE_DEMAND_PERCENT', '100')
+    monkeypatch.setenv('STT_LIVE_DEMAND_UID_ALLOWLIST', 'user')
     now = [0.0]
     monkeypatch.setattr(demand_routing.time, 'monotonic', lambda: now[0])
     state = SimpleNamespace(active=True, stt_terminal_failure=False)

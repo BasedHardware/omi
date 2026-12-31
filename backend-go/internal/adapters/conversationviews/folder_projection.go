@@ -109,7 +109,7 @@ func (s *Store) projectFolder(ctx context.Context, tx docstore.TenantReadTx, own
 	if !ok {
 		return nil
 	}
-	if err = homeproject.CardHold(row, opts.now); err != nil {
+	if err = homeproject.CardHold(row, opts.now, s.CardHome); err != nil {
 		return folderProjectionError(err)
 	}
 	if p.history != nil && historygate.Old(p.history.Settings, row, opts.now) {

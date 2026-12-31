@@ -3,8 +3,10 @@ package recordingfacts
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
@@ -13,6 +15,10 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/recording"
 	"github.com/BasedHardware/omi/backend-go/internal/recording/rules"
 )
+
+// drainWorkers caps concurrent per-tenant drain goroutines per pod so bursts
+// drain well above steady-state writes without saturating prod-jobs connections.
+const drainWorkers = 6
 
 // Drain is owned by one ticker. Each replica may see the same page.
 type Drain struct {
@@ -31,20 +37,110 @@ func (d *Drain) Pass(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if len(page) == 0 {
+		d.after = ""
+		return nil
+	}
+	failure := runTenantGroups(ctx, page, drainWorkers, d.apply)
+	if ctx.Err() == nil {
+		if len(page) < limit {
+			d.after = ""
+		} else {
+			d.after = page[len(page)-1].Path
+		}
+	}
+	return failure
+}
+
+// runTenantGroups groups rows by owner uid (preserving within-tenant scan
+// order), shuffles tenant groups so replicas on the same page avoid lockstep
+// contention, and runs up to workers distinct tenants concurrently.
+func runTenantGroups(
+	ctx context.Context,
+	page []docstore.ScanRow,
+	workers int,
+	apply func(context.Context, docstore.ScanRow) error,
+) error {
+	if len(page) == 0 {
+		return nil
+	}
+	groups := groupByOwner(page)
+	if len(groups) == 1 {
+		return applyGroup(ctx, groups[0], apply)
+	}
+	shuffleGroups(groups)
+	n := min(len(groups), max(1, workers))
+	jobs := make(chan []docstore.ScanRow, len(groups))
+	for _, g := range groups {
+		jobs <- g
+	}
+	close(jobs)
+	var (
+		mu      sync.Mutex
+		failure error
+		wg      sync.WaitGroup
+	)
+	for range n {
+		wg.Go(func() {
+			for g := range jobs {
+				if err := applyGroup(ctx, g, apply); err != nil {
+					mu.Lock()
+					failure = err
+					mu.Unlock()
+				}
+			}
+		})
+	}
+	wg.Wait()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return failure
+}
+
+func applyGroup(ctx context.Context, group []docstore.ScanRow, apply func(context.Context, docstore.ScanRow) error) error {
 	var failure error
-	for _, item := range page {
+	for _, item := range group {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if err := d.apply(ctx, item); err != nil {
+		if err := apply(ctx, item); err != nil {
 			failure = err
 		}
-		d.after = item.Path
-	}
-	if len(page) < limit {
-		d.after = ""
 	}
 	return failure
+}
+
+func shuffleGroups(groups [][]docstore.ScanRow) {
+	var b [1]byte
+	for i := len(groups) - 1; i > 0; i-- {
+		if _, err := rand.Read(b[:]); err != nil {
+			return
+		}
+		j := int(b[0]) % (i + 1)
+		groups[i], groups[j] = groups[j], groups[i]
+	}
+}
+
+func groupByOwner(page []docstore.ScanRow) [][]docstore.ScanRow {
+	index := make(map[string]int, len(page))
+	groups := make([][]docstore.ScanRow, 0, len(page))
+	for _, item := range page {
+		parts := strings.Split(item.Path, "/")
+		if len(parts) != 4 || parts[0] != "users" || parts[2] != "recording_facts" {
+			// Malformed paths run in their own single-item slot so apply returns ErrPath.
+			groups = append(groups, []docstore.ScanRow{item})
+			continue
+		}
+		uid := parts[1]
+		if pos, ok := index[uid]; ok {
+			groups[pos] = append(groups[pos], item)
+		} else {
+			index[uid] = len(groups)
+			groups = append(groups, []docstore.ScanRow{item})
+		}
+	}
+	return groups
 }
 
 type delivery struct {

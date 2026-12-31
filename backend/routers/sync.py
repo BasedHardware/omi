@@ -51,7 +51,12 @@ from config.policy.ramp import audio_span
 from database.batch_ramp import ramp_admission_policy
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_store import FirestoreStore
-from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactReadDeadline, status_read_scope
+from utils.batch_pipeline.artifact_reads import (
+    ArtifactReadBudget,
+    ArtifactReadDeadline,
+    make_status_read_budget,
+    status_read_scope,
+)
 from utils.sync.resume_policy import ResumeCheck, may_resume
 from utils.sync.recovery_source import recovery_source_conversation
 from utils.sync.deleted_conversation import deleted_conversation_result, is_conversation_deleted
@@ -67,6 +72,7 @@ from utils.batch_pipeline.intake import (
 )
 from utils.batch_pipeline.intake_outcome import IntakeRouteEvidence, record_upload_outcome
 from models.sync_job_status import (
+    RECORDING_PART_PREFIX,
     SyncJobStartResponse,
     SyncJobStatusResponse,
     SyncCaptureManifestRequest,
@@ -204,7 +210,8 @@ from utils.observability.stt_cap_dispatch import (
     record_phone_first_upload,
 )
 from config.firestore_read_levers import lever_enabled
-from utils.transcription_allowance import FIRST_PAIRING_WINDOW_REASON
+from database.firestore_tier_context import capture_subscription
+from utils.transcription_allowance import FIRST_PAIRING_WINDOW_REASON, PAID_RENEWAL_GRACE_REASON, TranscriptionAllowance
 from utils.subscription import (
     TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS,
     has_transcription_credits,
@@ -326,37 +333,35 @@ SESSION_CLAIM_TRAILING_SLACK_SECONDS = 60.0
 
 def _enrolled_upload_allowance(uid: str, scope: str, byok_request: bool = False):
     """Paid plans fall through. Named and full enforce free or missing subscriptions.
-    The phone-first canary also falls through on unknown plans and lookup errors.
+    The phone-first canary also falls through on unknown plans and unresolved pairing history.
     """
     try:
-        subscription = users_db.get_user_valid_subscription(uid, provision=False)
-        plan = getattr(subscription, 'plan', None)
-        plan = getattr(plan, 'value', plan)
-        if scope == 'percent':
-            # BYOK funding is not what the enforced resolver admits (Deepgram no longer serves), so a
-            # percentage user with BYOK keeps today's answer.
+        with capture_subscription(uid) as rows:
+            subscription = users_db.get_user_valid_subscription(uid, provision=False)
+    except Exception:
+        # The stored plan might be renewing. Never turn a failed read into a Free decision.
+        return TranscriptionAllowance('on_device', 0, 'allowance_unavailable')
+    plan = getattr(subscription, 'plan', None)
+    plan = getattr(plan, 'value', plan)
+    if scope == 'percent':
+        # BYOK and unknown plans keep the canary's existing monthly answer.
+        try:
             if plan != 'basic' or byok_request or users_db.is_byok_active(uid):
                 return None
-            allowance = resolve_transcription_allowance(
-                uid, enforce=True, subscription=subscription, provision_subscription=False
-            )
-            return None if allowance.reason in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS else allowance
-        if subscription is not None and plan != 'basic':
+        except Exception:
             return None
-    except Exception:
-        if scope == 'percent':
-            return None
-    return resolve_transcription_allowance(uid, enforce=True)
-
-
-async def _offer_shadow_upload(**kwargs) -> None:
-    # The shadow is best effort: its import or handoff must never fail a legacy upload.
-    try:
-        from utils.batch_pipeline.shadow_intake import offer_upload
-
-        await offer_upload(**kwargs)
-    except Exception as error:
-        logger.info('event=batch_shadow_intake outcome=error exception_type=%s', type(error).__name__)
+    elif subscription is not None and plan != 'basic':
+        return None
+    allowance = resolve_transcription_allowance(
+        uid,
+        enforce=True,
+        subscription=subscription,
+        stored_subscription=rows[-1] if rows else None,
+        provision_subscription=False,
+    )
+    if scope == 'percent' and allowance.reason in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS:
+        return None
+    return allowance
 
 
 router = APIRouter(route_class=MultipartMaxPartSizeRoute, dependencies=[Depends(sync_stage.require_http_stage)])
@@ -1200,7 +1205,9 @@ async def sync_local_files_v2(
         else None
     )
     if gate is not None and (
-        not gate.managed or upload_scope in ('named', 'full') or gate.reason == FIRST_PAIRING_WINDOW_REASON
+        not gate.managed
+        or upload_scope in ('named', 'full')
+        or gate.reason in (FIRST_PAIRING_WINDOW_REASON, PAID_RENEWAL_GRACE_REASON)
     ):
         should_lock = False
         allowance = gate
@@ -1220,7 +1227,7 @@ async def sync_local_files_v2(
             record_cloud_admission_refusal(allowance.reason, '429', upload_scope)
             return JSONResponse(
                 status_code=429,
-                headers={'Retry-After': '86400'},
+                headers={'Retry-After': '14400'},
                 content={
                     'code': 'cloud_admission_refused',
                     'detail': 'Transcription for this plan runs on the phone; local audio was not consumed',
@@ -2168,7 +2175,7 @@ def release_sync_upload_hold(job_id: str, uid: str = Depends(auth.get_current_us
 async def _sync_status_deadline(request: Request):
     # Set the context before FastAPI copies it into the synchronous auth worker.
     start = getattr(request.state, 'omi_request_started_monotonic', None)
-    budget = _status_read_budget(start)
+    budget = make_status_read_budget(start)
     if budget is None:
         yield None
         return
@@ -2199,21 +2206,15 @@ def get_sync_job_status(
     return status_receipt(_read_sync_job_status(job_id, uid, x_omi_custody_repair_protocol, budget=budget))
 
 
-def _status_read_budget(start: float | None) -> ArtifactReadBudget | None:
-    # ops_kill: 0 restores the SDK defaults. Keep configuration below the 30s GET cutoff.
-    try:
-        seconds = float(os.getenv('SYNC_STATUS_READ_DEADLINE_SECONDS', '8'))
-    except ValueError:
-        seconds = 8
-    if seconds == 0:
-        return None
-    if not 0 < seconds < 30:
-        seconds = 8
-    return ArtifactReadBudget((start if start is not None else time.monotonic()) + seconds, 0, 0)
-
-
 def _read_sync_job_status(job_id: str, uid: str, x_omi_custody_repair_protocol: Optional[str], *, budget=None):
     try:
+        if job_id.startswith(RECORDING_PART_PREFIX):
+            from utils.batch_pipeline import recording_parts
+
+            receipt = recording_parts.status(uid, job_id)
+            if receipt is None:
+                raise HTTPException(status_code=404, detail='Recording unavailable')
+            return receipt
         if job_id.startswith(GO_BATCH_STATUS_PREFIX):
             return read_go_sync_job_status(job_id, uid, artifact_retry=x_omi_custody_repair_protocol == '1')
         if not job_id.startswith('bp_'):

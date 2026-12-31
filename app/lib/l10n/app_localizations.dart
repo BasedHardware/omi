@@ -186,7 +186,7 @@ abstract class AppLocalizations {
     Locale('uk'),
     Locale('ur'),
     Locale('vi'),
-    Locale('zh')
+    Locale('zh'),
   ];
 
   /// No description provided for @chunkTimelineSharing.
@@ -28020,7 +28020,7 @@ abstract class AppLocalizations {
   /// Body of the first-run location permission screen: why Omi uses location.
   ///
   /// In en, this message translates to:
-  /// **'Omi notes where each conversation happened, so you can find it later by place. You can change this anytime in Settings.'**
+  /// **'Omi uses your location to note where conversations happened and to give local answers in chat (like weather and nearby places) using AI and web search. You can change this anytime in Settings.'**
   String get permissionPrimingLocationBody;
 
   /// Button on the first-run location screen that opens the system permission prompt.
@@ -32552,6 +32552,90 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Your Omi Pro free trial ends soon'**
   String get trialReminderNotificationTitle;
+
+  /// Single-sentence status line in Device Settings when a newly paired Omi pendant has not yet produced a reliable battery reading and is not currently charging.
+  ///
+  /// In en, this message translates to:
+  /// **'Battery shows after first charge (~20–30 min)'**
+  String get batteryAfterFirstCharge;
+
+  /// Single-sentence status line in Device Settings while a newly paired Omi pendant is on its first charge before its battery percentage becomes reliable.
+  ///
+  /// In en, this message translates to:
+  /// **'Battery charging · reading in ~20–30 min'**
+  String get batteryChargingFirstReading;
+
+  /// Label for the estimated full-charge duration of an Omi pendant.
+  ///
+  /// In en, this message translates to:
+  /// **'Full charge'**
+  String get batteryFirstChargeFullLabel;
+
+  /// Value showing the typical full-charge duration of an Omi pendant.
+  ///
+  /// In en, this message translates to:
+  /// **'About 45–60 minutes'**
+  String get batteryFirstChargeFullValue;
+
+  /// Label for the estimated time on the charger before a newly paired Omi pendant shows a reliable battery percentage.
+  ///
+  /// In en, this message translates to:
+  /// **'Reliable reading'**
+  String get batteryFirstChargeReliableLabel;
+
+  /// Value showing the typical charging duration before a newly paired Omi pendant reports a reliable battery percentage.
+  ///
+  /// In en, this message translates to:
+  /// **'About 20–30 minutes on the charger'**
+  String get batteryFirstChargeReliableValue;
+
+  /// Main explanation paragraph in the bottom sheet opened when tapping the hidden Battery stat for a newly paired Omi pendant.
+  ///
+  /// In en, this message translates to:
+  /// **'Your Omi\'s battery percentage becomes reliable after its first charge. Before then, we hide it so you don\'t see an inaccurate number.'**
+  String get batteryFirstChargeSheetBody;
+
+  /// Title of the bottom sheet explaining why a newly paired Omi pendant's battery reading is hidden until its first charge.
+  ///
+  /// In en, this message translates to:
+  /// **'Battery reading'**
+  String get batteryFirstChargeSheetTitle;
+
+  /// Additional tip shown in the first-charge battery sheet for firmware versions (3.0.24 and 3.0.26) that freeze a low battery percentage while docked.
+  ///
+  /// In en, this message translates to:
+  /// **'While charging, the reading may stay hidden until you briefly take Omi off the charger.'**
+  String get batteryFirstChargeUnplugTip;
+
+  /// A blue light means the Omi pendant is already connected.
+  ///
+  /// In en, this message translates to:
+  /// **'Blue light? Disconnect Omi from your other phone.'**
+  String get pairingEmptyBlue;
+
+  /// Both red light patterns mean the Omi pendant is ready to pair.
+  ///
+  /// In en, this message translates to:
+  /// **'Steady or blinking red? Hold Omi close to your iPhone.'**
+  String get pairingEmptyRed;
+
+  /// First check after the iPhone pairing sheet showed no devices. Omi is the pendant.
+  ///
+  /// In en, this message translates to:
+  /// **'No light? Press Omi\'s button once. Still off? Charge it.'**
+  String get pairingEmptyWake;
+
+  /// Settings toggle label enabling device location in Omi chat.
+  ///
+  /// In en, this message translates to:
+  /// **'Use location in chat'**
+  String get useLocationInChat;
+
+  /// Settings toggle subtitle explaining how chat uses device location.
+  ///
+  /// In en, this message translates to:
+  /// **'Share your location with Omi chat and web search for local answers like weather and nearby places.'**
+  String get useLocationInChatDesc;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {
@@ -32564,56 +32648,56 @@ class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> 
 
   @override
   bool isSupported(Locale locale) => <String>[
-        'ar',
-        'be',
-        'bg',
-        'bn',
-        'bs',
-        'ca',
-        'cs',
-        'da',
-        'de',
-        'el',
-        'en',
-        'es',
-        'et',
-        'fa',
-        'fi',
-        'fr',
-        'he',
-        'hi',
-        'hr',
-        'hu',
-        'id',
-        'it',
-        'ja',
-        'kn',
-        'ko',
-        'lt',
-        'lv',
-        'mk',
-        'mr',
-        'ms',
-        'nl',
-        'no',
-        'pl',
-        'pt',
-        'ro',
-        'ru',
-        'sk',
-        'sl',
-        'sr',
-        'sv',
-        'ta',
-        'te',
-        'th',
-        'tl',
-        'tr',
-        'uk',
-        'ur',
-        'vi',
-        'zh'
-      ].contains(locale.languageCode);
+    'ar',
+    'be',
+    'bg',
+    'bn',
+    'bs',
+    'ca',
+    'cs',
+    'da',
+    'de',
+    'el',
+    'en',
+    'es',
+    'et',
+    'fa',
+    'fi',
+    'fr',
+    'he',
+    'hi',
+    'hr',
+    'hu',
+    'id',
+    'it',
+    'ja',
+    'kn',
+    'ko',
+    'lt',
+    'lv',
+    'mk',
+    'mr',
+    'ms',
+    'nl',
+    'no',
+    'pl',
+    'pt',
+    'ro',
+    'ru',
+    'sk',
+    'sl',
+    'sr',
+    'sv',
+    'ta',
+    'te',
+    'th',
+    'tl',
+    'tr',
+    'uk',
+    'ur',
+    'vi',
+    'zh',
+  ].contains(locale.languageCode);
 
   @override
   bool shouldReload(_AppLocalizationsDelegate old) => false;
@@ -32722,8 +32806,10 @@ AppLocalizations lookupAppLocalizations(Locale locale) {
       return AppLocalizationsZh();
   }
 
-  throw FlutterError('AppLocalizations.delegate failed to load unsupported locale "$locale". This is likely '
-      'an issue with the localizations generation tool. Please file an issue '
-      'on GitHub with a reproducible sample app and the gen-l10n configuration '
-      'that was used.');
+  throw FlutterError(
+    'AppLocalizations.delegate failed to load unsupported locale "$locale". This is likely '
+    'an issue with the localizations generation tool. Please file an issue '
+    'on GitHub with a reproducible sample app and the gen-l10n configuration '
+    'that was used.',
+  );
 }

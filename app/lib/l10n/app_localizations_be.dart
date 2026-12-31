@@ -1725,12 +1725,7 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String devicesFoundNearby(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'DEVICES',
-      one: 'DEVICE',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: 'DEVICES', one: 'DEVICE');
     return '$count $_temp0 FOUND NEARBY';
   }
 
@@ -8328,12 +8323,7 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String nConversationsCreated(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 's',
-      one: '',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: 's', one: '');
     return '$count conversation$_temp0 created';
   }
 
@@ -9266,16 +9256,13 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String subscriptionCodeResult(String result) {
-    String _temp0 = intl.Intl.selectLogic(
-      result,
-      {
-        'applied': 'Код ужыты да вашага бягучага плана.',
-        'refused': 'Немагчыма ўжыць код. Праверце код і патрэбны план.',
-        'conflict': 'Код ужо выкарыстаны або план ужо мае зніжку.',
-        'rateLimited': 'Зашмат спроб. Пачакайце і паспрабуйце пазней.',
-        'other': 'Не ўдалося ўжыць код. Паспрабуйце яшчэ раз.',
-      },
-    );
+    String _temp0 = intl.Intl.selectLogic(result, {
+      'applied': 'Код ужыты да вашага бягучага плана.',
+      'refused': 'Немагчыма ўжыць код. Праверце код і патрэбны план.',
+      'conflict': 'Код ужо выкарыстаны або план ужо мае зніжку.',
+      'rateLimited': 'Зашмат спроб. Пачакайце і паспрабуйце пазней.',
+      'other': 'Не ўдалося ўжыць код. Паспрабуйце яшчэ раз.',
+    });
     return '$_temp0';
   }
 
@@ -10018,15 +10005,12 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String voiceRecognitionStatus(String status) {
-    String _temp0 = intl.Intl.selectLogic(
-      status,
-      {
-        'ready': 'Голас гатовы да распазнавання',
-        'saved_sample_awaiting_embedding': 'Узор захаваны, чакае апрацоўкі голасу',
-        'not_learned': 'Голас не вывучаны',
-        'other': 'Стан голасу невядомы',
-      },
-    );
+    String _temp0 = intl.Intl.selectLogic(status, {
+      'ready': 'Голас гатовы да распазнавання',
+      'saved_sample_awaiting_embedding': 'Узор захаваны, чакае апрацоўкі голасу',
+      'not_learned': 'Голас не вывучаны',
+      'other': 'Стан голасу невядомы',
+    });
     return '$_temp0';
   }
 
@@ -10041,16 +10025,13 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String chatStarterPrompt(String kind) {
-    String _temp0 = intl.Intl.selectLogic(
-      kind,
-      {
-        'capabilities': 'Што ты можаш зрабіць для мяне?',
-        'goal': 'Дапамажы мне паставіць мэту',
-        'activity': 'Падсумуй маю нядаўнюю дзейнасць',
-        'improve': 'Як я магу палепшыцца?',
-        'other': '',
-      },
-    );
+    String _temp0 = intl.Intl.selectLogic(kind, {
+      'capabilities': 'Што ты можаш зрабіць для мяне?',
+      'goal': 'Дапамажы мне паставіць мэту',
+      'activity': 'Падсумуй маю нядаўнюю дзейнасць',
+      'improve': 'Як я магу палепшыцца?',
+      'other': '',
+    });
     return '$_temp0';
   }
 
@@ -10135,23 +10116,13 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String conversationCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'Размоў: $count',
-      one: '1 размова',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: 'Размоў: $count', one: '1 размова');
     return '$_temp0';
   }
 
   @override
   String taskCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'Задач: $count',
-      one: '1 задача',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: 'Задач: $count', one: '1 задача');
     return '$_temp0';
   }
 
@@ -10254,12 +10225,7 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String tasksCountLabel(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'Задач: $count',
-      one: '1 задача',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: 'Задач: $count', one: '1 задача');
     return '$_temp0';
   }
 
@@ -10298,12 +10264,7 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String sharedTasksTitle(String name, int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'задачамі: $count',
-      one: '1 задачай',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: 'задачамі: $count', one: '1 задачай');
     return '$name падзяліўся(-лася) $_temp0';
   }
 
@@ -10487,12 +10448,7 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String vocabularyWordCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count слоў',
-      one: '1 слова',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count слоў', one: '1 слова');
     return '$_temp0';
   }
 
@@ -10741,12 +10697,7 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String appRatingCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'Ацэнак: $count',
-      one: '1 ацэнка',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: 'Ацэнак: $count', one: '1 ацэнка');
     return '$_temp0';
   }
 
@@ -10916,12 +10867,7 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String categoryAppCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'Дадаткаў: $count',
-      one: '1 дадатак',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: 'Дадаткаў: $count', one: '1 дадатак');
     return '$_temp0';
   }
 
@@ -10982,12 +10928,7 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String captureRecordingsCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'Запісаў: $count',
-      one: '1 запіс',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: 'Запісаў: $count', one: '1 запіс');
     return '$_temp0';
   }
 
@@ -11496,12 +11437,7 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String peopleCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'Людзей: $count',
-      one: '1 чалавек',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: 'Людзей: $count', one: '1 чалавек');
     return '$_temp0';
   }
 
@@ -11614,12 +11550,7 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String peoplePinnedCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'Замацавана: $count',
-      one: 'Замацавана: 1',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: 'Замацавана: $count', one: 'Замацавана: 1');
     return '$_temp0';
   }
 
@@ -12096,12 +12027,7 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String transcriptSpeakerCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'Удзельнікаў: $count',
-      one: '1 удзельнік',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: 'Удзельнікаў: $count', one: '1 удзельнік');
     return '$_temp0';
   }
 
@@ -12131,29 +12057,23 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String speakerLabelVoiceStatus(String state) {
-    String _temp0 = intl.Intl.selectLogic(
-      state,
-      {
-        'learned': 'Голас запомнены',
-        'pending': 'Вывучэнне голасу…',
-        'disabled': 'Захаванне голасу выключана',
-        'other': 'Голас яшчэ не вывучаны',
-      },
-    );
+    String _temp0 = intl.Intl.selectLogic(state, {
+      'learned': 'Голас запомнены',
+      'pending': 'Вывучэнне голасу…',
+      'disabled': 'Захаванне голасу выключана',
+      'other': 'Голас яшчэ не вывучаны',
+    });
     return '$_temp0';
   }
 
   @override
   String speakerLabelVoiceDetail(String state, String name) {
-    String _temp0 = intl.Intl.selectLogic(
-      state,
-      {
-        'learned': 'Omi пазнае $name наступным разам.',
-        'pending': 'Гэта зойме некалькі секунд.',
-        'disabled': 'Уключыце захаванне галасоў у Наладах, каб Omi мог пазнаваць $name.',
-        'other': 'Omi патрэбна больш выразнай мовы ад $name, і ён будзе працягваць спробы.',
-      },
-    );
+    String _temp0 = intl.Intl.selectLogic(state, {
+      'learned': 'Omi пазнае $name наступным разам.',
+      'pending': 'Гэта зойме некалькі секунд.',
+      'disabled': 'Уключыце захаванне галасоў у Наладах, каб Omi мог пазнаваць $name.',
+      'other': 'Omi патрэбна больш выразнай мовы ад $name, і ён будзе працягваць спробы.',
+    });
     return '$_temp0';
   }
 
@@ -12170,18 +12090,15 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String speakerLabelText(String part, String name) {
-    String _temp0 = intl.Intl.selectLogic(
-      part,
-      {
-        'likely': 'Магчыма',
-        'soundsLike': 'Падобна на $name',
-        'notPerson': 'Не $name',
-        'alsoTitle': 'Гэта таксама $name?',
-        'alsoBody': 'Omi знайшоў такі ж голас у ранейшых размовах.',
-        'confirmed': 'Вы пацвердзілі гэту пазнаку',
-        'other': 'Праглядзець',
-      },
-    );
+    String _temp0 = intl.Intl.selectLogic(part, {
+      'likely': 'Магчыма',
+      'soundsLike': 'Падобна на $name',
+      'notPerson': 'Не $name',
+      'alsoTitle': 'Гэта таксама $name?',
+      'alsoBody': 'Omi знайшоў такі ж голас у ранейшых размовах.',
+      'confirmed': 'Вы пацвердзілі гэту пазнаку',
+      'other': 'Праглядзець',
+    });
     return '$_temp0';
   }
 
@@ -12720,18 +12637,8 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String dreamReportFound(int fixes, int asks) {
-    String _temp0 = intl.Intl.pluralLogic(
-      fixes,
-      locale: localeName,
-      other: '$fixes выпраўленні',
-      one: '1 выпраўленне',
-    );
-    String _temp1 = intl.Intl.pluralLogic(
-      asks,
-      locale: localeName,
-      other: '$asks прапановы',
-      one: '1 прапанова',
-    );
+    String _temp0 = intl.Intl.pluralLogic(fixes, locale: localeName, other: '$fixes выпраўленні', one: '1 выпраўленне');
+    String _temp1 = intl.Intl.pluralLogic(asks, locale: localeName, other: '$asks прапановы', one: '1 прапанова');
     return '$_temp0 · $_temp1';
   }
 
@@ -13319,25 +13226,13 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String billingRecurringPrice(String price, String interval) {
-    String _temp0 = intl.Intl.selectLogic(
-      interval,
-      {
-        'year': '/год',
-        'other': '/месяц',
-      },
-    );
+    String _temp0 = intl.Intl.selectLogic(interval, {'year': '/год', 'other': '/месяц'});
     return '$price$_temp0';
   }
 
   @override
   String billingTrialPrice(int days, String price, String interval) {
-    String _temp0 = intl.Intl.selectLogic(
-      interval,
-      {
-        'year': '/год',
-        'other': '/месяц',
-      },
-    );
+    String _temp0 = intl.Intl.selectLogic(interval, {'year': '/год', 'other': '/месяц'});
     return '$days дзён бясплатна, потым $price$_temp0';
   }
 
@@ -13668,12 +13563,7 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String onTheWayRecordingCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'Запісаў: $count',
-      one: '1 запіс',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: 'Запісаў: $count', one: '1 запіс');
     return '$_temp0';
   }
 
@@ -14242,12 +14132,7 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String heldAudioAndMore(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'і яшчэ $count',
-      one: 'і яшчэ 1',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: 'і яшчэ $count', one: 'і яшчэ 1');
     return '$_temp0';
   }
 
@@ -14307,12 +14192,7 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String episodeMomentsCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count момантаў',
-      one: '1 момант',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count момантаў', one: '1 момант');
     return '$_temp0';
   }
 
@@ -14595,12 +14475,7 @@ class AppLocalizationsBe extends AppLocalizations {
       other: '$count запісаў яшчэ апрацоўваюцца. Яны будуць захоўвацца ў вашым акаўнце яшчэ ',
       one: '1 запіс яшчэ апрацоўваецца. Ён будзе захоўвацца ў вашым акаўнце яшчэ ',
     );
-    String _temp1 = intl.Intl.pluralLogic(
-      days,
-      locale: localeName,
-      other: '$days дзён.',
-      one: '1 дзень.',
-    );
+    String _temp1 = intl.Intl.pluralLogic(days, locale: localeName, other: '$days дзён.', one: '1 дзень.');
     return '$_temp0$_temp1';
   }
 
@@ -14804,23 +14679,13 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String reviewChangeConversationCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'Размоў: $count',
-      one: '1 размова',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: 'Размоў: $count', one: '1 размова');
     return '$_temp0';
   }
 
   @override
   String reviewChangePlaceCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'Месцаў: $count',
-      one: '1 месца',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: 'Месцаў: $count', one: '1 месца');
     return '$_temp0';
   }
 
@@ -14944,14 +14809,11 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String speakerRenameIssue(String reason) {
-    String _temp0 = intl.Intl.selectLogic(
-      reason,
-      {
-        'limit': 'Запіс занадта вялікі. Выберыце менш радкоў у адной размове.',
-        'partial': 'Некаторыя радкі захаваны. Выберыце астатнія і паспрабуйце зноў.',
-        'other': 'Некаторыя радкі захаваны. Выберыце астатнія і паспрабуйце зноў.',
-      },
-    );
+    String _temp0 = intl.Intl.selectLogic(reason, {
+      'limit': 'Запіс занадта вялікі. Выберыце менш радкоў у адной размове.',
+      'partial': 'Некаторыя радкі захаваны. Выберыце астатнія і паспрабуйце зноў.',
+      'other': 'Некаторыя радкі захаваны. Выберыце астатнія і паспрабуйце зноў.',
+    });
     return '$_temp0';
   }
 
@@ -14963,13 +14825,10 @@ class AppLocalizationsBe extends AppLocalizations {
       other: 'Перайменавана $count радкоў толькі ў даступных размовах.',
       one: 'Перайменавана 1 радкоў толькі ў даступных размовах.',
     );
-    String _temp1 = intl.Intl.selectLogic(
-      state,
-      {
-        'scope': 'Іншыя радкі гэтага голасу (ахоп запісу не пацверджаны)',
-        'other': '$_temp0',
-      },
-    );
+    String _temp1 = intl.Intl.selectLogic(state, {
+      'scope': 'Іншыя радкі гэтага голасу (ахоп запісу не пацверджаны)',
+      'other': '$_temp0',
+    });
     return '$_temp1';
   }
 
@@ -15756,19 +15615,16 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String prepaidCodeResult(String reason) {
-    String _temp0 = intl.Intl.selectLogic(
-      reason,
-      {
-        'invalid': 'Гэты код несапраўдны. Праверце яго і паспрабуйце зноў.',
-        'used': 'Гэты код ужо выкарыстаны.',
-        'expired': 'Тэрмін дзеяння гэтага кода скончыўся.',
-        'hasPlan': 'У вас ужо ёсць план. Ваш код не выкарыстаны. Актывуйце яго пасля заканчэння плана.',
-        'notPrepaid': 'Гэты код нельга актываваць тут. Выкарыстайце яго пры выбары плана.',
-        'notEligible': 'Гэты код нельга выкарыстаць на гэтым акаўнце.',
-        'rateLimited': 'Занадта шмат спроб. Паспрабуйце пазней.',
-        'other': 'Нешта пайшло не так. Паспрабуйце зноў.',
-      },
-    );
+    String _temp0 = intl.Intl.selectLogic(reason, {
+      'invalid': 'Гэты код несапраўдны. Праверце яго і паспрабуйце зноў.',
+      'used': 'Гэты код ужо выкарыстаны.',
+      'expired': 'Тэрмін дзеяння гэтага кода скончыўся.',
+      'hasPlan': 'У вас ужо ёсць план. Ваш код не выкарыстаны. Актывуйце яго пасля заканчэння плана.',
+      'notPrepaid': 'Гэты код нельга актываваць тут. Выкарыстайце яго пры выбары плана.',
+      'notEligible': 'Гэты код нельга выкарыстаць на гэтым акаўнце.',
+      'rateLimited': 'Занадта шмат спроб. Паспрабуйце пазней.',
+      'other': 'Нешта пайшло не так. Паспрабуйце зноў.',
+    });
     return '$_temp0';
   }
 
@@ -15939,7 +15795,7 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'Omi адзначае, дзе адбылася кожная размова, каб потым вы маглі знайсці яе па месцы. Гэта можна змяніць у наладах у любы час.';
+      'Omi выкарыстоўвае ваша месцазнаходжанне, каб адзначаць, дзе адбываліся размовы, і даваць мясцовыя адказы ў чаце (напрыклад, аб надвор\'і і бліжэйшых месцах) з дапамогай ІІ і пошуку ў інтэрнэце. Вы можаце змяніць гэта ў любы час у Параметрах.';
 
   @override
   String get permissionPrimingLocationCta => 'Дазволіць доступ да месцазнаходжання';
@@ -16966,12 +16822,7 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String yourDaysDayCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count дні',
-      one: '1 дзень',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count дні', one: '1 дзень');
     return '$_temp0';
   }
 
@@ -17166,12 +17017,7 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String activityLogMoreChanges(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '+яшчэ $count',
-      one: '+яшчэ 1',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '+яшчэ $count', one: '+яшчэ 1');
     return '$_temp0';
   }
 
@@ -17663,12 +17509,7 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String chatSourcesCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'Крыніцы: $count',
-      one: '1 крыніца',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: 'Крыніцы: $count', one: '1 крыніца');
     return '$_temp0';
   }
 
@@ -18733,4 +18574,49 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String get trialReminderNotificationTitle => 'Your Omi Pro free trial ends soon';
+
+  @override
+  String get batteryAfterFirstCharge => 'Зарад батарэі з\'явіцца пасля першай зарадкі (~20–30 хв)';
+
+  @override
+  String get batteryChargingFirstReading => 'Зараджанне батарэі · паказ зараду праз ~20–30 хв';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'Поўная зарадка';
+
+  @override
+  String get batteryFirstChargeFullValue => 'Каля 45–60 хвілін';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'Надзейны паказ';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Каля 20–30 хвілін на зараднай прыладзе';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'Працэнт зараду вашай падвескі Omi становіцца надзейным пасля першай зарадкі. Да таго часу мы хаваем яго, каб вы не бачылі недакладнага ліку.';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Паказ зараду';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'Падчас зараджання паказ можа заставацца схаваным, пакуль вы не зняце Omi з зараднай прылады хоць на імгненне.';
+
+  @override
+  String get pairingEmptyBlue => 'Сіняе святло? Адключыце Omi ад вашага другога тэлефона.';
+
+  @override
+  String get pairingEmptyRed => 'Пастаяннае або мігаючае чырвонае святло? Держыце Omi блізка да вашага iPhone.';
+
+  @override
+  String get pairingEmptyWake => 'Няма святла? Націсніце кнопку Omi адзін раз. Усё яшчэ не святіцца? Зарадзіце яе.';
+
+  @override
+  String get useLocationInChat => 'Выкарыстоўваць месцазнаходжанне ў чаце';
+
+  @override
+  String get useLocationInChatDesc =>
+      'Абагульвайце сваё месцазнаходжанне з чатам Omi і пошукам у інтэрнэце для мясцовых адказаў, напрыклад аб надвор\'і і бліжэйшых месцах.';
 }

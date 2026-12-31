@@ -1,6 +1,7 @@
 """Shared decoding, routing and response helpers for Python and Go batch intake."""
 
 from functools import partial
+from typing import Literal
 
 from fastapi.responses import JSONResponse
 
@@ -97,7 +98,42 @@ def upload_capture_trust(context):
     )
 
 
-def sync_unavailable_response(branch: str = 'intake_error') -> JSONResponse:
+# Internal 503 markers, including upload-only routes and passing privacy fences.
+# Each new reason needs a held-audio decision in cap_hold_admission.
+UnavailableBranch = Literal[
+    'backfill_capacity',
+    'data_protection_changed',
+    'go_byok',
+    'go_cohort_closed',
+    'go_content_missing',
+    'go_epoch_draining',
+    'go_handback_unavailable',
+    'go_intake_ineligible',
+    'go_intake_paused',
+    'go_missing_target',
+    'go_pin_changed',
+    'go_pin_unavailable',
+    'go_privacy_pending',
+    'go_receipt_page',
+    'go_receipt_unfinished',
+    'go_record_snapshot',
+    'go_record_target',
+    'go_router_ineligible',
+    'go_session_closed',
+    'go_status_missing',
+    'go_submit_not_sent',
+    'go_unsupported_target',
+    'go_v3_closed',
+    'intake_error',
+    'pre_connection_gate',
+    'privacy_generation_changed',
+    'python_intake_refused',
+    'python_prior_content',
+    'repaired_clock_batch_declined',
+]
+
+
+def sync_unavailable_response(branch: UnavailableBranch = 'intake_error') -> JSONResponse:
     """The single retryable intake answer for every failure except a proven decode refusal."""
     response = JSONResponse(
         status_code=503,

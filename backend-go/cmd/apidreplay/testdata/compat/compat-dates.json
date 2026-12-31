@@ -1,0 +1,97 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "compat-dates",
+  "normalize": [],
+  "python": {
+    "commit": "3ac4cda9d6b76aabd5da225dbcc73a449b4d25a3",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "compat.dates"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": [
+        {
+          "ctx": {
+            "error": "input is too short"
+          },
+          "input": "bad",
+          "loc": [
+            "query",
+            "from"
+          ],
+          "msg": "Input should be a valid datetime or date, input is too short",
+          "type": "datetime_from_date_parsing"
+        },
+        {
+          "ctx": {
+            "error": "day value is outside expected range"
+          },
+          "input": "2025-02-30",
+          "loc": [
+            "query",
+            "to"
+          ],
+          "msg": "Input should be a valid datetime or date, day value is outside expected range",
+          "type": "datetime_from_date_parsing"
+        },
+        {
+          "input": "x",
+          "loc": [
+            "query",
+            "limit"
+          ],
+          "msg": "Input should be a valid integer, unable to parse string as an integer",
+          "type": "int_parsing"
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 422
+  },
+  "unit": "compat",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/episodes",
+    "query": [
+      [
+        "from",
+        "bad"
+      ],
+      [
+        "to",
+        "2025-02-30"
+      ],
+      [
+        "limit",
+        "x"
+      ]
+    ]
+  }
+}

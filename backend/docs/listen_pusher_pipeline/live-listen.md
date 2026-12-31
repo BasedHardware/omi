@@ -62,16 +62,9 @@ attempt and while its family circuit remains closed; later windows cannot use th
 service-VIP/no-retry/family-breaker behavior for new sockets. Attempt outcomes appear in `omi_stt_window_replica_attempts_total{outcome}`
 without IP labels.
 
-Parakeet packing is independently gated by `PARAKEET_PACKING_ENABLED=false`
-on the GPU service. When enabled, `/v1` and `/v2` historical uploads enter the
-same scheduler as live windows, one at-most-120-second GPU quantum at a time.
-Queued live windows always win the next dispatch; a running kernel cannot be
-preempted. Whole-file `/v2` speaker clustering retains the original audio and
-absolute segment times. This changes neither window session admission nor the
-2 requests / 35% capacity decision. The independent `PARAKEET_EXPLICIT_CUDA_GRAPHS`
-flag persists the existing CUDA graph selection across NeMo timestamp setup.
-The [packing runbook](../runbooks/parakeet-packing.md) owns the demand-scaler train,
-warm floor, mixed-load gates and rollback.
+Parakeet schedules whole historical uploads as backfill. Live windows have priority,
+with a starvation guard for aged backfill. Multilingual sessions follow the configured
+provider order without a separate Soniox preference.
 
 Startup continuous speech selects its first POST after
 `min(PARAKEET_WINDOW_PACE_SECONDS, PARAKEET_WINDOW_FIRST_POST_SECONDS)`
@@ -138,8 +131,7 @@ identity. Hidden state remains valid while the socket heartbeats. Stale/missing
 presence and dependency failures require a vendor. Deploy presence globally at
 zero allocation and drain older pods/sockets before admitting a canary.
 
-`STT_LIVE_DEMAND_PERCENT` and the private Firestore `stt-live-demand` cohort
-select routing membership. The old UID env list is a migration fallback only. `STT_LIVE_DEMAND_MIN_DWELL_SECONDS` defaults to 15: stable
+The private Firestore `stt-live-demand` cohort selects routing membership. The old UID env list is a migration fallback only. `STT_LIVE_DEMAND_MIN_DWELL_SECONDS` defaults to 15: stable
 hidden demand admits the existing Parakeet window leg, while visible/unknown
 or consumer demand returns to vendors immediately. Existing window allocation,
 capacity, pressure and recovery controls remain authoritative. Non-English,

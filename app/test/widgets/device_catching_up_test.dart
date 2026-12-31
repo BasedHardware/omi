@@ -50,6 +50,8 @@ class _Device extends ChangeNotifier implements DeviceProvider {
   @override
   bool get batteryReadingStuck => false;
   @override
+  bool get awaitingFirstBatteryReading => false;
+  @override
   bool get isCharging => false;
   @override
   bool get havingNewFirmware => false;

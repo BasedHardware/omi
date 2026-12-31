@@ -138,6 +138,7 @@ const expireAuthorizedSQL = `WITH due AS (
 				WHEN ` + mayResend + ` THEN ` + otherVendor + ` END END AS next
 		FROM session_chunks c JOIN sessions s USING(uid,session_id)
 		WHERE c.state='reserved' AND c.authorized_at IS NOT NULL AND c.lease_until<=statement_timestamp() AND c.result IS NULL
+		  AND c.route<>'cohere' -- SweepCohere gives these to their vendor.
 		ORDER BY c.uid,c.chunk_key FOR UPDATE OF c SKIP LOCKED
 	), failed AS (
 		UPDATE session_chunks c SET state='failed',lease_until=NULL,settled_at=statement_timestamp(),paid=true,

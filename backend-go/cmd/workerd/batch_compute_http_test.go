@@ -249,6 +249,7 @@ func TestBatchComputeRejectsUnknownVersionAndOversizedPoll(t *testing.T) {
 	for _, body := range []string{
 		`{"version":2,"limit":1,"backfill_slots":0,"max_item_seconds":60}`,
 		`{"version":1,"limit":1,"backfill_slots":0,"max_item_seconds":60,"wait_ms":1001}`,
+		`{"version":1,"limit":1,"backfill_slots":0,"max_item_seconds":60,"route":"soniox"}`,
 		`{"version":1,"limit":1,"backfill_slots":0,"max_item_seconds":60}{}`,
 	} {
 		w := computeRequest(t, e.routes(), "pull", body, "token")

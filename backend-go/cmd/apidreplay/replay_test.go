@@ -299,7 +299,7 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 		maskGoalVersion(t, redisDiff, uid)
 		maskGoalVersion(t, want.RedisChanged, uid)
 	}
-	if id == "mutation-item-batch" {
+	if id == "mutation-item-batch" || strings.HasPrefix(id, "mutation-goal-cache-") {
 		// Only the random 16-byte writer ticket varies. Compare its key and TTL.
 		maskGoalVersion(t, redisDiff, uid)
 		maskGoalVersion(t, want.RedisChanged, uid)

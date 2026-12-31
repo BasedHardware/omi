@@ -165,6 +165,17 @@ def test_repair_notes_keep_the_latest_calendar_confirmation(writer, created, mar
     assert writer.commits[0]['structured']['overview'] == notes['structured']['overview']
 
 
+@pytest.mark.parametrize('reads, expected', [('false', None), ('true', 'visible')])
+def test_summary_ledger_survives_recording_read_switch(writer, monkeypatch, reads, expected):
+    monkeypatch.setenv('GO_RECORDING_STATE_READS', reads)
+    monkeypatch.setenv('PIPELINE_LEDGER', 'true')
+    writer.document['go_recording_state'] = 'words_saved'
+    assert db.persist_processing_result_with_lifecycle('u', payload())
+    assert len(writer.commits) == 1
+    assert writer.commits[0].get('go_recording_state') == expected
+    assert [entry['stage'] for entry in writer.ledger_commits] == ['done']
+
+
 @pytest.mark.parametrize('sections_only', [False, True])
 def test_long_notes_use_the_lifecycle_summary_ledger_writer(writer, sections_only):
     notes = payload()

@@ -82,6 +82,12 @@ _BATCH_CONTROL_INDEXES = tuple(
 
 SYNC_PIPELINE_INDEX_REQUIREMENTS = (
     FirestoreIndexRequirement(
+        'recording_part_jobs_group_state_review',
+        'recording_part_jobs',
+        'COLLECTION_GROUP',
+        (_asc('state'), _asc('review_at'), _asc('__name__')),
+    ),
+    FirestoreIndexRequirement(
         'shared_originals_by_owner',
         'session_audio_purge_jobs',
         'COLLECTION',

@@ -10,12 +10,24 @@ render() {
 }
 
 disabled="$(render --set migration.enabled=false)"
-for manifest in "$disabled" "$(helm template dev-omi-workerd "$chart" --namespace dev-omi-backend --set-string "image.digest=$digest")"; do
+dev_manifest="$(helm template dev-omi-workerd "$chart" --namespace dev-omi-backend --set-string "image.digest=$digest")"
+[[ "$disabled" == *'{name: GO_RECORDING_SHADOW, value: "true"}'* ]] ||
+  { echo 'prod workerd must enable GO_RECORDING_SHADOW reader before producers' >&2; exit 1; }
+[[ "$dev_manifest" == *'{name: GO_RECORDING_SHADOW, value: "false"}'* ]] ||
+  { echo 'dev workerd must keep GO_RECORDING_SHADOW disabled by default' >&2; exit 1; }
+for manifest in "$disabled" "$dev_manifest"; do
   [[ "$manifest" == *'{name: GO_ALLOWANCE_COLDLINE_COPY_ENABLED, value: "false"}'* ]]
-  [[ "$manifest" == *'{name: GO_RECORDING_SHADOW, value: "false"}'* ]]
   [[ "$manifest" != *CONVERSATIONS_V3_AUDIO_PURGE_PAUSED* ]]
 done
 enabled="$(render --set migration.enabled=true)"
+for flag in GO_RECORDING_STATE_READS GO_OWNER_RETRY SYNC_PART_CUSTODY SYNC_PART_TRANSCRIBE; do
+  [[ "$disabled" == *"{name: $flag, value: \"false\"}"* ]] ||
+    { echo "expected $flag to default off" >&2; exit 1; }
+done
+[[ "$disabled" == *'{name: GO_OWNER_RETRY_DAILY_HOURS, value: "1"}'* ]] ||
+  { echo 'expected a one-hour rolling retry budget' >&2; exit 1; }
+[[ "$(render --set-string GO_OWNER_RETRY_DAILY_HOURS=0.5)" == *'{name: GO_OWNER_RETRY_DAILY_HOURS, value: "0.5"}'* ]] ||
+  { echo 'retry budget override did not render' >&2; exit 1; }
 [[ "$disabled" == *'terminationGracePeriodSeconds: 65'* ]] ||
   { echo 'workerd requires 65s for drain, claim release and shutdown' >&2; exit 1; }
 for fragment in 'kind: Job'; do
@@ -125,6 +137,7 @@ chart_default="$(helm template prod-omi-workerd "$chart" --namespace prod-omi-ba
   --set-string environment=prod --set-string firestoreDatabaseId=omi-uc1 "${intake[@]}")"
 [[ "$chart_default" == *'{name: GO_BATCH_CHUNK_RECOVERY, value: "off"}'* ]] || { echo 'recovery must default off' >&2; exit 1; }
 [[ "$intake_render" == *'{name: GO_BATCH_CHUNK_RECOVERY, value: "count"}'* ]] || { echo 'prod must count older failures and enable the final try after two errors' >&2; exit 1; }
+[[ "$(render "${intake[@]}" --set-string intake.chunkRecovery=retry)" == *'{name: GO_BATCH_CHUNK_RECOVERY, value: "retry"}'* ]] || { echo 'recovery refused retry' >&2; exit 1; }
 [[ "$(render "${intake[@]}" --set intake.chunkRecovery=50)" == *'{name: GO_BATCH_CHUNK_RECOVERY, value: "50"}'* ]] || { echo 'recovery refused a limit' >&2; exit 1; }
 ! render "${intake[@]}" --set-string intake.chunkRecovery=on >/dev/null 2>&1 || { echo 'recovery accepted a value without a limit' >&2; exit 1; }
 [[ "$intake_render" != *GO_BATCH_KEEP_STAGED_AUDIO* ]] || { echo 'default intake pinned the staged audio switch' >&2; exit 1; }
@@ -268,9 +281,14 @@ claims_ok '[]' "$record_buckets" && claims_ok "$record_buckets" '[]' ||
   { echo 'claims preflight refused the fixed production retained-record buckets' >&2; exit 1; }
 ! claims_ok '[]' "${record_buckets/omi-audio-derived-uc1/other-bucket}" ||
   { echo 'claims preflight admitted an unexpected retained-record bucket' >&2; exit 1; }
-shadow_env='[{"name":"GO_RECORDING_SHADOW","value":"false"}]'
-claims_ok '[]' "$shadow_env" && claims_ok "$shadow_env" '[]' && claims_ok "$shadow_env" "${shadow_env/false/true}" ||
-  { echo 'claims preflight refused GO_RECORDING_SHADOW' >&2; exit 1; }
+for flag in GO_RECORDING_SHADOW SYNC_PART_CUSTODY SYNC_PART_TRANSCRIBE; do
+  switch="$(jq -cn --arg name "$flag" '[{name:$name,value:"false"}]')"
+  claims_ok '[]' "$switch" && claims_ok "$switch" '[]' && claims_ok "$switch" "${switch/false/true}" ||
+    { echo "claims preflight refused $flag" >&2; exit 1; }
+done
+retry_env='[{"name":"GO_RECORDING_STATE_READS","value":"false"},{"name":"GO_OWNER_RETRY","value":"false"},{"name":"GO_OWNER_RETRY_DAILY_HOURS","value":"1"}]'
+claims_ok '[]' "$retry_env" && claims_ok "$retry_env" '[]' && claims_ok "$retry_env" "${retry_env/1/0.5}" ||
+  { echo 'claims preflight refused recording state or retry settings' >&2; exit 1; }
 coldline_env='[{"name":"GO_ALLOWANCE_COLDLINE_COPY_ENABLED","value":"false"}]'
 claims_ok '[]' "$coldline_env" && claims_ok "$coldline_env" '[]' ||
   { echo 'claims preflight refused GO_ALLOWANCE_COLDLINE_COPY_ENABLED' >&2; exit 1; }

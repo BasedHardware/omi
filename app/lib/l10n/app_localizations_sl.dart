@@ -1722,12 +1722,7 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String devicesFoundNearby(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'DEVICES',
-      one: 'DEVICE',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: 'DEVICES', one: 'DEVICE');
     return '$count $_temp0 FOUND NEARBY';
   }
 
@@ -8325,12 +8320,7 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String nConversationsCreated(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 's',
-      one: '',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: 's', one: '');
     return '$count conversation$_temp0 created';
   }
 
@@ -9260,16 +9250,13 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String subscriptionCodeResult(String result) {
-    String _temp0 = intl.Intl.selectLogic(
-      result,
-      {
-        'applied': 'Koda je uporabljena za vaš trenutni paket.',
-        'refused': 'Te kode ni mogoče uporabiti. Preverite kodo in zahtevani paket.',
-        'conflict': 'Koda je že uporabljena ali pa vaš paket že ima popust.',
-        'rateLimited': 'Preveč poskusov. Počakajte in poskusite pozneje.',
-        'other': 'Kode ni bilo mogoče uporabiti. Poskusite znova.',
-      },
-    );
+    String _temp0 = intl.Intl.selectLogic(result, {
+      'applied': 'Koda je uporabljena za vaš trenutni paket.',
+      'refused': 'Te kode ni mogoče uporabiti. Preverite kodo in zahtevani paket.',
+      'conflict': 'Koda je že uporabljena ali pa vaš paket že ima popust.',
+      'rateLimited': 'Preveč poskusov. Počakajte in poskusite pozneje.',
+      'other': 'Kode ni bilo mogoče uporabiti. Poskusite znova.',
+    });
     return '$_temp0';
   }
 
@@ -10015,15 +10002,12 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String voiceRecognitionStatus(String status) {
-    String _temp0 = intl.Intl.selectLogic(
-      status,
-      {
-        'ready': 'Glas je pripravljen za prepoznavanje',
-        'saved_sample_awaiting_embedding': 'Vzorec shranjen, potrebna je še obdelava glasu',
-        'not_learned': 'Glas ni naučen',
-        'other': 'Stanje glasu ni znano',
-      },
-    );
+    String _temp0 = intl.Intl.selectLogic(status, {
+      'ready': 'Glas je pripravljen za prepoznavanje',
+      'saved_sample_awaiting_embedding': 'Vzorec shranjen, potrebna je še obdelava glasu',
+      'not_learned': 'Glas ni naučen',
+      'other': 'Stanje glasu ni znano',
+    });
     return '$_temp0';
   }
 
@@ -10038,16 +10022,13 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String chatStarterPrompt(String kind) {
-    String _temp0 = intl.Intl.selectLogic(
-      kind,
-      {
-        'capabilities': 'Kaj lahko narediš zame?',
-        'goal': 'Pomagaj mi postaviti cilj',
-        'activity': 'Povzemi moje nedavne dejavnosti',
-        'improve': 'Kako lahko napredujem?',
-        'other': '',
-      },
-    );
+    String _temp0 = intl.Intl.selectLogic(kind, {
+      'capabilities': 'Kaj lahko narediš zame?',
+      'goal': 'Pomagaj mi postaviti cilj',
+      'activity': 'Povzemi moje nedavne dejavnosti',
+      'improve': 'Kako lahko napredujem?',
+      'other': '',
+    });
     return '$_temp0';
   }
 
@@ -10132,23 +10113,13 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String conversationCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'Pogovori: $count',
-      one: '1 pogovor',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: 'Pogovori: $count', one: '1 pogovor');
     return '$_temp0';
   }
 
   @override
   String taskCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'Naloge: $count',
-      one: '1 naloga',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: 'Naloge: $count', one: '1 naloga');
     return '$_temp0';
   }
 
@@ -10251,12 +10222,7 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String tasksCountLabel(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'Opravil: $count',
-      one: '1 opravilo',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: 'Opravil: $count', one: '1 opravilo');
     return '$_temp0';
   }
 
@@ -10295,12 +10261,7 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String sharedTasksTitle(String name, int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'opravila ($count)',
-      one: '1 opravilo',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: 'opravila ($count)', one: '1 opravilo');
     return '$name deli $_temp0';
   }
 
@@ -10485,12 +10446,7 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String vocabularyWordCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count besed',
-      one: '1 beseda',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count besed', one: '1 beseda');
     return '$_temp0';
   }
 
@@ -10739,12 +10695,7 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String appRatingCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count ocen',
-      one: '1 ocena',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count ocen', one: '1 ocena');
     return '$_temp0';
   }
 
@@ -10914,12 +10865,7 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String categoryAppCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'Aplikacije: $count',
-      one: '1 aplikacija',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: 'Aplikacije: $count', one: '1 aplikacija');
     return '$_temp0';
   }
 
@@ -10980,12 +10926,7 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String captureRecordingsCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'Posnetkov: $count',
-      one: '1 posnetek',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: 'Posnetkov: $count', one: '1 posnetek');
     return '$_temp0';
   }
 
@@ -11491,12 +11432,7 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String peopleCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'Oseb: $count',
-      one: '1 oseba',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: 'Oseb: $count', one: '1 oseba');
     return '$_temp0';
   }
 
@@ -11609,12 +11545,7 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String peoplePinnedCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'Pripetih: $count',
-      one: '1 pripet',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: 'Pripetih: $count', one: '1 pripet');
     return '$_temp0';
   }
 
@@ -12090,12 +12021,7 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String transcriptSpeakerCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'Govorci: $count',
-      one: '1 govorec',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: 'Govorci: $count', one: '1 govorec');
     return '$_temp0';
   }
 
@@ -12125,29 +12051,23 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String speakerLabelVoiceStatus(String state) {
-    String _temp0 = intl.Intl.selectLogic(
-      state,
-      {
-        'learned': 'Glas je naučen',
-        'pending': 'Učenje glasu…',
-        'disabled': 'Shranjevanje glasu je izklopljeno',
-        'other': 'Glas še ni naučen',
-      },
-    );
+    String _temp0 = intl.Intl.selectLogic(state, {
+      'learned': 'Glas je naučen',
+      'pending': 'Učenje glasu…',
+      'disabled': 'Shranjevanje glasu je izklopljeno',
+      'other': 'Glas še ni naučen',
+    });
     return '$_temp0';
   }
 
   @override
   String speakerLabelVoiceDetail(String state, String name) {
-    String _temp0 = intl.Intl.selectLogic(
-      state,
-      {
-        'learned': 'Omi bo osebo $name prepoznal prihodnjič.',
-        'pending': 'To traja nekaj sekund.',
-        'disabled': 'V nastavitvah vklopite shranjevanje glasov, da bo Omi lahko prepoznal osebo $name.',
-        'other': 'Omi potrebuje več jasnega govora osebe $name in bo poskušal še naprej.',
-      },
-    );
+    String _temp0 = intl.Intl.selectLogic(state, {
+      'learned': 'Omi bo osebo $name prepoznal prihodnjič.',
+      'pending': 'To traja nekaj sekund.',
+      'disabled': 'V nastavitvah vklopite shranjevanje glasov, da bo Omi lahko prepoznal osebo $name.',
+      'other': 'Omi potrebuje več jasnega govora osebe $name in bo poskušal še naprej.',
+    });
     return '$_temp0';
   }
 
@@ -12164,18 +12084,15 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String speakerLabelText(String part, String name) {
-    String _temp0 = intl.Intl.selectLogic(
-      part,
-      {
-        'likely': 'Verjetno',
-        'soundsLike': 'Zveni kot $name',
-        'notPerson': 'Ni $name',
-        'alsoTitle': 'Je to tudi $name?',
-        'alsoBody': 'Omi je našel isti glas v prejšnjih pogovorih.',
-        'confirmed': 'Potrdili ste to oznako',
-        'other': 'Preglej',
-      },
-    );
+    String _temp0 = intl.Intl.selectLogic(part, {
+      'likely': 'Verjetno',
+      'soundsLike': 'Zveni kot $name',
+      'notPerson': 'Ni $name',
+      'alsoTitle': 'Je to tudi $name?',
+      'alsoBody': 'Omi je našel isti glas v prejšnjih pogovorih.',
+      'confirmed': 'Potrdili ste to oznako',
+      'other': 'Preglej',
+    });
     return '$_temp0';
   }
 
@@ -12713,18 +12630,8 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String dreamReportFound(int fixes, int asks) {
-    String _temp0 = intl.Intl.pluralLogic(
-      fixes,
-      locale: localeName,
-      other: '$fixes popravkov',
-      one: '1 popravek',
-    );
-    String _temp1 = intl.Intl.pluralLogic(
-      asks,
-      locale: localeName,
-      other: '$asks predlogov',
-      one: '1 predlog',
-    );
+    String _temp0 = intl.Intl.pluralLogic(fixes, locale: localeName, other: '$fixes popravkov', one: '1 popravek');
+    String _temp1 = intl.Intl.pluralLogic(asks, locale: localeName, other: '$asks predlogov', one: '1 predlog');
     return '$_temp0 · $_temp1';
   }
 
@@ -13311,25 +13218,13 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String billingRecurringPrice(String price, String interval) {
-    String _temp0 = intl.Intl.selectLogic(
-      interval,
-      {
-        'year': '/leto',
-        'other': '/mesec',
-      },
-    );
+    String _temp0 = intl.Intl.selectLogic(interval, {'year': '/leto', 'other': '/mesec'});
     return '$price$_temp0';
   }
 
   @override
   String billingTrialPrice(int days, String price, String interval) {
-    String _temp0 = intl.Intl.selectLogic(
-      interval,
-      {
-        'year': '/leto',
-        'other': '/mesec',
-      },
-    );
+    String _temp0 = intl.Intl.selectLogic(interval, {'year': '/leto', 'other': '/mesec'});
     return '$days dni brezplačno, nato $price$_temp0';
   }
 
@@ -13659,12 +13554,7 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String onTheWayRecordingCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'Posnetkov: $count',
-      one: '1 posnetek',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: 'Posnetkov: $count', one: '1 posnetek');
     return '$_temp0';
   }
 
@@ -14231,12 +14121,7 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String heldAudioAndMore(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'in še $count',
-      one: 'in še 1',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: 'in še $count', one: 'in še 1');
     return '$_temp0';
   }
 
@@ -14296,12 +14181,7 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String episodeMomentsCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count trenutkov',
-      one: '1 trenutek',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count trenutkov', one: '1 trenutek');
     return '$_temp0';
   }
 
@@ -14584,12 +14464,7 @@ class AppLocalizationsSl extends AppLocalizations {
       other: 'Obdelava $count posnetkov še poteka. V vašem računu bodo shranjeni še ',
       one: '1 posnetek se še obdeluje. V vašem računu bo shranjen še ',
     );
-    String _temp1 = intl.Intl.pluralLogic(
-      days,
-      locale: localeName,
-      other: '$days dni.',
-      one: '1 dan.',
-    );
+    String _temp1 = intl.Intl.pluralLogic(days, locale: localeName, other: '$days dni.', one: '1 dan.');
     return '$_temp0$_temp1';
   }
 
@@ -14793,23 +14668,13 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String reviewChangeConversationCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'Pogovori: $count',
-      one: '1 pogovor',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: 'Pogovori: $count', one: '1 pogovor');
     return '$_temp0';
   }
 
   @override
   String reviewChangePlaceCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'Mesta: $count',
-      one: '1 mesto',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: 'Mesta: $count', one: '1 mesto');
     return '$_temp0';
   }
 
@@ -14933,14 +14798,11 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String speakerRenameIssue(String reason) {
-    String _temp0 = intl.Intl.selectLogic(
-      reason,
-      {
-        'limit': 'Posnetek je prevelik. Izberite manj vrstic v enem pogovoru.',
-        'partial': 'Nekatere vrstice so shranjene. Izberite preostale in poskusite znova.',
-        'other': 'Nekatere vrstice so shranjene. Izberite preostale in poskusite znova.',
-      },
-    );
+    String _temp0 = intl.Intl.selectLogic(reason, {
+      'limit': 'Posnetek je prevelik. Izberite manj vrstic v enem pogovoru.',
+      'partial': 'Nekatere vrstice so shranjene. Izberite preostale in poskusite znova.',
+      'other': 'Nekatere vrstice so shranjene. Izberite preostale in poskusite znova.',
+    });
     return '$_temp0';
   }
 
@@ -14952,13 +14814,10 @@ class AppLocalizationsSl extends AppLocalizations {
       other: 'Preimenovanih $count vrstic samo v razpoložljivih pogovorih.',
       one: 'Preimenovanih 1 vrstic samo v razpoložljivih pogovorih.',
     );
-    String _temp1 = intl.Intl.selectLogic(
-      state,
-      {
-        'scope': 'Druge vrstice tega glasu (obseg posnetka ni potrjen)',
-        'other': '$_temp0',
-      },
-    );
+    String _temp1 = intl.Intl.selectLogic(state, {
+      'scope': 'Druge vrstice tega glasu (obseg posnetka ni potrjen)',
+      'other': '$_temp0',
+    });
     return '$_temp1';
   }
 
@@ -15745,19 +15604,16 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String prepaidCodeResult(String reason) {
-    String _temp0 = intl.Intl.selectLogic(
-      reason,
-      {
-        'invalid': 'Ta koda ni veljavna. Preverite jo in poskusite znova.',
-        'used': 'Ta koda je že bila uporabljena.',
-        'expired': 'Tej kodi je potekla veljavnost.',
-        'hasPlan': 'Že imate paket. Vaša koda ni bila uporabljena. Unovčite jo, ko se vaš paket konča.',
-        'notPrepaid': 'Te kode ni mogoče unovčiti tukaj. Uporabite jo, ko izberete paket.',
-        'notEligible': 'Te kode ni mogoče uporabiti v tem računu.',
-        'rateLimited': 'Preveč poskusov. Poskusite pozneje.',
-        'other': 'Prišlo je do napake. Poskusite znova.',
-      },
-    );
+    String _temp0 = intl.Intl.selectLogic(reason, {
+      'invalid': 'Ta koda ni veljavna. Preverite jo in poskusite znova.',
+      'used': 'Ta koda je že bila uporabljena.',
+      'expired': 'Tej kodi je potekla veljavnost.',
+      'hasPlan': 'Že imate paket. Vaša koda ni bila uporabljena. Unovčite jo, ko se vaš paket konča.',
+      'notPrepaid': 'Te kode ni mogoče unovčiti tukaj. Uporabite jo, ko izberete paket.',
+      'notEligible': 'Te kode ni mogoče uporabiti v tem računu.',
+      'rateLimited': 'Preveč poskusov. Poskusite pozneje.',
+      'other': 'Prišlo je do napake. Poskusite znova.',
+    });
     return '$_temp0';
   }
 
@@ -15929,7 +15785,7 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'Omi zabeleži, kje je potekal posamezen pogovor, da ga lahko pozneje najdete po kraju. To lahko kadar koli spremenite v nastavitvah.';
+      'Omi uporablja vašo lokacijo za beleženje, kje so potekali pogovori, in za podajanje lokalnih odgovorov v klepetu (npr. vreme in bližnji kraji) z uporabo UI in spletnega iskanja. To lahko kadar koli spremenite v Nastavitvah.';
 
   @override
   String get permissionPrimingLocationCta => 'Dovoli dostop do lokacije';
@@ -16954,12 +16810,7 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String yourDaysDayCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'Dni: $count',
-      one: '1 dan',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: 'Dni: $count', one: '1 dan');
     return '$_temp0';
   }
 
@@ -17154,12 +17005,7 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String activityLogMoreChanges(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'še $count',
-      one: 'še 1',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: 'še $count', one: 'še 1');
     return '$_temp0';
   }
 
@@ -17652,12 +17498,7 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String chatSourcesCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count virov',
-      one: '1 vir',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count virov', one: '1 vir');
     return '$_temp0';
   }
 
@@ -18721,4 +18562,49 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get trialReminderNotificationTitle => 'Your Omi Pro free trial ends soon';
+
+  @override
+  String get batteryAfterFirstCharge => 'Baterija se prikaže po prvem polnjenju (~20–30 min)';
+
+  @override
+  String get batteryChargingFirstReading => 'Baterija se polni · odčitek čez ~20–30 min';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'Popolno polnjenje';
+
+  @override
+  String get batteryFirstChargeFullValue => 'Približno 45–60 minut';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'Zanesljiv odčitek';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Približno 20–30 minut na polnilniku';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'Delež baterije vašega Omi-ja postane zanesljiv po prvem polnjenju. Do takrat ga skrivamo, da ne vidite netočne številke.';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Odčitek baterije';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'Med polnjenjem odčitek lahko ostane skrit, dokler Omi na kratko ne odstranite s polnilnika.';
+
+  @override
+  String get pairingEmptyBlue => 'Modra luč? Odklopite Omi od drugega telefona.';
+
+  @override
+  String get pairingEmptyRed => 'Stalna ali utripajoča rdeča luč? Držite Omi blizu iPhona.';
+
+  @override
+  String get pairingEmptyWake => 'Ni luči? Enkrat pritisnite gumb na Omi. Še vedno ugasnjeno? Napolnite obesek.';
+
+  @override
+  String get useLocationInChat => 'Uporabi lokacijo v klepetu';
+
+  @override
+  String get useLocationInChatDesc =>
+      'Delite svojo lokacijo s klepetom Omi in spletnim iskanjem za lokalne odgovore, kot so vreme in bližnji kraji.';
 }

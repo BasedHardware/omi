@@ -66,12 +66,12 @@ def host():
 def test_cohort_pinned_at_admission_even_after_kill(monkeypatch, enabled, percent, expected):
     monkeypatch.setattr(demand_routing, 'managed_chain_enabled', lambda _: True)
     monkeypatch.setenv('STT_LIVE_DEMAND_ENABLED', enabled)
-    monkeypatch.setenv('STT_LIVE_DEMAND_PERCENT', percent)
+    monkeypatch.setenv('STT_LIVE_DEMAND_UID_ALLOWLIST', 'synthetic' if percent == '100' else '')
     h = host()
     cohort = demand_routing.capture_demand_admission(h)
     assert cohort.cohort == expected
     monkeypatch.setenv('STT_LIVE_DEMAND_ENABLED', 'true')
-    monkeypatch.setenv('STT_LIVE_DEMAND_PERCENT', '100' if percent == '0' else '0')
+    monkeypatch.setenv('STT_LIVE_DEMAND_UID_ALLOWLIST', 'synthetic' if percent == '0' else '')
     routing = demand_routing.attach_live_demand(SimpleNamespace(host=h))
     assert routing.eligible == (expected == 'admitted')
     assert h.demand_telemetry is cohort
@@ -93,7 +93,7 @@ def test_cohort_pinned_at_admission_even_after_kill(monkeypatch, enabled, percen
 def test_safety_exclusions_never_become_control(monkeypatch, field, value, reason):
     monkeypatch.setattr(demand_routing, 'managed_chain_enabled', lambda _: True)
     monkeypatch.setenv('STT_LIVE_DEMAND_ENABLED', 'true')
-    monkeypatch.setenv('STT_LIVE_DEMAND_PERCENT', '100')
+    monkeypatch.setenv('STT_LIVE_DEMAND_UID_ALLOWLIST', 'synthetic')
     h = host()
     setattr(h.request if field in {'source', 'onboarding_mode'} else h, field, value)
     pinned = demand_routing.capture_demand_admission(h)
@@ -105,7 +105,7 @@ def test_safety_exclusions_never_become_control(monkeypatch, field, value, reaso
 def test_ineligible_reason_is_the_first_failing_condition_and_eligible_has_none(monkeypatch):
     monkeypatch.setattr(demand_routing, 'managed_chain_enabled', lambda _: True)
     monkeypatch.setenv('STT_LIVE_DEMAND_ENABLED', 'true')
-    monkeypatch.setenv('STT_LIVE_DEMAND_PERCENT', '100')
+    monkeypatch.setenv('STT_LIVE_DEMAND_UID_ALLOWLIST', 'synthetic')
     h = host()
     h.recovery_enabled = False
     h.request.source = 'phone_call'  # also fails, but recovery is checked first
@@ -475,7 +475,7 @@ async def test_dark_real_runtime_bootstrap_audio_and_teardown_survive_optional_t
 
 def test_metric_constructor_failure_does_not_change_demand_admission(monkeypatch):
     monkeypatch.setenv('STT_LIVE_DEMAND_ENABLED', 'true')
-    monkeypatch.setenv('STT_LIVE_DEMAND_PERCENT', '100')
+    monkeypatch.setenv('STT_LIVE_DEMAND_UID_ALLOWLIST', 'synthetic')
     monkeypatch.setattr(demand_routing, 'managed_chain_enabled', lambda _: True)
 
     def unavailable(_cohort):
@@ -643,7 +643,7 @@ async def test_real_transcript_delivery_continues_and_records_transcribed_when_l
 @pytest.mark.parametrize('failure', ['labels', 'mutation'])
 async def test_demand_lifetime_loop_survives_lane_metrics_and_returns_to_vendor(monkeypatch, failure):
     monkeypatch.setenv('STT_LIVE_DEMAND_ENABLED', 'true')
-    monkeypatch.setenv('STT_LIVE_DEMAND_PERCENT', '100')
+    monkeypatch.setenv('STT_LIVE_DEMAND_UID_ALLOWLIST', 'synthetic')
     broken = _BrokenMetric(failure)
     monkeypatch.setattr(lane_module, 'DEMAND_LANE_SECONDS', broken)
     monkeypatch.setattr(lane_module, 'DEMAND_SWITCHES', broken)

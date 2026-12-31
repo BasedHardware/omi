@@ -39,7 +39,7 @@ from config.home import (
     home_transcription_max_age_seconds,
     home_transcription_queue_hold_enabled,
 )
-from utils.conversations import transcribing_hold
+from utils.conversations import recording_state, transcribing_hold
 from utils.conversations import home_latency, legacy_empty_wire
 from utils.conversations import empty_capture
 from utils.conversations.fragment_visibility import held_for_notes, is_completed_below_floor, is_user_curated
@@ -55,7 +55,7 @@ NOISE = 'noise'
 # Written by database/conversations_v3_processing.py begin_processing when a notes pass begins.
 PROCESS_STARTED_FIELD = 'v3_process_started_at'
 # What a field mask must read, besides the capture end, to time a processing row (processing_anchor).
-WAIT_FIELDS = ('arrival_at', PROCESS_STARTED_FIELD)
+WAIT_FIELDS = ('go_recording_state', 'arrival_at', PROCESS_STARTED_FIELD)
 
 # Matches the stamped HOME_TRANSCRIPTION_DEADLINE_SECONDS default and the batch SLA.
 LEGACY_TRANSCRIPTION_SECONDS = 2 * 60 * 60
@@ -90,6 +90,9 @@ def classify(row: Mapping[str, Any], *, show_held: bool = False, count_processin
     """
     if not home_step_projection_enabled():
         return None
+    if checkpoint := recording_state.state(row):
+        if checkpoint in recording_state.STEPS:
+            return recording_state.STEPS[checkpoint] or None
     if empty_capture.applies(row):
         return NOISE
     status = _value(row.get('status'))
@@ -211,6 +214,8 @@ def _older_than(moment: Any, seconds: float) -> bool:
 
 def project(row: dict[str, Any], *, show_held: bool = False) -> dict[str, Any]:
     """Return a wire copy carrying ``home_step`` (unchanged when there is none)."""
+    if recording_state.state(row) in recording_state.STEPS:
+        return recording_state.project(row)
     step = classify(row, show_held=True) if show_held else classify(row)
     if step == READY:
         home_latency.observe(row)

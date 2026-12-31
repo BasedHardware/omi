@@ -8185,12 +8185,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String nConversationsCreated(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count件の会話を作成',
-      one: '1件の会話を作成',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count件の会話を作成', one: '1件の会話を作成');
     return '$_temp0';
   }
 
@@ -8996,11 +8991,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String syncCardReadyCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count 件の録音を同期できます',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count 件の録音を同期できます');
     return '$_temp0';
   }
 
@@ -9012,11 +9003,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String syncCardNeedsAttention(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '確認が必要な録音が$count件',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '確認が必要な録音が$count件');
     return '$_temp0';
   }
 
@@ -9101,16 +9088,13 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String subscriptionCodeResult(String result) {
-    String _temp0 = intl.Intl.selectLogic(
-      result,
-      {
-        'applied': '現在のプランにコードを適用しました。',
-        'refused': 'このコードは適用できません。コードと対象プランを確認してください。',
-        'conflict': 'コードが使用済みか、プランに割引が適用されています。',
-        'rateLimited': '試行回数が多すぎます。しばらく待ってからお試しください。',
-        'other': 'コードを適用できませんでした。もう一度お試しください。',
-      },
-    );
+    String _temp0 = intl.Intl.selectLogic(result, {
+      'applied': '現在のプランにコードを適用しました。',
+      'refused': 'このコードは適用できません。コードと対象プランを確認してください。',
+      'conflict': 'コードが使用済みか、プランに割引が適用されています。',
+      'rateLimited': '試行回数が多すぎます。しばらく待ってからお試しください。',
+      'other': 'コードを適用できませんでした。もう一度お試しください。',
+    });
     return '$_temp0';
   }
 
@@ -9622,12 +9606,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String monthsFreeBadge(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$countか月無料',
-      one: '1か月無料',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$countか月無料', one: '1か月無料');
     return '$_temp0';
   }
 
@@ -9829,15 +9808,12 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String voiceRecognitionStatus(String status) {
-    String _temp0 = intl.Intl.selectLogic(
-      status,
-      {
-        'ready': '声の認識準備ができています',
-        'saved_sample_awaiting_embedding': 'サンプル保存済み・音声処理が必要です',
-        'not_learned': '声は未学習です',
-        'other': '声の状態は不明です',
-      },
-    );
+    String _temp0 = intl.Intl.selectLogic(status, {
+      'ready': '声の認識準備ができています',
+      'saved_sample_awaiting_embedding': 'サンプル保存済み・音声処理が必要です',
+      'not_learned': '声は未学習です',
+      'other': '声の状態は不明です',
+    });
     return '$_temp0';
   }
 
@@ -9852,16 +9828,13 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String chatStarterPrompt(String kind) {
-    String _temp0 = intl.Intl.selectLogic(
-      kind,
-      {
-        'capabilities': 'どんなことを手伝ってくれる？',
-        'goal': '目標を立てるのを手伝って',
-        'activity': '最近の活動をまとめて',
-        'improve': 'どうすればもっと成長できる？',
-        'other': '',
-      },
-    );
+    String _temp0 = intl.Intl.selectLogic(kind, {
+      'capabilities': 'どんなことを手伝ってくれる？',
+      'goal': '目標を立てるのを手伝って',
+      'activity': '最近の活動をまとめて',
+      'improve': 'どうすればもっと成長できる？',
+      'other': '',
+    });
     return '$_temp0';
   }
 
@@ -9894,12 +9867,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String deleteConversationsTitle(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count件の会話を削除しますか？',
-      one: '1件の会話を削除しますか？',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count件の会話を削除しますか？', one: '1件の会話を削除しますか？');
     return '$_temp0';
   }
 
@@ -9908,23 +9876,13 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String conversationsDeletedCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count件の会話を削除しました',
-      one: '1件の会話を削除しました',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count件の会話を削除しました', one: '1件の会話を削除しました');
     return '$_temp0';
   }
 
   @override
   String conversationsMovedCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count件の会話を移動しました',
-      one: '1件の会話を移動しました',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count件の会話を移動しました', one: '1件の会話を移動しました');
     return '$_temp0';
   }
 
@@ -9944,23 +9902,13 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String conversationCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count件の会話',
-      one: '1件の会話',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count件の会話', one: '1件の会話');
     return '$_temp0';
   }
 
   @override
   String taskCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count件のタスク',
-      one: '1件のタスク',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count件のタスク', one: '1件のタスク');
     return '$_temp0';
   }
 
@@ -10063,12 +10011,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String tasksCountLabel(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count件のタスク',
-      one: '1件のタスク',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count件のタスク', one: '1件のタスク');
     return '$_temp0';
   }
 
@@ -10096,23 +10039,13 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String sharedTasksAddButton(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count件のタスクを追加',
-      one: '1件のタスクを追加',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count件のタスクを追加', one: '1件のタスクを追加');
     return '$_temp0';
   }
 
   @override
   String sharedTasksTitle(String name, int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count件のタスクを共有しました',
-      one: '1件のタスクを共有しました',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count件のタスクを共有しました', one: '1件のタスクを共有しました');
     return '$nameさんが$_temp0';
   }
 
@@ -10295,12 +10228,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String vocabularyWordCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count 語',
-      one: '1 語',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count 語', one: '1 語');
     return '$_temp0';
   }
 
@@ -10542,12 +10470,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String appRatingCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count件の評価',
-      one: '1件の評価',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count件の評価', one: '1件の評価');
     return '$_temp0';
   }
 
@@ -10717,12 +10640,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String categoryAppCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count 件のアプリ',
-      one: '1 件のアプリ',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count 件のアプリ', one: '1 件のアプリ');
     return '$_temp0';
   }
 
@@ -10783,12 +10701,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String captureRecordingsCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count件の録音',
-      one: '1件の録音',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count件の録音', one: '1件の録音');
     return '$_temp0';
   }
 
@@ -11273,12 +11186,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String deletePeopleTitle(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count人を削除しますか？',
-      one: '1人を削除しますか？',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count人を削除しますか？', one: '1人を削除しますか？');
     return '$_temp0';
   }
 
@@ -11287,12 +11195,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String peopleCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count人',
-      one: '1人',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count人', one: '1人');
     return '$_temp0';
   }
 
@@ -11404,12 +11307,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String peoplePinnedCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count人',
-      one: '1人',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count人', one: '1人');
     return '$_temp0';
   }
 
@@ -11429,23 +11327,13 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String confidenceReasonLabeled(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count回ラベル付けしました',
-      one: '1回ラベル付けしました',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count回ラベル付けしました', one: '1回ラベル付けしました');
     return '$_temp0';
   }
 
   @override
   String confidenceReasonPicked(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count件の候補で選択',
-      one: '1件の候補で選択',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count件の候補で選択', one: '1件の候補で選択');
     return '$_temp0';
   }
 
@@ -11512,23 +11400,13 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String evidenceCardConfirms(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count件の候補で「はい」',
-      one: '1件の候補で「はい」',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count件の候補で「はい」', one: '1件の候補で「はい」');
     return '$_temp0';
   }
 
   @override
   String evidenceCardPicks(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count件の候補で選択',
-      one: '1件の候補で選択',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count件の候補で選択', one: '1件の候補で選択');
     return '$_temp0';
   }
 
@@ -11657,12 +11535,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String cleanUpUnsureCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'Omiが自信のない人が$count人',
-      one: 'Omiが自信のない人が1人',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: 'Omiが自信のない人が$count人', one: 'Omiが自信のない人が1人');
     return '$_temp0';
   }
 
@@ -11691,23 +11564,13 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String deletePeopleCountAction(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count人を削除',
-      one: '1人を削除',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count人を削除', one: '1人を削除');
     return '$_temp0';
   }
 
   @override
   String peopleDeletedToast(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count人を削除しました',
-      one: '1人を削除しました',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count人を削除しました', one: '1人を削除しました');
     return '$_temp0';
   }
 
@@ -11880,12 +11743,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String transcriptSpeakerCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '話者 $count人',
-      one: '話者 1人',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '話者 $count人', one: '話者 1人');
     return '$_temp0';
   }
 
@@ -11904,40 +11762,29 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String speakerLabelLinesLabeled(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count行にラベルを付けました',
-      one: '1行にラベルを付けました',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count行にラベルを付けました', one: '1行にラベルを付けました');
     return '$_temp0';
   }
 
   @override
   String speakerLabelVoiceStatus(String state) {
-    String _temp0 = intl.Intl.selectLogic(
-      state,
-      {
-        'learned': '声を学習しました',
-        'pending': '声を学習中…',
-        'disabled': '声の保存はオフです',
-        'other': '声はまだ学習されていません',
-      },
-    );
+    String _temp0 = intl.Intl.selectLogic(state, {
+      'learned': '声を学習しました',
+      'pending': '声を学習中…',
+      'disabled': '声の保存はオフです',
+      'other': '声はまだ学習されていません',
+    });
     return '$_temp0';
   }
 
   @override
   String speakerLabelVoiceDetail(String state, String name) {
-    String _temp0 = intl.Intl.selectLogic(
-      state,
-      {
-        'learned': '次回から Omi が$nameさんを認識します。',
-        'pending': '数秒かかります。',
-        'disabled': 'Omi が$nameさんを認識できるように、設定で声の保存をオンにしてください。',
-        'other': 'Omi は$nameさんのはっきりした音声がもっと必要です。引き続き試みます。',
-      },
-    );
+    String _temp0 = intl.Intl.selectLogic(state, {
+      'learned': '次回から Omi が$nameさんを認識します。',
+      'pending': '数秒かかります。',
+      'disabled': 'Omi が$nameさんを認識できるように、設定で声の保存をオンにしてください。',
+      'other': 'Omi は$nameさんのはっきりした音声がもっと必要です。引き続き試みます。',
+    });
     return '$_temp0';
   }
 
@@ -11954,18 +11801,15 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String speakerLabelText(String part, String name) {
-    String _temp0 = intl.Intl.selectLogic(
-      part,
-      {
-        'likely': '候補',
-        'soundsLike': '$nameさんの声に似ています',
-        'notPerson': '$nameさんではない',
-        'alsoTitle': 'これも$nameさんですか？',
-        'alsoBody': 'Omi は過去の会話で同じ声を見つけました。',
-        'confirmed': 'このラベルを確認済みです',
-        'other': '確認する',
-      },
-    );
+    String _temp0 = intl.Intl.selectLogic(part, {
+      'likely': '候補',
+      'soundsLike': '$nameさんの声に似ています',
+      'notPerson': '$nameさんではない',
+      'alsoTitle': 'これも$nameさんですか？',
+      'alsoBody': 'Omi は過去の会話で同じ声を見つけました。',
+      'confirmed': 'このラベルを確認済みです',
+      'other': '確認する',
+    });
     return '$_temp0';
   }
 
@@ -12489,29 +12333,14 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String dreamReportRunsLeft(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '本日あと手動実行 $count 回',
-      one: '本日あと手動実行 1 回',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '本日あと手動実行 $count 回', one: '本日あと手動実行 1 回');
     return '$_temp0';
   }
 
   @override
   String dreamReportFound(int fixes, int asks) {
-    String _temp0 = intl.Intl.pluralLogic(
-      fixes,
-      locale: localeName,
-      other: '修正 $fixes 件',
-      one: '修正 1 件',
-    );
-    String _temp1 = intl.Intl.pluralLogic(
-      asks,
-      locale: localeName,
-      other: '提案 $asks 件',
-      one: '提案 1 件',
-    );
+    String _temp0 = intl.Intl.pluralLogic(fixes, locale: localeName, other: '修正 $fixes 件', one: '修正 1 件');
+    String _temp1 = intl.Intl.pluralLogic(asks, locale: localeName, other: '提案 $asks 件', one: '提案 1 件');
     return '$_temp0 · $_temp1';
   }
 
@@ -13086,25 +12915,13 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String billingRecurringPrice(String price, String interval) {
-    String _temp0 = intl.Intl.selectLogic(
-      interval,
-      {
-        'year': '/年',
-        'other': '/月',
-      },
-    );
+    String _temp0 = intl.Intl.selectLogic(interval, {'year': '/年', 'other': '/月'});
     return '$price$_temp0';
   }
 
   @override
   String billingTrialPrice(int days, String price, String interval) {
-    String _temp0 = intl.Intl.selectLogic(
-      interval,
-      {
-        'year': '/年',
-        'other': '/月',
-      },
-    );
+    String _temp0 = intl.Intl.selectLogic(interval, {'year': '/年', 'other': '/月'});
     return '$days日間無料、その後は$price$_temp0';
   }
 
@@ -13431,12 +13248,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String onTheWayRecordingCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count件の録音',
-      one: '1件の録音',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count件の録音', one: '1件の録音');
     return '$_temp0';
   }
 
@@ -13469,12 +13281,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String activityAttentionUploadRecordings(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count 件の録音が待機中',
-      one: '1 件の録音が待機中',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count 件の録音が待機中', one: '1 件の録音が待機中');
     return '$_temp0';
   }
 
@@ -13995,12 +13802,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String heldAudioAndMore(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'ほか$count件',
-      one: 'ほか1件',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: 'ほか$count件', one: 'ほか1件');
     return '$_temp0';
   }
 
@@ -14032,12 +13834,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String processingCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count件の会話が待機中',
-      one: '1件の会話が待機中',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count件の会話が待機中', one: '1件の会話が待機中');
     return '$_temp0';
   }
 
@@ -14059,12 +13856,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String episodeMomentsCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count 件のモーメント',
-      one: '1 件のモーメント',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count 件のモーメント', one: '1 件のモーメント');
     return '$_temp0';
   }
 
@@ -14343,12 +14135,7 @@ class AppLocalizationsJa extends AppLocalizations {
       other: '$count件の録音を処理中です。アカウントに ',
       one: '録音1件を処理中です。アカウントに ',
     );
-    String _temp1 = intl.Intl.pluralLogic(
-      days,
-      locale: localeName,
-      other: '$days日間保存されます。',
-      one: '1日間保存されます。',
-    );
+    String _temp1 = intl.Intl.pluralLogic(days, locale: localeName, other: '$days日間保存されます。', one: '1日間保存されます。');
     return '$_temp0$_temp1';
   }
 
@@ -14550,23 +14337,13 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String reviewChangeConversationCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count件の会話',
-      one: '1件の会話',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count件の会話', one: '1件の会話');
     return '$_temp0';
   }
 
   @override
   String reviewChangePlaceCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$countか所',
-      one: '1か所',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$countか所', one: '1か所');
     return '$_temp0';
   }
 
@@ -14611,12 +14388,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String dreamReportDropped(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '古い変更 $count 件をスキップ',
-      one: '古い変更 1 件をスキップ',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '古い変更 $count 件をスキップ', one: '古い変更 1 件をスキップ');
     return '$_temp0';
   }
 
@@ -14688,14 +14460,11 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String speakerRenameIssue(String reason) {
-    String _temp0 = intl.Intl.selectLogic(
-      reason,
-      {
-        'limit': '録音が大きすぎます。1つの会話で選択する行を減らしてください。',
-        'partial': '一部の行は保存されました。残りの行を選択して、もう一度お試しください。',
-        'other': '一部の行は保存されました。残りの行を選択して、もう一度お試しください。',
-      },
-    );
+    String _temp0 = intl.Intl.selectLogic(reason, {
+      'limit': '録音が大きすぎます。1つの会話で選択する行を減らしてください。',
+      'partial': '一部の行は保存されました。残りの行を選択して、もう一度お試しください。',
+      'other': '一部の行は保存されました。残りの行を選択して、もう一度お試しください。',
+    });
     return '$_temp0';
   }
 
@@ -14707,13 +14476,7 @@ class AppLocalizationsJa extends AppLocalizations {
       other: '利用可能な会話内の$count行のみ名前を変更しました。',
       one: '利用可能な会話内の1行のみ名前を変更しました。',
     );
-    String _temp1 = intl.Intl.selectLogic(
-      state,
-      {
-        'scope': 'この声の他の行（録音全体の範囲は未確認）',
-        'other': '$_temp0',
-      },
-    );
+    String _temp1 = intl.Intl.selectLogic(state, {'scope': 'この声の他の行（録音全体の範囲は未確認）', 'other': '$_temp0'});
     return '$_temp1';
   }
 
@@ -15140,12 +14903,7 @@ class AppLocalizationsJa extends AppLocalizations {
     final intl.NumberFormat limitNumberFormat = intl.NumberFormat.decimalPattern(localeName);
     final String limitString = limitNumberFormat.format(limit);
 
-    String _temp0 = intl.Intl.pluralLogic(
-      limit,
-      locale: localeName,
-      other: '$limitString分',
-      one: '$limitString分',
-    );
+    String _temp0 = intl.Intl.pluralLogic(limit, locale: localeName, other: '$limitString分', one: '$limitString分');
     return '無料枠を$usedString/$_temp0使用';
   }
 
@@ -15483,19 +15241,16 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String prepaidCodeResult(String reason) {
-    String _temp0 = intl.Intl.selectLogic(
-      reason,
-      {
-        'invalid': 'このコードは無効です。確認してもう一度お試しください。',
-        'used': 'このコードはすでに使用されています。',
-        'expired': 'このコードは有効期限が切れています。',
-        'hasPlan': 'すでにプランをお持ちです。コードは使用されていません。プランの終了後に使ってください。',
-        'notPrepaid': 'このコードはここでは使えません。プランを選ぶときに使ってください。',
-        'notEligible': 'このコードはこのアカウントでは使えません。',
-        'rateLimited': '試行回数が多すぎます。後でもう一度お試しください。',
-        'other': '問題が発生しました。もう一度お試しください。',
-      },
-    );
+    String _temp0 = intl.Intl.selectLogic(reason, {
+      'invalid': 'このコードは無効です。確認してもう一度お試しください。',
+      'used': 'このコードはすでに使用されています。',
+      'expired': 'このコードは有効期限が切れています。',
+      'hasPlan': 'すでにプランをお持ちです。コードは使用されていません。プランの終了後に使ってください。',
+      'notPrepaid': 'このコードはここでは使えません。プランを選ぶときに使ってください。',
+      'notEligible': 'このコードはこのアカウントでは使えません。',
+      'rateLimited': '試行回数が多すぎます。後でもう一度お試しください。',
+      'other': '問題が発生しました。もう一度お試しください。',
+    });
     return '$_temp0';
   }
 
@@ -15658,7 +15413,8 @@ class AppLocalizationsJa extends AppLocalizations {
   String get permissionPrimingLocationTitle => '出来事があった場所を記録';
 
   @override
-  String get permissionPrimingLocationBody => 'Omiは会話ごとに場所を記録するので、後から場所で検索できます。この設定はいつでも設定から変更できます。';
+  String get permissionPrimingLocationBody =>
+      'Omiは位置情報を使用して、会話が行われた場所を記録し、AIとウェブ検索を利用して、チャットで天気や近くの場所などの現地に合わせた回答を提供します。この設定はいつでも「設定」から変更できます。';
 
   @override
   String get permissionPrimingLocationCta => '位置情報を許可';
@@ -15858,12 +15614,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String homeLockedTitle(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count件の録音が待機中',
-      one: '1件の録音が待機中',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count件の録音が待機中', one: '1件の録音が待機中');
     return '$_temp0';
   }
 
@@ -15875,12 +15626,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String homeOlderNotesTitle(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '以前のメモ$count件',
-      one: '以前のメモ1件',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '以前のメモ$count件', one: '以前のメモ1件');
     return '$_temp0';
   }
 
@@ -16658,12 +16404,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String yourDaysDayCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count日',
-      one: '1日',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count日', one: '1日');
     return '$_temp0';
   }
 
@@ -16698,67 +16439,37 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String activityLogTidiedPeople(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count人の人物を整理しました',
-      one: '1人の人物を整理しました',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count人の人物を整理しました', one: '1人の人物を整理しました');
     return '$_temp0';
   }
 
   @override
   String activityLogChangedMemories(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count件の記憶を更新しました',
-      one: '1件の記憶を更新しました',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count件の記憶を更新しました', one: '1件の記憶を更新しました');
     return '$_temp0';
   }
 
   @override
   String activityLogChangedTasks(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count件のタスクを更新しました',
-      one: '1件のタスクを更新しました',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count件のタスクを更新しました', one: '1件のタスクを更新しました');
     return '$_temp0';
   }
 
   @override
   String activityLogFixedTerms(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count件のスペルを修正しました',
-      one: '1件のスペルを修正しました',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count件のスペルを修正しました', one: '1件のスペルを修正しました');
     return '$_temp0';
   }
 
   @override
   String activityLogChangedConversations(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count件の会話を更新しました',
-      one: '1件の会話を更新しました',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count件の会話を更新しました', one: '1件の会話を更新しました');
     return '$_temp0';
   }
 
   @override
   String activityLogMadeChanges(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count件の変更を行いました',
-      one: '1件の変更を行いました',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count件の変更を行いました', one: '1件の変更を行いました');
     return '$_temp0';
   }
 
@@ -16791,12 +16502,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String phoneOnlyCardTitle(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'この電話のみの録音が$count件',
-      one: 'この電話のみの録音が1件',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: 'この電話のみの録音が$count件', one: 'この電話のみの録音が1件');
     return '$_temp0';
   }
 
@@ -16819,13 +16525,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String phoneOnlyDaysLeft(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '残り$count日',
-      one: '残り1日',
-      zero: '最終日',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '残り$count日', one: '残り1日', zero: '最終日');
     return '$_temp0';
   }
 
@@ -16858,12 +16558,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String activityLogMoreChanges(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '他$count件',
-      one: '他1件',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '他$count件', one: '他1件');
     return '$_temp0';
   }
 
@@ -17350,12 +17045,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String chatSourcesCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count件のソース',
-      one: '1件のソース',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count件のソース', one: '1件のソース');
     return '$_temp0';
   }
 
@@ -17475,12 +17165,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String phoneRecordingsSelected(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count件の録音を選択中',
-      one: '1件の録音を選択中',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count件の録音を選択中', one: '1件の録音を選択中');
     return '$_temp0';
   }
 
@@ -18178,23 +17863,13 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String processingAboutMinutes(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '約$count分',
-      one: '約$count分',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '約$count分', one: '約$count分');
     return '$_temp0';
   }
 
   @override
   String processingAboutHours(num count, String hours) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '約$hours時間',
-      one: '約$hours時間',
-    );
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '約$hours時間', one: '約$hours時間');
     return '$_temp0';
   }
 
@@ -18397,4 +18072,46 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get trialReminderNotificationTitle => 'Your Omi Pro free trial ends soon';
+
+  @override
+  String get batteryAfterFirstCharge => 'バッテリーは初回充電後に表示されます（約20〜30分）';
+
+  @override
+  String get batteryChargingFirstReading => 'バッテリー充電中 · 約20〜30分後に表示';
+
+  @override
+  String get batteryFirstChargeFullLabel => '満充電';
+
+  @override
+  String get batteryFirstChargeFullValue => '約45〜60分';
+
+  @override
+  String get batteryFirstChargeReliableLabel => '信頼できる測定値';
+
+  @override
+  String get batteryFirstChargeReliableValue => '充電器に約20〜30分';
+
+  @override
+  String get batteryFirstChargeSheetBody => 'Omiのバッテリー残量（%）は、初回充電後に信頼できる値になります。それまでは、不正確な数値が表示されないように隠しています。';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'バッテリーの測定値';
+
+  @override
+  String get batteryFirstChargeUnplugTip => '充電中は、Omiを一時的に充電器から外すまで、測定値が非表示のままになることがあります。';
+
+  @override
+  String get pairingEmptyBlue => '青いライトが点灯している場合は、Omiを別のスマートフォンから切断してください。';
+
+  @override
+  String get pairingEmptyRed => '赤いライトが点灯または点滅している場合は、OmiをiPhoneに近づけてください。';
+
+  @override
+  String get pairingEmptyWake => 'ライトが点灯しない場合は、Omiのボタンを一度押してください。それでも点かない場合は、充電してください。';
+
+  @override
+  String get useLocationInChat => 'チャットで位置情報を使用';
+
+  @override
+  String get useLocationInChatDesc => 'Omiチャットやウェブ検索で位置情報を共有し、天気や近くの場所などの現地に合わせた回答を取得します。';
 }

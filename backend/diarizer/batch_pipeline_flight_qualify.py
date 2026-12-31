@@ -1,4 +1,4 @@
-"""L4 enablement gate for BATCH_PIPELINE_FLIGHT_BATCHING_ENABLED.
+"""Offline L4 comparison of packed and serial inference.
 
 Paired run of the serial pyannote calls and the flight-packed path on the same
 waveforms, the production community-1 revision and the worker's batch pin.
