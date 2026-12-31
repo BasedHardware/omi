@@ -1,0 +1,27 @@
+{
+  "cases": [
+    {
+      "id": "wave9-ucc-desktop-admission",
+      "sha256": "32118cd068a5929f15e70780eb6894236d2893435390ab63d556b44086bc5c30"
+    },
+    {
+      "id": "wave9-ucc-desktop-promote",
+      "sha256": "2396dc93277d8c2d9dc08def803bc9c6111f4fd1d3f510ad80b540600c24bb68"
+    },
+    {
+      "id": "wave9-ucc-desktop-rollback",
+      "sha256": "65703365b9dc9565c5334efc0f117e8bdf8d2f2c8a406aa438b45bac952f03c1"
+    }
+  ],
+  "python": {
+    "commit": "483c30ee4c3f919e8d36f4c632aa348c1e11b6ab",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/desktop_update_channels.py": "9bc8fa1f445c586c88e24dfb1e930a31ce6cad54a3781de0b32c52798e17ca02",
+    "backend/database/redis_db.py": "c6b9608a34b1be4cc9bb1480cbf20fbe3bb6df7b18cd99bcec78d4e4f50af3f2",
+    "backend/routers/updates.py": "2f35af4ec9d088b81b6fe6838e125cf167656be74589f1d58c654a97666c195c"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave9-ucc-desktop"
+}

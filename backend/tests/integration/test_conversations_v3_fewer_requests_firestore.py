@@ -465,21 +465,23 @@ async def test_an_unchanged_conversation_with_a_tombstone_no_longer_parks_the_ac
 
 @pytest.mark.asyncio
 async def test_a_tombstoned_conversation_is_never_written(pair):
-    """The guarantee tombstone_check_written_rows keeps: a pass that would change a tombstoned conversation
-    is refused whole, exactly as in the baseline."""
+    """The guarantee tombstone_check_written_rows keeps: a tombstoned conversation is never rewritten,
+    and confirmed-deleted targets fed by pending recordings are omitted cleanly so the owner stops retrying."""
     pair.put(recording('live', live_start(), 4))
     await pair.step('first speech of a running capture')
     deleted = {arm: arm.conversation_of('live') for arm in pair.arms}
     for arm in pair.arms:
         tombstone(arm, deleted[arm])
     revisions = {arm: arm.coll.document(deleted[arm]).get().update_time for arm in pair.arms}
-    # More speech for the open conversation: the pass has to rewrite the tombstoned document.
+    # More speech for the open conversation: the pass omits the confirmed-deleted target without writing it.
     pair.patch('live', lambda doc: more_speech(doc, 3))
     old, new = await pair.step('more speech for a tombstoned open conversation')
-    assert old['result'] == new['result'] == 'blocked'
-    assert pair.new.state()['lease']['v3_blocked_reason'] == 'target_deleted'
+    assert old['result'] == new['result'] == 'committed'
     for arm in pair.arms:
         assert arm.coll.document(deleted[arm]).get().update_time == revisions[arm]
+        rec = arm.coll.document('live').get().to_dict() or {}
+        assert rec.get('v3_pending') is False
+        assert deleted[arm] in (rec.get('v3_target_deleted') or [])
 
 
 @pytest.mark.parametrize(

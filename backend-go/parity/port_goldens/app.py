@@ -578,8 +578,12 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
 
                 stack.enter_context(patch.dict(os.environ, LOCAL_DEVELOPMENT='false'))
                 stack.enter_context(patch.object(auth, 'verify_id_token', side_effect=auth.InvalidIdTokenError('fixture')))
-            if unit == 'developer-keys':
+            if unit in ('developer-keys', 'developer-key-writes'):
                 from firebase_admin import auth
+
+                if unit == 'developer-key-writes' and when['method'] == 'POST':
+                    # With testing/cryptotest seed 7, apid draws the request ID before the key.
+                    stack.enter_context(patch('secrets.token_hex', return_value='04427c9053d9a667be544c14e69fa482'))
 
                 def fixture_identity(token):
                     if token != 'fixture-uid-test-w1':

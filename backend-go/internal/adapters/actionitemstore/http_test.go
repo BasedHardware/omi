@@ -48,22 +48,26 @@ type api struct {
 }
 
 type options struct {
-	search      []string
-	refuseStale bool
-	throttle    bool
-	links       error
+	maxDocuments int
+	search       []string
+	refuseStale  bool
+	throttle     bool
+	links        error
 }
 
 func serve(t *testing.T, opts options) api {
 	t.Helper()
 	b := open(t)
+	if opts.maxDocuments == 0 {
+		opts.maxDocuments = 25000
+	}
 	unit, err := actionitems.Unit(actionitems.Ports{
 		Reader: b.store, Conversations: b.store, Writer: b.store, Cache: b.store, Shares: b.store,
 		Search: searchIndex{ids: opts.search}, Directory: directory{}, Throttle: hotClients{refuse: opts.throttle},
 		Links: links{err: opts.links},
 	}, actionitems.Config{
 		Clock: clock.Fixed{T: b.now}, ShareBaseURL: "https://h.omi.me", ListBudget: 24 * time.Second,
-		ListMaxDocuments: 25000, RefuseStaleClient: opts.refuseStale,
+		ListMaxDocuments: opts.maxDocuments, RefuseStaleClient: opts.refuseStale,
 	})
 	if err != nil {
 		t.Fatal(err)
