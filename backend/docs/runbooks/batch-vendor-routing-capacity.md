@@ -650,11 +650,23 @@ recordings never enter.
 New audio skips the lane (`omi_go_batch_cohere_decisions_total`) while no worker has pulled for 2 minutes
 (`unhealthy`), after 5 failures in a row for 5 minutes (`breaker`), or while a chunk has waited 2.5 minutes (`backlog`).
 
-**Turn on.** 1. Install migration 030 by hand. 2. Roll every workerd pod to this build after it, because a pod checks
-for the migration at start. 3. Create `batch-cohere-pool` (g2-standard-8, one L4, 1 to 2 nodes, taint
-`omi.ai/batch-cohere=true:NoSchedule`). 4. Deploy the monitoring scrape and the adapter rules. 5. Install the release
-`prod-omi-batch-pipeline-worker-cohere` with `prod_omi_batch-pipeline-worker_cohere_values.yaml` and the qualified
-image digest. 6. Add owners to the rule.
+**Turn on.** Release owns these steps. Keep the rule inactive until the worker is ready.
+
+1. Review the migration plan and outstanding manual migrations. Apply `030_cohere_route.sql` with
+   the merged build's manual `workerd migrate` path and verify the checksum in `schema_sessionstore`.
+   The additive installer skips it. Do not run the SQL alone.
+2. Roll every workerd pod after migration. Each checks for 030 at startup. Verify running image digests.
+3. Create `batch-cohere-pool` (g2-standard-8, one L4 per node, 1 to 2 nodes, taint
+   `omi.ai/batch-cohere=true:NoSchedule`). Install the two scrape jobs, adapter rules and alerts.
+4. Dispatch `gcp_diarizer.yml` in standard mode with service `batch-pipeline-worker-cohere` and the
+   merged SHA. For development set the environment variable `COHERE_DEV_WORKERD_URL` in GitHub to
+   the HTTPS origin of the dev intake. Use synthetic audio. Verify MPS, startup, health, CJK clocks,
+   peak memory, a failed request returning to its vendor and scale-up before production.
+5. Dispatch for prod. Verify the running image ID matches the published worker digest, probes on
+   port 8080 pass, the worker pulls only Cohere and both HPA metrics have samples. Port 8000 is pod-local.
+6. Allowlist canary owners before expanding the percentage. For each of ja, ko, zh, ar and vi check
+   admission, completion, readable speaker segments, fallback and queue age. Check silence and excluded
+   languages stay out. Stop and deactivate on missing speech, wrong-route claims or invalid clocks.
 
 **Turn off.** Deactivate the rule. Admission stops and the queue moves to the vendors within about a minute. Setting
 the rule to 0% only stops admission. Work a GPU holds finishes there.
