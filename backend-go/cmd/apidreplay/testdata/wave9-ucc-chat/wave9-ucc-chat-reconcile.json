@@ -1,0 +1,164 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-w1/messages/a": {
+        "fields": {
+          "chat_session_id": {
+            "stringValue": "a"
+          },
+          "created_at": {
+            "timestampValue": "2026-01-01T08:00:00Z"
+          },
+          "id": {
+            "stringValue": "a"
+          },
+          "plugin_id": {
+            "nullValue": null
+          },
+          "sender": {
+            "stringValue": "ai"
+          },
+          "text": {
+            "stringValue": "Message a"
+          },
+          "type": {
+            "stringValue": "text"
+          }
+        }
+      },
+      "users/uid-test-w1/messages/b": {
+        "fields": {
+          "chat_session_id": {
+            "stringValue": "b"
+          },
+          "created_at": {
+            "timestampValue": "2026-01-01T08:00:00Z"
+          },
+          "id": {
+            "stringValue": "b"
+          },
+          "plugin_id": {
+            "nullValue": null
+          },
+          "sender": {
+            "stringValue": "ai"
+          },
+          "text": {
+            "stringValue": "Message b"
+          },
+          "type": {
+            "stringValue": "text"
+          }
+        }
+      },
+      "users/uid-test-w1/messages/c": {
+        "fields": {
+          "chat_session_id": {
+            "stringValue": "c"
+          },
+          "created_at": {
+            "timestampValue": "2026-01-01T08:00:00Z"
+          },
+          "id": {
+            "stringValue": "c"
+          },
+          "plugin_id": {
+            "nullValue": null
+          },
+          "sender": {
+            "stringValue": "ai"
+          },
+          "text": {
+            "stringValue": "Message c"
+          },
+          "type": {
+            "stringValue": "text"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave9-ucc-chat-reconcile",
+  "normalize": [],
+  "python": {
+    "commit": "158e03969376d584123a7277101e6f974614f76c",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave9-ucc-chat.reconcile"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "has_more": false,
+      "messages": [
+        {
+          "app_id": null,
+          "chart_data": null,
+          "chat_session_id": "b",
+          "client_message_id": null,
+          "content_blocks": [],
+          "created_at": "2026-01-01T08:00:00Z",
+          "data_protection_level": null,
+          "evidence": null,
+          "files": [],
+          "files_id": [],
+          "from_external_integration": false,
+          "id": "b",
+          "journal_revision": null,
+          "langsmith_run_id": null,
+          "memories": [],
+          "memories_id": [],
+          "message_source": null,
+          "metadata": null,
+          "plugin_id": null,
+          "prompt_commit": null,
+          "prompt_name": null,
+          "rating": null,
+          "report_reason": null,
+          "reported": false,
+          "sender": "ai",
+          "session_id": null,
+          "text": "Message b",
+          "type": "text"
+        }
+      ],
+      "next_cursor": "b"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "wave9-ucc-chat",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v2/desktop/messages/reconcile",
+    "query": [
+      [
+        "session_id",
+        "b"
+      ]
+    ]
+  }
+}
