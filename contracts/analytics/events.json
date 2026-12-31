@@ -740,7 +740,8 @@
             "unfinished",
             "blocked",
             "failed",
-            "completed"
+            "completed",
+            "scan_failed"
           ]
         },
         "peripheralsSeen": {
