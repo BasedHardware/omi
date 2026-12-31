@@ -438,34 +438,6 @@ def get_profile_audio_bytes(uid: str) -> Optional[bytes]:
         return None
 
 
-def delete_additional_profile_audio(uid: str, file_name: str) -> None:
-    bucket = _get_speech_profiles_bucket()
-    if bucket is None:
-        return
-
-    blob = bucket.blob(f'{uid}/additional_profile_recordings/{file_name}')
-    if blob.exists():
-        logger.info(f'delete_additional_profile_audio deleting {file_name}')
-        blob.delete()
-
-
-def get_additional_profile_recordings(uid: str, download: bool = False) -> List[str]:
-    bucket = _get_speech_profiles_bucket()
-    if bucket is None:
-        return []
-
-    blobs = bucket.list_blobs(prefix=f'{uid}/additional_profile_recordings/')
-    if download:
-        paths: List[str] = []
-        for blob in blobs:
-            file_path = f'_temp/{uid}_{blob.name.split("/")[-1]}'
-            blob.download_to_filename(file_path)
-            paths.append(file_path)
-        return paths
-
-    return [_get_signed_url(blob, 60) for blob in blobs]
-
-
 # ********************************************
 # ************* PEOPLE PROFILES **************
 # ********************************************

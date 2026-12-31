@@ -8,8 +8,6 @@ from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 
 from config.client_telemetry import (
     TelemetryContractError,
@@ -32,10 +30,8 @@ from database.client_telemetry import (
     query_is_stale,
     seal_day,
 )
-from routers import client_telemetry as telemetry_router
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.fixtures.telemetry_memory_firestore import TelemetryMemoryFirestore
-from utils.other.endpoints import get_current_user_uid
 
 NOW = datetime(2026, 10, 12, 12, 0, tzinfo=timezone.utc)
 OWNER = "owner-a"
@@ -527,74 +523,6 @@ def test_fixture_query_shape_is_stable():
     golden_path = FIXTURES / "query_response.json"
     golden = json.loads(golden_path.read_text())
     assert response == golden
-
-
-def _app(owner: str | None):
-    app = FastAPI()
-    app.include_router(telemetry_router.router)
-    if owner is not None:
-        app.dependency_overrides[get_current_user_uid] = lambda: owner
-    return app
-
-
-def test_enroll_channel_serializes_the_persisted_timestamp(monkeypatch):
-    db = TelemetryMemoryFirestore()
-    key = "test-admin-key-value-0123456789"
-    monkeypatch.setattr(store, "get_firestore_client", lambda: db)
-    monkeypatch.setenv("ADMIN_KEY", key)
-
-    with TestClient(_app(None)) as client:
-        response = client.post(
-            "/v1/telemetry/client/ops/enroll-channel",
-            json={"owner": OWNER, "channel": "beta"},
-            headers={"X-Admin-Key": key},
-        )
-
-    assert response.status_code == 200
-    body = response.json()
-    stored = db.read_committed((store.ROSTER, OWNER))
-    assert body["owner"] == OWNER
-    assert body["channel"] == stored["channel"] == "beta"
-    assert datetime.fromisoformat(body["updated_at"]) == stored["updated_at"]
-
-
-def test_http_auth_size_and_admin_gate(monkeypatch):
-    db = TelemetryMemoryFirestore()
-    monkeypatch.setattr(store, "get_firestore_client", lambda: db)
-    monkeypatch.setenv("ADMIN_KEY", "test-admin-key-value-0123456789")
-    authed = TestClient(_app(OWNER))
-    # Route uses the real wall clock; stamp the fixture within MAX_EVENT_AGE.
-    fresh = (datetime.now(timezone.utc) - timedelta(minutes=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    payload = _batch(_upload(E1, "started"))
-    payload["observations"][0]["occurred_at"] = fresh
-    created = authed.post("/v1/telemetry/client/batches", json=payload)
-    assert created.status_code == 200
-    body = created.json()
-    assert body["accepted_count"] == 1 and body["duplicate_count"] == 0
-    assert set(body) == {"schema_version", "batch_id", "accepted_count", "duplicate_count"}
-
-    anonymous = TestClient(_app(None))
-    assert anonymous.post("/v1/telemetry/client/batches", json=payload).status_code == 401
-
-    oversized = authed.post("/v1/telemetry/client/batches", content=b"{" + b"x" * (128 * 1024))
-    assert oversized.status_code == 413
-    assert oversized.json()["detail"]["code"] == "telemetry_too_large"
-
-    user = authed.get("/v1/telemetry/client/aggregates", params={"days": 1, "channel": "production"})
-    assert user.status_code == 403
-    admin = authed.get(
-        "/v1/telemetry/client/aggregates",
-        params={"days": 1, "channel": "production"},
-        headers={"X-Admin-Key": "test-admin-key-value-0123456789"},
-    )
-    assert admin.status_code == 200
-    assert admin.json()["available"] is False
-    wrong = authed.get(
-        "/v1/telemetry/client/aggregates",
-        params={"days": 1, "channel": "production"},
-        headers={"X-Admin-Key": "nope"},
-    )
-    assert wrong.status_code == 403
 
 
 def test_router_is_registered_on_the_backend_app():

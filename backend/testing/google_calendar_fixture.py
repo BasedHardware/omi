@@ -31,7 +31,7 @@ if __name__ == '__main__':
 
 from database import google_calendar_preferences as preferences
 from routers import google_calendar as routes
-from routers import integrations as integration_routes
+from database import users as users_db
 from utils.retrieval.tools import google_utils
 
 
@@ -96,7 +96,11 @@ async def calendar_fixture(uid: str = 'calendar-qa', project: str = 'demo-omi-ca
 
     @app.get('/v1/integrations/google_calendar')
     def google_status():
-        return integration_routes.get_integration('google_calendar', uid=state['uid'])
+        return {
+            'app_key': 'google_calendar',
+            'connected': state['connected'],
+            'read_selection_configured': bool(preferences.get_selections(state['uid'])),
+        }
 
     @app.get('/v1/integrations/google_calendar/oauth-url')
     def local_consent_url(request: Request):
@@ -125,7 +129,7 @@ async def calendar_fixture(uid: str = 'calendar-qa', project: str = 'demo-omi-ca
     async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as google:
         with (
             patch.object(
-                integration_routes.users_db,
+                users_db,
                 'get_integration',
                 lambda *_: {
                     'connected': state['connected'],

@@ -32,7 +32,6 @@ MODULES_THAT_MUST_NOT_OBSERVE_GAUGE = (
     'backend/utils/task_intelligence/candidate_service.py',
     'backend/database/candidate_integration_outbox.py',
     'backend/database/chat_first_intents.py',
-    'backend/routers/chat_first.py',
     'backend/utils/other/notifications.py',
     'backend/utils/task_intelligence/workstream_association.py',
     'backend/database/frame_requests.py',

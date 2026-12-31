@@ -344,3 +344,37 @@ def test_read_and_hosted_mcp_deletion_holds():
     }
     missing = held - _deployed_operations()
     assert not missing, f'Python deletions awaiting individual clearance on SCA-10339: {sorted(missing)}'
+
+
+def test_sca_10339_partial_router_retirements():
+    operations = _deployed_operations()
+    retired = {
+        ('DELETE', '/v1/integrations/{app_key}'),
+        ('DELETE', '/v3/speech-profile/expand'),
+        ('GET', '/v1/integrations/{app_key}'),
+        ('GET', '/v1/integrations/{app_key}/oauth-url'),
+        ('GET', '/v1/telemetry/client/aggregates'),
+        ('GET', '/v2/integrations/{app_key}/callback'),
+        ('GET', '/v3/speech-profile'),
+        ('GET', '/v3/speech-profile/expand'),
+        ('GET', '/v3/speech-profile/status'),
+        ('GET', '/v4/speech-profile'),
+        ('POST', '/v1/chat-first/blocks/validate'),
+        ('POST', '/v1/chat/deferrals'),
+        ('POST', '/v1/chat/materialize-prompts'),
+        ('POST', '/v1/telemetry/client/batches'),
+        ('POST', '/v1/telemetry/client/ops/enroll-channel'),
+        ('POST', '/v1/telemetry/client/ops/purge-expired'),
+        ('POST', '/v1/telemetry/home-rows'),
+        ('POST', '/v2/chat/materialize-prompts'),
+        ('PUT', '/v1/integrations/apple-health/sync'),
+        ('PUT', '/v1/integrations/{app_key}'),
+    }
+    retained = {
+        ('GET', '/v3/speech-profile/stt-availability'),
+        ('POST', '/v1/connectors/synthesize'),
+        ('POST', '/v1/telemetry/client/ops/seal-day'),
+        ('POST', '/v3/upload-audio'),
+    }
+    assert not retired & operations
+    assert retained <= operations

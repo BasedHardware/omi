@@ -24,7 +24,6 @@ backend-main:http:DELETE:/v1/folders/{folder_id}
 backend-main:http:DELETE:/v1/goals/{goal_id}
 backend-main:http:DELETE:/v1/import/jobs/{job_id}
 backend-main:http:DELETE:/v1/import/limitless/conversations
-backend-main:http:DELETE:/v1/integrations/{app_key}
 backend-main:http:DELETE:/v1/joan/{memory_id}/followup-question
 backend-main:http:DELETE:/v1/knowledge-graph
 backend-main:http:DELETE:/v1/mcp/action-items/{action_item_id}
@@ -124,8 +123,6 @@ backend-main:http:GET:/v1/goals/{goal_id}/history
 backend-main:http:GET:/v1/health
 backend-main:http:GET:/v1/import/jobs
 backend-main:http:GET:/v1/import/jobs/{job_id}
-backend-main:http:GET:/v1/integrations/{app_key}
-backend-main:http:GET:/v1/integrations/{app_key}/oauth-url
 backend-main:http:GET:/v1/knowledge-graph
 backend-main:http:GET:/v1/mcp/action-items
 backend-main:http:GET:/v1/mcp/action-items/search
@@ -210,12 +207,10 @@ backend-main:http:GET:/v2/integrations/todoist/callback
 backend-main:http:GET:/v2/integrations/{app_id}/conversations
 backend-main:http:GET:/v2/integrations/{app_id}/memories
 backend-main:http:GET:/v2/integrations/{app_id}/tasks
-backend-main:http:GET:/v2/integrations/{app_key}/callback
 backend-main:http:GET:/v2/messages
 backend-main:http:GET:/v2/messages/shared/{token}
 backend-main:http:GET:/v3/memories
 backend-main:http:GET:/v3/memories/review-queue
-backend-main:http:GET:/v3/speech-profile
 backend-main:http:HEAD:/.well-known/oauth-authorization-server
 backend-main:http:HEAD:/.well-known/oauth-protected-resource
 backend-main:http:HEAD:/.well-known/oauth-protected-resource/v1/mcp/sse
@@ -424,8 +419,6 @@ backend-main:http:POST:/v3/memories/{memory_id}/review
 backend-main:http:POST:/v3/memory-imports/batch
 backend-main:http:POST:/v3/upload-audio
 backend-main:http:PUT:/v1/announcements/{announcement_id}
-backend-main:http:PUT:/v1/integrations/apple-health/sync
-backend-main:http:PUT:/v1/integrations/{app_key}
 backend-main:http:PUT:/v1/task-integrations/default
 backend-main:http:PUT:/v1/task-integrations/{app_key}
 backend-main:http:PUT:/v1/users/preferences/app

@@ -8,7 +8,6 @@ users with older, actively-used profiles to be re-prompted to
 """
 
 import inspect
-from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from utils.other import storage as storage_mod
@@ -43,8 +42,3 @@ class TestGetUserHasSpeechProfile:
         """Guard against reintroducing an expiry knob on the existence check."""
         params = inspect.signature(storage_mod.get_user_has_speech_profile).parameters
         assert list(params) == ["uid"]
-
-    def test_endpoint_does_not_pass_age_cutoff(self):
-        """The /v3/speech-profile router must not filter profiles by age (#5128)."""
-        router_src = Path(storage_mod.__file__).parents[2] / "routers" / "speech_profile.py"
-        assert "max_age_days" not in router_src.read_text(encoding="utf-8")

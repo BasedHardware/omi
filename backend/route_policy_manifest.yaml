@@ -1109,30 +1109,6 @@ routes:
       owner: backend
   - route_type: http
     method: GET
-    path: /v3/speech-profile/status
-    policy:
-      review_status: reviewed
-      auth:
-        mechanisms:
-          - firebase_id_token
-          - admin_key_uid_prefix
-        placement: dependency
-        scopes: []
-      byok: validated_when_headers_present
-      rate_limit:
-        policy_name: none
-        key_subject: none
-        enforcement: none
-        placement: none
-      timeout_class: default_method
-      surface: first_party_app
-      visibility: first_party
-      data_domain: user_profile
-      deprecation:
-        state: active
-      owner: backend
-  - route_type: http
-    method: GET
     path: /v3/speech-profile/stt-availability
     policy:
       review_status: reviewed
@@ -1833,108 +1809,12 @@ routes:
       owner: backend
   - route_type: http
     method: POST
-    path: /v1/chat-first/blocks/validate
-    policy:
-      review_status: reviewed
-      auth:
-        mechanisms:
-          - firebase_id_token
-          - admin_key_uid_prefix
-        placement: dependency
-        scopes: []
-      byok: validated_when_headers_present
-      rate_limit:
-        policy_name: none
-        key_subject: none
-        enforcement: none
-        placement: none
-      timeout_class: default_method
-      surface: first_party_app
-      visibility: first_party
-      data_domain: unknown
-      deprecation:
-        state: active
-      owner: backend
-  - route_type: http
-    method: POST
-    path: /v1/chat/materialize-prompts
-    policy:
-      review_status: reviewed
-      auth:
-        mechanisms:
-          - firebase_id_token
-          - admin_key_uid_prefix
-        placement: dependency
-        scopes: []
-      byok: validated_when_headers_present
-      rate_limit:
-        policy_name: none
-        key_subject: none
-        enforcement: none
-        placement: none
-      timeout_class: default_method
-      surface: first_party_app
-      visibility: first_party
-      data_domain: unknown
-      deprecation:
-        state: active
-      owner: backend
-  - route_type: http
-    method: POST
     path: /v1/chat/receipts/{receipt_id}/undo
     policy:
       review_status: reviewed
       auth:
         mechanisms:
           - firebase_id_token
-        placement: dependency
-        scopes: []
-      byok: validated_when_headers_present
-      rate_limit:
-        policy_name: none
-        key_subject: none
-        enforcement: none
-        placement: none
-      timeout_class: default_method
-      surface: first_party_app
-      visibility: first_party
-      data_domain: unknown
-      deprecation:
-        state: active
-      owner: backend
-  - route_type: http
-    method: POST
-    path: /v1/chat/deferrals
-    policy:
-      review_status: reviewed
-      auth:
-        mechanisms:
-          - firebase_id_token
-          - admin_key_uid_prefix
-        placement: dependency
-        scopes: []
-      byok: validated_when_headers_present
-      rate_limit:
-        policy_name: none
-        key_subject: none
-        enforcement: none
-        placement: none
-      timeout_class: default_method
-      surface: first_party_app
-      visibility: first_party
-      data_domain: unknown
-      deprecation:
-        state: active
-      owner: backend
-  - route_type: http
-    method: POST
-    path: /v2/chat/materialize-prompts
-    policy:
-      review_status: reviewed
-      auth:
-        mechanisms:
-          - firebase_id_token
-          - admin_key_uid_prefix
         placement: dependency
         scopes: []
       byok: validated_when_headers_present
@@ -4373,77 +4253,6 @@ routes:
       owner: backend
   - route_type: http
     method: POST
-    path: /v1/telemetry/home-rows
-    policy:
-      review_status: reviewed
-      auth:
-        mechanisms:
-          - firebase_id_token
-          - admin_key_uid_prefix
-        placement: dependency
-        scopes: []
-      byok: not_applicable
-      rate_limit:
-          policy_name: none
-          key_subject: none
-          enforcement: none
-          placement: none
-      timeout_class: default_method
-      surface: first_party_app
-      visibility: first_party
-      data_domain: metrics
-      deprecation:
-        state: active
-      owner: backend
-  - route_type: http
-    method: POST
-    path: /v1/telemetry/client/batches
-    policy:
-      review_status: reviewed
-      auth:
-        mechanisms:
-          - firebase_id_token
-          - admin_key_uid_prefix
-        placement: dependency
-        scopes: []
-      byok: not_applicable
-      rate_limit:
-          policy_name: client_telemetry:batches
-          key_subject: uid
-          enforcement: fail_closed
-          placement: handler
-      timeout_class: default_method
-      surface: first_party_app
-      visibility: first_party
-      data_domain: metrics
-      deprecation:
-        state: active
-      owner: backend
-  - route_type: http
-    method: GET
-    path: /v1/telemetry/client/aggregates
-    policy:
-      review_status: reviewed
-      auth:
-        mechanisms:
-          - admin_key
-        placement: handler
-        scopes: []
-      byok: not_applicable
-      rate_limit:
-          policy_name: none
-          key_subject: none
-          enforcement: none
-          placement: none
-      timeout_class: default_method
-      surface: admin
-      visibility: admin
-      data_domain: metrics
-      deprecation:
-        state: active
-      owner: backend
-  - route_type: http
-    method: POST
     path: /v1/telemetry/client/ops/seal-day
     policy:
       review_status: reviewed
@@ -4464,53 +4273,6 @@ routes:
       data_domain: metrics
       deprecation:
         state: active
-      owner: backend
-  - route_type: http
-    method: POST
-    path: /v1/telemetry/client/ops/purge-expired
-    policy:
-      review_status: reviewed
-      auth:
-        mechanisms:
-          - admin_key
-        placement: handler
-        scopes: []
-      byok: not_applicable
-      rate_limit:
-          policy_name: none
-          key_subject: none
-          enforcement: none
-          placement: none
-      timeout_class: default_method
-      surface: admin
-      visibility: admin
-      data_domain: metrics
-      deprecation:
-        state: active
-      owner: backend
-  - route_type: http
-    method: POST
-    path: /v1/telemetry/client/ops/enroll-channel
-    policy:
-      review_status: reviewed
-      auth:
-        mechanisms:
-          - admin_key
-        placement: handler
-        scopes: []
-      byok: not_applicable
-      rate_limit:
-          policy_name: none
-          key_subject: none
-          enforcement: none
-          placement: none
-      timeout_class: default_method
-      surface: admin
-      visibility: admin
-      data_domain: metrics
-      deprecation:
-        state: active
-
       owner: backend
   - {route_type: http, method: POST, path: /v2/batch-pipeline/pull, policy: {review_status: reviewed, auth: {mechanisms: [service_oidc], placement: dependency, scopes: []}, byok: not_applicable, rate_limit: {policy_name: none, key_subject: none, enforcement: none, placement: none}, timeout_class: sync_job, surface: internal_task, visibility: internal, data_domain: sync_audio, deprecation: {state: active}, owner: backend}}
   - {route_type: http, method: POST, path: /v2/batch-pipeline/heartbeat, policy: {review_status: reviewed, auth: {mechanisms: [service_oidc], placement: dependency, scopes: []}, byok: not_applicable, rate_limit: {policy_name: none, key_subject: none, enforcement: none, placement: none}, timeout_class: sync_job, surface: internal_task, visibility: internal, data_domain: sync_audio, deprecation: {state: active}, owner: backend}}
@@ -4657,6 +4419,3 @@ routes:
   - {route_type: http, method: POST, path: /__internal/drain, policy: {review_status: reviewed, auth: {mechanisms: [public], placement: handler, scopes: []}, byok: not_applicable, rate_limit: {policy_name: none, key_subject: none, enforcement: none, placement: none}, timeout_class: default_method, surface: internal_control_plane, visibility: internal, data_domain: unknown, deprecation: {state: active}, owner: backend}}
   - {"route_type":"http","method":"DELETE","path":"/v1/users/people/{person_id}","policy":{"review_status":"reviewed","auth":{"mechanisms":["firebase_id_token","admin_key_uid_prefix"],"placement":"dependency","scopes":[]},"byok":"validated_when_headers_present","rate_limit":{"policy_name":"none","key_subject":"none","enforcement":"none","placement":"none"},"timeout_class":"default_method","surface":"first_party_app","visibility":"first_party","data_domain":"user_profile","deprecation":{"state":"active"},"owner":"backend"}}
   - {"route_type":"http","method":"DELETE","path":"/v1/users/people/{person_id}/speech-samples/{sample_index}","policy":{"review_status":"reviewed","auth":{"mechanisms":["firebase_id_token","admin_key_uid_prefix"],"placement":"dependency","scopes":[]},"byok":"validated_when_headers_present","rate_limit":{"policy_name":"none","key_subject":"none","enforcement":"none","placement":"none"},"timeout_class":"default_method","surface":"first_party_app","visibility":"first_party","data_domain":"user_profile","deprecation":{"state":"active"},"owner":"backend"}}
-  - {"route_type":"http","method":"DELETE","path":"/v3/speech-profile/expand","policy":{"review_status":"reviewed","auth":{"mechanisms":["firebase_id_token","admin_key_uid_prefix"],"placement":"dependency","scopes":[]},"byok":"validated_when_headers_present","rate_limit":{"policy_name":"none","key_subject":"none","enforcement":"none","placement":"none"},"timeout_class":"default_method","surface":"first_party_app","visibility":"first_party","data_domain":"user_profile","deprecation":{"state":"active"},"owner":"backend"}}
-  - {"route_type":"http","method":"GET","path":"/v3/speech-profile/expand","policy":{"review_status":"reviewed","auth":{"mechanisms":["firebase_id_token","admin_key_uid_prefix"],"placement":"dependency","scopes":[]},"byok":"validated_when_headers_present","rate_limit":{"policy_name":"none","key_subject":"none","enforcement":"none","placement":"none"},"timeout_class":"default_method","surface":"first_party_app","visibility":"first_party","data_domain":"user_profile","deprecation":{"state":"active"},"owner":"backend"}}
-  - {"route_type":"http","method":"GET","path":"/v4/speech-profile","policy":{"review_status":"reviewed","auth":{"mechanisms":["firebase_id_token","admin_key_uid_prefix"],"placement":"dependency","scopes":[]},"byok":"validated_when_headers_present","rate_limit":{"policy_name":"none","key_subject":"none","enforcement":"none","placement":"none"},"timeout_class":"default_method","surface":"first_party_app","visibility":"first_party","data_domain":"user_profile","deprecation":{"state":"active"},"owner":"backend"}}
