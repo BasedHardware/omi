@@ -91,7 +91,9 @@ def test_plan_apply_rerun_restore(cleanup, tmp_path, capsys):
     assert all(uid in output for uid in before)
     assert not api.writes and not backup.exists()
     cleanup.run(api, 'apply', backup, SHA, '1')
-    assert json.loads(backup.read_text())['boards'] == before and not api.writes
+    with backup.open() as stream:
+        assert json.load(stream)['boards'] == before
+    assert not api.writes
     cleanup.run(api, 'apply', backup, SHA, '1', commit=True)
     assert before.keys() - api.boards.keys() == {'fedizdcosu1oga', 'your_custom_uid_X0dfg'}
     assert {uid: entry['meta']['folderUid'] for uid, entry in api.boards.items()} == cleanup.DESTINATIONS
