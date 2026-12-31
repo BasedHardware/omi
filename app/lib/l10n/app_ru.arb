@@ -4894,7 +4894,7 @@
     "localAudioKeepDays": "{days} дней",
     "permissionPrimingNotificationsSample": "Ваш разговор с Sam: 3 дальнейших действия для отправки",
     "pairingConnectFailed": "Не удалось подключиться. Проверьте, что индикатор горит красным и устройство находится рядом с телефоном, или выберите другое устройство.",
-    "permissionPrimingLocationBody": "Omi отмечает место каждого разговора, чтобы позже вы могли найти его по месту. Это можно изменить в настройках в любое время.",
+    "permissionPrimingLocationBody": "Omi использует ваше местоположение, чтобы отмечать, где проходили разговоры, и давать в чате локальные ответы (например, о погоде и местах рядом) с помощью ИИ и веб-поиска. Вы можете изменить это в любой момент в Настройках.",
     "firstMemoryListeningDevice": "Слушаем через Omi",
     "deviceOnboardingEndConversationSaved": "Сохранено. Начат новый разговор.",
     "permissionPrimingNotificationsCta": "Разрешить уведомления",
@@ -5587,5 +5587,7 @@
     "batteryFirstChargeReliableValue": "Около 20–30 минут на зарядке",
     "batteryFirstChargeFullLabel": "Полная зарядка",
     "batteryFirstChargeFullValue": "Около 45–60 минут",
-    "batteryFirstChargeUnplugTip": "Во время зарядки показания могут оставаться скрытыми, пока вы ненадолго не снимете Omi с зарядки."
+    "batteryFirstChargeUnplugTip": "Во время зарядки показания могут оставаться скрытыми, пока вы ненадолго не снимете Omi с зарядки.",
+    "useLocationInChat": "Использовать местоположение в чате",
+    "useLocationInChatDesc": "Делитесь своим местоположением с чатом Omi и веб-поиском, чтобы получать локальные ответы, например о погоде и местах рядом."
 }

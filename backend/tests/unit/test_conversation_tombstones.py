@@ -12,6 +12,7 @@ from itertools import islice
 import os
 from pathlib import Path
 from types import SimpleNamespace, MethodType
+from typing import Any, Callable
 from unittest.mock import MagicMock, AsyncMock
 
 from fastapi import HTTPException, Response
@@ -178,7 +179,7 @@ class EqualityQuery:
             yield SimpleNamespace(reference=ref)
 
 
-def function(path, name, namespace):
+def function(path, name, namespace: dict[str, Any]) -> Callable[..., Any]:
     if path == 'routers/conversations.py' and name == 'delete_conversation':
         namespace['GoogleAPICallError'] = GoogleAPICallError
         namespace['Headers'] = Headers
@@ -241,7 +242,8 @@ def test_tombstone_contains_only_identity_and_point_lookup_is_owner_scoped(store
     row = store.rows['users/u/deleted_conversations/c']
     times = {'deleted_at', 'created_at', 'started_at'}
     fields = {'conversation_id', 'client_session_id', 'erases_voice_samples', 'delete_scope', 'recording_claimants'}
-    assert set(row) == fields | times
+    assert set(row) == fields | times | {'review_history_excluded'}
+    assert row['review_history_excluded'] is True
     assert row['recording_claimants'] == []
     assert row['started_at'] == 'original-start'
     assert row['client_session_id'] == 'session'
@@ -746,11 +748,11 @@ def test_developer_delete_purges_prompt_evidence_audio_screen_frames_and_vectors
     """#22997: the Developer API delete must not leave audio, photos, screen frames,
     and vectors behind the way a raw ``delete_conversation_with_sync_sources``
     call does."""
-    storage = AutoMockModule('utils.other.storage')
-    screen_frames = AutoMockModule('utils.screen_frames.store')
-    frame_evidence = AutoMockModule('services.conversation_frame_evidence')
-    legal_holds = AutoMockModule('database.legal_holds')
-    batch_purge = AutoMockModule('utils.conversations.deletion_batch_purge')
+    storage: Any = AutoMockModule('utils.other.storage')
+    screen_frames: Any = AutoMockModule('utils.screen_frames.store')
+    frame_evidence: Any = AutoMockModule('services.conversation_frame_evidence')
+    legal_holds: Any = AutoMockModule('database.legal_holds')
+    batch_purge: Any = AutoMockModule('utils.conversations.deletion_batch_purge')
 
     legal_holds.DestructiveGateTakeover = DestructiveGateTakeover
     legal_holds.DestructiveOperationInProgress = DestructiveOperationInProgress
@@ -805,11 +807,11 @@ def test_developer_delete_purges_prompt_evidence_audio_screen_frames_and_vectors
 
 
 def test_developer_delete_commits_tombstone_before_cleanup_failure(store, monkeypatch):
-    storage = AutoMockModule('utils.other.storage')
-    screen_frames = AutoMockModule('utils.screen_frames.store')
-    frame_evidence = AutoMockModule('services.conversation_frame_evidence')
-    legal_holds = AutoMockModule('database.legal_holds')
-    batch_purge = AutoMockModule('utils.conversations.deletion_batch_purge')
+    storage: Any = AutoMockModule('utils.other.storage')
+    screen_frames: Any = AutoMockModule('utils.screen_frames.store')
+    frame_evidence: Any = AutoMockModule('services.conversation_frame_evidence')
+    legal_holds: Any = AutoMockModule('database.legal_holds')
+    batch_purge: Any = AutoMockModule('utils.conversations.deletion_batch_purge')
 
     legal_holds.DestructiveGateTakeover = DestructiveGateTakeover
     legal_holds.DestructiveOperationInProgress = DestructiveOperationInProgress
@@ -915,7 +917,7 @@ def test_only_a_matching_owner_receipt_can_explain_a_changed_revision(monkeypatc
     mark = ('users', 'u', tombstones.COLLECTION, cid)
     revision = datetime(2026, 12, 26, 14, 15, 16, 123456, tzinfo=timezone.utc)
     condition = tombstones.DeleteCondition(revision, True, True)
-    rows = {row: {'id': cid, 'updated_at': revision}}
+    rows: dict[tuple[str, ...], dict[str, Any]] = {row: {'id': cid, 'updated_at': revision}}
     if state != 'missing_version':  # StrictFirestore point snapshots lack update_time.
         monkeypatch.setattr(StrictFirestoreSnapshot, 'update_time', revision, raising=False)
         if state in ('old_hidden', 'orphaned', 'wrong_owner', 'redirect'):

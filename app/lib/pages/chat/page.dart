@@ -25,6 +25,7 @@ import 'package:uuid/uuid.dart';
 import 'package:visibility_detector/visibility_detector.dart';
 
 import 'package:omi/backend/http/api/messages.dart';
+import 'package:omi/services/chat_location_service.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/app.dart';
 import 'package:omi/backend/schema/conversation.dart';
@@ -149,6 +150,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
   @override
   void initState() {
     WidgetsBinding.instance.addObserver(this);
+    unawaited(ChatLocationService.instance.refreshIfNeeded());
     _chatScope = widget.initialChatContext;
     if (widget.initialDraft != null) {
       textController.text = widget.initialDraft!;
@@ -268,6 +270,9 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(ChatLocationService.instance.refreshIfNeeded());
+    }
     final readAloud = _messageProvider?.readAloud;
     if (readAloud == null || _reader != this) return;
     readAloud.active = state == AppLifecycleState.resumed;
