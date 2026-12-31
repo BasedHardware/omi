@@ -299,16 +299,18 @@ def hide_short_chains(rows, reach=SHORT_BESIDE_REACH):
 
 
 def reproject_after_omission(live, all_rows, existing, omitted, now, reach=SHORT_BESIDE_REACH):
-    """Recalculate short-beside visibility for surviving cards after omitted targets are dropped.
+    """Recalculate short-beside and short-chain visibility for surviving cards after omitted targets are dropped.
 
     Returns the set of surviving row IDs whose ``home_hidden`` changed.
     """
     if not home_lists_short():
         return set()
-    omitted_full = [
-        span for row in all_rows if row.get('id') in omitted and _listed_full(row) and (span := _span(row)) is not None
-    ]
-    if not omitted_full:
+    omitted_rows = [row for row in all_rows if row.get('id') in omitted]
+    omitted_full = [span for row in omitted_rows if _listed_full(row) and (span := _span(row)) is not None]
+    omitted_short = fragment_filter_enabled() and any(
+        row.get('home_hidden_reason') in BELOW_MINIMUM_REASONS and not row.get('manual_end') for row in omitted_rows
+    )
+    if not omitted_full and not omitted_short:
         return set()
     candidates = []
     for row in live:
@@ -321,7 +323,7 @@ def reproject_after_omission(live, all_rows, existing, omitted, now, reach=SHORT
         ):
             continue
         start, end = span
-        if any(other[0] - reach < end and start < other[1] + reach for other in omitted_full):
+        if omitted_short or any(other[0] - reach < end and start < other[1] + reach for other in omitted_full):
             candidates.append(row)
     if not candidates:
         return set()
