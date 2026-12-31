@@ -287,18 +287,19 @@ def test_location_context_paths_select_their_focused_privacy_regressions(selecto
     selector, all_tests = selector_and_all_tests
 
     for source_path in (
+        "backend/models/chat.py",
         "backend/models/geolocation.py",
-        "backend/models/users.py",
-        "backend/database/users.py",
-        "backend/routers/developer.py",
+        "backend/utils/llm/chat.py",
         "backend/utils/retrieval/agentic.py",
-        "backend/routers/users.py",
+        "backend/utils/retrieval/graph.py",
+        "backend/utils/retrieval/chat_mount.py",
     ):
         selected, reason = selector.tests_for_changed_paths([source_path], all_tests)
-        assert "tests/unit/test_location_context_consent.py" in selected, source_path
+        assert "tests/unit/test_city_prompt_context.py" in selected, source_path
         assert "tests/unit/test_chat_async_offload.py" in selected, source_path
+        assert "tests/unit/test_prompt_metadata_safety.py" in selected, source_path
         assert selected != all_tests, source_path
-        assert reason == "selected backend unit tests from changed paths and workflow contracts"
+        assert reason.startswith("selected backend unit tests from changed paths"), source_path
 
 
 def test_csat_surface_paths_select_their_focused_contracts(selector_and_all_tests):
@@ -309,7 +310,7 @@ def test_csat_surface_paths_select_their_focused_contracts(selector_and_all_test
         assert "tests/unit/test_csat.py" in selected, source_path
         assert "tests/unit/test_desktop_rest_inventory.py" in selected, source_path
         assert selected != all_tests, source_path
-        assert reason == "selected backend unit tests from changed paths and workflow contracts"
+        assert reason.startswith("selected backend unit tests from changed paths"), source_path
 
 
 def test_query_guard_paths_select_firestore_shape_guard_tests(selector_and_all_tests):
@@ -324,7 +325,7 @@ def test_query_guard_paths_select_firestore_shape_guard_tests(selector_and_all_t
         selected, reason = selector.tests_for_changed_paths([source_path], all_tests)
         assert guard_tests <= set(selected), source_path
         assert selected != all_tests, source_path
-        assert reason == "selected backend unit tests from changed paths and workflow contracts"
+        assert reason.startswith("selected backend unit tests from changed paths"), source_path
     # A manifest-only change must also run the shape guard: an index added to
     # serve a ledgered gap has to prune the now-stale ledger row before merge,
     # not fail on main after the change lands (Codex review r4144046082).

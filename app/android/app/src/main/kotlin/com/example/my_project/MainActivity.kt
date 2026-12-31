@@ -3,6 +3,8 @@ package com.friend.ios
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.Context
+import android.location.Address
+import android.location.Geocoder
 import android.os.Build
 import android.os.BatteryManager
 import android.os.PowerManager
@@ -85,6 +87,53 @@ class MainActivity: FlutterActivity() {
         }
 
         CapturePolicyChannel.register(applicationContext, flutterEngine)
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.omi/geocoder").setMethodCallHandler { call, result ->
+            if (call.method != "reverseGeocode") {
+                result.notImplemented()
+                return@setMethodCallHandler
+            }
+            val lat = (call.argument<Number>("latitude"))?.toDouble()
+            val lon = (call.argument<Number>("longitude"))?.toDouble()
+            if (lat == null || lon == null || !Geocoder.isPresent()) {
+                result.success(null)
+                return@setMethodCallHandler
+            }
+            fun formatAddress(address: Address?): String? {
+                if (address == null) return null
+                val primary = address.locality ?: address.subLocality ?: address.subAdminArea
+                val parts = listOfNotNull(primary, address.adminArea, address.countryCode ?: address.countryName)
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                    .distinct()
+                return if (parts.isEmpty()) null else parts.joinToString(", ")
+            }
+            try {
+                val geocoder = Geocoder(applicationContext)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    geocoder.getFromLocation(lat, lon, 1, object : Geocoder.GeocodeListener {
+                        override fun onGeocode(addresses: MutableList<Address>) {
+                            runOnUiThread { result.success(formatAddress(addresses.firstOrNull())) }
+                        }
+                        override fun onError(errorMessage: String?) {
+                            runOnUiThread { result.success(null) }
+                        }
+                    })
+                } else {
+                    Thread {
+                        val label = try {
+                            @Suppress("DEPRECATION")
+                            formatAddress(geocoder.getFromLocation(lat, lon, 1)?.firstOrNull())
+                        } catch (_: Exception) {
+                            null
+                        }
+                        runOnUiThread { result.success(label) }
+                    }.start()
+                }
+            } catch (_: Exception) {
+                result.success(null)
+            }
+        }
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler {
             call, result ->

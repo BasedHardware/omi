@@ -13,6 +13,7 @@ from langchain_core.tools import tool  # type: ignore[reportUnknownVariableType]
 from utils.executors import db_executor, run_blocking
 from utils.http_client import get_webhook_client
 from utils.llm.gateway_client import feature_auto_lane_id, get_llm_gateway_base_url, llm_gateway_headers
+from utils.messaging.adapters.rendering import strip_citations
 from utils.model_text import UNTRUSTED_LEGEND, count_header, generated, truncation_note, untrusted_block
 
 logger = logging.getLogger(__name__)
@@ -65,6 +66,20 @@ _THIN_MISS_PHRASES = (
 )
 _THIN_MISS_PATTERN = re.compile('|'.join(re.escape(phrase) for phrase in _THIN_MISS_PHRASES), re.IGNORECASE)
 
+# Local/real-time queries (weather, nearby places, current conditions, traffic, time)
+# never benefit from retrying with founder-interview / Product Hunt primary-source text.
+_REALTIME_LOCAL_QUERY_PATTERN = re.compile(
+    r'\b('
+    r'weather|forecast|temperature|rain|snow|humidity|uv index|air quality|aqi|sunrise|sunset|'
+    r'near me|nearby|closest|nearest|open now|directions|traffic|current time|local time'
+    r')\b',
+    re.IGNORECASE,
+)
+
+
+def _is_realtime_local_query(query: str) -> bool:
+    return bool(query) and _REALTIME_LOCAL_QUERY_PATTERN.search(query) is not None
+
 
 @tool
 async def perplexity_web_search_tool(
@@ -110,7 +125,7 @@ async def _perplexity_gateway_search(query: str) -> str:
 
         result = response.json()
         formatted = _format_perplexity_response(result)
-        if not _looks_like_thin_miss(_model_text(result)):
+        if not _looks_like_thin_miss(_model_text(result)) or _is_realtime_local_query(query):
             return formatted
 
         # Hop-2: the first retrieval stopped at the vendor marketing site.
@@ -171,7 +186,11 @@ def _model_text(result: dict[str, Any]) -> str:
 def _format_perplexity_response(result: dict[str, Any]) -> str:
     if 'choices' in result and len(result['choices']) > 0:
         content: Any = result['choices'][0]['message']['content']
-        answer = untrusted_block('Perplexity answer', generated('Web search answer', str(content)))
+        # Strip Perplexity's raw numeric [1]/[2] citation markers so the chat model never
+        # echoes them into the reply where resolve_conversation_citations would bind them
+        # to unrelated conversation cards. Web URLs remain listed below as citations.
+        clean_content = strip_citations(str(content))
+        answer = untrusted_block('Perplexity answer', generated('Web search answer', clean_content))
         formatted_result = f"Web Search Results:\n\n{answer}\n\n"
 
         citations = _extract_citations(result)

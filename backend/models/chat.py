@@ -1,5 +1,6 @@
 import json
-from datetime import datetime
+import math
+from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Literal, Optional, Union
@@ -799,11 +800,75 @@ class PageContext(BaseModel):
         return cls._require_aware_iso(value, field_name)
 
 
+ChatLocationStatus = Literal["available", "off", "permission_needed", "unavailable"]
+
+
+class ChatLocationContext(BaseModel):
+    """Per-request client-owned location context for interactive chat turns."""
+
+    status: ChatLocationStatus
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+    label: Optional[str] = None
+    observed_at: Optional[datetime] = None
+
+    @model_validator(mode="after")
+    def _validate_location_fields(self) -> "ChatLocationContext":
+        if self.status != "available":
+            self.latitude = None
+            self.longitude = None
+            self.label = None
+            self.observed_at = None
+            return self
+        if self.latitude is None or self.longitude is None:
+            raise ValueError("available location requires latitude and longitude")
+        if not (math.isfinite(self.latitude) and -90.0 <= self.latitude <= 90.0):
+            raise ValueError("latitude must be a finite number between -90 and 90")
+        if not (math.isfinite(self.longitude) and -180.0 <= self.longitude <= 180.0):
+            raise ValueError("longitude must be a finite number between -180 and 180")
+        self.latitude = round(self.latitude, 4)
+        self.longitude = round(self.longitude, 4)
+        if self.label is not None:
+            cleaned = " ".join(self.label.split())
+            self.label = cleaned[:160] if cleaned else None
+        if self.observed_at is not None and self.observed_at.tzinfo is None:
+            self.observed_at = self.observed_at.replace(tzinfo=timezone.utc)
+        return self
+
+
+def parse_optional_time_zone(value: Optional[str]) -> Optional[str]:
+    """Return a validated IANA timezone string or None if absent/invalid."""
+    if not value:
+        return None
+    stripped = value.strip()
+    if not stripped:
+        return None
+    try:
+        ZoneInfo(stripped)
+    except Exception:
+        return None
+    return stripped
+
+
+def parse_chat_location_form(raw: Optional[str]) -> Optional[ChatLocationContext]:
+    """Parse an optional JSON-encoded ChatLocationContext multipart form field fail-open."""
+    if not raw:
+        return None
+    stripped = raw.strip()
+    if not stripped:
+        return None
+    try:
+        return ChatLocationContext.model_validate_json(stripped)
+    except Exception:
+        return None
+
+
 class SendMessageRequest(BaseModel):
     text: str
     file_ids: Optional[List[str]] = []
     context: Optional[PageContext] = None
     time_zone: Optional[str] = None
+    location: Optional[ChatLocationContext] = None
 
     # Tools this client can execute on the device itself. Declared per request
     # because it depends on the device in hand: an iPad with no messaging

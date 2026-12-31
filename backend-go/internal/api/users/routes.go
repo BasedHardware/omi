@@ -52,8 +52,6 @@ func (p Ports) routes() []apix.Route {
 		{Method: "GET", Pattern: "/v1/users/private-cloud-sync", Policy: get, Handle: read(p, privateSync)},
 		{Method: "PATCH", Pattern: "/v1/users/onboarding", Policy: activity, Handle: apix.Typed(decodeOnboarding, p.write, output)},
 		{Method: "GET", Pattern: "/v1/users/training-data-opt-in", Policy: get, Handle: read(p, training)},
-		{Method: "GET", Pattern: "/v1/users/location-context-consent", Policy: firebaseGet, Handle: read(p, p.getConsent)},
-		{Method: "PUT", Pattern: "/v1/users/location-context-consent", Policy: firebaseBody, Handle: apix.Typed(decodeConsent, p.setConsent, output)},
 	}
 }
 
