@@ -19,6 +19,14 @@ The isolated [Go feeder](../../../backend-go/internal/gpufeed/README.md) sends o
 The worker calls `process_batch` once per flight, returning dispositions in request order. Flight size does not affect the model window limit.
 Replay preserves production admission and serving settings.
 
+The dedicated worker reads `BATCH_PIPELINE_WORDS_PROVIDER` (default `parakeet`).
+For isolated Cohere qualification use `cohere2`, a BF16 CUDA image with Transformers 5.27.1,
+and disable Parakeet phrase boosting. The worker accepts speech only for a frozen
+`ja`, `ko`, `zh`, `ar` or `vi` route. Auto decoding preserves language switches.
+Zero sample-rounded VAD speech never reaches the recognizer. Positive speech with
+missing or incomplete word alignment cannot publish a partial transcript.
+See the [qualification note](changes/2026-12-30-cohere2-worker.md).
+
 ## Batch final pass binding
 
 `BATCH_FINAL_PASS_ENABLED` defaults on; production binds it explicitly on Cloud
