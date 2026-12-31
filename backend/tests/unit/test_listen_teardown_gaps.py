@@ -176,7 +176,7 @@ def test_observer_failure_is_redacted(pending, monkeypatch):
 
 @pytest.mark.parametrize('empty', [False, True])
 def test_clear_with_only_connection_consent_preserves_counts_and_cleanup(pending, caplog, empty):
-    processor, row = pending
+    processor, _ = pending
     for name in (
         'photo_buffer',
         'current_session_segments',
@@ -188,7 +188,7 @@ def test_clear_with_only_connection_consent_preserves_counts_and_cleanup(pending
         setattr(processor, name, Mock())
     if empty:
         processor.segment_buffer.clear()
-    processor.clear(teardown_row=row)
+    processor.clear()
     processor.translation_service.clear_session_cache.assert_called_once()
     assert not processor.segment_buffer
     lines = [r.getMessage() for r in caplog.records if 'Live transcript lost' in r.getMessage()]
