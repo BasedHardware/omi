@@ -8,7 +8,8 @@ import pytest
 from config.batch_pipeline_providers import ProviderConfig
 from diarizer import batch_pipeline_startup as startup
 from diarizer.batch_pipeline import PipelineWorker
-from diarizer.cohere2_words import Cohere2Words, LANGUAGES, alignment_text
+from diarizer.cohere2_words import Cohere2Words, LANGUAGES
+from utils.batch_pipeline.cohere_text import alignment_text
 from utils.batch_pipeline.contracts import Priority, WorkItem, WorkResult
 from utils.batch_pipeline.word_validation import BatchValidationError, ValidationReason
 

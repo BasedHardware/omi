@@ -2,26 +2,15 @@
 
 from importlib import import_module
 from typing import Any
-import re
 import unicodedata
 
 from diarizer import asr_spend
+from utils.batch_pipeline.cohere_text import alignment_text
 from utils.batch_pipeline.word_validation import BatchValidationError, ValidationReason
 
 MODEL = 'CohereLabs/cohere-transcribe-2.0'
 REVISION = 'e7a14c47621a0b2f905fe22e42f601ac0e218201'
 LANGUAGES = frozenset({'ja', 'ko', 'zh', 'ar', 'vi'})
-
-
-# The processor's token-by-token Japanese/Chinese mode decodes byte
-# fallback pieces separately. That silently drops whole characters from
-# "chunks" even with an empty unaligned_words list. Give its whitespace
-# aligner complete characters, keeping Latin words and numbers intact.
-_CJK = re.compile(r'([\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uff66-\uff9f\U00020000-\U000323af][。、！？；：，,.!?]*)')
-
-
-def alignment_text(text):
-    return ' '.join(_CJK.sub(r' \1 ', text).split())
 
 
 def _letters(text):
