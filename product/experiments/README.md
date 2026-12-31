@@ -5,11 +5,26 @@ this table enrolls nobody.
 
 ## Shared rules
 
-- Each test is assigned in exactly one place and keeps a control group.
-- New tests start at 90% on the new thing and 10% control (Nik, Dec 25 2026).
-- A test closes as successful or unsuccessful, never as inconclusive. A slight gain is successful and goes
-  to everyone, unless the test changes the product drastically (Nik, Dec 25 2026).
-- Judged in PostHog on paid subscribers and Stripe revenue per exposed account.
+- Assign each account in one place and keep a control group. Default to **50/50** for A/B tests.
+  A 90/10 split needs 2.78x the sample for the same precision at equal arm variances.
+  Ship obvious UX and reliability fixes to 100% with guardrails.
+- Keep four lanes mutually exclusive. Enrol an account in only one lane and run at most one
+  active test per lane.
+  1. Storefront / web
+  2. Onboarding and first-7-day paywall
+  3. Active-owner habit and retention
+  4. Mature-payer billing and cancellation
+- For monetization, pre-register D14 or D21 **net paid revenue per exposed account**. Join Stripe
+  payments by `metadata.uid`, subtract refunds and disputes, and include accounts with no payments.
+  Trial starts alone cannot decide a test. Use `Device Paired` within 24 hours and cancellations
+  within 48 hours only to stop harm.
+- Pre-register the decision rule. High-risk monetization and paywall changes require a positive
+  effect with two-sided `p < 0.05` or a pre-committed sequential boundary. Low-risk UX nudges
+  require Bayesian `P(lift > 0) >= 80%` and a pre-set downside limit. A small positive estimate
+  that misses the bar is inconclusive.
+- Keep public files to engineering contracts and pre-registration specs. Keep company numbers,
+  live status, decisions and dated results in internal Shared Context (`omi/product:items`,
+  `kind='experiment'`). Read live metrics with `bin/omi-exp-read`.
 - Prices, paywall terms and traffic splits are Nik's call. Every arm is shown to him as a rendered
   screen, and its rule stays absent or at 0% until he says yes.
 - Every new arm shows a yearly price per month first (for example "US$16.58/mo, US$199 billed

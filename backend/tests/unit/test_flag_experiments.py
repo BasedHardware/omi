@@ -532,6 +532,19 @@ def stored_experiment(state):
     return json.loads(state['rule']['payload'])['experiment']
 
 
+@pytest.mark.parametrize('arms', [('control=50', 'test=50'), ('control=1', 'test=3')])
+def test_start_does_not_warn_at_or_above_quarter_share(flag_cli, capsys, arms):
+    assert start('--arms', *arms) == 0
+    assert 'Warning:' not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize('arms, multiplier', [(('control=10', 'test=90'), '2.78x'), (('a=3', 'b=1', 'c=1'), '1.30x')])
+def test_start_warns_about_uneven_split_without_blocking(flag_cli, capsys, arms, multiplier):
+    assert start('--arms', *arms) == 0
+    warning = capsys.readouterr().err
+    assert 'Warning:' in warning and multiplier in warning and '50/50' in warning
+
+
 def test_one_command_starts_an_experiment_the_server_can_serve(flag_cli):
     assert (
         start('--arms', 'control=20', 'test=80', '--audience', 'wearers', '--arm-payload', 'test={"title": "Hi"}') == 0
