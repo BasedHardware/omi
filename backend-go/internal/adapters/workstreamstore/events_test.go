@@ -9,6 +9,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apixtest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 )
 
@@ -103,5 +104,9 @@ func TestEventVisibilityAfterLimit(t *testing.T) {
 		if err != nil || rows == nil || len(rows) != limit-1 || limit > 1 && rows[0].Summary != "merged" {
 			t.Fatalf("limit %d: %v %v", limit, rows, err)
 		}
+	}
+	detail, err := s.Detail(func(docstore.TenantReadTx, string) ([]map[string]any, error) { return nil, nil })(t.Context(), call, "s")
+	if err != nil || len(detail.Events) != 2 || detail.Events[0].Summary != "merged" || detail.Events[1].Summary != "live" {
+		t.Fatalf("detail events should hide removed source: %+v %v", detail.Events, err)
 	}
 }

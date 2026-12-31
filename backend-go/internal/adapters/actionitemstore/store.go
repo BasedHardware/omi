@@ -313,6 +313,68 @@ func sourceGroupVisible(row rules.Row, group []string, removed map[string]bool) 
 	return valid && live
 }
 
+func hideRemovedSources(tx *docstore.Tx, owner string, ids []string, rows []rules.Fields, hidden []bool) error {
+	loaded := make([]rules.Row, 0, len(ids))
+	loadedIdx := make([]int, 0, len(ids))
+	for i, fields := range rows {
+		if fields != nil && !hidden[i] {
+			loaded = append(loaded, rules.Row{ID: ids[i], Fields: fields})
+			loadedIdx = append(loadedIdx, i)
+		}
+	}
+	if len(loaded) == 0 {
+		return nil
+	}
+	groups, sourceIDs := collectSourceGroups(loaded)
+	if len(sourceIDs) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(sourceIDs))
+	unique := make([]string, 0, len(sourceIDs))
+	for _, s := range sourceIDs {
+		if _, ok := seen[s]; !ok {
+			seen[s] = struct{}{}
+			unique = append(unique, s)
+		}
+	}
+	removed, err := loadRemovedSources(unique, func(batch []string) ([]docstore.Snapshot, error) {
+		parent, err := ownerRef(owner)
+		if err != nil {
+			return nil, err
+		}
+		refs := make([]docstore.Ref, len(batch))
+		for i, id := range batch {
+			ref, err := docstore.Doc("users", owner, "deleted_conversations", id)
+			if err != nil {
+				return nil, err
+			}
+			refs[i] = ref
+		}
+		existing, err := tx.ExistingChildren(parent, "deleted_conversations", refs)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]docstore.Snapshot, len(batch))
+		for i, ref := range refs {
+			if fields, ok := existing[ref]; ok {
+				out[i] = docstore.Snapshot{Exists: true, Fields: fields}
+			}
+		}
+		return out, nil
+	})
+	if err != nil {
+		return err
+	}
+	for j, row := range loaded {
+		if !sourceGroupVisible(row, groups[j], removed) {
+			idx := loadedIdx[j]
+			hidden[idx] = true
+			rows[idx] = nil
+		}
+	}
+	return nil
+}
+
 // PendingSync returns the rows the reminders sync needs: up to 50 with a pending sync
 // request that are not exported yet, and up to 100 already exported to Apple Reminders,
 // newest update first. Soft-deleted rows are left out of both.

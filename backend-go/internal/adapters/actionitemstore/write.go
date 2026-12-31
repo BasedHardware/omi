@@ -410,6 +410,9 @@ func deleteRows(tx *docstore.Tx, owner string, ids []string, screen Screen) (boo
 			rows[i] = fields
 		}
 	}
+	if err := hideRemovedSources(tx, owner, ids, rows, hidden); err != nil {
+		return false, err
+	}
 	if screen != nil {
 		if err := screen(rows); err != nil {
 			return false, err
