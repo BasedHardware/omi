@@ -139,7 +139,9 @@ spec:
                 readOnlyRootFilesystem: true
                 capabilities: {drop: [ALL]}
               resources:
-                requests: {cpu: 100m, memory: 256Mi}
+                # Imports use ~25 CPU-seconds before the sweep budget starts.
+                # Request half a core so startup fits even on a busy node.
+                requests: {cpu: 500m, memory: 256Mi}
                 limits: {cpu: "1", memory: 1Gi}
               volumeMounts:
                 - {name: tmp, mountPath: /tmp}
