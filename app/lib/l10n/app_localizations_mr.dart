@@ -18630,31 +18630,31 @@ class AppLocalizationsMr extends AppLocalizations {
   }
 
   @override
-  String get batteryAfterFirstCharge => 'Battery shows after first charge (~20–30 min)';
+  String get batteryAfterFirstCharge => 'पहिल्यांदा चार्ज केल्यानंतर बॅटरी दाखवली जाते (~20–30 मिनिटे)';
 
   @override
-  String get batteryChargingFirstReading => 'Battery charging · reading in ~20–30 min';
+  String get batteryChargingFirstReading => 'बॅटरी चार्ज होत आहे · ~20–30 मिनिटांत रीडिंग';
 
   @override
-  String get batteryFirstChargeSheetTitle => 'Battery reading';
+  String get batteryFirstChargeSheetTitle => 'बॅटरी रीडिंग';
 
   @override
   String get batteryFirstChargeSheetBody =>
-      'Your Omi\'s battery percentage becomes reliable after its first charge. Before then, we hide it so you don\'t see an inaccurate number.';
+      'पहिल्या चार्जनंतर तुमच्या Omi ची बॅटरी टक्केवारी विश्वासार्ह होते. त्याआधी, अचूक नसलेला आकडा दिसू नये म्हणून आम्ही तो लपवतो.';
 
   @override
-  String get batteryFirstChargeReliableLabel => 'Reliable reading';
+  String get batteryFirstChargeReliableLabel => 'विश्वासार्ह रीडिंग';
 
   @override
-  String get batteryFirstChargeReliableValue => 'About 20–30 minutes on the charger';
+  String get batteryFirstChargeReliableValue => 'चार्जरवर सुमारे 20–30 मिनिटे';
 
   @override
-  String get batteryFirstChargeFullLabel => 'Full charge';
+  String get batteryFirstChargeFullLabel => 'पूर्ण चार्ज';
 
   @override
-  String get batteryFirstChargeFullValue => 'About 45–60 minutes';
+  String get batteryFirstChargeFullValue => 'सुमारे 45–60 मिनिटे';
 
   @override
   String get batteryFirstChargeUnplugTip =>
-      'While charging, the reading may stay hidden until you briefly take Omi off the charger.';
+      'चार्ज होत असताना, तुम्ही Omi थोडा वेळ चार्जरवरून काढेपर्यंत रीडिंग लपलेली राहू शकते.';
 }

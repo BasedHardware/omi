@@ -18706,31 +18706,31 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
-  String get batteryAfterFirstCharge => 'Battery shows after first charge (~20–30 min)';
+  String get batteryAfterFirstCharge => 'Az akkumulátor az első töltés után jelenik meg (~20–30 perc)';
 
   @override
-  String get batteryChargingFirstReading => 'Battery charging · reading in ~20–30 min';
+  String get batteryChargingFirstReading => 'Akkumulátor töltés alatt · leolvasás ~20–30 perc múlva';
 
   @override
-  String get batteryFirstChargeSheetTitle => 'Battery reading';
+  String get batteryFirstChargeSheetTitle => 'Akkumulátor leolvasása';
 
   @override
   String get batteryFirstChargeSheetBody =>
-      'Your Omi\'s battery percentage becomes reliable after its first charge. Before then, we hide it so you don\'t see an inaccurate number.';
+      'Az Omi akkumulátorszázaléka az első töltés után válik megbízhatóvá. Addig elrejtjük, hogy ne láss pontatlan számot.';
 
   @override
-  String get batteryFirstChargeReliableLabel => 'Reliable reading';
+  String get batteryFirstChargeReliableLabel => 'Megbízható leolvasás';
 
   @override
-  String get batteryFirstChargeReliableValue => 'About 20–30 minutes on the charger';
+  String get batteryFirstChargeReliableValue => 'Körülbelül 20–30 perc a töltőn';
 
   @override
-  String get batteryFirstChargeFullLabel => 'Full charge';
+  String get batteryFirstChargeFullLabel => 'Teljes töltés';
 
   @override
-  String get batteryFirstChargeFullValue => 'About 45–60 minutes';
+  String get batteryFirstChargeFullValue => 'Körülbelül 45–60 perc';
 
   @override
   String get batteryFirstChargeUnplugTip =>
-      'While charging, the reading may stay hidden until you briefly take Omi off the charger.';
+      'Töltés közben a leolvasás rejtve maradhat, amíg egy pillanatra le nem veszed az Omit a töltőről.';
 }

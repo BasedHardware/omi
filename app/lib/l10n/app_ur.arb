@@ -13018,13 +13018,13 @@
     "homeOfflineUpdated": "آفلائن · {time} کو اپ ڈیٹ ہوا",
     "homeCouldNotRefreshUpdated": "تازہ کاری نہیں ہو سکی · {time} کو اپ ڈیٹ ہوا",
     "homeLastUpdated": "آخری اپ ڈیٹ {time}",
-    "batteryAfterFirstCharge": "Battery shows after first charge (~20–30 min)",
-    "batteryChargingFirstReading": "Battery charging · reading in ~20–30 min",
-    "batteryFirstChargeSheetTitle": "Battery reading",
-    "batteryFirstChargeSheetBody": "Your Omi's battery percentage becomes reliable after its first charge. Before then, we hide it so you don't see an inaccurate number.",
-    "batteryFirstChargeReliableLabel": "Reliable reading",
-    "batteryFirstChargeReliableValue": "About 20–30 minutes on the charger",
-    "batteryFirstChargeFullLabel": "Full charge",
-    "batteryFirstChargeFullValue": "About 45–60 minutes",
-    "batteryFirstChargeUnplugTip": "While charging, the reading may stay hidden until you briefly take Omi off the charger."
+    "batteryAfterFirstCharge": "پہلی چارجنگ کے بعد بیٹری دکھائی دے گی (~20–30 منٹ)",
+    "batteryChargingFirstReading": "بیٹری چارج ہو رہی ہے · ریڈنگ ~20–30 منٹ میں",
+    "batteryFirstChargeSheetTitle": "بیٹری ریڈنگ",
+    "batteryFirstChargeSheetBody": "آپ کے Omi کی بیٹری کا فیصد پہلی چارجنگ کے بعد قابل اعتماد ہو جاتا ہے۔ اس سے پہلے ہم اسے چھپا لیتے ہیں تاکہ آپ کو غلط نمبر نہ دکھے۔",
+    "batteryFirstChargeReliableLabel": "قابل اعتماد ریڈنگ",
+    "batteryFirstChargeReliableValue": "چارجر پر تقریباً 20–30 منٹ",
+    "batteryFirstChargeFullLabel": "مکمل چارج",
+    "batteryFirstChargeFullValue": "تقریباً 45–60 منٹ",
+    "batteryFirstChargeUnplugTip": "چارجنگ کے دوران ریڈنگ چھپی رہ سکتی ہے، جب تک کہ آپ Omi کو کچھ دیر کے لیے چارجر سے اتار نہ لیں۔"
 }

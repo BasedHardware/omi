@@ -13018,13 +13018,13 @@
     "homeOfflineUpdated": "לא מקוון · עודכן {time}",
     "homeCouldNotRefreshUpdated": "לא ניתן לרענן · עודכן {time}",
     "homeLastUpdated": "עודכן לאחרונה {time}",
-    "batteryAfterFirstCharge": "Battery shows after first charge (~20–30 min)",
-    "batteryChargingFirstReading": "Battery charging · reading in ~20–30 min",
-    "batteryFirstChargeSheetTitle": "Battery reading",
-    "batteryFirstChargeSheetBody": "Your Omi's battery percentage becomes reliable after its first charge. Before then, we hide it so you don't see an inaccurate number.",
-    "batteryFirstChargeReliableLabel": "Reliable reading",
-    "batteryFirstChargeReliableValue": "About 20–30 minutes on the charger",
-    "batteryFirstChargeFullLabel": "Full charge",
-    "batteryFirstChargeFullValue": "About 45–60 minutes",
-    "batteryFirstChargeUnplugTip": "While charging, the reading may stay hidden until you briefly take Omi off the charger."
+    "batteryAfterFirstCharge": "הסוללה מוצגת לאחר הטעינה הראשונה (כ־20–30 דקות)",
+    "batteryChargingFirstReading": "סוללה בטעינה · קריאה בעוד כ־20–30 דקות",
+    "batteryFirstChargeSheetTitle": "קריאת סוללה",
+    "batteryFirstChargeSheetBody": "אחוז הסוללה של ה־Omi שלך הופך אמין לאחר הטעינה הראשונה. עד אז נסתיר אותו כדי שלא תראה מספר לא מדויק.",
+    "batteryFirstChargeReliableLabel": "קריאה אמינה",
+    "batteryFirstChargeReliableValue": "כ־20–30 דקות על המטען",
+    "batteryFirstChargeFullLabel": "טעינה מלאה",
+    "batteryFirstChargeFullValue": "כ־45–60 דקות",
+    "batteryFirstChargeUnplugTip": "בזמן טעינה, ייתכן שהקריאה תישאר מוסתרת עד שתוציא לרגע את ה־Omi מהמטען."
 }

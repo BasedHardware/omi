@@ -5544,13 +5544,13 @@
     "homeOfflineUpdated": "Bezsaistē · Atjaunināts {time}",
     "homeCouldNotRefreshUpdated": "Nevarēja atsvaidzināt · Atjaunināts {time}",
     "homeLastUpdated": "Pēdējoreiz atjaunināts {time}",
-    "batteryAfterFirstCharge": "Battery shows after first charge (~20–30 min)",
-    "batteryChargingFirstReading": "Battery charging · reading in ~20–30 min",
-    "batteryFirstChargeSheetTitle": "Battery reading",
-    "batteryFirstChargeSheetBody": "Your Omi's battery percentage becomes reliable after its first charge. Before then, we hide it so you don't see an inaccurate number.",
-    "batteryFirstChargeReliableLabel": "Reliable reading",
-    "batteryFirstChargeReliableValue": "About 20–30 minutes on the charger",
-    "batteryFirstChargeFullLabel": "Full charge",
-    "batteryFirstChargeFullValue": "About 45–60 minutes",
-    "batteryFirstChargeUnplugTip": "While charging, the reading may stay hidden until you briefly take Omi off the charger."
+    "batteryAfterFirstCharge": "Baterija tiek rādīta pēc pirmās uzlādes (~20–30 min)",
+    "batteryChargingFirstReading": "Baterija uzlādējas · rādījums pēc ~20–30 min",
+    "batteryFirstChargeSheetTitle": "Baterijas rādījums",
+    "batteryFirstChargeSheetBody": "Jūsu Omi baterijas uzlādes līmeņa rādījums kļūst uzticams pēc pirmās uzlādes. Līdz tam mēs to slēpjam, lai jūs neredzētu neprecīzu skaitli.",
+    "batteryFirstChargeReliableLabel": "Uzticams rādījums",
+    "batteryFirstChargeReliableValue": "Aptuveni 20–30 minūtes uz lādētāja",
+    "batteryFirstChargeFullLabel": "Pilna uzlāde",
+    "batteryFirstChargeFullValue": "Aptuveni 45–60 minūtes",
+    "batteryFirstChargeUnplugTip": "Uzlādes laikā rādījums var palikt paslēpts, līdz jūs īsu brīdi noņemat Omi no lādētāja."
 }

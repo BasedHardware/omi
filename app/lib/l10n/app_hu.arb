@@ -5637,13 +5637,13 @@
     "homeOfflineUpdated": "Offline · Frissítve: {time}",
     "homeCouldNotRefreshUpdated": "Nem sikerült frissíteni · Frissítve: {time}",
     "homeLastUpdated": "Utoljára frissítve: {time}",
-    "batteryAfterFirstCharge": "Battery shows after first charge (~20–30 min)",
-    "batteryChargingFirstReading": "Battery charging · reading in ~20–30 min",
-    "batteryFirstChargeSheetTitle": "Battery reading",
-    "batteryFirstChargeSheetBody": "Your Omi's battery percentage becomes reliable after its first charge. Before then, we hide it so you don't see an inaccurate number.",
-    "batteryFirstChargeReliableLabel": "Reliable reading",
-    "batteryFirstChargeReliableValue": "About 20–30 minutes on the charger",
-    "batteryFirstChargeFullLabel": "Full charge",
-    "batteryFirstChargeFullValue": "About 45–60 minutes",
-    "batteryFirstChargeUnplugTip": "While charging, the reading may stay hidden until you briefly take Omi off the charger."
+    "batteryAfterFirstCharge": "Az akkumulátor az első töltés után jelenik meg (~20–30 perc)",
+    "batteryChargingFirstReading": "Akkumulátor töltés alatt · leolvasás ~20–30 perc múlva",
+    "batteryFirstChargeSheetTitle": "Akkumulátor leolvasása",
+    "batteryFirstChargeSheetBody": "Az Omi akkumulátorszázaléka az első töltés után válik megbízhatóvá. Addig elrejtjük, hogy ne láss pontatlan számot.",
+    "batteryFirstChargeReliableLabel": "Megbízható leolvasás",
+    "batteryFirstChargeReliableValue": "Körülbelül 20–30 perc a töltőn",
+    "batteryFirstChargeFullLabel": "Teljes töltés",
+    "batteryFirstChargeFullValue": "Körülbelül 45–60 perc",
+    "batteryFirstChargeUnplugTip": "Töltés közben a leolvasás rejtve maradhat, amíg egy pillanatra le nem veszed az Omit a töltőről."
 }

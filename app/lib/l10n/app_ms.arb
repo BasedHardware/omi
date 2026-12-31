@@ -5544,13 +5544,13 @@
     "homeOfflineUpdated": "Luar talian · Dikemas kini {time}",
     "homeCouldNotRefreshUpdated": "Tidak dapat muat semula · Dikemas kini {time}",
     "homeLastUpdated": "Dikemas kini kali terakhir {time}",
-    "batteryAfterFirstCharge": "Battery shows after first charge (~20–30 min)",
-    "batteryChargingFirstReading": "Battery charging · reading in ~20–30 min",
-    "batteryFirstChargeSheetTitle": "Battery reading",
-    "batteryFirstChargeSheetBody": "Your Omi's battery percentage becomes reliable after its first charge. Before then, we hide it so you don't see an inaccurate number.",
-    "batteryFirstChargeReliableLabel": "Reliable reading",
-    "batteryFirstChargeReliableValue": "About 20–30 minutes on the charger",
-    "batteryFirstChargeFullLabel": "Full charge",
-    "batteryFirstChargeFullValue": "About 45–60 minutes",
-    "batteryFirstChargeUnplugTip": "While charging, the reading may stay hidden until you briefly take Omi off the charger."
+    "batteryAfterFirstCharge": "Bateri dipaparkan selepas pengecasan pertama (~20–30 min)",
+    "batteryChargingFirstReading": "Bateri dicas · bacaan dalam ~20–30 min",
+    "batteryFirstChargeSheetTitle": "Bacaan bateri",
+    "batteryFirstChargeSheetBody": "Peratusan bateri Omi anda menjadi boleh dipercayai selepas pengecasan pertama. Sebelum itu, kami menyembunyikannya supaya anda tidak melihat angka yang tidak tepat.",
+    "batteryFirstChargeReliableLabel": "Bacaan boleh dipercayai",
+    "batteryFirstChargeReliableValue": "Kira-kira 20–30 minit di pengecas",
+    "batteryFirstChargeFullLabel": "Pengecasan penuh",
+    "batteryFirstChargeFullValue": "Kira-kira 45–60 minit",
+    "batteryFirstChargeUnplugTip": "Semasa mengecas, bacaan mungkin kekal tersembunyi sehingga anda seketika mengeluarkan Omi daripada pengecas."
 }

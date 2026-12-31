@@ -18300,31 +18300,29 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get batteryAfterFirstCharge => 'Battery shows after first charge (~20–30 min)';
+  String get batteryAfterFirstCharge => '首次充电后显示电池电量（约20–30分钟）';
 
   @override
-  String get batteryChargingFirstReading => 'Battery charging · reading in ~20–30 min';
+  String get batteryChargingFirstReading => '正在充电 · 约20–30分钟后显示电量';
 
   @override
-  String get batteryFirstChargeSheetTitle => 'Battery reading';
+  String get batteryFirstChargeSheetTitle => '电池电量';
 
   @override
-  String get batteryFirstChargeSheetBody =>
-      'Your Omi\'s battery percentage becomes reliable after its first charge. Before then, we hide it so you don\'t see an inaccurate number.';
+  String get batteryFirstChargeSheetBody => '您的 Omi 电池电量在首次充电后才会变得可靠。在此之前，我们会将其隐藏，以免您看到不准确的数字。';
 
   @override
-  String get batteryFirstChargeReliableLabel => 'Reliable reading';
+  String get batteryFirstChargeReliableLabel => '可靠读数';
 
   @override
-  String get batteryFirstChargeReliableValue => 'About 20–30 minutes on the charger';
+  String get batteryFirstChargeReliableValue => '在充电器上约20–30分钟';
 
   @override
-  String get batteryFirstChargeFullLabel => 'Full charge';
+  String get batteryFirstChargeFullLabel => '充满电';
 
   @override
-  String get batteryFirstChargeFullValue => 'About 45–60 minutes';
+  String get batteryFirstChargeFullValue => '约45–60分钟';
 
   @override
-  String get batteryFirstChargeUnplugTip =>
-      'While charging, the reading may stay hidden until you briefly take Omi off the charger.';
+  String get batteryFirstChargeUnplugTip => '充电期间，电量读数可能会保持隐藏，直到您将 Omi 短暂取离充电器。';
 }

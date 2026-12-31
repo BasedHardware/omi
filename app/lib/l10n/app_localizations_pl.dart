@@ -18684,31 +18684,31 @@ class AppLocalizationsPl extends AppLocalizations {
   }
 
   @override
-  String get batteryAfterFirstCharge => 'Battery shows after first charge (~20–30 min)';
+  String get batteryAfterFirstCharge => 'Poziom baterii pojawi się po pierwszym ładowaniu (~20–30 min)';
 
   @override
-  String get batteryChargingFirstReading => 'Battery charging · reading in ~20–30 min';
+  String get batteryChargingFirstReading => 'Bateria się ładuje · odczyt za ~20–30 min';
 
   @override
-  String get batteryFirstChargeSheetTitle => 'Battery reading';
+  String get batteryFirstChargeSheetTitle => 'Odczyt baterii';
 
   @override
   String get batteryFirstChargeSheetBody =>
-      'Your Omi\'s battery percentage becomes reliable after its first charge. Before then, we hide it so you don\'t see an inaccurate number.';
+      'Poziom naładowania baterii Twojego Omi staje się wiarygodny po pierwszym ładowaniu. Do tego czasu ukrywamy go, aby nie wyświetlać niedokładnej wartości.';
 
   @override
-  String get batteryFirstChargeReliableLabel => 'Reliable reading';
+  String get batteryFirstChargeReliableLabel => 'Wiarygodny odczyt';
 
   @override
-  String get batteryFirstChargeReliableValue => 'About 20–30 minutes on the charger';
+  String get batteryFirstChargeReliableValue => 'Około 20–30 minut na ładowarce';
 
   @override
-  String get batteryFirstChargeFullLabel => 'Full charge';
+  String get batteryFirstChargeFullLabel => 'Pełne naładowanie';
 
   @override
-  String get batteryFirstChargeFullValue => 'About 45–60 minutes';
+  String get batteryFirstChargeFullValue => 'Około 45–60 minut';
 
   @override
   String get batteryFirstChargeUnplugTip =>
-      'While charging, the reading may stay hidden until you briefly take Omi off the charger.';
+      'Podczas ładowania odczyt może pozostać ukryty, dopóki na chwilę nie zdejmiesz Omi z ładowarki.';
 }

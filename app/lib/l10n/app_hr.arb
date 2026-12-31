@@ -13018,13 +13018,13 @@
     "homeOfflineUpdated": "Offline · Ažurirano {time}",
     "homeCouldNotRefreshUpdated": "Osvježavanje nije uspjelo · Ažurirano {time}",
     "homeLastUpdated": "Zadnje ažuriranje: {time}",
-    "batteryAfterFirstCharge": "Battery shows after first charge (~20–30 min)",
-    "batteryChargingFirstReading": "Battery charging · reading in ~20–30 min",
-    "batteryFirstChargeSheetTitle": "Battery reading",
-    "batteryFirstChargeSheetBody": "Your Omi's battery percentage becomes reliable after its first charge. Before then, we hide it so you don't see an inaccurate number.",
-    "batteryFirstChargeReliableLabel": "Reliable reading",
-    "batteryFirstChargeReliableValue": "About 20–30 minutes on the charger",
-    "batteryFirstChargeFullLabel": "Full charge",
-    "batteryFirstChargeFullValue": "About 45–60 minutes",
-    "batteryFirstChargeUnplugTip": "While charging, the reading may stay hidden until you briefly take Omi off the charger."
+    "batteryAfterFirstCharge": "Baterija se prikazuje nakon prvog punjenja (~20–30 min)",
+    "batteryChargingFirstReading": "Baterija se puni · očitanje za ~20–30 min",
+    "batteryFirstChargeSheetTitle": "Očitanje baterije",
+    "batteryFirstChargeSheetBody": "Postotak baterije tvog Omi postaje pouzdan nakon prvog punjenja. Do tada ga skrivamo da ne vidiš netočan broj.",
+    "batteryFirstChargeReliableLabel": "Pouzdano očitanje",
+    "batteryFirstChargeReliableValue": "Oko 20–30 minuta na punjaču",
+    "batteryFirstChargeFullLabel": "Potpuno punjenje",
+    "batteryFirstChargeFullValue": "Oko 45–60 minuta",
+    "batteryFirstChargeUnplugTip": "Tijekom punjenja očitanje može ostati skriveno dok na kratko ne skineš Omi s punjača."
 }

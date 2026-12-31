@@ -13018,13 +13018,13 @@
     "homeOfflineUpdated": "Па-за сеткай · Абноўлена {time}",
     "homeCouldNotRefreshUpdated": "Не ўдалося абнавіць · Абноўлена {time}",
     "homeLastUpdated": "Апошняе абнаўленне {time}",
-    "batteryAfterFirstCharge": "Battery shows after first charge (~20–30 min)",
-    "batteryChargingFirstReading": "Battery charging · reading in ~20–30 min",
-    "batteryFirstChargeSheetTitle": "Battery reading",
-    "batteryFirstChargeSheetBody": "Your Omi's battery percentage becomes reliable after its first charge. Before then, we hide it so you don't see an inaccurate number.",
-    "batteryFirstChargeReliableLabel": "Reliable reading",
-    "batteryFirstChargeReliableValue": "About 20–30 minutes on the charger",
-    "batteryFirstChargeFullLabel": "Full charge",
-    "batteryFirstChargeFullValue": "About 45–60 minutes",
-    "batteryFirstChargeUnplugTip": "While charging, the reading may stay hidden until you briefly take Omi off the charger."
+    "batteryAfterFirstCharge": "Зарад батарэі з'явіцца пасля першай зарадкі (~20–30 хв)",
+    "batteryChargingFirstReading": "Зараджанне батарэі · паказ зараду праз ~20–30 хв",
+    "batteryFirstChargeSheetTitle": "Паказ зараду",
+    "batteryFirstChargeSheetBody": "Працэнт зараду вашай падвескі Omi становіцца надзейным пасля першай зарадкі. Да таго часу мы хаваем яго, каб вы не бачылі недакладнага ліку.",
+    "batteryFirstChargeReliableLabel": "Надзейны паказ",
+    "batteryFirstChargeReliableValue": "Каля 20–30 хвілін на зараднай прыладзе",
+    "batteryFirstChargeFullLabel": "Поўная зарадка",
+    "batteryFirstChargeFullValue": "Каля 45–60 хвілін",
+    "batteryFirstChargeUnplugTip": "Падчас зараджання паказ можа заставацца схаваным, пакуль вы не зняце Omi з зараднай прылады хоць на імгненне."
 }

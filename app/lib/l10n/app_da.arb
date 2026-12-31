@@ -5586,13 +5586,13 @@
     "homeOfflineUpdated": "Offline · Opdateret {time}",
     "homeCouldNotRefreshUpdated": "Kunne ikke opdatere · Opdateret {time}",
     "homeLastUpdated": "Senest opdateret {time}",
-    "batteryAfterFirstCharge": "Battery shows after first charge (~20–30 min)",
-    "batteryChargingFirstReading": "Battery charging · reading in ~20–30 min",
-    "batteryFirstChargeSheetTitle": "Battery reading",
-    "batteryFirstChargeSheetBody": "Your Omi's battery percentage becomes reliable after its first charge. Before then, we hide it so you don't see an inaccurate number.",
-    "batteryFirstChargeReliableLabel": "Reliable reading",
-    "batteryFirstChargeReliableValue": "About 20–30 minutes on the charger",
-    "batteryFirstChargeFullLabel": "Full charge",
-    "batteryFirstChargeFullValue": "About 45–60 minutes",
-    "batteryFirstChargeUnplugTip": "While charging, the reading may stay hidden until you briefly take Omi off the charger."
+    "batteryAfterFirstCharge": "Batteriet vises efter første opladning (~20–30 min)",
+    "batteryChargingFirstReading": "Batteriet oplades · aflæsning om ~20–30 min",
+    "batteryFirstChargeSheetTitle": "Batteriaflæsning",
+    "batteryFirstChargeSheetBody": "Din Omis batteriprocent bliver pålidelig efter den første opladning. Indtil da skjuler vi den, så du ikke ser et unøjagtigt tal.",
+    "batteryFirstChargeReliableLabel": "Pålidelig aflæsning",
+    "batteryFirstChargeReliableValue": "Ca. 20–30 minutter på opladeren",
+    "batteryFirstChargeFullLabel": "Fuld opladning",
+    "batteryFirstChargeFullValue": "Ca. 45–60 minutter",
+    "batteryFirstChargeUnplugTip": "Mens der oplades, kan aflæsningen forblive skjult, indtil du kort tager Omi af opladeren."
 }

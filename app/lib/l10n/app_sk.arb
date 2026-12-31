@@ -5544,13 +5544,13 @@
     "homeOfflineUpdated": "Offline · Aktualizované {time}",
     "homeCouldNotRefreshUpdated": "Nepodarilo sa obnoviť · Aktualizované {time}",
     "homeLastUpdated": "Posledná aktualizácia {time}",
-    "batteryAfterFirstCharge": "Battery shows after first charge (~20–30 min)",
-    "batteryChargingFirstReading": "Battery charging · reading in ~20–30 min",
-    "batteryFirstChargeSheetTitle": "Battery reading",
-    "batteryFirstChargeSheetBody": "Your Omi's battery percentage becomes reliable after its first charge. Before then, we hide it so you don't see an inaccurate number.",
-    "batteryFirstChargeReliableLabel": "Reliable reading",
-    "batteryFirstChargeReliableValue": "About 20–30 minutes on the charger",
-    "batteryFirstChargeFullLabel": "Full charge",
-    "batteryFirstChargeFullValue": "About 45–60 minutes",
-    "batteryFirstChargeUnplugTip": "While charging, the reading may stay hidden until you briefly take Omi off the charger."
+    "batteryAfterFirstCharge": "Batéria sa zobrazí po prvom nabití (~20–30 min)",
+    "batteryChargingFirstReading": "Batéria sa nabíja · odčítanie za ~20–30 min",
+    "batteryFirstChargeSheetTitle": "Odčítanie batérie",
+    "batteryFirstChargeSheetBody": "Percento batérie vášho Omi sa po prvom nabití stane spoľahlivým. Dovtedy ho skrývame, aby ste nevideli nepresné číslo.",
+    "batteryFirstChargeReliableLabel": "Spoľahlivé odčítanie",
+    "batteryFirstChargeReliableValue": "Asi 20–30 minút na nabíjačke",
+    "batteryFirstChargeFullLabel": "Plné nabitie",
+    "batteryFirstChargeFullValue": "Asi 45–60 minút",
+    "batteryFirstChargeUnplugTip": "Počas nabíjania môže odčítanie zostať skryté, kým Omi na chvíľu neodoberiete z nabíjačky."
 }

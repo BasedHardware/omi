@@ -5544,13 +5544,13 @@
     "homeOfflineUpdated": "Εκτός σύνδεσης · Ενημερώθηκε {time}",
     "homeCouldNotRefreshUpdated": "Δεν ήταν δυνατή η ανανέωση · Ενημερώθηκε {time}",
     "homeLastUpdated": "Τελευταία ενημέρωση {time}",
-    "batteryAfterFirstCharge": "Battery shows after first charge (~20–30 min)",
-    "batteryChargingFirstReading": "Battery charging · reading in ~20–30 min",
-    "batteryFirstChargeSheetTitle": "Battery reading",
-    "batteryFirstChargeSheetBody": "Your Omi's battery percentage becomes reliable after its first charge. Before then, we hide it so you don't see an inaccurate number.",
-    "batteryFirstChargeReliableLabel": "Reliable reading",
-    "batteryFirstChargeReliableValue": "About 20–30 minutes on the charger",
-    "batteryFirstChargeFullLabel": "Full charge",
-    "batteryFirstChargeFullValue": "About 45–60 minutes",
-    "batteryFirstChargeUnplugTip": "While charging, the reading may stay hidden until you briefly take Omi off the charger."
+    "batteryAfterFirstCharge": "Η μπαταρία εμφανίζεται μετά την πρώτη φόρτιση (~20–30 λεπτά)",
+    "batteryChargingFirstReading": "Φόρτιση μπαταρίας · ένδειξη σε ~20–30 λεπτά",
+    "batteryFirstChargeSheetTitle": "Ένδειξη μπαταρίας",
+    "batteryFirstChargeSheetBody": "Το ποσοστό της μπαταρίας του Omi γίνεται αξιόπιστο μετά την πρώτη φόρτιση. Έως τότε το αποκρύπτουμε, ώστε να μη βλέπετε ανακριβή αριθμό.",
+    "batteryFirstChargeReliableLabel": "Αξιόπιστη ένδειξη",
+    "batteryFirstChargeReliableValue": "Περίπου 20–30 λεπτά στον φορτιστή",
+    "batteryFirstChargeFullLabel": "Πλήρης φόρτιση",
+    "batteryFirstChargeFullValue": "Περίπου 45–60 λεπτά",
+    "batteryFirstChargeUnplugTip": "Κατά τη φόρτιση, η ένδειξη μπορεί να παραμείνει κρυφή έως ότου αφαιρέσετε για λίγο το Omi από τον φορτιστή."
 }

@@ -5544,13 +5544,13 @@
     "homeOfflineUpdated": "Offline · Aktualisiert: {time}",
     "homeCouldNotRefreshUpdated": "Aktualisierung fehlgeschlagen · Aktualisiert: {time}",
     "homeLastUpdated": "Zuletzt aktualisiert: {time}",
-    "batteryAfterFirstCharge": "Battery shows after first charge (~20–30 min)",
-    "batteryChargingFirstReading": "Battery charging · reading in ~20–30 min",
-    "batteryFirstChargeSheetTitle": "Battery reading",
-    "batteryFirstChargeSheetBody": "Your Omi's battery percentage becomes reliable after its first charge. Before then, we hide it so you don't see an inaccurate number.",
-    "batteryFirstChargeReliableLabel": "Reliable reading",
-    "batteryFirstChargeReliableValue": "About 20–30 minutes on the charger",
-    "batteryFirstChargeFullLabel": "Full charge",
-    "batteryFirstChargeFullValue": "About 45–60 minutes",
-    "batteryFirstChargeUnplugTip": "While charging, the reading may stay hidden until you briefly take Omi off the charger."
+    "batteryAfterFirstCharge": "Akku wird nach dem ersten Laden angezeigt (~20–30 Min.)",
+    "batteryChargingFirstReading": "Akku wird geladen · Anzeige in ~20–30 Min.",
+    "batteryFirstChargeSheetTitle": "Akku-Anzeige",
+    "batteryFirstChargeSheetBody": "Der Akkustand Ihres Omi wird nach dem ersten Laden zuverlässig. Bis dahin blenden wir ihn aus, damit Sie keinen ungenauen Wert sehen.",
+    "batteryFirstChargeReliableLabel": "Zuverlässige Anzeige",
+    "batteryFirstChargeReliableValue": "Etwa 20–30 Minuten am Ladegerät",
+    "batteryFirstChargeFullLabel": "Volle Ladung",
+    "batteryFirstChargeFullValue": "Etwa 45–60 Minuten",
+    "batteryFirstChargeUnplugTip": "Während des Ladens kann die Anzeige ausgeblendet bleiben, bis Sie Omi kurz vom Ladegerät nehmen."
 }

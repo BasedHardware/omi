@@ -5579,13 +5579,13 @@
     "homeOfflineUpdated": "Çevrimdışı · {time} güncellendi",
     "homeCouldNotRefreshUpdated": "Yenilenemedi · {time} güncellendi",
     "homeLastUpdated": "Son güncelleme {time}",
-    "batteryAfterFirstCharge": "Battery shows after first charge (~20–30 min)",
-    "batteryChargingFirstReading": "Battery charging · reading in ~20–30 min",
-    "batteryFirstChargeSheetTitle": "Battery reading",
-    "batteryFirstChargeSheetBody": "Your Omi's battery percentage becomes reliable after its first charge. Before then, we hide it so you don't see an inaccurate number.",
-    "batteryFirstChargeReliableLabel": "Reliable reading",
-    "batteryFirstChargeReliableValue": "About 20–30 minutes on the charger",
-    "batteryFirstChargeFullLabel": "Full charge",
-    "batteryFirstChargeFullValue": "About 45–60 minutes",
-    "batteryFirstChargeUnplugTip": "While charging, the reading may stay hidden until you briefly take Omi off the charger."
+    "batteryAfterFirstCharge": "İlk şarjdan sonra pil gösterilir (~20–30 dk)",
+    "batteryChargingFirstReading": "Pil şarj oluyor · okuma ~20–30 dk içinde",
+    "batteryFirstChargeSheetTitle": "Pil okuması",
+    "batteryFirstChargeSheetBody": "Omi'nizin pil yüzdesi ilk şarjından sonra güvenilir hale gelir. O zamana kadar, hatalı bir sayı görmemeniz için onu gizliyoruz.",
+    "batteryFirstChargeReliableLabel": "Güvenilir okuma",
+    "batteryFirstChargeReliableValue": "Şarjda yaklaşık 20–30 dakika",
+    "batteryFirstChargeFullLabel": "Tam şarj",
+    "batteryFirstChargeFullValue": "Yaklaşık 45–60 dakika",
+    "batteryFirstChargeUnplugTip": "Şarj sırasında, Omi'yi kısa bir süre şarj cihazından çıkarana kadar okuma gizli kalabilir."
 }

@@ -5544,13 +5544,13 @@
     "homeOfflineUpdated": "Ngoại tuyến · Đã cập nhật {time}",
     "homeCouldNotRefreshUpdated": "Không thể làm mới · Đã cập nhật {time}",
     "homeLastUpdated": "Cập nhật lần cuối {time}",
-    "batteryAfterFirstCharge": "Battery shows after first charge (~20–30 min)",
-    "batteryChargingFirstReading": "Battery charging · reading in ~20–30 min",
-    "batteryFirstChargeSheetTitle": "Battery reading",
-    "batteryFirstChargeSheetBody": "Your Omi's battery percentage becomes reliable after its first charge. Before then, we hide it so you don't see an inaccurate number.",
-    "batteryFirstChargeReliableLabel": "Reliable reading",
-    "batteryFirstChargeReliableValue": "About 20–30 minutes on the charger",
-    "batteryFirstChargeFullLabel": "Full charge",
-    "batteryFirstChargeFullValue": "About 45–60 minutes",
-    "batteryFirstChargeUnplugTip": "While charging, the reading may stay hidden until you briefly take Omi off the charger."
+    "batteryAfterFirstCharge": "Pin sẽ hiển thị sau lần sạc đầu tiên (~20–30 phút)",
+    "batteryChargingFirstReading": "Đang sạc pin · có chỉ số trong ~20–30 phút",
+    "batteryFirstChargeSheetTitle": "Chỉ số pin",
+    "batteryFirstChargeSheetBody": "Phần trăm pin trên Omi của bạn sẽ đáng tin cậy sau lần sạc đầu tiên. Trước đó, chúng tôi tạm ẩn để bạn không thấy con số không chính xác.",
+    "batteryFirstChargeReliableLabel": "Chỉ số đáng tin cậy",
+    "batteryFirstChargeReliableValue": "Khoảng 20–30 phút trên bộ sạc",
+    "batteryFirstChargeFullLabel": "Sạc đầy",
+    "batteryFirstChargeFullValue": "Khoảng 45–60 phút",
+    "batteryFirstChargeUnplugTip": "Trong khi sạc, chỉ số có thể vẫn bị ẩn cho đến khi bạn tạm thời tháo Omi khỏi bộ sạc."
 }

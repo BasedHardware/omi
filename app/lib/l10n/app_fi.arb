@@ -5544,13 +5544,13 @@
     "homeOfflineUpdated": "Offline · Päivitetty {time}",
     "homeCouldNotRefreshUpdated": "Päivitys ei onnistunut · Päivitetty {time}",
     "homeLastUpdated": "Viimeksi päivitetty {time}",
-    "batteryAfterFirstCharge": "Battery shows after first charge (~20–30 min)",
-    "batteryChargingFirstReading": "Battery charging · reading in ~20–30 min",
-    "batteryFirstChargeSheetTitle": "Battery reading",
-    "batteryFirstChargeSheetBody": "Your Omi's battery percentage becomes reliable after its first charge. Before then, we hide it so you don't see an inaccurate number.",
-    "batteryFirstChargeReliableLabel": "Reliable reading",
-    "batteryFirstChargeReliableValue": "About 20–30 minutes on the charger",
-    "batteryFirstChargeFullLabel": "Full charge",
-    "batteryFirstChargeFullValue": "About 45–60 minutes",
-    "batteryFirstChargeUnplugTip": "While charging, the reading may stay hidden until you briefly take Omi off the charger."
+    "batteryAfterFirstCharge": "Akun varaustila näkyy ensimmäisen latauksen jälkeen (~20–30 min)",
+    "batteryChargingFirstReading": "Akku latautuu · lukema noin 20–30 min kuluttua",
+    "batteryFirstChargeSheetTitle": "Akun lukema",
+    "batteryFirstChargeSheetBody": "Omin akun prosenttilukema muuttuu luotettavaksi ensimmäisen latauksen jälkeen. Sitä ennen piilotamme sen, ettet näkisi epätarkkaa lukua.",
+    "batteryFirstChargeReliableLabel": "Luotettava lukema",
+    "batteryFirstChargeReliableValue": "Noin 20–30 minuuttia laturissa",
+    "batteryFirstChargeFullLabel": "Täysi lataus",
+    "batteryFirstChargeFullValue": "Noin 45–60 minuuttia",
+    "batteryFirstChargeUnplugTip": "Latauksen aikana lukema voi pysyä piilotettuna, kunnes irrotat Omin hetkeksi laturista."
 }
