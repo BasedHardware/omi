@@ -454,7 +454,10 @@ def test_lost_stage_never_retries(setup, monkeypatch):
     assert setup.paid.call_count == 1
 
 
-def test_job_renderer_uses_serving_digest_and_only_validated_args(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    'action,count', [('plan', 1), ('plan', 2), ('apply', 2), ('apply', 3), ('apply', 4), ('apply', 5)]
+)
+def test_job_renderer_uses_serving_digest_and_only_validated_args(tmp_path, monkeypatch, action, count):
     import os
     from pathlib import Path
     import subprocess
@@ -485,23 +488,44 @@ case "$2 $3" in
   'services describe') echo '{"status":{"traffic":[{"percent":100,"revisionName":"backend-sync-test"}]}}' ;;
   'revisions describe') echo "$REVISION" ;;
   'jobs replace') cat ;;
-  'jobs execute') echo "$*" ;;
+  'jobs execute')
+    for arg in "$@"; do
+      if [[ $arg == --args=* ]]; then
+        args=${arg#--args=}
+        [[ -z $(echo "$args" | tr ',' '\n' | sort | uniq -d) ]] || exit 2
+        echo "$args"
+        exit 0
+      fi
+    done
+    exit 1 ;;
   *) exit 1 ;;
 esac
 """)
     fake.chmod(0o700)
     monkeypatch.setenv('PATH', str(tmp_path) + ':' + os.environ['PATH'])
     monkeypatch.setenv('REVISION', json.dumps(revision))
-    cmd = ['bash', str(Path(tool.__file__).with_name('run_live_archive_repair.sh')), 'plan', '--pick']
-    assert subprocess.run(cmd + ['secret'], capture_output=True).returncode
-    result = subprocess.run(cmd + [PICK], capture_output=True, text=True, check=True)
+    cmd = ['bash', str(Path(tool.__file__).with_name('run_live_archive_repair.sh'))]
+    assert subprocess.run(cmd + [action, '--pick', 'secret'], capture_output=True).returncode
+    picks = [PICK] + [PICK[:-16] + f'{i:016x}' for i in range(1, count)]
+    original = [action] + [arg for pick in picks for arg in ('--pick', pick)]
+    if action == 'apply':
+        original.extend(['--execute', '--approve', 'b' * 64])
+    result = subprocess.run(cmd + original, capture_output=True, text=True, check=True)
     spec, args = result.stdout.strip().rsplit('\n', 1)
     execution = json.loads(spec)['spec']['template']['spec']
     task = execution['template']['spec']
     assert execution['taskCount'] == execution['parallelism'] == 1 and task['maxRetries'] == 0
     assert task['serviceAccountName'] == revision['spec']['serviceAccountName']
     assert task['containers'][0]['image'] == app['image'] and task['containers'][0]['env'] == app['env']
-    assert PICK not in spec and args.endswith('scripts.repair_live_archive,plan,--pick,' + PICK)
+    assert all(pick not in spec for pick in picks) and 'b' * 64 not in spec
+    module_flag, module, *emitted = args.split(',')
+    assert (module_flag, module) == ('-m', 'scripts.repair_live_archive')
+    assert emitted[: count + 1] == [action, *(f'--pick={pick}' for pick in picks)]
+
+    run = Mock(return_value=None)
+    monkeypatch.setattr(tool, 'run', run)
+    assert tool.main(original) == tool.main(emitted) == 0
+    assert run.call_args_list[0].args[0] == run.call_args_list[1].args[0]
 
 
 def test_errors_do_not_log_or_print_private_data(setup, cli, caplog):
