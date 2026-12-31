@@ -961,6 +961,9 @@ def test_cli(tmp_path):
     (tmp_path / "map.json").write_text(json.dumps(live))
     (tmp_path / "obs.json").write_text(json.dumps(observation()))
     apid, python = dumps()
+    for path in ("/v1/goals/{goal_id}", "/v1/goals/canonical/list", "/v2/chat-sessions/{session_id}",
+                 "/v1/daily-summaries/{summary_id}/shared"):
+        python.remove({"method": "GET", "path": path})
     (tmp_path / "apid.json").write_text(json.dumps(apid))
     (tmp_path / "py.json").write_text(json.dumps(python))
     cli = [sys.executable, HERE / "wave_plan.py"]

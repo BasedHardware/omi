@@ -88,9 +88,9 @@ class CheckoutStallBoundsTests(unittest.TestCase):
 
     def test_checkout_action_called_remotely_counts(self) -> None:
         """Before any checkout, the action can only be called from this repository by commit."""
-        self._action("actions/checkout@v7", name="retrying-checkout")
+        self._action("actions/checkout@v7", name="shared-checkout")
         refs = guard.checkout_action_refs(self.root)
-        remote = "BasedHardware/omi/.github/actions/retrying-checkout@" + "a" * 40
+        remote = "BasedHardware/omi/.github/actions/shared-checkout@" + "a" * 40
         self.assertTrue(guard.check_workflow(self._workflow(remote), refs))
         self.assertEqual(guard.check_workflow(self._workflow(remote, env=BOUND_ENV), refs), [])
         self.assertEqual(guard.check_workflow(self._workflow(remote.replace("omi/", "other/")), refs), [])
