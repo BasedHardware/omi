@@ -63,8 +63,7 @@ def projection_segments(item, binding, payload, *, batch_segment_id=None, policy
     # first-word normalization to keep absolute speech/playback clocks intact.
     offset = float(words[0]['timestamp'][0])
     for index, segment in enumerate(segments):
-        if payload.get('words_provider') == 'cohere2':
-            segment.text = segment_text(segment.text)
+        segment.text = segment_text(segment.text)
         segment.start += offset
         segment.end += offset
         if segment.end - segment.start > MAX_CAPTURE_DURATION_SECONDS:

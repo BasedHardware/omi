@@ -1,6 +1,7 @@
 """Exercise the production grouper without a GPU or model imports."""
 
 from copy import deepcopy
+from pathlib import Path
 
 import pytest
 
@@ -12,7 +13,7 @@ from utils.batch_pipeline.projection_segments import projection_segments
     ('provider', 'expected'),
     [
         ('cohere2', ['東京です。次', '你好，世界 hello world 한국어 테스트']),
-        ('parakeet', ['東 京 で す。 次', '你 好， 世 界 hello world 한국어 테스트']),
+        ('parakeet', ['東京です。次', '你好，世界 hello world 한국어 테스트']),
     ],
 )
 def test_projection_preserves_clocks_and_speaker_boundaries(provider, expected):
@@ -40,3 +41,22 @@ def test_projection_preserves_clocks_and_speaker_boundaries(provider, expected):
     assert [(segment.start, segment.end) for segment in segments] == [(0.25, 4.75), (5.25, 12.75)]
     assert owners == {i: int(i >= 5) for i in range(len(tokens))}
     assert words == original
+
+
+CASES = Path(__file__).resolve().parents[3] / 'backend-go/internal/batch/rules/testdata/assign_join.tsv'
+
+
+@pytest.mark.parametrize('case', CASES.read_text().splitlines())
+def test_shared_assignment_cases(case):
+    tokens, expected = case.split('\t')
+    words = [{'word': word, 'timestamp': [i * 0.1, i * 0.1 + 0.1]} for i, word in enumerate(tokens.split('|'))]
+    item = WorkItem('unit', 'owner', 0, 'memory:audio', 60, Priority.FRESH)
+    binding = ProjectionBinding(
+        'owner', 'job', 'content', ('unit',), private_cloud_sync_enabled=True, record_origin=True
+    )
+    payload = {
+        'audio_seconds': 60,
+        'words': words,
+        'diarization': {'turns': [{'start': 0, 'end': 60, 'speaker': 'SPEAKER_00'}]},
+    }
+    assert [s.text for s in projection_segments(item, binding, payload)] == [expected]

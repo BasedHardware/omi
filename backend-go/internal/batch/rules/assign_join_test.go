@@ -1,36 +1,30 @@
 package rules
 
 import (
+	_ "embed"
 	"slices"
 	"strings"
 	"testing"
 )
 
+//go:embed testdata/assign_join.tsv
+var assignJoinCases string
+
 func TestJoinedWordsKeepOnlyTheSpacesOfTheirScript(t *testing.T) {
-	for _, tc := range []struct{ words, want string }{
-		{"今|日|は|、|い|い|天|気|で|す|。", "今日は、いい天気です。"},
-		{"コ|ー|ヒ|ー|を|飲|む", "コーヒーを飲む"},
-		{"我|们|明|天|见|！|好|的|。", "我们明天见！好的。"},
-		{"他|说|“|你|好|”|…", "他说“你好”…"},
-		{"“|好|”|“|是|”", "“好”“是”"},
-		{"𠮷|野|家|で|す", "𠮷野家です"},
-		{"葛󠄀|城|市", "葛󠄀城市"},
-		{"안녕하세요|저는|학생입니다.", "안녕하세요 저는 학생입니다."},
-		{"hello|big|world.", "Hello big world."},
-		{"他|用|iPhone|打|电|话", "他用 iPhone 打电话"},
-		{"he|said|“|yes|”", "He said “ yes ”"},
-		{"مرحبا|بك", "مرحبا بك"},
-		{"xin|chào", "Xin chào"},
-	} {
+	for line := range strings.SplitSeq(strings.TrimSpace(assignJoinCases), "\n") {
+		words, want, ok := strings.Cut(line, "\t")
+		if !ok {
+			t.Fatal(line)
+		}
 		var media AssignmentMedia
-		for i, text := range strings.Split(tc.words, "|") {
+		for i, text := range strings.Split(words, "|") {
 			media.Words = append(media.Words, AssignmentWord{Text: text, Start: float64(i) * .1, End: float64(i)*.1 + .1})
 		}
 		media.SegmentID, media.AudioSeconds, media.Duration = "unit", 60, 60
 		media.Turns = []AssignmentTurn{{Speaker: "SPEAKER_00", End: 60}}
 		rows, err := BuildAssignmentSegments(AssignmentBuildInput{Media: media, UUIDv5URL: func(s string) string { return s }})
-		if err != nil || len(rows) != 1 || rows[0]["text"] != tc.want {
-			t.Errorf("%s: %v %v, want %q", tc.words, rows, err, tc.want)
+		if err != nil || len(rows) != 1 || rows[0]["text"] != want {
+			t.Errorf("%s: %v %v, want %q", words, rows, err, want)
 		}
 	}
 }

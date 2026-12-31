@@ -5,7 +5,12 @@ import re
 _CHARACTER = r'[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uff66-\uff9f\U00020000-\U000323af]'
 _TOKEN = rf'({_CHARACTER}[。、！？；：，,.!?]*)'
 _ALIGN = re.compile(_TOKEN)
-_JOIN = re.compile(rf'{_TOKEN} (?={_CHARACTER})')
+# Keep these boundaries in sync with backend-go/internal/batch/rules/assign_join.go.
+_CJK = re.compile(
+    r'[\u2e80-\u2fdf\u3000-\u30ff\u31f0-\u31ff\u3400-\u4dbf\u4e00-\u9fff'
+    r'\uf900-\ufaff\ufe00-\ufe0f\ufe30-\ufe4f\uff01-\uff9f\U00020000-\U000323af\U000e0100-\U000e01ef]'
+)
+_SHARED = '·—‘’“”…'
 
 
 def alignment_text(text: str) -> str:
@@ -16,4 +21,20 @@ def alignment_text(text: str) -> str:
 
 def segment_text(text: str) -> str:
     # Only undo separators inside a character run, after speaker and time splits.
-    return _JOIN.sub(r'\1', text)
+    parts = text.split(' ')
+    joined = [parts[0]]
+    for word in parts[1:]:
+        left = joined[-1]
+        lead = left.rstrip(_SHARED)[-1:]
+        right = word[:1]
+        if not (
+            left
+            and word
+            and (
+                (_CJK.match(lead) and (_CJK.match(right) or right in _SHARED))
+                or (left[-1] in _SHARED and _CJK.match(right))
+            )
+        ):
+            joined.append(' ')
+        joined[-1] += word
+    return ''.join(joined)
