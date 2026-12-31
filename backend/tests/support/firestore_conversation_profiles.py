@@ -56,8 +56,6 @@ COUNT_PROFILES = (
     _profile('main-count-all-statuses', statuses=[[]], sources=_ROUTE_SOURCES, **_DATES, **_SELECTORS),
     _profile('main-count-single-status', statuses=[['completed']], sources=_ROUTE_SOURCES, **_DATES, **_SELECTORS),
     _profile('main-count-multi-status', statuses=_MULTI_STATUS, sources=[[], ['omi']], **_DATES, **_SELECTORS),
-    _profile('search-overview-starred', statuses=[None], starred=[True]),
-    _profile('search-overview-folder', statuses=[None], folder_id=['folder-1']),
 )
 
 
@@ -202,7 +200,6 @@ PHOTO_PROFILES = (
     _profile('goal-context', photo=True, statuses=[['completed']]),
     _profile('fair-use-classification', photo=True, start_date=[FROZEN_NOW]),
     _profile('speaker-prompts', photo=True, start_date=[FROZEN_NOW], end_date=[FROZEN_LATER]),
-    _profile('speaker-voice-matches', photo=True, start_date=[FROZEN_NOW], end_date=[FROZEN_LATER]),
 )
 
 PROFILES = {

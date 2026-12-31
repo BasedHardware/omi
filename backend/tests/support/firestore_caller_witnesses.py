@@ -22,17 +22,15 @@ from types import SimpleNamespace
 from typing import Any, Callable, Iterable
 
 import pytest
-from fastapi import HTTPException, Request
+from fastapi import HTTPException
 
 import database.conversations as conversations_db
 import database.conversation_scan as conversation_scan
 import database.users as users_db
-from database.ports.folders import FolderEntity
 import routers.conversations as conversations_router
 import routers.developer as developer_router
 import routers.google_calendar as google_calendar_router
 import routers.integration as integration_router
-import routers.search as search_router
 import routers.support as support_router
 import routers.support_ops as support_ops_router
 import routers.users as users_router
@@ -47,7 +45,6 @@ import utils.other.notifications as notifications_utils
 import utils.retrieval.tool_services.conversations as tool_conversations
 import utils.retrieval.tools.conversation_tools as conversation_tools
 import utils.speaker_tag_prompts.service as speaker_tag_service
-import utils.speaker_voice_matches as speaker_voice_matches
 import utils.wrapped.generate_2025 as wrapped_2025
 from models.conversation import SearchRequest
 from tests.support.firestore_conversation_profiles import PROFILES
@@ -355,17 +352,6 @@ def _run_integration_list(monkeypatch: pytest.MonkeyPatch, capture: HelperCaptur
                 )
 
 
-def _run_search_overview(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
-    _stub(monkeypatch, search_router, 'run_blocking', _inline_run_blocking)
-    _stub(monkeypatch, search_router, '_list_folders', lambda uid: [FolderEntity(id='folder-1', name='F')])
-    _stub(monkeypatch, search_router.daily_summaries_db, 'get_summaries_count', lambda uid: 0)
-    _stub(monkeypatch, search_router.memories_db, 'count_default_visible_memories', lambda uid: 0)
-    _stub(monkeypatch, users_db, 'count_people', lambda uid: 0)
-    _stub(monkeypatch, conversations_db, 'count_conversations_with_geolocation', lambda uid: 0)
-    asyncio.run(search_router.get_search_overview(Request({'type': 'http'}), uid='u1'))
-    assert len(capture.calls) == 2, f'expected the starred and folder count call sites, got {capture.calls}'
-
-
 def _run_people_stats(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
     _stub(monkeypatch, users_router, 'get_people', lambda uid: [{'id': 'p1', 'name': 'Person'}])
     trial(capture, users_router.get_all_people, include_speech_samples=False, include_stats=True, uid='u1')
@@ -558,14 +544,6 @@ def _run_speaker_prompts_shown(monkeypatch: pytest.MonkeyPatch, capture: HelperC
     trial(capture, speaker_tag_service.mark_shown, 'u1', ['synthetic-card'], now=FROZEN_NOW)
 
 
-def _run_speaker_voice_matches(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
-    trial(capture, speaker_voice_matches._recent_conversations, 'u1', FROZEN_LATER)
-    call = capture.calls[-1]
-    assert call['limit'] == speaker_voice_matches.MAX_CONVERSATIONS == 25
-    assert call['start_date'] == FROZEN_LATER - speaker_voice_matches.LOOKBACK
-    assert call['end_date'] == FROZEN_LATER
-
-
 def _run_calendar_gaps(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
     _stub(monkeypatch, google_calendar_router, 'run_blocking', _inline_run_blocking)
     _stub(monkeypatch, google_calendar_router, '_get_google_calendar_token', lambda uid: ('token', None))
@@ -709,15 +687,6 @@ WITNESSES: dict[str, CallerWitness] = {
             _run_integration_list,
         ),
         CallerWitness(
-            'routers/search.py:get_search_overview:database.conversations.get_conversations_count',
-            'database.conversations.get_conversations_count',
-            'database.conversations.get_conversations_count',
-            ('search-overview-starred', 'search-overview-folder'),
-            2,
-            _run_search_overview,
-            abort=False,
-        ),
-        CallerWitness(
             'routers/users.py:get_all_people:database.conversation_scan.people_stats_scan',
             'database.conversation_scan.people_stats_scan',
             'routers.users.people_stats_scan',
@@ -853,14 +822,6 @@ WITNESSES: dict[str, CallerWitness] = {
             ('speaker-prompts',),
             1,
             _run_speaker_prompts_shown,
-        ),
-        CallerWitness(
-            'utils/speaker_voice_matches.py:_recent_conversations:database.conversations.get_conversations',
-            'database.conversations.get_conversations',
-            'database.conversations.get_conversations',
-            ('speaker-voice-matches',),
-            1,
-            _run_speaker_voice_matches,
         ),
         CallerWitness(
             'utils/wrapped/generate_2025.py:generate_wrapped_2025:database.conversations.get_conversations_without_photos',

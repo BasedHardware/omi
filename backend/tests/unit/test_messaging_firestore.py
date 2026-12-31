@@ -79,7 +79,6 @@ def test_dedup_claim_lease_and_content_erasure(store):
 @pytest.fixture
 def local_api(store, monkeypatch):
     from fastapi import FastAPI
-    from fastapi.routing import APIRoute
     from fastapi.testclient import TestClient
     from routers import messaging
     from utils.messaging.gateway import Gateway
@@ -87,27 +86,18 @@ def local_api(store, monkeypatch):
     adapter = LoopbackAdapter()
     gateway = Gateway(adapter, store=store, admission=lambda uid, channel: None, rate_limit=lambda uid: None)
     monkeypatch.setattr(messaging, 'MessagingStore', lambda: store)
-    monkeypatch.setattr(messaging, '_admit', lambda uid, channel: None)
     monkeypatch.setattr(messaging, '_gateways', {'loopback': gateway})
     app = FastAPI()
     app.include_router(messaging.router)
     app.dependency_overrides[messaging.get_current_user_uid] = lambda: 'u'
-    # The mint dependency has a rate-limit wrapper; override that exact route dependency.
-    mint = next(r for r in app.routes if isinstance(r, APIRoute) and r.path == '/v1/messaging/link-proofs')
-    mint_dependency = mint.dependant.dependencies[0].call
-    assert mint_dependency is not None
-    app.dependency_overrides[mint_dependency] = lambda: 'u'
     with TestClient(app) as client:
         yield client, gateway, adapter
 
 
-def test_app_routes_and_signature_webhook_with_real_local_store(local_api):
+def test_app_routes_and_signature_webhook_with_real_local_store(local_api, store):
     client, gateway, adapter = local_api
-    response = client.post(
-        '/v1/messaging/link-proofs', json={'channel': 'loopback', 'provider': 'fake', 'kind': 'code'}
-    )
-    assert response.status_code == 200
-    body, headers = adapter.signed(link_proof=response.json()['proof'])
+    proof = store.mint('u', 'loopback', 'fake', 'code')['proof']
+    body, headers = adapter.signed(link_proof=proof)
     assert (
         client.post('/v1/messaging/webhooks/loopback', content=body, headers={'signature': 'invalid'}).status_code
         == 401
@@ -117,12 +107,12 @@ def test_app_routes_and_signature_webhook_with_real_local_store(local_api):
     import asyncio
 
     asyncio.run(gateway.drain())
-    links = client.get('/v1/messaging/links').json()['links']
+    links = store.links('u')
     assert len(links) == 1
     assert client.patch('/v1/messaging/links/' + links[0]['id'], json={'visible_in_app': True}).status_code == 200
-    assert client.get('/v1/messaging/links').json()['links'][0]['visible_in_app']
+    assert store.links('u')[0]['visible_in_app']
     assert client.delete('/v1/messaging/links/' + links[0]['id']).status_code == 200
-    assert client.get('/v1/messaging/links').json()['links'] == []
+    assert store.links('u') == []
 
 
 def test_album_atomic_coalescing_dedup_fifo_and_late_part(store):

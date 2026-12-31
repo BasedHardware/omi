@@ -1,25 +1,22 @@
-"""Default-off Review and entity pages. All storage is scoped to the auth uid."""
+"""Default-off Review and entity corrections. All storage is scoped to the auth uid."""
 
 import os
 import re
 from datetime import datetime
-from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
 
 from config.open_loops import open_loops_enabled
-from database import candidates, notifications as notification_db, review_changes, review_store
+from database import candidates, review_changes, review_store
 from database.canonical_apply_errors import CanonicalApplyStateUnavailable
 from database.conversation_markers import ConversationMarkersUnavailable
 from database.open_loops import get_cards as get_open_loop_cards
-from models.entity_pages import EntitiesResponse, EntityCorrection, EntityPage
+from models.entity_pages import EntityCorrection
 from models.memory_apply import WriterAdmissionError
 from models.open_loops import (
     OPEN_LOOP_ANSWER_STATE,
     OpenLoopAnswerRequest,
     OpenLoopAnswerResponse,
-    OpenLoopCard,
-    OpenLoopCardsResponse,
 )
 from models.review import (
     ReviewAnswer,
@@ -33,14 +30,6 @@ from utils import entity_pages, review
 from utils.observability.speaker_edits import observe_edit
 from utils.open_loops import service as open_loops_service
 from utils.other import endpoints as auth
-from utils.other.list_budget import (
-    ListReadBudgetExhausted,
-    finish_list_budget,
-    list_read_budget_for_request,
-    resolve_list_read_max_documents,
-    OMI_LIST_TRUNCATED_HEADER,
-    OMI_LIST_TRUNCATED_VALUE,
-)
 from utils.speaker_tag_prompts.service import TagPromptInvalid
 from utils.task_intelligence.task_links import TaskLinkValidationError
 
@@ -111,16 +100,6 @@ def answer_review_item_v2(
     return _call(review.answer_item, uid, item_id, answer, schedule=background_tasks.add_task)
 
 
-def _valid_zone(value: str | None) -> str | None:
-    if not value:
-        return None
-    try:
-        ZoneInfo(value)
-    except Exception:
-        return None
-    return value
-
-
 # The cards documents are keyed by the pass's ISO local day, and card ids are
 # loop ids: 'ol-<16 hex>' (store.stable_key) or 'task-<task id>' (a task-born
 # loop). Malformed values are rejected here, before any Firestore read, instead
@@ -137,36 +116,6 @@ def _valid_open_loop_date(value: str) -> bool:
     except ValueError:
         return False
     return True
-
-
-@router.get('/v1/review/open-loops', response_model=OpenLoopCardsResponse, tags=['review'])
-def get_review_open_loops(uid: str = ReadUser, time_zone: str | None = Query(default=None, max_length=64)):
-    """The day's pending open-loop cards, at most the three the daily pass wrote.
-
-    The day is resolved exactly as the pass dated it for this uid (see
-    ``open_loops_service.cards_display_day``), with a bounded fallback to the
-    previous day; the zone resolution follows the user usage endpoint: a valid
-    request zone, else the stored profile zone, else UTC.
-    """
-    if not open_loops_enabled():
-        return OpenLoopCardsResponse()
-    tz = _valid_zone(time_zone) or _valid_zone(notification_db.get_user_time_zone(uid))
-    day, pending = open_loops_service.list_owner_pending_cards(uid, tz=tz)
-    cards = []
-    for card in pending:
-        card_id = str(card.get('id') or '')
-        question = str(card.get('question') or '')
-        if not card_id or not question:
-            continue
-        cards.append(
-            OpenLoopCard(
-                card_id=card_id,
-                date=day,
-                question=question,
-                context_line=str(card.get('context_line') or ''),
-            )
-        )
-    return OpenLoopCardsResponse(cards=cards)
 
 
 @router.post('/v1/review/open-loops/{date}/{card_id}/answer', response_model=OpenLoopAnswerResponse, tags=['review'])
@@ -197,35 +146,6 @@ def redo_review_change(change_id: str, uid: str = WriteUser):
     return _call(review_changes.set_undone, uid, change_id, False)
 
 
-def _projection(request, response, uid, key, reader, ceiling):
-    budget = list_read_budget_for_request(
-        request,
-        route=reader.__name__,
-        owner_uid=uid,
-        strict_documents=True,
-        max_documents=min(ceiling, resolve_list_read_max_documents(owner_uid=uid)),
-    )
-    budget.require_bounded_queries = True
-    try:
-        result = _call(reader, uid, key, budget=budget)
-    except ListReadBudgetExhausted as exc:
-        budget.observe('truncated')
-        raise HTTPException(
-            status_code=503,
-            detail='entity_read_budget_exhausted',
-            headers={OMI_LIST_TRUNCATED_HEADER: OMI_LIST_TRUNCATED_VALUE},
-        ) from exc
-    except ConversationMarkersUnavailable as exc:
-        raise HTTPException(status_code=503, detail='Conversation temporarily unavailable') from exc
-    finish_list_budget(response, budget)
-    return result
-
-
-@router.get('/v1/entities/{entity_id}/page', response_model=EntityPage, tags=['entity_pages'])
-def get_entity_page(request: Request, response: Response, entity_id: str, uid: str = ReadUser):
-    return _projection(request, response, uid, entity_id, entity_pages.get_entity_page, 1536)
-
-
 @router.post(
     '/v1/entities/{entity_id}/corrections',
     status_code=204,
@@ -240,10 +160,3 @@ def correct_entity(entity_id: str, correction: EntityCorrection, uid: str = Writ
     except (WriterAdmissionError, CanonicalApplyStateUnavailable) as exc:
         raise HTTPException(status_code=503, detail='entity_correction_writer_unavailable') from exc
     return Response(status_code=204)
-
-
-@router.get('/v1/conversations/{conversation_id}/entities', response_model=EntitiesResponse, tags=['entity_pages'])
-def get_conversation_entities(request: Request, response: Response, conversation_id: str, uid: str = ReadUser):
-    return EntitiesResponse(
-        entities=_projection(request, response, uid, conversation_id, entity_pages.conversation_entities, 768)
-    )

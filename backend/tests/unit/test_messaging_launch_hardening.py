@@ -533,29 +533,6 @@ def test_telegram_malformed_start_webhook_returns_202(monkeypatch):
     assert next(iter(store.jobs.values()))['payload']['command'] == 'link_help'
 
 
-def test_mint_capacity_error_is_typed_waitlist(monkeypatch):
-    from fastapi import FastAPI
-    from fastapi.testclient import TestClient
-    from routers import messaging
-
-    class Full:
-        def mint(self, *args):
-            raise SeatFull()
-
-    monkeypatch.setattr(messaging, '_admit', lambda uid, channel: None)
-    monkeypatch.setattr(messaging, 'MessagingStore', Full)
-    app = FastAPI()
-    app.include_router(messaging.router)
-    route = next(route for route in app.routes if route.path == '/v1/messaging/link-proofs')
-    app.dependency_overrides[route.dependant.dependencies[0].call] = lambda: 'u'
-    with TestClient(app) as client:
-        response = client.post(
-            '/v1/messaging/link-proofs', json={'channel': 'imessage', 'provider': 'linq', 'kind': 'code'}
-        )
-    assert response.status_code == 409
-    assert response.json()['detail'] == {'reason': 'seat_cap', 'message': 'iMessage is full — join the waitlist'}
-
-
 @pytest.mark.parametrize('prepare', [False, True])
 def test_maintenance_entrypoint_runs_without_provider_construction(monkeypatch, prepare):
     import sys

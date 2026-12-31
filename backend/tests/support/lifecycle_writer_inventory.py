@@ -2232,20 +2232,6 @@ FIELD_SITES = {
         ),
         ('set_fair_use_stage', 'stage', 'stage', ('stage',)),
     ],
-    'database/focus_sessions.py': [
-        (
-            '_normalize_focus_session_doc',
-            'status',
-            "status; literal aliases=[('status', ('focused',))]",
-            ('app_or_site', 'created_at', 'description', 'duration_seconds', 'id', 'message', 'status'),
-        ),
-        (
-            'create_focus_session',
-            'status',
-            "status; literal aliases=[('status', ('focused',))]",
-            ('app_or_site', 'created_at', 'description', 'duration_seconds', 'id', 'message', 'status'),
-        ),
-    ],
     'database/goals.py': [
         (
             'FirestoreGoals.delete_document',

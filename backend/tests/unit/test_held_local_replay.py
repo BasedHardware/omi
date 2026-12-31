@@ -283,9 +283,8 @@ def test_cross_account_denial_on_list_audio_and_commit(monkeypatch):
     )
 
     # Owner B lists only their own held units.
-    listed = client.get('/v2/sync-local-files/held-audio')
-    assert listed.status_code == 200
-    assert [u['segment_id'] for u in listed.json()['units']] == ['seg-b1']
+    listed = replay.list_held_units(uid_box[0], store=store, cursor=None, limit=100)
+    assert [u['segment_id'] for u in listed['units']] == ['seg-b1']
 
     # Owner B cannot download Owner A's audio (404, ArtifactStore never invoked).
     audio = client.get('/v2/sync-local-files/held-audio/seg-a1/audio')
@@ -422,9 +421,8 @@ def test_live_lane_59_to_17_rejoin_deduplicates_renders_home_and_rejects_mixed_t
     )
 
     # Listing surfaces record_origin=True and exact target_conversation_id for live-lane units.
-    listed = client.get('/v2/sync-local-files/held-audio')
-    assert listed.status_code == 200
-    by_id = {u['segment_id']: u for u in listed.json()['units']}
+    listed = replay.list_held_units(uid_box[0], store=store, cursor=None, limit=100)
+    by_id = {u['segment_id']: u for u in listed['units']}
     assert by_id['live-1']['record_origin'] is True
     assert by_id['live-1']['source_role'] == 'admission'
     assert by_id['live-1']['target_conversation_id'] == 'conv-17'
@@ -633,32 +631,6 @@ def test_replaying_a_lost_response_cannot_recreate_a_deleted_conversation(monkey
     assert result.status_code == (409 if state == 'refused_create' else 404)
     assert conversations.upsert_calls == 0
     assert store.tables['jobs']['one']['state'] == 'allowance_held'
-
-
-def test_manifest_counts_only_bounded_anonymous_failures(monkeypatch):
-    client = _make_client(
-        monkeypatch,
-        uid_box=['owner-a'],
-        store=_FakeBatchStore(),
-        artifacts=_FakeArtifacts({}),
-        conv_store=_FakeConversationStore(),
-        invalidated=[],
-    )
-    metric = replay_router._HELD_FAILURES
-    reasons = ('empty', 'invalid', 'quarantined', 'interrupted')
-
-    def counts():
-        return {
-            sample.labels['reason']: sample.value
-            for sample in metric.collect()[0].samples
-            if sample.name.endswith('_total')
-        }
-
-    before = counts()
-    for value in ('1,2,3,4', '1,2,3,4,5', '10000,0,0,0', '-1,0,0,0', 'owner-a,0,0,0'):
-        response = client.get('/v2/sync-local-files/held-audio', headers={'X-Omi-Held-Failures': value})
-        assert response.status_code == 200
-    assert counts() == {reason: before.get(reason, 0) + n for n, reason in enumerate(reasons, 1)}
 
 
 def test_suppressed_rejoin_write_cannot_release_a_held_job(monkeypatch):

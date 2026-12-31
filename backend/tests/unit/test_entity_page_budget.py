@@ -15,7 +15,7 @@ from google.cloud.firestore_v1 import DocumentReference, Query
 from database import _client
 from database.firestore_read_scope import budget_firestore_rpc, request_read_budget
 from models.product_memory import MemoryItem
-from routers import review
+from tests.support.entity_readers import mount_entity_readers
 from utils import entity_pages as pages
 from utils.other.list_budget import OMI_LIST_TRUNCATED_HEADER as HEADER
 
@@ -89,8 +89,7 @@ def harness(monkeypatch):
     db.rows['conversations', 'c'] = dict(id='c', entity_ids=['person:s'], data_protection_level='standard')
     db.rows['people', 's'] = dict(name='Sam')
     app = FastAPI()
-    app.include_router(review.router)
-    app.dependency_overrides[review.ReadUser.dependency] = lambda: 'owner'
+    mount_entity_readers(app, 'owner')
     with TestClient(app) as http:
         yield http, db
     client.close()

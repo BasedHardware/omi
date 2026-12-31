@@ -2560,15 +2560,7 @@ _add(
         'database.feedback.list_negative_events', base={'start_at': T0, 'end_at': T1}, neutrals={'limit': _LIMIT}
     )
 )
-_add(
-    DriverEntry(
-        'database.focus_sessions.get_focus_sessions',
-        base={'uid': UID},
-        domains={'date': [None, '2026-01-01']},
-        neutrals={'limit': _LIMIT, 'offset': _OFFSET},
-    )
-)
-_add(DriverEntry('database.focus_sessions.get_focus_stats', base={'uid': UID}, domains={'date': [None, '2026-01-01']}))
+
 
 _add(
     DriverEntry(

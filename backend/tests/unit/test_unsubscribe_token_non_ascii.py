@@ -49,8 +49,7 @@ def test_valid_token_still_verifies():
     assert verify_unsubscribe_token(mint_unsubscribe_token('uid-ok')) == 'uid-ok'
 
 
-@pytest.mark.parametrize('method', ['get', 'post'])
-def test_unsubscribe_routes_answer_400_for_non_ascii_token(method, _opt_outs):
-    response = getattr(_client(), method)('/email/unsubscribe', params={'token': _non_ascii_token()})
+def test_unsubscribe_post_answers_400_for_non_ascii_token(_opt_outs):
+    response = _client().post('/email/unsubscribe', params={'token': _non_ascii_token()})
     assert response.status_code == 400
     assert _opt_outs == []

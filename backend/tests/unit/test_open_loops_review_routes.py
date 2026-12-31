@@ -1,12 +1,4 @@
-"""Open-loop Review card routes: listing, answering, gating, and wire hygiene.
-
-The service functions are pinned by ``test_open_loops_service.py``; these tests
-pin the HTTP wiring: the standard user dependency, the ``OPEN_LOOPS_ENABLED``
-kill switch (off → empty list / 404), 422 on an unknown action or a malformed
-date/card id (never a Firestore error), the 404/409 mapping for missing vs
-already-answered cards, and that only the card writer's rendered fields cross
-the wire.
-"""
+"""Open-loop answer authentication, feature gating, input validation and error mapping."""
 
 from typing import get_args
 from unittest.mock import Mock
@@ -47,8 +39,6 @@ def _stored_card(card_id='ol-1', state='pending', **overrides):
 def harness(monkeypatch):
     monkeypatch.setenv('REVIEW_SURFACE_MODE', 'on')
     monkeypatch.setenv('OPEN_LOOPS_ENABLED', 'on')
-    # Hermetic: the zone lookup and read-scope cache would otherwise reach Firestore.
-    monkeypatch.setattr(router.notification_db, 'get_user_time_zone', lambda uid: None)
     app = FastAPI()
     app.include_router(router.router)
     app.dependency_overrides[router.auth.get_current_user_uid] = lambda: UID
@@ -60,80 +50,6 @@ def client(harness):
     app, _ = harness
     with TestClient(app) as test_client:
         yield test_client
-
-
-def test_get_lists_pending_cards_for_the_resolved_day(client, monkeypatch):
-    # The service already resolves the producer's day (with fallback) and
-    # filters to pending cards in pass order; the route maps that list.
-    owner_listing = Mock(return_value=(DATE_STR, [_stored_card('a'), _stored_card('c')]))
-    monkeypatch.setattr(router.open_loops_service, 'list_owner_pending_cards', owner_listing)
-    monkeypatch.setattr(router.notification_db, 'get_user_time_zone', lambda uid: 'America/New_York')
-
-    response = client.get('/v1/review/open-loops')
-
-    assert response.status_code == 200
-    body = response.json()
-    # Only pending cards cross the wire, in pass order, under wire field names.
-    assert [(card['card_id'], card['date']) for card in body['cards']] == [('a', DATE_STR), ('c', DATE_STR)]
-    assert body['cards'][0]['question'] == 'Did Maya send the vendor write-up?'
-    assert body['cards'][0]['context_line'] == "From Monday's Pricing sync, due Tuesday"
-    owner_listing.assert_called_once_with(UID, tz='America/New_York')
-
-
-def test_get_reports_the_fallback_day_on_the_cards(client, monkeypatch):
-    """When the service falls back to a previous day's document, the wire's
-    date — the app's answer path — is that day, not the resolved one."""
-    monkeypatch.setattr(
-        router.open_loops_service, 'list_owner_pending_cards', Mock(return_value=('2026-10-24', [_stored_card('a')]))
-    )
-    body = client.get('/v1/review/open-loops').json()
-    assert body['cards'][0]['date'] == '2026-10-24'
-
-
-def test_get_never_returns_server_only_card_fields(client, monkeypatch):
-    monkeypatch.setattr(
-        router.open_loops_service, 'list_owner_pending_cards', Mock(return_value=(DATE_STR, [_stored_card()]))
-    )
-    body = client.get('/v1/review/open-loops').json()
-    assert set(body['cards'][0]) == {'card_id', 'date', 'question', 'context_line'}
-
-
-def test_get_resolves_the_zone_from_request_then_profile(client, monkeypatch):
-    owner_listing = Mock(return_value=(DATE_STR, []))
-    monkeypatch.setattr(router.open_loops_service, 'list_owner_pending_cards', owner_listing)
-    stored = Mock(return_value='America/New_York')
-    monkeypatch.setattr(router.notification_db, 'get_user_time_zone', stored)
-
-    # A valid request zone wins over the stored profile zone…
-    client.get('/v1/review/open-loops', params={'time_zone': 'Europe/Berlin'})
-    assert owner_listing.call_args.kwargs['tz'] == 'Europe/Berlin'
-    # …an invalid one is ignored in favor of the profile zone…
-    client.get('/v1/review/open-loops', params={'time_zone': 'Mars/Olympus'})
-    assert owner_listing.call_args.kwargs['tz'] == 'America/New_York'
-    # …and without either, UTC.
-    monkeypatch.setattr(router.notification_db, 'get_user_time_zone', lambda uid: None)
-    client.get('/v1/review/open-loops')
-    assert owner_listing.call_args.kwargs['tz'] is None
-    stored.assert_called_once_with(UID)
-
-
-def test_get_kill_switch_off_returns_empty_list_without_reading_cards(client, monkeypatch):
-    monkeypatch.setenv('OPEN_LOOPS_ENABLED', 'off')
-    owner_listing = Mock(return_value=(DATE_STR, [_stored_card()]))
-    monkeypatch.setattr(router.open_loops_service, 'list_owner_pending_cards', owner_listing)
-
-    response = client.get('/v1/review/open-loops')
-
-    assert response.status_code == 200 and response.json() == {'cards': []}
-    owner_listing.assert_not_called()
-
-
-def test_get_requires_auth(harness):
-    app, _ = harness
-    del app.dependency_overrides[router.auth.get_current_user_uid]
-    app.dependency_overrides[router.auth.request_read_scope] = lambda: None
-    with TestClient(app) as unauthenticated:
-        assert unauthenticated.get('/v1/review/open-loops').status_code == 401
 
 
 @pytest.mark.parametrize('card_id', [CARD_ID, TASK_CARD_ID])
@@ -230,5 +146,4 @@ def test_answer_already_answered_card_maps_to_409(client, monkeypatch):
 def test_review_surface_off_hides_the_open_loop_routes(client, monkeypatch):
     monkeypatch.setenv('REVIEW_SURFACE_MODE', 'off')
 
-    assert client.get('/v1/review/open-loops').status_code == 404
     assert client.post(f'/v1/review/open-loops/{DATE_STR}/{CARD_ID}/answer', json={'action': 'done'}).status_code == 404

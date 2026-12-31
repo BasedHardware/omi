@@ -300,43 +300,6 @@ def test_access_rejects_free_and_expired_subscriptions(monkeypatch, plan):
         access.require_access('u')
 
 
-@pytest.mark.parametrize('case', ['paid', 'basic', 'expired', 'outside-cohort', 'switch-off'])
-def test_link_proof_http_admission(monkeypatch, case):
-    from database import users
-    from fastapi import FastAPI
-    from fastapi.testclient import TestClient
-    from models.users import PlanType, Subscription, SubscriptionStatus
-    from routers import messaging
-    from utils.messaging import access
-
-    monkeypatch.setenv('OMI_MESSAGING_CHANNELS', 'off' if case == 'switch-off' else 'on')
-    monkeypatch.setenv('OMI_MESSAGING_CHANNELS_UIDS', 'other' if case == 'outside-cohort' else 'u')
-    monkeypatch.setattr(access, 'get_user_deletion_wipe_status', lambda uid: None)
-    subscription = Subscription(
-        plan=PlanType.basic if case == 'basic' else PlanType.plus,
-        status=SubscriptionStatus.active,
-        current_period_end=int(
-            (datetime.now(timezone.utc) + timedelta(days=-1 if case == 'expired' else 1)).timestamp()
-        ),
-    )
-    monkeypatch.setattr(users, 'get_existing_user_subscription', lambda uid, **kwargs: subscription)
-    store = MemoryStore()
-    monkeypatch.setattr(messaging, 'MessagingStore', lambda: store)
-    app = FastAPI()
-    app.include_router(messaging.router)
-    route = next(route for route in app.routes if route.path == '/v1/messaging/link-proofs')
-    app.dependency_overrides[route.dependant.dependencies[0].call] = lambda: 'u'
-    with TestClient(app) as client:
-        response = client.post(
-            '/v1/messaging/link-proofs', json={'channel': 'telegram', 'provider': 'telegram', 'kind': 'token'}
-        )
-    assert response.status_code == (200 if case == 'paid' else 403)
-    if case == 'paid':
-        assert response.json()['proof']
-    else:
-        assert response.json()['detail'] == 'Messaging channels unavailable'
-
-
 def test_public_link_fields_come_from_config_without_a_channel_branch(monkeypatch):
     from config.messaging import public_link_fields
 
@@ -426,44 +389,3 @@ def test_explicit_history_search_scans_beyond_first_page(monkeypatch):
     ]
     monkeypatch.setattr(history.chat_db, 'iter_all_messages', lambda uid, batch_size: iter(rows))
     assert history.search_history('u', 'needle')[0]['id'] == '140'
-
-
-def test_link_availability_reports_reason_per_channel(monkeypatch):
-    from routers import messaging as router
-    from utils.messaging.access import AccessDenied
-
-    def require_access(uid, channel):
-        if channel == 'imessage':
-            raise AccessDenied('channel_plan', 'Operator or Architect plan required for iMessage')
-
-    class Store:
-        def seat_state(self, uid, channel):
-            return None
-
-        def waitlisted(self, uid, channel):
-            raise AssertionError('only read for a full channel')
-
-    monkeypatch.setattr(router, 'require_access', require_access)
-    assert router._availability(Store(), 'uid') == {
-        'telegram': {'available': True, 'reason': None, 'waitlisted': False},
-        'imessage': {'available': False, 'reason': 'channel_plan', 'waitlisted': False},
-        'whatsapp': {'available': True, 'reason': None, 'waitlisted': False},
-    }
-
-
-def test_link_availability_seat_cap_waitlist_and_failures(monkeypatch):
-    from routers import messaging as router
-
-    class Store:
-        def seat_state(self, uid, channel):
-            if channel == 'telegram':
-                raise RuntimeError('firestore down')
-            return 'seat_cap'
-
-        def waitlisted(self, uid, channel):
-            return True
-
-    monkeypatch.setattr(router, 'require_access', lambda uid, channel: None)
-    result = router._availability(Store(), 'uid')
-    assert result['telegram'] == {'available': False, 'reason': 'unavailable', 'waitlisted': False}
-    assert result['imessage'] == {'available': False, 'reason': 'seat_cap', 'waitlisted': True}

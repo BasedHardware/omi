@@ -1,11 +1,8 @@
-"""Explicit support upload and admin-only retrieval of BLE diagnostic bundles."""
+"""Chunk diagnostics and admin-only retrieval of BLE diagnostic bundles."""
 
 from __future__ import annotations
 
-import base64
-import binascii
 import hashlib
-import json
 import logging
 import os
 import re
@@ -16,7 +13,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from database import chunk_diagnostics
 from models.chunk_diagnostics import ChunkReport, SupportLookup
@@ -31,7 +28,6 @@ MAX_BUNDLE_BYTES = 4 * 1024 * 1024
 MAX_ENCODED_BYTES = (MAX_BUNDLE_BYTES + 2) // 3 * 4
 MAX_REQUEST_BYTES = MAX_ENCODED_BYTES + 1024
 TICKET_PATTERN = re.compile(r'^[0-9A-F]{12}$')
-upload_uid = auth.with_rate_limit(auth.get_current_user_uid, 'memories:modify')
 chunk_upload_uid = auth.with_rate_limit(auth.get_current_user_uid, 'diagnostics:chunk-upload')
 
 
@@ -80,14 +76,6 @@ class BoundedBodyRoute(APIRoute):
 router = APIRouter(tags=['device-diagnostics'], route_class=BoundedBodyRoute)
 
 
-class DiagnosticsUpload(BaseModel):
-    bundle_base64: str = Field(max_length=5_600_000)
-
-
-class DiagnosticsReceipt(BaseModel):
-    ticket: str
-
-
 class DiagnosticsBundle(BaseModel):
     bundle: dict[str, Any]
 
@@ -105,26 +93,6 @@ def _admin_key(
         raise HTTPException(status_code=403, detail='Invalid admin key')
     key_id = hashlib.sha256(x_admin_key.encode()).hexdigest()[:8]
     return f'admin:{key_id}/{x_admin_user[:64] if x_admin_user else "unattributed"}'
-
-
-@router.post('/v1/mobile/device-diagnostics', response_model=DiagnosticsReceipt, status_code=201)
-async def upload_device_diagnostics(payload: DiagnosticsUpload, uid: str = Depends(upload_uid)) -> DiagnosticsReceipt:
-    if len(payload.bundle_base64) > MAX_ENCODED_BYTES:
-        raise HTTPException(status_code=413, detail='Diagnostics bundle is too large')
-    try:
-        body = base64.b64decode(payload.bundle_base64, validate=True)
-    except binascii.Error as exc:
-        raise HTTPException(status_code=400, detail='Invalid base64 diagnostics bundle') from exc
-    if len(body) > MAX_BUNDLE_BYTES:
-        raise HTTPException(status_code=413, detail='Diagnostics bundle is too large')
-    try:
-        parsed = json.loads(body)
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise HTTPException(status_code=400, detail='Diagnostics bundle must be JSON') from exc
-    if not isinstance(parsed, dict) or parsed.get('schema_version') not in (2, 3):
-        raise HTTPException(status_code=400, detail='Unsupported diagnostics schema')
-    ticket = await run_blocking(storage_executor, device_diagnostics_storage.save_bundle, uid, body)
-    return DiagnosticsReceipt(ticket=ticket)
 
 
 @router.get('/v1/admin/device-diagnostics/{ticket}', response_model=DiagnosticsBundle, tags=['admin'])

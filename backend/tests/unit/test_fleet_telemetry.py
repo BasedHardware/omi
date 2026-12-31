@@ -1,19 +1,12 @@
-"""Fleet ingestion contract, actual ASGI boundary and Prometheus deltas."""
+"""Fleet telemetry schema, validation and authentication hooks."""
 
 import copy
 import json
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-from prometheus_client import generate_latest
-from redis.exceptions import ConnectionError
 
-from config.fleet_telemetry import FleetValidationError, MAX_BYTES, ROOT, max_series, registry, validate_summary
-from routers import fleet_telemetry as route
-from utils.observability import fleet
-from utils.other.endpoints import get_current_user_uid
+from config.fleet_telemetry import FleetValidationError, ROOT, max_series, registry, validate_summary
 from utils.other import endpoints
 from starlette.requests import Request
 from unittest.mock import Mock
@@ -37,16 +30,6 @@ def summary():
 def histogram():
     name, spec = next(iter(registry()['histograms'].items()))
     return {'name': name, 'buckets': [{'le': edge, 'count': i + 1} for i, edge in enumerate(spec['buckets'])]}
-
-
-@pytest.fixture
-def client(monkeypatch):
-    app = FastAPI()
-    app.include_router(route.router)
-    app.dependency_overrides[get_current_user_uid] = lambda: 'test-user-never-a-label'
-    monkeypatch.setattr(route, 'reserve_rate_limit', lambda *args, **kwargs: (True, 11, 3600))
-    with TestClient(app) as client:
-        yield client
 
 
 def test_cardinality_and_generated_contract():
@@ -99,59 +82,6 @@ def test_window_age_duration_and_future_limits():
             validate_summary(payload, now=now)
 
 
-def test_clamp_then_increment_by_delta(client):
-    payload = summary()
-    payload['counters'][0]['count'] = 10_001
-    child = fleet.EVENTS.labels('Device Connected', 'observed', 'ios', 'stable')
-    before = child._value.get()
-    response = client.post('/v1/telemetry/fleet', json=payload)
-    assert response.status_code == 200
-    assert response.json()['clamped'] is True
-    assert child._value.get() - before == 10_000
-    assert 'test-user-never-a-label' not in generate_latest().decode()
-    assert '1.2.3' not in str(list(fleet.EVENTS.collect()))
-
-
-def test_rejected_request_does_not_increment_events(client):
-    payload = summary()
-    payload['counters'].append({'event': 'not registered', 'outcome': 'observed', 'count': 1})
-    child = fleet.EVENTS.labels('Device Connected', 'observed', 'ios', 'stable')
-    before = child._value.get()
-    rejected = fleet.REJECTED.labels('unknown_event')._value.get()
-    response = client.post('/v1/telemetry/fleet', json=payload)
-    assert response.status_code == 422
-    assert fleet.REJECTED.labels('unknown_event')._value.get() == rejected + 1
-    assert child._value.get() == before
-
-
-def test_histogram_conservation_and_cumulative_deltas(client):
-    payload = summary()
-    payload['histograms'] = [histogram()]
-    payload['counters'][0]['event'] = registry()['histograms'][payload['histograms'][0]['name']]['event']
-    collector = fleet.FleetHistograms(fleet.BASE_DIMENSIONS, lambda name: registry()['histograms'][name]['buckets'])
-    h = payload['histograms'][0]
-    for _ in range(2):
-        collector.add(h['name'], ('ios', 'stable'), [bucket['count'] for bucket in h['buckets']])
-    samples = [sample for family in collector.collect() for sample in family.samples]
-    buckets = [sample for sample in samples if sample.name.endswith('_bucket_total')]
-    assert [s.value for s in buckets] == [2 * b['count'] for b in h['buckets']]
-    assert samples[-1].name.endswith('_count_total')
-    assert samples[-1].value == h['buckets'][-1]['count'] * 2
-    assert not any(s.name.endswith('_sum') for s in samples)
-    assert client.post('/v1/telemetry/fleet', json=payload).status_code == 200
-    for bad in ('decreasing', 'duplicate', 'edges', 'missing_event'):
-        invalid = copy.deepcopy(payload)
-        if bad == 'decreasing':
-            invalid['histograms'][0]['buckets'][0]['count'] = 999
-        elif bad == 'duplicate':
-            invalid['histograms'].append(copy.deepcopy(h))
-        elif bad == 'edges':
-            invalid['histograms'][0]['buckets'][0]['le'] = 123
-        else:
-            invalid['counters'] = []
-        assert client.post('/v1/telemetry/fleet', json=invalid).status_code == 422
-
-
 def backlog_summary():
     end = datetime.now(timezone.utc)
     start = end.replace(minute=0, second=0, microsecond=0)
@@ -175,58 +105,6 @@ def backlog_summary():
             },
         },
     }
-
-
-def test_fleet_snapshot_exports_one_observation_and_preserves_missing_ages(client):
-    response = client.post('/v1/telemetry/fleet', json=backlog_summary(), headers={'X-App-Build': '1650'})
-    assert response.status_code == 200
-    raw = generate_latest().decode()
-    band = 'build_band="1650",build_channel="stable"'
-    assert (
-        f'omi_client_sync_backlog_oldest_awaiting_server_age_seconds_bucket_total{{{band},le="21600",platform="ios"}} 1.0'
-        in raw
-    )
-    assert f'omi_client_sync_backlog_on_phone_audio_seconds_bucket_total{{{band},le="0",platform="ios"}} 1.0' in raw
-    assert 'omi_client_sync_backlog_oldest_on_phone_age_seconds_' not in raw
-    assert f'omi_client_sync_backlog_snapshots_total{{{band},platform="ios"}} 1.0' in raw
-    assert (
-        'omi_client_pendant_ring_net_drain_packets_per_second_bucket_total{build_channel="stable",drain_cohort="holdout",fw_band="ge_3_0_20",le="0",platform="ios"} 1.0'
-        in raw
-    )
-    assert (
-        'omi_client_pendant_ring_transfer_pass_total{build_channel="stable",drain_cohort="holdout",fw_band="ge_3_0_20",outcome="abandoned",platform="ios"} 1.0'
-        in raw
-    )
-
-
-def test_unknown_audio_still_counts_an_accepted_snapshot(client):
-    payload = {**backlog_summary(), 'platform': 'android', 'build_channel': 'beta', 'sync_backlog': {}}
-    response = client.post('/v1/telemetry/fleet', json=payload, headers={'X-App-Build': '1651'})
-    assert response.status_code == 200
-    raw = generate_latest().decode()
-    band = 'build_band="1651",build_channel="beta",platform="android"'
-    assert f'omi_client_sync_backlog_snapshots_total{{{band}}} 1.0' in raw
-    for metric in ('on_phone_audio_seconds', 'awaiting_server_audio_seconds'):
-        assert f'omi_client_sync_backlog_{metric}_count_total{{{band}}}' not in raw
-
-
-def test_upload_files_count_files_phones_and_reports(client):
-    labels = {'platform': 'android', 'build_channel': 'stable'}
-
-    def values():
-        return (
-            fleet.UPLOAD_FILE_REPORTS.labels(**labels)._value.get(),
-            fleet.UPLOAD_FILES.labels(**labels, state='stopped_unknown')._value.get(),
-            fleet.UPLOAD_FILE_PHONES.labels(**labels, state='stopped_unknown')._value.get(),
-        )
-
-    before = values()
-    for files in ({'stopped_unknown': 7, 'daily_retry': 0}, {'stopped_unknown': 2}, {}, None):
-        backlog = {} if files is None else {'upload_files': files}
-        payload = {**backlog_summary(), 'platform': 'android', 'sync_backlog': backlog}
-        assert client.post('/v1/telemetry/fleet', json=payload).status_code == 200
-    assert [after - start for after, start in zip(values(), before)] == [3, 9, 2]
-    assert 'state="daily_retry"' not in generate_latest().decode()
 
 
 @pytest.mark.parametrize(
@@ -261,54 +139,6 @@ def test_fleet_snapshot_rejects_invalid_shapes(change):
         validate_summary(payload)
 
 
-def test_rate_limit_is_hard_twelve_per_uid_without_denial_amplification(client, monkeypatch):
-    calls = []
-    accepted = 0
-
-    def reserve(uid, policy, maximum, window, **kwargs):
-        nonlocal accepted
-        calls.append((uid, policy, maximum, window))
-        if accepted >= maximum:
-            return False, 0, 100
-        accepted += 1
-        return True, maximum - accepted, 3600
-
-    monkeypatch.setattr(route, 'reserve_rate_limit', reserve)
-    for _ in range(12):
-        assert client.post('/v1/telemetry/fleet', json=summary()).status_code == 200
-    for _ in range(3):
-        response = client.post('/v1/telemetry/fleet', content=b'not parsed')
-        assert response.status_code == 429
-        assert response.headers['retry-after'] == '100'
-    assert accepted == 12
-    assert set(calls) == {('test-user-never-a-label', 'telemetry:fleet', 12, 3600)}
-
-
-def test_limiter_failure_is_closed(client, monkeypatch):
-    def broken(*args, **kwargs):
-        raise ConnectionError('never expose this')
-
-    monkeypatch.setattr(route, 'reserve_rate_limit', broken)
-    response = client.post('/v1/telemetry/fleet', json=summary())
-    assert response.status_code == 503
-    assert 'never expose' not in response.text
-
-
-def test_unauthenticated_and_size_boundaries(client):
-    app = FastAPI()
-    app.include_router(route.router)
-    with TestClient(app) as unauthenticated:
-        assert unauthenticated.post('/v1/telemetry/fleet', json=summary()).status_code == 401
-    for headers in ({}, {'content-length': '1'}):
-        response = client.post('/v1/telemetry/fleet', content=b'x' * (MAX_BYTES + 1), headers=headers)
-        assert response.status_code == 413
-    assert (
-        client.post('/v1/telemetry/fleet', json=summary(), headers={'content-encoding': 'Identity'}).status_code == 200
-    )
-    assert client.post('/v1/telemetry/fleet', content=b'{').status_code == 422
-    assert client.post('/v1/telemetry/fleet', content=b'{}', headers={'content-encoding': 'gzip'}).status_code == 415
-
-
 def test_fleet_auth_preserves_security_without_registration_or_recovery(monkeypatch):
     monkeypatch.setattr(endpoints, 'verify_token', lambda token, **_: 'synthetic-local-user')
     hooks = {}
@@ -332,20 +162,3 @@ def test_fleet_auth_preserves_security_without_registration_or_recovery(monkeypa
         hooks[name].assert_called_once()
     for name in ('record_user_platform', 'record_client_device', '_recover_locked_content_if_request'):
         hooks[name].assert_not_called()
-
-
-def test_maximum_registered_summary_is_accepted(client):
-    payload = summary()
-    payload['counters'] = [
-        {'event': event, 'outcome': outcome, 'count': 1}
-        for event, outcomes in registry()['events'].items()
-        for outcome in outcomes
-    ]
-    payload['histograms'] = [
-        {'name': name, 'buckets': [{'le': edge, 'count': 1} for edge in spec['buckets']]}
-        for name, spec in registry()['histograms'].items()
-    ]
-    assert len(json.dumps(payload)) < MAX_BYTES
-    response = client.post('/v1/telemetry/fleet', json=payload)
-    assert response.status_code == 200
-    assert response.json()['clamped'] is False

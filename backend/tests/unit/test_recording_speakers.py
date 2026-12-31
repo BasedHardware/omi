@@ -185,20 +185,10 @@ def test_real_http_route_renames_and_reports_member_counts(recording):
 
 
 def test_recording_transcript_response_models_and_preserves_voice_proof(recording):
-    from fastapi import FastAPI
-    from fastapi.testclient import TestClient
-    from routers import recording_speakers as routes
+    from models.recording_speakers import RecordingTranscriptResponse
 
-    app = FastAPI()
-    app.include_router(routes.router)
-    app.dependency_overrides[routes.auth.get_current_user_uid] = lambda: 'u'
-    path = '/v1/conversations/{conversation_id}/recording-speakers'
-    schema = app.openapi()['paths'][path]['get']['responses']['200']['content']['application/json']['schema']
-    assert schema == {'$ref': '#/components/schemas/RecordingTranscriptResponse'}
-    with TestClient(app) as client:
-        response = client.get('/v1/conversations/c1/recording-speakers')
-    assert response.status_code == 200
-    line = response.json()['conversations'][0]['transcript_segments'][0]
+    data = RecordingTranscriptResponse.model_validate(service.transcript('u', 'c1')).model_dump()
+    line = data['conversations'][0]['transcript_segments'][0]
     assert (line['speaker_id_scope'], line['stream_speaker']) == ('stream:1', 'SPEAKER_0')
 
 
@@ -214,10 +204,7 @@ def speakers_client():
 
 
 def shown_text(response):
-    assert response.status_code == 200
-    return {
-        row['id']: [line['text'] for line in row['transcript_segments']] for row in response.json()['conversations']
-    }
+    return {row['id']: [line['text'] for line in row['transcript_segments']] for row in response['conversations']}
 
 
 @pytest.mark.parametrize('stored', ['c1', 'older-id'])
@@ -230,9 +217,9 @@ def test_an_open_conversation_that_no_longer_exists_is_not_found(recording, v3, 
     recording.rows[('users', 'u', 'deleted_conversations', stored)] = {'id': stored}
     before = deepcopy(recording.rows)
     with speakers_client() as client:
-        view = client.get('/v1/conversations/c1/recording-speakers')
+        with pytest.raises(LookupError):
+            service.transcript('u', 'c1')
         rename = client.patch('/v1/conversations/c1/recording-speakers', json=request().model_dump())
-    assert (view.status_code, view.json()) == (404, {'detail': 'Conversation not found'})
     assert rename.status_code == 404
     assert recording.rows == before
 
@@ -352,12 +339,12 @@ def check_only_living_neighbours(store, stored='c2'):
     store.rows[('users', 'u', 'deleted_conversations', stored)] = {'id': stored}
     before = deepcopy(store.rows[('users', 'u', 'conversations', 'c2')])
     with speakers_client() as client:
-        view = client.get('/v1/conversations/c1/recording-speakers')
+        view = service.transcript('u', 'c1')
         rename = client.patch('/v1/conversations/c1/recording-speakers', json=rename_body)
     # The living conversations keep their own speakers and text.
     assert shown_text(view) == {cid: ['Synthetic speech', 'Synthetic speech'] for cid in ['c0', 'c1']}
-    assert view.json()['coverage'] == 'partial'
-    assert {line['speaker_id'] for line in view.json()['conversations'][0]['transcript_segments']} == {4, 5}
+    assert view['coverage'] == 'partial'
+    assert {line['speaker_id'] for line in view['conversations'][0]['transcript_segments']} == {4, 5}
     assert rename.status_code == 200
     assert {row['conversation_id'] for row in rename.json()['conversations']} == {'c0', 'c1'}
     assert store.rows[('users', 'u', 'conversations', 'c2')] == before
@@ -383,10 +370,10 @@ def test_a_failed_neighbour_check_keeps_the_open_conversation(recording, monkeyp
     monkeypatch.setattr(service, 'deleted_ids', only_the_open_one)
     before = deepcopy(recording.rows)
     with speakers_client() as client:
-        view = client.get('/v1/conversations/c1/recording-speakers')
+        view = service.transcript('u', 'c1')
         rename = client.patch('/v1/conversations/c1/recording-speakers', json=request().model_dump())
     assert shown_text(view) == {'c1': ['Synthetic speech', 'Synthetic speech']}
-    assert view.json()['coverage'] == 'partial'
+    assert view['coverage'] == 'partial'
     # A rename that skipped the others would look complete.
     assert rename.status_code == 503
     assert recording.rows == before
@@ -422,8 +409,8 @@ def test_the_open_conversation_can_go_away_while_the_others_are_read(recording, 
 
     monkeypatch.setattr(service.conversations_db, 'get_conversation', goes_away)
     with speakers_client() as client:
-        view = client.get('/v1/conversations/c1/recording-speakers')
-    assert (view.status_code, view.json()) == (404, {'detail': 'Conversation not found'})
+        with pytest.raises(LookupError):
+            service.transcript('u', 'c1')
 
 
 @pytest.mark.parametrize('v3', [False, True])
@@ -433,9 +420,10 @@ def test_a_discarded_open_conversation_is_not_found(recording, field, v3):
     recording.rows[('users', 'u', 'conversations', 'c1')].update({field: value, 'v3_derived': v3})
     before = deepcopy(recording.rows)
     with speakers_client() as client:
-        view = client.get('/v1/conversations/c1/recording-speakers')
+        with pytest.raises(LookupError):
+            service.transcript('u', 'c1')
         rename = client.patch('/v1/conversations/c1/recording-speakers', json=request().model_dump())
-    assert (view.status_code, rename.status_code) == (404, 404)
+    assert rename.status_code == 404
     assert recording.rows == before
 
 
@@ -445,15 +433,13 @@ def test_a_failed_check_of_the_open_conversation_can_be_retried(recording, monke
 
     monkeypatch.setattr(service, 'deleted_ids', unavailable)
     with speakers_client() as client:
-        view = client.get('/v1/conversations/c1/recording-speakers')
+        with pytest.raises(ConversationMarkersUnavailable):
+            service.transcript('u', 'c1')
         rename = client.patch('/v1/conversations/c1/recording-speakers', json=request().model_dump())
-    assert view.status_code == rename.status_code == 503
+    assert rename.status_code == 503
 
 
 def test_v3_transcript_and_speaker_picker_never_expand_into_source_siblings(recording, monkeypatch):
-    from fastapi import FastAPI
-    from fastapi.testclient import TestClient
-    from routers import recording_speakers as routes
 
     recording.rows[('users', 'u', 'conversations', 'c1')]['v3_derived'] = True
     for target, name in [
@@ -461,13 +447,7 @@ def test_v3_transcript_and_speaker_picker_never_expand_into_source_siblings(reco
         (service, 'legacy_recording_conversation_ids'),
     ]:
         monkeypatch.setattr(target, name, lambda *a: pytest.fail('canonical window must not discover siblings'))
-    app = FastAPI()
-    app.include_router(routes.router)
-    app.dependency_overrides[routes.auth.get_current_user_uid] = lambda: 'u'
-    with TestClient(app) as client:
-        response = client.get('/v1/conversations/c1/recording-speakers')
-    assert response.status_code == 200
-    data = response.json()
+    data = service.transcript('u', 'c1')
     assert data['episode_id'] is None and data['coverage'] == 'complete'
     assert [row['id'] for row in data['conversations']] == ['c1']
     assert data['conversations'][0]['recording_offset_seconds'] == 0
@@ -931,7 +911,6 @@ def test_recording_openapi_documents_limit_and_both_conflicts():
     app.include_router(router)
     spec = app.openapi()
     path = spec['paths']['/v1/conversations/{conversation_id}/recording-speakers']
-    assert '413' in path['get']['responses']
     assert '413' in path['patch']['responses']
     assert '409' in path['patch']['responses']
     conflict = spec['components']['schemas']['RecordingSpeakerConflict']['properties']['detail']['anyOf']
@@ -950,9 +929,7 @@ def test_partial_coverage_survives_http_response_models(legacy_recording):
     app.include_router(routes.router)
     app.dependency_overrides[routes.auth.get_current_user_uid] = lambda: 'u'
     with TestClient(app) as client:
-        read = client.get('/v1/conversations/c1/recording-speakers')
-        assert read.status_code == 200
-        assert read.json()['coverage'] == 'partial'
+        assert service.transcript('u', 'c1')['coverage'] == 'partial'
         saved = client.patch('/v1/conversations/c1/recording-speakers', json=request().model_dump())
         assert saved.status_code == 200
         assert saved.json()['coverage'] == 'partial'

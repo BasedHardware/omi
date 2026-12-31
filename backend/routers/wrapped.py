@@ -1,12 +1,9 @@
 """
-Wrapped 2025 API endpoints.
-
-Provides generation and retrieval of yearly recap data.
+Generate a yearly recap.
 """
 
 from utils.generated_compute import require_generated_compute
 
-from typing import Any, Dict, Optional
 
 from utils.executors import llm_executor
 
@@ -24,15 +21,6 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-# Response models
-class WrappedStatusResponse(BaseModel):
-    status: str
-    year: int = 2025
-    result: Optional[Dict[str, Any]] = None
-    error: Optional[str] = None
-    progress: Optional[Dict[str, Any]] = None
-
-
 class GenerateWrappedResponse(BaseModel):
     status: str
     message: str
@@ -47,46 +35,6 @@ def _run_wrapped_generation(uid: str, year: int):
         wrapped_db.update_wrapped_status(
             uid, year, WrappedStatus.ERROR, error="Failed to generate Wrapped. Please try again later."
         )
-
-
-@router.get('/v1/wrapped/{year}', response_model=WrappedStatusResponse, tags=['wrapped'])
-def get_wrapped_status(year: int, uid: str = Depends(auth.get_current_user_uid)):
-    """
-    Get the status and result of wrapped generation for a given year.
-
-    Returns:
-        - status: not_generated, processing, done, or error
-        - result: The wrapped payload (only when status=done)
-        - error: Error message (only when status=error)
-        - progress: Progress info (only when status=processing)
-    """
-    # For now, only support 2025
-    if year != 2025:
-        raise HTTPException(status_code=400, detail="Only year 2025 is currently supported")
-
-    wrapped = wrapped_db.get_wrapped(uid, year)
-
-    if not wrapped:
-        return WrappedStatusResponse(
-            status=WrappedStatus.NOT_GENERATED,
-            year=year,
-        )
-
-    raw_error = wrapped.get('error')
-    error = None
-    if raw_error:
-        if raw_error == "Failed to generate Wrapped. Please try again later.":
-            error = raw_error
-        else:
-            error = "Failed to generate Wrapped. Please try again later."
-
-    return WrappedStatusResponse(
-        status=wrapped.get('status') or WrappedStatus.NOT_GENERATED,
-        year=year,
-        result=wrapped.get('result'),
-        error=error,
-        progress=wrapped.get('progress'),
-    )
 
 
 @router.post('/v1/wrapped/{year}/generate', response_model=GenerateWrappedResponse, tags=['wrapped'])

@@ -1,4 +1,4 @@
-"""Unauthenticated lifecycle-email unsubscribe endpoints.
+"""Unauthenticated lifecycle-email unsubscribe writer. Go serves the confirmation page.
 
 Reached from an email client, not the app, so neither route can require
 ``get_current_user_uid``: there is no session, and the whole point is that a
@@ -38,7 +38,6 @@ stays genuinely one-click. Both end at the same writer.
 
 from __future__ import annotations
 
-import html
 import logging
 from typing import Optional
 
@@ -64,26 +63,6 @@ _CONFIRMATION_HTML = (
 )
 
 
-def _confirm_page_html(token: str) -> str:
-    """One-button form that POSTs the token back to this same path.
-
-    The token is echoed only into a form field of a page served to whoever
-    already holds it, never into the response of a failed verification and
-    never into a log. It is escaped because it reaches HTML, even though the
-    minting alphabet is base64url.
-    """
-    safe_token = html.escape(token, quote=True)
-    return (
-        '<html><body><h1>Unsubscribe from Omi emails?</h1>'
-        '<p>You will stop receiving onboarding and re-engagement email. '
-        'This does not affect email you ask for, or your account.</p>'
-        f'<form method="post" action="/email/unsubscribe?token={safe_token}">'
-        '<button type="submit">Unsubscribe</button>'
-        '</form>'
-        '</body></html>'
-    )
-
-
 def _opt_out_from_token(token: Optional[str]) -> bool:
     """Verify ``token`` and opt its owner out. Returns whether it succeeded.
 
@@ -102,18 +81,6 @@ def _opt_out_from_token(token: Optional[str]) -> bool:
         logger.exception('email preferences: opt-out write failed')
         return False
     return True
-
-
-@router.get('/email/unsubscribe', tags=['email'], response_class=HTMLResponse)
-def get_email_unsubscribe(token: Optional[str] = None):
-    """Confirm page for the link in a lifecycle email. Never writes.
-
-    A link prefetch by a mail scanner lands here and changes nothing, which is
-    the entire reason the write lives on ``POST``.
-    """
-    if not token or not verify_unsubscribe_token(token):
-        return HTMLResponse(_NEUTRAL_ERROR_HTML, status_code=400)
-    return HTMLResponse(_confirm_page_html(token), status_code=200)
 
 
 @router.post('/email/unsubscribe', tags=['email'], response_class=PlainTextResponse)

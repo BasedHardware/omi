@@ -26,6 +26,7 @@ from models.review import (
     SpellingItem,
 )
 from routers import review as router
+from tests.support.entity_readers import mount_entity_readers
 from utils import entity_pages, review
 
 pytestmark = pytest.mark.integration
@@ -58,6 +59,7 @@ def harness(monkeypatch):
     monkeypatch.setattr(review.candidates, 'list_candidates', lambda *a, **k: [])
     app = FastAPI()
     app.include_router(router.router)
+    mount_entity_readers(app, uid)
     app.dependency_overrides[router.auth.get_current_user_uid] = lambda: uid
     with TestClient(app) as client:
         yield client, uid, user, db

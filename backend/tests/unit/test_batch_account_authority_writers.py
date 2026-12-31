@@ -157,10 +157,6 @@ KNOWN_RAW = {
         'Exists-only transactional update of the voice sample fields. It cannot create an account or write '
         'privacy, entitlement, or deletion authority fields.',
     ),
-    ('routers/dream_cohort.py', 'record_channel._write', 'users', 'set'): (
-        1,
-        'Dream channel enrollment may provision a root, fenced transactionally against account_deletions/{uid}.',
-    ),
     ('scripts/canonical_apply_control_retry_emulator_test.py', '_cleanup', 'account_deletions', 'delete'): (
         1,
         'Loopback-only setup and cleanup for synthetic authority fixtures.',

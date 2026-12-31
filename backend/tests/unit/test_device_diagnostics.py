@@ -1,5 +1,3 @@
-import base64
-import json
 import pytest
 
 from fastapi import FastAPI
@@ -9,32 +7,10 @@ from routers import device_diagnostics as route
 from utils.other import device_diagnostics_storage
 
 
-def _client(uid=None):
+def _client():
     app = FastAPI()
     app.include_router(route.router)
-    if uid is not None:
-        app.dependency_overrides[route.upload_uid] = lambda: uid
     return TestClient(app)
-
-
-def _payload(size=0):
-    body = {'schema_version': 2, 'padding': 'x' * size}
-    return {'bundle_base64': base64.b64encode(json.dumps(body).encode()).decode()}
-
-
-def test_upload_requires_auth():
-    response = _client().post('/v1/mobile/device-diagnostics', json=_payload())
-    assert response.status_code in {401, 403}
-
-
-def test_upload_size_and_schema(monkeypatch):
-    monkeypatch.setattr(route.device_diagnostics_storage, 'save_bundle', lambda uid, body: 'ABCDEF123456')
-    client = _client('test-user')
-    assert client.post('/v1/mobile/device-diagnostics', json=_payload()).json() == {'ticket': 'ABCDEF123456'}
-    assert client.post('/v1/mobile/device-diagnostics', json=_payload(4 * 1024 * 1024)).status_code == 413
-    assert client.post('/v1/mobile/device-diagnostics', json={'bundle_base64': '%%%'}).status_code == 400
-    old = base64.b64encode(b'{"schema_version":1}').decode()
-    assert client.post('/v1/mobile/device-diagnostics', json={'bundle_base64': old}).status_code == 400
 
 
 @pytest.mark.parametrize('schema_version', [2, 3])
@@ -52,33 +28,14 @@ def test_supported_bundle_versions_round_trip_without_projecting_optional_fields
             firmware_diagnostics_read={'outcome': 'skipped', 'skip_reason': 'no_link'},
             future_optional_field={'value': 'synthetic'},
         )
-    wire = json.dumps(bundle).encode()
-
-    def save_bundle(uid, body):
-        assert uid == 'test-user'
-        assert body == wire
-        bundles['ABCDEF123456'] = json.loads(body)
-        return 'ABCDEF123456'
-
-    monkeypatch.setattr(route.device_diagnostics_storage, 'save_bundle', save_bundle)
+    ticket = 'ABCDEF123456'
+    bundles[ticket] = bundle
     monkeypatch.setattr(route.device_diagnostics_storage, 'read_bundle', bundles.get)
     monkeypatch.setenv('ADMIN_KEY', 'private-key')
-    client = _client('test-user')
-    response = client.post('/v1/mobile/device-diagnostics', json={'bundle_base64': base64.b64encode(wire).decode()})
-    assert response.status_code == 201
-    ticket = response.json()['ticket']
+    client = _client()
     response = client.get(f'/v1/admin/device-diagnostics/{ticket}', headers={'X-Admin-Key': 'private-key'})
     assert response.status_code == 200
     assert response.json() == {'bundle': bundle}
-
-
-def test_upload_rejects_oversized_stream_before_json_validation():
-    response = _client('test-user').post(
-        '/v1/mobile/device-diagnostics',
-        content=b' ' * (route.MAX_REQUEST_BYTES + 1),
-        headers={'Content-Type': 'application/json'},
-    )
-    assert response.status_code == 413
 
 
 def test_admin_read_requires_key(monkeypatch):

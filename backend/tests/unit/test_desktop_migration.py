@@ -76,7 +76,6 @@ for module_prefix in [
     "models",
     "utils",
     "routers.chat_sessions",
-    "routers.focus_sessions",
     "routers.advice",
     "routers.staged_tasks",
 ]:
@@ -271,7 +270,7 @@ _ensure_package_path("utils", BACKEND_DIR / "utils")
 _ensure_package_path("utils.other", BACKEND_DIR / "utils" / "other")
 
 from routers.chat_sessions import SaveMessageRequest, RateMessageRequest  # noqa: E402
-from routers.focus_sessions import CreateFocusSessionRequest  # noqa: E402
+
 from routers.advice import CreateAdviceRequest  # noqa: E402
 from routers.staged_tasks import BatchUpdateScoresRequest, BatchScoreEntry  # noqa: E402
 import routers.staged_tasks as staged_router  # noqa: E402
@@ -391,22 +390,6 @@ class TestRecordDesktopLlmUsageValidation:
         assert r.cache_read_tokens == 0
         assert r.total_tokens == 0
         assert r.cost_usd is None
-
-
-class TestCreateFocusSessionValidation:
-    def test_invalid_status_fails(self):
-        """CreateFocusSessionRequest with status not focused/distracted should fail."""
-        with pytest.raises(ValidationError) as exc_info:
-            CreateFocusSessionRequest(status='idle', app_or_site='Chrome', description='browsing')
-        assert 'status' in str(exc_info.value)
-
-    def test_valid_focused(self):
-        r = CreateFocusSessionRequest(status='focused', app_or_site='VSCode', description='coding')
-        assert r.status == 'focused'
-
-    def test_valid_distracted(self):
-        r = CreateFocusSessionRequest(status='distracted', app_or_site='Twitter', description='scrolling')
-        assert r.status == 'distracted'
 
 
 class TestCreateAdviceValidation:
@@ -1799,8 +1782,6 @@ class TestBatchLimit:
 # 6. PROMOTE RESPONSE WIRE-COMPAT (PromoteResponse envelope)
 # ===========================================================================
 
-import database.focus_sessions as focus_sessions_db
-
 
 class TestPromoteResponseWireCompat:
     """Verify promote endpoint returns PromoteResponse envelope expected by Swift client."""
@@ -1867,70 +1848,6 @@ class TestPromoteResponseWireCompat:
         assert result['migrated'] == 0
         assert 'deleted' in result
         assert result['restored'] == 0
-
-
-# ===========================================================================
-# 7. FOCUS STATS WIRE-COMPAT (FocusStatsResponse shape)
-# ===========================================================================
-
-
-class TestFocusStatsWireCompat:
-    """Verify focus stats returns FocusStatsResponse shape expected by Swift client."""
-
-    def test_focus_stats_has_all_required_fields(self):
-        """get_focus_stats returns date, focused_minutes, distracted_minutes, session_count, etc."""
-        with patch.object(focus_sessions_db, 'get_focus_sessions', return_value=[]):
-            result = focus_sessions_db.get_focus_stats('test-uid', date='2025-01-15')
-
-        required_keys = {
-            'date',
-            'focused_minutes',
-            'distracted_minutes',
-            'session_count',
-            'focused_count',
-            'distracted_count',
-            'top_distractions',
-        }
-        assert required_keys.issubset(result.keys()), f"Missing keys: {required_keys - result.keys()}"
-
-    def test_focus_stats_computes_minutes(self):
-        """Focused/distracted times are reported in minutes."""
-        sessions = [
-            {'status': 'focused', 'duration_seconds': 300},
-            {'status': 'focused', 'duration_seconds': 180},
-            {'status': 'distracted', 'duration_seconds': 120, 'app_or_site': 'Twitter'},
-        ]
-        with patch.object(focus_sessions_db, 'get_focus_sessions', return_value=sessions):
-            result = focus_sessions_db.get_focus_stats('test-uid', date='2025-01-15')
-
-        assert result['focused_minutes'] == 8  # (300+180)//60
-        assert result['distracted_minutes'] == 2  # 120//60
-        assert result['session_count'] == 3
-        assert result['focused_count'] == 2
-        assert result['distracted_count'] == 1
-        assert result['date'] == '2025-01-15'
-
-    def test_top_distractions_is_list_of_dicts(self):
-        """top_distractions must be list of {app_or_site, total_seconds, count} dicts, not tuples."""
-        sessions = [
-            {'status': 'distracted', 'duration_seconds': 120, 'app_or_site': 'Twitter'},
-            {'status': 'distracted', 'duration_seconds': 60, 'app_or_site': 'Twitter'},
-            {'status': 'distracted', 'duration_seconds': 300, 'app_or_site': 'Reddit'},
-        ]
-        with patch.object(focus_sessions_db, 'get_focus_sessions', return_value=sessions):
-            result = focus_sessions_db.get_focus_stats('test-uid', date='2025-01-15')
-
-        distractions = result['top_distractions']
-        assert isinstance(distractions, list)
-        assert len(distractions) == 2
-
-        # Sorted by total_seconds descending: Reddit (300) > Twitter (180)
-        assert distractions[0]['app_or_site'] == 'Reddit'
-        assert distractions[0]['total_seconds'] == 300
-        assert distractions[0]['count'] == 1
-        assert distractions[1]['app_or_site'] == 'Twitter'
-        assert distractions[1]['total_seconds'] == 180
-        assert distractions[1]['count'] == 2
 
 
 # ===========================================================================
@@ -2296,37 +2213,6 @@ class TestLegacyConversationRecovery:
             'has_more': False,
             'next_cursor': None,
         }
-
-
-# ============================================================================
-# TESTER-REQUESTED: Focus-stats duration_seconds=0 boundary
-# ============================================================================
-
-
-class TestFocusStatsDurationBoundary:
-    """Verify duration_seconds=0 and missing duration behavior."""
-
-    def test_distracted_zero_duration_treated_as_default(self):
-        """Explicit duration_seconds=0 is preserved as 0 seconds in get_focus_stats."""
-        sessions = [{'status': 'distracted', 'app_or_site': 'Twitter', 'duration_seconds': 0}]
-        with patch.object(focus_sessions_db, 'get_focus_sessions', return_value=sessions):
-            result = focus_sessions_db.get_focus_stats('uid', '2026-04-06')
-        assert result['distracted_minutes'] == 0
-        assert result['top_distractions'][0]['total_seconds'] == 0
-
-    def test_distracted_missing_duration_treated_as_default(self):
-        """Missing duration_seconds defaults to 60 via `or 60`."""
-        sessions = [{'status': 'distracted', 'app_or_site': 'Reddit'}]
-        with patch.object(focus_sessions_db, 'get_focus_sessions', return_value=sessions):
-            result = focus_sessions_db.get_focus_stats('uid', '2026-04-06')
-        assert result['distracted_minutes'] == 1
-
-    def test_focused_zero_duration_is_zero(self):
-        """Focused sessions with duration_seconds=0 contribute 0 minutes."""
-        sessions = [{'status': 'focused', 'duration_seconds': 0}]
-        with patch.object(focus_sessions_db, 'get_focus_sessions', return_value=sessions):
-            result = focus_sessions_db.get_focus_stats('uid', '2026-04-06')
-        assert result['focused_minutes'] == 0
 
 
 # ============================================================================

@@ -3,7 +3,7 @@
 C1: ``TranscriptSegment.speaker_label_source`` — optional literal, default None.
 C2: ``Person`` voice-learning fields — flat, defaulted for legacy records.
 C4: ``RejectSpeakerRequest`` + POST reject route — body validation, durable ledger.
-C5: ``VoiceMatch``/``VoiceMatchesResponse`` + GET voice-matches route — cached matches.
+C5: ``VoiceMatch``/``VoiceMatchesResponse`` — released app-client contract.
 """
 
 from __future__ import annotations
@@ -27,12 +27,11 @@ from database import transcript_multipart
 from database import voice_profiles as voice_profiles_db
 from database.legal_holds import DestructiveGateTakeover, DestructiveOperationInProgress, LegalHoldAuthorityUnavailable
 from models.other import Person
-from models.speaker_labels import RejectSpeakerRequest, VoiceMatch, VoiceMatchesResponse
+from models.speaker_labels import RejectSpeakerRequest, VoiceMatch
 from models.transcript_segment import TranscriptSegment
 from routers import speaker_labels as speaker_labels_router
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils.other import endpoints as auth
-from utils import speaker_voice_matches
 from utils.observability import speaker_identification as speaker_review
 
 ROOT_DIR = Path(__file__).resolve().parents[3]
@@ -127,10 +126,6 @@ def test_reject_speaker_request_not_person_rejects_blank_person_id():
 def test_reject_speaker_request_rejects_unknown_kind():
     with pytest.raises(ValidationError):
         RejectSpeakerRequest(kind='maybe')
-
-
-def test_voice_matches_response_defaults_empty():
-    assert VoiceMatchesResponse().matches == []
 
 
 def test_voice_match_shape():
@@ -262,14 +257,6 @@ def test_reject_route_marker_persistence_failure_fails_open(client, monkeypatch)
     # the exclusion on the wire.
     assert response.status_code == 200
     assert response.json()['excluded_speakers'] == [3]
-
-
-def test_voice_matches_route_returns_empty_list_without_voiceprint(client, monkeypatch):
-    monkeypatch.setattr(speaker_voice_matches, 'named_speaker_prompts_allowed', lambda uid: True)
-    monkeypatch.setattr(speaker_voice_matches.users_db, 'get_person', lambda uid, pid: {'id': pid})
-    response = client.get('/v1/users/people/p1/voice-matches')
-    assert response.status_code == 200
-    assert response.json() == {'matches': []}
 
 
 def test_routes_depend_on_authenticated_uid():
@@ -519,42 +506,6 @@ def test_successful_rejection_preserves_opaque_ids_with_safe_telemetry_and_marke
         assert entry['conversation_id'] == document_id and entry['speaker_id'] == 3
 
 
-@pytest.mark.parametrize(
-    'bad', ['a/b', '../x', '.', '..', '__reserved__', '__reserved\nvalue__', 'x' * 1501, 'é' * 751]
-)
-def test_voice_matches_rejects_invalid_storage_id_before_lookup(client, monkeypatch, bad):
-    async def unexpected(*args, **kwargs):
-        pytest.fail('invalid document ID reached voice matching')
-
-    monkeypatch.setattr(speaker_labels_router, 'find_person_voice_matches', unexpected)
-    assert client.get(f'/v1/users/people/{quote(bad, safe="")}/voice-matches').status_code in (404, 422)
-
-
-@pytest.mark.parametrize('document_id', LEGACY_DOCUMENT_IDS)
-def test_voice_matches_preserves_legacy_person_ids(client, monkeypatch, document_id):
-    seen = []
-
-    async def empty(uid, person_id):
-        seen.append(person_id)
-        return VoiceMatchesResponse()
-
-    monkeypatch.setattr(speaker_labels_router, 'find_person_voice_matches', empty)
-    response = client.get(f'/v1/users/people/{quote(document_id, safe="")}/voice-matches')
-    assert response.status_code == 200
-    assert response.json() == {'matches': []}
-    assert seen == [document_id]
-
-
-def test_voice_matches_unexpected_error_returns_sanitized_500(client, monkeypatch):
-    async def raise_boom(uid, pid):
-        raise RuntimeError('pinecone namespace users/u1 detail')
-
-    monkeypatch.setattr(speaker_labels_router, 'find_person_voice_matches', raise_boom)
-    response = client.get('/v1/users/people/p1/voice-matches')
-    assert response.status_code == 500
-    assert 'pinecone' not in json.dumps(response.json())
-
-
 @pytest.mark.parametrize('failure,status', [(LookupError, 404), (ValueError, 409), (RuntimeError, 500)])
 @pytest.mark.parametrize('document_id', ['私の記録\nperson.name@example.com', 'private@local'])
 def test_reject_logs_mask_opaque_ids_and_echoed_exception_payload(
@@ -585,31 +536,6 @@ def test_reject_logs_mask_opaque_ids_and_echoed_exception_payload(
     assert 'in fail' in message
 
 
-@pytest.mark.parametrize('document_id', ['私の記録\nperson.name@example.com', 'private@local'])
-def test_voice_matches_logs_mask_opaque_ids_and_echoed_exception_payload(client, monkeypatch, caplog, document_id):
-    seen = []
-
-    async def fail(uid, person_id):
-        seen.append(person_id)
-        raise RuntimeError(f'Cannot resolve {person_id}')
-
-    monkeypatch.setattr(speaker_labels_router, 'find_person_voice_matches', fail)
-    response = client.get(f'/v1/users/people/{quote(document_id, safe="")}/voice-matches')
-
-    assert response.status_code == 500
-    assert seen == [document_id]
-    records = [record for record in caplog.records if record.name == speaker_labels_router.logger.name]
-    assert len(records) == 1
-    message = records[0].getMessage()
-    assert re.search(r'person_hash=[0-9a-f]{12} uid=', message)
-    assert 'person.name' not in message
-    assert 'private@local' not in message
-    assert document_id not in message
-    assert 'RuntimeError' in message
-    assert 'in fail' in message
-    assert records[0].exc_info is None
-
-
 @pytest.mark.parametrize(
     'bad', ['', '.', '..', 'a/b', '__reserved__', '__reserved\nvalue__', 'x' * 1501, 'é' * 751, '\ud800']
 )
@@ -631,7 +557,6 @@ def test_route_openapi_retains_released_unconstrained_path_types():
             'post',
             {'conversation_id': 'string', 'speaker_id': 'integer'},
         ),
-        ('/v1/users/people/{person_id}/voice-matches', 'get', {'person_id': 'string'}),
     ]
     for path, method, types in cases:
         schemas = {p['name']: p['schema'] for p in paths[path][method]['parameters'] if p['in'] == 'path'}

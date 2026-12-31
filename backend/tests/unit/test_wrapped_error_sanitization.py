@@ -4,8 +4,6 @@ Verifies that:
 1. _run_wrapped_generation logs exception type and writes generic error without str(e).
 2. generate_wrapped_2025 in backend/utils/wrapped/generate_2025.py logs exception type
    and writes generic error without str(e) or raw tracebacks.
-3. get_wrapped_status sanitizes any legacy exception or traceback strings stored in the DB
-   via a strict allowlist.
 """
 
 from __future__ import annotations
@@ -16,7 +14,7 @@ import re
 import sys
 from types import ModuleType
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 from google.api_core import retry as api_retry
 
@@ -137,60 +135,6 @@ class WrappedErrorSanitizationTests(unittest.TestCase):
         self.assertNotIn('logger.error(f"Error in wrapped generation for user {uid}: {e}")', source)
         self.assertIn("type(e).__name__", source)
         self.assertIn('error="Failed to generate Wrapped. Please try again later."', source)
-
-    def test_get_wrapped_status_allowlist_behavior(self):
-        wrapped_router = self.wrapped_router
-        WrappedStatus = self.WrappedStatus
-
-        # 1. Raw traceback in DB -> masked to generic
-        with patch.object(
-            wrapped_router.wrapped_db,
-            "get_wrapped",
-            return_value={
-                "status": WrappedStatus.ERROR,
-                "error": "Traceback (most recent call last):\n  File 'app.py', line 10\nRuntimeError: /var/secrets/key.json",
-            },
-        ):
-            resp = wrapped_router.get_wrapped_status(year=2025, uid="u1")
-            self.assertEqual(resp.error, "Failed to generate Wrapped. Please try again later.")
-            self.assertNotIn("/var/secrets", resp.error)
-
-        # 2. Custom internal error string without standard traceback keywords -> also masked by allowlist
-        with patch.object(
-            wrapped_router.wrapped_db,
-            "get_wrapped",
-            return_value={
-                "status": WrappedStatus.ERROR,
-                "error": "custom database connection failed at postgres://user:pass@10.0.0.5:5432/omi",
-            },
-        ):
-            resp = wrapped_router.get_wrapped_status(year=2025, uid="u1")
-            self.assertEqual(resp.error, "Failed to generate Wrapped. Please try again later.")
-            self.assertNotIn("postgres://", resp.error)
-
-        # 3. Known sanitized message -> returned as-is
-        with patch.object(
-            wrapped_router.wrapped_db,
-            "get_wrapped",
-            return_value={
-                "status": WrappedStatus.ERROR,
-                "error": "Failed to generate Wrapped. Please try again later.",
-            },
-        ):
-            resp = wrapped_router.get_wrapped_status(year=2025, uid="u1")
-            self.assertEqual(resp.error, "Failed to generate Wrapped. Please try again later.")
-
-        # 4. No error
-        with patch.object(
-            wrapped_router.wrapped_db,
-            "get_wrapped",
-            return_value={
-                "status": WrappedStatus.DONE,
-                "error": None,
-            },
-        ):
-            resp = wrapped_router.get_wrapped_status(year=2025, uid="u1")
-            self.assertIsNone(resp.error)
 
     def test_generate_wrapped_2025_sanitizes_errors(self):
         source = _get_function_source(WRAPPED_GEN_FILE, "generate_wrapped_2025")

@@ -7,7 +7,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from database import conversations as conversations_db
 from database.legal_holds import DestructiveGateTakeover, DestructiveOperationInProgress, LegalHoldAuthorityUnavailable
 from models.conversation import Conversation
-from models.speaker_labels import RejectSpeakerRequest, VoiceMatchesResponse
+from models.speaker_labels import RejectSpeakerRequest
 from utils.conversations.factory import deserialize_conversation
 from utils.log_sanitizer import hash_log_identifier
 from utils.ignored_voice_markers import record_exclusion_markers, retire_exclusion_markers
@@ -15,7 +15,6 @@ from utils.observability.speaker_edits import observe_edit
 from utils.other import endpoints as auth
 from utils.other.account_gate_http import account_gate_busy_http_exception
 from utils.other.storage import delete_speech_profile_blob
-from utils.speaker_voice_matches import find_person_voice_matches
 
 logger = logging.getLogger(__name__)
 
@@ -123,25 +122,3 @@ def reject_speaker_label(
     for path in removed:
         background_tasks.add_task(delete_speech_profile_blob, path)
     return deserialize_conversation(raw)
-
-
-@router.get('/v1/users/people/{person_id}/voice-matches', response_model=VoiceMatchesResponse, tags=['v1'])
-async def get_person_voice_matches(
-    person_id: str,
-    uid: str = Depends(auth.get_current_user_uid),
-):
-    if not _valid_document_id(person_id):
-        raise HTTPException(status_code=422, detail='invalid person_id')
-    try:
-        return await find_person_voice_matches(uid, person_id)
-    except LookupError as error:
-        raise HTTPException(status_code=404, detail='Person not found') from error
-    except Exception as error:
-        logger.error(
-            'person voice-matches failed person_hash=%s uid=%s: %s\n%s',
-            hash_log_identifier(person_id),
-            uid,
-            type(error).__name__,
-            ''.join(traceback.format_tb(error.__traceback__)),
-        )
-        raise HTTPException(status_code=500, detail='Failed to load voice matches') from error
