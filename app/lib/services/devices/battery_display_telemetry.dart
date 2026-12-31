@@ -1,3 +1,6 @@
+// Owns typed analytics emission for withheld and revealed Omi pendant battery readings
+// and classifies firmware versions by their on-charger SOC reporting behavior so UI tips
+// and telemetry stay aligned without free-form firmware strings in events.
 import 'package:omi/services/devices/battery_display_policy.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/analytics/registry/typed_events.dart';

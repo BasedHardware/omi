@@ -1,3 +1,6 @@
+// Owns the Device Settings bottom sheet explaining why a newly paired Omi pendant's
+// battery percentage is withheld until its first charge, enforcing Omi's showOmiSheet
+// contract and showing the undock tip only for firmware that freezes low readings on dock.
 import 'package:flutter/material.dart';
 
 import 'package:omi/services/devices/battery_display_telemetry.dart';
