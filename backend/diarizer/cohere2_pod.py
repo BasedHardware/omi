@@ -7,6 +7,10 @@ import subprocess
 import sys
 import time
 
+from omi_logging import configure_logging
+
+configure_logging('batch-pipeline-worker-cohere', default_format='text')
+
 
 def server_ready():
     connection = HTTPConnection('127.0.0.1', 8000, timeout=3)
@@ -28,8 +32,12 @@ def main():
 
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
-    # Do not pass the PyAnnote download credential to the offline ASR process.
-    env = {key: value for key, value in os.environ.items() if key != 'HUGGINGFACE_TOKEN'}
+    # Do not pass worker credentials to the offline ASR process.
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if key not in {'HUGGINGFACE_TOKEN', 'ENCRYPTION_SECRET', 'SONIOX_API_KEY'}
+    }
     server = subprocess.Popen(['python3', '-m', 'diarizer.cohere2_vllm_server'], env=dict(env, HF_HUB_OFFLINE='1'))
     worker = None
     try:
@@ -43,7 +51,7 @@ def main():
             if server_ready():
                 failures = 0
                 if worker is None and not stopping:
-                    worker = subprocess.Popen([sys.executable, '-m', 'diarizer.batch_pipeline_runtime'])
+                    worker = subprocess.Popen([sys.executable, '-m', 'diarizer.cohere2_pod', '--pumps'])
             elif worker is not None:
                 failures += 1
                 if failures >= 3:
@@ -62,4 +70,10 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    if sys.argv[1:] == ['--pumps']:
+        # Import CUDA dependencies only in the worker process, never in its parent.
+        from diarizer.batch_pipeline_runtime import main as run_pumps
+
+        run_pumps()
+    else:
+        main()

@@ -486,7 +486,6 @@ cohereWorker:
   maxReplicas: 2
   targetQueueAgeSeconds: "60"
   targetGpuBusyPerWorker: "0.7"
-  command: [/opt/pumps/bin/python, -m, diarizer.cohere2_pod]
   env:
     BATCH_PIPELINE_COHERE2_VLLM_URL: "http://127.0.0.1:8000/v1/audio/transcriptions"
     BATCH_PIPELINE_COHERE2_CONCURRENCY: "4"

@@ -103,5 +103,5 @@ def test_unhealthy_server_stops_pumps_first(monkeypatch):
     monkeypatch.setattr(pod, 'server_ready', Mock(side_effect=[False, True, False, False, False]))
     with pytest.raises(RuntimeError, match='unhealthy'):
         pod.main()
-    assert started == ['diarizer.cohere2_vllm_server', 'diarizer.batch_pipeline_runtime']
+    assert started == ['diarizer.cohere2_vllm_server', '--pumps']
     assert stopped == started[::-1]

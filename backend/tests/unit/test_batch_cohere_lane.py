@@ -93,10 +93,13 @@ def test_prod_release_is_a_separate_one_to_two_gpu_pool():
     assert (env['BATCH_PIPELINE_WORDS_PROVIDER'], env['BATCH_PIPELINE_POOL_KIND']) == ('cohere2', 'dedicated_batch')
     assert env['BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED'] == 'false'
     assert container['resources']['limits']['memory'] == '26Gi'
-    assert container['command'] == ['/opt/pumps/bin/python', '-m', 'diarizer.cohere2_pod']
+    assert 'command' not in container
+    dockerfile = (BACKEND / 'diarizer/Dockerfile.batch-pipeline-cohere').read_text()
+    assert 'CMD ["/opt/pumps-venv/bin/python", "-m", "diarizer.cohere2_pod"]' in dockerfile
     assert [port['containerPort'] for port in container['ports']] == [8080]
     assert env['BATCH_PIPELINE_COHERE2_VLLM_URL'] == 'http://127.0.0.1:8000/v1/audio/transcriptions'
     assert 'BATCH_PIPELINE_LIVE_EMBEDDING_PORT' not in env
+    assert 'SONIOX_API_KEY' not in env
     for key, value in {
         'COHERE2_CONCURRENCY': '4',
         'WORKER_PROCESSES': '3',

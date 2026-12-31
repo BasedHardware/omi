@@ -4,7 +4,10 @@ from importlib import import_module
 import inspect
 import sys
 
+from omi_logging import configure_logging
 from utils.batch_pipeline.cohere_text import alignment_text
+
+configure_logging('batch-pipeline-worker-cohere-vllm', default_format='text')
 
 VERSION = '0.1.dev24841+g5d531f7f1'
 

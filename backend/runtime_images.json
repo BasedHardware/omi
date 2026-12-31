@@ -35,7 +35,8 @@
     "gpu-batch": {
       "images": {
         "batch-pipeline-worker": "backend/diarizer/pylock.batch-pipeline.toml",
-        "diarizer": "backend/diarizer/requirements.txt"
+        "diarizer": "backend/diarizer/requirements.txt",
+        "batch-pipeline-worker-cohere": "backend/diarizer/pylock.cohere2.toml"
       }
     },
     "gpu-live": {
@@ -846,6 +847,8 @@
         "backend/diarizer/batch_pipeline_phrase_boost.py",
         "backend/diarizer/batch_pipeline_runtime.py",
         "backend/diarizer/batch_pipeline_startup.py",
+        "backend/diarizer/cohere2_vllm.py",
+        "backend/diarizer/cohere2_words.py",
         "backend/diarizer/embedding.py",
         "backend/diarizer/live_embedding_app.py",
         "backend/diarizer/pylock.batch-pipeline.toml",
@@ -1099,6 +1102,30 @@
         "backend/requirements.txt",
         "backend/utils/__init__.py",
         "backend/utils/logging_config.py"
+      ]
+    },
+    "batch-pipeline-worker-cohere": {
+      "platform": "gke",
+      "role": "gpu-batch",
+      "image": "batch-pipeline-worker-cohere",
+      "current_image": "batch-pipeline-worker-cohere",
+      "current_deploy": [
+        ".github/workflows/gcp_diarizer.yml"
+      ],
+      "installed": false,
+      "deploy_policy": "batch-pipeline-worker-cohere",
+      "source_paths": [
+        "backend/config",
+        "backend/database",
+        "backend/diarizer",
+        "backend/models",
+        "backend/omi_logging.py",
+        "backend/routers/__init__.py",
+        "backend/routers/listen/__init__.py",
+        "backend/routers/listen/parity_pack_export.py",
+        "backend/routers/listen/parity_telemetry.py",
+        "backend/testing/parity_pack_v0",
+        "backend/utils"
       ]
     }
   },
@@ -1988,6 +2015,38 @@
         "utils.logging_config": "First-party module the Dockerfile copies from backend/utils into /app; the -I probe cannot see /app, so it is not an installed dependency."
       },
       "pull_request_smoke": false
+    },
+    {
+      "name": "batch-pipeline-worker-cohere",
+      "dockerfile": "backend/diarizer/Dockerfile.batch-pipeline-cohere",
+      "deployment_workflows": [
+        ".github/workflows/gcp_diarizer.yml"
+      ],
+      "build_context": ".",
+      "source_root": "backend",
+      "entrypoint_source_root": "backend",
+      "workdir": "/app",
+      "entrypoints": [
+        "diarizer.cohere2_pod",
+        "diarizer.cohere2_vllm_server"
+      ],
+      "image_import_smoke": true,
+      "smoke_entrypoints": [
+        "diarizer.cohere2_pod",
+        "diarizer.batch_pipeline_runtime",
+        "diarizer.cohere2_vllm_server"
+      ],
+      "dependency_probe_smoke": true,
+      "dependency_probe_exclusions": {
+        "nemo": "Optional imports in startup and phrase boosting for the Parakeet image only. The Cohere worker disables both.",
+        "omegaconf": "Optional Parakeet decoding configuration, unused by the Cohere HTTP client.",
+        "omi_plugin_sdk": "models.structured imports the SDK only in a full checkout and uses its built-in fallback in this worker image."
+      },
+      "pull_request_smoke": false,
+      "smoke_environment": {
+        "ENCRYPTION_SECRET": "0123456789abcdef0123456789abcdef"
+      },
+      "smoke_python": "/opt/pumps-venv/bin/python"
     },
     {
       "name": "batch-pipeline-worker",

@@ -65,12 +65,11 @@ spec:
         # The VRAM alert selects DCGM series by this container name.
         - name: cohere-worker
           image: "{{ required "image.repository required" .Values.image.repository }}@{{ .Values.image.digest }}"
-          command: {{ $c.command | toJson }}
           ports:
             - {name: http, containerPort: 8080}
           env:
             {{- range $item := $shared }}
-            {{- if not (hasKey $override $item.name) }}
+            {{- if and (ne $item.name "SONIOX_API_KEY") (not (hasKey $override $item.name)) }}
             - {{ $item | toJson }}
             {{- end }}
             {{- end }}
