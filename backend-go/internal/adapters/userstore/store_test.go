@@ -1,11 +1,13 @@
 package userstore_test
 
 import (
+	"context"
 	"encoding/base64"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -20,8 +22,12 @@ import (
 )
 
 func TestLanguageAndProfileReadThroughShell(t *testing.T) {
-	t.Parallel()
-	bench := docstoretest.Open(t)
+	var writes []string
+	bench := docstoretest.OpenAccounted(t, docstore.Accounting{
+		Enabled: func(context.Context) bool { return true },
+		Read:    func(_, _, _ string, _ int) {},
+		Write:   func(collection, op, _ string) { writes = append(writes, collection+"/"+op) },
+	})
 	const uid = "uid-test-language"
 	ref := bench.Raw.Doc("users/" + uid)
 	if _, err := ref.Set(t.Context(), map[string]any{
@@ -46,7 +52,11 @@ func TestLanguageAndProfileReadThroughShell(t *testing.T) {
 		req := httptest.NewRequestWithContext(t.Context(), check.method, "/v1/users/"+check.path, strings.NewReader(check.body))
 		req.Header.Set("Authorization", apitest.Bearer(uid))
 		rec := httptest.NewRecorder()
+		writes = nil
 		handler.ServeHTTP(rec, req)
+		if check.path == "language" && !slices.Equal(writes, []string{"users/set", "batch_pipeline_privacy/set", "users/update"}) {
+			t.Fatalf("language writes = %v", writes)
+		}
 		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), check.want) || strings.Contains(rec.Body.String(), `"byok"`) {
 			t.Fatalf("%s %s: %d %s", check.method, check.path, rec.Code, rec.Body.String())
 		}

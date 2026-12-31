@@ -126,7 +126,6 @@ func mutations(p users.Patch) (map[string]any, bool) {
 		return fields, true
 	case p.Language != "":
 		fields["language"] = p.Language
-		fields["transcription_preferences"] = map[string]any{"single_language_mode": *p.Single}
 		return fields, true
 	}
 	put(fields, "store_recording_permission", p.Recording)
@@ -149,7 +148,7 @@ func (s *Store) invalidate(ctx context.Context, owner string, patch users.Patch)
 	if patch.Language != "" {
 		keys = append(keys, s.cacheKey("user_language", owner))
 	}
-	if patch.Single != nil || patch.Vocabulary != nil {
+	if patch.Language != "" || patch.Single != nil || patch.Vocabulary != nil {
 		keys = append(keys, s.cacheKey("user_transcription_prefs", owner))
 	}
 	if len(keys) != 0 {
