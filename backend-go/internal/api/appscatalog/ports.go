@@ -43,6 +43,8 @@ type Viewer interface {
 	OwnUnlistedApps(ctx context.Context, call apix.Call) ([]App, error)
 	// Tester returns the viewer's tester document.
 	Tester(ctx context.Context, call apix.Call) (TesterGrant, error)
+	// Access returns the saved install grant, or nil when no grant exists.
+	Access(ctx context.Context, call apix.Call, appID string) ([]string, error)
 	// Paid reports whether the viewer holds a paid app.
 	Paid(ctx context.Context, call apix.Call, appID string) (bool, error)
 }
@@ -59,6 +61,7 @@ type Signals interface {
 
 // Creators answers whether an app's creator is being deleted.
 type Creators interface {
+	CurrentDeleting(ctx context.Context, call apix.Call, uids []string) (map[string]bool, error)
 	// Deleting returns, for each uid, whether its account-deletion marker blocks access. A
 	// marker that could not be read is reported as blocking: the creator's apps are hidden.
 	Deleting(ctx context.Context, call apix.Call, uids []string) (map[string]bool, error)

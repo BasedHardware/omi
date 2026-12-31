@@ -123,6 +123,11 @@ type Invalidator struct{ store *Store }
 // Invalidator returns the cache-coherence bracket for writers outside this package.
 func (s *Store) Invalidator() Invalidator { return Invalidator{store: s} }
 
+// BumpListVersion expires list pages without taking an external writer ticket.
+func (i Invalidator) BumpListVersion(ctx context.Context, uid string) {
+	i.store.bumpListVersion(ctx, uid)
+}
+
 // Begin takes a writer ticket for uid. Call the returned function after the commit,
 // whatever its outcome, with whether a document changed.
 func (i Invalidator) Begin(ctx context.Context, uid string) func(ctx context.Context, changed bool) {

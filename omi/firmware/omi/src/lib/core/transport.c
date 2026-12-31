@@ -533,6 +533,9 @@ BUILD_ASSERT(!IS_ENABLED(CONFIG_BT_EATT), "Diagnostics long reads require a sing
 
 static struct {
     bool valid;
+    uint32_t generation;
+    bool power_valid;
+    int8_t power_dbm;
     uint8_t value[OMI_DIAGNOSTICS_SIZE];
 } diagnostics_read_cache[CONFIG_BT_MAX_CONN];
 static struct k_spinlock diagnostics_read_lock;
@@ -549,6 +552,29 @@ static void diagnostics_reset_read_cache(struct bt_conn *conn)
     }
     k_spinlock_key_t key = k_spin_lock(&diagnostics_read_lock);
     diagnostics_read_cache[index].valid = false;
+    diagnostics_read_cache[index].generation++;
+    diagnostics_read_cache[index].power_valid = false;
+    k_spin_unlock(&diagnostics_read_lock, key);
+}
+
+/* The sampler holds a connection reference. Never hold the snapshot
+ * lock over HCI or change a pinned split read when a sample arrives. */
+static void sample_tx_power(struct bt_conn *conn)
+{
+    uint8_t index = bt_conn_index(conn);
+    k_spinlock_key_t key = k_spin_lock(&diagnostics_read_lock);
+    uint32_t generation = diagnostics_read_cache[index].generation;
+    k_spin_unlock(&diagnostics_read_lock, key);
+
+    /* phy=0 selects HCI Read Transmit Power Level (0x0c2d) in NCS 2.9. */
+    struct bt_conn_le_tx_power power = {0};
+    int err = bt_conn_le_get_tx_power_level(conn, &power);
+
+    key = k_spin_lock(&diagnostics_read_lock);
+    if (generation == diagnostics_read_cache[index].generation) {
+        diagnostics_read_cache[index].power_valid = !err && power.current_level >= -127 && power.current_level <= 20;
+        diagnostics_read_cache[index].power_dbm = power.current_level;
+    }
     k_spin_unlock(&diagnostics_read_lock, key);
 }
 
@@ -579,6 +605,9 @@ static ssize_t diagnostics_read_handler(struct bt_conn *conn,
         struct bt_conn_info info = {0};
         if (bt_conn_get_info(conn, &info) == 0 && info.type == BT_CONN_TYPE_LE &&
             info.state == BT_CONN_STATE_CONNECTED) {
+            if (diagnostics_read_cache[index].power_valid) {
+                snapshot.tx_power_dbm = diagnostics_read_cache[index].power_dbm;
+            }
             snapshot.conn_interval = info.le.interval;
             snapshot.conn_latency = info.le.latency;
             snapshot.conn_timeout = info.le.timeout;
@@ -2269,6 +2298,11 @@ static void temperature_worker(void *a, void *b, void *c)
             return;
         }
         omi_diagnostics_set_temperatures(imu, read_soc_temperature());
+        struct bt_conn *conn = get_current_connection_ref();
+        if (conn) {
+            sample_tx_power(conn);
+            bt_conn_unref(conn);
+        }
         if (k_sem_take(&temperature_stop, K_SECONDS(10)) == 0) {
             return;
         }

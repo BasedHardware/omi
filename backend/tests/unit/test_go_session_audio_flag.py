@@ -1,6 +1,6 @@
 """Nothing turns a Go upload's missing cloud sync flag into an explicit off, and what that means for its player."""
 
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 import pytest
 
 from database import conversations as db
@@ -71,6 +71,7 @@ def test_a_summary_and_a_save_in_any_order_leave_a_player(listed, monkeypatch, s
 def test_a_v3_card_is_corrected_only_if_every_recording_allows_it(world, other, corrected):
     row = world.row
     row.update(recording=True, source='omi', finished_at=row['started_at'] + timedelta(seconds=20))
+    row['v3_speech_landed_at'] = datetime.now(timezone.utc)  # An older one is listed without a wake.
     row.pop('private_cloud_sync_enabled')
     card = {**_card(row), 'v3_recording_ids': [CID, 'other']}
     row['claims'] = [{'conversation_id': card['id'], **span} for span in card.pop('_v3_claims')[CID]]

@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart' show MethodChannel;
 
+import 'package:omi/ui/components/omi_icon_button.dart';
 import 'package:omi/ui/omi_tokens.dart';
 
 part 'omi_pane_anchor.dart';
@@ -28,7 +29,8 @@ part 'omi_side_rail.dart';
 /// * [OmiPaneRoute] is the route mixin that draws a page inside its slot.
 /// * [OmiPaneHost] is Home: its page on one side and Ask Omi at rest on the other.
 /// * [OmiPaneAnchor] keeps a sheet in the pane it was opened from.
-/// * [OmiSideRail] puts a page's controls in the strip iPhone Duo keeps beside it.
+/// * [OmiSideRail] puts a page's controls in the strip iPhone Duo keeps beside it, and [OmiPageBar]
+///   does so for every page with an ordinary top bar.
 
 /// Where a route is drawn.
 enum OmiPaneSlot {
@@ -78,6 +80,8 @@ class OmiPanesController extends NavigatorObserver with ChangeNotifier {
   bool isKeyBeside(Object key) => _beside.values.any((route) => route is OmiPaneRoute && route.paneKey == key);
 
   bool isHome(Route<dynamic> route) => identical(route, _home);
+
+  bool get _homeCovered => _home != null && _routes.contains(_home) && _beside[_home] == null;
 
   /// Whether the reader can see [route]: it is on top, or it is the pane beside the top one.
   bool isVisible(Route<dynamic> route) {
@@ -270,12 +274,15 @@ class _PaneLayoutNotifier extends ChangeNotifier {
 
 /// Puts [OmiPaneGeometry] and the controller above the navigator. One, in `MaterialApp.builder`.
 class OmiPanes extends StatefulWidget {
-  const OmiPanes({super.key, required this.controller, this.enabled, required this.child});
+  const OmiPanes({super.key, required this.controller, this.enabled, this.railFoot, required this.child});
 
   final OmiPanesController controller;
 
   /// Follows the kill switch; null is always on.
   final ValueListenable<bool>? enabled;
+
+  /// What stands at the foot of a pushed page's side rail ([OmiPageBar]): Home, Tasks and Ask Omi.
+  final List<Widget> Function(BuildContext context)? railFoot;
   final Widget child;
 
   static OmiPanesController? _controllerOf(BuildContext context) =>
@@ -300,6 +307,58 @@ class OmiPanes extends StatefulWidget {
 
   /// Whether two panes fit, for an opener choosing between a sheet and a step. Does not subscribe.
   static bool twoPane(BuildContext context) => _controllerOf(context)?.geometry.twoPane ?? false;
+
+  /// Whether a page opened now would have iPhone Duo's strip beside it, for an opener choosing between
+  /// a sheet, which has no rail, and a page. Does not subscribe.
+  static bool hasSideStrip(BuildContext context) {
+    final geometry = _controllerOf(context)?.geometry;
+    if (geometry == null) return false;
+    return OmiRailSpace._of(MediaQueryData.fromView(View.of(context)), geometry) != null;
+  }
+
+  /// Whether this window has iPhone Duo's strip, so every page in it keeps [OmiRailSpace.homeBarInset]
+  /// at the foot. A control that floats there rests on the inset itself, level across both panes.
+  static bool besideStrip(BuildContext context) => _watch(context)?.strip ?? false;
+
+  /// The room to leave under the last row of a page whose usual [room] is for a button floating over
+  /// it, which on iPhone Duo stands in the side rail.
+  static double scrollEnd(BuildContext context, double room) =>
+      OmiSideRail.shownIn(context) ? math.min(room, MediaQuery.viewPaddingOf(context).bottom + OmiSpacing.xl) : room;
+
+  static List<Widget> _railFootOf(BuildContext context) => _watch(context)?.railFoot?.call(context) ?? const [];
+
+  /// Whether Home is under the page [context] is in and out of sight, so the page's rail offers the
+  /// way back to it.
+  static bool homeCovered(BuildContext context) => _watch(context)?.controller._homeCovered ?? false;
+
+  /// Closes every page above Home. One that holds unsaved edits asks first; false when the reader
+  /// stays with it.
+  static Future<bool> backToHome(BuildContext context) async {
+    final navigator = Navigator.of(context);
+    final panes = _controllerOf(context);
+    if (panes == null) return false;
+    final home = panes._home;
+    final at = home == null ? -1 : panes._routes.indexOf(home);
+    if (at < 0) return false;
+    final above = panes._routes.sublist(at + 1);
+    while (navigator.mounted && home!.isActive) {
+      final top = panes._routes.last;
+      // Home, or something a page opened as it closed (an offer after a recap).
+      if (!above.contains(top)) return true;
+      if (top is OmiPaneRoute && !top._leavesFreely) {
+        if (!await top._askToLeave()) return false;
+        // What it asked may have closed it.
+        if (!navigator.mounted || !top.isActive) continue;
+      } else if (top.popDisposition == RoutePopDisposition.doNotPop) {
+        return false;
+      }
+      // An open search field closes before its page does.
+      final closesInside = top.willHandlePopInternally;
+      navigator.pop();
+      if (!closesInside && panes._routes.lastOrNull == top) return false;
+    }
+    return false;
+  }
 
   /// Whether the page [context] is in stands beside another one, so it neither floats over nor
   /// covers anything.
@@ -408,20 +467,40 @@ class _OmiPanesState extends State<OmiPanes> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final geometry = OmiPaneGeometry.of(MediaQuery.of(context), enabled: _enabled);
     widget.controller._setGeometry(geometry);
-    return _OmiPanesScope(controller: widget.controller, geometry: geometry, child: widget.child);
+    final media = MediaQuery.of(context);
+    final strip = OmiRailSpace._of(media, geometry) != null;
+    EdgeInsets low(EdgeInsets insets) =>
+        strip ? insets.copyWith(bottom: math.min(insets.bottom, OmiRailSpace.homeBarInset)) : insets;
+    return _OmiPanesScope(
+      controller: widget.controller,
+      geometry: geometry,
+      strip: strip,
+      railFoot: widget.railFoot,
+      child: MediaQuery(
+        data: media.copyWith(padding: low(media.padding), viewPadding: low(media.viewPadding)),
+        child: widget.child,
+      ),
+    );
   }
 }
 
 class _OmiPanesScope extends InheritedNotifier<_PaneLayoutNotifier> {
-  _OmiPanesScope({required this.controller, required this.geometry, required super.child})
-      : super(notifier: controller._layout);
+  _OmiPanesScope({
+    required this.controller,
+    required this.geometry,
+    required this.strip,
+    required this.railFoot,
+    required super.child,
+  }) : super(notifier: controller._layout);
 
   final OmiPanesController controller;
   final OmiPaneGeometry geometry;
+  final bool strip;
+  final List<Widget> Function(BuildContext context)? railFoot;
 
   @override
   bool updateShouldNotify(_OmiPanesScope oldWidget) =>
-      super.updateShouldNotify(oldWidget) || oldWidget.geometry != geometry;
+      super.updateShouldNotify(oldWidget) || oldWidget.geometry != geometry || oldWidget.strip != strip;
 }
 
 /// Closes the page [context] is in, even when another pane is on top of it.

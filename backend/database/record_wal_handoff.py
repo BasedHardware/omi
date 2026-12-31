@@ -536,6 +536,7 @@ def status(receipt):
             'result': settled_result(),
             'poll_after_ms': 0,
             'lane': 'backfill',
+            'audio_disposition': 'stored' if receipt.get('settlement') == ORIGINAL_ONLY else 'covered',
             'reason_code': 'original_stored' if receipt.get('settlement') == ORIGINAL_ONLY else SETTLED_REASON,
         }
     # Not yet settled: phase 2 settles at upload time when the record covers

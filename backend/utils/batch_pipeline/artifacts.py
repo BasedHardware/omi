@@ -113,7 +113,6 @@ class ArtifactStore:
         authorize: Callable[[WorkItem], ProtectionContext],
         key_for_owner: Callable[[str], bytes],
         register_artifact: Callable[..., ProtectionContext | None],
-        shadow_result: Callable | None = None,
         authorize_read: Callable | None = None,
         bind_result_generation: Callable[[WorkItem, str, str], None] | None = None,
     ) -> None:
@@ -130,7 +129,6 @@ class ArtifactStore:
         self.key_for_owner = key_for_owner
         self.register_artifact = register_artifact
         self.bind_result_generation = bind_result_generation
-        self.shadow_result = shadow_result
 
     def owner_prefix(self, owner_id: str) -> str:
         return f'batch-pipeline/{self.namespace}/owners/{hashlib.sha256(owner_id.encode()).hexdigest()}/'
@@ -600,12 +598,7 @@ class ArtifactStore:
 
     def persist_result(self, item: WorkItem, payload: dict[str, Any], *, record_origin: bool | None = None) -> str:
         if item.shadow:
-            # Shadow transcripts/diarization never enter durable storage.
-            if self.shadow_result is None:
-                raise PermissionError('shadow result sink required')
-            self.authorize(item)
-            self.shadow_result(item, payload)
-            return 'shadow:' + item.segment_id
+            raise PermissionError('shadow results never enter durable storage')
         body = json.dumps(payload, allow_nan=False, separators=(',', ':')).encode()
         return self._write(item, 'results', body, RESULT_LIMIT, record_origin=record_origin)
 

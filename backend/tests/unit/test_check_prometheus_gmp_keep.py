@@ -63,6 +63,13 @@ class PrometheusGmpKeepTest(unittest.TestCase):
                 with self.subTest(profile=profile, suffix=suffix):
                     self.assertTrue(check.kept(rules, f'omi_mcp_search_conversations_hydrate_{suffix}'))
 
+    def test_recording_interval_decisions_are_kept_on_serving_profiles(self):
+        for profile in ('sidecar', 'backend_integration', 'backend_sync', 'sync'):
+            with self.subTest(profile=profile):
+                config = BACKEND_DIR / 'deploy' / f'cloud_run_gmp_{profile}.yaml'
+                rules = check.profile_rules(config.read_text(encoding='utf-8'))
+                self.assertTrue(check.kept(rules, 'omi_recording_interval_decisions_total'))
+
     def test_plain_conversation_search_is_kept_on_serving_profiles(self):
         for profile in ('sidecar', 'backend_integration', 'backend_sync', 'sync'):
             with self.subTest(profile=profile):

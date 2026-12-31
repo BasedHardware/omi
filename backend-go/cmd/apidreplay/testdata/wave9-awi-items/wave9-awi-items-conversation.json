@@ -1,0 +1,220 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-w1/action_items/a": {
+        "fields": {
+          "completed": {
+            "booleanValue": true
+          },
+          "conversation_id": {
+            "stringValue": "meeting"
+          },
+          "created_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          },
+          "deleted": {
+            "booleanValue": false
+          },
+          "description": {
+            "stringValue": "Draft outline a"
+          },
+          "id": {
+            "stringValue": "a"
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-w1/action_items/b": {
+        "fields": {
+          "completed": {
+            "booleanValue": false
+          },
+          "conversation_id": {
+            "stringValue": "meeting"
+          },
+          "created_at": {
+            "timestampValue": "2025-12-30T02:00:00Z"
+          },
+          "deleted": {
+            "booleanValue": false
+          },
+          "description": {
+            "stringValue": "Draft outline b"
+          },
+          "id": {
+            "stringValue": "b"
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-w1/action_items/c": {
+        "fields": {
+          "completed": {
+            "booleanValue": false
+          },
+          "conversation_id": {
+            "stringValue": "other"
+          },
+          "created_at": {
+            "timestampValue": "2025-12-30T03:00:00Z"
+          },
+          "deleted": {
+            "booleanValue": false
+          },
+          "description": {
+            "stringValue": "Draft outline c"
+          },
+          "id": {
+            "stringValue": "c"
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-w1/conversations/meeting": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          },
+          "deleted": {
+            "booleanValue": false
+          },
+          "id": {
+            "stringValue": "meeting"
+          },
+          "status": {
+            "stringValue": "completed"
+          },
+          "structured": {
+            "mapValue": {
+              "fields": {
+                "overview": {
+                  "stringValue": "Outline the draft"
+                },
+                "title": {
+                  "stringValue": "Planning"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave9-awi-items-conversation",
+  "normalize": [],
+  "python": {
+    "commit": "6e2f484dad9b4eb4f868817b277a6d10835eb081",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave9-awi-items.conversation"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "action_items": [
+        {
+          "apple_reminder_id": null,
+          "completed": false,
+          "completed_at": null,
+          "conversation_id": "meeting",
+          "created_at": "2025-12-30T02:00:00Z",
+          "creation_receipt": null,
+          "description": "Draft outline b",
+          "due": null,
+          "due_at": null,
+          "due_confidence": null,
+          "export_date": null,
+          "export_platform": null,
+          "exported": false,
+          "goal_id": null,
+          "id": "b",
+          "indent_level": 0,
+          "is_locked": false,
+          "owner": "unknown",
+          "priority": null,
+          "provenance": [],
+          "recurrence_parent_id": null,
+          "recurrence_rule": null,
+          "reminder_origin": null,
+          "sort_order": 0,
+          "source": "legacy",
+          "status": "active",
+          "superseded_by": null,
+          "task_id": "b",
+          "updated_at": "2025-12-30T01:00:00Z",
+          "workstream_id": null
+        },
+        {
+          "apple_reminder_id": null,
+          "completed": true,
+          "completed_at": null,
+          "conversation_id": "meeting",
+          "created_at": "2025-12-30T01:00:00Z",
+          "creation_receipt": null,
+          "description": "Draft outline a",
+          "due": null,
+          "due_at": null,
+          "due_confidence": null,
+          "export_date": null,
+          "export_platform": null,
+          "exported": false,
+          "goal_id": null,
+          "id": "a",
+          "indent_level": 0,
+          "is_locked": false,
+          "owner": "unknown",
+          "priority": null,
+          "provenance": [],
+          "recurrence_parent_id": null,
+          "recurrence_rule": null,
+          "reminder_origin": null,
+          "sort_order": 0,
+          "source": "legacy",
+          "status": "completed",
+          "superseded_by": null,
+          "task_id": "a",
+          "updated_at": "2025-12-30T01:00:00Z",
+          "workstream_id": null
+        }
+      ],
+      "conversation_id": "meeting"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 10,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "wave9-awi-items",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/conversations/meeting/action-items",
+    "query": []
+  }
+}

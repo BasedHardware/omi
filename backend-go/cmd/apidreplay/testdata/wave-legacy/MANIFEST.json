@@ -1,0 +1,25 @@
+{
+  "cases": [
+    {
+      "id": "wave-legacy-migrate-conversation-items",
+      "sha256": "1988ac5924265c6c56284f929ae36d6577a4a282353dd127873643678554fd5f"
+    },
+    {
+      "id": "wave-legacy-migrate",
+      "sha256": "26381c236ea976fa04ad27f11fa248565d2f2c60aa7736b709f8dafab2e64994"
+    },
+    {
+      "id": "wave-legacy-restore-legacy-conversation-items",
+      "sha256": "c0585798296a6947016bb114ae43c241e5ecab7791aa33f6bb15d186f8107861"
+    }
+  ],
+  "python": {
+    "commit": "5b15a34bae0bfcd089991df7bc67efab8d97262e",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/routers/staged_tasks.py": "b534685e574d70f89f5fe06532d0147ffb3ae3c08f702ef5ad1c02f0f948290a"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave-legacy"
+}

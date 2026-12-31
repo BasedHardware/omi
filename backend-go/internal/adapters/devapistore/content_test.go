@@ -1,6 +1,7 @@
 package devapistore_test
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apixtest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 )
 
@@ -34,6 +36,9 @@ func TestCredentialMetadataDoesNotDiscloseSecretsOrOtherOwners(t *testing.T) {
 	if item["id"] != "key-1" || item["name"] != "Legacy Developer API key" || item["key_prefix"] != "omi_dev_legacy" ||
 		item["hashed_key"] != nil || item["user_id"] != nil {
 		t.Fatalf("unexpected metadata: %v", item)
+	}
+	if created, ok := item["created_at"].(time.Time); !ok || !created.After(time.Unix(0, 0)) {
+		t.Fatal("legacy credential should use snapshot creation time")
 	}
 	legacy, ok := item["scopes"].([]string)
 	if !ok || len(legacy) != 4 {
@@ -187,5 +192,27 @@ func TestCredentialInventoryRespectsDeletion(t *testing.T) {
 		if rows, err := s.ListKeys(t.Context(), call, mcp); err == nil || rows != nil {
 			t.Fatal("inventory allowed after deletion marker")
 		}
+	}
+}
+
+func TestProfileAndCallingKeyRefuseDeletionAfterAdmission(t *testing.T) {
+	t.Parallel()
+	fs := docstoretest.Open(t)
+	s := devapistore.New(fs.Store, clock.System{}, 0)
+	call := testCall(t, "uid-test-owner")
+	seed(t, fs, "users/"+call.Tenant(), developer.Document{"ai_user_profile": developer.Document{"profile_text": "private"}})
+	seed(t, fs, "dev_api_keys/key-1", developer.Document{"user_id": call.Tenant()})
+	if profile, err := s.Profile(t.Context(), call); err != nil || profile["profile_text"] != "private" {
+		t.Fatalf("profile before deletion: %v, %v", profile, err)
+	}
+	if key, err := s.CallingKey(t.Context(), call); err != nil || key["id"] != "key-1" {
+		t.Fatalf("key before deletion: %v, %v", key, err)
+	}
+	fs.Mark(t, call.Tenant(), map[string]any{"wipe_status": "pending"})
+	if profile, err := s.Profile(t.Context(), call); !errors.Is(err, docstore.ErrOwnerDeleting) || profile != nil {
+		t.Errorf("profile after deletion marker: %v, %v", profile, err)
+	}
+	if key, err := s.CallingKey(t.Context(), call); !errors.Is(err, docstore.ErrOwnerDeleting) || key != nil {
+		t.Errorf("key after deletion marker: %v, %v", key, err)
 	}
 }

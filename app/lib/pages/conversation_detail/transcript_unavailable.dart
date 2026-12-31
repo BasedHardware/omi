@@ -12,6 +12,7 @@ import 'package:omi/pages/conversation_detail/widgets/note_sections_sliver.dart'
 import 'package:omi/utils/conversations/conversation_title.dart';
 import 'package:omi/widgets/conversation_bottom_bar.dart';
 import 'package:omi/pages/conversations/home/home_older_notes_row.dart';
+import 'package:omi/pages/home/widgets/page_rail_foot.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
@@ -31,7 +32,7 @@ class TranscriptUnavailablePage extends StatefulWidget implements OmiPanePage {
   @override
   Object get paneKey => id;
   @override
-  bool get sideRail => false; // Keeps its top bar, also after a retry opens the conversation in place.
+  bool get sideRail => true; // As the conversation has, which a retry opens in place.
 
   @override
   State<TranscriptUnavailablePage> createState() => _TranscriptUnavailablePageState();
@@ -69,13 +70,20 @@ class _TranscriptUnavailablePageState extends State<TranscriptUnavailablePage> {
     if (_found case final conversation?) {
       return ConversationDetailPage(conversation: conversation, initialTab: ConversationTab.transcript);
     }
-    return Scaffold(
-      backgroundColor: OmiColors.surface0,
-      appBar: AppBar(leading: const Center(child: OmiBackButton.circled())),
-      body: SafeArea(
+    final rail = OmiSideRail.shownIn(context);
+    return OmiSideRail(
+      leave: const OmiBackButton.circled(diameter: kOmiMinTapTarget),
+      foot: rail ? pageRailFoot(context) : const [],
+      child: Scaffold(
+        backgroundColor: OmiColors.surface0,
+        appBar: rail ? null : const OmiPageBar(leading: Center(child: OmiBackButton.circled())),
+        body: SafeArea(
+          minimum: rail ? const EdgeInsets.only(top: OmiSpacing.md) : EdgeInsets.zero,
           child: _preview == null
               ? TranscriptReadError(onRetry: _retry)
-              : _ReadOnlyDetail(conversation: _preview!, onRetry: _retry)),
+              : _ReadOnlyDetail(conversation: _preview!, onRetry: _retry),
+        ),
+      ),
     );
   }
 }

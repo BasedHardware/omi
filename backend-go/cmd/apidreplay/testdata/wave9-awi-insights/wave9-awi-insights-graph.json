@@ -1,0 +1,176 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-w1/knowledge_edges/a": {
+        "fields": {
+          "id": {
+            "stringValue": "a"
+          },
+          "label": {
+            "stringValue": "related"
+          },
+          "source_id": {
+            "stringValue": "a"
+          },
+          "target_id": {
+            "stringValue": "b"
+          }
+        }
+      },
+      "users/uid-test-w1/knowledge_edges/b": {
+        "fields": {
+          "id": {
+            "stringValue": "b"
+          },
+          "label": {
+            "stringValue": "related"
+          },
+          "source_id": {
+            "stringValue": "b"
+          },
+          "target_id": {
+            "stringValue": "c"
+          }
+        }
+      },
+      "users/uid-test-w1/knowledge_edges/c": {
+        "fields": {
+          "id": {
+            "stringValue": "c"
+          },
+          "label": {
+            "stringValue": "related"
+          },
+          "source_id": {
+            "stringValue": "c"
+          },
+          "target_id": {
+            "stringValue": "a"
+          }
+        }
+      },
+      "users/uid-test-w1/knowledge_nodes/a": {
+        "fields": {
+          "id": {
+            "stringValue": "a"
+          },
+          "label": {
+            "stringValue": "Node a"
+          }
+        }
+      },
+      "users/uid-test-w1/knowledge_nodes/b": {
+        "fields": {
+          "id": {
+            "stringValue": "b"
+          },
+          "label": {
+            "stringValue": "Node b"
+          }
+        }
+      },
+      "users/uid-test-w1/knowledge_nodes/c": {
+        "fields": {
+          "id": {
+            "stringValue": "c"
+          },
+          "label": {
+            "stringValue": "Node c"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave9-awi-insights-graph",
+  "normalize": [],
+  "python": {
+    "commit": "e665e03441fd11cc5bdb78440b37ef8b50c23a44",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave9-awi-insights.graph"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "edge_count": 3,
+      "edge_limit": 1000,
+      "edges": [
+        {
+          "id": "a",
+          "label": "related",
+          "memory_ids": [],
+          "source_id": "a",
+          "target_id": "b"
+        },
+        {
+          "id": "b",
+          "label": "related",
+          "memory_ids": [],
+          "source_id": "b",
+          "target_id": "c"
+        },
+        {
+          "id": "c",
+          "label": "related",
+          "memory_ids": [],
+          "source_id": "c",
+          "target_id": "a"
+        }
+      ],
+      "node_count": 3,
+      "node_limit": 500,
+      "nodes": [
+        {
+          "aliases": [],
+          "id": "a",
+          "label": "Node a",
+          "memory_ids": []
+        },
+        {
+          "aliases": [],
+          "id": "b",
+          "label": "Node b",
+          "memory_ids": []
+        },
+        {
+          "aliases": [],
+          "id": "c",
+          "label": "Node c",
+          "memory_ids": []
+        }
+      ],
+      "truncated": false
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 10,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "wave9-awi-insights",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/knowledge-graph",
+    "query": []
+  }
+}

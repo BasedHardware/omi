@@ -126,7 +126,9 @@ def test_retry_keeps_one_canonical_recording_session_binding(recording_store):
 
     assert first == retry
     assert first['mapping_conflict'] is False
-    assert len(recording_store.documents) == 1
+    assert sorted(key[2] for key in recording_store.documents) == ['recording_facts', 'recording_sessions']
+    fact = next(row for key, row in recording_store.documents.items() if key[2] == 'recording_facts')
+    assert (fact['origin_id'], fact['conversation_id'], fact['state']) == ('session', 'conversation', 'open')
 
 
 @pytest.mark.parametrize('marked', [False, True])
@@ -354,7 +356,7 @@ def test_completed_retry_returns_its_canonical_terminal_envelope(recording_store
     assert replay['lifecycle_phase'] == 'completed'
     assert replay['lifecycle_sequence'] == completed['lifecycle_sequence']
     assert rollover['conversation_id'] == 'conversation-two'
-    assert len(recording_store.documents) == 2
+    assert sorted(key[2] for key in recording_store.documents) == ['recording_facts'] * 2 + ['recording_sessions'] * 2
 
 
 def test_empty_recording_tombstone_forces_a_fresh_live_generation(recording_store, monkeypatch):
@@ -512,7 +514,7 @@ def test_same_recording_id_is_scoped_to_each_user(recording_store):
     )
 
     assert (one['conversation_id'], two['conversation_id']) == ('first-conversation', 'second-conversation')
-    assert len(recording_store.documents) == 2
+    assert sorted(key[2] for key in recording_store.documents) == ['recording_facts'] * 2 + ['recording_sessions'] * 2
 
 
 def test_events_are_monotonic_and_stale_callbacks_are_discarded(recording_store):

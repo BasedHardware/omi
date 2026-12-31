@@ -101,7 +101,7 @@ def replay(db, eager, *, authority=None):
         from fastapi import FastAPI
         from fastapi.testclient import TestClient
         from routers import enrichment as route
-        from utils.conversations import process_conversation as pc, demand_processing
+        from utils.conversations import process_conversation as pc
         from database import conversations, owner_identity_availability
         from config import demand_processing as demand
         from models.conversation import Structured, AppResult
@@ -121,7 +121,6 @@ def replay(db, eager, *, authority=None):
             return record
 
         replace(demand, 'enabled', lambda *a: False)
-        replace(demand_processing, 'lazy_enrichment_enabled', lambda uid: False)
         replace(conversations, 'db', db)
         if authority:
             authority.install(stack, db)

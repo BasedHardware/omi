@@ -33,7 +33,7 @@ from config.batch_pipeline import (
     control_candidate_fanout,
 )
 from utils.observability.queue_flow_transaction import track_queue_transaction
-from database import batch_pipeline_queue_flow, batch_pipeline_reads
+from database import batch_pipeline_queue_flow, batch_pipeline_reads, home_feed_fields
 from database.batch_pipeline_projection_finish import (
     PROJECTION_FINISH_DUE_FIELD,
     PROJECTION_FINISH_STATES as PROJECTION_FINISH_STATES,
@@ -45,11 +45,14 @@ from database import batch_pipeline_projection_outbox as outbox
 from database.firestore_read_origin import current_read_origin, read_origin
 from database.firestore_retry import FIRESTORE_NO_RETRY
 from database._client import get_data_plane_firestore_client
-from database import record_recovery_gate
-from database import batch_privacy_cert
+from database import batch_privacy_cert, record_recovery_gate
 from database.batch_pipeline_privacy import assert_batch_write_allowed
 from database import batch_privacy_write_audit as write_audit
-from database.batch_privacy_write_authority import authorize_buffered_writes, check_cached_write
+from database.batch_privacy_write_authority import (
+    authorize_buffered_writes,
+    check_cached_write,
+    job_privacy_conversation_ids,
+)
 from database.batch_privacy_attempt import batch_transaction_reads, transaction_snapshot
 from database.batch_pipeline_transaction_attempt import note_direct_reads as _note_direct_reads, prepare_transaction
 from database.batch_pipeline_recovery import defer_privacy_blocked_record, quarantine_fenced
@@ -410,7 +413,17 @@ def held_replay_snapshot(tx: FirestoreTransaction, uid: str, conversation_id: st
             'deleted',
             'sync_merged_into',
             RETAINED_AT,
+            'v3_owner_deleted',
+            'claims',
+            'deleted_spans',
+            'send_blocked_spans',
+            'v3_backfill_deleted_copies',
+            'v3_claims_transferred_to',
+            'v3_audio_purge_pending',
+            'v3_audio_erased',
+            'v3_recording_text_erased',
             'has_transcript_corrections',
+            'sync_content_revision',
             'structured.title',
             'structured.overview',
             'data_protection_level',
@@ -419,12 +432,30 @@ def held_replay_snapshot(tx: FirestoreTransaction, uid: str, conversation_id: st
     )
 
 
+REPLAY_REFUSED_AT = 'local_replay_refused_at'
+
+
+def held_offer_deferred(job: dict, now: float) -> bool:
+    # Match the Go reader. Allow one minute of skew between the two services.
+    at = job.get(REPLAY_REFUSED_AT)
+    return isinstance(at, (int, float)) and not isinstance(at, bool) and now - 86400 < at <= now + 60
+
+
+def defer_held_offer(tx: FirestoreTransaction, key: str, original: dict, now: float) -> None:
+    # A partial update cannot recreate a job or restamp its privacy generation or retention fields.
+    job = tx.get('jobs', key)
+    if job != original or job.get('state') != 'allowance_held' or held_offer_deferred(job, now):
+        return
+    tx.check_privacy(job['owner_id'], job_privacy_conversation_ids(job), job.get('privacy_generation'))
+    tx.patches['jobs', key] = {REPLAY_REFUSED_AT: now}
+
+
 def defer_held_rejoin(tx: FirestoreTransaction, uid: str, conversation_id: str, fields: dict) -> None:
-    # Flush performs privacy reads before staging any writes. Keep the general
-    # patch API closed and use an update (never a set) for this existing row.
+    # Flush checks privacy before updating the existing row. Keep the general patch API closed.
     allowed = {
         'transcript_segments',
         'transcript_segments_compressed',
+        *home_feed_fields.SYNC_HINT_FIELDS,
         'local_replay_unit_ids',
         'structured.title',
         'structured.overview',
@@ -1219,6 +1250,34 @@ PARKED_REASONS = frozenset({'allowance_exhausted', 'server_text_off'})
 def allowance_held_count(client: Any, namespace: str) -> int:
     """Hourly leader census, outside the pending-work sample and never a row walk."""
     return int(client.collection(f'{namespace}_jobs').where('state', '==', 'allowance_held').count().get()[0][0].value)
+
+
+REPLAY_SAMPLE_LIMIT = 512
+
+
+def held_replay_sample(client: Any, namespace: str, now: float) -> tuple[int, float] | None:
+    """One hourly range on the sparse mark. Never report a partial page as the fleet."""
+    rows = (
+        client.collection(f'{namespace}_jobs')
+        .where(REPLAY_REFUSED_AT, '>', now - 86400)
+        .where(REPLAY_REFUSED_AT, '<=', now + 60)
+        .select(['state', 'capture_at', REPLAY_REFUSED_AT])
+        .limit(REPLAY_SAMPLE_LIMIT + 1)
+        .stream(timeout=5, retry=None)
+    )
+    count, oldest = 0, 0.0
+    for index, doc in enumerate(rows):
+        if index == REPLAY_SAMPLE_LIMIT:
+            return None
+        job = doc.to_dict()
+        if job.get('state') != 'allowance_held' or not held_offer_deferred(job, now):
+            continue
+        capture = float(job['capture_at'])
+        if not math.isfinite(capture) or capture <= 0:
+            raise ValueError('invalid held capture clock')
+        count += 1
+        oldest = max(oldest, now - capture)
+    return count, oldest
 
 
 def is_allowance_policy_hold(job: dict[str, Any]) -> bool:

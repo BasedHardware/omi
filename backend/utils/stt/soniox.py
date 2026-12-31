@@ -953,12 +953,9 @@ async def process_audio_soniox(
     # language hint`` — after the WebSocket upgrade already succeeded — for any
     # entry outside it, killing the session at the config frame (prod
     # backend-listen 2026-09-02/03). 'multi' is our auto-detect sentinel, not an
-    # ISO code, so it must send no hint; compare on the normalized base code so
+    # ISO code, so never send it as a hint. Compare on the normalized base code so
     # a capitalized sentinel or a region-tagged locale ('Multi', 'ja-JP') cannot
     # smuggle a rejected entry past the raw-string guard.
-    hints = soniox_hints(language, profile)
-    if hints:
-        config['language_hints'] = hints
     # Omi never sends custom vocabulary to Soniox: no ``context`` (terms, text or general)
     # here or in batch (David 2026-12-14). Soniox bills context as input tokens on every
     # request and every config frame, idle reopens included (https://soniox.com/pricing).
@@ -987,7 +984,15 @@ async def process_audio_soniox(
     url = SONIOX_WS_URL
 
     async def connect(callback: Any) -> SafeSonioxSocket:
-        return await _open_soniox(config, url, callback, preseconds)
+        # Idle reopens reuse this closure, potentially across a conversation rotation.
+        hints = soniox_hints(language, profile)
+        frame = dict(config, language_hints=hints) if hints else config
+        votes = profile.conversation if profile and normalized_stt_language(language) == 'multi' else None
+        used_majority = bool(hints and votes and votes.languages())
+        transport = await _open_soniox(frame, url, callback, preseconds)
+        if votes and used_majority:
+            votes.majority_opens += 1
+        return transport
 
     sock = await connect(stream_transcript)
     # The receiver-owned budget already resolved the uid-hash cohort against the

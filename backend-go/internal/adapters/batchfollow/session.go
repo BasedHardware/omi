@@ -445,3 +445,13 @@ func (s SessionOutbox) SendAudio(ctx context.Context, g docstore.Live, uid, id s
 	}
 	return s.Tasks.send(ctx, g, s.Policy.Default, name, time.Time{}, audioPayload{Kind: "go_session_audio", UID: uid, Session: id})
 }
+
+// ChaseCard retries once per claimed deadline. Reusing the event's task name
+// would silently deduplicate a dropped event even after the task had expired.
+func (s SessionOutbox) ChaseCard(ctx context.Context, a queue.Admitting, cid string, deadline time.Time) error {
+	if s.Tasks == nil || !s.Policy.Default.valid() {
+		return ErrConfiguration
+	}
+	name := "chase-" + digest(a.Tenant() + "\x00" + cid)[:32] + "-" + strconv.FormatInt(deadline.Unix(), 10)
+	return s.Tasks.send(ctx, a, s.Policy.Default, name, time.Time{}, taskPayload{Kind: "v3_chase", UID: a.Tenant(), Conversation: cid})
+}

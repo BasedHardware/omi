@@ -82,7 +82,8 @@ class _AiAppGeneratorPageState extends State<_AiAppGeneratorPageView> {
       child: Scaffold(
         backgroundColor: OmiColors.surface0,
         // Pushed page: one leading back.
-        appBar: AppBar(
+        appBar: OmiPageBar(
+          isStep: true,
           leading: OmiBackButton(
             onPressed: () {
               provider.clear();
@@ -113,14 +114,15 @@ class _AiAppGeneratorPageState extends State<_AiAppGeneratorPageView> {
                             // Three lines and Try it grow with the reader's text size (a fixed 160pt
                             // strip cut them at 1.3x).
                             height: 160 * math.max(1.0, MediaQuery.textScalerOf(context).scale(16) / 16),
-                            child: ListView.builder(
+                            child: OmiStripEdgeFade(
+                                child: ListView.builder(
                               scrollDirection: Axis.horizontal,
                               padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.lg),
                               itemCount: provider.isLoadingPrompts ? 3 : provider.samplePrompts.length,
                               itemBuilder: (context, index) => provider.isLoadingPrompts
                                   ? const _SuggestionCardShimmer()
                                   : _buildSuggestionCard(provider.samplePrompts[index]),
-                            ),
+                            )),
                           ),
 
                           if (provider.errorMessage != null) ...[
@@ -420,7 +422,8 @@ class _AiAppGeneratorPageState extends State<_AiAppGeneratorPageView> {
   Widget _buildGeneratedAppView(AiAppGeneratorProvider provider) {
     return Scaffold(
       backgroundColor: OmiColors.surface0,
-      appBar: AppBar(
+      appBar: OmiPageBar(
+        isStep: true,
         // Back steps to the prompt (the page's PopScope clears the generated app).
         leading: const OmiBackButton(),
         actions: [

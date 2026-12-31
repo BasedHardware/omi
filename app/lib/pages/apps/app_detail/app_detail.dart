@@ -53,6 +53,7 @@ class AppDetailPage extends StatefulWidget {
   final App app;
   final bool preventAutoOpenHomePage;
   final Future<(bool, String)> Function(String) enableApp;
+  final Future<(bool, String)> Function(String, {required String accessReview}) renewAccess;
   final Future<Map<String, dynamic>?> Function(String) appDetailsLoader;
   final Future<Map<String, dynamic>?> Function(String) subscriptionLoader;
   final Future<Map<String, dynamic>?> Function(String) cancelAppBilling;
@@ -66,6 +67,7 @@ class AppDetailPage extends StatefulWidget {
     required this.app,
     this.preventAutoOpenHomePage = false,
     this.enableApp = enableAppServer,
+    this.renewAccess = enableAppServer,
     this.appDetailsLoader = getAppDetailsServer,
     this.subscriptionLoader = getAppSubscription,
     this.cancelAppBilling = cancelAppSubscription,
@@ -260,6 +262,20 @@ class _AppDetailPageState extends State<AppDetailPage> with WidgetsBindingObserv
       // Load details first: a transport-backed app's home and setup-status URLs carry
       // grants that only a fresh details response contains.
       final loaded = await _refreshAppDetails();
+      if (loaded && mounted && app.enabled && app.accessReview != null) {
+        final current = app;
+        final uid = SharedPreferencesUtil().uid;
+        final review = current.accessReview!;
+        if (ModalRoute.of(context)?.isCurrent != true || !await confirmAppDataAccess(context, current)) return;
+        if (!mounted || !identical(current, app) || !app.enabled || SharedPreferencesUtil().uid != uid) return;
+        final (ok, detail) = await widget.renewAccess(current.id, accessReview: review);
+        if (!mounted || !identical(current, app) || SharedPreferencesUtil().uid != uid) return;
+        if (!ok) {
+          OmiFeedback.error(context, detail.isEmpty ? context.l10n.issueActivatingApp : detail);
+          return;
+        }
+        current.accessReview = null;
+      }
       if (mounted) unawaited(checkSetupCompleted());
       if (loaded &&
           mounted &&
@@ -441,7 +457,7 @@ class _AppDetailPageState extends State<AppDetailPage> with WidgetsBindingObserv
             isIntegration && app.externalIntegration?.setupInstructionsFilePath?.isNotEmpty == true;
         bool hasAuthSteps = isIntegration && app.externalIntegration?.authSteps.isNotEmpty == true;
         return Scaffold(
-          appBar: AppBar(
+          appBar: OmiPageBar(
             elevation: 0,
             automaticallyImplyLeading: false,
             leading: const Center(child: OmiBackButton.circled()),
@@ -461,11 +477,13 @@ class _AppDetailPageState extends State<AppDetailPage> with WidgetsBindingObserv
                   onPressed: _openAppHome,
                 ),
               if (!isLoading && !app.private)
-                Builder(
-                  builder: (context) => OmiIconButton.filled(
-                    icon: const FaIcon(FontAwesomeIcons.arrowUpFromBracket, size: 16),
-                    label: l10n.share,
-                    onPressed: () => _shareApp(context),
+                OmiSymbol(
+                  child: Builder(
+                    builder: (context) => OmiIconButton.filled(
+                      icon: const FaIcon(FontAwesomeIcons.arrowUpFromBracket, size: 16),
+                      label: l10n.share,
+                      onPressed: () => _shareApp(context),
+                    ),
                   ),
                 ),
               if (appProvider.isAppOwner && !isLoading)

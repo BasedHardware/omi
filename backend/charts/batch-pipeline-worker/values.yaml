@@ -1,3 +1,9 @@
+GO_RECORDING_STATE_READS: "false"
+GO_OWNER_RETRY: "false"
+GO_RECORD_SEAL: "false"
+GO_RECORDING_SHADOW: "false"
+SYNC_PART_CUSTODY: "false"
+SYNC_PART_TRANSCRIBE: "false"
 # Rendering defaults creates no resources. Enabling this release only drains
 # durable admitted work; the lead separately controls backend admission cohorts.
 enabled: false
@@ -29,11 +35,9 @@ phraseBoostCanary:
 # Part A only. All repair children inherit a stable release epoch; 0 is
 # dormant while off. The release owner pins the epoch with the shadow flip,
 # then retains it across restarts and later ramp steps.
-# Pod proof coverage for record seal repair and the sweeper (pushd custody C0, SCA-8610).
-# "pusher" is today's query; "pusher,pushd" makes one dual-label LIST whose proof may release a
-# pushd producer token by pod absence. Staged: set "pusher,pushd" only after C0's SERVING receipt,
-# its 24 h readback and the permanent floor PR, and before any pushd socket may mint a token.
-# Rollback: "pusher" is safe at any time on a C0+ image (pushd tokens are then held).
+# Record seal repair and sweeper default to pusher. The production override requires
+# C0 serving, two clean hours, the permanent contract-2 floor and Release confirmation.
+# Retain dual coverage through pushd drain and the rollback inventory window.
 recordProducerProof:
   coverage: "pusher"
 recordTokenLease:
@@ -188,8 +192,6 @@ worker:
   # section does not wait on artifact fetches. false restores first-only.
   prepareFlightEnabled: true
   projectionOutbox: true
-  shadowPercent: 0
-  shadowPaidRecoveryPerHour: 200
   shadowRecoveryApiUrl: ""
   # Omi flag store the worker reads per-owner rules from (reliability experiment
   # commit_wake, docs/runbooks/omi-flags.md). An empty project leaves the store
@@ -200,9 +202,6 @@ worker:
   strictVadShadowPercent: 0
   unitSeconds: 3600
   paddedSeconds: 272
-  # Pack pyannote segmentation/embedding forwards across one flight's units.
-  # Dark until the L4 paired run passes (diarizer/batch_pipeline_flight_qualify.py).
-  flightBatchingEnabled: false
   flightBatchSeconds: 1800
   # Kill switch: one speaker-embedding trunk forward per 10s chunk of a unit,
   # pooled per local speaker. Ship on; false restores pyannote's per-pair forward.
@@ -389,6 +388,7 @@ liveEmbedding:
 podMonitoring:
   enabled: true
 recordSealRepair:
+  playbackIndexReadDerive: "off"
   shards: 1
   # Independently pin the repair artifact; never change the GPU image for a repair-only patch.
   imageRepository: ""
@@ -476,3 +476,33 @@ audioSaver:
   checkShare: "0.01"
   serviceAccountName: go-playback-saver
   keySecret: go-playback-saver
+
+# SCA-11819: the Cohere GPU lane (ja, ko, zh, ar, vi), a release of its own from
+# <env>_omi_batch-pipeline-worker_cohere_values.yaml. workerd decides what enters the lane
+# (flag batch_cohere_lane) and sends back to a vendor what this pool does not finish.
+cohereWorker:
+  enabled: false
+  minReplicas: 1
+  maxReplicas: 2
+  targetQueueAgeSeconds: "60"
+  targetGpuBusyPerWorker: "0.7"
+  env:
+    BATCH_PIPELINE_COHERE2_VLLM_URL: "http://127.0.0.1:8000/v1/audio/transcriptions"
+    BATCH_PIPELINE_COHERE2_CONCURRENCY: "4"
+    # Both HPAs read the worker_flight histogram. Production defaults profiling off.
+    BATCH_PIPELINE_STAGE_PROFILING_ENABLED: "true"
+    BATCH_PIPELINE_WORKER_PROCESSES: "3"
+    BATCH_PIPELINE_WORKER_PIPELINE_DEPTH: "3"
+    BATCH_PIPELINE_MPS_ENABLED: "true"
+    BATCH_PIPELINE_MPS_CLIENT_MEMORY_LIMIT: "2500M"
+    BATCH_PIPELINE_MODEL_BATCH_SIZE: "8"
+    BATCH_PIPELINE_WINDOW_SECONDS: "90"
+    BATCH_PIPELINE_CONTEXT_SECONDS: "5"
+    BATCH_PIPELINE_PADDED_SECONDS: "800"
+    BATCH_PIPELINE_DIARIZER: pyannote
+    BATCH_PIPELINE_SHARED_EMBEDDING_TRUNK_ENABLED: "true"
+    BATCH_PIPELINE_VAD_SEGMENTATION_REUSE_ENABLED: "true"
+    BATCH_PIPELINE_DIARIZE_SPEECH_ONLY_ENABLED: "true"
+  resources:
+    requests: {cpu: "6", memory: 24Gi, nvidia.com/gpu: 1}
+    limits: {cpu: "8", memory: 26Gi, nvidia.com/gpu: 1}

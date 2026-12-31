@@ -74,6 +74,7 @@ def onboarding_paywall_tests_endpoint(
         description='True from a build that places and locks the onboarding paywall as told; only such a '
         'build is assigned to the hard/soft, start/end test.',
     ),
+    paywall_after_connect: bool = False,
     uid: str = Depends(auth.get_current_user_uid),
     x_app_platform: Optional[str] = Header(None, alias='X-App-Platform'),
     x_app_build: Optional[str] = Header(None, alias='X-App-Build'),
@@ -92,6 +93,7 @@ def onboarding_paywall_tests_endpoint(
         store=lambda test, record: users_db.set_paywall_test_arm(uid, test, record),
         create=assign,
         paywall_plan=paywall_plan,
+        paywall_after_connect=paywall_after_connect,
     )
     paywall = arms.hard_position
     dismissible = paywall.dismissible if paywall else None

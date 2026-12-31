@@ -50,7 +50,7 @@ func (s *Store) LookupDeveloperGrant(ctx context.Context, digest string) ([]Scan
 
 // CredentialMetadata reads one owner's projected inventory in the deletion
 // snapshot. An optional document ID narrows the query to the calling key.
-func (t TenantReadTx) CredentialMetadata(mcp bool, id, afterID string) ([]ScanRow, error) {
+func (t TenantReadTx) CredentialMetadata(mcp bool, id, afterID string) ([]CredentialRow, error) {
 	root, fields := credentialProjection(mcp)
 	c := t.tx.store.client.Collection(root)
 	q := c.Select(fields...).
@@ -71,11 +71,7 @@ func (t TenantReadTx) CredentialMetadata(mcp bool, id, afterID string) ([]ScanRo
 	if err != nil {
 		return nil, err
 	}
-	rows := make([]ScanRow, 0, len(docs))
-	for _, doc := range docs {
-		rows = append(rows, ScanRow{Path: root + "/" + doc.Ref.ID, Fields: doc.Data()})
-	}
-	return rows, nil
+	return credentialRows(docs), nil
 }
 
 func credentialProjection(mcp bool) (string, []string) {
@@ -107,16 +103,22 @@ func (s *Store) ListCredentialsUnfenced(ctx context.Context, live Live, mcp bool
 		return nil, err
 	}
 	root, fields := credentialProjection(mcp)
-	docs, err := s.client.Collection(root).Select(fields...).Where("user_id", "==", owner).Documents(ctx).GetAll()
+	collection := s.client.Collection(root)
+	q := collection.Select(fields...).Where("user_id", "==", owner)
+	docs, err := q.Documents(ctx).GetAll()
 	if err != nil {
 		return nil, classify(err)
 	}
 	if err = live.Err(); err != nil {
 		return nil, err
 	}
+	return credentialRows(docs), nil
+}
+
+func credentialRows(docs []*firestore.DocumentSnapshot) []CredentialRow {
 	rows := make([]CredentialRow, 0, len(docs))
 	for _, doc := range docs {
 		rows = append(rows, CredentialRow{ID: doc.Ref.ID, Fields: doc.Data(), Created: doc.CreateTime.UTC()})
 	}
-	return rows, nil
+	return rows
 }

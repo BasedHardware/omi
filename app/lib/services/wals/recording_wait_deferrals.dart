@@ -370,7 +370,7 @@ class RecordingWaitDeferrals {
       final first = min(now, previous?.firstMs ?? now);
       final terminal = key.startsWith('wal:') && (park || now - first >= _parkAfter.inMilliseconds);
       // A temporary 503 on a probe must not turn its old firstMs into a
-      // permanent refusal. Explicit privacy and BYOK parks still win.
+      // permanent refusal. An explicit privacy park still wins.
       if (terminal && !park && !allowDailyRetry && !_daily.contains(id)) expired503++;
       if ((terminal && (allowDailyRetry || (retry503 && !park))) || (!park && _daily.contains(id))) {
         transientOnly = false;

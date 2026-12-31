@@ -560,13 +560,16 @@ def test_flatten_off_persisted_patches_equal_absorb_payloads_output(world, monke
         UID, survivor_patch['transcript_segments'], bool(survivor_patch.get('transcript_segments_compressed'))
     )
     decoded_patch.pop('transcript_segments_compressed', None)
-    # Recording metadata is global even when ancestor flattening is disabled.
+    # Recording metadata and the revision-bound sync hint are stamped by the write path,
+    # outside absorb_payloads, even when ancestor flattening is disabled.
     expected_survivor.update(
         recorded_start=T0,
         recorded_end=T0 + timedelta(minutes=25),
         arrival_at=survivor_in['arrival_at'],
         clock='device',
         recording_speaker_scopes=['legacy-conversation:n:0'],
+        has_sync_speech=False,
+        has_sync_speech_revision=3,
     )
     # The survivor must keep its original creation epoch for the first-week
     # stamp; this metadata is carried by the write path, outside absorb_payloads.
@@ -623,11 +626,17 @@ _REJECT_MUTATIONS = {
 @pytest.mark.parametrize('case', sorted(_REJECT_MUTATIONS))
 def test_rejected_flatten_absorb_writes_nothing(world, reads, case):
     _setup_pair(world)
-    if case == 'survivor_overlap':
-        world.add('old', 3, 2)
-    _REJECT_MUTATIONS[case](world)
-    before = _rows_without_decision(world)
+    before = {}
+
+    def change():
+        if case == 'survivor_overlap':
+            world.add('old', 3, 2)
+        _REJECT_MUTATIONS[case](world)
+        before.update(_rows_without_decision(world))
+
+    world.on_ask = change
     assert world.finish('n') is False
+    assert before
     assert _rows_without_decision(world) == before
     absorbs = _absorb_attempts(world, reads)
     assert absorbs
@@ -654,8 +663,10 @@ def test_stale_sync_revision_fences_the_absorb(world, reads):
 
 
 def test_union_over_budget_rejects_before_ancestor_reads(world, reads):
-    _setup_pair(world, ancestors=tuple(f'g{i}' for i in range(12)))
+    _setup_pair(world, ancestors=())
+    world.on_ask = lambda: world.raw('n').update(sync_merged_from=[f'g{i}' for i in range(12)])
     assert world.finish('n') is False
+    assert world.jev_calls
     absorbs = _absorb_attempts(world, reads)
     assert absorbs and all(not txn.has_written for txn in absorbs)
     assert not any(path[:3] == _path('x')[:3] and path[-1].startswith('g') for _, path in reads)
@@ -1101,7 +1112,7 @@ def test_flatten_cleanup_copies_donor_and_ancestor_audio_once(world, monkeypatch
             self._uid = uid
             self._cid = cid
 
-        def dict(self):
+        def model_dump(self):
             return {
                 'id': f'af-{self._ts}',
                 'uid': self._uid,
@@ -1132,11 +1143,15 @@ def test_flatten_cleanup_copies_donor_and_ancestor_audio_once(world, monkeypatch
         return [_AudioFile(name, uid, cid) for name in sorted(blobs) if name.startswith(f'chunks/{uid}/{cid}/')]
 
     monkeypatch.setattr(conversations_db, 'create_audio_files_from_chunks', create_files)
-    monkeypatch.setattr(
-        conversations_db,
-        'update_conversation',
-        lambda uid, cid, payload: world.raw(cid).update(payload) or True,
-    )
+
+    def save(uid, cid, payload, *, expected_audio_files, saved_audio_files_out):
+        assert expected_audio_files == (world.raw(cid).get('audio_files') or [])
+        world.raw(cid).update(payload)
+        saved_audio_files_out.extend(payload['audio_files'])
+        return True
+
+    monkeypatch.setattr(conversations_db, 'get_conversation_raw_snapshot', lambda uid, cid, **kw: world.raw(cid))
+    monkeypatch.setattr(conversations_db, 'update_conversation', save)
     monkeypatch.setattr(smart_merge, 'copy_sync_bridge_audio', merge_conversations.copy_sync_bridge_audio)
     _setup_pair(world)
     for cid in ('p', 'n', 'g1', 'g2'):
@@ -1248,6 +1263,8 @@ def test_flattened_lineage_delete_purges_every_source(world, monkeypatch):
         }
         doc.collection('photos').document('ph').data = {'url': 'synthetic'}
         doc.collection('deepgram_streaming').document('seg').data = {'text': 'synthetic'}
+        facts = store.collection('users').document(UID).collection('recording_facts')
+        facts.document(f'fact-{cid}').data = {'conversation_id': cid}
 
     memory_map = {f'{cid}-mem': {'conversation_id': cid, 'text': 'synthetic'} for cid in ('p', 'n', 'g1', 'g2')}
     task_map = {
@@ -1324,6 +1341,7 @@ def test_flattened_lineage_delete_purges_every_source(world, monkeypatch):
         assert f'users/{UID}/conversations/{cid}' in deleted
         assert f'users/{UID}/conversations/{cid}/photos/ph' in deleted
         assert f'users/{UID}/conversations/{cid}/deepgram_streaming/seg' in deleted
+        assert f'users/{UID}/recording_facts/fact-{cid}' in deleted
         assert cid in calls['vector']
     assert sorted(calls['batch_purge']) == ['g1', 'g2', 'n']
     assert calls['survivor'] == ['p']

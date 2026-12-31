@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import json
 import logging
 import struct
@@ -180,3 +181,22 @@ def test_release_route_is_explicit_exclusive_and_reversible(monkeypatch, tmp_pat
     route.write_text('off')
     assert endpoint() is None
     assert selected == lf._PUSHD_SERVE
+
+
+def test_mirror_probe():
+    # pushd mirror-probe -seed step3. Two seconds per frame, one gap before t=3.
+    pcm = bytes(range(256)) * 125
+    digest = mirror.WindowDigest(8000, True, hashlib.sha256(b'step3').digest())
+    for frame in [
+        audio(0, pcm),
+        audio(3, pcm),
+        struct.pack('<I', 103) + b'probe',
+        audio(5, pcm),
+        struct.pack('<I', 104) + b'{"conversation_id":"probe","finalization_route":"external"}',
+        audio(7, pcm),
+    ]:
+        digest.accept(frame)
+    digest.cut()
+    assert digest.saw103
+    assert (digest.windows, digest.samples) == (4, 64000)
+    assert digest.chain.hexdigest() == '6be8637ebf1250cf1e650ab6d31cb660090323a1e347b7397f3c0d523fa746ac'

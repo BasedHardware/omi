@@ -79,6 +79,9 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- if not (has .Values.custody (list "off" "live")) -}}
 {{- fail "custody must be off or live" -}}
 {{- end -}}
+{{- if and (eq (toString .Values.GO_RECORD_SEAL) "true") (ne (toString .Values.GO_RECORDING_SHADOW) "true") -}}
+{{- fail "GO_RECORD_SEAL requires recording shadow" -}}
+{{- end -}}
 {{- if not (has .Values.recordProducerProofCoverage (list "pusher" "pusher,pushd")) -}}
 {{- fail "recordProducerProofCoverage must be \"pusher\" or \"pusher,pushd\"" -}}
 {{- end -}}
@@ -141,6 +144,9 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 {{- if and (eq $learning.mode "live") (or (ne $learning.readback "approved") (not $learning.handlerUrl) (not $learning.invokerServiceAccount)) -}}
 {{- fail "live speaker learning needs readback=approved, handlerUrl and invokerServiceAccount" -}}
+{{- end -}}
+{{- if eq .Values.devWebhooks "live" -}}
+{{- fail "devWebhooks=live requires delivery checks before each POST" -}}
 {{- end -}}
 {{- if include "pushd.autoscaling" . -}}
 {{- $min := int .Values.autoscaling.minReplicas -}}

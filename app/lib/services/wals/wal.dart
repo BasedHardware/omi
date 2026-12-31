@@ -153,6 +153,10 @@ class WalStats {
   }
 }
 
+/// [stamp] and [version] name the index state a load read (see walIndexImageStamp); [generation] is
+/// the SQLite store's.
+typedef WalLoadStamp = ({String stamp, String? version, int? generation});
+
 class Wal implements CustodyIndexRow {
   @override
   String get custodyPath => audioReclaimed ? '' : filePath ?? getFileName();
@@ -164,23 +168,49 @@ class Wal implements CustodyIndexRow {
   /// The exact file validated by the loader, including backup recovery.
   String? loadedIndexSource;
 
+  /// What the read that gave this row its token saw, one object for all rows of a load.
+  WalLoadStamp? loadStamp;
+
   /// [walRowKey]'s last key and the identity fields it was built from (runtime only).
   Object? rowKeyMemo;
 
   // Persisted object fields follow replacement semantics (see persistentFingerprint).
   // Subscribers track identity: device timestamps and paths can change.
-  final Set<void Function(Wal)> _changeListeners = {};
-  final Set<void Function(Wal)> _viewChangeListeners = {};
-  void addViewChangeListener(void Function(Wal) listener) => _viewChangeListeners.add(listener);
-  void removeViewChangeListener(void Function(Wal) listener) => _viewChangeListeners.remove(listener);
+  // Rows of one ledger share these lists: a set per row was a third of a long list's memory.
+  List<void Function(Wal)> _changeListeners = const [];
+  List<void Function(Wal)> _viewChangeListeners = const [];
+  // A strong static reference to a bound method would keep its whole ledger alive.
+  static WeakReference<List<void Function(Wal)>>? _lastListeners;
+
+  static List<void Function(Wal)> _withListener(List<void Function(Wal)> current, void Function(Wal) listener) {
+    if (current.contains(listener)) return current;
+    final last = _lastListeners?.target;
+    if (current.isEmpty && last != null && last.single == listener) return last;
+    final next = List<void Function(Wal)>.unmodifiable([...current, listener]);
+    if (current.isEmpty) _lastListeners = WeakReference(next);
+    return next;
+  }
+
+  static List<void Function(Wal)> _withoutListener(List<void Function(Wal)> current, void Function(Wal) listener) =>
+      !current.contains(listener)
+          ? current
+          : current.length == 1
+              ? const []
+              : List.unmodifiable(current.where((other) => other != listener));
+
+  void addViewChangeListener(void Function(Wal) listener) =>
+      _viewChangeListeners = _withListener(_viewChangeListeners, listener);
+  void removeViewChangeListener(void Function(Wal) listener) =>
+      _viewChangeListeners = _withoutListener(_viewChangeListeners, listener);
   void _viewChanged() {
     for (final listener in _viewChangeListeners) {
       listener(this);
     }
   }
 
-  void addChangeListener(void Function(Wal) listener) => _changeListeners.add(listener);
-  void removeChangeListener(void Function(Wal) listener) => _changeListeners.remove(listener);
+  void addChangeListener(void Function(Wal) listener) => _changeListeners = _withListener(_changeListeners, listener);
+  void removeChangeListener(void Function(Wal) listener) =>
+      _changeListeners = _withoutListener(_changeListeners, listener);
   // Baseline for a three-way merge if another ledger commits first. Only a dirty, tracked
   // recording retains a baseline. Untouched history never acquires an extra JSON copy.
   Map<String, dynamic>? _indexBeforeChange;
@@ -577,6 +607,10 @@ class Wal implements CustodyIndexRow {
     _changed();
   }
 
+  /// Dart kept capturing on the original device after the live handoff.
+  /// Only capture time can reconcile these files, even after an index reload.
+  final bool parkedWithoutSession;
+
   /// Client recording id (`activeRecordingId` / `external_data.recording_session_id`).
   /// Stamped when the WAL is created so a safety copy that misses
   /// ConversationProcessingStarted can still bind to the live conversation.
@@ -838,16 +872,16 @@ class Wal implements CustodyIndexRow {
   String? _lastDiagnosticReceipt;
   String? get lastDiagnosticReceipt => _lastDiagnosticReceipt;
 
-  /// Server job id assigned when this recording's audio was uploaded (HTTP 202).
-  /// The reconciler polls this to resolve [WalStatus.uploaded] → synced / miss /
-  /// corrupted. Null until uploaded. Multiple WALs in one upload batch share it.
+  /// Shared HTTP 202 job handle. Detaching a completed job preserves its evidence.
   String? _jobId;
   String? get jobId => _jobId;
   set jobId(String? value) {
     if (_jobId == value) return;
     _changing();
     _lastDiagnosticReceipt = value ?? _jobId ?? lastDiagnosticReceipt;
-    if (_audioEvidence != WalAudioEvidence.serverAudio) _custodyDigest = null;
+    if (_audioEvidence != WalAudioEvidence.serverAudio && (value != null || _status != WalStatus.synced)) {
+      _custodyDigest = null;
+    }
     _jobId = value;
     _changed();
   }
@@ -1310,6 +1344,7 @@ class Wal implements CustodyIndexRow {
     WalStorage? originalStorage,
     String? conversationId,
     String? recordingSessionId,
+    this.parkedWithoutSession = false,
     String? ownerUid,
     String? captureRoot,
     int? sourceFrameStart,
@@ -1468,6 +1503,7 @@ class Wal implements CustodyIndexRow {
           json['original_storage'] != null ? WalStorage.values.asNameMap()[json['original_storage']] : null,
       conversationId: json['conversation_id'],
       recordingSessionId: json['recording_session_id'],
+      parkedWithoutSession: json['parked_without_session'] == true,
       ownerUid: json['owner_uid'],
       captureRoot: json['capture_root'],
       sourceFrameStart: json['source_frame_start'],
@@ -1573,6 +1609,7 @@ class Wal implements CustodyIndexRow {
       'original_storage': originalStorage?.name,
       'conversation_id': conversationId,
       'recording_session_id': recordingSessionId,
+      if (parkedWithoutSession) 'parked_without_session': true,
       'owner_uid': ownerUid,
       if (captureRoot != null) 'capture_root': captureRoot,
       if (sourceFrameStart != null) 'source_frame_start': sourceFrameStart,
@@ -1672,6 +1709,7 @@ class Wal implements CustodyIndexRow {
     h = _mixFingerprint(h, originalStorage?.index ?? -1);
     h = _mixFingerprint(h, conversationId?.hashCode ?? 0);
     h = _mixFingerprint(h, recordingSessionId?.hashCode ?? 0);
+    if (parkedWithoutSession) h = _mixFingerprint(h, 1);
     h = _mixFingerprint(h, ownerUid?.hashCode ?? 0);
     h = _mixFingerprint(h, captureRoot?.hashCode ?? 0);
     h = _mixFingerprint(h, sourceFrameStart ?? -1);

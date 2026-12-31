@@ -59,22 +59,14 @@ def enabled_arguments():
     ]
 
 
-@pytest.mark.parametrize('percent,cap', [(0, 200), (10, 17)])
-def test_shadow_settings_render_for_the_leads_activation(percent, cap):
-    result = render(
-        *enabled_arguments(),
-        '--set',
-        f'worker.shadowPercent={percent}',
-        '--set',
-        f'worker.shadowPaidRecoveryPerHour={cap}',
-    )
+def test_retired_shadow_recovery_cap_is_not_rendered():
+    result = render(*enabled_arguments())
     assert result.returncode == 0, result.stderr
     deployment = next(doc for doc in yaml.safe_load_all(result.stdout) if doc and doc.get('kind') == 'Deployment')
     env = {
         entry['name']: entry.get('value') for entry in deployment['spec']['template']['spec']['containers'][0]['env']
     }
-    assert env['BATCH_PIPELINE_SHADOW_PERCENT'] == str(percent)
-    assert env['BATCH_PIPELINE_SHADOW_PAID_RECOVERY_PER_HOUR'] == str(cap)
+    assert 'BATCH_PIPELINE_SHADOW_PAID_RECOVERY_PER_HOUR' not in env
 
 
 def test_privacy_redis_username_is_an_optional_key_of_the_same_secret():
@@ -145,7 +137,6 @@ def test_enabled_chart_pins_gpu_pool_image_and_age_autoscaling():
     }
     assert env['BATCH_PIPELINE_MODEL_BATCH_SIZE'] == '8'
     assert env['BATCH_PIPELINE_WORKER_IO_CONCURRENCY'] == '5'
-    assert env['BATCH_PIPELINE_FLIGHT_BATCHING_ENABLED'] == 'false'
     assert env['BATCH_PIPELINE_FLIGHT_BATCH_SECONDS'] == '1800'
     assert env['BATCH_PIPELINE_ENABLED'] == 'false' and env['BATCH_PIPELINE_PERCENT'] == '0'
     assert env['BATCH_PIPELINE_POOL_KIND'] == 'dedicated_batch'
@@ -313,7 +304,6 @@ def test_environment_values_render_worker_identity_and_gpu_pool(
                 assert 'RECORD_FRESH_MERGE_ENABLED' not in worker_env
                 assert 'BATCH_PIPELINE_MERGE_STALE_HEAD_UID_ALLOWLIST' not in worker_env
                 assert 'BATCH_PIPELINE_PACKING_SAMPLE_RATE' not in worker_env
-                assert worker_env['BATCH_PIPELINE_SHADOW_LANGUAGE_ONLY'] == 'false'
                 assert worker_env['BUCKET_AUDIO_DERIVED'] == 'omi-audio-derived-uc1'
                 assert json.loads(worker_env['FIRESTORE_READ_LEVERS']) == dict(
                     integration_levers,
@@ -1552,7 +1542,6 @@ LIVE_PRIMARY_ENV = {
     'BATCH_PIPELINE_UID_ALLOWLIST': {
         'valueFrom': {'secretKeyRef': {'name': 'live-allowlist-secret', 'key': 'BATCH_PIPELINE_UID_ALLOWLIST_LIVE'}}
     },
-    'BATCH_PIPELINE_SHADOW_PERCENT': {'value': '25'},
     'FIRESTORE_READ_LEVERS': {'value': '{"conversation_list_bookmark":0}'},
     'BATCH_PIPELINE_MERGE_STALE_HEAD_UID_ALLOWLIST': {'value': 'fixture-uid'},
     'RECORD_SEAL_REPAIR_FRESH_ENABLED': {'value': 'false'},

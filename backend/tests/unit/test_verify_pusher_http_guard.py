@@ -172,6 +172,62 @@ def test_malformed_status_class_fails_closed(guard):
     assert result.source == 'http'
 
 
+def test_departed_pod_is_scored_on_whatever_it_reported_inside_the_window(guard):
+    live, gone = {'pusher-one'}, {'pusher-two'}
+    departed_query = guard.departed_http_query(guard.selector_for(gone))
+    # No freshness filter: a deleted pod has no sample near the window end.
+    assert 'count_over_time' in departed_query and 'time() - timestamp' not in departed_query
+
+    def run(response):
+        queries = _queries(guard, _http(pods=live), scrapes=None, restarts=0, pods=live)
+        queries[departed_query] = response
+        return guard.run_guard(queries.__getitem__, live | gone, lambda: (2, 2), lambda: 0, departed=frozenset(gone))
+
+    clean = run(_http(total=600, pods=gone))
+    assert clean.verdict == 'PASS'
+    assert clean.requests == 1600
+    assert clean.errors_5xx == 0
+    bad = run(_http(total=3000, errors=2000, pods=gone))
+    assert bad.verdict == 'FAIL'
+    assert bad.error_rate == 0.5
+    # No sample inside the window leaves nothing to score for that pod.
+    assert run(_vector([])).requests == 1000
+    partial = run(_vector([_sample(5, pod='pusher-two', status_class='5xx')]))
+    assert partial.verdict == 'UNAVAILABLE'
+    foreign = run(_http(pods={'pusher-other'}))
+    assert foreign.verdict == 'UNAVAILABLE'
+
+
+def test_read_only_check_keeps_a_single_read_because_no_cohort_was_recorded(guard, monkeypatch, capsys):
+    monkeypatch.setattr(sys, 'argv', [str(SCRIPT)])
+    namespace = guard.main.__globals__
+    reads, slept = [], []
+    image = f'pusher@{DIGEST}'
+    short = {
+        'metadata': {'name': guard.WORKLOAD, 'uid': 'deployment-uid', 'generation': 3},
+        'spec': {'template': {'spec': {'containers': [{'name': 'pusher', 'image': image}]}}},
+        'status': {'replicas': 2, 'readyReplicas': 1, 'availableReplicas': 2, 'observedGeneration': 3},
+    }
+
+    def command_json(args):
+        reads.append(args[6])
+        return short
+
+    monkeypatch.setitem(namespace, 'time', SimpleNamespace(time=lambda: NOW, sleep=slept.append))
+    monkeypatch.setitem(namespace, 'command_json', command_json)
+    monkeypatch.setitem(namespace, 'Prometheus', lambda _project: pytest.fail('queried before a ready identity'))
+
+    assert guard.main() == 1
+
+    result = json.loads(capsys.readouterr().out)
+    assert result['verdict'] == 'UNAVAILABLE'
+    assert result['findings'] == [
+        'Pusher cohort or template mismatch: live Pusher Deployment is not fully ready and available'
+    ]
+    assert reads == ['deployment', 'pods']
+    assert slept == []
+
+
 @pytest.mark.parametrize('scenario', ['late-counter', 'never-scraped', 'unscraped-scale-down', 'transient-scale-up'])
 def test_rollout_waits_for_every_serving_counter(guard, monkeypatch, tmp_path, capsys, scenario):
     created = int(NOW) - 30
@@ -290,6 +346,87 @@ def test_continuous_scale_up_cannot_extend_startup_past_ten_minutes(guard, monke
     assert now == initial + 600 + guard.SETTLE_SECONDS
 
 
+def _startup_window(guard, monkeypatch, ready_at):
+    """Drive window_end: pusher-two reports at +360s and readiness is chosen per probe offset."""
+    state = {'now': int(NOW)}
+    initial = state['now'] + 1
+    created = {pod: datetime.fromtimestamp(state['now'], timezone.utc).isoformat() for pod in PODS}
+    reads = []
+
+    def serving_identity():
+        offset = state['now'] - guard.SETTLE_SECONDS - initial
+        reads.append(offset)
+        if not ready_at(offset):
+            raise guard.ReceiptNotReady('live Pusher Deployment is not fully ready and available')
+        return {'pods': [{'name': pod} for pod in created], 'pod_created_at': created.copy()}
+
+    def query(expression, start):
+        assert expression == _counter_query(guard, PODS)
+        return _http(pods=PODS if start >= initial + 360 else {'pusher-one'})
+
+    def sleep(seconds):
+        state['now'] += seconds
+
+    namespace = guard.window_end.__globals__
+    monkeypatch.setitem(namespace, 'time', SimpleNamespace(time=lambda: state['now'], sleep=sleep))
+    monkeypatch.setitem(namespace, 'Prometheus', lambda _project: SimpleNamespace(query=query))
+    receipt = {'recorded_at': created['pusher-one'], 'live_identity': {'pods': [], 'pod_created_at': created}}
+
+    def run():
+        return guard.window_end(int(NOW), receipt, guard.PROJECT, serving_identity)
+
+    return run, reads, state, initial
+
+
+def test_scale_down_after_the_startup_deadline_waits_for_the_replacement(guard, monkeypatch):
+    # The autoscaler deletes one pod at +300s, past the startup deadline; its
+    # replacement passes startup before the +360s probe.
+    run, reads, state, initial = _startup_window(guard, monkeypatch, lambda offset: offset != 300)
+
+    end = run()
+
+    assert reads == [0, 60, 120, 180, 240, 300, 360]
+    assert end == initial + 360 + guard.WINDOW_SECONDS
+    assert state['now'] == end + guard.SETTLE_SECONDS
+
+
+def test_readiness_wait_ends_five_minutes_after_the_last_ready_read(guard, monkeypatch):
+    # Ready at +0s, then short from +60s on: the stretch that began at +60s
+    # ends at +300s even though the first read was ready.
+    run, reads, state, initial = _startup_window(guard, monkeypatch, lambda offset: offset < 60)
+
+    with pytest.raises(guard.ReceiptNotReady, match='not fully ready'):
+        run()
+
+    assert reads == [0, 60, 120, 180, 240, 300]
+    assert state['now'] == initial + 300 + guard.SETTLE_SECONDS
+
+
+def test_settled_identity_waits_out_a_replacement_but_not_a_permanent_shortfall(guard, monkeypatch):
+    clock = {'slept': 0}
+
+    def sleep(seconds):
+        clock['slept'] += seconds
+
+    monkeypatch.setitem(guard.settled_identity.__globals__, 'time', SimpleNamespace(sleep=sleep))
+
+    def identity(short_reads):
+        def read():
+            nonlocal short_reads
+            if short_reads > 0:
+                short_reads -= 1
+                raise guard.ReceiptNotReady('live Pusher Deployment is not fully ready and available')
+            return 'identity'
+
+        return read
+
+    assert guard.settled_identity(identity(2)) == 'identity'
+    assert clock['slept'] == 2 * guard.SCRAPE_INTERVAL_SECONDS
+    with pytest.raises(guard.ReceiptNotReady, match='not fully ready'):
+        guard.settled_identity(identity(10**6))
+    assert clock['slept'] == 2 * guard.SCRAPE_INTERVAL_SECONDS + guard.MAX_COUNTER_WAIT_SECONDS
+
+
 @pytest.mark.parametrize(
     ('scenario', 'verdict', 'finding'),
     [
@@ -301,6 +438,8 @@ def test_continuous_scale_up_cannot_extend_startup_past_ten_minutes(guard, monke
         ('pods-lag-deployment', 'PASS', None),
         ('never-ready', 'UNAVAILABLE', 'not fully ready'),
         ('final-not-ready', 'UNAVAILABLE', 'not fully ready'),
+        ('final-scale-down', 'PASS', None),
+        ('final-departed-5xx', 'FAIL', '5xx rate exceeds the rollout cap'),
         ('scale-down', 'PASS', None),
         ('zero-replicas', 'UNAVAILABLE', 'not fully ready'),
         ('changed-template', 'UNAVAILABLE', 'template changed'),
@@ -343,6 +482,8 @@ def test_full_chart_cli_binds_the_settled_window_to_the_rollout_template(
 
     original_pods = [ready_pod(name, NOW - 30, 'candidate') for name in sorted(PODS)]
     live_pods = original_pods.copy()
+    departing = {'final-scale-down', 'final-departed-5xx'}
+    departed_pod = 'pusher-two' if scenario in departing else 'pusher-removed'
     if scenario == 'scale-down':
         original_pods.append(ready_pod('pusher-removed', NOW - 30, 'candidate'))
     identity = guard.validate_live_identity(
@@ -356,7 +497,7 @@ def test_full_chart_cli_binds_the_settled_window_to_the_rollout_template(
         identity.pop('pod_template_hash')
     if scenario == 'zero-replicas':
         live_pods = []
-    elif scenario not in {'empty-http', 'scale-down'}:
+    elif scenario not in {'empty-http', 'scale-down'} | departing:
         created = NOW + 150 if scenario == 'late-scale-up' else NOW + 90
         live_pods.append(ready_pod('pusher-added', created, 'candidate'))
     if scenario == 'changed-template':
@@ -398,8 +539,11 @@ def test_full_chart_cli_binds_the_settled_window_to_the_rollout_template(
     if scenario == 'late-scale-up':
         start += 360
         measured = PODS | {'pusher-added'}
-    http = _vector([]) if scenario == 'empty-http' else _http(pods=measured)
-    queries = _queries(guard, http, scrapes=None, restarts=0, pods=measured)
+    # Only pods still serving at the final read need fresh scrapes and full coverage.
+    live = PODS - {departed_pod} if scenario in departing | {'scale-down'} else measured
+    live_http = _vector([]) if scenario == 'empty-http' else _http(pods=live)
+    queries = _queries(guard, live_http, scrapes=None, restarts=0, pods=live)
+    departed_query = guard.departed_http_query(guard.selector_for({departed_pod}))
     seen_ends = []
 
     def sleep(seconds):
@@ -411,10 +555,21 @@ def test_full_chart_cli_binds_the_settled_window_to_the_rollout_template(
         if args[6] == 'deployment':
             if first and scenario == 'late-scale-up':
                 return deployment(len(original_pods), 1)
+            # The autoscaler deleted one pod just before the final read; its
+            # replacement passes startup before the next probe.
+            scale_down = final and scenario == 'final-scale-down' and not state.get('scaled_down')
+            if scale_down:
+                state['scaled_down'] = True
+            # The autoscaler deleted pusher-two during the window; its replacement is ready one read later.
+            departing_now = final and scenario in departing and not state.get('departed')
+            if departing_now:
+                state['departed'] = True
             if (
                 (first and scenario == 'replica-pending')
                 or scenario == 'never-ready'
                 or (final and scenario == 'final-not-ready')
+                or scale_down
+                or departing_now
             ):
                 pending = deployment(len(live_pods), 2)
                 pending['status']['readyReplicas'] -= 1
@@ -426,6 +581,8 @@ def test_full_chart_cli_binds_the_settled_window_to_the_rollout_template(
             pending = ready_pod('pusher-added', NOW + 90, 'candidate')
             pending['status']['containerStatuses'][0]['ready'] = False
             return {'items': [*original_pods, pending]}
+        if final and scenario in departing:
+            return {'items': [original_pods[0], ready_pod('pusher-added', NOW + 300, 'candidate')]}
         return {'items': live_pods}
 
     def query(expression, end):
@@ -442,6 +599,12 @@ def test_full_chart_cli_binds_the_settled_window_to_the_rollout_template(
             assert end == start
             return _http(pods=receipt_pods)
         seen_ends.append(end)
+        if expression == departed_query:
+            assert scenario in departing | {'scale-down'}
+            # The deleted pod reported for part of the window only.
+            if scenario == 'final-departed-5xx':
+                return _http(total=3000, errors=2000, pods={departed_pod})
+            return _http(total=600, pods={departed_pod})
         return queries[expression]
 
     diagnostic_windows = []
@@ -463,8 +626,16 @@ def test_full_chart_cli_binds_the_settled_window_to_the_rollout_template(
         assert state['time'] == initial_start + 300 + guard.SETTLE_SECONDS
     if scenario in {'wrong-digest', 'changed-template', 'mixed-template'}:
         assert state['time'] == initial_start + guard.SETTLE_SECONDS
-    if scenario == 'empty-http' or verdict == 'PASS':
+    if scenario == 'final-departed-5xx':
+        # Live pods: 1000 clean. Departed pod: 2000 of its 3000 in-window requests were 5xx.
         assert seen_ends == [end, end]
+        assert result['requests'] == 4000
+        assert result['error_rate'] == 0.5
+    elif scenario == 'empty-http' or verdict == 'PASS':
+        departed_reads = 1 if scenario in departing | {'scale-down'} else 0
+        assert seen_ends == [end] * (2 + departed_reads)
+        if scenario in departing | {'scale-down'}:
+            assert result['requests'] == 1600
         assert diagnostic_windows == ([(end, PODS)] if scenario == 'empty-http' else [])
     else:
         assert not seen_ends

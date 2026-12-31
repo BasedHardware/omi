@@ -1,6 +1,12 @@
 # Dark resources for the separate Listen Helm release. Use with the production
 # values and a pinned image. The rollout controller owns any future scale-up.
 replicaCount: 0
+GO_RECORDING_STATE_READS: "false"
+GO_OWNER_RETRY: "false"
+GO_RECORD_SEAL: "false"
+GO_RECORDING_SHADOW: "true"
+SYNC_PART_CUSTODY: "false"
+SYNC_PART_TRANSCRIBE: "false"
 serviceAccount:
   create: false
   name: prod-omi-backend-listen

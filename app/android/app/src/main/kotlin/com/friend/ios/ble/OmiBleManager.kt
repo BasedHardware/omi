@@ -4,6 +4,7 @@ import com.friend.ios.BleBatteryPoint
 import com.friend.ios.BleFlutterApi
 import com.friend.ios.BlePeripheral
 import com.friend.ios.BleService
+import com.friend.ios.FlutterError
 import com.friend.ios.ble.BleTransferPriority.Transfer
 import com.friend.ios.sync.SyncTransferForegroundService
 
@@ -110,6 +111,8 @@ class OmiBleManager private constructor(private val application: Application) {
         /** Two fresh links may repair CCCD state; then stop battery-draining retries until an ACK. */
         internal const val CCCD_TIMEOUT_RECONNECT_BUDGET = 2
         internal const val CCCD_TIMEOUT_STATUS = -2
+        /** Distinct from BluetoothGatt.GATT_FAILURE (257) so discovery timeouts are visible separately in diagnostics. */
+        internal const val DISCOVERY_TIMEOUT_STATUS = -3
     }
 
     // ── Listener for the foreground service ──
@@ -287,10 +290,11 @@ class OmiBleManager private constructor(private val application: Application) {
 
     // ── Scanning ──
 
-    private fun reportScanBlocked(reason: String) {
+    private fun reportScanBlocked(reason: String): Nothing {
         Log.w(TAG, "startScan blocked: $reason")
-        if (!isFlutterAlive) return
-        mainHandler.post { flutterApi?.onScanBlocked(reason) {} }
+        if (isFlutterAlive) mainHandler.post { flutterApi?.onScanBlocked(reason) {} }
+        // A successful Pigeon reply means startScan actually reached the scanner.
+        throw FlutterError("scan_blocked", reason)
     }
 
     fun startScan(timeout: Int, serviceUuids: List<String>) {
@@ -300,19 +304,16 @@ class OmiBleManager private constructor(private val application: Application) {
         val adapter = bluetoothAdapter
         if (adapter == null) {
             reportScanBlocked("no_adapter")
-            return
         }
         if (!adapter.isEnabled) {
             Log.w(TAG, "Bluetooth not enabled, cannot scan")
             reportScanBlocked("bluetooth_off")
-            return
         }
 
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S &&
             ContextCompat.checkSelfPermission(application, android.Manifest.permission.BLUETOOTH_SCAN) != PackageManager.PERMISSION_GRANTED) {
             Log.w(TAG, "BLUETOOTH_SCAN permission not granted, cannot scan")
             reportScanBlocked("nearby_devices_denied")
-            return
         }
 
         stopScan()
@@ -320,7 +321,6 @@ class OmiBleManager private constructor(private val application: Application) {
         val scanner = adapter.bluetoothLeScanner
         if (scanner == null) {
             reportScanBlocked("scanner_unavailable")
-            return
         }
 
         val filters = if (serviceUuids.isNotEmpty()) {
@@ -338,6 +338,16 @@ class OmiBleManager private constructor(private val application: Application) {
             .build()
 
         val callback = object : ScanCallback() {
+            override fun onScanFailed(errorCode: Int) {
+                mainHandler.post {
+                    // Android may deliver a callback after stop or a manual retry.
+                    if (scanCallback !== this) return@post
+                    Log.w(TAG, "BLE scan failed: $errorCode")
+                    stopScan()
+                    if (isFlutterAlive) flutterApi?.onScanFailed(errorCode.toLong()) {}
+                }
+            }
+
             override fun onScanResult(callbackType: Int, result: ScanResult) {
                 val device = result.device
                 val address = device.address.uppercase()
@@ -357,17 +367,18 @@ class OmiBleManager private constructor(private val application: Application) {
                     serviceUuids = advServiceUuids
                 )
                 mainHandler.post {
-                    flutterApi?.onPeripheralDiscovered(peripheral) {}
+                    if (scanCallback === this) flutterApi?.onPeripheralDiscovered(peripheral) {}
                 }
             }
         }
         scanCallback = callback
         isScanning = true
 
-        if (filters != null) {
+        try {
             scanner.startScan(filters, settings, callback)
-        } else {
-            scanner.startScan(null, settings, callback)
+        } catch (e: RuntimeException) {
+            stopScan()
+            throw FlutterError("scan_failed", e.message)
         }
 
         if (timeout > 0) {
@@ -729,14 +740,34 @@ class OmiBleManager private constructor(private val application: Application) {
         val operation = GattSetupTimeout.Operation.DISCOVER_SERVICES
         // Adoption of an already-connected link can ask for discovery while its first request is pending.
         if (gattQueue.any { it is GattSetupTimeout && it.matches(gatt, operation) }) return
-        enqueueGattSetup(gatt, operation, gatt::discoverServices) { status ->
-            if (status != null) handleServicesDiscovered(gatt, status)
-        }
+        val address = gatt.device.address.uppercase()
+        enqueueGattSetup(
+            gatt = gatt,
+            operation = operation,
+            start = gatt::discoverServices,
+            onResult = { status -> if (status != null) handleServicesDiscovered(gatt, status) },
+            onTimeout = {
+                Log.w(TAG, "$operation callback timed out for $address")
+                discoveryFailureRetire.onDiscoveryFailed(gatt, address, gatt.hashCode(), DISCOVERY_TIMEOUT_STATUS)
+            },
+        )
     }
 
     internal fun requestMtu(gatt: BluetoothGatt, mtu: Int, onFinished: () -> Unit) {
-        // A rejection or error callback can proceed to readiness at the available MTU.
-        enqueueGattSetup(gatt, GattSetupTimeout.Operation.REQUEST_MTU, { gatt.requestMtu(mtu) }) { onFinished() }
+        val address = gatt.device.address.uppercase()
+        // A rejection, error callback, or missing onMtuChanged (Android 14+ auto-MTU) can proceed
+        // to readiness at the available MTU without retiring a live link (SCA-11585). If the link
+        // is truly dead, the subsequent audio CCCD subscription times out and retires it cleanly.
+        enqueueGattSetup(
+            gatt = gatt,
+            operation = GattSetupTimeout.Operation.REQUEST_MTU,
+            start = { gatt.requestMtu(mtu) },
+            onResult = { onFinished() },
+            onTimeout = {
+                Log.w(TAG, "REQUEST_MTU callback timed out for $address; proceeding at available MTU")
+                onFinished()
+            },
+        )
     }
 
     private fun enqueueGattSetup(
@@ -744,6 +775,7 @@ class OmiBleManager private constructor(private val application: Application) {
         operation: GattSetupTimeout.Operation,
         start: () -> Boolean,
         onResult: (Int?) -> Unit,
+        onTimeout: () -> Unit,
     ) {
         val address = gatt.device.address.uppercase()
         enqueueCommand(GattSetupTimeout(
@@ -763,10 +795,7 @@ class OmiBleManager private constructor(private val application: Application) {
                 }
             },
             onResult = onResult,
-            onTimeout = {
-                Log.w(TAG, "$operation callback timed out for $address")
-                discoveryFailureRetire.onDiscoveryFailed(gatt, address, gatt.hashCode(), BluetoothGatt.GATT_FAILURE)
-            },
+            onTimeout = onTimeout,
         ))
     }
 

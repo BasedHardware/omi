@@ -184,6 +184,15 @@ def owe(uid: str, conversation_id: str, *, due_in_seconds: float = PASSES[0].tot
     return job
 
 
+def owe_cut(uid: str, cid: str, blob: Any) -> str:
+    """Only this upload, even on a live conversation. Omit conversation_ids so old runners fail closed."""
+    now = _now()
+    job = uuid4().hex
+    target = dict(cid=cid, bucket=blob.bucket.name, name=blob.name, generation=int(blob.generation))
+    _ref(get_firestore_client(), job).create(dict(uid=uid, cut=target, armed_at=now, **_due(now)))
+    return job
+
+
 def retire(job: str) -> None:
     client = get_firestore_client()
     ref = _ref(client, job)
@@ -404,6 +413,10 @@ def advance_shared(
     if (not more or not paged) and data.get('partial_count'):
         changes.update(partial_count=firestore.DELETE_FIELD, partial_oldest=firestore.DELETE_FIELD)
     since = data.get('original_owed_at')
+    if unknown and data.get('original_review_due_at'):
+        changes['original_review_due_at'] = firestore.DELETE_FIELD
+    elif since and not more and not unknown and data.get('original_review_due_at') != since:
+        changes['original_review_due_at'] = since
     if since and unresolved:
         changes['original_unresolved_at'] = since
     elif paged and not more and data.get('original_unresolved_at') and not data.get('partial_unresolved'):
@@ -477,6 +490,7 @@ def run(
     generation: int,
     *,
     erase: Callable[[str, list[str]], None],
+    erase_cut: Callable[..., None] | None = None,
     firestore_client: Any = None,
     sweep_originals: Any = None,
 ) -> str:
@@ -496,7 +510,8 @@ def run(
         return 'superseded'
     if row.get('originals') is True:
         return _run_originals(client, snapshot, row, sweep_originals)
-    uid, conversation_ids, armed_at = str(row['uid']), list(row['conversation_ids']), row['armed_at']
+    uid, armed_at = str(row['uid']), row['armed_at']
+    conversation_ids = [] if 'cut' in row else list(row['conversation_ids'])
     started = _now()
 
     def finish(outcome: str, fields: dict[str, Any] | None = None) -> str:
@@ -504,7 +519,8 @@ def run(
         def commit(transaction):
             current = ref.get(transaction=transaction).to_dict() or {}
             # A repeated delete added ids that this pass did not erase. The redrive of its dispatch does.
-            if dispatch_generation(current) != generation or current.get('conversation_ids') != conversation_ids:
+            same_ids = current.get('conversation_ids') == row.get('conversation_ids')
+            if dispatch_generation(current) != generation or not same_ids:
                 return 'superseded'
             if fields is None:
                 transaction.delete(ref)
@@ -538,6 +554,11 @@ def run(
                 SOURCES.labels('kept', 'hop_limit').inc()
             waiting.append(cid)
     try:
+        if 'cut' in row:
+            if erase_cut is None:
+                raise RuntimeError('cut purge callback not configured')
+            erase_cut(uid, row['cut'], firestore_client=client)
+            return finish('erased')
         if erasable:
             erase(uid, erasable)
     except LegalHoldActive:

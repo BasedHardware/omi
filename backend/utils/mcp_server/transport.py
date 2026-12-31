@@ -90,6 +90,7 @@ from utils.mcp_server.versions import (
     unsupported_version_error,
 )
 from utils.other.endpoints import check_rate_limit_context, check_rate_limit_inline
+from utils.other.list_budget import dispatched_monotonic
 from utils.ladder_v1 import enforce_daily_cap
 from utils.observability.fallback import record_fallback
 
@@ -766,6 +767,8 @@ async def dispatch_message(
             return await _handle_event_message(auth_context, agent, message, request)
     if message.get("method") != "tools/call":
         return _handle_control_message(auth_context, message, request)
+    # run_blocking copies this into the worker, so time queued there counts against read deadlines.
+    dispatched_monotonic.set(time.monotonic())
     policy = _write_rate_policy(auth_context, message, request)
     if policy is not None:
         try:

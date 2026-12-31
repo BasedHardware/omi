@@ -1,0 +1,32 @@
+{
+  "cases": [
+    {
+      "id": "wave11n-requests-pending",
+      "sha256": "2bca627eb3b31fb9df31250148f344b758e4a7aaddd3509b8b2f2438b24b1029"
+    },
+    {
+      "id": "wave11n-requests-photo",
+      "sha256": "bde83457e826b79beadfcc6f1e00e6ac1fdaa0420249f779084a123cbff4cb86"
+    },
+    {
+      "id": "wave11n-requests-promote",
+      "sha256": "91a636f8d42fe653a6d5fff84b8092c08f6e3249312095326abf1f829314a312"
+    },
+    {
+      "id": "wave11n-requests-upload",
+      "sha256": "8294d6964057b744d35d2f191417d8b8f0c77b8f38cdd48ba5b2e7f7f57b836e"
+    }
+  ],
+  "python": {
+    "commit": "afd81b36da690c8f6a088bb74fc28b7182878b37",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/frame_requests.py": "2040aaebfddfcdea1f89dfba753ca2c929bf1bf8b586d90fea32d8b9929e6059",
+    "backend/models/frame_request.py": "dc247bb2972179a54b0c3c9e49a07fe65fde57fc944d26487c6cfcaee1d878a9",
+    "backend/routers/frame_requests.py": "411308063a3260fceb68050f650c60cc24374daf57b547933a8cf3361381f62a",
+    "backend/utils/retrieval/frame_request_authority.py": "0bbdfc7ff3c7cbc8094589abf75581ddb144eabaf7c5d1e18c0cf30cfa5ae9f6"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave11n-requests"
+}

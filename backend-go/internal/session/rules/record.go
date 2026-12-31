@@ -80,3 +80,16 @@ func Publish(now, dirtySince, lastResult time.Time, finished, drained bool) Flus
 func SummaryDue(now, lastChunk time.Time, finished bool) bool {
 	return finished || !lastChunk.Add(SummaryIdle).After(now)
 }
+
+// CompleteRecord requires a one-to-one ordered manifest for a streamed seal.
+func CompleteRecord(ranges []RecordRange, revision int64, parts int) bool {
+	if parts < 1 || parts > 128 || len(ranges) != parts {
+		return false
+	}
+	for i, r := range ranges {
+		if !r.valid() || r.Revision != revision || r.End-r.Start > 1800+rangeSlack || i > 0 && ranges[i-1].End > r.Start {
+			return false
+		}
+	}
+	return true
+}

@@ -420,10 +420,6 @@ class LaunchContractTests(unittest.TestCase):
             'CI_PREDICTION_SELECTION=$("$PYTHON_BIN" scripts/pre_push_ci_prediction.py',
             pre_push,
         )
-        self.assertIn(
-            '"$PYTHON_BIN" .github/scripts/check_failure_class_guard_ratchet.py',
-            pre_push,
-        )
         self.assertIn('PYRIGHT_PYTHON="$BACKEND_PYTHON" bash scripts/typecheck.sh', pre_push)
         self.assertIn("source scripts/dev-harness/_resolve_python.sh", pr_preflight)
         self.assertIn('exec "$PYTHON_BIN" .github/scripts/pr_preflight.py "$@"', pr_preflight)

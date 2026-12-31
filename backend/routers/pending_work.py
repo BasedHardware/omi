@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 from database import conversation_markers
+from database import recording_writes
 from utils.conversations.retry_unreadable import retry_if_unreadable
 from utils.conversations import recording_retry
 from utils.conversations.layer import read_product as read_product_conversation
@@ -147,7 +148,7 @@ def run_claimed_retry(
             operation['state'] = 'succeeded'
             return
         conversation = deserialize_conversation(raw)
-        card = read_card(uid, conversation.id, raw)
+        card = read_card(uid, conversation.id, raw, for_notes=True)
         if card.view is None or card.holds_deleted or not store.owns_live_claim(uid, operation):
             store.finish(uid, operation, 'failed', item_id)
             operation['state'] = 'failed'
@@ -156,6 +157,7 @@ def run_claimed_retry(
         deadline = (
             None if request_deadline_absolute() is not None else set_request_deadline(REPROCESS_REQUEST_BUDGET_SECONDS)
         )
+        token = recording_writes.admission.set((uid, operation['conversation_id']))
         try:
             result = execute_reprocess(
                 uid,
@@ -169,9 +171,14 @@ def run_claimed_retry(
                 None,
                 first_party_only=first_party_only,
                 automatic_retry=automatic,
-                before_persist=refuse_deleted_text(uid, conversation.id, raw),
+                before_persist=refuse_deleted_text(uid, conversation.id, raw, admitted=card),
             )
+        except recording_writes.SourceChanged:
+            store.finish(uid, operation, 'failed', item_id)
+            operation['state'] = 'failed'
+            return
         finally:
+            recording_writes.admission.reset(token)
             if deadline is not None:
                 reset_request_deadline(deadline)
         state = 'failed' if not result.structured.overview else 'succeeded'

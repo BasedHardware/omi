@@ -121,10 +121,7 @@ func (s Store) snapshot(uid, id string, m row) (row, error) {
 	out := project(m, "created_at started_at finished_at updated_at status language source apps_results plugins_results discarded imported starred visibility calendar_event capture_group processing_state summary_retryable audio_files photos geolocation client_processing processing_tier summary_on_open private_cloud_sync_enabled uses_custom_stt app_id external_data is_locked recording kind title_locked",
 		row{"id": id, "source": "omi", "status": "completed", "starred": false, "discarded": false, "visibility": "private", "transcript_segments": segments, "transcript_segments_compressed": false, "apps_results": []any{}, "photos": []any{}, "audio_files": []any{}})
 	out["structured"] = project(obj(m["structured"]), "title overview gist emoji category sections action_items events note_claims", row{"title": "", "overview": "", "gist": "", "emoji": "💬", "category": "other", "sections": []any{}, "events": []any{}, "action_items": []any{}})
-	if err := audiospans.Expand(out); err != nil {
-		return nil, err
-	}
-	return out, nil
+	return audiospans.ForDisplay(out, s.ObserveDamage), nil
 }
 
 func (s Store) entries(uid string, m row) ([]row, error) {

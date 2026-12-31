@@ -121,6 +121,10 @@ SCHEMAS = {
         ("prepaid_revenue_usd_day", "FLOAT64"),
         ("trial_credit_organic_delta_usd_day", "FLOAT64"),
         ("trial_conversion_rate_organic", "FLOAT64"),
+        # Added 2026-12-31 (nullable; organic standard-trial conversion split by billing interval,
+        # NULL when that interval's organic cohort is empty or before backfill).
+        ("conversion_rate_month_organic", "FLOAT64"),
+        ("conversion_rate_year_organic", "FLOAT64"),
     ],
     "unit_cost_user_day": [
         ("date", "DATE"),
@@ -1098,6 +1102,8 @@ def plan_revenue_rows(raw: pathlib.Path, dates: list[str], run_id: str, computed
                     "prepaid_revenue_usd_day": tr.get("prepaid_revenue_usd_day"),
                     "trial_credit_organic_delta_usd_day": tr.get("trial_credit_organic_delta_usd_day"),
                     "trial_conversion_rate_organic": tr.get("trial_conversion_rate_organic"),
+                    "conversion_rate_month_organic": tr.get("conversion_rate_month_organic"),
+                    "conversion_rate_year_organic": tr.get("conversion_rate_year_organic"),
                     "snapshot_date": captured,
                     "run_id": run_id,
                     "computed_at": computed_at,
@@ -1118,16 +1124,30 @@ PREPAID_BASIS_COLUMNS = (
     "trial_credit_organic_delta_usd_day",
     "trial_conversion_rate_organic",
 )
+# Organic interval conversion columns: preserved and backfilled independently so older
+# artifacts or skipped pulls never wipe populated monthly/yearly organic rates.
+ORGANIC_INTERVAL_COLUMNS = (
+    "conversion_rate_month_organic",
+    "conversion_rate_year_organic",
+)
 
 
 def preserve_existing_plan_trials(plan_rows: list[dict], dates: list[str], bq_fn) -> list[dict]:
     """Preserve prior non-NULL trial columns on dates where this run had no ready trial artifact.
 
-    Prevents a skipped/403 trial-conversion pull from wiping previously populated trial fields
-    when plan_revenue_daily is replaced during a regular run (panel F2).
+    Prevents a skipped/403 trial-conversion pull (or an older artifact lacking organic interval
+    rates) from wiping previously populated trial fields when plan_revenue_daily is replaced
+    during a regular run (panel F2).
     """
     missing_dates = sorted(
-        {r["date"] for r in plan_rows if r.get("date") in dates and all(r.get(c) is None for c in TRIAL_COLUMNS)}
+        {
+            r["date"]
+            for r in plan_rows
+            if r.get("date") in dates
+            and (
+                all(r.get(c) is None for c in TRIAL_COLUMNS) or all(r.get(c) is None for c in ORGANIC_INTERVAL_COLUMNS)
+            )
+        }
     )
     if not missing_dates:
         return plan_rows
@@ -1140,7 +1160,9 @@ def preserve_existing_plan_trials(plan_rows: list[dict], dates: list[str], bq_fn
         "MAX(trial_credit_usd_day) AS trial_credit_usd_day, "
         "MAX(prepaid_revenue_usd_day) AS prepaid_revenue_usd_day, "
         "MAX(trial_credit_organic_delta_usd_day) AS trial_credit_organic_delta_usd_day, "
-        "MAX(trial_conversion_rate_organic) AS trial_conversion_rate_organic "
+        "MAX(trial_conversion_rate_organic) AS trial_conversion_rate_organic, "
+        "MAX(conversion_rate_month_organic) AS conversion_rate_month_organic, "
+        "MAX(conversion_rate_year_organic) AS conversion_rate_year_organic "
         "FROM `{p}.{ds}.plan_revenue_daily` "
         "WHERE date IN ({in_list}) "
         "GROUP BY date"
@@ -1152,15 +1174,25 @@ def preserve_existing_plan_trials(plan_rows: list[dict], dates: list[str], bq_fn
     out = []
     for row in plan_rows:
         d = row.get("date")
-        if d in prior and all(row.get(c) is None for c in TRIAL_COLUMNS):
-            prev = prior[d]
+        prev = prior.get(d)
+        if not prev:
+            out.append(row)
+            continue
+        missing_trials = all(row.get(c) is None for c in TRIAL_COLUMNS)
+        missing_intervals = all(row.get(c) is None for c in ORGANIC_INTERVAL_COLUMNS)
+        if missing_trials or missing_intervals:
             merged = dict(row)
-            for col in ("standard_trialing_subs", "long_trialing_subs"):
-                if prev.get(col) is not None:
-                    merged[col] = int(prev[col])
-            for col in ("trial_conversion_rate", "trial_credit_usd_day", *PREPAID_BASIS_COLUMNS):
-                if prev.get(col) is not None:
-                    merged[col] = float(prev[col])
+            if missing_trials:
+                for col in ("standard_trialing_subs", "long_trialing_subs"):
+                    if prev.get(col) is not None:
+                        merged[col] = int(prev[col])
+                for col in ("trial_conversion_rate", "trial_credit_usd_day", *PREPAID_BASIS_COLUMNS):
+                    if prev.get(col) is not None:
+                        merged[col] = float(prev[col])
+            if missing_intervals:
+                for col in ORGANIC_INTERVAL_COLUMNS:
+                    if prev.get(col) is not None:
+                        merged[col] = float(prev[col])
             out.append(merged)
         else:
             out.append(row)
@@ -1247,6 +1279,7 @@ def update_plan_revenue_trials(raw: pathlib.Path, ensure_table_fn, bq_fn) -> dic
         ("trial_conversion_rate", "FLOAT64"),
         ("trial_credit_usd_day", "FLOAT64"),
         *((c, "FLOAT64") for c in PREPAID_BASIS_COLUMNS),
+        *((c, "FLOAT64") for c in ORGANIC_INTERVAL_COLUMNS),
     ]
     with loaded_stage("trial_conv", rows, cols, bq_fn) as stage:
         sql = (
@@ -1269,6 +1302,18 @@ def update_plan_revenue_trials(raw: pathlib.Path, ensure_table_fn, bq_fn) -> dic
             "FROM `{p}.{ds}.{stage}` AS s "
             "WHERE t.date = s.date AND t.trial_credit_organic_delta_usd_day IS NULL "
             "AND s.trial_credit_organic_delta_usd_day IS NOT NULL;"
+        ).format(p=PROJECT, ds=DATASET, stage=stage)
+        bq_fn(["query", "--use_legacy_sql=false", "--format=none"], stdin=sql)
+        # Organic interval conversion rates fill on their own NULL test so backfills populate
+        # historical settled days without touching trial_credit_usd_day, prepaid columns, or MRR.
+        sql = (
+            "UPDATE `{p}.{ds}.plan_revenue_daily` AS t "
+            "SET conversion_rate_month_organic = COALESCE(t.conversion_rate_month_organic, s.conversion_rate_month_organic), "
+            "    conversion_rate_year_organic = COALESCE(t.conversion_rate_year_organic, s.conversion_rate_year_organic) "
+            "FROM `{p}.{ds}.{stage}` AS s "
+            "WHERE t.date = s.date "
+            "AND ((t.conversion_rate_month_organic IS NULL AND s.conversion_rate_month_organic IS NOT NULL) "
+            "  OR (t.conversion_rate_year_organic IS NULL AND s.conversion_rate_year_organic IS NOT NULL));"
         ).format(p=PROJECT, ds=DATASET, stage=stage)
         bq_fn(["query", "--use_legacy_sql=false", "--format=none"], stdin=sql)
         sys.stderr.write("  plan_revenue_daily: updated trial columns for %d days\n" % len(rows))

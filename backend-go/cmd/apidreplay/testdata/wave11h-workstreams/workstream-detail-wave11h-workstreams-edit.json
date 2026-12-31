@@ -1,0 +1,175 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "env": {
+      "OMI_PINECONE_ENABLED": ""
+    },
+    "firestore": {
+      "users/uid-test-tasks/workstreams/w": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "0"
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "objective": {
+            "stringValue": "Scope"
+          },
+          "status": {
+            "stringValue": "open"
+          },
+          "title": {
+            "stringValue": "Plan"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "workstream_id": {
+            "stringValue": "w"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "workstream-detail-wave11h-workstreams-edit",
+  "normalize": [],
+  "python": {
+    "commit": "afd81b36da690c8f6a088bb74fc28b7182878b37",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "workstream-detail-wave11h-workstreams.edit"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "created_at": "2026-01-02T03:04:05Z",
+      "current_state_summary": "",
+      "goal_id": null,
+      "last_meaningful_progress_at": null,
+      "latest_event_sequence": 0,
+      "next_review_at": null,
+      "objective": "Scope",
+      "status": "open",
+      "title": "Updated title",
+      "updated_at": "2026-01-02T03:04:05Z",
+      "workstream_id": "w"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 6,
+      "firestore_writes": 2,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-tasks/workflow_mutation_receipts/mutation_e65a460d031b0cf27f2e370f39ad015c": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "request_hash": {
+            "stringValue": "46d31afc6a135d7234030f480ea23dd8e0fb4a474300056877f918e98958c030"
+          },
+          "result": {
+            "mapValue": {
+              "fields": {
+                "created_at": {
+                  "timestampValue": "2026-01-02T03:04:05Z"
+                },
+                "current_state_summary": {
+                  "stringValue": ""
+                },
+                "goal_id": {
+                  "nullValue": null
+                },
+                "last_meaningful_progress_at": {
+                  "nullValue": null
+                },
+                "latest_event_sequence": {
+                  "integerValue": "0"
+                },
+                "next_review_at": {
+                  "nullValue": null
+                },
+                "objective": {
+                  "stringValue": "Scope"
+                },
+                "status": {
+                  "stringValue": "open"
+                },
+                "title": {
+                  "stringValue": "Updated title"
+                },
+                "updated_at": {
+                  "timestampValue": "2026-01-02T03:04:05Z"
+                },
+                "workstream_id": {
+                  "stringValue": "w"
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-tasks/workstreams/w": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "0"
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "objective": {
+            "stringValue": "Scope"
+          },
+          "status": {
+            "stringValue": "open"
+          },
+          "title": {
+            "stringValue": "Updated title"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "workstream_id": {
+            "stringValue": "w"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "workstream-detail-wave11h-workstreams",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-tasks"
+      ],
+      [
+        "Idempotency-Key",
+        "edit-wave11h"
+      ],
+      [
+        "X-Account-Generation",
+        "0"
+      ]
+    ],
+    "json": {
+      "title": "Updated title"
+    },
+    "method": "PATCH",
+    "path": "/v1/workstreams/w",
+    "query": []
+  }
+}

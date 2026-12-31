@@ -1,0 +1,4 @@
+{
+  "change": "Stop disconnecting pendants when Bluetooth MTU setup does not send a callback.",
+  "platforms": ["android"]
+}

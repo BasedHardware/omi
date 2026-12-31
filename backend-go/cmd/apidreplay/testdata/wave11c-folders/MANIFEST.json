@@ -1,0 +1,17 @@
+{
+  "cases": [
+    {
+      "id": "wave11c-folders-folders",
+      "sha256": "41b80a17b2e8eabe926185fae0bcab13e314cb7a21097d6d2f9b02444c2646a5"
+    }
+  ],
+  "python": {
+    "commit": "164d3aa59d6344e7d140901ceeddcb8df6f36eaa",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/routers/folders.py": "74774c37b39623af7ce31a214cacee9c50133a4c0fe6c8d475493d68e2f63053"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave11c-folders"
+}

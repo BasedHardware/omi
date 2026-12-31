@@ -321,6 +321,7 @@ class TestDevWebhookAutoDisable:
                 "https://example.com/webhook",
                 json={"hello": "world"},
                 retry_delays=(0.1, 0.2),
+                dlq_uid="uid-1",
             )
 
         assert response.status_code == 200
@@ -399,6 +400,7 @@ class TestDevWebhookAutoDisable:
                 "https://example.com/webhook",
                 json={"hello": "world"},
                 retry_delays=(0.1, 0.2),
+                dlq_uid="uid-1",
             )
 
         assert response.status_code == 200

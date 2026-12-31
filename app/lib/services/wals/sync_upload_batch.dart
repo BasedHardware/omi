@@ -176,6 +176,17 @@ Map<String, dynamic>? _captureEvidenceClaim(Wal wal, String name) {
   return _encodeCaptureEvidenceClaims([claim]) == null ? legacy : claim;
 }
 
+/// Completion stops retries. Only stored audio can authorize cleanup.
+void applyUploadReceipt(Wal wal, String? digest, {required String? disposition, bool conversationDeleted = false}) {
+  if (conversationDeleted) return;
+  if (disposition == 'stored' && digest?.length == 64) {
+    wal.audioEvidence = WalAudioEvidence.serverAudio;
+    wal.custodyDigest = digest;
+  } else if (disposition == 'covered') {
+    wal.audioEvidence ??= WalAudioEvidence.transcriptOnly;
+  }
+}
+
 final _syncTimestampTokenPattern = RegExp(r'_([0-9]+(?:\.[0-9]+)?)\.bin$');
 
 const _mobileStandardBatchPrefix = 'audio_omimobilebatch';

@@ -39,11 +39,9 @@ def test_chart_deploy_never_flips_any_listed_gate(monkeypatch, stage, component,
     flags = {uid: {name: True for name, key in KEYS.items() if uid in members(env, key)} for uid in uids}
     monkeypatch.setattr(runtime, '_cache', runtime._TTLReads(lambda uid: {stage: flags[uid]} if seeded else {}))
     for uid in uids:
-        demand_percent = float(env.get('STT_LIVE_DEMAND_PERCENT', '0'))
-        demand_hash = int.from_bytes(hashlib.sha256(('live-demand:' + uid).encode()).digest()[:8], 'big') / 2**64 * 100
         assert live_demand.resolve_live_demand().admits(uid) == (
             env.get('STT_LIVE_DEMAND_ENABLED', 'false') == 'true'
-            and (uid in members(env, 'STT_LIVE_DEMAND_UID_ALLOWLIST') or demand_hash < demand_percent)
+            and uid in members(env, 'STT_LIVE_DEMAND_UID_ALLOWLIST')
         )
         assert dream_agent.allowlisted(uid) == (uid in members(env, 'DREAM_AGENT_UID_ALLOWLIST'))
         assert sync_lineage.sync_lineage_resolve_uid_allowed(uid) == (

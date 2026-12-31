@@ -587,6 +587,35 @@ class AppLocalizationsNl extends AppLocalizations {
       'Dit ontkoppelt het apparaat zodat het met een andere telefoon kan worden verbonden. Je moet naar Instellingen > Bluetooth gaan en het apparaat vergeten om het proces te voltooien.';
 
   @override
+  String get deviceLastKnownLocation => 'Laatst bekende locatie';
+
+  @override
+  String get deviceApproximateLocation => 'Geschatte laatste locatie';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'Laatst gezien $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'Zojuist gezien';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'Locatie opgeslagen $when, voordat de verbinding verbroken werd';
+  }
+
+  @override
+  String get openInMaps => 'Openen in Kaarten';
+
+  @override
+  String get deviceSaveLastLocation => 'Laatste locatie opslaan';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'Sta locatietoegang toe om te zien waar je apparaat de volgende keer de verbinding verliest.';
+
+  @override
   String get deviceNotConnected => 'Apparaat niet verbonden';
 
   @override
@@ -15923,7 +15952,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'Omi noteert waar elk gesprek plaatsvond, zodat je het later op locatie kunt terugvinden. Je kunt dit op elk moment wijzigen in Instellingen.';
+      'Omi gebruikt je locatie om bij te houden waar gesprekken plaatsvonden en om met AI en zoeken op internet lokale antwoorden te geven in de chat (zoals weer en plekken in de buurt). Je kunt dit altijd wijzigen in Instellingen.';
 
   @override
   String get permissionPrimingLocationCta => 'Locatie toestaan';
@@ -15948,6 +15977,15 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get pairingConnected => 'Verbonden';
+
+  @override
+  String get pairingEmptyWake => 'Geen licht? Druk één keer op de knop van Omi. Nog steeds uit? Laad hem op.';
+
+  @override
+  String get pairingEmptyBlue => 'Blauw licht? Koppel Omi los van je andere telefoon.';
+
+  @override
+  String get pairingEmptyRed => 'Constant of knipperend rood licht? Houd Omi dicht bij je iPhone.';
 
   @override
   String get pairingClosedCheckLight => 'Geen lampje? Druk één keer op de knop om hem aan te zetten.';
@@ -17467,6 +17505,118 @@ class AppLocalizationsNl extends AppLocalizations {
   String get cancelOfferConfirmKeep => 'Mijn abonnement behouden';
 
   @override
+  String get cancelTrialTitle30 => '30 dagen gratis';
+
+  @override
+  String get cancelTrialTitle45 => 'Nog 15 dagen gratis';
+
+  @override
+  String get cancelTrialSub30 => 'Een week vliegt voorbij. De hele maand is van ons.';
+
+  @override
+  String get cancelTrialSub45 => 'Nog niet zeker? Neem de tijd, wij trakteren.';
+
+  @override
+  String get cancelTrialBadge => 'Eenmalig aanbod';
+
+  @override
+  String get cancelTrialWas7 => '7 dagen';
+
+  @override
+  String get cancelTrialWas30 => '30 dagen';
+
+  @override
+  String get cancelTrialFree30 => '30 dagen\ngratis';
+
+  @override
+  String get cancelTrialFree45 => '45 dagen\ngratis';
+
+  @override
+  String get cancelTrialUnit => 'Omi Pro';
+
+  @override
+  String get cancelTrialToday => 'Vandaag \$0';
+
+  @override
+  String get cancelTrialTodayBody => 'Alles in Pro blijft ontgrendeld.';
+
+  @override
+  String get cancelTrialReminder => 'Geen verrassingen';
+
+  @override
+  String get cancelTrialReminderBody => 'We herinneren je er 3 dagen voor het einde aan.';
+
+  @override
+  String cancelTrialTermsYear(String date, String price) {
+    return 'Gratis tot $date, daarna $price per jaar. Zeg op wanneer je wilt vóór die datum.';
+  }
+
+  @override
+  String cancelTrialTermsMonth(String date, String price) {
+    return 'Gratis tot $date, daarna $price per maand. Zeg op wanneer je wilt vóór die datum.';
+  }
+
+  @override
+  String get cancelTrialAccept30 => 'Claim 30 gratis dagen';
+
+  @override
+  String get cancelTrialAccept45 => 'Claim nog 15 gratis dagen';
+
+  @override
+  String cancelPaidTitleMonth(String price) {
+    return 'Je volgende maand voor $price';
+  }
+
+  @override
+  String get cancelPaidTitleYear => 'Wij betalen de helft van je volgende jaar';
+
+  @override
+  String get cancelPaidSubtitle => 'Blijf bij Omi Pro en behoud alles wat je hebt.';
+
+  @override
+  String cancelPaidAcceptMonth(String price) {
+    return 'Een maand voor $price nemen';
+  }
+
+  @override
+  String get cancelPaidAcceptYear => '6 maanden gratis krijgen';
+
+  @override
+  String get cancelPaidFreeYear => '6 maanden\ngratis';
+
+  @override
+  String get cancelPaidUnitYear => 'in je volgende abonnementsjaar';
+
+  @override
+  String get cancelPaidUnitMonth => 'voor een volle maand Omi Pro';
+
+  @override
+  String cancelPaidTodayYear(String date) {
+    return 'Je hebt betaald tot $date.';
+  }
+
+  @override
+  String cancelPaidTodayMonth(String price, String date) {
+    return 'Je maand voor $price begint op $date.';
+  }
+
+  @override
+  String get cancelPaidFact => 'Alles blijft beschikbaar';
+
+  @override
+  String get cancelPaidFactBody => 'Behoud alle functies van Omi Pro.';
+
+  @override
+  String cancelPaidTermsMonth(String price, String date, String renewal, String renewalDate) {
+    return '$price op $date, daarna $renewal per maand vanaf $renewalDate. Je kunt altijd opzeggen.';
+  }
+
+  @override
+  String cancelPaidTermsYear(String price, String date, String renewal, String renewalDate) {
+    return '$price voor het jaar op $date, daarna $renewal per jaar vanaf $renewalDate. Je kunt altijd opzeggen.';
+  }
+
+  @override
   String get deviceCalendarTitle => 'Apparaatagenda';
 
   @override
@@ -18528,5 +18678,62 @@ class AppLocalizationsNl extends AppLocalizations {
       'Omi kon een bestand in dit formaat niet uploaden. Neem voor hulp contact op met de ondersteuning.';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => 'We kunnen deze transcriptie nu niet laden.';
+
+  @override
+  String get connectDotStepPaste => 'Plak het gekopieerde bericht in je Dot';
+
+  @override
+  String get connectDotSetUp => 'Instellen in Dot';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'Offline · Bijgewerkt $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'Kan niet vernieuwen · Bijgewerkt $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'Laatst bijgewerkt $time';
+  }
+
+  @override
+  String get batteryAfterFirstCharge => 'Batterij wordt na de eerste lading weergegeven (~20–30 min)';
+
+  @override
+  String get batteryChargingFirstReading => 'Batterij wordt opgeladen · meting over ~20–30 min';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Batterijmeting';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'Het batterijpercentage van je Omi wordt betrouwbaar na de eerste lading. Tot die tijd verbergen we het, zodat je geen onnauwkeurig getal ziet.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'Betrouwbare meting';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Ongeveer 20–30 minuten op de lader';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'Volledig opladen';
+
+  @override
+  String get batteryFirstChargeFullValue => 'Ongeveer 45–60 minuten';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'Tijdens het opladen kan de meting verborgen blijven totdat je Omi kort van de lader haalt.';
+
+  @override
+  String get useLocationInChat => 'Locatie gebruiken in chat';
+
+  @override
+  String get useLocationInChatDesc =>
+      'Deel je locatie met de chat van Omi en zoeken op internet voor lokale antwoorden zoals weer en plekken in de buurt.';
 }

@@ -17,6 +17,7 @@ import re
 from typing import Any, Callable
 
 from config.historical_tier import STAND_IN_TITLE_PROVENANCES
+from database.home_feed_fields import sync_hint
 
 OPERATION = 'empty-capture-recovery-v1'
 MARKER = 'capture_empty_recovery'
@@ -26,6 +27,7 @@ ROW_FIELDS = (
     'discarded',
     'deleted',
     'sync_merged_into',
+    'sync_content_revision',
     'structured',
     'user_title',
     'transcript_segments',
@@ -290,6 +292,9 @@ def reprocess_one(observed, *, decode, encode, cas, transcribe, speech_seconds=N
                 'transcript_segments_compressed': True,
                 MARKER: {'operation': OPERATION, 'state': 'filled'},
             }
+            # The recovery projection lacks the recording metadata for classifying batch units.
+            if any(str(s.get('speaker_id_scope') or '').startswith(('sync:', 'final:batch:')) for s in segments):
+                patch.update(sync_hint(observed.row, has_sync=True))
             result = 'filled'
     except AuthorityBlocked:
         return 'authority_blocked'

@@ -132,7 +132,7 @@ class _PersonDetailPageState extends State<PersonDetailPage> {
     if (index == -1) {
       return Scaffold(
         backgroundColor: OmiColors.surface0,
-        appBar: AppBar(leading: const OmiBackButton(), title: Text(l10n.people)),
+        appBar: OmiPageBar(leading: const OmiBackButton(), title: Text(l10n.people)),
         body: OmiEmptyState(icon: Icons.person_off_outlined, title: l10n.noPeopleYet),
       );
     }
@@ -142,7 +142,7 @@ class _PersonDetailPageState extends State<PersonDetailPage> {
     final transcripts = person.speechSampleTranscripts ?? const <String>[];
     return Scaffold(
       backgroundColor: OmiColors.surface0,
-      appBar: AppBar(
+      appBar: OmiPageBar(
         leading: const OmiBackButton(),
         actions: [
           OmiIconButton(

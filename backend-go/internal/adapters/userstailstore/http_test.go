@@ -77,7 +77,7 @@ func (*providers) Allowance(_ context.Context, _ apix.Call, platform string) (bo
 	if platform == "managed" {
 		return true, "", nil
 	}
-	return false, "usage_budget_exhausted", nil
+	return false, "plan_allowance_exhausted", nil
 }
 
 func (*providers) Subscription(_ context.Context, _ apix.Call, h userstail.Client) (userstail.Subscription, error) {
