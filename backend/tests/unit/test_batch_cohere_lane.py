@@ -100,6 +100,7 @@ def test_prod_release_is_a_separate_one_to_two_gpu_pool():
     assert env['BATCH_PIPELINE_COHERE2_VLLM_URL'] == 'http://127.0.0.1:8000/v1/audio/transcriptions'
     assert 'BATCH_PIPELINE_LIVE_EMBEDDING_PORT' not in env
     assert 'SONIOX_API_KEY' not in env
+    assert env['BATCH_PIPELINE_STAGE_PROFILING_ENABLED'] == 'true'
     for key, value in {
         'COHERE2_CONCURRENCY': '4',
         'WORKER_PROCESSES': '3',
@@ -134,7 +135,9 @@ def test_dev_release_names_the_workerd_it_tests():
     url = 'https://workerd.example'
     rendered = objects('--set-string', f'worker.goComputeUrl={url},worker.goComputeAudience={url}', environment='dev')
     assert set(rendered) == {'Deployment', 'HorizontalPodAutoscaler', 'PodMonitoring'}
-    assert environment_of(rendered['Deployment'])['BATCH_PIPELINE_GO_COMPUTE_URL'] == url
+    env = environment_of(rendered['Deployment'])
+    assert env['BATCH_PIPELINE_GO_COMPUTE_URL'] == url
+    assert env['BATCH_PIPELINE_STAGE_PROFILING_ENABLED'] == 'true'
 
 
 @pytest.mark.parametrize('environment', ['prod', 'dev', 'staging'])

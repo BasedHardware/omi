@@ -489,6 +489,8 @@ cohereWorker:
   env:
     BATCH_PIPELINE_COHERE2_VLLM_URL: "http://127.0.0.1:8000/v1/audio/transcriptions"
     BATCH_PIPELINE_COHERE2_CONCURRENCY: "4"
+    # Both HPAs read the worker_flight histogram. Production defaults profiling off.
+    BATCH_PIPELINE_STAGE_PROFILING_ENABLED: "true"
     BATCH_PIPELINE_WORKER_PROCESSES: "3"
     BATCH_PIPELINE_WORKER_PIPELINE_DEPTH: "3"
     BATCH_PIPELINE_MPS_ENABLED: "true"
