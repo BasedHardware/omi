@@ -144,9 +144,13 @@ _Decoded _decodeSqlite(String file, String kind) {
           }
           return _Decoded(rows, null);
         }
-        final rows = store.allRows();
-        return _Decoded([for (final row in rows) _row(row)], null,
-            invalidRows: rows.where((row) => !_validWalReferenceRow(row)).length);
+        final rows = <RecordingInventoryRow>[];
+        var invalid = 0;
+        store.visitRows((row, _) {
+          if (!_validWalReferenceRow(row)) invalid++;
+          rows.add(_row(row));
+        }, inventory: true);
+        return _Decoded(rows, null, invalidRows: invalid);
       });
     } finally {
       store.dispose();
