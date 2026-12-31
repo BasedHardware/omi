@@ -18,5 +18,10 @@
     "keys": ["LIVE_PRIVACY_LEASE", "LIVE_PRIVACY_LEASE_SERVE_PERCENT", "LIVE_PRIVACY_LEASE_TOMBSTONES", "mobile-batch-upload-hold", "LISTEN_LIFECYCLE_EPOCH"],
     "decision_ref": "SCA-9888, Omi Control Owners, 2026-12-19 (comment 01a28d14-af81-7b00-93c6-b8ae5bc05b91). Record rollout decisions now. Complete reader cleanup or classify durable rollback controls separately. Preserve listen shadow/off and the one-worker default. Coordinate mobile reader changes with Battery (SCA-9362). Release owns lease shadow shutdown under SCA-3508.",
     "done_by": "2026-12-24"
+  },
+  {
+    "keys": ["SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS"],
+    "decision_ref": "Chief of staff 2026-12-26 (SCA-9980): the cohort stays at pct:5. Decide on the setting by 2027-01-10. No wider step before that without a new decision.",
+    "done_by": "2027-01-10"
   }
 ]

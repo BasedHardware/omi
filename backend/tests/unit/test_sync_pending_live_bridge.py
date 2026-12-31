@@ -13,6 +13,7 @@ from unittest.mock import MagicMock
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from google.api_core.exceptions import ServiceUnavailable
 
 from config.sync_bridge_containment import (
     CONTAINMENT_TOLERANCE_SECONDS,
@@ -746,6 +747,16 @@ def _hold_custody_on_both_sides(store):
     source['audio_files'] = [{'id': 'wal-audio'}]
 
 
+@pytest.fixture(autouse=True)
+def nobody_excluded_or_held(monkeypatch):
+    monkeypatch.setenv('SYNC_BRIDGE_CUSTODY_KEEP_EXCLUDED_OWNERS', 'count:0')
+    monkeypatch.setattr(bridge, 'read_legal_hold', lambda uid, **_: None)
+
+
+def _finish(on_custody_keep=lambda: None):
+    return bridge.finish_sync_bridges('u', 'wal', on_custody_keep=on_custody_keep)
+
+
 def _admit(monkeypatch, value=None):
     monkeypatch.setenv('SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS', value or hashlib.sha256(b'u').hexdigest()[:12])
 
@@ -756,9 +767,9 @@ def test_pending_bridge_custody_refusal_keeps_the_source(monkeypatch, caplog, pe
     _hold_custody_on_both_sides(store)
 
     with caplog.at_level(logging.INFO):
-        assert bridge.finish_sync_bridges('u', 'wal') == 'wal'
+        assert _finish() == 'wal'
         # Retrying gives the same answer instead of a new failure.
-        assert bridge.finish_sync_bridges('u', 'wal') == 'wal'
+        assert _finish() == 'wal'
 
     assert 'event=sync_v3_custody outcome=kept_source reason=audio_or_deletion_custody' in caplog.text
     assert 'event=sync_bridge outcome=kept_source reason=v3_custody' in caplog.text
@@ -778,7 +789,7 @@ def test_an_unlisted_owner_keeps_the_refusal(monkeypatch, pending, raw):
     _hold_custody_on_both_sides(store)
 
     with pytest.raises(SyncAssignmentConflict) as refused:
-        bridge.finish_sync_bridges('u', 'wal')
+        _finish()
 
     assert refused.value.subtype == SyncAssignmentConflictReason.V3_CUSTODY
 
@@ -788,7 +799,7 @@ def test_a_listed_owner_or_star_keeps_the_source(monkeypatch, pending, value):
     _admit(monkeypatch, value)
     store, _, _, _ = pending
     _hold_custody_on_both_sides(store)
-    assert bridge.finish_sync_bridges('u', 'wal') == 'wal'
+    assert _finish() == 'wal'
 
 
 def _bucket(uid):
@@ -817,7 +828,7 @@ def test_a_percent_cohort_owner_keeps_the_source(monkeypatch, pending, value):
     _admit(monkeypatch, value)
     store, _, _, _ = pending
     _hold_custody_on_both_sides(store)
-    assert bridge.finish_sync_bridges('u', 'wal') == 'wal'
+    assert _finish() == 'wal'
 
 
 @pytest.mark.parametrize(
@@ -845,7 +856,7 @@ def test_an_owner_outside_the_percent_cohort_keeps_the_refusal(monkeypatch, pend
     _hold_custody_on_both_sides(store)
 
     with pytest.raises(SyncAssignmentConflict) as refused:
-        bridge.finish_sync_bridges('u', 'wal')
+        _finish()
 
     assert refused.value.subtype == SyncAssignmentConflictReason.V3_CUSTODY
 
@@ -868,7 +879,7 @@ def test_other_pending_bridge_conflicts_still_raise(monkeypatch, pending):
     monkeypatch.setattr(db, 'assign_sync_conversation', lambda *a, **kw: (_ for _ in ()).throw(conflict))
 
     with pytest.raises(SyncAssignmentConflict):
-        bridge.finish_sync_bridges('u', 'wal')
+        _finish()
 
 
 def _kept(admission):
@@ -899,10 +910,10 @@ def test_each_keep_is_counted_once_by_its_admission_before_log_sampling(monkeypa
     monkeypatch.setattr(bridge, 'record_custody_keep', record)
 
     with caplog.at_level(logging.INFO):
-        assert bridge.finish_sync_bridges('u', 'wal') == 'wal'
+        assert _finish() == 'wal'
     first = _kept_all()
     # A retry is a second keep event (no persistent dedupe): counted again, never twice per keep.
-    assert bridge.finish_sync_bridges('u', 'wal') == 'wal'
+    assert _finish() == 'wal'
     second = _kept_all()
     assert [call.args for call in record.call_args_list] == [(admission,), (admission,)]
     assert all(not call.kwargs for call in record.call_args_list)
@@ -925,7 +936,7 @@ def test_a_metrics_failure_still_returns_the_kept_conversation(monkeypatch, capl
     monkeypatch.setattr(custody_keep_metrics, 'OMI_SYNC_BRIDGE_KEPT_SOURCE_TOTAL', Boom())
 
     with caplog.at_level(logging.INFO):
-        assert bridge.finish_sync_bridges('u', 'wal') == 'wal'
+        assert _finish() == 'wal'
     assert lost._value.get() == before + 1
     assert 'event=sync_bridge outcome=kept_source reason=v3_custody admission=percent' in caplog.text
 
@@ -941,7 +952,7 @@ def test_a_refusal_is_not_counted_as_a_keep(monkeypatch, pending, value):
     before = _kept_all()
 
     with pytest.raises(SyncAssignmentConflict):
-        bridge.finish_sync_bridges('u', 'wal')
+        _finish()
 
     assert _kept_all() == before
 
@@ -955,6 +966,98 @@ def test_a_non_custody_conflict_is_not_counted_as_a_keep(monkeypatch, pending):
     before = _kept_all()
 
     with pytest.raises(SyncAssignmentConflict):
-        bridge.finish_sync_bridges('u', 'wal')
+        _finish()
 
     assert _kept_all() == before
+
+
+def test_an_excluded_owner_keeps_the_refusal(monkeypatch, pending):
+    tag = hashlib.sha256(b'u').hexdigest()[:12]
+    _admit(monkeypatch, f'*,pct:100,{tag}')
+    monkeypatch.setenv('SYNC_BRIDGE_CUSTODY_KEEP_EXCLUDED_OWNERS', f'count:1,{tag}')
+    # The list decides before any read.
+    monkeypatch.setattr(bridge, 'read_legal_hold', lambda *_, **__: pytest.fail('read a hold for an excluded owner'))
+    store, _, _, _ = pending
+    _hold_custody_on_both_sides(store)
+    before, kept = deepcopy(store.rows), MagicMock()
+    with pytest.raises(SyncAssignmentConflict) as refused:
+        _finish(kept)
+    assert refused.value.subtype == SyncAssignmentConflictReason.V3_CUSTODY
+    kept.assert_not_called()
+    assert store.rows == before
+
+
+@pytest.mark.parametrize('error', [bridge.LegalHoldAuthorityUnavailable('fixture'), TimeoutError('fixture')])
+def test_an_unreadable_legal_hold_is_an_outage_for_every_caller(monkeypatch, pending, error):
+    from utils.batch_pipeline.projection import head_holds_without_retry
+    from utils.enrichment.consumer import transient_dependency
+
+    _admit(monkeypatch, '*')
+    monkeypatch.setattr(bridge, 'read_legal_hold', MagicMock(side_effect=error))
+    store, _, _, _ = pending
+    _hold_custody_on_both_sides(store)
+    before, kept, counted = deepcopy(store.rows), MagicMock(), _kept_all()
+    with pytest.raises(ServiceUnavailable) as raised:
+        _finish(kept)
+    assert transient_dependency(raised.value)  # A notes job retries and spends none of its refusals.
+    assert not head_holds_without_retry(raised.value, None)  # Projection waits and does not park the unit.
+    kept.assert_not_called()
+    assert store.rows == before and _kept_all() == counted
+
+
+@pytest.mark.parametrize('hold', [{'active': True}, {'schema': 'unknown'}])
+def test_an_active_or_unknown_legal_hold_keeps_the_refusal(monkeypatch, caplog, pending, hold):
+    _admit(monkeypatch, '*')
+    read = MagicMock(return_value=hold)
+    monkeypatch.setattr(bridge, 'read_legal_hold', read)
+    store, _, _, _ = pending
+    _hold_custody_on_both_sides(store)
+    before, kept, counted = deepcopy(store.rows), MagicMock(), _kept_all()
+    for _ in range(2):  # Read again on every retry: a hold placed or released later counts at once.
+        with pytest.raises(SyncAssignmentConflict) as refused:
+            _finish(kept)
+        assert refused.value.subtype == SyncAssignmentConflictReason.V3_CUSTODY
+    assert read.call_count == 2 and read.call_args.kwargs == {'timeout': bridge.HOLD_READ_SECONDS}
+    kept.assert_not_called()
+    assert store.rows == before and _kept_all() == counted
+    assert 'wal' not in caplog.text
+
+
+def test_a_released_hold_lets_the_source_through_and_reports_the_keep_once(monkeypatch, pending):
+    _admit(monkeypatch)
+    monkeypatch.setattr(bridge, 'read_legal_hold', lambda uid, **_: {'active': False})
+    store, _, _, _ = pending
+    _hold_custody_on_both_sides(store)
+    kept = MagicMock()
+    assert _finish(kept) == 'wal'
+    kept.assert_called_once_with()
+
+
+def test_a_merged_source_is_not_reported_as_kept(monkeypatch, pending):
+    _admit(monkeypatch, '*')
+    store, _, _, _ = pending
+    store.rows[('users', 'u', 'conversations', 'live')].update(live_row('completed'))
+    kept = MagicMock()
+    assert _finish(kept) == 'live'
+    kept.assert_not_called()
+
+
+def test_a_caller_that_cannot_record_the_keep_keeps_the_refusal(monkeypatch, pending):
+    """The older segment route charges by itself, so it may not let a kept source through."""
+    _admit(monkeypatch, '*')
+    store, row, _, _ = pending
+    _hold_custody_on_both_sides(store)
+    response = {'new_memories': {'wal'}, 'updated_memories': set()}
+    with pytest.raises(SyncAssignmentConflict):
+        bridge.finish_sync_segment('u', row, response, threading.Lock(), 'en')
+    assert response == {'new_memories': {'wal'}, 'updated_memories': set()}
+
+
+def test_the_notes_callback_still_gets_a_kept_source(monkeypatch, pending):
+    """Its upload settled its receipt before the callback was queued: nothing is left to charge."""
+    _admit(monkeypatch, '*')
+    store, _, _, _ = pending
+    _hold_custody_on_both_sides(store)
+    source = store.rows[('users', 'u', 'conversations', 'wal')]
+    monkeypatch.setattr(bridge_pending, 'hidden', lambda *_, **__: False)
+    assert bridge.resume_pending('u', 'wal', deepcopy(source), {}) == ('wal', source)
