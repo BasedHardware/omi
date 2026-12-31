@@ -15940,6 +15940,15 @@ class AppLocalizationsSr extends AppLocalizations {
   String get pairingConnected => 'Повезано';
 
   @override
+  String get pairingEmptyWake => 'Нема светлости? Притисните дугме на Omi једном. Још увек угашено? Напуните привесак.';
+
+  @override
+  String get pairingEmptyBlue => 'Плаво светло? Прекините везу Omi са другим телефоном.';
+
+  @override
+  String get pairingEmptyRed => 'Стабилно или трепћуће црвено светло? Држите Omi близу iPhone-а.';
+
+  @override
   String get pairingClosedCheckLight => 'Нема светла? Притисните дугме једном да га укључите.';
 
   @override

@@ -410,6 +410,7 @@ func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
 	group.Go(func() { s.tick(ctx, logger, "unpublished_sessions", time.Minute, s.ages.refreshUnpublished) })
 	s.sample(ctx, logger, &group)
 	if s.gpu.routes != nil {
+		group.Go(func() { s.tick(ctx, logger, "foreground_demand", time.Minute, s.gpu.routes.refreshForeground) })
 		group.Go(func() { s.tick(ctx, logger, "route_depth", time.Minute, s.gpu.routes.refresh) })
 	}
 	group.Go(func() {

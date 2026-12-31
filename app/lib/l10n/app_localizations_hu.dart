@@ -15991,6 +15991,16 @@ class AppLocalizationsHu extends AppLocalizations {
   String get pairingConnected => 'Csatlakoztatva';
 
   @override
+  String get pairingEmptyWake =>
+      'Nem világít? Nyomd meg egyszer az Omi gombját. Még mindig nem kapcsol be? Töltsd fel.';
+
+  @override
+  String get pairingEmptyBlue => 'Kék fény? Válaszd le az Omit a másik telefonodról.';
+
+  @override
+  String get pairingEmptyRed => 'A piros fény egyenletesen ég vagy villog? Tartsd az Omit az iPhone-od közelében.';
+
+  @override
   String get pairingClosedCheckLight => 'Nincs fény? Nyomd meg egyszer a gombot a bekapcsoláshoz.';
 
   @override

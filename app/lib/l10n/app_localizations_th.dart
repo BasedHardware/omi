@@ -15859,6 +15859,15 @@ class AppLocalizationsTh extends AppLocalizations {
   String get pairingConnected => 'เชื่อมต่อแล้ว';
 
   @override
+  String get pairingEmptyWake => 'ไม่มีไฟ? กดปุ่มของ Omi หนึ่งครั้ง ยังไม่ติดอีก? ให้ชาร์จไฟ';
+
+  @override
+  String get pairingEmptyBlue => 'ไฟสีน้ำเงิน? ตัดการเชื่อมต่อ Omi ออกจากโทรศัพท์อีกเครื่องของคุณ';
+
+  @override
+  String get pairingEmptyRed => 'ไฟสีแดงค้างหรือกะพริบ? ถือ Omi ให้อยู่ใกล้ iPhone ของคุณ';
+
+  @override
   String get pairingClosedCheckLight => 'ไม่มีไฟใช่ไหม กดปุ่มหนึ่งครั้งเพื่อเปิดเครื่อง';
 
   @override

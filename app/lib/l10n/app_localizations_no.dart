@@ -15935,6 +15935,15 @@ class AppLocalizationsNo extends AppLocalizations {
   String get pairingConnected => 'Tilkoblet';
 
   @override
+  String get pairingEmptyWake => 'Ikke noe lys? Trykk én gang på Omis knapp. Fortsatt av? Lad det opp.';
+
+  @override
+  String get pairingEmptyBlue => 'Blått lys? Koble Omi fra den andre telefonen din.';
+
+  @override
+  String get pairingEmptyRed => 'Konstant eller blinkende rødt lys? Hold Omi tett inntil iPhone-en din.';
+
+  @override
   String get pairingClosedCheckLight => 'Ikke noe lys? Trykk én gang på knappen for å slå den på.';
 
   @override

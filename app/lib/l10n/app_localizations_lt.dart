@@ -15956,6 +15956,15 @@ class AppLocalizationsLt extends AppLocalizations {
   String get pairingConnected => 'Prijungta';
 
   @override
+  String get pairingEmptyWake => 'Nėra šviesos? Vieną kartą paspauskite Omi mygtuką. Vis tiek neįsijungia? Įkraukite.';
+
+  @override
+  String get pairingEmptyBlue => 'Mėlyna šviesa? Atjunkite Omi nuo kito telefono.';
+
+  @override
+  String get pairingEmptyRed => 'Nepertraukiama arba mirksinti raudona šviesa? Laikykite Omi arti savo iPhone.';
+
+  @override
   String get pairingClosedCheckLight => 'Nešviečia? Vieną kartą paspauskite mygtuką, kad įjungtumėte.';
 
   @override

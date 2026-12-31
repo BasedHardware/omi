@@ -15982,6 +15982,15 @@ class AppLocalizationsRu extends AppLocalizations {
   String get pairingConnected => 'Подключено';
 
   @override
+  String get pairingEmptyWake => 'Нет света? Нажмите кнопку Omi один раз. Всё ещё выключен? Зарядите кулон.';
+
+  @override
+  String get pairingEmptyBlue => 'Синий индикатор? Отключите Omi от другого телефона.';
+
+  @override
+  String get pairingEmptyRed => 'Горит или мигает красный индикатор? Поднесите Omi вплотную к iPhone.';
+
+  @override
   String get pairingClosedCheckLight => 'Индикатор не горит? Нажмите кнопку один раз, чтобы включить устройство.';
 
   @override

@@ -15698,6 +15698,15 @@ class AppLocalizationsKo extends AppLocalizations {
   String get pairingConnected => '연결됨';
 
   @override
+  String get pairingEmptyWake => '불이 들어오지 않나요? Omi 버튼을 한 번 눌러 보세요. 여전히 꺼져 있나요? 충전해 주세요.';
+
+  @override
+  String get pairingEmptyBlue => '파란색 불이 들어오나요? 다른 휴대전화에서 Omi의 연결을 해제하세요.';
+
+  @override
+  String get pairingEmptyRed => '빨간색 불이 계속 켜져 있거나 깜빡이나요? Omi를 iPhone 가까이에 두세요.';
+
+  @override
   String get pairingClosedCheckLight => '불이 꺼져 있나요? 버튼을 한 번 눌러 켜세요.';
 
   @override

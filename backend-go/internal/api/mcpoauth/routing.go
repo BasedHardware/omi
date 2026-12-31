@@ -1,7 +1,5 @@
 package mcpoauth
 
-import "strings"
-
 // Routing records one atomic decision for a POST. Only fixed labels and
 // generated tool names may reach telemetry. Arguments and IDs are never labels.
 type Routing struct {
@@ -39,13 +37,7 @@ func HostedRouter(vector, searchForward bool) (func([]byte) Routing, error) {
 
 func (r registry) routeMessage(m object, vector, searchForward bool) Routing {
 	switch method := str(m, "method"); method {
-	case "initialize", "server/discover":
-		// ChatGPT learns here that it can subscribe to the pendant button. Only Python serves events.
-		if strings.HasPrefix(clientName(m), "openai-mcp") {
-			return Routing{Forward: true, Tool: method, Reason: "python_events"}
-		}
-		return Routing{Tool: method, Reason: "protocol"}
-	case "tools/list", "ping", "notifications/initialized":
+	case "initialize", "server/discover", "events/list", "tools/list", "ping", "notifications/initialized":
 		return Routing{Tool: method, Reason: "protocol"}
 	case "tools/call":
 		name := str(valueOrZero[object](m["params"]), "name")
@@ -69,12 +61,4 @@ func (r registry) routeMessage(m object, vector, searchForward bool) Routing {
 	default:
 		return Routing{Forward: true, Tool: "unknown", Reason: "unknown_method"}
 	}
-}
-
-func clientName(m object) string {
-	params := valueOrZero[object](m["params"])
-	if name := str(valueOrZero[object](params["clientInfo"]), "name"); name != "" {
-		return name
-	}
-	return str(valueOrZero[object](meta(m, "clientInfo")), "name")
 }

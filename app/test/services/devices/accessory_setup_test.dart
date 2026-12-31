@@ -715,13 +715,26 @@ void main() {
     });
   });
 
-  test('a closed picker counts its closes this session; other outcomes carry no count', () {
-    resetAccessoryPickerClosedCount();
+  test('session counts ordinary closes separately and bounds observed picker time and empty attempts', () {
+    final session = AccessoryPickerSession();
     const closed = AccessoryPick(AccessoryPickOutcome.cancelled);
-    expect(accessoryPickAnalytics(closed), {'outcome': 'cancelled', 'known': false, 'closed_count': 1});
-    expect(accessoryPickAnalytics(const AccessoryPick(AccessoryPickOutcome.unavailable, error: 'unsupported')),
-        {'outcome': 'unavailable', 'known': false, 'error': 'unsupported'});
-    expect(accessoryPickAnalytics(closed)['closed_count'], 2);
-    expect(accessoryPickAnalytics(closed)['closed_count'], 3);
+    const empty = AccessoryPick(AccessoryPickOutcome.cancelled, discovery: AccessoryDiscovery(filtered: true));
+    expect(session.record(closed, Duration.zero), {
+      'outcome': 'cancelled',
+      'known': false,
+      'closed_count': 1,
+      'empty_attempt_count': 0,
+    });
+    expect(session.record(const AccessoryPick(AccessoryPickOutcome.unavailable), Duration.zero),
+        isNot(contains('closed_count')));
+    final first = session.record(empty, const Duration(milliseconds: 1234));
+    expect(first['duration_ms'], 1234);
+    expect(first['closed_count'], 2);
+    expect(first['empty_attempt_count'], 1);
+    expect(session.record(empty, const Duration(hours: 1))['duration_ms'], 300000);
+    for (var i = 0; i < 55; i++) {
+      session.record(empty, Duration.zero);
+    }
+    expect(session.emptyAttempts, 50);
   });
 }

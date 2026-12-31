@@ -8,9 +8,8 @@ import (
 
 // The statuses the unit answers with. A family may not import net/http.
 const (
-	statusForbidden = 403
-	statusNotFound  = 404
-	statusInternal  = 500
+	statusNotFound = 404
+	statusInternal = 500
 )
 
 // The reasons this unit emits besides the shell's own. A reason is the closed label of a

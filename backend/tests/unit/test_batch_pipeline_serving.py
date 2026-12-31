@@ -133,6 +133,7 @@ def _record_loops(monkeypatch, serving):
         '_supervise_held_dead_letters',
         '_supervise_artifact_cleanup',
         '_supervise_archive_followup',
+        '_supervise_staging_reap',
         '_supervise_fresh_guard',
         '_supervise_followup_recent',
         '_supervise_backlog_heartbeat',
@@ -169,7 +170,30 @@ async def test_serving_off_starts_record_drain_artifact_cleanup_and_archive_foll
         await asyncio.wait_for(drained.wait(), timeout=5)
     finally:
         await serving.stop_serving(runtime)
-    assert started == ['_supervise_artifact_cleanup', '_supervise_archive_followup']
+    assert started == ['_supervise_artifact_cleanup', '_supervise_archive_followup', '_supervise_staging_reap']
+
+
+@pytest.mark.asyncio
+async def test_residual_staging_reap_skips_followers_and_retries(monkeypatch):
+    from utils.batch_pipeline import serving
+
+    stop = asyncio.Event()
+    service = Serving(MemoryStore(), reap_staging=Mock(side_effect=[TimeoutError(), None]))
+    monkeypatch.setattr(serving, 'current_stage', lambda: 'prod')
+    monkeypatch.setattr(serving, 'serving_for_stage', lambda _: service)
+    lease = Mock()
+    lease.acquire.side_effect = [False, True, True]
+    monkeypatch.setattr(serving, 'LeaderLease', Mock(return_value=lease))
+
+    async def tick(*_):
+        if lease.acquire.call_count == 3:
+            stop.set()
+
+    monkeypatch.setattr(serving, 'wait_for_event', tick)
+    await asyncio.wait_for(serving._supervise_staging_reap(stop), timeout=5)
+    serving.LeaderLease.assert_called_once_with(service.store, serving.STAGING_REAP, ttl_seconds=60)
+    assert service.reap_staging.call_count == 2
+    assert service.reap_staging.call_args.args[0] is service.store
 
 
 @pytest.mark.asyncio

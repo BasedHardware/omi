@@ -16013,6 +16013,15 @@ class AppLocalizationsCa extends AppLocalizations {
   String get pairingConnected => 'Connectat';
 
   @override
+  String get pairingEmptyWake => 'No hi ha llum? Premeu el botó d\'Omi una vegada. Encara està apagat? Carregueu-lo.';
+
+  @override
+  String get pairingEmptyBlue => 'Llum blava? Desconnecteu Omi del vostre altre telèfon.';
+
+  @override
+  String get pairingEmptyRed => 'Vermell fix o parpellejant? Manteniu Omi a prop del vostre iPhone.';
+
+  @override
   String get pairingClosedCheckLight => 'No hi ha llum? Prem el botó un cop per encendre\'l.';
 
   @override
