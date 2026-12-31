@@ -28,7 +28,6 @@ import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/analytics/registry/typed_events.dart';
 import 'package:omi/services/devices/discovery/native_bluetooth_discoverer.dart';
 import 'package:omi/services/services.dart';
-import 'package:omi/utils/audio/foreground.dart';
 import 'package:omi/utils/debug_log_manager.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/analytics/product_telemetry.dart';
@@ -344,7 +343,7 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
     );
     try {
       await FlutterForegroundTask.requestIgnoreBatteryOptimization();
-      var isAllowed = await ForegroundUtil().isIgnoringBatteryOptimizations;
+      var isAllowed = await FlutterForegroundTask.isIgnoringBatteryOptimizations;
       updateBackgroundPermission(isAllowed);
       _recordOnboardingPermission(
         permission: OnboardingPermissionResultPermission.backgroundActivity,
@@ -394,18 +393,6 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
       attempt.complete(ProductOutcome.failure, failure: ProductFailure.unknown);
       return (false, PermissionStatus.denied);
     }
-  }
-
-  // iOS-only: ask for "Always" so background location updates work during
-  // BGTask windows. Android relies on FOREGROUND_SERVICE_LOCATION instead and
-  // never asks for ACCESS_BACKGROUND_LOCATION (Play Store prominent-disclosure
-  // requirement).
-  Future<bool> alwaysAllowLocation() async {
-    if (!Platform.isIOS) return false;
-    PermissionStatus locationStatus = await Permission.locationAlways.request();
-    Logger.debug('alwaysAllowLocation permission status: $locationStatus');
-    updateLocationPermission(locationStatus.isGranted);
-    return locationStatus.isGranted;
   }
 
   Future askForMicrophonePermissions() async {

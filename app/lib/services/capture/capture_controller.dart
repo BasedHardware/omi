@@ -810,16 +810,6 @@ class CaptureController extends ChangeNotifier
     });
   }
 
-  Future<void> setHomeForegroundRequired(bool required) async {
-    await _sessionOwner?.setHomeForegroundRequired(required);
-  }
-
-  Future<void> _setCaptureForegroundRequired(bool required) async {
-    final owner = _sessionOwner;
-    if (owner == null) return;
-    await owner.setForegroundRequired(required);
-  }
-
   bool get _calendarCaptureOwns => _capture.state.pendantOwns || _capture.state.callActive;
 
   void _syncCalendarGapTimer() {
@@ -3532,7 +3522,7 @@ class CaptureController extends ChangeNotifier
     unawaited(_setIngressAuthorized(false));
     _captureInstance?.dispose();
     _rollCaptureSession('disposed');
-    unawaited(_setCaptureForegroundRequired(false));
+    unawaited(_sessionOwner?.setForegroundRequired(false));
     _clearSessionLocation();
     _recordingTelemetry.complete(reason: 'pipeline_closed');
     _socket?.unsubscribe(this);
