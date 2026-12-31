@@ -11,6 +11,8 @@ Firestore.
 
 from contextlib import nullcontext
 from copy import deepcopy
+from unittest.mock import MagicMock
+from typing import cast
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -34,12 +36,13 @@ class Bucket(LocalBucket):
     """The local adapter plus the metadata a Cloud Storage copy carries, with an injectable copy failure."""
 
     def copy_blob(self, blob, destination_bucket, new_name, *args, **kwargs):
-        self.client.before_copy(blob.name)
+        client = cast('Storage', self.client)
+        client.before_copy(blob.name)
         blob.reload()
         copied = super().copy_blob(blob, destination_bucket, new_name, *args, **kwargs)
         copied.metadata = blob.metadata
         copied.patch()
-        self.client.copies.append((blob.name, new_name))
+        client.copies.append((blob.name, new_name))
         return copied
 
 
@@ -109,6 +112,7 @@ class World:
         self.rows[rid] = row | {'recording': True, 'claims': [claim], 'audio_files': [recorded]}
         self.rows[cid] = self._row(cid, offset, seconds) | {
             'v3_derived': True,
+            'transcript_segments': [dict(start=0, end=1, text='Synthetic', is_user=True)],
             'v3_recording_ids': [rid],
             'audio_files': [
                 {**recorded, 'id': f'{cid}-alias', 'recording_id': rid, 'recording_file_id': recorded['id']}
@@ -188,7 +192,13 @@ def world(monkeypatch, tmp_path):
         del rows[cid]
         deleted.add(cid)
 
-    monkeypatch.setattr(conversation_tombstones, 'is_deleted', lambda uid, cid: cid in deleted)
+    monkeypatch.setattr(conversation_tombstones, 'is_deleted', lambda uid, cid, **kw: cid in deleted)
+    monkeypatch.setattr(merge.media_disclosure, 'get_firestore_client', lambda: MagicMock())
+    monkeypatch.setattr(
+        merge.media_disclosure,
+        '_load',
+        lambda client, user, ids: {rid: (dict(rows[rid], updated_at=AT), rid in deleted) for rid in ids},
+    )
 
     monkeypatch.setattr(merge, '_delete_conversation_and_related_data', delete_source)
     monkeypatch.setattr(

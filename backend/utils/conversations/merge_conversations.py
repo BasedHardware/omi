@@ -31,7 +31,7 @@ from google.api_core import exceptions as google_exceptions
 import database.conversations as conversations_db
 from database.record_audio import fence_record_audio_removal
 from database import conversation_tombstones, conversations_v3_backfill_runs, merged_sources
-from database.conversation_merge_policy import TARGET_JOB, UploadPending, source_has_merge_receipt
+from database.conversation_merge_policy import TARGET_JOB, UploadPending, source_has_merge_receipt, unsafe_speech
 from database._client import db as firestore_db
 from database.go_conversation_purge import GO_SESSION_BINDING, merged_cloud_sync
 from database.kept_originals import merged_by_hand as _merged_by_hand, record_destination
@@ -56,7 +56,7 @@ from utils.conversations.merge_skipped_audio import (
     stored_chunk_pcm,
 )
 from utils.conversations.projection_payload import omit_null_processing_state
-from utils.conversations import lifecycle as lifecycle_service, merge_steps
+from utils.conversations import lifecycle as lifecycle_service, merge_steps, media_disclosure, merge_speech
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.smart_merge_audit import record_survivor_deleted
 from utils.speech_profile_deletion import delete_voice_samples_taught_from
@@ -192,6 +192,9 @@ def validate_merge_compatibility(
         if conv.get("deleted"):
             return False, "Cannot merge a deleted conversation.", None
 
+    if len(conversations) > 100 or len(conv_ids) != len(conversations) or any(unsafe_speech(c) for c in conversations):
+        return False, "Conversation unavailable for merge.", None
+
     if any(source_has_merge_receipt(conv) for conv in conversations):
         return False, "A conversation is already incorporated into a merged result.", None
 
@@ -247,6 +250,22 @@ def _joined_sources(conversations: List[Dict]) -> List[str]:
     return list(ids)[:_MAX_JOINED_IDS]
 
 
+def _checked_inputs(uid: str, ids: List[str]) -> List[Dict]:
+    if not 2 <= len(ids) <= 100 or len(set(ids)) != len(ids):
+        raise ValueError('Invalid merge inputs')
+    rows = []
+    for cid in ids:
+        row = read_product_conversation(conversations_db.get_conversation, uid, cid)
+        if not row or row.get('id') != cid or row.get('owner_uid', uid) != uid or source_has_merge_receipt(row):
+            raise ValueError('Merge source unavailable')
+        if not python_owns_finalization(row):
+            raise FinalizationOwnedElsewhere()
+        if not media_disclosure.mergeable(uid, row) or conversation_tombstones.is_deleted(uid, cid, live_only=True):
+            raise ValueError('Merge source unavailable')
+        rows.append(row)
+    return rows
+
+
 def perform_merge_async(
     uid: str,
     conversation_ids: List[str],
@@ -284,42 +303,16 @@ def perform_merge_async(
     step = functools.partial(merge_steps.run_step, uid, checkpoint if merge_job_id else None)
     new_conversation_id: Optional[str] = None
     failure_phase = MergeFailurePhase.BEFORE_SOURCE_DELETION
+    checking_inputs = True
     making_summary = False
     try:
         checkpoint()
-        # 1. Fetch all source conversations
-        conversations = []
-        for conv_id in conversation_ids:
-            conv = read_product_conversation(conversations_db.get_conversation, uid, conv_id)
-            if conv:
-                if not python_owns_finalization(conv):
-                    raise FinalizationOwnedElsewhere()
-                conversations.append(conv)
-
-        if len(conversations) < 2:
-            logger.error(f"Merge failed: Not enough conversations found for uid={uid}")
-            checkpoint() if merge_job_id else _handle_merge_failure(uid, conversation_ids)
-            return
-
-        unique_conv_ids = {conv.get("id") for conv in conversations if conv.get("id")}
-        if len(unique_conv_ids) < 2 or len(conversations) != len(unique_conv_ids):
-            logger.error(f"Merge failed: Duplicate or insufficient unique conversations found for uid={uid}")
-            checkpoint() if merge_job_id else _handle_merge_failure(uid, conversation_ids)
-            return
-
-        # A source can be soft-deleted between admission (validate_merge_compatibility
-        # at the endpoint) and this background re-fetch — the delete-vs-merge race. Re-check
-        # here, before reading any content: merging a tombstone would resurrect its deleted
-        # transcript/photos/audio into a new visible conversation. Abort rather than merge.
-        if any(conv.get("deleted") for conv in conversations):
-            logger.error(f"Merge aborted: a source was deleted after admission uid={uid}")
-            checkpoint() if merge_job_id else _handle_merge_failure(uid, conversation_ids)
-            return
-
-        if any(source_has_merge_receipt(conv) for conv in conversations):
-            logger.error(f"Merge aborted: a source was already incorporated into another target uid={uid}")
-            checkpoint() if merge_job_id else _handle_merge_failure(uid, conversation_ids)
-            return
+        conversations = _checked_inputs(uid, conversation_ids)
+        originals = {row['id']: row for row in conversations}
+        details = {}
+        if merge_job_id:
+            for row in conversations:
+                details[row['id']] = merge_speech.detail(row)
 
         # Normalise timestamp fields once so the sort key, max() reducer,
         # .isoformat() metadata, and _merge_transcript_segments arithmetic
@@ -335,6 +328,37 @@ def perform_merge_async(
 
         # 2. Merge raw data
         merged_segments, segment_placements = _merge_transcript_segments_with_placements(sorted_convs)
+        # Validate the metadata that will actually be persisted before the first copy.
+        merge_metadata = {
+            "merged_at": datetime.now(timezone.utc).isoformat(),
+            "source_conversation_ids": conversation_ids,
+            "earlier_source_ids": _earlier_sources(sorted_convs),
+            "joined_source_ids": _joined_sources(sorted_convs),
+            "source_details": [
+                details.get(c["id"])
+                or {
+                    "id": c["id"],
+                    "started_at": c.get("started_at").isoformat() if c.get("started_at") else None,
+                    "finished_at": c.get("finished_at").isoformat() if c.get("finished_at") else None,
+                    "source": c.get("source", "unknown"),
+                }
+                for c in sorted_convs
+            ],
+        }
+
+        if merge_job_id:
+            merge_speech.verify_placements(sorted_convs, merged_segments, segment_placements, details)
+            merge_speech.leaves(
+                dict(
+                    id=merge_target_id,
+                    started_at=sorted_convs[0]['started_at'],
+                    finished_at=_resolve_merged_finished_at(sorted_convs),
+                    external_data={'merge_metadata': merge_metadata},
+                    v3_recording_ids=any(c.get('v3_recording_ids') for c in conversations),
+                    **{TARGET_JOB: merge_job_id},
+                )
+            )
+        checking_inputs = False
         merged_photos = _collect_all_photos(uid, sorted_convs)
 
         # 3. Generate new conversation ID and copy audio chunks
@@ -419,23 +443,6 @@ def perform_merge_async(
         # from the same known device.
         client_device_id, client_platform = _shared_client_device_provenance(sorted_convs)
 
-        # 5. Create merge metadata
-        merge_metadata = {
-            "merged_at": datetime.now(timezone.utc).isoformat(),
-            "source_conversation_ids": conversation_ids,
-            "earlier_source_ids": _earlier_sources(sorted_convs),
-            "joined_source_ids": _joined_sources(sorted_convs),
-            "source_details": [
-                {
-                    "id": c["id"],
-                    "started_at": c.get("started_at").isoformat() if c.get("started_at") else None,
-                    "finished_at": c.get("finished_at").isoformat() if c.get("finished_at") else None,
-                    "source": c.get("source", "unknown"),
-                }
-                for c in sorted_convs
-            ],
-        }
-
         # 6. Create new conversation object
         new_conversation = Conversation(
             id=new_conversation_id,
@@ -488,6 +495,15 @@ def perform_merge_async(
             merged_stub[PLACEMENT_RUN_FIELD] = placement_run
         if merge_job_id is not None:
             merged_stub[TARGET_JOB] = merge_job_id
+        # No input revision certifies the newly assembled transcript or its batch scopes.
+        if any(
+            c.get('sync_live_target') is False
+            or c.get('sync_content_revision')
+            or c.get('has_sync_speech')
+            or media_disclosure.copies.has_sync(c)
+            for c in sorted_convs
+        ):
+            merged_stub['sync_live_target'] = False
         step(lifecycle_service.create_processing_conversation, uid, merged_stub)
 
         # Build the conversation-level playback artifact for the merged conversation.
@@ -542,6 +558,24 @@ def perform_merge_async(
             for cid, paths in packs_before_copy.items()
         ):
             raise RuntimeError('source audio arrived after the merge copied it')
+        checking_inputs = True
+        fresh = _checked_inputs(uid, conversation_ids)
+        for row in fresh:
+            original = originals[row['id']]
+            if any(
+                row.get(key) != original.get(key)
+                for key in (
+                    'started_at',
+                    'finished_at',
+                    'v3_recording_ids',
+                    'v3_derived',
+                    'transcript_segments',
+                    'sync_content_revision',
+                    'sync_live_target',
+                    'has_sync_speech',
+                )
+            ) or merge_speech.metadata(row) != merge_speech.metadata(original):
+                raise ValueError('Merge source changed')
         checkpoint('source_retraction')
         if step(
             transfer,
@@ -555,6 +589,7 @@ def perform_merge_async(
             # Undo receipts now name the merged record. Recovery must retain it.
             failure_phase = MergeFailurePhase.SOURCE_DELETION_STARTED
 
+        checking_inputs = False
         # Before the held effects write its tasks, so that they repeat none of the owner's. Twice: a source can hold
         # a task equal to one that only a later source brings.
         for conv in sorted_convs * 2:
@@ -628,7 +663,7 @@ def perform_merge_async(
             # Recovery alone owns rollback of durable claims. A stale worker
             # must never complete sources belonging to a newer lease/job.
             merge_steps.report(e, 'recovery_pending')
-            if making_summary or isinstance(e, SkippedAudioNotCovered):
+            if checking_inputs or making_summary or isinstance(e, SkippedAudioNotCovered):
                 _release_stopped_merge(merge_job_id, merge_lease_epoch)
             return False
         logger.error(f"Merge failed with exception: {e}")

@@ -232,10 +232,16 @@ def test_perform_merge_copies_skip_existing(monkeypatch):
 
 
 def test_merge_keeps_every_source_when_audio_arrives_after_the_copy(monkeypatch):
-    from datetime import datetime, timezone
+    from datetime import datetime, timedelta, timezone
 
     now = datetime.now(timezone.utc)
-    base = {'created_at': now, 'started_at': now, 'finished_at': now, 'source': 'omi', 'transcript_segments': []}
+    base = {
+        'created_at': now,
+        'started_at': now,
+        'finished_at': now + timedelta(seconds=10),
+        'source': 'omi',
+        'transcript_segments': [],
+    }
     paths = {'conv_a': {'first'}, 'conv_b': set()}
     deleted = []
 
@@ -256,7 +262,12 @@ def test_merge_keeps_every_source_when_audio_arrives_after_the_copy(monkeypatch)
 
     def perform():
         return merge.perform_merge_async(
-            'u1', ['conv_a', 'conv_b'], reprocess=False, merge_job_id='merge-1', enforce_audio=True
+            'u1',
+            ['conv_a', 'conv_b'],
+            reprocess=False,
+            merge_job_id='merge-1',
+            merge_target_id='merged',
+            enforce_audio=True,
         )
 
     assert perform() is False  # Recovery removes the target and releases the sources.
