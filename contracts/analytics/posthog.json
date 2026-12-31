@@ -3181,14 +3181,14 @@
    "purpose": "debug"
   },
   "Recording Upload Failed": {
-   "est_events_per_day": 208686,
+   "est_events_per_day": 33971,
    "identified": true,
    "purpose": "debug",
    "reader": [
     "grafana:device-signals",
     "aU3qFtY1"
    ],
-   "note": "Refreshed from 2026-12-05 posthog-spend/current.md: 4,848 stored/day at 2.0% = 242,400 raw/day."
+   "note": "SCA-5516 full-adoption estimate. Replay Dec 24-30 UTC at 2%, scaled to raw daily volume, using SDK sessions as a proxy for process restarts. PostHog retains up to five reports per failure class and server code per account per UTC day in each process. Counts are capped diagnostics. The uploader and collector are unchanged."
   },
   "Recording Upload Started": {
    "est_events_per_day": 3646571,
@@ -4251,14 +4251,15 @@
    "identified": true
   },
   "desktop_health_event": {
-   "est_events_per_day": 176400,
+   "est_events_per_day": 66829,
    "identified": true,
    "purpose": "debug",
    "reader": [
     "x8kWRnFm",
     "web/admin/lib/response-reliability.ts",
     "web/admin/lib/telemetry/fallback-triage.ts"
-   ]
+   ],
+   "note": "SCA-5516 full-adoption estimate. Replay Dec 24-30 UTC at 2%, scaled to raw daily volume, using SDK sessions as a proxy for process restarts. Count repeated silent_mic recovered/degraded transitions once per account, UTC hour, from, to, reason and outcome in each process. Exhausted fallback and voice rows are unchanged."
   },
   "fallback_triggered": {
    "est_events_per_day": 6985,

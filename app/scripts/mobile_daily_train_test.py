@@ -2128,7 +2128,7 @@ class AndroidTests(unittest.TestCase):
                 with self.assertRaisesRegex(train.TrainError, "completed-build canary prune"):
                     train.run_android(dry_run=False, release_date="2026-10-06")
         sync.assert_has_calls([
-            call(["1340"], platform="android", dry_run=False, preserve_existing=True),
+            call(["1340"], platform="android", dry_run=False, preserve_existing=False),
             call([], platform="android", dry_run=False),
         ])
         client.edits().tracks().update.assert_called_once()
@@ -2140,8 +2140,9 @@ class AndroidTests(unittest.TestCase):
         tracks = {"internal": self.internal, "alpha": self.alpha, "production": {"track": "production", "releases": [halted]}}
         with patch.object(promote, "play_edit", return_value=(client, "edit")), patch.object(
             promote, "play_track", side_effect=lambda c, e, name: tracks[name]
-        ):
+        ), patch.object(train, "_sync_canary_builds", return_value=True) as sync:
             summary = train.run_android(dry_run=False, release_date="2026-10-06")
+        sync.assert_called_once_with(["1340"], platform="android", dry_run=False, preserve_existing=False)
         self.assertEqual(summary, "android=staged-halted 1.0.554 1340")
         client.edits().tracks().update.assert_not_called()
 
@@ -3456,7 +3457,9 @@ class AndroidAutomaticReviewTests(unittest.TestCase):
         self.production["releases"][-1]["status"] = "halted"
         self.assertIn("staged-halted", self.run_train())
         self.production["releases"].append({"name": "1.0.555", "versionCodes": ["1350"], "status": "draft"})
-        self.assertIn("multiple staged or draft", self.run_train())
+        with patch.object(train, "_sync_canary_builds", return_value=True) as sync:
+            self.assertIn("multiple staged or draft", self.run_train())
+        sync.assert_called_once_with(["1340"], platform="android", dry_run=False, preserve_existing=True)
         self.client.edits().tracks().update.assert_not_called()
 
     def test_foreign_draft_stays_parked(self):
@@ -3881,7 +3884,7 @@ class AndroidAutomaticReviewTests(unittest.TestCase):
             result = train.run_android(dry_run=False, release_date="2026-10-06", advance_only=True)
             self.assertIn("1698 @10%", result)
             gate.assert_called_once_with("android", build="1698", stage="admit")
-            sync.assert_called_once_with(["1698"], platform="android", dry_run=False, preserve_existing=True)
+            sync.assert_called_once_with(["1698"], platform="android", dry_run=False, preserve_existing=False)
             update = self.client.edits().tracks().update
             self.assertEqual(update.call_args.kwargs["body"]["releases"][0]["userFraction"], 0.10)
 
@@ -3894,7 +3897,7 @@ class AndroidAutomaticReviewTests(unittest.TestCase):
                     result = train.run_android(dry_run=False, release_date="2026-10-06", advance_only=True)
                     self.assertIn("1698 @10% held on release health (thin sample)", result)
                     gate.assert_called_once_with("android", build="1698", stage="hop")
-                    sync.assert_called_once_with(["1698"], platform="android", dry_run=False, preserve_existing=True)
+                    sync.assert_called_once_with(["1698"], platform="android", dry_run=False, preserve_existing=False)
                     update.assert_not_called()
 
     def test_later_fraction_observes_a_full_window_after_delayed_publication(self):

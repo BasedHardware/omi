@@ -2217,7 +2217,14 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
         # Seed telemetry even when the rollout is parked. A PostHog failure
         # is logged by the sync and must not stop the watch or the auto-brake.
         if len(codes) == 1 and current is not None and 0 < current < 1:
-            _sync_canary_builds(codes, platform="android", dry_run=dry_run, preserve_existing=True)
+            # The sole staged Play release is authoritative, even when halted.
+            # Appending forever keeps a superseded build's health denominators
+            # at full volume. Preserve other entries on ambiguous track reads.
+            ambiguous = any(
+                release is not staged and release.get("status") != "completed"
+                for release in _releases(production, "production")
+            )
+            _sync_canary_builds(codes, platform="android", dry_run=dry_run, preserve_existing=ambiguous)
     retained_base = ()
     if automatic_review:
         releases = _releases(production, "production")
