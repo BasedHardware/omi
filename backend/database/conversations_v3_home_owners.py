@@ -73,6 +73,15 @@ class NeighbourUpdates:
             size -= cost
         return bool(self.fitted)
 
+    def refilter(self, rows, existing, now, *, exclude=()):
+        if not self.all:
+            return
+        from utils.conversations.v3.visibility import neighbour_patches
+
+        allowed = neighbour_patches(rows, existing, now, exclude=exclude)
+        self.all = allowed
+        self.fitted = {cid: allowed[cid] for cid in self.fitted if cid in allowed}
+
     def keep_pending(self, wakes, rows, recordings, now):
         if len(self.fitted) < len(self.all):
             for row in rows:

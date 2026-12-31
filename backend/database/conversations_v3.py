@@ -3085,6 +3085,9 @@ def commit_projection(
                 if row['id'] in excluded
             ):
                 raise Conflict('source_changed')
+            if not retire:
+                neighbours.refilter(live, existing, now, exclude=settle)
+                patches = neighbours.fitted
             wakes = preview_wakes(live, recordings, now=now)
             neighbours.keep_pending(wakes, live, recordings, now)
         if omitted:

@@ -552,3 +552,40 @@ def test_omitting_deleted_full_card_reprojects_surviving_short_card_visibility(s
     stored_short = strict.rows[R[:-1] + ('short',)]
     assert stored_short['home_hidden'] is False
     assert stored_short[store.home_visibility_index.FIELD] is True
+
+
+def test_omitting_deleted_full_card_drops_unplanned_neighbour_hide_patch(strict, monkeypatch):
+    monkeypatch.setattr(visibility, 'home_lists_short', lambda: True)
+    monkeypatch.setattr(visibility, 'fragment_filter_enabled', lambda: True)
+    strict.rows[R] = dict(RECORDING)
+    strict.rows[MARKER[:-1] + ('full',)] = {'conversation_id': 'full'}
+    existing_short = {
+        'id': 'neighbour',
+        'v3_derived': True,
+        'status': 'completed',
+        'started_at': AT + timedelta(minutes=3),
+        'finished_at': AT + timedelta(minutes=3, seconds=20),
+        'home_hidden': False,
+        'home_hidden_reason': 'below_word_minimum',
+        store.home_visibility_index.FIELD: True,
+        'transcript_segments': [{'text': 'quick note'}],
+    }
+    strict.rows[R[:-1] + ('neighbour',)] = dict(existing_short)
+    full_row = card(
+        id='full',
+        v3_derived=True,
+        status='completed',
+        started_at=AT,
+        finished_at=AT + timedelta(minutes=2),
+        home_hidden=False,
+        home_hidden_reason='conversation',
+        transcript_segments=[{'text': ' '.join(f'word{i}' for i in range(40))}],
+    )
+    token = store.leases.acquire('synthetic', 'builder', firestore_client=strict)
+    source = {'id': 'r', **RECORDING, '_v3_revision': 1}
+    existing = {'neighbour': {**existing_short, '_v3_revision': 1}}
+    store.commit_projection('synthetic', token, {'r': source}, existing, [full_row], [], firestore_client=strict)
+    assert R[:-1] + ('full',) not in strict.rows
+    stored_neighbour = strict.rows[R[:-1] + ('neighbour',)]
+    assert stored_neighbour['home_hidden'] is False
+    assert stored_neighbour[store.home_visibility_index.FIELD] is True
