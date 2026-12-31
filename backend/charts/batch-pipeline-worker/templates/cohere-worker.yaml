@@ -69,7 +69,7 @@ spec:
             - {name: http, containerPort: 8080}
           env:
             {{- range $item := $shared }}
-            {{- if and (ne $item.name "SONIOX_API_KEY") (not (hasKey $override $item.name)) }}
+            {{- if and (not (hasSuffix "_API_KEY" $item.name)) (not (hasKey $override $item.name)) }}
             - {{ $item | toJson }}
             {{- end }}
             {{- end }}

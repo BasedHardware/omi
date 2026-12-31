@@ -36,7 +36,7 @@ def main():
     env = {
         key: value
         for key, value in os.environ.items()
-        if key not in {'HUGGINGFACE_TOKEN', 'ENCRYPTION_SECRET', 'SONIOX_API_KEY'}
+        if key not in {'HUGGINGFACE_TOKEN', 'ENCRYPTION_SECRET'} and not key.endswith('_API_KEY')
     }
     server = subprocess.Popen(['python3', '-m', 'diarizer.cohere2_vllm_server'], env=dict(env, HF_HUB_OFFLINE='1'))
     worker = None
