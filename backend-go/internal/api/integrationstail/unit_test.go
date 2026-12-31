@@ -1,6 +1,7 @@
 package integrationstail_test
 
 import (
+	"net/http"
 	"slices"
 	"testing"
 
@@ -54,7 +55,7 @@ func TestCalendarOnboarding(t *testing.T) {
 	}
 	for _, r := range u.Routes {
 		p := r.Policy
-		if r.Method != "POST" || p.Effect != apix.EffectMutation || p.Deletion != apix.GateEnforced ||
+		if r.Method != http.MethodPost || p.Effect != apix.EffectMutation || p.Deletion != apix.GateEnforced ||
 			p.AuthActivity != apix.AuthWithActivityHooks || p.MaxBodyBytes != apix.BodyNone {
 			t.Errorf("unexpected policy for %s", r.Pattern)
 		}
