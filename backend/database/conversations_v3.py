@@ -2606,6 +2606,9 @@ def commit_projection(
 ):
     """Commit derived rows and source claims; returns the ids of source recordings that kept moving.
 
+    On success, remove confirmed deleted targets from the caller's list so post-commit
+    work sees only surviving windows.
+
     ``retire`` (live re-derive only) maps a row id to the soft-retirement patch the final batch applies:
     its claims leave every loaded recording with the same commit that writes the rows absorbing them.
     ``removed_ids``, if supplied, receives only the backfill removals committed by the final batch.
@@ -2775,6 +2778,7 @@ def commit_projection(
     written_only = key == 'builder' and experiment(TOMBSTONE_CHECK_WRITTEN_ROWS_FLAG_KEY, uid)
     photo_marker = new_row_photo_marker_enabled()
     written_rows, skipped_rows = set(), set()
+    stopped = set()  # Only committed batches. The final transaction verifies their targets again.
     # Payloads are retained by reference for size-error attribution.
     staged = {}
     watch = collisions.CommitWatch(key, {**recordings, **existing}, lead=SOURCE_FENCE_FIELDS)
@@ -2861,18 +2865,63 @@ def commit_projection(
         tombstones = client.collection('users').document(uid).collection('deleted_conversations')
         patched = [*absorbed, *((patches.keys() | settle.keys()) if final else ())]
 
+        # Keep decisions local to this transaction attempt. Only the final batch clears pending.
+        omitted = set()
+        prior = stopped if final else set()
+        prior_rows = {
+            cid: snap.to_dict() or {}
+            for cid, snap in _projection_snapshots(client, coll, tx, sorted(prior), batch_reads=batch_reads)
+        }
+
         def refuse_deleted(ids):
-            ids = list(dict.fromkeys(ids))
-            gone = {
+            pending = {
                 cid
-                for cid, snapshot in _projection_snapshots(client, tombstones, tx, ids, batch_reads=batch_reads)
-                if snapshot.exists
+                for cid, plan in planned_cards.items()
+                if any(recordings.get(rid, {}).get('v3_pending') for rid in plan.get('v3_recording_ids') or ())
             }
+            ids = list(dict.fromkeys([*ids, *prior, *taken, *pending]))
+            gone = set()
+            for cid, marker in _projection_snapshots(client, tombstones, tx, ids, batch_reads=batch_reads):
+                current = prior_rows.get(cid, taken.get(cid, observed.get(cid, {})))
+                confirmed = policy.confirmed_target_deleted(current, marker)
+                if cid in prior:
+                    if not confirmed:
+                        raise Conflict('source_changed')
+                    continue
+                plan = planned_cards.get(cid)
+                if (
+                    cid in pending
+                    and not current
+                    and not marker.exists
+                    and any(
+                        claim.get('conversation_id') == cid
+                        for rid in plan.get('v3_recording_ids') or ()
+                        for claim in recordings.get(rid, {}).get('claims') or ()
+                    )
+                ):
+                    raise Conflict('source_changed')
+                if plan and not confirmed and (current.get('discarded') or current.get('sync_merged_into')):
+                    raise Conflict('target_exists')
+                if (
+                    confirmed
+                    and key == 'builder'
+                    and clear_pending
+                    and cid in pending
+                    and cid not in patched
+                    and not plan.get('_v3_absorbed')
+                ):
+                    omitted.add(cid)
+                elif marker.exists or (current.get('deleted') is True and plan and not plan.get('deleted')):
+                    gone.add(cid)
             if gone:
                 conflict = Conflict('target_deleted')
                 conflict.feeders = _deleted_feeders(gone, batch_rows, existing)
                 conflict.head = _deleted_head(gone, batch_rows, existing, recordings)
                 conflict.detail = _deleted_targets(gone, batch_rows, existing, recordings)
+                raise conflict
+            if taken.keys() - omitted:
+                conflict = Conflict('target_exists')
+                conflict.detail = _existing_targets(taken, batch_rows, recordings)
                 raise conflict
 
         new_ids = sorted({r['id'] for r in batch_rows} - existing.keys())
@@ -2882,10 +2931,6 @@ def commit_projection(
             if snapshot.exists
         }
         created = frozenset(new_ids)
-        if taken:
-            conflict = Conflict('target_exists')
-            conflict.detail = _existing_targets(taken, batch_rows, recordings)
-            raise conflict
         deleting = set()
         user = client.collection('users').document(uid)
         if final and remove:
@@ -3006,6 +3051,22 @@ def commit_projection(
                     if candidate is not None:
                         parts.add(row['id'])  # its transcript parts are written even when the row is not
             refuse_deleted([*(cid for cid, same in unchanged.items() if not same or cid in parts), *patched, *deleting])
+        staged['omitted'] = omitted
+        excluded = stopped | omitted
+        live = [row for row in rows if row['id'] not in excluded] if excluded else rows
+        wakes = deferred_wakes
+        if excluded and final:
+            if any(
+                (moved | batch_moved).intersection(row.get('v3_recording_ids') or ())
+                for row in rows
+                if row['id'] in excluded
+            ):
+                raise Conflict('source_changed')
+            wakes = preview_wakes(live, recordings, now=now)
+            neighbours.keep_pending(wakes, live, recordings, now)
+        if omitted:
+            batch_rows = [row for row in batch_rows if row['id'] not in omitted]
+            batch_prepared = [row for row in batch_prepared if row['id'] not in omitted]
         watch.phase('commit')
         holding = _hold_owed(lease, fresh_holds, now) if final and fresh_holds else {}
         if holding:
@@ -3093,7 +3154,7 @@ def commit_projection(
         replaced = (
             {r['id'] for r in batch_rows} | set(absorbed) | deleting | (retired | settle.keys() if final else set())
         )
-        rows_by_id = {row['id']: row for row in rows if row.get('id')}
+        rows_by_id = {row['id']: row for row in live if row.get('id')}
         stood_aside = 0
         for rid, recording in recordings.items():
             if recording.get(policy.OWNER_DELETED) or observed[rid].get(policy.OWNER_DELETED):
@@ -3149,6 +3210,11 @@ def commit_projection(
                 stood_aside += guard_patch(observed[rid], update, f'users/{uid}/conversations/{rid}')
                 update_if_changed(coll.document(rid), observed[rid], update)
                 continue
+            stopped_ids = []
+            if excluded:
+                stopped_ids = [
+                    row['id'] for row in rows if row['id'] in excluded and rid in (row.get('v3_recording_ids') or ())
+                ]
             claims = [c for c in recording.get('claims') or [] if c['conversation_id'] not in replaced]
             for row in batch_rows:
                 if rid not in row.get('v3_recording_ids', []) or row.get('deleted'):
@@ -3160,7 +3226,7 @@ def commit_projection(
             claims = unique_claims(claims)
             if original_claims_changed(observed[rid], claims):
                 raise Conflict('source_changed')
-            wake_at = deferred_wakes.get(rid) if final or not clear_pending else None
+            wake_at = wakes.get(rid) if final or not clear_pending else None
             existing_pending_at = recording.get('v3_pending_since')
             if not clear_pending and wake_at is not None and recording.get('v3_pending'):
                 wake_at = min(wake_at, existing_pending_at or wake_at)
@@ -3171,7 +3237,7 @@ def commit_projection(
                 # final batch commits, it keeps a durable obligation so an interrupted run is rebuilt
                 # by the ordinary builder (backfill's loader skips recordings).
                 'v3_pending': (
-                    rid in deferred_wakes
+                    rid in wakes
                     if final and clear_pending
                     else bool(wake_at or recording.get('v3_pending') or (recording.get('_v3_derive') and not final))
                 ),
@@ -3200,7 +3266,14 @@ def commit_projection(
                 # recording is done. It stays owed with its stored pending and purge fields, and its claims change
                 # only as the rows it already feeds change. Unchanged claims write nothing to the full document.
                 update = {'claims': claims}
-            if not recording.get('_v3_rederive_live'):
+            if stopped_ids and not recording.get(SIZE_HELD):
+                # Preserve custody. Only living windows may replace their own claims.
+                update.pop('v3_audio_purge_pending', None)
+                if claims == unique_claims(recording.get('claims') or []):
+                    update.pop('claims', None)
+                if final and observed[rid].get('v3_pending'):
+                    update['v3_target_deleted'] = stopped_ids
+            elif not recording.get('_v3_rederive_live'):
                 update.update(_source_quarantine_patch(recording, observed.get(rid), claims, rows_by_id, existing))
             conversation_headroom.make_space(tx, coll.document(rid), uid, observed[rid], update, lane=key)
             staged['recordings'][rid] = (observed.get(rid) or {}, update)
@@ -3222,7 +3295,9 @@ def commit_projection(
             **holding,
             'outline_cache': encrypted_cache,
             'open_id': (
-                open_ids[0] if open_ids else (lease.get('open_id') if lease.get('open_id') not in dropped else None)
+                open_ids[0]
+                if open_ids and open_ids[0] not in excluded
+                else (lease.get('open_id') if lease.get('open_id') not in dropped | excluded else None)
             ),
         }
         if final and bounded_pending_limit is not None:
@@ -3230,7 +3305,9 @@ def commit_projection(
             if lease.get('v3_bounded_pending_limit') != remembered_limit:
                 lease_update['v3_bounded_pending_limit'] = remembered_limit
         lease_update.update(
-            _unlocked_lease_update(lease, batch_rows, planned_unlocked, unlocked_page, key, clear_pending, final)
+            _unlocked_lease_update(
+                lease, batch_rows, planned_unlocked - excluded, unlocked_page, key, clear_pending, final
+            )
         )
         if skip_unchanged and write_equality.or_write(
             write_equality.same_outline_cache, uid, lease.get('outline_cache'), encrypted_cache
@@ -3329,6 +3406,9 @@ def commit_projection(
             else:
                 result = execute()
             observed, batch_moved, committed_prepared, skipped_ids, written, skipped, deleting = result
+            stopped.update(staged['omitted'])
+            if final and stopped:
+                metrics.safe_metric(lambda: metrics.TARGET_DELETED.inc(len(stopped)))
             card_trace.record_batch(uid, batch_rows, existing, watch.attempt, written=written, skipped=skipped_ids)
             report_written(batch_rows, written)
         except Conflict as conflict:
@@ -3359,7 +3439,7 @@ def commit_projection(
             removed_ids.update(deleting)
 
         for row, _encoded in batch:
-            if failure_transitions[row['id']]:
+            if row['id'] not in stopped and failure_transitions[row['id']]:
                 metrics.safe_metric(lambda row=row: metrics.terminal_failure(row.get('v3_process_failure_reason')))
                 summary_auto_retry_arm.arm_after_commit(uid, row, firestore_client=client)
         if index != len(batches) - 1:
@@ -3419,7 +3499,8 @@ def commit_projection(
                     collisions.FIELDS_KEY: collisions.fingerprint(current),
                     **({'_v3_fence': source_fence(current)} if recordings[rid].get('_v3_fence') is not None else {}),
                 }
-            for (raw, _), encoded in zip(batch, committed_prepared):
+            kept = (raw for raw, _ in batch if raw['id'] not in stopped)
+            for raw, encoded in zip(kept, committed_prepared):
                 if raw['id'] in skipped_ids:
                     continue  # The next batch fences this row at its original revision.
                 snapshot = coll.document(raw['id']).get()
@@ -3450,6 +3531,9 @@ def commit_projection(
                         '_v3_revision': snapshot.update_time,
                         collisions.FIELDS_KEY: collisions.fingerprint(current),
                     }
+    if stopped:
+        # Downstream summary dispatch and visibility reporting see only committed windows.
+        rows[:] = [row for row in rows if row['id'] not in stopped]
     metrics.projection_writes('commit_projection', len(written_rows), len(skipped_rows - written_rows))
     return moved
 
