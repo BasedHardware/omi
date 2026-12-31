@@ -64,10 +64,8 @@ class _PocketWakeStepState extends State<PocketWakeStep> with SingleTickerProvid
         label: l10n.continueButton,
         expand: true,
         maxLines: null,
-        onPressed: () {
-          OmiHaptics.selection();
-          widget.onNext();
-        },
+        haptic: OmiHaptic.medium,
+        onPressed: widget.onNext,
       ),
       const SizedBox(height: OmiSpacing.xxs),
       OmiButton.tertiary(
@@ -114,10 +112,8 @@ class _PocketWakeStepState extends State<PocketWakeStep> with SingleTickerProvid
           label: l10n.continueButton,
           expand: true,
           maxLines: null,
-          onPressed: () {
-            OmiHaptics.selection();
-            widget.onNext();
-          },
+          haptic: OmiHaptic.medium,
+          onPressed: widget.onNext,
         ),
         const SizedBox(height: 6),
         OmiButton.tertiary(

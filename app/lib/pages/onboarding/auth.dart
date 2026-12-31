@@ -195,10 +195,7 @@ class _AuthComponentState extends State<AuthComponent> {
             foregroundColor: OmiFresh.onNight,
             minimumSize: const Size.fromHeight(kMinInteractiveDimension),
           ),
-          onPressed: () {
-            OmiHaptics.selection();
-            unawaited(openOmiStoreFor(context, source: GetOmiDeviceClickedSource.authScreen));
-          },
+          onPressed: () => unawaited(openOmiStoreFor(context, source: GetOmiDeviceClickedSource.authScreen)),
           child: Text(
             context.l10n.freshNoOmiGetOne,
             textAlign: TextAlign.center,
@@ -235,7 +232,7 @@ class _SignInButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ElevatedButton(
         onPressed: () {
-          OmiHaptics.selection();
+          OmiHaptics.medium();
           onPressed();
         },
         style: ElevatedButton.styleFrom(

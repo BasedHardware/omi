@@ -65,14 +65,21 @@ class _PermissionPrimingStepState extends State<PermissionPrimingStep> {
 
   Future<void> _allow() async {
     if (_asking) return;
-    OmiHaptics.selection();
     if (_status == OmiPermissionStatus.granted) return _next();
+    final askingPermission = _status == OmiPermissionStatus.askable;
     setState(() => _asking = true);
-    final ask = _status == OmiPermissionStatus.askable ? _source.request(widget.permission) : openAppSettings();
+    final ask = askingPermission ? _source.request(widget.permission) : openAppSettings();
     // A failed ask never keeps the reader here: it moves on like a refusal.
     await Future<void>.value(ask).onError((e, _) {
       Logger.debug('Permission priming ask failed for ${widget.permission.name}: $e');
     });
+    if (askingPermission && mounted) {
+      try {
+        if (await _source.status(widget.permission) == OmiPermissionStatus.granted) {
+          unawaited(OmiHaptics.success());
+        }
+      } catch (_) {} // omi-ux-allow: silent-catch -- status check is only for confirmation haptic
+    }
     _next();
   }
 
@@ -103,6 +110,7 @@ class _PermissionPrimingStepState extends State<PermissionPrimingStep> {
             label: cta,
             expand: true,
             maxLines: null,
+            haptic: OmiHaptic.medium,
             isLoading: _asking,
             onPressed: _allow,
           ),
@@ -127,6 +135,7 @@ class _PermissionPrimingStepState extends State<PermissionPrimingStep> {
         label: cta,
         expand: true,
         maxLines: null,
+        haptic: OmiHaptic.medium,
         isLoading: _asking,
         onPressed: _allow,
       ),
