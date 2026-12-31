@@ -13018,7 +13018,7 @@
     "homeOfflineUpdated": "ಆಫ್‌ಲೈನ್ · {time} ನಲ್ಲಿ ನವೀಕರಣ ಮಾಡಲಾಗಿದೆ",
     "homeCouldNotRefreshUpdated": "ರಿಫ್ರೆಶ್ ಮಾಡಲಾಗಲಿಲ್ಲ · {time} ನಲ್ಲಿ ನವೀಕರಣ ಮಾಡಲಾಗಿದೆ",
     "homeLastUpdated": "ಕೊನೆಯ ನವೀಕರಣ {time}",
-    "pairingEmptyWake": "No light? Press Omi’s button once. Still off? Charge it.",
-    "pairingEmptyBlue": "Blue light? Disconnect Omi from the other phone.",
-    "pairingEmptyRed": "Steady or blinking red? Hold Omi next to your iPhone."
+    "pairingEmptyWake": "No light? Press Omi's button once. Still off? Charge it.",
+    "pairingEmptyBlue": "Blue light? Disconnect Omi from your other phone.",
+    "pairingEmptyRed": "Steady or blinking red? Hold Omi close to your iPhone."
 }

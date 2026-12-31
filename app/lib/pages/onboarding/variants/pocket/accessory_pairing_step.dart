@@ -149,6 +149,9 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
     final listing = _flow.choices.isNotEmpty && !connected;
     // Every listed device was removed: nothing runs, so offer the picker instead of "Looking for".
     final empty = phase == AccessoryPairingPhase.idle && !listing && _flow.choicesLoaded;
+    // Under "Your devices" a closed sheet (it never shows a listed device) is not a dead end.
+    final pickerClosed = phase == AccessoryPairingPhase.cancelled && !listing;
+    final nothingFound = pickerClosed && _flow.nothingFound;
     final String? status = switch (phase) {
       // The list's own header says what to do.
       AccessoryPairingPhase.idle when listing => null,
@@ -160,13 +163,11 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
       AccessoryPairingPhase.connecting when _flow.slow => l10n.pairingStillConnecting,
       AccessoryPairingPhase.connecting => l10n.pairingConnecting,
       AccessoryPairingPhase.connected => l10n.pairingConnected,
+      AccessoryPairingPhase.cancelled when nothingFound => null,
       AccessoryPairingPhase.cancelled => l10n.pairingPickerClosed,
       AccessoryPairingPhase.failed when listing && _flow.onListedDevice => null,
       AccessoryPairingPhase.failed => accessoryPairingFailureText(context, _flow.failure),
     };
-    // Under "Your devices" a closed sheet (it never shows a listed device) is not a dead end.
-    final pickerClosed = phase == AccessoryPairingPhase.cancelled && !listing;
-    final nothingFound = pickerClosed && _flow.nothingFound;
     final title = connected
         ? l10n.pairingReadyTitle
         // The sheet listed nothing: no Omi was on and in reach, which the checklist below is about.
@@ -183,17 +184,16 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
         )
       else
         OmiFreshHead(kicker: l10n.connect, title: title, titleKey: const Key('pairing_accessory_title')),
-      const SizedBox(height: OmiSpacing.sm),
-      if (status != null)
+      if (status != null) ...[
+        const SizedBox(height: OmiSpacing.sm),
         Semantics(
           liveRegion: true,
           container: true,
           excludeSemantics: pickerClosed,
           label: pickerClosed
               ? [
-                  if (nothingFound) title,
                   status,
-                  ...accessoryClosedChecks(context, nothingFound: nothingFound).map((check) => check.text),
+                  ...accessoryClosedChecks(context, nothingFound: false).map((check) => check.text),
                 ].join('\n')
               : null,
           child: Row(
@@ -213,10 +213,17 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
             ],
           ),
         ),
+      ],
     ];
-    // The announcement above reads these out with the status.
+    // With no subtitle, announce the title and tips on the checklist itself.
     final checklist = pickerClosed
-        ? ExcludeSemantics(
+        ? Semantics(
+            liveRegion: nothingFound,
+            container: nothingFound,
+            excludeSemantics: true,
+            label: nothingFound
+                ? [title, ...accessoryClosedChecks(context, nothingFound: true).map((check) => check.text)].join('\n')
+                : null,
             key: const Key('pairing_accessory_closed_checklist'),
             child: gate == null
                 ? AccessoryClosedChecklist(nothingFound: nothingFound)

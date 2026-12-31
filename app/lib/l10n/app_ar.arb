@@ -5544,7 +5544,7 @@
     "homeOfflineUpdated": "دون اتصال · تم التحديث {time}",
     "homeCouldNotRefreshUpdated": "تعذّر التحديث · تم التحديث {time}",
     "homeLastUpdated": "آخر تحديث {time}",
-    "pairingEmptyWake": "No light? Press Omi’s button once. Still off? Charge it.",
-    "pairingEmptyBlue": "Blue light? Disconnect Omi from the other phone.",
-    "pairingEmptyRed": "Steady or blinking red? Hold Omi next to your iPhone."
+    "pairingEmptyWake": "No light? Press Omi's button once. Still off? Charge it.",
+    "pairingEmptyBlue": "Blue light? Disconnect Omi from your other phone.",
+    "pairingEmptyRed": "Steady or blinking red? Hold Omi close to your iPhone."
 }

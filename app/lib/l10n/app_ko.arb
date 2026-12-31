@@ -5544,7 +5544,7 @@
     "homeOfflineUpdated": "오프라인 · {time} 업데이트됨",
     "homeCouldNotRefreshUpdated": "새로고침할 수 없음 · {time} 업데이트됨",
     "homeLastUpdated": "마지막 업데이트 {time}",
-    "pairingEmptyWake": "No light? Press Omi’s button once. Still off? Charge it.",
-    "pairingEmptyBlue": "Blue light? Disconnect Omi from the other phone.",
-    "pairingEmptyRed": "Steady or blinking red? Hold Omi next to your iPhone."
+    "pairingEmptyWake": "No light? Press Omi's button once. Still off? Charge it.",
+    "pairingEmptyBlue": "Blue light? Disconnect Omi from your other phone.",
+    "pairingEmptyRed": "Steady or blinking red? Hold Omi close to your iPhone."
 }

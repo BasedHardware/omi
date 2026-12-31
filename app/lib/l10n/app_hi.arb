@@ -5544,7 +5544,7 @@
     "homeOfflineUpdated": "ऑफ़लाइन · {time} को अपडेट किया गया",
     "homeCouldNotRefreshUpdated": "रीफ्रेश नहीं हो सका · {time} को अपडेट किया गया",
     "homeLastUpdated": "आखिरी बार {time} को अपडेट किया गया",
-    "pairingEmptyWake": "No light? Press Omi’s button once. Still off? Charge it.",
-    "pairingEmptyBlue": "Blue light? Disconnect Omi from the other phone.",
-    "pairingEmptyRed": "Steady or blinking red? Hold Omi next to your iPhone."
+    "pairingEmptyWake": "No light? Press Omi's button once. Still off? Charge it.",
+    "pairingEmptyBlue": "Blue light? Disconnect Omi from your other phone.",
+    "pairingEmptyRed": "Steady or blinking red? Hold Omi close to your iPhone."
 }

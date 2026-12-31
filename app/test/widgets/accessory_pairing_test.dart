@@ -100,6 +100,7 @@ void main() {
       await tester.tap(find.byKey(const Key('pairing_accessory_try_again')));
       await tester.pump();
       await tester.pump();
+      expect(find.text(_l10n.pairingPickerClosed), findsNothing);
       await tester.tap(find.text(_l10n.connectionGuide));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 600));
@@ -120,7 +121,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(find.text(_l10n.findDeviceNoneTitle), findsOneWidget);
-      expect(find.text(_l10n.pairingPickerClosed), findsOneWidget);
+      expect(find.text(_l10n.pairingPickerClosed), findsNothing);
       expect(find.byKey(const Key('pairing_accessory_closed_checklist')), findsOneWidget);
 
       await tester.tap(find.byKey(const Key('pairing_accessory_try_again')));
@@ -167,7 +168,7 @@ void main() {
       )));
       await tester.pump();
       await tester.pump();
-      final announcement = [_l10n.findDeviceNoneTitle, _l10n.pairingPickerClosed, ..._emptyChecklistLines].join('\n');
+      final announcement = [_l10n.findDeviceNoneTitle, ..._emptyChecklistLines].join('\n');
       final region = tester.getSemantics(find.bySemanticsLabel(announcement));
       expect(region.getSemanticsData().flagsCollection.isLiveRegion, isTrue);
       handle.dispose();

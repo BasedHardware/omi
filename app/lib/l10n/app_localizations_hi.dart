@@ -15917,13 +15917,13 @@ class AppLocalizationsHi extends AppLocalizations {
   String get pairingConnected => 'कनेक्ट हो गया';
 
   @override
-  String get pairingEmptyWake => 'No light? Press Omi’s button once. Still off? Charge it.';
+  String get pairingEmptyWake => 'No light? Press Omi\'s button once. Still off? Charge it.';
 
   @override
-  String get pairingEmptyBlue => 'Blue light? Disconnect Omi from the other phone.';
+  String get pairingEmptyBlue => 'Blue light? Disconnect Omi from your other phone.';
 
   @override
-  String get pairingEmptyRed => 'Steady or blinking red? Hold Omi next to your iPhone.';
+  String get pairingEmptyRed => 'Steady or blinking red? Hold Omi close to your iPhone.';
 
   @override
   String get pairingClosedCheckLight => 'कोई लाइट नहीं? इसे चालू करने के लिए बटन एक बार दबाएं।';

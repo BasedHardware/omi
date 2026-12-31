@@ -2,17 +2,17 @@
   "strings": [
     {
       "key": "pairingEmptyWake",
-      "en": "No light? Press Omi’s button once. Still off? Charge it.",
+      "en": "No light? Press Omi's button once. Still off? Charge it.",
       "description": "First check after the iPhone pairing sheet showed no devices. Omi is the pendant."
     },
     {
       "key": "pairingEmptyBlue",
-      "en": "Blue light? Disconnect Omi from the other phone.",
+      "en": "Blue light? Disconnect Omi from your other phone.",
       "description": "A blue light means the Omi pendant is already connected."
     },
     {
       "key": "pairingEmptyRed",
-      "en": "Steady or blinking red? Hold Omi next to your iPhone.",
+      "en": "Steady or blinking red? Hold Omi close to your iPhone.",
       "description": "Both red light patterns mean the Omi pendant is ready to pair."
     }
   ]

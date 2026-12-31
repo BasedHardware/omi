@@ -1,4 +1,4 @@
 {
-  "change": "Get help pairing your Omi when no devices appear and see previously paired devices after closing the pairing window.",
+  "change": "If your iPhone can’t find Omi, check the light for tips. You can also see devices you’ve connected before.",
   "platforms": ["ios"]
 }
