@@ -18,10 +18,10 @@ func TestExperimentCapture(t *testing.T) {
 		var body map[string]any
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			t.Error(err)
-			w.WriteHeader(400)
+			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		if r.URL.Path != "/capture/" || r.Method != "POST" || body["event"] != "$feature_flag_called" || body["distinct_id"] != "owner" || body["uuid"] != id || body["timestamp"] != at.Format(time.RFC3339) {
+		if r.URL.Path != "/capture/" || r.Method != http.MethodPost || body["event"] != "$feature_flag_called" || body["distinct_id"] != "owner" || body["uuid"] != id || body["timestamp"] != at.Format(time.RFC3339) {
 			t.Error("wrong exposure envelope")
 		}
 		props, ok := body["properties"].(map[string]any)
