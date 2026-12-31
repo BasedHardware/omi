@@ -3,7 +3,6 @@ import 'package:flutter/foundation.dart';
 import 'package:omi/backend/http/api/payment.dart' as payment_api;
 import 'package:omi/backend/schema/gen/payments_wire.g.dart' as wire;
 import 'package:omi/services/experiments/onboarding_paywall_hard_position.dart';
-import 'package:omi/services/retention_tuning.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 
 /// The onboarding paywall experiments the server assigns (`backend/utils/onboarding_paywall_tests.py`,
@@ -70,15 +69,12 @@ abstract final class TrialTerms {
 abstract final class OnboardingPaywallTests {
   /// Asks the server. [assign] (onboarding only) lets an active rule enroll an eligible reader; without
   /// it only a stored arm comes back. Null when it cannot be read.
-  static Future<OnboardingPaywallArms?> read({required bool assign}) async {
+  static Future<OnboardingPaywallArms?> read({required bool assign, bool termsOnly = false}) async {
     final override = debugRead;
     if (override != null) return override(assign: assign);
-    // Both arms need the same Connect-first cohort. A later rollback must still let an
-    // already paired reader check their hold without enrolling again.
-    final answer = await payment_api.getOnboardingPaywallTests(
-      assign: assign,
-      afterConnect: !assign || RetentionTuning.picks(RetentionKnob.onboardingConnectFirst),
-    );
+    // A trial page may still enroll for terms, but it is too late to move that paywall.
+    // Consent and hold reads advertise both positions even before remote tuning has loaded.
+    final answer = await payment_api.getOnboardingPaywallTests(assign: assign, paywallPlan: !termsOnly);
     return answer == null ? null : OnboardingPaywallArms.fromAnswer(answer);
   }
 

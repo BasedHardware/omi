@@ -312,6 +312,7 @@ class _DeviceGateFlowState extends State<DeviceGateFlow> {
           onUseDifferentAccount: widget.onUseDifferentAccount,
           onAlreadyFinished: widget.onAlreadyFinished,
           onBack: _step == DeviceGateFlowStep.connect ? _goBack : null,
+          connectFirstByPlan: widget.pairingRequiredForOffer,
           mayLeave: _step == DeviceGateFlowStep.training || _pairedHere,
           readStanding: widget.readStanding,
         );

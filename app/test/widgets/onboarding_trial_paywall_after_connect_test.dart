@@ -409,7 +409,6 @@ Future<_World> _launch(
   SharedPreferences.setMockInitialValues({});
   await SharedPreferencesUtil.init();
   SharedPreferencesUtil().uid = uid;
-  if (world.server.plan == _hardAfterConnect) RetentionTuning.apply({'onboarding_connect_first': 100});
   SharedPreferencesUtil().aiConsentGiven = consent;
   SharedPreferencesUtil().onboardingCompleted = false;
   if (step != null) await SharedPreferencesUtil().saveInt(_resumeKey(uid), step);
@@ -1455,6 +1454,19 @@ void main() {
       await _settle(tester);
       expect(close, findsOneWidget);
       expect(world.server.asks.last, isFalse);
+    });
+
+    testWidgets('hard_after_connect: an unanswered offer reopens even after training', (tester) async {
+      final world = await atDeviceGate(tester);
+      tester.widget<DeviceGateStep>(find.byType(DeviceGateStep)).onDone(true);
+      await _settle(tester);
+      world.usage.addPendingCode('OMI-TEST-CODE');
+      await _close(tester, false);
+      expect(world.stored(_paywallKey), 'presented');
+      expect(DeviceGateFlow.savedStep(world.uid)!.index, greaterThan(DeviceGateFlowStep.training.index));
+      await _relaunch(tester, world);
+      expect(find.byType(TrialPaywallPage), findsOneWidget);
+      expect(close, findsNothing);
     });
 
     testWidgets('hard_after_connect: an allowed skip never starts a hold, even on relaunch', (tester) async {

@@ -8,8 +8,9 @@ arm.
 
 David Zhang approved a new 50/50 comparison on current mobile builds. The proposed weights are
 `{"arms":{"hard_start":50,"hard_after_connect":50}}`. Keep the released-version limits. Only builds
-sending both `paywall_plan=true` and `paywall_after_connect=true` can enter this split. Both arms
-require Connect-first at enrollment. Turning off Connect-first still allows a skip without a paywall.
+sending both `paywall_plan=true` and `paywall_after_connect=true` can enter this split. The app
+advertises support at consent even while tuning loads. Turning off Connect-first still allows a
+skip without a paywall.
 
 - `hard_start` (v1) shows the hard Pro paywall after consent, before Connect.
 - `hard_after_connect` goes straight into Connect-first onboarding. Pairing opens the same hard

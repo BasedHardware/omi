@@ -228,11 +228,11 @@ Future<NewOwnerOffer?> startNewOwnerOffer() => _newOwnerOffer('POST', 'v1/paymen
 /// `paywall_plan=true` says this build places and locks the onboarding paywall as the answer tells
 /// it. Only builds that also send `paywall_after_connect` can show it after pairing.
 Future<OnboardingPaywallTestsAnswer?> getOnboardingPaywallTests(
-    {required bool assign, required bool afterConnect}) async {
+    {required bool assign, required bool paywallPlan}) async {
   try {
     final response = await makeApiCall(
-      url: '${Env.apiBaseUrl}v1/payments/onboarding-paywall-tests?assign=$assign&paywall_plan=true'
-          '&paywall_after_connect=$afterConnect',
+      url: '${Env.apiBaseUrl}v1/payments/onboarding-paywall-tests?assign=$assign&paywall_plan=$paywallPlan'
+          '&paywall_after_connect=true',
       headers: {},
       method: 'POST',
       body: '',

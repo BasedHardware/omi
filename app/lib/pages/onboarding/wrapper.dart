@@ -520,7 +520,9 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
       if (plan != null) {
         // A paired run saves training before it opens the offer. Resume even if killed during the read.
         if (plan.position == OnboardingPaywallPosition.start ||
-            (afterPairingPlan != null && DeviceGateFlow.savedStep(uid) == DeviceGateFlowStep.training)) {
+            (afterPairingPlan != null &&
+                (DeviceGateFlow.savedStep(uid) == DeviceGateFlowStep.training ||
+                    SignupOffers.paywallUnanswered(uid)))) {
           await _showPlannedPaywall(plan);
           if (!mounted || _left) return;
         } else if (plan.position == OnboardingPaywallPosition.end && SignupOffers.paywallUnanswered(uid)) {
