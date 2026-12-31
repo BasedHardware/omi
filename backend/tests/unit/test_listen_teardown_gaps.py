@@ -53,7 +53,7 @@ def pending():
 
 def summary(processor, row):
     count = len(processor.unsaved_segments) + len(processor.segment_buffer) + len(processor._v2_legacy_fallback)
-    return json.loads(teardown_gaps.loss_details(processor, row, count))
+    return json.loads(teardown_gaps.loss_details(processor, row, count, current_consent=True))
 
 
 def test_disjoint_mixed_queues_redacted(pending):
@@ -161,8 +161,21 @@ def test_limits(pending, valid, shown, unknown):
     assert result['omitted'] == 500 - shown - unknown
 
 
-@pytest.mark.parametrize('fail,empty', [(True, False), (False, False), (False, True)])
-def test_clear_preserves_loss_event_and_cleanup(pending, monkeypatch, caplog, fail, empty):
+def test_revocation_after_connect_suppresses_details(pending):
+    processor, row = pending
+    assert 'gaps_s' in summary(processor, row)
+    assert processor.host.private_cloud_sync_enabled is True
+    details = teardown_gaps.loss_details(processor, row, 1, current_consent=False)
+    assert json.loads(details) == dict(unknown=1, omitted=0)
+
+
+def test_observer_failure_is_redacted(pending, monkeypatch):
+    monkeypatch.setattr(teardown_gaps, '_recording', Mock(side_effect=RuntimeError('private')))
+    assert summary(*pending) == dict(unknown=1, omitted=0)
+
+
+@pytest.mark.parametrize('empty', [False, True])
+def test_clear_with_only_connection_consent_preserves_counts_and_cleanup(pending, caplog, empty):
     processor, row = pending
     for name in (
         'photo_buffer',
@@ -175,14 +188,10 @@ def test_clear_preserves_loss_event_and_cleanup(pending, monkeypatch, caplog, fa
         setattr(processor, name, Mock())
     if empty:
         processor.segment_buffer.clear()
-    if fail:
-        monkeypatch.setattr(teardown_gaps, '_recording', Mock(side_effect=RuntimeError('private')))
     processor.clear(teardown_row=row)
     processor.translation_service.clear_session_cache.assert_called_once()
     assert not processor.segment_buffer
     lines = [r.getMessage() for r in caplog.records if 'Live transcript lost' in r.getMessage()]
     assert len(lines) == int(not empty)
     if lines:
-        assert lines[0].startswith('Live transcript lost 1 unsaved segment(s) reason=other ')
-        assert ('gaps_s' in lines[0]) == (not fail)
-        assert all(value not in lines[0] for value in ('private', 'secret', CID, 'account', 'device', '170000000'))
+        assert lines[0] == 'Live transcript lost 1 unsaved segment(s) reason=other {"unknown":1,"omitted":0}'

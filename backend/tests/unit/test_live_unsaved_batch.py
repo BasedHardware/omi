@@ -49,7 +49,9 @@ def live(monkeypatch):
     world.processor.segment_buffer = deque(_raw_segments(4), maxlen=4)
     world.losses = []
     monkeypatch.setattr(
-        world.processor, '_report_lost_segments', lambda count, reason: world.losses.append((count, reason))
+        world.processor,
+        '_report_lost_segments',
+        lambda count, reason, details='': world.losses.append((count, reason, details)),
     )
     return world
 
@@ -83,7 +85,7 @@ async def test_when_both_are_full_the_oldest_waiting_line_goes_and_is_counted(li
     live.script = [fail_while_more_speech_arrives_than_fits]
     await _run_until(live.processor, live.clock, lambda: len(live.saved) == 2)
     assert live.saved == [[f'segment-{i}' for i in range(4)], ['new-1', 'new-2', 'new-3', 'newer-0']]
-    assert live.losses == [(1, 'capacity_full')]
+    assert live.losses == [(1, 'capacity_full', '')]
 
 
 @pytest.mark.anyio
@@ -161,4 +163,4 @@ async def test_a_store_that_stays_down_ends_at_the_close_deadline_and_reports_th
     live.processor.suggested_segments = set()
     live.processor.translation_service = MagicMock()
     live.processor.clear()
-    assert live.losses == [(4, 'other')]
+    assert live.losses == [(4, 'other', ' {"unknown":4,"omitted":0}')]

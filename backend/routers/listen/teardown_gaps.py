@@ -82,8 +82,13 @@ def _interval(raw, recording, v2):
     return None
 
 
-def loss_details(processor, row, count: int) -> str:
+def loss_details(processor, row, count: int, *, current_consent: bool | None = None) -> str:
     """One interval per segment, with separate counts for unknown and omitted inputs."""
+    # Listen only knows consent at connect. It can be revoked before clear(),
+    # so require independent confirmation at teardown before inspecting any gaps.
+    unknown_details = f' {{"unknown":{count},"omitted":0}}'
+    if current_consent is not True:
+        return unknown_details
     try:
         recording = _recording(processor.host, row)
         if recording:
@@ -105,4 +110,4 @@ def loss_details(processor, row, count: int) -> str:
     except Exception:
         # Cleanup and the original loss counter must survive observer faults.
         pass
-    return f' {{"unknown":{count},"omitted":0}}'
+    return unknown_details

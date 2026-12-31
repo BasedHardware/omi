@@ -387,16 +387,15 @@ Set `intake.summaryCohort=false` to stop new markers and receipt writes. Marked 
 
 ### Unsaved transcript gaps
 
-Only the teardown loss line appends JSON. `unknown` counts unplaceable segments
-and `omitted` counts unexamined segments after 64 inspections or 8 windows.
-When at least one window is known, `recording_correlation_id` is the first 16 hex
-digits of SHA-256 of the fresh server UUID and `gaps_s` lists half-open
-[start, end) pairs in seconds from the row's stored start, one per placed
-segment in queue order. Windows can overlap. No identifier is a metric label.
+Connection-time consent can be revoked. Listen cannot confirm consent at
+teardown, so its loss log counts all unsaved segments as `unknown`, sets
+`omitted` to zero and emits no recording reference or intervals.
 
-The observer uses the existing teardown snapshot and local consent and deletion
-fences. It accepts only receiver-projected windows in the current generation's
-last continuous capture interval. Resumes, client IDs, older owners, offsets
-beyond 24 hours and unverified v2 origins stay unknown. The unkeyed digest
-allows linking a known UUID and can collide. Verify stored audio and current
-final transcript coverage independently for the same recording and interval.
+Only synthetic tests supply current consent. With deletion fences clear,
+the observer inspects up to 64 segments for 8 receiver-projected windows
+in the fresh owner's continuous capture range. It counts unplaced segments
+as unknown and unexamined ones as omitted. `gaps_s` holds half-open pairs
+in seconds from the stored start. `recording_correlation_id` uses the first
+16 hex digits of SHA-256 of the server UUID. Known UUIDs can be matched
+and collisions are possible. Verify stored audio and final transcript
+coverage independently for the same interval.
