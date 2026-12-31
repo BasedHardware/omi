@@ -15946,6 +15946,15 @@ class AppLocalizationsSv extends AppLocalizations {
   String get pairingConnected => 'Ansluten';
 
   @override
+  String get pairingEmptyWake => 'Inget ljus? Tryck en gång på Omis knapp. Fortfarande av? Ladda hängsmycket.';
+
+  @override
+  String get pairingEmptyBlue => 'Blått ljus? Koppla bort Omi från din andra telefon.';
+
+  @override
+  String get pairingEmptyRed => 'Stadigt eller blinkande rött ljus? Håll Omi nära din iPhone.';
+
+  @override
   String get pairingClosedCheckLight => 'Inget ljus? Tryck en gång på knappen för att slå på den.';
 
   @override

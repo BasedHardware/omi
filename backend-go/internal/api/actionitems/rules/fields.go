@@ -226,3 +226,31 @@ func ParseInstant(s string) (time.Time, bool) {
 	}
 	return time.Time{}, false
 }
+
+// OtherSources lists the conversation evidence retained privately on cached pages.
+func OtherSources(f Fields) []string {
+	var ids []string
+	if raw := f["source_conversation_id"]; raw != nil {
+		id, ok := raw.(string)
+		if !ok {
+			id = ""
+		}
+		ids = append(ids, id)
+	}
+	for _, name := range []string{FieldProvenance, "evidence_refs"} {
+		refs, ok := f[name].([]any)
+		if !ok {
+			continue
+		}
+		for _, raw := range refs {
+			ref, ok := raw.(map[string]any)
+			if !ok {
+				continue
+			}
+			if id, ok := ref["id"].(string); ok && ref["kind"] == "conversation" {
+				ids = append(ids, id)
+			}
+		}
+	}
+	return ids
+}

@@ -79,22 +79,3 @@ class MigrateConversationItemsResponse(BaseModel):
         default=None,
         description='Always absent on the released single-call compatibility route.',
     )
-
-
-class RestoreLegacyConversationItemsResponse(BaseModel):
-    """Outcome of the safe action-items recovery endpoint."""
-
-    status: str = Field(default='ok', description='Ack status, e.g. "ok".')
-    restored: int = Field(default=0, description='Number of action items safely restored.')
-    skipped_existing: int = Field(
-        default=0,
-        description='Rows left staged because an action item with that identity already exists.',
-    )
-    has_more: bool = Field(
-        default=False,
-        description='Whether more marked legacy rows remain after this recovery page.',
-    )
-    next_cursor: Optional[str] = Field(
-        default=None,
-        description='Exclusive recovery cursor for the next page, present only when has_more is true.',
-    )

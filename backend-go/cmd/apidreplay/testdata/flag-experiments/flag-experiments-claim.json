@@ -1,0 +1,152 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "env": {
+      "OMI_FLAGS_FIRESTORE_PROJECT": "<project>"
+    },
+    "firestore": {
+      "omi_flags/a-b": {
+        "fields": {
+          "active": {
+            "booleanValue": true
+          },
+          "payload": {
+            "stringValue": "{\"experiment\":{}}"
+          },
+          "rollout_percentage": {
+            "integerValue": 100
+          }
+        }
+      },
+      "omi_flags_meta/state": {
+        "fields": {
+          "version": {
+            "integerValue": 1
+          }
+        }
+      },
+      "users/uid-test-b": {
+        "fields": {
+          "name": {
+            "stringValue": "Second"
+          }
+        }
+      },
+      "users/uid-test-c": {
+        "fields": {
+          "name": {
+            "stringValue": "Third"
+          }
+        }
+      },
+      "users/uid-test-w1": {
+        "fields": {
+          "name": {
+            "stringValue": "Owner"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "flag-experiments-claim",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "02773152826c7328f83633f8a9c4c2b527b540a9",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "flag-experiments.claim"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "assignments": []
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 7,
+      "firestore_writes": 2,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "batch_pipeline_privacy/b398d575d5afc684507484fd2a2f1ca32ad8e9f13e7aee71dd0e163e77ecaa98": {
+        "fields": {
+          "memo_schema": {
+            "integerValue": "1"
+          },
+          "memo_token": {
+            "stringValue": "9e25de38cfad471e92bee68708bbe876"
+          }
+        }
+      },
+      "users/uid-test-w1": {
+        "fields": {
+          "flag_experiments": {
+            "mapValue": {
+              "fields": {
+                "a-b": {
+                  "mapValue": {
+                    "fields": {
+                      "arm": {
+                        "stringValue": "control"
+                      },
+                      "assigned_at": {
+                        "timestampValue": "2026-01-02T03:04:05Z"
+                      },
+                      "build": {
+                        "nullValue": null
+                      },
+                      "platform": {
+                        "nullValue": null
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "name": {
+            "stringValue": "Owner"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "redis_changed": {
+      "batch-privacy-write-window:v1:projects/<project>/databases/(default):b398d575d5afc684507484fd2a2f1ca32ad8e9f13e7aee71dd0e163e77ecaa98": {
+        "ttl": 330,
+        "type": "string",
+        "value": "[<server-timestamp>, null, null]"
+      }
+    },
+    "status": 200
+  },
+  "unit": "flag-experiments",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "json": {
+      "keys": [
+        "a-b",
+        "a-b"
+      ]
+    },
+    "method": "POST",
+    "path": "/v1/experiments/assignments",
+    "query": []
+  }
+}

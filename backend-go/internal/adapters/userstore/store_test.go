@@ -27,18 +27,21 @@ func TestLanguageAndProfileReadThroughShell(t *testing.T) {
 	if _, err := ref.Set(t.Context(), map[string]any{
 		"name": "Sample Name", "store_recording_permission": false, "byok": map[string]any{"fingerprint": "sample"},
 		"onboarding":                map[string]any{"completed": true},
-		"transcription_preferences": map[string]any{"vocabulary": []string{"sample"}},
+		"transcription_preferences": map[string]any{"vocabulary": []string{"sample"}, "single_language_mode": true},
 	}); err != nil {
 		t.Fatal(err)
 	}
 	u := users.Unit(users.Ports{Store: userstore.New(bench.Store, nil, "", nil), Clock: clock.System{}})
 	handler := apitest.Open(t, u, apitest.Deps{ActivityHook: apitest.IgnoreActivity, Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}}).Handler()
 	for _, check := range []struct{ method, path, body, want string }{
-		{"PATCH", "language", `{"language":"Japanese"}`, `"status":"ok"`},
+		{"PATCH", "language", `{"language":"Japanese"}`, `"single_language_mode":true`},
 		{"GET", "transcription-preferences", "", `"vocabulary":["sample"]`},
 		{"GET", "profile", "", `"onboarding":{"completed":true}`},
 		{"GET", "profile", "", `"language":"ja"`},
 		{"GET", "profile", "", `"store_recording_permission":false`},
+		{"GET", "transcription-preferences", "", `"single_language_mode":true`},
+		{"PATCH", "language", `{"language":"multi"}`, `"single_language_mode":false`},
+		{"GET", "transcription-preferences", "", `"single_language_mode":false`},
 	} {
 		req := httptest.NewRequestWithContext(t.Context(), check.method, "/v1/users/"+check.path, strings.NewReader(check.body))
 		req.Header.Set("Authorization", apitest.Bearer(uid))

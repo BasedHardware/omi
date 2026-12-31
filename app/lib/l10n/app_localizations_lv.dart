@@ -15965,6 +15965,15 @@ class AppLocalizationsLv extends AppLocalizations {
   String get pairingConnected => 'Savienots';
 
   @override
+  String get pairingEmptyWake => 'Nav gaisma? Vienreiz nospiediet Omi pogu. Vēl aizvien izslēgts? Uzlādējiet to.';
+
+  @override
+  String get pairingEmptyBlue => 'Zila gaisma? Atvienojiet Omi no sava cita tālruņa.';
+
+  @override
+  String get pairingEmptyRed => 'Nepārtraukta vai mirgojoša sarkana gaisma? Turiet Omi tuvu savam iPhone.';
+
+  @override
   String get pairingClosedCheckLight => 'Nav gaismas? Vienreiz nospiediet pogu, lai to ieslēgtu.';
 
   @override

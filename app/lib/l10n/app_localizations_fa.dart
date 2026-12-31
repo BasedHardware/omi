@@ -15929,6 +15929,15 @@ class AppLocalizationsFa extends AppLocalizations {
   String get pairingConnected => 'متصل شد';
 
   @override
+  String get pairingEmptyWake => 'چراغی روشن نیست؟ یک بار دکمه Omi را فشار دهید. هنوز روشن نشد؟ آن را شارژ کنید.';
+
+  @override
+  String get pairingEmptyBlue => 'چراغ آبی روشن است؟ اتصال Omi را از گوشی دیگر خود قطع کنید.';
+
+  @override
+  String get pairingEmptyRed => 'چراغ قرمز ثابت یا چشمک‌زن است؟ Omi را نزدیک آیفون خود نگه دارید.';
+
+  @override
   String get pairingClosedCheckLight => 'چراغی روشن نیست؟ یک بار دکمه را فشار دهید تا روشن شود.';
 
   @override

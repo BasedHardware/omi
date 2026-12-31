@@ -145,6 +145,9 @@ def test_trial_profile_stays_within_the_sync_sample_budget():
 def test_v3_park_and_set_aside_counters_fit_the_scrape_allowlist(profile, name):
     # The builder runs on the sync services: a counter outside the keep rule never reaches Prometheus (#27655).
     assert _kept(name, _relabels(profile))
+    if name == 'omi_conversations_v3_set_aside_total':
+        inventory = json.loads((BACKEND / 'charts/monitoring/metric-inventory.prod.json').read_text(encoding='utf-8'))
+        assert name in inventory['datasource_metrics']['gmp-cloud-run']['declared_metrics']
 
 
 @pytest.mark.parametrize('profile', [SYNC_PROFILE, TRIAL_PROFILE])

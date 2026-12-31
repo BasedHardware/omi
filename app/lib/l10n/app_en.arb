@@ -19596,6 +19596,18 @@
     "@pairingConnected": {
         "description": "Status on the pairing screen once the Omi is connected."
     },
+    "pairingEmptyWake": "No light? Press Omi's button once. Still off? Charge it.",
+    "@pairingEmptyWake": {
+        "description": "First check after the iPhone pairing sheet showed no devices. Omi is the pendant."
+    },
+    "pairingEmptyBlue": "Blue light? Disconnect Omi from your other phone.",
+    "@pairingEmptyBlue": {
+        "description": "A blue light means the Omi pendant is already connected."
+    },
+    "pairingEmptyRed": "Steady or blinking red? Hold Omi close to your iPhone.",
+    "@pairingEmptyRed": {
+        "description": "Both red light patterns mean the Omi pendant is ready to pair."
+    },
     "pairingClosedCheckLight": "No light? Press the button once to turn it on.",
     "@pairingClosedCheckLight": {
         "description": "Checklist line 1 under 'The pairing window was closed.' Only for a pendant showing no light (off): one short press turns it on. Never tell people to hold the button: a 3-second hold powers Omi off."

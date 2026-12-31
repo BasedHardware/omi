@@ -2873,6 +2873,9 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'pairingDeviceOptions',
     'pairingDeviceStillConnecting',
     'pairingDeviceTapToRetry',
+    'pairingEmptyBlue',
+    'pairingEmptyRed',
+    'pairingEmptyWake',
     'pairingHavingTrouble',
     'pairingHelpKeepClose',
     'pairingHelpLightBlinking',
@@ -17408,6 +17411,15 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get pairingDeviceTapToRetry =>
       RemoteCopy.active?.text('pairingDeviceTapToRetry', localeName) ?? super.pairingDeviceTapToRetry;
+
+  @override
+  String get pairingEmptyBlue => RemoteCopy.active?.text('pairingEmptyBlue', localeName) ?? super.pairingEmptyBlue;
+
+  @override
+  String get pairingEmptyRed => RemoteCopy.active?.text('pairingEmptyRed', localeName) ?? super.pairingEmptyRed;
+
+  @override
+  String get pairingEmptyWake => RemoteCopy.active?.text('pairingEmptyWake', localeName) ?? super.pairingEmptyWake;
 
   @override
   String get pairingHavingTrouble =>

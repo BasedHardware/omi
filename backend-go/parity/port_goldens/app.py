@@ -514,6 +514,14 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
                     'payload': {'stringValue': given['history_payload']},
                 }},
             })
+        if unit == 'budget-choice':
+            from utils import held_content_cohort
+
+            # Complete the initial cohort refresh before the request, using the seeded emulator.
+            held_content_cohort.runtime_cohort = held_content_cohort.RuntimeCohort(
+                submit=lambda fn, *args: fn(*args)
+            )
+            held_content_cohort.runtime_cohort.tokens()
         _seed_side_stores(given, fake_redis, project)
         before = emulator.dump()
         run = Run(case=case, project=project, app=app, fake_redis=fake_redis, emulator=emulator)
@@ -570,8 +578,12 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
 
                 stack.enter_context(patch.dict(os.environ, LOCAL_DEVELOPMENT='false'))
                 stack.enter_context(patch.object(auth, 'verify_id_token', side_effect=auth.InvalidIdTokenError('fixture')))
-            if unit == 'developer-keys':
+            if unit in ('developer-keys', 'developer-key-writes'):
                 from firebase_admin import auth
+
+                if unit == 'developer-key-writes' and when['method'] == 'POST':
+                    # With testing/cryptotest seed 7, apid draws the request ID before the key.
+                    stack.enter_context(patch('secrets.token_hex', return_value='04427c9053d9a667be544c14e69fa482'))
 
                 def fixture_identity(token):
                     if token != 'fixture-uid-test-w1':

@@ -1,0 +1,177 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-left": {
+        "fields": {
+          "meeting_note_screenshots_enabled": {
+            "booleanValue": true
+          },
+          "name": {
+            "stringValue": "left"
+          }
+        }
+      },
+      "users/uid-test-right": {
+        "fields": {
+          "meeting_note_screenshots_enabled": {
+            "booleanValue": true
+          },
+          "name": {
+            "stringValue": "right"
+          }
+        }
+      },
+      "users/uid-test-w1": {
+        "fields": {
+          "name": {
+            "stringValue": "Owner"
+          },
+          "subscription": {
+            "mapValue": {
+              "fields": {
+                "current_period_end": {
+                  "integerValue": "1893456000"
+                },
+                "plan": {
+                  "stringValue": "unlimited"
+                },
+                "status": {
+                  "stringValue": "active"
+                }
+              }
+            }
+          },
+          "time_zone": {
+            "stringValue": "Europe/Berlin"
+          }
+        }
+      },
+      "users/uid-test-w1/phone_numbers/first": {
+        "fields": {
+          "friendly_name": {
+            "stringValue": "first"
+          },
+          "id": {
+            "stringValue": "first"
+          },
+          "is_primary": {
+            "booleanValue": true
+          },
+          "phone_number": {
+            "stringValue": "+12025550101"
+          },
+          "verified_at": {
+            "stringValue": "2025-12-01T08:30:00+00:00"
+          }
+        }
+      },
+      "users/uid-test-w1/phone_numbers/middle": {
+        "fields": {
+          "friendly_name": {
+            "stringValue": "middle"
+          },
+          "id": {
+            "stringValue": "middle"
+          },
+          "is_primary": {
+            "booleanValue": false
+          },
+          "phone_number": {
+            "stringValue": "+12025550102"
+          },
+          "verified_at": {
+            "stringValue": "2025-12-01T08:30:00+00:00"
+          }
+        }
+      },
+      "users/uid-test-w1/phone_numbers/third": {
+        "fields": {
+          "friendly_name": {
+            "stringValue": "third"
+          },
+          "id": {
+            "stringValue": "third"
+          },
+          "is_primary": {
+            "booleanValue": false
+          },
+          "phone_number": {
+            "stringValue": "+12025550103"
+          },
+          "verified_at": {
+            "stringValue": "2025-12-01T08:30:00+00:00"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave9-tsp-phone-list",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "c2b7ff531f9073ee48af79b745e02a3e9c4b6d55",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave9-tsp-phone.list"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "numbers": [
+        {
+          "friendly_name": "first",
+          "id": "first",
+          "is_primary": true,
+          "phone_number": "+12025550101",
+          "verified_at": "2025-12-01T08:30:00+00:00"
+        },
+        {
+          "friendly_name": "middle",
+          "id": "middle",
+          "is_primary": false,
+          "phone_number": "+12025550102",
+          "verified_at": "2025-12-01T08:30:00+00:00"
+        },
+        {
+          "friendly_name": "third",
+          "id": "third",
+          "is_primary": false,
+          "phone_number": "+12025550103",
+          "verified_at": "2025-12-01T08:30:00+00:00"
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 8,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "wave9-tsp-phone",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/phone/numbers",
+    "query": []
+  }
+}

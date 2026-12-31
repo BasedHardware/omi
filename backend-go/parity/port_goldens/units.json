@@ -1076,7 +1076,9 @@
         "backend/models/structured.py",
         "backend/routers/conversations.py"
       ],
-      "routes": ["DELETE /v1/conversations/{conversation_id}/action-items"]
+      "routes": [
+        "DELETE /v1/conversations/{conversation_id}/action-items"
+      ]
     },
     "convwrite": {
       "python_sources": [
@@ -1700,6 +1702,148 @@
       ],
       "rules": []
     },
+    "wave9-tsp-announcements": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/announcements.py",
+        "backend/database/announcements.py",
+        "backend/models/announcement.py"
+      ],
+      "routes": [
+        "POST /v1/announcements",
+        "PUT /v1/announcements/{announcement_id}",
+        "DELETE /v1/announcements/{announcement_id}"
+      ],
+      "rules": []
+    },
+    "wave9-tsp-phone": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/phone_calls.py",
+        "backend/database/phone_calls.py",
+        "backend/utils/phone_calls.py"
+      ],
+      "routes": [
+        "GET /v1/phone/numbers",
+        "DELETE /v1/phone/numbers/{phone_number_id}"
+      ],
+      "rules": []
+    },
+    "wave9-tsp-ops": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/client_telemetry.py",
+        "backend/database/client_telemetry.py",
+        "backend/database/client_telemetry_ops.py",
+        "backend/config/client_telemetry.py"
+      ],
+      "routes": [
+        "GET /v1/telemetry/client/aggregates",
+        "POST /v1/telemetry/client/ops/enroll-channel",
+        "POST /v1/telemetry/client/ops/purge-expired"
+      ],
+      "rules": []
+    },
+    "wave9-tsp-ratings": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/csat.py",
+        "backend/database/csat.py"
+      ],
+      "routes": [
+        "POST /v1/csat/ratings"
+      ],
+      "rules": []
+    },
+    "wave9-tsp-email": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/email_preferences.py",
+        "backend/utils/email/lifecycle.py"
+      ],
+      "routes": [
+        "GET /email/unsubscribe"
+      ],
+      "rules": []
+    },
+    "wave9-tsp-screens": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/screen_frames.py",
+        "backend/database/screen_frames.py",
+        "backend/database/users.py",
+        "backend/utils/screen_frames/enforcement.py"
+      ],
+      "routes": [
+        "GET /v1/screen-frame-egress/settings",
+        "PATCH /v1/screen-frame-egress/settings",
+        "GET /v1/conversations/{conversation_id}/screenshots",
+        "GET /v1/conversations/{conversation_id}/shared/screenshots"
+      ],
+      "rules": []
+    },
+    "wave9-tsp-activity": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/desktop_screen_crisp.py",
+        "backend/routers/focus_sessions.py",
+        "backend/database/screen_activity.py"
+      ],
+      "routes": [
+        "GET /v1/screen-activity",
+        "POST /v1/screen-activity/sync"
+      ],
+      "rules": []
+    },
+    "wave9-tsp-requests": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/frame_requests.py",
+        "backend/database/frame_requests.py",
+        "backend/models/frame_request.py",
+        "backend/utils/retrieval/frame_request_authority.py"
+      ],
+      "routes": [
+        "POST /v1/frame-requests",
+        "GET /v1/frame-requests/status/{request_id}",
+        "POST /v1/frame-requests/{request_id}/state"
+      ],
+      "rules": []
+    },
+    "wave9-tsp-ingest": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/mobile_feedback.py",
+        "backend/models/feedback.py",
+        "backend/database/feedback.py",
+        "backend/routers/client_telemetry.py",
+        "backend/database/client_telemetry.py",
+        "backend/config/client_telemetry.py",
+        "backend/routers/fleet_telemetry.py"
+      ],
+      "routes": [
+        "POST /v1/mobile/feedback",
+        "POST /v1/telemetry/client/batches",
+        "POST /v1/telemetry/fleet"
+      ],
+      "rules": []
+    },
+    "wave9-tsp-client": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/csat.py",
+        "backend/database/csat.py",
+        "backend/routers/announcements.py",
+        "backend/database/announcements.py",
+        "backend/routers/client_telemetry.py"
+      ],
+      "routes": [
+        "GET /v1/csat/config",
+        "POST /v1/telemetry/home-rows",
+        "GET /v1/announcements/pending"
+      ],
+      "rules": []
+    },
     "wave-profile": {
       "kind": "http",
       "python_sources": [
@@ -1790,17 +1934,249 @@
       ],
       "rules": []
     },
-    "spaces": {
-      "kind": "http",
+    "calendar-meetings": {
       "python_sources": [
-        "backend/routers/spaces.py",
-        "backend/models/space_sync.py",
-        "backend/config/spaces_sync_api.py"
+        "backend/routers/calendar_meetings.py",
+        "backend/database/calendar_meetings.py",
+        "backend/database/document_ids.py",
+        "backend/models/calendar_context.py"
       ],
       "routes": [
-        "GET /v1/spaces/{sid}/snapshot",
-        "POST /v1/spaces/{sid}/mutations",
-        "POST /v1/spaces/{sid}/cursors"
+        "POST /v1/calendar/meetings",
+        "POST /v1/calendar/meetings/reconcile"
+      ]
+    },
+    "flag-experiments": {
+      "python_sources": [
+        "backend/routers/flag_experiments.py",
+        "backend/utils/flag_experiments.py",
+        "backend/utils/omi_flags.py"
+      ],
+      "routes": [
+        "POST /v1/experiments/assignments"
+      ]
+    },
+    "budget-choice": {
+      "python_sources": [
+        "backend/routers/budget_choice.py",
+        "backend/database/budget_choice.py",
+        "backend/config/held_content.py",
+        "backend/utils/held_content_cohort.py",
+        "backend/utils/held_content_flags.py",
+        "backend/utils/subscription.py",
+        "backend/database/rollout_cohorts.py"
+      ],
+      "routes": [
+        "GET /v1/users/budget-choice",
+        "PUT /v1/users/budget-choice"
+      ]
+    },
+    "calendar-onboarding": {
+      "python_sources": [
+        "backend/routers/calendar_onboarding.py",
+        "backend/database/users.py"
+      ],
+      "routes": [
+        "POST /v1/calendar/onboarding/reset",
+        "POST /v1/calendar/onboarding/skip"
+      ]
+    },
+    "wave9-awi-insights": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/advice.py",
+        "backend/database/advice.py",
+        "backend/models/advice.py",
+        "backend/routers/knowledge_graph.py",
+        "backend/database/knowledge_graph.py",
+        "backend/utils/memory/canonical_graph.py"
+      ],
+      "routes": [
+        "POST /v1/advice",
+        "PATCH /v1/advice/{advice_id}",
+        "DELETE /v1/advice/{advice_id}",
+        "POST /v1/advice/mark-all-read",
+        "GET /v1/knowledge-graph",
+        "DELETE /v1/knowledge-graph",
+        "GET /v1/knowledge-graph/canonical"
+      ],
+      "rules": []
+    },
+    "wave9-awi-workstreams": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/workstreams.py",
+        "backend/routers/canonical_task_access.py",
+        "backend/database/workstreams.py",
+        "backend/models/workstream.py",
+        "backend/routers/focus_sessions.py",
+        "backend/database/focus_sessions.py",
+        "backend/models/focus_session.py",
+        "backend/routers/pending_work.py",
+        "backend/database/processing_attention.py",
+        "backend/models/pending_work.py"
+      ],
+      "routes": [
+        "GET /v1/focus-sessions",
+        "GET /v1/focus-stats",
+        "POST /v1/focus-sessions",
+        "DELETE /v1/focus-sessions/{session_id}",
+        "GET /v1/attention-items",
+        "POST /v1/attention-items/seen",
+        "POST /v1/attention-items/{item_id}/dismiss",
+        "GET /v1/workstreams/{workstream_id}/events",
+        "GET /v1/workstreams/{workstream_id}/artifacts",
+        "GET /v1/workstreams/{workstream_id}/checkpoints",
+        "POST /v1/workstreams/{workstream_id}/events",
+        "POST /v1/workstreams/{workstream_id}/artifacts",
+        "PATCH /v1/workstreams/{workstream_id}/artifacts/{artifact_id}/status",
+        "PUT /v1/workstreams/{workstream_id}/checkpoints/{runtime_id}"
+      ],
+      "rules": []
+    },
+    "wave9-awi-items": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/action_items.py",
+        "backend/database/action_items.py",
+        "backend/models/action_item.py",
+        "backend/utils/action_item_visibility.py",
+        "backend/database/conversations.py"
+      ],
+      "routes": [
+        "GET /v1/action-items/ids",
+        "GET /v1/action-items/pending-sync",
+        "GET /v1/conversations/{conversation_id}/action-items",
+        "GET /v1/conversations/{conversation_id}/action-items/count"
+      ],
+      "rules": []
+    },
+    "wave9-ucc-auth": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/auth.py",
+        "backend/database/redis_db.py"
+      ],
+      "routes": [
+        "GET /v1/auth/authorize",
+        "GET /v1/auth/callback/google",
+        "POST /v1/auth/callback/apple",
+        "POST /v1/auth/local-dev/custom-token",
+        "POST /v1/auth/token"
+      ],
+      "rules": []
+    },
+    "wave9-ucc-chat": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/chat_sessions.py",
+        "backend/database/chat.py",
+        "backend/models/chat_session.py",
+        "backend/utils/other/chat_file.py"
+      ],
+      "routes": [
+        "DELETE /v2/desktop/messages",
+        "GET /v2/desktop/messages/reconcile",
+        "POST /v2/chat-sessions"
+      ],
+      "rules": []
+    },
+    "wave9-ucc-content": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/users.py",
+        "backend/database/redis_db.py",
+        "backend/database/chat.py",
+        "backend/database/users.py",
+        "backend/models/users.py",
+        "backend/database/feedback.py",
+        "backend/utils/feedback.py"
+      ],
+      "routes": [
+        "GET /v1/users/developer/webhook/{wtype}",
+        "GET /v1/users/developer/webhooks/status",
+        "POST /v1/users/analytics/chat_message",
+        "POST /v1/users/analytics/memory_summary",
+        "POST /v1/users/developer/button-event",
+        "POST /v1/users/developer/webhook/{wtype}",
+        "POST /v1/users/developer/webhook/{wtype}/disable"
+      ],
+      "rules": []
+    },
+    "wave9-ucc-conversations": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/conversations.py",
+        "backend/database/conversations.py",
+        "backend/models/conversation.py",
+        "backend/database/hidden_noise_counts.py",
+        "backend/database/conversation_visibility_counts.py",
+        "backend/utils/other/storage.py",
+        "backend/models/conversation_photo.py",
+        "backend/models/transcript_segment.py"
+      ],
+      "routes": [
+        "GET /v1/conversations",
+        "GET /v1/conversations/count",
+        "GET /v1/conversations/hidden-noise-counts",
+        "GET /v1/conversations/{conversation_id}",
+        "GET /v1/conversations/{conversation_id}/photos",
+        "GET /v1/conversations/{conversation_id}/recording",
+        "GET /v1/conversations/{conversation_id}/transcripts"
+      ],
+      "rules": []
+    },
+    "wave9-ucc-desktop": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/updates.py",
+        "backend/database/desktop_update_channels.py",
+        "backend/database/redis_db.py"
+      ],
+      "routes": [
+        "POST /v2/desktop/beta/breakglass",
+        "POST /v2/desktop/channels/promote",
+        "PUT /v2/desktop/beta/admission"
+      ],
+      "rules": []
+    },
+    "wave9-ucc-users": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/users.py",
+        "backend/database/users.py",
+        "backend/database/redis_db.py",
+        "backend/models/users.py"
+      ],
+      "routes": [
+        "PATCH /v1/users/geolocation",
+        "PATCH /v1/users/onboarding",
+        "POST /v1/users/pendant-stop-feedback",
+        "POST /v1/users/store-recording-permission"
+      ],
+      "rules": []
+    },
+    "developer-key-writes": {
+      "python_sources": [
+        "backend/routers/api_key_management.py",
+        "backend/dependencies.py",
+        "backend/database/dev_api_key.py",
+        "backend/database/mcp_api_key.py",
+        "backend/database/api_key_metadata.py",
+        "backend/utils/dev_api_keys.py",
+        "backend/utils/mcp_api_keys.py",
+        "backend/models/dev_api_key.py",
+        "backend/models/mcp_api_key.py",
+        "backend/models/connector_access.py",
+        "backend/utils/mcp_scopes.py",
+        "backend/utils/scopes.py",
+        "backend/config/mcp_scopes.py"
+      ],
+      "routes": [
+        "DELETE /v1/dev/keys/{key_id}",
+        "DELETE /v1/mcp/keys/{key_id}",
+        "POST /v1/dev/keys",
+        "POST /v1/mcp/keys"
       ]
     },
     "messaging-links": {
@@ -1815,6 +2191,19 @@
       "routes": [
         "DELETE /v1/messaging/links/{link_id}",
         "PATCH /v1/messaging/links/{link_id}"
+      ]
+    },
+    "spaces": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/spaces.py",
+        "backend/models/space_sync.py",
+        "backend/config/spaces_sync_api.py"
+      ],
+      "routes": [
+        "GET /v1/spaces/{sid}/snapshot",
+        "POST /v1/spaces/{sid}/mutations",
+        "POST /v1/spaces/{sid}/cursors"
       ]
     }
   },

@@ -233,14 +233,18 @@ def test_conversation_action_items_delete_has_one_handler():
 
 def test_graduated_reads_are_absent_from_deployable_roles():
     graduated = {
+        '/v1/action-items/shared/{token}',
         '/v1/advice',
         '/v1/announcements/all',
         '/v1/announcements/features',
         '/v1/announcements/general',
         '/v1/announcements/{announcement_id}',
         '/v1/daily-score',
+        '/v1/daily-summaries/{summary_id}/shared',
         '/v1/folders/{folder_id}',
         '/v1/goals',
+        '/v1/goals/canonical/list',
+        '/v1/goals/{goal_id}',
         '/v1/goals/{goal_id}/progress-events',
         '/v1/jit/rollout-decision',
         '/v1/users/me/llm-usage',
@@ -248,6 +252,7 @@ def test_graduated_reads_are_absent_from_deployable_roles():
         '/v1/users/me/paywall',
         '/v1/users/private-cloud-sync',
         '/v1/users/stats/chat-messages',
+        '/v2/chat-sessions/{session_id}',
         '/v2/desktop/appcast.xml',
         '/v2/desktop/download/beta',
         '/v2/desktop/download/latest',
@@ -263,7 +268,16 @@ def test_graduated_reads_are_absent_from_deployable_roles():
     }
     operations = _deployed_operations()
     assert not graduated.intersection(path for method, path in operations if method == 'GET')
+    assert ('POST', '/v1/action-items/share') in operations
+    assert ('POST', '/v1/action-items/accept') in operations
     assert ('POST', '/v1/users/private-cloud-sync') in operations
+
+
+def test_legacy_restore_is_served_only_by_apid():
+    operations = _deployed_operations()
+    assert ('POST', '/v1/action-items/restore-legacy-conversation-items') not in operations
+    assert ('POST', '/v1/staged-tasks/migrate') in operations
+    assert ('POST', '/v1/staged-tasks/migrate-conversation-items') in operations
 
 
 def _deployed_operations():
@@ -278,8 +292,6 @@ def _deployed_operations():
 def test_read_and_hosted_mcp_deletion_holds():
     """SCA-10339: release each operation explicitly, independent of the Go traffic percentage."""
     held = {
-        ('GET', '/v1/daily-summaries/{summary_id}/shared'),
-        ('GET', '/v1/action-items/shared/{token}'),
         ('GET', '/v1/trends'),
         ('GET', '/v1/conversations/{conversation_id}/shared/screenshots'),
         ('GET', '/v1/conversations/{conversation_id}'),

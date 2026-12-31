@@ -15664,6 +15664,15 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pairingConnected => '已连接';
 
   @override
+  String get pairingEmptyWake => '没有亮灯？按一下 Omi 的按钮。仍然不亮？请充电。';
+
+  @override
+  String get pairingEmptyBlue => '亮蓝灯？请将 Omi 与您的另一部手机断开连接。';
+
+  @override
+  String get pairingEmptyRed => '红灯常亮或闪烁？请将 Omi 靠近您的 iPhone。';
+
+  @override
   String get pairingClosedCheckLight => '没有灯？按一下按钮开机。';
 
   @override

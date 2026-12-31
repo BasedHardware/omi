@@ -128,3 +128,136 @@ func TestTasksOfAnEarlyRecordingAreNotListed(t *testing.T) {
 		t.Errorf("a retry key answered with a marked task: %v", made)
 	}
 }
+
+func TestSourceDeletionBetweenListAndConditionalRequest(t *testing.T) {
+	t.Parallel()
+	a := serve(t, options{search: []string{"gone", "live"}})
+	a.seed(t, "gone", map[string]any{"description": "gone", "completed": false, "evidence_refs": []any{map[string]any{"kind": "conversation", "id": "c"}}})
+	a.seed(t, "live", map[string]any{"description": "live", "completed": false})
+	first, err := a.do(t, a.call, "GET /v1/action-items", request{})
+	if err != nil || len(listed(decoded(t, first))) != 2 {
+		t.Fatalf("initial page: %+v %v", first, err)
+	}
+	for _, path := range []string{"conversations/c", "deleted_conversations/c"} {
+		if _, setErr := a.docs.Raw.Doc("users/"+a.uid+"/"+path).Set(t.Context(), map[string]any{"id": "c"}); setErr != nil {
+			t.Fatal(setErr)
+		}
+	}
+	tag := first.Header["ETag"]
+	second, err := a.do(t, a.call, "GET /v1/action-items", request{headers: map[string]string{"If-None-Match": tag}})
+	if err != nil || second.Status == 304 || second.Header["ETag"] == tag || !slices.Equal(listed(decoded(t, second)), []string{"live"}) {
+		t.Fatalf("stale cache hit: %+v %v", second, err)
+	}
+	for route, q := range map[string]map[string]string{"GET /v1/action-items": {"completed": "false"}, "GET /v1/action-items/search": {"query": "x"}, "GET /v1/action-items/ids": {"completed": "false"}} {
+		body := a.ok(t, route, request{query: q})
+		ids := listed(body)
+		if strings.HasSuffix(route, "/ids") {
+			ids = texts(body["ids"])
+		}
+		if !slices.Equal(ids, []string{"live"}) {
+			t.Fatalf("%s: %v", route, body)
+		}
+	}
+	if ids := texts(a.ok(t, "GET /v1/action-items/ids", request{})["ids"]); len(ids) != 2 {
+		t.Fatalf("census %v", ids)
+	}
+	before := a.cache(t)
+	for route, r := range map[string]request{
+		"PATCH /v1/action-items/{action_item_id}":                    {body: `{"description":"changed"}`},
+		"PATCH /v1/action-items/{action_item_id}/completed":          {query: map[string]string{"completed": "true"}},
+		"DELETE /v1/action-items/{action_item_id}":                   {},
+		"POST /v1/action-items/share":                                {body: `{"task_ids":["gone"]}`},
+		"GET /v1/conversations/{conversation_id}/action-items":       {},
+		"GET /v1/conversations/{conversation_id}/action-items/count": {},
+	} {
+		r.path = map[string]string{"action_item_id": "gone", "conversation_id": "c"}
+		if got := a.refused(t, a.call, route, r); got.Status != 404 {
+			t.Fatalf("%s: %v", route, got)
+		}
+	}
+	if a.cache(t) != before || a.stored(t, "gone")["description"] != "gone" || a.stored(t, "live")["description"] != "live" {
+		t.Fatal("refusal changed tasks or versions")
+	}
+}
+
+func TestPendingSyncClearsOnlyAnInvisiblePendingExport(t *testing.T) {
+	t.Parallel()
+	a := serve(t, options{})
+	if _, err := a.docs.Raw.Doc("users/"+a.uid+"/deleted_conversations/gone").Set(t.Context(), map[string]any{"deleted": true}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"pending", "locked", "exported", "live"} {
+		row := map[string]any{"description": id, "sync_requested": true, "source_conversation_id": "gone", "is_locked": id == "locked", "exported": id == "exported", "export_platform": "apple_reminders"}
+		if id == "live" {
+			delete(row, "source_conversation_id")
+		}
+		a.seed(t, id, row)
+	}
+	before := a.cache(t)
+	body := a.ok(t, "GET /v1/action-items/pending-sync", request{})
+	if !slices.Equal(listedIn(body, "pending_export"), []string{"live"}) || len(listedIn(body, "synced_items")) != 0 {
+		t.Fatal(body)
+	}
+	after := a.cache(t)
+	if after.listVersion != before.listVersion+1 || after.pageVersion == before.pageVersion || after.writers != 0 {
+		t.Fatal(after)
+	}
+	if row := a.stored(t, "pending"); row["sync_requested"] != false || row["updated_at"] != a.now || row["description"] != "pending" {
+		t.Fatal(row)
+	}
+	for _, id := range []string{"locked", "exported", "live"} {
+		if row := a.stored(t, id); row["sync_requested"] != true || row["updated_at"] != nil {
+			t.Fatal(row)
+		}
+	}
+	a.ok(t, "GET /v1/action-items/pending-sync", request{})
+	if a.cache(t) != after {
+		t.Fatal("read-only retry invalidated cache")
+	}
+}
+
+func TestIDsRefuseTruncatedReconciliation(t *testing.T) {
+	t.Parallel()
+	a := serve(t, options{maxDocuments: 1})
+	for _, id := range []string{"a", "z"} {
+		a.seed(t, id, map[string]any{"completed": false})
+	}
+	for _, q := range []map[string]string{nil, {"completed": "false"}} {
+		got := a.refused(t, a.call, "GET /v1/action-items/ids", request{query: q})
+		if got.Status != 503 || got.Detail != "Action items temporarily unavailable" {
+			t.Fatalf("truncated census: %+v", got)
+		}
+	}
+}
+
+func TestBatchDeleteLeavesSourceHiddenTaskIntact(t *testing.T) {
+	t.Parallel()
+	a := serve(t, options{})
+	if _, err := a.docs.Raw.Doc("users/"+a.uid+"/deleted_conversations/gone").Set(t.Context(), map[string]any{"deleted": true}); err != nil {
+		t.Fatal(err)
+	}
+	a.seed(t, "hidden-by-source", map[string]any{"description": "hidden", "conversation_id": "gone"})
+	a.seed(t, "visible-task", map[string]any{"description": "live"})
+	a.ok(t, "POST /v1/action-items/batch-delete", request{body: `{"ids":["hidden-by-source","visible-task"]}`})
+	if row := a.stored(t, "hidden-by-source"); row == nil || row["description"] != "hidden" {
+		t.Fatalf("source-hidden task was modified or deleted: %v", row)
+	}
+	if row := a.stored(t, "visible-task"); row != nil {
+		t.Fatalf("visible task should be deleted: %v", row)
+	}
+}
+
+func TestListKeepsTasksWithDecimalStringOrder(t *testing.T) {
+	t.Parallel()
+	a := serve(t, options{})
+	a.seed(t, "legacy", map[string]any{"id": "legacy", "description": "Book train", "completed": false, "sort_order": "12", "indent_level": "1"})
+	a.seed(t, "fraction", map[string]any{"id": "fraction", "description": "Invalid", "completed": false, "sort_order": "1.5"})
+	body := a.ok(t, "GET /v1/action-items", request{})
+	if got := listed(body); !slices.Equal(got, []string{"legacy"}) {
+		t.Fatalf("listed %v", got)
+	}
+	row := cast[map[string]any](cast[[]any](body["action_items"])[0])
+	if row["sort_order"] != 12.0 || row["indent_level"] != 1.0 {
+		t.Fatalf("order = %v, indent = %v", row["sort_order"], row["indent_level"])
+	}
+}

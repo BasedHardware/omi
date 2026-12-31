@@ -1,0 +1,126 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-w1/action_items/a": {
+        "fields": {
+          "completed": {
+            "booleanValue": true
+          },
+          "created_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          },
+          "deleted": {
+            "booleanValue": false
+          },
+          "description": {
+            "stringValue": "Draft outline a"
+          },
+          "id": {
+            "stringValue": "a"
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-w1/action_items/b": {
+        "fields": {
+          "completed": {
+            "booleanValue": false
+          },
+          "created_at": {
+            "timestampValue": "2025-12-30T02:00:00Z"
+          },
+          "deleted": {
+            "booleanValue": false
+          },
+          "description": {
+            "stringValue": "Draft outline b"
+          },
+          "id": {
+            "stringValue": "b"
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-w1/action_items/c": {
+        "fields": {
+          "completed": {
+            "booleanValue": false
+          },
+          "created_at": {
+            "timestampValue": "2025-12-30T03:00:00Z"
+          },
+          "deleted": {
+            "booleanValue": false
+          },
+          "description": {
+            "stringValue": "Draft outline c"
+          },
+          "id": {
+            "stringValue": "c"
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave9-awi-items-ids",
+  "normalize": [],
+  "python": {
+    "commit": "6e2f484dad9b4eb4f868817b277a6d10835eb081",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave9-awi-items.ids"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "completed_scope": false,
+      "ids": [
+        "b",
+        "c"
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 5,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "wave9-awi-items",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/action-items/ids",
+    "query": [
+      [
+        "completed",
+        "false"
+      ]
+    ]
+  }
+}

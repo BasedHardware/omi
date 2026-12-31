@@ -1,0 +1,289 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-w1/workstreams/a": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "0"
+          },
+          "created_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          },
+          "latest_event_sequence": {
+            "integerValue": "3"
+          },
+          "objective": {
+            "stringValue": "Write report"
+          },
+          "status": {
+            "stringValue": "open"
+          },
+          "title": {
+            "stringValue": "Draft a"
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          },
+          "workstream_id": {
+            "stringValue": "a"
+          }
+        }
+      },
+      "users/uid-test-w1/workstreams/b": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "0"
+          },
+          "created_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          },
+          "latest_event_sequence": {
+            "integerValue": "3"
+          },
+          "objective": {
+            "stringValue": "Write report"
+          },
+          "status": {
+            "stringValue": "open"
+          },
+          "title": {
+            "stringValue": "Draft b"
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          },
+          "workstream_id": {
+            "stringValue": "b"
+          }
+        }
+      },
+      "users/uid-test-w1/workstreams/b/events/a": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          },
+          "event_id": {
+            "stringValue": "a"
+          },
+          "kind": {
+            "stringValue": "user_note"
+          },
+          "sensitivity": {
+            "stringValue": "normal"
+          },
+          "sequence": {
+            "integerValue": "1"
+          },
+          "summary": {
+            "stringValue": "Note a"
+          },
+          "workstream_id": {
+            "stringValue": "b"
+          }
+        }
+      },
+      "users/uid-test-w1/workstreams/b/events/b": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          },
+          "event_id": {
+            "stringValue": "b"
+          },
+          "kind": {
+            "stringValue": "user_note"
+          },
+          "sensitivity": {
+            "stringValue": "normal"
+          },
+          "sequence": {
+            "integerValue": "2"
+          },
+          "summary": {
+            "stringValue": "Note b"
+          },
+          "workstream_id": {
+            "stringValue": "b"
+          }
+        }
+      },
+      "users/uid-test-w1/workstreams/b/events/c": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          },
+          "event_id": {
+            "stringValue": "c"
+          },
+          "kind": {
+            "stringValue": "user_note"
+          },
+          "sensitivity": {
+            "stringValue": "normal"
+          },
+          "sequence": {
+            "integerValue": "3"
+          },
+          "summary": {
+            "stringValue": "Note c"
+          },
+          "workstream_id": {
+            "stringValue": "b"
+          }
+        }
+      },
+      "users/uid-test-w1/workstreams/c": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "0"
+          },
+          "created_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          },
+          "latest_event_sequence": {
+            "integerValue": "3"
+          },
+          "objective": {
+            "stringValue": "Write report"
+          },
+          "status": {
+            "stringValue": "open"
+          },
+          "title": {
+            "stringValue": "Draft c"
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          },
+          "workstream_id": {
+            "stringValue": "c"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave9-awi-workstreams-append",
+  "normalize": [],
+  "python": {
+    "commit": "b2fed48c3d57e724085f7ae548f3e86da67d535c",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave9-awi-workstreams.append"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "created_at": "2026-01-02T03:04:05Z",
+      "event_id": "wse_eabe38249e8e9b78dc1c4b7298df1a79",
+      "evidence_refs": [],
+      "kind": "decision",
+      "sensitivity": "normal",
+      "sequence": 4,
+      "summary": "Publish outline",
+      "workstream_id": "b"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 6,
+      "firestore_writes": 2,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-w1/workstreams/b": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "0"
+          },
+          "created_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          },
+          "last_meaningful_progress_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "latest_event_sequence": {
+            "integerValue": "4"
+          },
+          "objective": {
+            "stringValue": "Write report"
+          },
+          "status": {
+            "stringValue": "open"
+          },
+          "title": {
+            "stringValue": "Draft b"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "workstream_id": {
+            "stringValue": "b"
+          }
+        }
+      },
+      "users/uid-test-w1/workstreams/b/events/wse_eabe38249e8e9b78dc1c4b7298df1a79": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "event_id": {
+            "stringValue": "wse_eabe38249e8e9b78dc1c4b7298df1a79"
+          },
+          "evidence_refs": {
+            "arrayValue": {}
+          },
+          "kind": {
+            "stringValue": "decision"
+          },
+          "sensitivity": {
+            "stringValue": "normal"
+          },
+          "sequence": {
+            "integerValue": "4"
+          },
+          "summary": {
+            "stringValue": "Publish outline"
+          },
+          "workstream_id": {
+            "stringValue": "b"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "wave9-awi-workstreams",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ],
+      [
+        "Idempotency-Key",
+        "synthetic-append"
+      ],
+      [
+        "X-Account-Generation",
+        "0"
+      ]
+    ],
+    "json": {
+      "kind": "decision",
+      "summary": "Publish outline"
+    },
+    "method": "POST",
+    "path": "/v1/workstreams/b/events",
+    "query": []
+  }
+}

@@ -26,8 +26,8 @@ func replayOwner(t *testing.T, route, id string, raw []byte) (string, []byte, bo
 		strings.HasPrefix(id, "speakers-matches-") || strings.HasPrefix(id, "speakers-picker-") || strings.Contains(id, "-job-sealed-") {
 		uid = caseUID
 	}
-	// Goal idempotency receipts hash the original owner into their document IDs.
-	if strings.HasPrefix(id, "mutation-goal-") {
+	// Goal receipts and workstream document IDs hash the original owner.
+	if strings.HasPrefix(id, "mutation-goal-") || strings.HasPrefix(id, "wave9-awi-workstreams-") {
 		uid = caseUID
 	}
 	// Task receipt IDs are derived from the exact synthetic owner.
