@@ -650,6 +650,46 @@ class PreservationTests(unittest.TestCase):
             self.deploy()
         self.assertEqual(self.cluster.writes, 0)
 
+    def add_saver(self):
+        saver = deployment("go-playback-saver")
+        saver["spec"]["replicas"] = 2
+        self.cluster.siblings.append(saver)
+        self.baseline = worker.snapshot(self.cluster)[1]
+        return saver
+
+    def test_saver_scale_during_roll_is_allowed(self):
+        saver = self.add_saver()
+        receipt = self.deploy()
+        for replicas in (0, 5):
+            with self.subTest(replicas=replicas):
+                saver["spec"]["replicas"] = replicas
+                items = self.cluster("get", worker.RESOURCES, "-o", "json")["items"]
+                worker.require_consumers(self.baseline["consumers"], items, "consumer drift")
+                worker.verify(receipt, self.cluster)
+
+    def test_saver_spec_and_identity_stay_bound(self):
+        saver = self.add_saver()
+        receipt = self.deploy()
+        changes = {key: copy.deepcopy(saver) for key in ("env", "image", "minReadySeconds", "uid")}
+        worker.pod_spec(changes["env"])["containers"][0]["env"][0]["value"] = "changed"
+        worker.pod_spec(changes["image"])["containers"][0]["image"] = NEW
+        changes["minReadySeconds"]["spec"]["minReadySeconds"] = 10
+        changes["uid"]["metadata"]["uid"] = "recreated"
+        for change, live in changes.items():
+            with self.subTest(change=change):
+                self.cluster.siblings[-1] = live
+                with self.assertRaisesRegex(ValueError, "consumer drift"):
+                    worker.verify(receipt, self.cluster)
+        self.cluster.siblings.pop()
+        with self.assertRaisesRegex(ValueError, "consumer drift"):
+            worker.verify(receipt, self.cluster)
+
+    def test_saver_created_during_roll_is_refused(self):
+        receipt = self.deploy()
+        self.cluster.siblings.append(deployment("go-playback-saver"))
+        with self.assertRaisesRegex(ValueError, "consumer drift"):
+            worker.verify(receipt, self.cluster)
+
     def test_unlisted_deployment_and_statefulset_replicas_stay_bound(self):
         other = deployment("other-consumer")
         stateful = deployment("stateful-consumer")
