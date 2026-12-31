@@ -23,6 +23,7 @@ func TestWave9PureReads(t *testing.T) {
 		// then check each warm-cache read and remove its seed between cases.
 		keys := reserveCatalogKeys(t, redistest.Open(t, os.Getenv))
 		replay(t, "testdata/wave9-appscatalog", func(t *testing.T, e env) apix.Unit {
+			t.Helper()
 			for _, key := range keys {
 				before, seeded, err := e.Redis.Get(t.Context(), key)
 				if err != nil {
@@ -44,6 +45,7 @@ func TestWave9PureReads(t *testing.T) {
 	})
 	t.Run("wave9-integrations", func(t *testing.T) {
 		replay(t, "testdata/wave9-integrations", func(t *testing.T, e env) apix.Unit {
+			t.Helper()
 			store, err := integrationsstore.New(e.Docs, e.Redis)
 			if err != nil {
 				t.Fatal(err)
@@ -53,6 +55,7 @@ func TestWave9PureReads(t *testing.T) {
 	})
 	t.Run("wave9-mcp-metadata", func(t *testing.T) {
 		replay(t, "testdata/wave9-mcp-metadata", func(t *testing.T, e env) apix.Unit {
+			t.Helper()
 			unit, err := mcpoauth.MetadataUnit(mcpoauth.MetadataConfig{
 				Issuer:   e.Variables["MCP_AUTHORIZATION_SERVER_URL"],
 				Resource: e.Variables["MCP_RESOURCE_URL"],
