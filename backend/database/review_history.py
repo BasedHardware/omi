@@ -149,6 +149,8 @@ def clear(uid: str, owners: set[str], *, cursor=None, runner=False, replay=False
         remaining()
         try:
             budget.take(reads)
+        except review_history_budget.ReservationBusy:
+            raise ContinueHistory from None
         except review_history_budget.Exhausted as limit:
             progress['resume_at'] = limit.tomorrow
             logger.warning('event=review_history_cleanup outcome=daily_limit')
@@ -217,8 +219,5 @@ def clear(uid: str, owners: set[str], *, cursor=None, runner=False, replay=False
                     break
                 progress.update(collection=COLLECTIONS.index(name), after=page[-1].id)
                 query = query.start_after(page[-1])
-    if undecided:
-        # Recheck the evidence on a later pass. A new pass counts each receipt afresh.
-        progress.update(collection=0, after=None, undecided=undecided)
-        raise ContinueHistory
+    # Unknown ownership preserves the row. Only an interrupted scan needs another pass.
     return cleared

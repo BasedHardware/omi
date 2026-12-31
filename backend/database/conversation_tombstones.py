@@ -475,15 +475,14 @@ def accept_deletion(
         blocked = (
             _plan_recordings(client, uid, conversation_id, row, cut=False, sources=seen) if write_recordings else []
         )
-        exclude_history = review_history_enabled() and _history_excluded(
+        exclude_history = scope not in SCOPES[1:] or _history_excluded(
             row, tombstone.to_dict() if tombstone.exists else None
         )
         if not tombstone_exists:
             payload = _tombstone_payload(
                 conversation_id, row, voices_too, sources=seen, unused_recording=unused, scope=scope
             )
-            if exclude_history:
-                payload['review_history_excluded'] = True
+            payload['review_history_excluded'] = exclude_history
             # Only a new request can opt into tracing recordings. Retries have no stable tap identifier.
             if voices_too and expected_exists and not row.get('deleted'):
                 payload['voice_sources'] = True
@@ -497,8 +496,8 @@ def accept_deletion(
         else:
             existing = tombstone.to_dict() or {}
             added: dict[str, Any] = scope_fields(scope, existing)
-            if exclude_history:
-                added['review_history_excluded'] = True
+            if existing.get('review_history_excluded') is not exclude_history:
+                added['review_history_excluded'] = exclude_history
             if voices_too:
                 added[ERASES_VOICE_SAMPLES] = True
             if unused:
@@ -555,11 +554,19 @@ def marked_by_merge(uid: str, conversation_id: str) -> bool:
 
 def deletion_of(client: Any, uid: str, conversation_id: str, *, transaction: Any = None) -> dict | None:
     """The mark of the owner's delete, read live. None without one, or if a merge removed the card."""
+    mark = history_marker(client, uid, conversation_id, transaction=transaction)
+    return None if mark and marked_as_merge(mark) else mark
+
+
+def marked_as_merge(mark: dict) -> bool:
+    return bool(mark.get('sync_merged_into') or mark.get('kept_by_merge'))
+
+
+def history_marker(client: Any, uid: str, conversation_id: str, *, transaction: Any = None) -> dict | None:
+    # Distinguish a merge from a missing record.
     ref = client.collection('users').document(uid).collection(COLLECTION).document(conversation_id)
     snapshot = ref.get(transaction=transaction)
-    mark = snapshot.to_dict() or {}
-    by_merge = mark.get('sync_merged_into') or mark.get('kept_by_merge')
-    return mark if snapshot.exists and not by_merge else None
+    return (snapshot.to_dict() or {}) if snapshot.exists else None
 
 
 def defer_audio_erasure(uid: str, conversation_id: str, *, source_ids: List[str]) -> None:
@@ -812,8 +819,13 @@ def _owe_rest(
         fields['audio_source_ids'] = sources
     if recording_cut_owed:
         fields['recording_cut_owed'] = True
-    if voice_pending and scope is DeleteScope.EVERYTHING:
-        fields['audio_purge_revision'] = None
+    if voice_pending:
+        if scope is DeleteScope.EVERYTHING:
+            fields['audio_purge_revision'] = None
+        if (prior.get('review_history_cursor') or {}).get('resume_at') and prior.get('due_at'):
+            retry = datetime.now(timezone.utc) + timedelta(seconds=INTERRUPTED_DELETE_SECONDS)
+            if prior['due_at'] > retry:
+                fields['due_at'] = retry
     if scope is DeleteScope.WITH_MEMORIES and prior.get('retract_memories') is not True:
         fields['retract_memories'] = True
     if fields:
@@ -831,19 +843,20 @@ def _history_excluded(row: dict, mark: dict | None) -> bool:
         return True
     if mark is None:
         return not row
-    if mark.get('kept_by_merge') or mark.get('sync_merged_into'):
-        return True
-    if DELETE_SCOPE in mark:
-        return mark[DELETE_SCOPE] not in SCOPES[1:]
-    return not (ERASES_VOICE_SAMPLES in mark or mark.get('owner_delete') or mark.get('erasure_armed'))
+    # Widening an older deletion must never certify a missing parent retroactively.
+    return (
+        mark.get('review_history_excluded') is not False
+        or bool(mark.get('kept_by_merge') or mark.get('sync_merged_into'))
+        or mark.get(DELETE_SCOPE) not in SCOPES[1:]
+    )
 
 
-def covers_history(mark: dict | None, conversation_id: str, scope: DeleteScope, owed: dict) -> bool:
+def covers_history(mark: dict | None, conversation_id: str, scope: DeleteScope) -> bool:
     """A job cannot confer delete authority on a merge or an unclassified marker."""
     if (
         not mark
         or mark.get('conversation_id', conversation_id) != conversation_id
-        or mark.get('review_history_excluded')
+        or mark.get('review_history_excluded') is not False
         or mark.get('kept_by_merge')
         or mark.get('sync_merged_into')
     ):
@@ -851,11 +864,6 @@ def covers_history(mark: dict | None, conversation_id: str, scope: DeleteScope, 
     if scope not in (DeleteScope.EVERYTHING, DeleteScope.WITH_MEMORIES):
         return False
     said = mark.get(DELETE_SCOPE)
-    if said is None and (mark.get('owner_delete') or {}).get('cascade') is True:
-        return True
-    if said is None and ERASES_VOICE_SAMPLES in mark:
-        # Older owner marks may not record a developer's later widening. Its job does.
-        return scope is DeleteScope.WITH_MEMORIES and owed.get('retract_memories') is True
     return said == DeleteScope.EVERYTHING.value or (scope is DeleteScope.WITH_MEMORIES and said == scope.value)
 
 
@@ -869,7 +877,7 @@ def save_history_cursor(
         mark = deletion_of(db, uid, conversation_id, transaction=transaction)
         owed = ref.get(transaction=transaction)
         current = owed.to_dict() or {}
-        if not covers_history(mark, conversation_id, scope, current):
+        if not covers_history(mark, conversation_id, scope):
             raise SourcesUndecided(conversation_id)
         if any(current.get(key) != observed.get(key) for key in ('run_token', 'accepted_at', 'review_history_cursor')):
             raise SourcesUndecided(conversation_id)
@@ -878,7 +886,7 @@ def save_history_cursor(
         else:
             _owe_rest(transaction, ref, owed, uid, conversation_id, [], scope)
             fields: dict[str, Any] = {'review_history_cursor': cursor or {'collection': 0}}
-            if cursor.get('resume_at') and not current.get('run_token'):
+            if cursor.get('resume_at') and not current.get('run_token') and not (mark or {}).get('voice_pending'):
                 fields['due_at'] = cursor['resume_at']
             transaction.update(ref, fields)
 
@@ -1131,7 +1139,11 @@ def record_deletion(
         owed = owed_ref.get(transaction=transaction) if owed_ref is not None else None
         if owes is not None and owed is not None and review_history_enabled():
             job = owed.to_dict() or {}
-            if job.get('review_history_cursor') and not covers_history(tombstone.to_dict(), conversation_id, owes, job):
+            if (
+                job.get('review_history_cursor')
+                and not marked_as_merge(tombstone.to_dict() or {})
+                and not covers_history(tombstone.to_dict(), conversation_id, owes)
+            ):
                 # A saved page cannot widen the mark that authorized it.
                 raise SourcesUndecided(conversation_id)
         if condition is not None:
@@ -1162,9 +1174,7 @@ def record_deletion(
         )
         voices_too = None if source_has_merge_receipt(row) else voice_samples_too
         exclude_history = (
-            owes is not None
-            and review_history_enabled()
-            and _history_excluded(row, tombstone.to_dict() if tombstone.exists else None)
+            owes is None or kept_by_merge or _history_excluded(row, tombstone.to_dict() if tombstone.exists else None)
         )
         if not tombstone.exists:
             payload = _tombstone_payload(
@@ -1176,8 +1186,7 @@ def record_deletion(
                 unused_recording=unused,
                 scope=scope or NOT_BY_PERSON,
             )
-            if exclude_history:
-                payload['review_history_excluded'] = True
+            payload['review_history_excluded'] = exclude_history
             # Only a new request can opt into tracing recordings. Retries have no stable tap identifier.
             if voices_too and expected_exists and not row.get('deleted'):
                 payload['voice_sources'] = True
@@ -1189,8 +1198,8 @@ def record_deletion(
             flags = {ERASES_VOICE_SAMPLES: voices_too, UNUSED_RECORDING: unused}
             added: dict[str, Any] = {field: True for field, value in flags.items() if value}
             added.update(scope_fields(scope, tombstone.to_dict() or {}))
-            if exclude_history:
-                added['review_history_excluded'] = True
+            if (tombstone.to_dict() or {}).get('review_history_excluded') is not exclude_history:
+                added['review_history_excluded'] = exclude_history
             if added:
                 transaction.update(tombstone_ref, added)
         if row_snapshot.exists:

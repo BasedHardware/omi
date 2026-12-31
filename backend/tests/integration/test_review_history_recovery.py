@@ -114,16 +114,18 @@ def test_hold_between_passes(cards, route, history, monkeypatch, pages):
         for index in range(start, min(start + 400, pages * review_history.PAGE_SIZE)):
             batch.set(col.document(f'00000-{index:05}'), {'change': {'refs': []}})
         batch.commit()
-    mark_deleted(cards, delete_scope='everything')
+    mark_deleted(cards, delete_scope='everything', review_history_excluded=False)
     assert delete_card(route).status_code == 204
     job = history_job(cards)
     initial = job.get().to_dict()
     assert initial and history_present(history) == [True, True]
     with monkeypatch.context() as small:
         small.setattr(review_history, 'RUNNER_PAGES', pages)
+        small.setattr(review_history, 'RUNNER_SECONDS', 120.0)
         assert run_erasures(monkeypatch, route, passes=1) == ['superseded']
     saved = job.get().to_dict()
     assert saved[CURSOR] != initial[CURSOR]
+    assert saved[CURSOR]['after'] == f'00000-{pages * review_history.PAGE_SIZE - 1:05}'
     set_hold(cards)
     assert run_erasures(monkeypatch, route, passes=1) == ['held']
     assert job.get().to_dict()[CURSOR] == saved[CURSOR]
@@ -141,7 +143,7 @@ def test_hold_between_passes(cards, route, history, monkeypatch, pages):
 
 
 @pytest.mark.parametrize('kind', ['conflict', 'unreadable'])
-def test_undecided_evidence_is_counted_until_resolved(cards, route, history, monkeypatch, caplog, kind):
+def test_undecided_evidence_is_counted_once(cards, route, history, monkeypatch, caplog, kind):
     ref = history['gone'][0]
     valid = ref.get().to_dict()
     if kind == 'conflict':
@@ -153,11 +155,10 @@ def test_undecided_evidence_is_counted_until_resolved(cards, route, history, mon
     assert delete_card(route).status_code == 204
     assert history_present(history) == [True, False]
     job = history_job(cards)
-    initial = job.get().to_dict()
-    assert initial[CURSOR]['undecided'] == 1 and 'undecided=1' in caplog.text
-    assert 'erased' not in run_erasures(monkeypatch, route, passes=1)
-    assert job.get().to_dict()['accepted_at'] == initial['accepted_at']
+    assert 'undecided=1' in caplog.text and not job.get().exists
+    assert run_erasures(monkeypatch, route, passes=1) == []
     ref.set(valid)
+    assert delete_card(route).status_code == 204
     assert 'erased' in run_erasures(monkeypatch, route)
     assert not job.get().exists and history_present(history) == [False, False]
 
@@ -177,7 +178,7 @@ def test_voice_flag_and_missing_parent(cards, route, history, scope, monkeypatch
             assert history_present(history) == [True, True] and not history_job(cards).get().exists
 
 
-def test_transfer_across_pages(cards, route, history, monkeypatch):
+def test_transfer_across_pages(cards, route, history, monkeypatch, caplog):
     line = conversation_rows(cards).document('gone').get().to_dict()['transcript_segments'][0]
     conversation_rows(cards).document('merged').set(
         {'id': 'merged', 'status': 'completed', 'transcript_segments': [line]}
@@ -188,10 +189,6 @@ def test_transfer_across_pages(cards, route, history, monkeypatch):
     assert delete_card(route, 'merged').status_code == 204
     job = jobs.erasure_job_ref(cards.client, cards.uid, 'merged')
     assert job.get().to_dict()[CURSOR]['collection'] == 1
-    for _ in range(2):
-        run_erasures(monkeypatch, route, passes=1)
-        assert job.get().to_dict()[CURSOR]['undecided'] == 1
-        assert history_present(history) == [False, True]
-    history['gone'][1].delete()
-    assert 'erased' in run_erasures(monkeypatch, route)
+    assert run_erasures(monkeypatch, route, passes=1) == ['erased']
+    assert history_present(history) == [False, True] and 'undecided=1' in caplog.text
     assert not job.get().exists

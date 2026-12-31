@@ -55,8 +55,8 @@ def mark_deleted(cards, **fields):
         {'delete_scope': 'conversation'},
         {'delete_scope': 'everything', 'kept_by_merge': True},
         {'sync_merged_into': 'kept'},
-        {'delete_scope': 'with_memories'},
-        {'delete_scope': 'everything'},
+        {'delete_scope': 'with_memories', 'review_history_excluded': False},
+        {'delete_scope': 'everything', 'review_history_excluded': False},
     ],
     ids=['legacy-merge', 'internal-purge', 'unknown', 'conversation', 'merge', 'redirect', 'developer', 'app'],
 )
@@ -110,7 +110,7 @@ def test_checkpoint_retry(cards, route, history, monkeypatch, scope):
 
 
 def test_repeat_during_contention(cards, route, history, monkeypatch):
-    mark_deleted(cards, delete_scope=FULL.value)
+    mark_deleted(cards, delete_scope=FULL.value, review_history_excluded=False)
     with legal_holds.destructive_operation_gate(cards.uid, firestore_client=cards.client):
         assert delete_card(route).status_code == 204
         assert history_present(history) == [True, True]
@@ -120,7 +120,7 @@ def test_repeat_during_contention(cards, route, history, monkeypatch):
 
 
 def test_repeat_does_not_acquire(cards, route, history, monkeypatch):
-    mark_deleted(cards, delete_scope=FULL.value)
+    mark_deleted(cards, delete_scope=FULL.value, review_history_excluded=False)
     real = legal_holds._acquire_destructive_operation_transaction  # pyright: ignore[reportPrivateUsage]
 
     def delayed(*args, **kwargs):
@@ -139,7 +139,7 @@ def test_repeat_does_not_acquire(cards, route, history, monkeypatch):
 
 
 def test_repeat_requires_a_durable_job(cards, route, history, monkeypatch):
-    mark_deleted(cards, delete_scope=FULL.value)
+    mark_deleted(cards, delete_scope=FULL.value, review_history_excluded=False)
     with monkeypatch.context() as fault:
         fault.setattr(review_history, 'REQUEST_PAGES', 0)
         fault.setattr(tombstones, 'save_history_cursor', _unavailable)
@@ -154,7 +154,7 @@ def test_repeat_requires_a_durable_job(cards, route, history, monkeypatch):
 
 
 def test_repeat_and_duplicate_delivery_during_a_page(cards, route, history, monkeypatch):
-    mark_deleted(cards, delete_scope=FULL.value)
+    mark_deleted(cards, delete_scope=FULL.value, review_history_excluded=False)
     assert delete_card(route).status_code == 204
     job = history_job(cards)
     claim = jobs.claim_dispatch(job.id, collection=FULL.collection, now=job.get().to_dict()['due_at'])
@@ -220,13 +220,13 @@ def test_checkpoint_requires_owner_authority(cards, route, history, monkeypatch)
         run_erasures(monkeypatch, route, passes=1)
     assert history_present(history) == [True, True]
     assert job.get().to_dict()['accepted_at'] == initial['accepted_at']
-    mark_deleted(cards, delete_scope=FULL.value)
+    mark_deleted(cards, delete_scope=FULL.value, review_history_excluded=False)
     assert run_erasures(monkeypatch, route) == ['erased']
     assert not job.get().exists and history_present(history) == [False, False]
 
 
 def test_repeat_checks_a_committed_checkpoint(cards, route, history, monkeypatch):
-    mark_deleted(cards, delete_scope=FULL.value)
+    mark_deleted(cards, delete_scope=FULL.value, review_history_excluded=False)
     save = tombstones.save_history_cursor
 
     def lose_reply(*args, **kwargs):
@@ -239,3 +239,25 @@ def test_repeat_checks_a_committed_checkpoint(cards, route, history, monkeypatch
     assert history_job(cards).get().exists and history_present(history) == [True, True]
     assert run_erasures(monkeypatch, route) == ['erased']
     assert history_present(history) == [False, False]
+
+
+@pytest.mark.parametrize('redirect', [False, True])
+def test_older_mark_without_certification(cards, route, history, monkeypatch, redirect):
+    tombstones.accept_deletion(cards.uid, 'gone', owes=FULL)
+    fields = {'sync_merged_into': 'kept'} if redirect else {}
+    mark_deleted(cards, delete_scope=FULL.value, **fields)
+    job = history_job(cards)
+    if redirect:
+        job.update({CURSOR: {'collection': 1}})
+    assert run_erasures(monkeypatch, route, passes=1) == ['erased']
+    assert not job.get().exists and history_present(history) == [True, True]
+    assert delete_card(route).status_code == 204
+    assert not job.get().exists and history_present(history) == [True, True]
+
+
+@pytest.mark.parametrize('certification', [None, 0, True])
+def test_repeat_requires_explicit_owner_mark(cards, route, history, certification):
+    fields = {} if certification is None else {'review_history_excluded': certification}
+    mark_deleted(cards, delete_scope=FULL.value, **fields)
+    assert delete_card(route).status_code == 204
+    assert not history_job(cards).get().exists and history_present(history) == [True, True]

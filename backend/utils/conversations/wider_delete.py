@@ -61,21 +61,13 @@ def _advance_history(uid: str, conversation_id: str, scope: DeleteScope, *, runn
     rpc_deadline.bind_firestore_client(review_store.client())
     job = jobs.erasure_job_ref(tombstones.db, uid, conversation_id, collection=scope.collection)
     with rpc_deadline.rpc_deadline(rpc_deadline.now() + 0.25):
-        mark = tombstones.deletion_of(tombstones.db, uid, conversation_id)
+        mark = tombstones.history_marker(tombstones.db, uid, conversation_id)
         observed = job.get().to_dict() or {}
-        if not tombstones.covers_history(mark, conversation_id, scope, observed):
-            if replay or (mark is None and not observed) or (mark or {}).get('review_history_excluded'):
-                # Excluded sources follow a verified claim on the surviving conversation.
+        if not tombstones.covers_history(mark, conversation_id, scope):
+            if replay or not observed or (mark and tombstones.marked_as_merge(mark)):
                 return False
-            # A legacy audio-only arm can settle its own revision. It grants no Review authority.
-            if (
-                not runner
-                and mark
-                and mark.get('conversation_id') == conversation_id
-                and tombstones.DELETE_SCOPE not in mark
-                and observed.get('audio_purge_revision')
-                and not observed.get('review_history_cursor')
-            ):
+            if mark and mark.get('review_history_excluded') is not False and not observed.get('review_history_cursor'):
+                # Older marks may settle their own work without deleting any Review rows.
                 return False
             logger.warning('event=review_history_cleanup outcome=undecided_scope')
             raise tombstones.SourcesUndecided(conversation_id)
@@ -127,7 +119,7 @@ def scheduled(uid: str, conversation_id: str, scope: DeleteScope, voices=False) 
             owed
             and not owed.get('recording_cut_owed')
             and (scope is DeleteScope.EVERYTHING or owed.get('retract_memories') is True)
-            and tombstones.covers_history(mark, conversation_id, scope, owed)
+            and tombstones.covers_history(mark, conversation_id, scope)
             and (not voices or (mark or {}).get(tombstones.ERASES_VOICE_SAMPLES) is True)
         )
     except Exception as error:
@@ -147,7 +139,7 @@ def finish_history(uid: str, conversation_id: str, scope: DeleteScope) -> bool:
 
 def run_history(uid: str, conversation_id: str, scope: DeleteScope) -> None:
     """An erasure runner already holds the memory deletion gate."""
-    with rpc_deadline.rpc_deadline(rpc_deadline.now() + 5.0):
+    with rpc_deadline.rpc_deadline(rpc_deadline.now() + review_history.RUNNER_SECONDS + 1.0):
         _advance_history(uid, conversation_id, scope, runner=True)
 
 

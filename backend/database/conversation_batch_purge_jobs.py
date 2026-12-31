@@ -736,7 +736,8 @@ def finish_run(
                 user = client.collection('users').document(row['uid'])
                 marker = user.collection(TOMBSTONES).document(row['conversation_id'])
                 state = marker.get(transaction=transaction).to_dict() or {}
-                cursor = row.get('review_history_cursor') if state and review_history_enabled() else None
+                merged = state.get('sync_merged_into') or state.get('kept_by_merge')
+                cursor = row.get('review_history_cursor') if state and not merged and review_history_enabled() else None
                 if state.get('voice_pending') or cursor:
                     due = current + _redrive_delay(max(1, int(row.get('attempts') or 0)))
                     if cursor and cursor.get('resume_at') and not state.get('voice_pending'):
