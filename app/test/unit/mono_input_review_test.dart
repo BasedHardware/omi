@@ -14,6 +14,7 @@ import 'package:omi/services/audio_sources/microphone_input.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
+import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/wal_file_manager.dart';
 
 import '../support/capture/capture_replay_world.dart';
@@ -168,25 +169,72 @@ void main() {
     expect(await WalFileManager.loadWals(), isEmpty);
   });
 
-  test('phone mono defers before send and leaves the ordinary WAL intact', () async {
+  test('phone mono defers across reconnect and preserves both WAL runs without cleanup proof', () async {
     final mic = _Input();
     final world =
         await CaptureReplayWorld.boot(tempDir: tempDir, initialPrefs: {'uid': 'owner'}, microphoneInput: () => mic);
     addTearDown(world.dispose);
     final reasons = <MonoDeferral>[];
     world.controller.reviewMonoDeferral = reasons.add;
+    // withSocket bypasses the network handshake. Check the controller's
+    // effective channel count at each open, independently of the WAL default.
+    Logger.instance.talker.cleanHistory();
     await world.controller.startPhoneMic();
     await world.settle();
-    final socket = world.socket!;
+    final first = world.socket!;
+    final recording = world.controller.activeRecordingId;
+    expect(recording, isNotEmpty);
     for (var i = 0; i < 11; i++) {
       mic.frame(i * 160);
     }
     expect(reasons, List.filled(11, MonoDeferral.pendingCommit));
-    expect(socket.sentBinary, isEmpty);
+    expect(first.sentBinary, isEmpty);
+    final ledger = world.wal.syncs.phone;
+    await ledger.finalizeCurrentSession();
+
+    void checkCustody(Wal row) {
+      expect(row.channel, 1);
+      expect(row.recordingSessionId, recording);
+      expect(row.needsAudioProofForCleanup, isTrue);
+      expect(row.audioEvidence, isNot(WalAudioEvidence.serverAudio));
+      expect(row.custodyDigest, isNull);
+      expect(row.status, isNot(WalStatus.synced));
+      expect(row.syncedAt, 0);
+    }
+
+    checkCustody((await WalFileManager.loadIndexedWals()).single);
+    first.emitClose(1006);
+    await world.settle();
+    await world.elapse(const Duration(seconds: 2));
+    expect(world.socket!, isNot(same(first)));
+    expect(world.sockets.map((s) => s.source), ['phone', 'phone']);
+    final opens = Logger.instance.talker.history
+        .map((e) => e.message ?? '')
+        .where((m) => m.startsWith('Initiating WebSocket with:'));
+    expect(opens, hasLength(2));
+    expect(opens, everyElement(contains('channels=1,')));
+    expect(world.controller.activeRecordingId, recording);
+    mic.frame(11 * 160);
+    expect(reasons, List.filled(12, MonoDeferral.pendingCommit));
+    await ledger.finalizeCurrentSession();
+    expect(world.sockets.every((s) => s.transport.sentBinary.isEmpty), isTrue);
+    final recovered = <LocalMonoInput>[];
+    for (final row in ledger.testWals) {
+      checkCustody(row);
+      final bytes = await File('${tempDir.path}/${row.filePath}').readAsBytes();
+      recovered.addAll(ledger.reviewCommittedMono(row, bytes, generation: ledger.sessionGeneration)!);
+    }
+    expect(recovered, hasLength(12));
+    expect(recovered.every((e) => e.channel == 1 && e.endSample == e.startSample + 160), isTrue);
+    expect(recovered.map((e) => e.key).toSet(), hasLength(12));
+    expect(recovered.map((e) => e.startSample), unorderedEquals(List.generate(12, (i) => i * 160)));
     await world.controller.stopPhoneMic();
-    final row = (await WalFileManager.loadIndexedWals()).single;
-    expect((row.totalFrames, row.channel, row.micSampleStart), (11, 1, 0));
-    expect(row.needsAudioProofForCleanup, isTrue);
+    final rows = await WalFileManager.loadIndexedWals();
+    for (final row in rows) {
+      checkCustody(row);
+    }
+    expect(rows.fold<int>(0, (n, row) => n + row.totalFrames), 12);
+    expect(world.sockets.every((s) => s.transport.sentBinary.isEmpty), isTrue);
   });
 
   test('fresh and reconnected pendant capture defer before socket dispatch', () async {
@@ -209,7 +257,7 @@ void main() {
     first.emitClose(1006);
     await world.settle();
     await world.elapse(const Duration(seconds: 16));
-    expect(world.socket, isNot(same(first)));
+    expect(world.socket!, isNot(same(first)));
     world.deviceConnection!.emitAudio(value: 12);
     await world.settle();
     expect(deferred, 12);
