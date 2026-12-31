@@ -2873,6 +2873,9 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'pairingDeviceOptions',
     'pairingDeviceStillConnecting',
     'pairingDeviceTapToRetry',
+    'pairingEmptyBlue',
+    'pairingEmptyRed',
+    'pairingEmptyWake',
     'pairingHavingTrouble',
     'pairingHelpKeepClose',
     'pairingHelpLightBlinking',
@@ -4413,6 +4416,8 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'useDifferentAccount',
     'useDifferentAccountMessage',
     'useFreePlan',
+    'useLocationInChat',
+    'useLocationInChatDesc',
     'useMcpApiKey',
     'useMobileAppToCapture',
     'useTemplateFrom',
@@ -17408,6 +17413,15 @@ mixin RemoteCopyOverrides on AppLocalizations {
       RemoteCopy.active?.text('pairingDeviceTapToRetry', localeName) ?? super.pairingDeviceTapToRetry;
 
   @override
+  String get pairingEmptyBlue => RemoteCopy.active?.text('pairingEmptyBlue', localeName) ?? super.pairingEmptyBlue;
+
+  @override
+  String get pairingEmptyRed => RemoteCopy.active?.text('pairingEmptyRed', localeName) ?? super.pairingEmptyRed;
+
+  @override
+  String get pairingEmptyWake => RemoteCopy.active?.text('pairingEmptyWake', localeName) ?? super.pairingEmptyWake;
+
+  @override
   String get pairingHavingTrouble =>
       RemoteCopy.active?.text('pairingHavingTrouble', localeName) ?? super.pairingHavingTrouble;
 
@@ -23794,6 +23808,13 @@ mixin RemoteCopyOverrides on AppLocalizations {
 
   @override
   String get useFreePlan => RemoteCopy.active?.text('useFreePlan', localeName) ?? super.useFreePlan;
+
+  @override
+  String get useLocationInChat => RemoteCopy.active?.text('useLocationInChat', localeName) ?? super.useLocationInChat;
+
+  @override
+  String get useLocationInChatDesc =>
+      RemoteCopy.active?.text('useLocationInChatDesc', localeName) ?? super.useLocationInChatDesc;
 
   @override
   String get useMcpApiKey => RemoteCopy.active?.text('useMcpApiKey', localeName) ?? super.useMcpApiKey;

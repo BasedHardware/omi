@@ -1,0 +1,18 @@
+{
+  "cases": [
+    {
+      "id": "wave11h-presence-lookup",
+      "sha256": "998d5a3d11431506cba035e414cbdb517d6fa74cf1afb0dfccdb05a6665decce"
+    }
+  ],
+  "python": {
+    "commit": "afd81b36da690c8f6a088bb74fc28b7182878b37",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/conversation_task_links.py": "007064cf5e3d9827e4ae2cee0b0d2f964bd2f46df377ca22705c902c3c9550ed",
+    "backend/routers/conversation_tasks.py": "c7bc9725b855cfc497bf8b037760b3c11df9e15d96096f778c45b207606f98cf"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave11h-presence"
+}

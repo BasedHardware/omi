@@ -73,6 +73,7 @@ type batch struct {
 	markers           *deletionmarkercache.Cache // the shell gate's reads of docs' deletion marker
 	redis, voiceRedis *redisx.Client
 	mcpIndex          *httpx.Client
+	experimentClient  *httpx.Client
 	addMCPUnreadable  func(float64)
 	redisRequired     bool
 	metrics           *prometheus.Registry
@@ -98,6 +99,9 @@ func (b *batch) close() error {
 	}
 	if b.jobs != nil {
 		b.jobs.Close()
+	}
+	if b.experimentClient != nil {
+		b.experimentClient.Close()
 	}
 	if b.mcpIndex != nil {
 		b.mcpIndex.Close()
@@ -368,7 +372,8 @@ func (b *batch) openDocs(ctx context.Context, auth apix.Authenticators, names []
 		return err
 	}
 	receipts := slices.Contains(names, synchttp.ReceiptsWaitName)
-	if slices.Contains(names, "edge") || slices.Contains(names, "updates") || slices.Contains(names, "conversations") || slices.Contains(names, "conversation-entities") || slices.Contains(names, "entity-pages") || slices.Contains(names, "speakers") || slices.Contains(names, "speakerstail") || slices.Contains(names, "convwrite") || slices.Contains(names, "chat-data") || syncFlags || receipts {
+	if slices.Contains(names, "edge") || slices.Contains(names, "updates") || slices.Contains(names, "conversations") || slices.Contains(names, "conversation-entities") || slices.Contains(names, "entity-pages") || slices.Contains(names, "speakers") || slices.Contains(names, "speakerstail") || slices.Contains(names, "convwrite") || slices.Contains(names, "chat-data") ||
+		slices.Contains(names, "flag-experiments") || slices.Contains(names, "budget-choice") || syncFlags || receipts {
 		if err = b.openFlags(ctx, emulator, receipts); err != nil {
 			return err
 		}

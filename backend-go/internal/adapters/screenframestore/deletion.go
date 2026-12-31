@@ -54,9 +54,6 @@ func (s Store) deleteFrames(tx *docstore.Tx, req deletion) ([]screenframes.Objec
 	if err != nil {
 		return nil, screenframes.StoredSet{}, err
 	}
-	if req.bucket == "" {
-		return nil, screenframes.StoredSet{}, screenframes.ErrConflict
-	}
 	enabled, err := enabledForOwner(tx, req.owner)
 	if err != nil {
 		return nil, screenframes.StoredSet{}, err
@@ -64,6 +61,18 @@ func (s Store) deleteFrames(tx *docstore.Tx, req deletion) ([]screenframes.Objec
 	docs, err := scanFrames(tx.ScanChildren, ref)
 	if err != nil {
 		return nil, screenframes.StoredSet{}, err
+	}
+	// With no configured bucket, Python still deletes frame metadata and stages
+	// cleanup under each row's storage bucket without bumping a bucket-scoped revision.
+	if req.bucket == "" {
+		if req.frame != "" {
+			return nil, screenframes.StoredSet{}, screenframes.ErrFrameMissing
+		}
+		if len(docs) == 0 {
+			return nil, screenframes.StoredSet{}, nil
+		}
+		objects, stageErr := req.stageDeletions(tx, docs)
+		return objects, screenframes.StoredSet{}, stageErr
 	}
 	removed, survivors := req.partition(docs)
 	if req.frame != "" && len(removed) == 0 {

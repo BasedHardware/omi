@@ -1,0 +1,35 @@
+# SCA-11819: release dev-omi-batch-pipeline-worker-cohere in dev-omi-backend. Dev workerd has no intake
+# endpoint, so set worker.goComputeUrl and goComputeAudience to the workerd under test at install.
+enabled: false
+stage: dev
+image:
+  repository: gcr.io/based-hardware-dev/batch-pipeline-worker-cohere
+  digest: ""  # Set by the deploy: the qualified Cohere image.
+serviceAccountName: batch-pipeline-worker
+bucket: based-hardware-dev-batch-pipeline-staging
+privateCloudSyncBucket: omi-private-cloud-sync
+dataPlaneProject: based-hardware
+firestoreDataPlaneDatabaseId: "omi-uc1"
+namespace: batch_pipeline_dev
+secretName: dev-omi-backend-secrets
+autoscaling:
+  enabled: true
+nodeSelector:
+  node.kubernetes.io/instance-type: g2-standard-8
+  cloud.google.com/gke-nodepool: batch-cohere-pool
+  service: null  # Drops the chart default, a label of the Parakeet pool.
+tolerations:
+  - key: omi.ai/batch-cohere
+    operator: Equal
+    value: "true"
+    effect: NoSchedule
+  - key: nvidia.com/gpu
+    operator: Equal
+    value: present
+    effect: NoSchedule
+worker:
+  goComputeEnabled: "1"
+  goComputeUrl: ""
+  goComputeAudience: ""
+cohereWorker:
+  enabled: true

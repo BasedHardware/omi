@@ -1,0 +1,66 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave9-edge-outcome",
+  "normalize": [],
+  "python": {
+    "commit": "ef30904cf3d7e13d5f549d56f9343d8aaa46a9ac",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave9-edge.outcome"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "acted_24h": false,
+      "item_id": "item-test",
+      "negative": false,
+      "recorded": false
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "redis_changed": {
+      "rl:proactivity:api:uid-test-w1": {
+        "ttl": 60,
+        "type": "string",
+        "value": "1"
+      }
+    },
+    "status": 200
+  },
+  "unit": "wave9-edge",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "json": {
+      "action": "opened",
+      "channel": "push",
+      "event_id": "01234567-89ab-4cde-8012-3456789abcde",
+      "surface": "ios"
+    },
+    "method": "POST",
+    "path": "/v1/proactivity/items/item-test/outcomes",
+    "query": []
+  }
+}

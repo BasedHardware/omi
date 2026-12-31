@@ -591,10 +591,26 @@ counts unexpired reservations, including external GPU leases. The elected
 replica samples these four gauges once a minute; the others export none, and a
 sample older than three minutes is withdrawn.
 
+The same leader independently samples `omi_go_batch_foreground_claimable_ready_units`
+once a minute. Both freshness classes count if capture was trusted and at most
+15 minutes old at intake. The GPU duration ceiling tracks the worker chart's
+3,600 seconds. The count saturates at 1,024. If 4,097 candidates cannot establish
+the capped count, or the query fails, `omi_go_batch_foreground_claimable_refreshed_at_seconds`
+does not advance. Both gauges disappear at three minutes. A successful empty
+sample reports zero. These gauges are for comparison only.
+
 Sum local Soniox and Modulate `slots_in_use`, and use the rate of
 `slot_seconds_total` for average busy slots over a window. Both include claim
 time. `http_429_total` includes retries and polling. GPU workers pull leases
 externally, so workerd cannot observe their physical slots or HTTP responses.
+
+## Cohere GPU lane
+
+With an active `batch_cohere_lane` rule in the Omi flag store and migration 031 installed, an upload chunk that
+Python gave to a vendor starts on route `cohere` instead (`cohere_lane.go`). `metadata.cohere_fallback` keeps the
+vendor. A worker asks for this lane with `"route":"cohere"` in its pull; a pull without `route` returns Parakeet
+work only, and any other value is refused. Every end except a transcript gives the chunk to its vendor once.
+[Runbook](../../../backend/docs/runbooks/batch-vendor-routing-capacity.md#cohere-gpu-lane).
 
 ## Native recording sessions
 

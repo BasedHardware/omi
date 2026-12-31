@@ -86,7 +86,7 @@ func TestSearchMineAndInstalledAboveTheIDLimit(t *testing.T) {
 		b.enabled = append(b.enabled, "filler-"+strconv.Itoa(i))
 	}
 	_, body, err := b.do(search(map[string]string{"my_apps": "true", "installed_apps": "true"}))
-	if err != nil || !slices.Equal(listedIDs(t, body), []string{"enabled"}) {
+	if err != nil || !slices.Equal(listedIDs(t, body), []string{"enabled", "other"}) {
 		t.Fatalf("combined filters above the limit: %s, %v", body, err)
 	}
 }
@@ -111,7 +111,7 @@ func TestSearchInstalledLooksUpEnabledAppsById(t *testing.T) {
 	}
 }
 
-func TestSearchInstalledAboveTheIdLimitStartsFromThePublicSetAndOwnApps(t *testing.T) {
+func TestSearchInstalledAboveTheIdLimitReadsEnabledIDs(t *testing.T) {
 	t.Parallel()
 	b := open(t)
 	b.public = []map[string]any{stored("public-enabled", nil), stored("public-other", nil)}

@@ -53,6 +53,7 @@ func requiresRedis(name string) bool {
 		"insights",
 		"mcp-metadata",
 		"memories",
+		"memory-review-writes",
 		"review",
 		"screen-frames",
 		"searchtools",

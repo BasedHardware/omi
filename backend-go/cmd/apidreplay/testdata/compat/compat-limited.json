@@ -1,0 +1,71 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {
+      "rl:episodes:write:uid-test-w1": "60"
+    }
+  },
+  "id": "compat-limited",
+  "normalize": [],
+  "python": {
+    "commit": "3ac4cda9d6b76aabd5da225dbcc73a449b4d25a3",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "compat.limited"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": "Rate limit exceeded. Try again in 3600s."
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json",
+      "retry-after": "3600",
+      "x-ratelimit-limit": "60",
+      "x-ratelimit-remaining": "0"
+    },
+    "redis_changed": {
+      "episodes:client_seen:uid-test-w1": {
+        "ttl": 1209600,
+        "type": "string",
+        "value": "1"
+      },
+      "rl:episodes:write:uid-test-w1": {
+        "ttl": 3600,
+        "type": "string",
+        "value": "61"
+      }
+    },
+    "status": 429
+  },
+  "unit": "compat",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ],
+      [
+        "X-Omi-App-Channel",
+        "beta"
+      ]
+    ],
+    "method": "POST",
+    "path": "/v1/episodes/e/wrap-up",
+    "query": []
+  }
+}

@@ -4843,6 +4843,9 @@
     "firstMemoryKeepTalking": "Turpiniet runāt…",
     "permissionPrimingLocationSample": "Kafija ar Samu · Pilsētas centrs",
     "firstMemoryListeningPhone": "Klausās caur jūsu tālruni",
+    "pairingEmptyWake": "Nav gaisma? Vienreiz nospiediet Omi pogu. Vēl aizvien izslēgts? Uzlādējiet to.",
+    "pairingEmptyBlue": "Zila gaisma? Atvienojiet Omi no sava cita tālruņa.",
+    "pairingEmptyRed": "Nepārtraukta vai mirgojoša sarkana gaisma? Turiet Omi tuvu savam iPhone.",
     "pairingClosedCheckLight": "Nav gaismas? Vienreiz nospiediet pogu, lai to ieslēgtu.",
     "pairingClosedCheckCharge": "Joprojām nav gaismas? Uzlādējiet to dažas minūtes.",
     "pairingClosedCheckNear": "Turiet ierīci blakus tālrunim un mēģiniet vēlreiz.",
@@ -4859,7 +4862,7 @@
     "localAudioKeepDays": "{days} dienas",
     "permissionPrimingNotificationsSample": "Jūsu saruna ar Samu: 3 turpmākas darbības, ko nosūtīt",
     "pairingConnectFailed": "Neizdevās izveidot savienojumu. Pārbaudiet, vai indikators ir sarkans un ierīce atrodas blakus tālrunim, vai izvēlieties citu ierīci.",
-    "permissionPrimingLocationBody": "Omi atzīmē, kur notika katra saruna, lai vēlāk to varētu atrast pēc vietas. To jebkurā laikā varat mainīt iestatījumos.",
+    "permissionPrimingLocationBody": "Omi izmanto jūsu atrašanās vietu, lai fiksētu, kur notika sarunas, un, izmantojot AI un tīmekļa meklēšanu, sniegtu tērzēšanā vietējas atbildes (piemēram, par laikapstākļiem un tuvumā esošām vietām). To jebkurā laikā varat mainīt Iestatījumos.",
     "firstMemoryListeningDevice": "Klausās caur jūsu Omi",
     "deviceOnboardingEndConversationSaved": "Saglabāts. Sākta jauna saruna.",
     "permissionPrimingNotificationsCta": "Atļaut paziņojumus",
@@ -5552,5 +5555,7 @@
     "batteryFirstChargeReliableValue": "Aptuveni 20–30 minūtes uz lādētāja",
     "batteryFirstChargeFullLabel": "Pilna uzlāde",
     "batteryFirstChargeFullValue": "Aptuveni 45–60 minūtes",
-    "batteryFirstChargeUnplugTip": "Uzlādes laikā rādījums var palikt paslēpts, līdz jūs īsu brīdi noņemat Omi no lādētāja."
+    "batteryFirstChargeUnplugTip": "Uzlādes laikā rādījums var palikt paslēpts, līdz jūs īsu brīdi noņemat Omi no lādētāja.",
+    "useLocationInChat": "Izmantot atrašanās vietu tērzēšanā",
+    "useLocationInChatDesc": "Kopīgojiet savu atrašanās vietu ar Omi tērzēšanu un tīmekļa meklēšanu, lai iegūtu vietējas atbildes, piemēram, par laikapstākļiem un tuvumā esošām vietām."
 }

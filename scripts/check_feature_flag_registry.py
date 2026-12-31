@@ -67,12 +67,11 @@ OWNER_BACKLOG_EXCEPTIONS: dict[str, dict[str, str]] = {
         ),
         "keys": "PLAYBACK_INDEX_READ_DERIVE",
     },
-    # Needed only while CR-1 #28956 adds its receipt-lookup switch; the Margin lead ramps or retires the
-    # stale Goal: Margin rows separately.
+    # The previous receipt-lookup exception expired on 2026-12-26.
     "goal: margin": {
-        "expires": "2026-12-26",
-        "reason": "David GO event:ev-2e80166a56f033ca6228 (CR-1 #28956)",
-        "keys": "GO_BATCH_SESSION_RECEIPT_LOOKUP",
+        "expires": "2027-01-14",
+        "reason": "SCA-11819 David Zhang GO 2026-12-31 for the dedicated Cohere batch lane",
+        "keys": "batch_cohere_lane",
     },
 }
 

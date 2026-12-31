@@ -281,3 +281,16 @@ func (s Spaces) mutate(ctx context.Context, c apix.Call, m Mutation) (apix.Outpu
 	out["replayed"] = result.Replayed
 	return body(out), nil
 }
+
+// SpacesUnit leaves the changes feed with review.
+func SpacesUnit(s Spaces) apix.Unit {
+	routes := s.routes()
+	routes[0].Policy.Effect = apix.EffectPureRead
+	// Snapshot uses apid's read-only activity switch, as the changes feed does.
+	for i := range routes {
+		if s.Enabled && routes[i].Policy.Effect == apix.EffectMutation {
+			routes[i].Policy.AuthActivity = apix.AuthWithActivityHooks
+		}
+	}
+	return apix.Unit{Name: "spaces", Reasons: Reasons(), Routes: routes}
+}

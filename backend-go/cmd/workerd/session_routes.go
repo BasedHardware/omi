@@ -20,9 +20,12 @@ type routeCollector struct {
 	attempts                       int
 	pending, reserved, age, leases *prometheus.Desc
 
-	mu       sync.Mutex
-	last     []sessionstore.RouteDepth
-	observed time.Time
+	units, refreshed *prometheus.Desc
+	foreground       int
+	sampled          time.Time
+	mu               sync.Mutex
+	last             []sessionstore.RouteDepth
+	observed         time.Time
 }
 
 // Count individual clean empty replies, including those above the quiet-upload limit.
@@ -57,6 +60,10 @@ func registerRoutes(reg *prometheus.Registry, s *sessionGPU, l *leader) map[sess
 		return prometheus.NewDesc("omi_go_batch_route_"+name, help, []string{"route"}, nil)
 	}
 	c := &routeCollector{store: s.store, leader: l, now: time.Now, attempts: s.attemptCap(),
+		units: prometheus.NewDesc("omi_go_batch_foreground_claimable_ready_units",
+			"Claimable foreground GPU chunks across the fleet, capped at 1024.", nil, nil),
+		refreshed: prometheus.NewDesc("omi_go_batch_foreground_claimable_refreshed_at_seconds",
+			"Unix start time of the last successful foreground GPU sample.", nil, nil),
 		pending:  desc("pending", "Pending chunks including held work across the fleet."),
 		reserved: desc("reserved", "Reserved chunks across the fleet including expired leases."),
 		age:      desc("oldest_runnable_age_seconds", "Age since intake of the oldest claimable chunk across the fleet, zero if empty."),
@@ -87,6 +94,8 @@ func (c *routeCollector) Describe(ch chan<- *prometheus.Desc) {
 	ch <- c.reserved
 	ch <- c.age
 	ch <- c.leases
+	ch <- c.units
+	ch <- c.refreshed
 }
 
 func (c *routeCollector) refresh(ctx context.Context) error {
@@ -105,18 +114,42 @@ func (c *routeCollector) refresh(ctx context.Context) error {
 	return nil
 }
 
+func (c *routeCollector) refreshForeground(ctx context.Context) error {
+	if !c.leader.Acquire(ctx) {
+		return nil
+	}
+	start := c.now()
+	n, err := c.store.ForegroundUnits(ctx, c.attempts)
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	c.foreground, c.sampled = n, start
+	c.mu.Unlock()
+	return nil
+}
+
 func (c *routeCollector) Collect(ch chan<- prometheus.Metric) {
 	c.mu.Lock()
 	rows, observed := c.last, c.observed
+	n, sampled := c.foreground, c.sampled
 	c.mu.Unlock()
-	if !c.leader.Leading() || observed.IsZero() || c.now().Sub(observed) > ageFresh {
+	if !c.leader.Leading() {
+		return
+	}
+	now := c.now()
+	if age := now.Sub(sampled); !sampled.IsZero() && age >= 0 && age < ageFresh {
+		ch <- prometheus.MustNewConstMetric(c.units, prometheus.GaugeValue, float64(n))
+		ch <- prometheus.MustNewConstMetric(c.refreshed, prometheus.GaugeValue, float64(sampled.Unix()))
+	}
+	if observed.IsZero() || now.Sub(observed) > ageFresh {
 		return
 	}
 	depth := make(map[session.Route]sessionstore.RouteDepth, len(rows))
 	for _, row := range rows {
 		depth[row.Route] = row
 	}
-	for _, route := range []session.Route{session.Soniox, session.Modulate, session.GPU} {
+	for _, route := range []session.Route{session.Soniox, session.Modulate, session.GPU, session.Cohere} {
 		v := depth[route]
 		ch <- prometheus.MustNewConstMetric(c.pending, prometheus.GaugeValue, float64(v.Pending), string(route))
 		ch <- prometheus.MustNewConstMetric(c.reserved, prometheus.GaugeValue, float64(v.Reserved), string(route))

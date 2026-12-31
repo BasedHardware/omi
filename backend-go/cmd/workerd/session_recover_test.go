@@ -101,9 +101,10 @@ func wantOutcomes(t *testing.T, totals map[string]any, want map[string]any) {
 // Whatever failed first, a rescued piece has one more vendor send. A second failure, a
 // restart or a higher limit never sends it again.
 func TestRecoverySendsOnceMore(t *testing.T) {
-	for first, second := range map[session.Route]session.Route{
-		session.Modulate: session.Soniox, session.Soniox: session.Modulate, session.GPU: session.Modulate,
+	for _, pair := range [][2]session.Route{
+		{session.Modulate, session.Soniox}, {session.Soniox, session.Modulate}, {session.GPU, session.Modulate},
 	} {
+		first, second := pair[0], pair[1]
 		t.Run(string(first), func(t *testing.T) {
 			f := newHandoverFixture(t)
 			f.failAsOldWorker(first)
