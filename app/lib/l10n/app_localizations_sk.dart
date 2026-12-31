@@ -15929,13 +15929,13 @@ class AppLocalizationsSk extends AppLocalizations {
   String get pairingConnected => 'Pripojené';
 
   @override
-  String get pairingEmptyWake => 'No light? Press Omi\'s button once. Still off? Charge it.';
+  String get pairingEmptyWake => 'Žiadne svetlo? Stlačte raz tlačidlo Omi. Stále vypnuté? Nabite prívesok.';
 
   @override
-  String get pairingEmptyBlue => 'Blue light? Disconnect Omi from your other phone.';
+  String get pairingEmptyBlue => 'Modré svetlo? Odpojte Omi od druhého telefónu.';
 
   @override
-  String get pairingEmptyRed => 'Steady or blinking red? Hold Omi close to your iPhone.';
+  String get pairingEmptyRed => 'Trvalé alebo blikajúce červené svetlo? Priložte Omi k iPhonu.';
 
   @override
   String get pairingClosedCheckLight => 'Nesvieti? Raz stlačte tlačidlo a zapnite ho.';

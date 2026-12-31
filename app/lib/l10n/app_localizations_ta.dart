@@ -16048,13 +16048,15 @@ class AppLocalizationsTa extends AppLocalizations {
   String get pairingConnected => 'இணைக்கப்பட்டது';
 
   @override
-  String get pairingEmptyWake => 'No light? Press Omi\'s button once. Still off? Charge it.';
+  String get pairingEmptyWake =>
+      'விளக்கு இல்லையா? Omi இன் பொத்தானை ஒரு முறை அழுத்தவும். இன்னும் இயங்கவில்லையா? பதக்கத்தை சார்ஜ் செய்யவும்.';
 
   @override
-  String get pairingEmptyBlue => 'Blue light? Disconnect Omi from your other phone.';
+  String get pairingEmptyBlue => 'நீல நிற விளக்கா? Omi ஐ உங்கள் மற்ற தொலைபேசியிலிருந்து துண்டிக்கவும்.';
 
   @override
-  String get pairingEmptyRed => 'Steady or blinking red? Hold Omi close to your iPhone.';
+  String get pairingEmptyRed =>
+      'சிவப்பு விளக்கு தொடர்ச்சியாக அல்லது மின்னிக் கொண்டிருக்கிறதா? Omi ஐ உங்கள் iPhone அருகில் வைக்கவும்.';
 
   @override
   String get pairingClosedCheckLight => 'விளக்கு இல்லையா? இயக்க பொத்தானை ஒருமுறை அழுத்துங்கள்.';

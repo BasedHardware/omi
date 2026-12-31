@@ -15961,13 +15961,13 @@ class AppLocalizationsPt extends AppLocalizations {
   String get pairingConnected => 'Ligado';
 
   @override
-  String get pairingEmptyWake => 'No light? Press Omi\'s button once. Still off? Charge it.';
+  String get pairingEmptyWake => 'Sem luz? Pressione o botão do Omi uma vez. Ainda desligado? Carregue o Pendant.';
 
   @override
-  String get pairingEmptyBlue => 'Blue light? Disconnect Omi from your other phone.';
+  String get pairingEmptyBlue => 'Luz azul? Desconecte o Omi do seu outro celular.';
 
   @override
-  String get pairingEmptyRed => 'Steady or blinking red? Hold Omi close to your iPhone.';
+  String get pairingEmptyRed => 'Luz vermelha fixa ou piscando? Aproxime o Omi do seu iPhone.';
 
   @override
   String get pairingClosedCheckLight => 'Sem luz? Prima o botão uma vez para o ligar.';

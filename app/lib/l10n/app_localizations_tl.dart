@@ -16064,13 +16064,14 @@ class AppLocalizationsTl extends AppLocalizations {
   String get pairingConnected => 'Nakakonekta';
 
   @override
-  String get pairingEmptyWake => 'No light? Press Omi\'s button once. Still off? Charge it.';
+  String get pairingEmptyWake =>
+      'Walang ilaw? Pindutin ang button ng Omi nang isang beses. Nakapatay pa rin? I-charge ito.';
 
   @override
-  String get pairingEmptyBlue => 'Blue light? Disconnect Omi from your other phone.';
+  String get pairingEmptyBlue => 'Asul na ilaw? I-disconnect ang Omi mula sa iyong iba pang telepono.';
 
   @override
-  String get pairingEmptyRed => 'Steady or blinking red? Hold Omi close to your iPhone.';
+  String get pairingEmptyRed => 'Pulang ilaw na nakapirmi o kumikislap? Hawakan ang Omi nang malapit sa iyong iPhone.';
 
   @override
   String get pairingClosedCheckLight => 'Walang ilaw? Pindutin nang isang beses ang button para buksan ito.';
