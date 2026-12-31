@@ -18693,6 +18693,35 @@ class AppLocalizationsBg extends AppLocalizations {
   }
 
   @override
+  String get batteryAfterFirstCharge => 'Батерията се показва след първото зареждане (~20–30 мин)';
+
+  @override
+  String get batteryChargingFirstReading => 'Зареждане на батерията · показване след ~20–30 мин';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Показание за батерията';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'Процентът на батерията на вашия Omi става надежден след първото зареждане. Дотогава го скриваме, за да не виждате неточна стойност.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'Надеждно показание';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Около 20–30 минути на зарядното устройство';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'Пълно зареждане';
+
+  @override
+  String get batteryFirstChargeFullValue => 'Около 45–60 минути';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'По време на зареждане показанието може да остане скрито, докато не свалите за кратко Omi от зарядното устройство.';
+
+  @override
   String get useLocationInChat => 'Използване на местоположението в чата';
 
   @override

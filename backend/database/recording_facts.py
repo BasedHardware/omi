@@ -1,6 +1,8 @@
 """Immutable recording checkpoints. The producer owns the Firestore transaction."""
 
+from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
+from typing import Any, Optional
 from uuid import uuid4
 
 from config.refactor_modes import default_on
@@ -46,7 +48,26 @@ def landed(transaction, conversation_ref, notes_outputs, native_silent_finish) -
         emit(transaction, conversation_ref, 'words_saved' if notes_outputs else 'silent')
 
 
-def project(transaction, conversation_ref, row, lane: str, batch_size: int, primary_limit: int) -> None:
+def _projected_key(row: Optional[Mapping[str, Any]]) -> Optional[tuple[str, bool]]:
+    if not row or row.get('deleted') or row.get('discarded'):
+        return None
+    if row.get('transcript_segments') or row.get('transcript_parts_present'):
+        completed = row.get('status') == 'completed'
+        ready = completed and bool((row.get('structured') or {}).get('overview'))
+        return ('visible' if ready else 'words_saved', completed)
+    return None
+
+
+def project(
+    transaction,
+    conversation_ref,
+    row,
+    lane: str,
+    batch_size: int,
+    primary_limit: int,
+    *,
+    previous: Optional[Mapping[str, Any]] = None,
+) -> None:
     # Never repartition live commits or replay historical backfills for the shadow.
     # A large builder batch can contain many closed windows but at most one open
     # capture. Its fact fits in the space left by the 450-write primary limit.
@@ -54,11 +75,14 @@ def project(transaction, conversation_ref, row, lane: str, batch_size: int, prim
         return
     if batch_size > 500 - primary_limit and row.get('status') != 'in_progress':
         return
-    if not enabled() or row.get('deleted') or row.get('discarded'):
+    if not enabled():
         return
-    if row.get('transcript_segments') or row.get('transcript_parts_present'):
-        ready = row.get('status') == 'completed' and (row.get('structured') or {}).get('overview')
-        emit(transaction, conversation_ref, 'visible' if ready else 'words_saved')
+    key = _projected_key(row)
+    if key is None:
+        return
+    if previous is not None and _projected_key(previous) == key:
+        return
+    emit(transaction, conversation_ref, key[0])
 
 
 def delete_for_conversation(

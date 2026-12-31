@@ -18674,6 +18674,35 @@ class AppLocalizationsUk extends AppLocalizations {
   }
 
   @override
+  String get batteryAfterFirstCharge => 'Батарея з\'явиться після першого зарядження (~20–30 хв)';
+
+  @override
+  String get batteryChargingFirstReading => 'Батарея заряджається · показники за ~20–30 хв';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Показники батареї';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'Відсоток заряду батареї вашого Omi стає надійним після першого зарядження. До того часу ми приховуємо його, щоб ви не бачили неточного числа.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'Надійні показники';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Приблизно 20–30 хвилин на зарядному пристрої';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'Повне зарядження';
+
+  @override
+  String get batteryFirstChargeFullValue => 'Приблизно 45–60 хвилин';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'Під час заряджання показники можуть залишатися прихованими, доки ви ненадовго не знімете Omi із зарядного пристрою.';
+
+  @override
   String get useLocationInChat => 'Використовувати місцезнаходження в чаті';
 
   @override

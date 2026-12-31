@@ -5544,6 +5544,15 @@
     "homeOfflineUpdated": "Ngoại tuyến · Đã cập nhật {time}",
     "homeCouldNotRefreshUpdated": "Không thể làm mới · Đã cập nhật {time}",
     "homeLastUpdated": "Cập nhật lần cuối {time}",
+    "batteryAfterFirstCharge": "Pin sẽ hiển thị sau lần sạc đầu tiên (~20–30 phút)",
+    "batteryChargingFirstReading": "Đang sạc pin · có chỉ số trong ~20–30 phút",
+    "batteryFirstChargeSheetTitle": "Chỉ số pin",
+    "batteryFirstChargeSheetBody": "Phần trăm pin trên Omi của bạn sẽ đáng tin cậy sau lần sạc đầu tiên. Trước đó, chúng tôi tạm ẩn để bạn không thấy con số không chính xác.",
+    "batteryFirstChargeReliableLabel": "Chỉ số đáng tin cậy",
+    "batteryFirstChargeReliableValue": "Khoảng 20–30 phút trên bộ sạc",
+    "batteryFirstChargeFullLabel": "Sạc đầy",
+    "batteryFirstChargeFullValue": "Khoảng 45–60 phút",
+    "batteryFirstChargeUnplugTip": "Trong khi sạc, chỉ số có thể vẫn bị ẩn cho đến khi bạn tạm thời tháo Omi khỏi bộ sạc.",
     "useLocationInChat": "Sử dụng vị trí trong trò chuyện",
     "useLocationInChatDesc": "Chia sẻ vị trí của bạn với trò chuyện Omi và tìm kiếm web để nhận câu trả lời dựa trên vị trí như thời tiết và các địa điểm lân cận."
 }

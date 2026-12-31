@@ -18646,6 +18646,35 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
+  String get batteryAfterFirstCharge => 'İlk şarjdan sonra pil gösterilir (~20–30 dk)';
+
+  @override
+  String get batteryChargingFirstReading => 'Pil şarj oluyor · okuma ~20–30 dk içinde';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Pil okuması';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'Omi\'nizin pil yüzdesi ilk şarjından sonra güvenilir hale gelir. O zamana kadar, hatalı bir sayı görmemeniz için onu gizliyoruz.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'Güvenilir okuma';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Şarjda yaklaşık 20–30 dakika';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'Tam şarj';
+
+  @override
+  String get batteryFirstChargeFullValue => 'Yaklaşık 45–60 dakika';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'Şarj sırasında, Omi\'yi kısa bir süre şarj cihazından çıkarana kadar okuma gizli kalabilir.';
+
+  @override
   String get useLocationInChat => 'Sohbette konumu kullan';
 
   @override

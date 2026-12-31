@@ -18628,6 +18628,35 @@ class AppLocalizationsEt extends AppLocalizations {
   }
 
   @override
+  String get batteryAfterFirstCharge => 'Aku kuvatakse pärast esimest laadimist (~20–30 min)';
+
+  @override
+  String get batteryChargingFirstReading => 'Aku laadimine · näit ~20–30 min pärast';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Aku näit';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'Teie Omi akuprotsendi näit muutub usaldusväärseks pärast esimest laadimist. Seni hoiame seda peidus, et te ei näeks ebatäpset numbrit.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'Usaldusväärne näit';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Ligikaudu 20–30 minutit laadijal';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'Täislaadimine';
+
+  @override
+  String get batteryFirstChargeFullValue => 'Ligikaudu 45–60 minutit';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'Laadimise ajal võib näit jääda peidetuks, kuni võtate Omi hetkeks laadijalt maha.';
+
+  @override
   String get useLocationInChat => 'Kasuta asukohta vestluses';
 
   @override

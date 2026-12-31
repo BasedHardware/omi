@@ -7,12 +7,11 @@
 import 'dart:async';
 
 import 'package:omi/services/devices/battery_display_policy.dart';
+import 'package:omi/services/devices/battery_display_telemetry.dart';
 import 'package:omi/services/devices/battery_stuck_store.dart';
 import 'package:omi/services/devices/charge_start_tracker.dart';
 import 'package:omi/services/experiments/battery_display_guard_gate.dart';
 import 'package:omi/utils/first_run_launch.dart';
-import 'package:omi/utils/analytics/registry/events.g.dart';
-import 'package:omi/utils/analytics/registry/typed_events.dart';
 import 'package:omi/services/devices/fully_charged_alert_gate.dart';
 import 'package:omi/services/wals/sync_wake_scope.dart';
 import 'dart:io';
@@ -202,10 +201,15 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     return reason == BatteryHideReason.flat || reason == BatteryHideReason.longCharge;
   }
 
+  /// True while a new Omi pendant awaits its first believable reading.
+  bool get awaitingFirstBatteryReading =>
+      _batteryGuardApplies && _batteryDisplay.awaitingFirstChargeFor(connectedDevice?.id);
+
   int get settingsBatteryLevel => _firstChargeDeviceId == null ? displayBatteryLevel : -1;
   final BatteryDisplayPolicy _batteryDisplay;
   final Future<bool> Function() _batteryDisplayGuardAllowed;
   final void Function(BatteryHideReason reason) _reportBatteryHidden;
+  final void Function(BatteryReadingReveal reveal, {String? firmwareRevision}) _reportBatteryRevealed;
   bool _batteryDisplayGuardLoaded = false;
   String? _batteryDisplayDeviceId;
   int _batteryDisplaySession = -1;
@@ -336,11 +340,13 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     FullyChargedLevelMismatch? fullyChargedLevelMismatch,
     Future<bool> Function()? batteryDisplayGuardAllowed,
     void Function(BatteryHideReason reason)? batteryHiddenReporter,
+    void Function(BatteryReadingReveal reveal, {String? firmwareRevision})? batteryRevealedReporter,
     BatteryStuckStore? batteryStuckStore,
     ConversationLocationCapture? lastSeenLocation,
   })  : _batteryDisplay = BatteryDisplayPolicy(clock: clock, store: batteryStuckStore ?? PrefsBatteryStuckStore()),
         _batteryDisplayGuardAllowed = batteryDisplayGuardAllowed ?? BatteryDisplayGuardGate.allowed,
-        _reportBatteryHidden = batteryHiddenReporter ?? _emitBatteryHidden,
+        _reportBatteryHidden = batteryHiddenReporter ?? emitBatteryHidden,
+        _reportBatteryRevealed = batteryRevealedReporter ?? emitBatteryRevealed,
         _bleDiagnosticsLoader = bleDiagnosticsLoader ?? BleHostApi().getDeviceDiagnostics,
         _findDeviceRunner = findDeviceRunner ?? _defaultFindDeviceRunner,
         _deviceInfoConnectionLoader = deviceInfoConnectionLoader ?? ServiceManager.instance().device.ensureConnection,
@@ -925,7 +931,12 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
       isConnected: true,
     );
     final reason = batteryHideReason;
-    if (reason != null) _batteryDisplay.rememberIfStuck(batteryLevel, charging: isCharging);
+    final reveal = _batteryDisplay.noteDisplayState(
+        level: batteryLevel, charging: isCharging, reason: reason, recordHide: _chargingStatusReady);
+    if (reveal != null) {
+      final fw = resolveBatteryFirmwareRevision(capabilityNormalizedDevice?.firmwareRevision, device.firmwareRevision);
+      _reportBatteryRevealed(reveal, firmwareRevision: fw);
+    }
     if (reason != null && _chargingStatusReady && _reportedHideReasons.add(reason)) {
       _reportBatteryHidden(reason);
     }
@@ -944,17 +955,6 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     }
     return displayChanged;
   }
-
-  static void _emitBatteryHidden(BatteryHideReason reason) =>
-      const TypedEvents().emit(BatteryReadingHidden(reason: _hiddenReasonWire(reason)));
-
-  static BatteryReadingHiddenReason _hiddenReasonWire(BatteryHideReason reason) => switch (reason) {
-        BatteryHideReason.chargingLow => BatteryReadingHiddenReason.chargingLow,
-        BatteryHideReason.firstPairing => BatteryReadingHiddenReason.firstPairing,
-        BatteryHideReason.longCharge => BatteryReadingHiddenReason.longCharge,
-        BatteryHideReason.flat => BatteryReadingHiddenReason.flat,
-        BatteryHideReason.unconfirmed => BatteryReadingHiddenReason.unconfirmed,
-      };
 
   void _noteLowBattery(int value) {
     if (value > RetentionKnob.lowBatteryPercent.value) _hasLowBatteryAlerted = false;

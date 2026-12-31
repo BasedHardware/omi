@@ -13018,6 +13018,15 @@
     "homeOfflineUpdated": "Brez povezave · Posodobljeno {time}",
     "homeCouldNotRefreshUpdated": "Ni mogoče osvežiti · Posodobljeno {time}",
     "homeLastUpdated": "Zadnja posodobitev {time}",
+    "batteryAfterFirstCharge": "Baterija se prikaže po prvem polnjenju (~20–30 min)",
+    "batteryChargingFirstReading": "Baterija se polni · odčitek čez ~20–30 min",
+    "batteryFirstChargeSheetTitle": "Odčitek baterije",
+    "batteryFirstChargeSheetBody": "Delež baterije vašega Omi-ja postane zanesljiv po prvem polnjenju. Do takrat ga skrivamo, da ne vidite netočne številke.",
+    "batteryFirstChargeReliableLabel": "Zanesljiv odčitek",
+    "batteryFirstChargeReliableValue": "Približno 20–30 minut na polnilniku",
+    "batteryFirstChargeFullLabel": "Popolno polnjenje",
+    "batteryFirstChargeFullValue": "Približno 45–60 minut",
+    "batteryFirstChargeUnplugTip": "Med polnjenjem odčitek lahko ostane skrit, dokler Omi na kratko ne odstranite s polnilnika.",
     "useLocationInChat": "Uporabi lokacijo v klepetu",
     "useLocationInChatDesc": "Delite svojo lokacijo s klepetom Omi in spletnim iskanjem za lokalne odgovore, kot so vreme in bližnji kraji."
 }

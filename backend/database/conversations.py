@@ -6705,21 +6705,15 @@ def assign_sync_conversation(
     after_assign: Callable[[Any, tuple], None] | None = None,
     retry_contention: bool = False,
     timing: bool = False,
-    defer_index: Callable[[str, str, list[str]], None] | None = None,
+    defer_index: Callable[[str, str | None, list[str]], None] | None = None,
     absorb_contained_processed_donor: bool = False,
     exclude_recording_denied: bool = False,
 ):
     """Atomically choose, create or append a sync conversation; ``timing`` logs bounded sub-phases.
 
-    ``defer_index`` takes the post-commit search/people-stats step off this
-    call: it receives the canonical and its donor lineage, and the caller
-    converges each conversation once later (``index_sync_assignment``).
-
-    ``exclude_recording_denied`` is the fenced batch projector's opt-in (see
-    ``assign_in_transaction``). When the transaction refuses a discovered live
-    target as recording-policy denied, nothing is written and the call
-    reassigns once as an unbound unit, with a candidate lookup and live
-    discovery. Only that refusal pays those reads.
+    ``defer_index`` coalesces post-commit convergence by canonical (None for donor-only deletes).
+    Only the fenced batch projector sets ``exclude_recording_denied``. A denied discovered target
+    aborts before writes and retries unbound with a new candidate lookup and live discovery.
     """
     from utils.conversations.recorded_time import write_span
 
@@ -6738,6 +6732,7 @@ def assign_sync_conversation(
 
     discovery = SyncAssignmentDiscovery(lineage_eligible)
     absorbed: list[str] = []
+    skip_search_index_ids: list[str] = []
 
     score_snapshots: dict = {}
 
@@ -6804,6 +6799,7 @@ def assign_sync_conversation(
                 full_ids=full_ids,
                 live_candidate_ids=discovery.candidate_ids,
                 absorbed=absorbed,
+                skip_search_index_ids=skip_search_index_ids,
                 absorb_contained_processed_donor=absorb_contained_processed_donor,
                 exclude_recording_denied=exclude_recording_denied,
                 **({'record_obligations': record_obligations} if incoming.get('_batch_replace_live') else {}),
@@ -6865,18 +6861,24 @@ def assign_sync_conversation(
             epoch.add(conversation.get('id'), *absorbed)
         log_assignment_observations(conversation, lineage_eligible=lineage_eligible)
         output_ids = [conversation['id'], *(row['id'] for row, _ in conversation.get('_sync_size_rollover_rows', []))]
-        retired_ids = {*output_ids, *absorbed}
-        for retired_id in sorted(retired_ids):
+        for retired_id in sorted({*output_ids, *absorbed}):
             stop_quiet_check_for_conversation(uid, retired_id, firestore_client=client)
+        sync_output_ids = [cid for cid in output_ids if cid not in skip_search_index_ids]
+        donors = conversation.get('sync_merged_from') or []
         if defer_index is not None:
-            # Coalesce the lineage's retryable donor deletes once per flush.
             clock.donors = len(absorbed)
-            for output_id in output_ids:
-                defer_index(uid, output_id, sorted({*(conversation.get('sync_merged_from') or []), *absorbed}))
+            donors = sorted({*donors, *absorbed})
+            if sync_output_ids:
+                for output_id in sync_output_ids:
+                    defer_index(uid, output_id, donors)
+            elif donors:
+                defer_index(uid, None, donors)
+            else:
+                invalidate_people_stats_cache(uid)
         else:
             with clock.timed('index'):
-                clock.donors = len(conversation.get('sync_merged_from') or [])
-                index_sync_assignment(uid, output_ids, conversation.get('sync_merged_from') or [])
+                clock.donors = len(donors)
+                index_sync_assignment(uid, sync_output_ids, donors)
     return result
 
 
@@ -6891,12 +6893,7 @@ def _unbound_candidate_id(uid: str, incoming: dict) -> Optional[str]:
 
 
 def index_sync_assignment(uid: str, conversation_ids, donor_ids) -> None:
-    """Fail-open search and people-stats convergence after sync assignment commits.
-
-    Donors are redirect tombstones and are deleted directly. Every other id is
-    converged from its current durable state, so a late or coalesced call
-    cannot index stale content or resurrect a donor.
-    """
+    """Delete redirects directly and converge remaining survivors from current state after commit."""
     invalidate_people_stats_cache(uid)
     donors = list(dict.fromkeys(str(donor_id) for donor_id in donor_ids))
     for donor_id in donors:
