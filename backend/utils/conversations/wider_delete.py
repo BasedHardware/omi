@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 
 from config.conversation_purge_switches import review_history_enabled
-from database import conversation_batch_purge_jobs as jobs, legal_holds, rpc_deadline
+from database import conversation_batch_purge_jobs as jobs, legal_holds, review_history, review_store, rpc_deadline
 from database import conversation_tombstones as tombstones
 from database.conversation_tombstones import DeleteScope
 from database.legal_holds import LegalHoldActive
@@ -58,8 +58,6 @@ def _advance_history(uid: str, conversation_id: str, scope: DeleteScope, *, runn
     """True when the erasure still owes a pass. Keep each scope's cursor on its own job."""
     if not review_history_enabled():
         return False
-    from database import review_history, review_store
-
     rpc_deadline.bind_firestore_client(review_store.client())
     job = jobs.erasure_job_ref(tombstones.db, uid, conversation_id, collection=scope.collection)
     with rpc_deadline.rpc_deadline(rpc_deadline.now() + 0.25):
@@ -141,8 +139,6 @@ def finish_history(uid: str, conversation_id: str, scope: DeleteScope) -> bool:
 
 def run_history(uid: str, conversation_id: str, scope: DeleteScope) -> None:
     """An erasure runner already holds the memory deletion gate."""
-    from database import review_history
-
     with rpc_deadline.rpc_deadline(rpc_deadline.now() + review_history.RUNNER_SECONDS + 1.0):
         _advance_history(uid, conversation_id, scope, runner=True)
 
