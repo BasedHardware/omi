@@ -222,7 +222,7 @@ func keyHandler(s Store, kind, method string, defaults, supported, readOnly []st
 		if method == remove {
 			w.ID = in.Path("key_id")
 			_, err := s.Change(ctx, c, w)
-			return apix.Output{Status: 204}, err
+			return apix.Output{Status: 204, Header: map[string]string{"Content-Type": "application/json"}}, err
 		}
 		body, err := apix.ModelObject(in)
 		if err != nil {
