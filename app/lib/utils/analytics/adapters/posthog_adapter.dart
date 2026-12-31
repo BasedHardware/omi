@@ -29,7 +29,13 @@ class PostHogAnalyticsAdapter
     this.omiFlags,
     this.exposedFlags = const {},
     DateTime Function()? clock,
-  }) : _clock = clock ?? DateTime.now;
+    MethodChannel? installReferrerChannel,
+  })  : _clock = clock ?? DateTime.now,
+        _installReferrer = installReferrerChannel ??
+            (PlatformService.isAndroid ? const MethodChannel('com.omi/install_referrer') : null);
+
+  MethodChannel? _installReferrer;
+  Map<String, String>? _installFields;
 
   final DateTime Function() _clock;
 
@@ -53,7 +59,12 @@ class PostHogAnalyticsAdapter
   static bool isDebugEventName(String eventName) =>
       eventName.toLowerCase().split(_tokenSplit).any(_debugTokens.contains);
 
-  bool _debugCapReached(String eventName) {
+  // Upload retries can swamp the debugging sample. Preserve separate evidence for
+  // each failure class and closed server code, inside the existing absolute caps.
+  final Map<(Object?, Object?), int> _uploadFailures = {};
+  int? _uploadDay;
+
+  bool _debugCapReached(String eventName, Map<String, Object>? properties) {
     if (!isDebugEventName(eventName)) return false;
     final hour = _clock().toUtc().millisecondsSinceEpoch ~/ Duration.millisecondsPerHour;
     final day = hour ~/ 24;
@@ -61,6 +72,16 @@ class PostHogAnalyticsAdapter
     if (counts[0] != hour) counts.setAll(0, [hour, 0]);
     if (counts[2] != day) counts.setAll(2, [day, 0]);
     if (counts[1] >= debugEventHourlyCap || counts[3] >= debugEventDailyCap) return true;
+    if (eventName == 'Recording Upload Failed') {
+      if (_uploadDay != day) {
+        _uploadDay = day;
+        _uploadFailures.clear();
+      }
+      final key = (properties?['failure_class'], properties?['server_code']);
+      final seen = _uploadFailures[key] ?? 0;
+      if (seen >= 5) return true;
+      _uploadFailures[key] = seen + 1;
+    }
     counts[1]++;
     counts[3]++;
     return false;
@@ -99,6 +120,9 @@ class PostHogAnalyticsAdapter
 
   void _identityChanged(String? identity, {bool reset = false}) {
     if (!reset && identity == _flagIdentity) return;
+    _debugCounts.clear();
+    _uploadFailures.clear();
+    _installFields = null;
     _flagIdentity = identity;
     _identityGeneration++;
     _omi = const {};
@@ -138,6 +162,9 @@ class PostHogAnalyticsAdapter
     config.host = host;
     final preferences = await SharedPreferences.getInstance();
     config.optOut = !(preferences.getBool('product_analytics_enabled') ?? true);
+    if (config.optOut) _installReferrer = null;
+    // The native background queue runs capture before take, even for a fast sign-in.
+    unawaited(_installReferrer?.invokeMethod<void>('capture').catchError((Object _) {}));
     config.captureApplicationLifecycleEvents = captureLifecycleEvents;
     config.debug = debug;
     config.sendFeatureFlagEvents = false;
@@ -191,6 +218,25 @@ class PostHogAnalyticsAdapter
   /// ensuring one reset clears any unrecorded legacy `$feature/*` super properties.
   bool _needsLegacySuperPropReset = false;
 
+  // Run only in the SDK queue. Auth and app startup never await Play.
+  Future<void> _identify(String userId, [Map<String, Object>? properties]) async {
+    final channel = _installReferrer;
+    _installReferrer = null;
+    Map<String, String>? once;
+    if (channel != null) {
+      final generation = _identityGeneration;
+      try {
+        final fields = await channel.invokeMapMethod<String, String>('take').timeout(const Duration(seconds: 2));
+        if (fields != null && fields.isNotEmpty) once = fields;
+      } catch (_) {
+        // Play may be unavailable or the running binary may predate the channel.
+      }
+      if (generation != _identityGeneration || userId != _flagIdentity) return;
+      _installFields = once;
+    }
+    await Posthog().identify(userId: userId, userProperties: properties, userPropertiesSetOnce: once);
+  }
+
   @override
   void identify({required String userId, Map<String, Object>? userProperties}) {
     _identityChanged(userId);
@@ -198,10 +244,10 @@ class PostHogAnalyticsAdapter
     if (userProperties == null || userProperties.isEmpty) {
       if (userId == _lastIdentifiedUserId) return;
       _lastIdentifiedUserId = userId;
-      _background(() => Posthog().identify(userId: userId));
+      _background(() => _identify(userId));
     } else {
       _lastIdentifiedUserId = userId;
-      _background(() => Posthog().identify(userId: userId, userProperties: userProperties));
+      _background(() => _identify(userId, userProperties));
     }
   }
 
@@ -213,7 +259,7 @@ class PostHogAnalyticsAdapter
 
   @override
   void track({required String eventName, Map<String, Object>? properties}) {
-    if (!_initialized || _debugCapReached(eventName)) return;
+    if (!_initialized || _debugCapReached(eventName, properties)) return;
     final masked = _captureProperties(properties);
     _background(() => Posthog().capture(eventName: eventName, properties: _stampAttribution(eventName, masked)));
   }
@@ -222,7 +268,7 @@ class PostHogAnalyticsAdapter
   Future<void> deliver({required String eventName, required Map<String, Object> properties}) {
     if (!_initialized) return Future.error(StateError('Analytics SDK not ready'));
     // A capped debug event is sampled away, not a delivery failure.
-    if (_debugCapReached(eventName)) return Future<void>.value();
+    if (_debugCapReached(eventName, properties)) return Future<void>.value();
     final masked = _captureProperties(properties);
     return _serialize(() => Posthog().capture(eventName: eventName, properties: _stampAttribution(eventName, masked)));
   }
@@ -233,7 +279,7 @@ class PostHogAnalyticsAdapter
   /// attached here — after the manager's privacy masking — rather than inside
   /// the governed typed-emission boundary (C7 pins that payload exactly).
   Map<String, Object> _stampAttribution(String eventName, Map<String, Object> properties) {
-    final stamped = {...properties};
+    final stamped = {...properties, if (eventName == 'Account Created') ...?_installFields};
     stamped['platform'] ??= _platformName;
     final explicit = stamped['trigger'];
     if (explicit is String && explicit.isNotEmpty) return stamped;
@@ -359,7 +405,7 @@ class PostHogAnalyticsAdapter
         }
       }
       if (identity != null && identity != _lastIdentifiedUserId) {
-        await Posthog().identify(userId: identity);
+        await _identify(identity);
         _lastIdentifiedUserId = identity;
       }
       distinctId = await Posthog().getDistinctId();
@@ -434,6 +480,12 @@ class PostHogAnalyticsAdapter
 
   @override
   void disable() {
+    _debugCounts.clear();
+    _uploadFailures.clear();
+    _identityGeneration++;
+    _installFields = null;
+    unawaited(_installReferrer?.invokeMethod<Object?>('take').catchError((Object _) => null));
+    _installReferrer = null;
     _lastIdentifiedUserId = null;
     if (!_initialized) return;
     _background(() => Posthog().disable());

@@ -62,7 +62,7 @@ jobs:
     # This job reads only .github/ (the local ci-tier action) and Git object
     # metadata, never a product file, so its checkout materializes .github/
     # alone in a cone-mode sparse tree. See the step comment for the incident.
-    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && github.event_name != 'merge_group' }}
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     timeout-minutes: 15
     outputs:
       applies: ${{ steps.scope.outputs.applies }}
@@ -194,7 +194,7 @@ jobs:
     if: >-
       ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
           !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/')) &&
-          (github.event_name != 'merge_group' && (needs.scope.outputs.applies == 'true' && needs.scope.outputs.full_ci == 'true'))
+          (needs.scope.outputs.applies == 'true' && needs.scope.outputs.full_ci == 'true')
       }}
 
     steps:
@@ -274,7 +274,7 @@ jobs:
     needs: scope
     if: >-
       ${{ github.event_name != 'pull_request' &&
-          (github.event_name != 'merge_group' && (needs.scope.outputs.applies == 'true' && needs.scope.outputs.full_ci == 'true' && needs.scope.outputs.run_listen == 'true'))
+          (needs.scope.outputs.applies == 'true' && needs.scope.outputs.full_ci == 'true' && needs.scope.outputs.run_listen == 'true')
       }}
 
     steps:
@@ -433,7 +433,7 @@ jobs:
     needs: [scope, listen-pusher-stack-gauntlet]
     if: >-
       ${{ github.event_name != 'pull_request' && !cancelled() && needs.scope.result == 'success' &&
-          (github.event_name != 'merge_group' && (needs.scope.outputs.applies == 'true' && needs.scope.outputs.full_ci == 'true' && needs.scope.outputs.run_sync == 'true'))
+          (needs.scope.outputs.applies == 'true' && needs.scope.outputs.full_ci == 'true' && needs.scope.outputs.run_sync == 'true')
       }}
 
     steps:

@@ -238,20 +238,6 @@ Auto-detection refuses emulators and ambiguous/unauthorized devices. This path
 still requires manual qualification on the purchased hardware; iOS results do
 not qualify Android.
 
-After a successful three-run device qualification, the host's existing
-scheduler can run:
-
-```bash
-OMI_PERF_DEVICE='<dedicated adb serial>' \
-OMI_PERF_ARTIFACT_ROOT="$SCRATCH_ROOT/mobile-heavy-nightly" \
-  bash app/tool/perf_nightly.sh
-```
-
-The script uses a lock and a clean pinned checkout. It runs serially, preserves
-all evidence, compares with the accepted reference, and leaves notification and
-cadence to that scheduler. It never pulls, merges, deploys, signs in, installs a
-scheduler, creates a GitHub workflow or automatically rebaselines.
-
 ## Successful uploads and semantics
 
 The default is `--upload refuse --semantics off`. Semantics is disabled using

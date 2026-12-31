@@ -281,7 +281,7 @@ def delta_strip(column, keys, description):
 def data_through():
     """The wall's single freshness line (headline `through` frame)."""
     return {"type": "stat", "title": "", "transparent": True, "datasource": DS,
-            "description": "Day before the oldest source read behind the wall's charts (UTC), how many series are still filling, and how many headline stats are a retained earlier value because their source failed; the wall shows stale-but-real data rather than waiting. A chart's own last point can be older (cost settles D−2; Margin by plan has its own line). Sources without a defensible read path (crash-free, answer ratings, payer churn, activated → paid, gross margin) stay off the wall; the full classified reasons are in /api/omi/stats/wall/series/headline.",
+            "description": "Day before the oldest source read behind the wall's charts (UTC), how many series are still filling, and how many headline stats are a retained earlier value because their source failed; the wall shows stale-but-real data rather than waiting. A chart's own last point can be older (cost and trial conversion settle D−2). Sources without a defensible read path (crash-free, answer ratings, payer churn, activated → paid) stay off the wall; the full classified reasons are in /api/omi/stats/wall/series/headline.",
             "targets": [target("headline", "through", [("text", "Data through", "string")])],
             "fieldConfig": {"defaults": {"color": {"mode": "fixed", "fixedColor": MUTED}, "noValue": "Data through —"},
                             "overrides": []},
@@ -393,14 +393,22 @@ def columns():
              [("headline", "activation", "Activated", "percent", 1),
               ("headline", "capture", "Saved capture", "percent", 1)]),
         (8, chart("Activation funnel",
-                  activation_funnel_proxy + "Latest matured weekly new-user cohort, except Kept, which uses the newest "
-                  "cohort old enough to measure it. Onboarded counts only people who arrived on iOS, Android or Mac, "
-                  "the clients that report it. Sampled capture steps are clamped to 100%.",
-                  [target("activation", "funnel", [("step", "Step", "string"), ("Device", "Device", "number"),
-                                                   ("Organic", "Organic", "number")])],
+                  activation_funnel_proxy + "Latest matured weekly new-user cohort across the five funnel steps "
+                  "(Onboarded, D1 capture, W1 capture, Activated, Kept W2–5); Kept uses the newest cohort old enough "
+                  "to measure it. Onboarded counts only people who arrived on iOS, Android or Mac, the clients that "
+                  "report it. Sampled capture steps are clamped to 100%.",
+                  [target("activation", "wallFunnel", [("step", "Step", "string"), ("Device", "Device", "number"),
+                                                       ("Organic", "Organic", "number")])],
                   unit="percent", decimals=0, kind="barchart",
-                  overrides=[color("Device", MAGENTA), color("Organic", NEUTRAL)],
-                  extra=barchart_options(horizontal=True, max_value=100, value_size=12))),
+                  overrides=[
+                      prop("Device", ("displayName", "Device"),
+                           ("color", {"mode": "fixed", "fixedColor": MAGENTA}),
+                           ("custom.axisPlacement", "hidden")),
+                      prop("Organic", ("displayName", "Organic"),
+                           ("color", {"mode": "fixed", "fixedColor": NEUTRAL}),
+                           ("custom.axisPlacement", "hidden")),
+                  ],
+                  extra=barchart_options(horizontal=True, max_value=115, value_size=12))),
         (7, rate_lines("Activation by platform",
                        "Week-one activation for weekly new-user cohorts, dated by the cohort's last day, split by the platform users first arrived on. Rates use the full cohort, including users who never qualified. The latest All point is the Activated stat. \"Other\" platform cohorts are a handful of users, so their rate is in the tooltip only.",
                        "activation")),
@@ -437,12 +445,19 @@ def columns():
                   overrides=[color("This week", TOTAL), color("4 weeks earlier", MUTED)],
                   extra=barchart_options())),
     ]
+    revenue_stat = stat(
+        "Revenue",
+        "MRR: FinOps Stripe Omi-plan book (change = same-source FinOps 7-day change). Trial→paid: organic standard-trial (≤31d) conversion rate over the rolling 60-day matured cohort (7d post-end payment window, profit basis 2026-12-18.1; change in percentage points vs 7 days prior). Hardware: Shopify net device sales, last complete Mon–Sun week vs the prior week. Relative % change for MRR and Hardware.",
+        [("headline", "mrr", "MRR", "currencyUSD", 1),
+         ("headline", "trialConversion", "Trial→paid", "percent", 1),
+         ("headline", "hardware", "Hardware", "currencyUSD", 0)],
+    )
+    # Tighter typography keeps three single-line Revenue labels and values
+    # aligned on one baseline at 1440px without crowding.
+    revenue_stat["options"]["text"] = {"titleSize": 12, "valueSize": 22}
     revenue = [
-        stat("Revenue", "MRR: FinOps Stripe Omi-plan book (change = same-source FinOps 7-day change). Trial → Paid: organic standard-trial (≤31d) conversion rate over the rolling 60-day matured cohort (7d post-end payment window, profit basis 2026-12-18.1; change in percentage points vs 7 days prior). Hardware: Shopify net device sales, last complete Mon–Sun week vs the prior week. Relative % change for MRR and Hardware.",
-             [("headline", "mrr", "MRR", "currencyUSD", 1),
-              ("headline", "trialConversion", "Trial → Paid", "percent", 1),
-              ("headline", "hardware", "Hardware", "currencyUSD", 0)]),
-        (5, chart("MRR by plan",
+        revenue_stat,
+        (7, chart("MRR by plan",
                    "Neo = legacy Unlimited (plan id unlimited), Unlimited = unlimited_v2, Pro = operator. Daily FinOps snapshots of the Stripe plan book (deduplicated by snapshot date; known gaps: an unmapped enterprise price and two JPY subscriptions). MRR is a stock: when a daily run failed, up to 3 missing days between two snapshots repeat the earlier book, and the tooltip names it (Carried from); a longer hole, or one the book moved more than 3% across, stays a gap (no book exists from 2026-10-07 to 2026-11-07). The final point is the live Stripe book, the MRR stat. Shopify plan prepay is cash and never included.",
                    [target("revenue", "mrr", [DATE, *[(k, n, "number") for k, n in PLAN_NAMES.items()],
                                               ("other", "Other", "number"),
@@ -450,19 +465,22 @@ def columns():
                    unit="currencyUSD", stack=True, time_from="40d",
                    overrides=[*[color(n, h) for n, h in PLANS.items()], carried_from("Carried from")],
                    extra=mrr_extra)),
-        (6, chart("Trial → Paid",
-                  f"Rolling 60-day standard-trial (≤31d) conversion rate from omi_finops.plan_revenue_daily (7-day post-end paid-invoice follow-up, settled D−2). Organic (solid, profit basis {PROFIT_BASIS}): excludes prepaid, Shopify-coupon and 100%-off trials; latest point is the Trial → Paid stat. All trials (dashed): headline rate including $0 coupon trials. Active standard and total trialing counts ride in the tooltip.",
+        (8, chart("Trial → Paid",
+                  f"Rolling 60-day organic standard-trial (≤31d) conversion rate from omi_finops.plan_revenue_daily (7-day post-end paid-invoice follow-up, settled D−2, profit basis {PROFIT_BASIS}). Excludes prepaid, Shopify-coupon and 100%-off trials. Organic (thick violet): blended rate matching the Trial→paid stat. Monthly (solid white) and Yearly (dashed magenta): organic interval rates. All trials (incl. $0 coupon trials) and active trial counts ride in the tooltip.",
                   [target("revenue", "trialConversion",
-                          [DATE, ("organic", "Organic", "number"), ("headline", "All trials", "number"),
+                          [DATE, ("monthly", "Monthly", "number"), ("organic", "Organic", "number"),
+                           ("yearly", "Yearly", "number"), ("headline", "All trials", "number"),
                            ("standardTrials", "Standard trials", "number"),
                            ("activeTrials", "Active trials", "number")])],
-                  unit="percent", decimals=1, soft_min=0, time_from="60d",
-                  overrides=[line("Organic", REVENUE, 2.5),
-                             dashed("All trials", NEUTRAL),
+                  unit="percent", decimals=1, soft_min=None, time_from="45d",
+                  overrides=[line("Monthly", TOTAL, 2),
+                             line("Organic", REVENUE, 2.5),
+                             dashed("Yearly", MAGENTA),
+                             tooltip_pct("All trials"),
                              tooltip_count("Standard trials"),
                              tooltip_count("Active trials")],
                   extra=disconnect_after(1.5))),
-        (5, chart("Shopify sales per week",
+        (8, chart("Shopify sales per week",
                    "Mon–Sun weeks. Net device sales (refunds restate their sale week, no tax/shipping) and Omi Unlimited plan prepay cash (reported separately, never MRR). Device units in the tooltip. The latest Hardware bar is the Hardware stat.",
                    [target("revenue", "hardware", [("date", "Week ending", "timestamp"),
                                                    ("hardwareUsd", "Hardware", "number"),
@@ -472,19 +490,18 @@ def columns():
                    overrides=[color("Hardware", REVENUE), color("Plan prepay (cash)", MUTED),
                               hidden("Devices"), prop("Devices", ("unit", "short"))],
                    extra=barchart_options(time_x=True))),
-        (7, margin_by_plan()),
     ]
     health_stat = stat(
         "Health",
         "${healthHelp}",
-        [("headline", "softwareProfit", "Sw profit/mo", "currencyUSD", 1),
-         ("headline", "grossMargin", "Gross margin", "percent", 1),
+        [("headline", "softwareProfit", "Profit/mo", "currencyUSD", 1),
+         ("headline", "grossMargin", "Margin", "percent", 1),
          ("uptime", "headline", "Uptime", "percent", 1)],
     )
-    # Health is the narrow 4-column lane: slightly tighter stat typography keeps
-    # three headline figures crisp at 1440px without crowding.
-    health_stat["options"]["text"] = {"titleSize": 12, "valueSize": 21}
-    # Mode-aware displayName: "Sw profit/mo" / "Gross margin" in ledger mode,
+    # Health is the narrow 4-column lane: tighter stat typography and short
+    # single-line labels keep three headline figures aligned at 1440px.
+    health_stat["options"]["text"] = {"titleSize": 12, "valueSize": 20}
+    # Mode-aware displayName: "Profit/mo" / "Margin" in ledger mode,
     # "All-in/day" / "Cash MRR" in legacy rollback. Sign color is the profit/margin:
     # negative red, zero and up green. No absolute cap number is printed here.
     health_stat["fieldConfig"]["overrides"][0]["properties"][0] = {"id": "displayName", "value": "${costLabel}"}
@@ -582,6 +599,14 @@ def tooltip_count(name):
     """An integer count tooltip row on a percent panel, invisible on its own hidden scale."""
     return prop(name, ("displayName", name), ("unit", "locale"), ("decimals", 0),
                 ("min", 0), ("max", 1e6), ("custom.axisPlacement", "hidden"),
+                ("custom.lineWidth", 0), ("custom.fillOpacity", 0), ("custom.pointSize", 1),
+                ("custom.hideFrom", {"legend": True, "tooltip": False, "viz": False}))
+
+
+def tooltip_pct(name):
+    """A percent tooltip row on a zoomed percent panel, invisible on its own hidden scale."""
+    return prop(name, ("displayName", name), ("unit", "percent"), ("decimals", 1),
+                ("min", 0), ("max", 100), ("custom.axisPlacement", "hidden"),
                 ("custom.lineWidth", 0), ("custom.fillOpacity", 0), ("custom.pointSize", 1),
                 ("custom.hideFrom", {"legend": True, "tooltip": False, "viz": False}))
 
@@ -907,7 +932,7 @@ def cost_vs_revenue():
 # variable that picks the ledger text when the health series carries the
 # ledger-only `costSource` frame and the pre-ledger text, verbatim, otherwise.
 # The legacy API payload is unchanged (it never carries `costSource`).
-HEALTH_ALL_IN_DAY = ("Sw profit/mo and Gross margin: the newest usable ledger day's 7-day settled trial-adjusted "
+HEALTH_ALL_IN_DAY = ("Profit/mo and Margin: the newest usable ledger day's 7-day settled trial-adjusted "
                      f"monthly software profit and gross margin (Margin 50 goal ≥50%) on the headline profit basis ({PROFIT_BASIS} from 2026-12-19: cash MRR plus "
                      "organic trial credit plus recognized prepaid terms, minus Real Prod COGS, including Product SaaS "
                      "and PostHog, excluding prepaid Vertex PT and one-time GCP, × 30.44). Green when positive, red "
@@ -1053,19 +1078,19 @@ def funnel_row():
 
 
 def cost_label_variable():
-    """Mode-aware Health stat label: 'Sw profit/mo' in ledger mode, 'All-in/day' in legacy rollback."""
+    """Mode-aware Health stat label: 'Profit/mo' in ledger mode, 'All-in/day' in legacy rollback."""
     return health_text_variable(
         "costLabel",
-        help_selector("Sw profit/mo", "All-in/day"),
+        help_selector("Profit/mo", "All-in/day"),
         "Health cost stat label for the serving cost model",
     )
 
 
 def margin_label_variable():
-    """Mode-aware Health margin label: 'Gross margin' in ledger mode, 'Cash MRR' in legacy rollback."""
+    """Mode-aware Health margin label: 'Margin' in ledger mode, 'Cash MRR' in legacy rollback."""
     return health_text_variable(
         "gmLabel",
-        help_selector("Gross margin", "Cash MRR"),
+        help_selector("Margin", "Cash MRR"),
         "Health margin stat label for the serving cost model",
     )
 
@@ -1079,7 +1104,9 @@ def build_wall_board():
         strip = delta_strip(name, keys, f"{name}: change vs the prior period, from the series API.")
         if len(keys) < len(head["targets"]):  # Uptime's change comes with Uptime, from the sidecar
             strip["targets"].append(target("uptime", "strip", [("uptime", "uptime", "string")], "B"))
-            strip["transformations"] = [organize(keys + ["uptime"])]
+            # Organize skips multi-frame inputs in Grafana 13; merge first into one frame so
+            # softwareProfit/grossMargin/uptime render in authored stat order, never alphabetically.
+            strip["transformations"] = [{"id": "merge", "options": {}}, organize(keys + ["uptime"])]
         panels.append({**head, "gridPos": {"x": x, "y": 0, "w": w, "h": STAT_H}})
         panels.append({**strip, "gridPos": {"x": x, "y": STAT_H, "w": w, "h": STRIP_H}})
         y = STAT_H + STRIP_H

@@ -33,7 +33,7 @@ from config.batch_pipeline import (
     control_candidate_fanout,
 )
 from utils.observability.queue_flow_transaction import track_queue_transaction
-from database import batch_pipeline_queue_flow, batch_pipeline_reads
+from database import batch_pipeline_queue_flow, batch_pipeline_reads, home_feed_fields
 from database.batch_pipeline_projection_finish import (
     PROJECTION_FINISH_DUE_FIELD,
     PROJECTION_FINISH_STATES as PROJECTION_FINISH_STATES,
@@ -45,8 +45,7 @@ from database import batch_pipeline_projection_outbox as outbox
 from database.firestore_read_origin import current_read_origin, read_origin
 from database.firestore_retry import FIRESTORE_NO_RETRY
 from database._client import get_data_plane_firestore_client
-from database import record_recovery_gate
-from database import batch_privacy_cert
+from database import batch_privacy_cert, record_recovery_gate
 from database.batch_pipeline_privacy import assert_batch_write_allowed
 from database import batch_privacy_write_audit as write_audit
 from database.batch_privacy_write_authority import (
@@ -424,6 +423,7 @@ def held_replay_snapshot(tx: FirestoreTransaction, uid: str, conversation_id: st
             'v3_audio_erased',
             'v3_recording_text_erased',
             'has_transcript_corrections',
+            'sync_content_revision',
             'structured.title',
             'structured.overview',
             'data_protection_level',
@@ -451,11 +451,11 @@ def defer_held_offer(tx: FirestoreTransaction, key: str, original: dict, now: fl
 
 
 def defer_held_rejoin(tx: FirestoreTransaction, uid: str, conversation_id: str, fields: dict) -> None:
-    # Flush performs privacy reads before staging any writes. Keep the general
-    # patch API closed and use an update (never a set) for this existing row.
+    # Flush checks privacy before updating the existing row. Keep the general patch API closed.
     allowed = {
         'transcript_segments',
         'transcript_segments_compressed',
+        *home_feed_fields.SYNC_HINT_FIELDS,
         'local_replay_unit_ids',
         'structured.title',
         'structured.overview',

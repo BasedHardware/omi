@@ -86,6 +86,15 @@ class CheckoutStallBoundsTests(unittest.TestCase):
         # A different action that merely shares a name prefix is not a match.
         self.assertEqual(guard.check_workflow(self._workflow("./.github/actions/firestore-readiness-lite"), refs), [])
 
+    def test_checkout_action_called_remotely_counts(self) -> None:
+        """Before any checkout, the action can only be called from this repository by commit."""
+        self._action("actions/checkout@v7", name="retrying-checkout")
+        refs = guard.checkout_action_refs(self.root)
+        remote = "BasedHardware/omi/.github/actions/retrying-checkout@" + "a" * 40
+        self.assertTrue(guard.check_workflow(self._workflow(remote), refs))
+        self.assertEqual(guard.check_workflow(self._workflow(remote, env=BOUND_ENV), refs), [])
+        self.assertEqual(guard.check_workflow(self._workflow(remote.replace("omi/", "other/")), refs), [])
+
     def test_main_fails_on_unbounded_tree_and_passes_bounded_one(self) -> None:
         self._workflow("actions/checkout@v7", name="a.yml")
         self.assertEqual(guard.main(["prog", str(self.root)]), 1)

@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Removes unused perf-test tooling and its docs; no shipped app code changes."
+}

@@ -138,6 +138,20 @@ func TestInstallSchema(t *testing.T) {
 	if err = sessions.Migrate(ctx); err != nil || !sessions.RetryInstalled(ctx) {
 		t.Fatalf("manual retry installation: %v", err)
 	}
+	exec("UPDATE schema_sessionstore SET checksum=reverse(checksum) WHERE name='030_audio_age_cover.sql'")
+	runCommand("migration-plan", "error")
+	if sessions.Ready(ctx) == nil {
+		t.Fatal("accepted changed audio cover migration")
+	}
+	exec("DELETE FROM schema_sessionstore WHERE name='030_audio_age_cover.sql'; DROP INDEX session_audio_age_cover")
+	runCommand("migration-plan", "current")
+	runCommand("migrate-additive", "current")
+	if err = sessions.Ready(ctx); err != nil {
+		t.Fatalf("session log must stay ready without optional 030_audio_age_cover: %v", err)
+	}
+	if err = sessions.Migrate(ctx); err != nil {
+		t.Fatalf("manual audio cover installation on empty table: %v", err)
+	}
 	exec("UPDATE schema_sessionstore SET checksum=reverse(checksum) WHERE name='028_recording.sql'")
 	if sessions.Ready(ctx) == nil {
 		t.Fatal("accepted changed recording migration")

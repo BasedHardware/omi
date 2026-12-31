@@ -216,9 +216,9 @@ def test_backend_hermetic_gate_is_always_reported_and_fails_closed() -> None:
     # The two exit-1 guards precede the diff; a failed scope never reaches applies=false.
 
     for job_name in ('hermetic-e2e', 'listen-pusher-stack-gauntlet', 'sync-cloud-tasks-stack-gauntlet'):
-        job = workflow.split(f'  {job_name}:\n', 1)[1]
+        job = workflow.split(f'  {job_name}:\n', 1)[1].split('\n    steps:\n', 1)[0]
         assert re.search(r'^    needs: (scope|\[scope, listen-pusher-stack-gauntlet\])$', job, re.MULTILINE)
-        assert "github.event_name != 'merge_group' && (needs.scope.outputs.applies == 'true'" in job
+        assert "(needs.scope.outputs.applies == 'true' && needs.scope.outputs.full_ci == 'true'" in job
 
     gate = workflow.split('  merge-gate:\n', 1)[1]
     assert 'name: Backend Hermetic Merge Gate' in gate

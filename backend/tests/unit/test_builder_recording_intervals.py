@@ -155,7 +155,7 @@ def test_transaction_errors_reach_retry_wrapper(error):
     coll.where.return_value.select.return_value.limit.return_value.stream.side_effect = error
     row = copy((0, 5, LIVE_LINE))
     assert intervals.can_retry(intervals.evidence('owner', [row], client=client))
-    row['_v3_evidence'] = {'bounded': False, 'near': {}, 'window': (T0, T0 + timedelta(minutes=1))}
+    row['_v3_evidence'] = {'bounded': False, 'near': {}, 'windows': [(T0, T0 + timedelta(minutes=1))]}
     with pytest.raises(type(error)):
         intervals.check_builder_evidence('owner', {'copy': row}, client, Mock())
 

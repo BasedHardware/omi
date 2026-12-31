@@ -179,7 +179,7 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
   Future<bool> _finishOnboarding({bool paywallShown = false, OnboardingPaywallPlan? plan}) async {
     if (_finishing) return false;
     _finishing = true;
-    if (plan != null && plan.atEnd) {
+    if (plan != null && plan.position == OnboardingPaywallPosition.end) {
       await _showPlannedPaywall(plan);
       if (_left || !context.mounted) {
         _finishing = false;
@@ -317,9 +317,9 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
   Future<void> _showPlannedPaywall(OnboardingPaywallPlan plan) async {
     final uid = SharedPreferencesUtil().uid;
     if (SignupOffers.settled(uid)) return;
-    // The end is minutes after sign-up and the plan may have changed (another device, a code): a
+    // Pairing or the last step may be long after sign-up and the plan may have changed (another device, a code): a
     // hold needs a fresh read that still says free. The paywall itself opens on the last known plan.
-    final fresh = !plan.atEnd || await _freshPlanRead();
+    final fresh = plan.position == OnboardingPaywallPosition.start || await _freshPlanRead();
     if (!mounted) return;
     final hold = plan.dismissible || !fresh
         ? null
@@ -516,11 +516,16 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
       final afterConnect = placement == SignupOffers.afterConnect;
       final both = placement == SignupOffers.both;
       final resumesPastConnect = DeviceGateFlow.resumesPastConnect(uid) || PocketOnboardingFlow.resumesPastPairing(uid);
+      final afterPairingPlan = plan?.position == OnboardingPaywallPosition.afterConnect ? plan : null;
       if (plan != null) {
-        if (!plan.atEnd) {
+        // A paired run saves training before it opens the offer. Resume even if killed during the read.
+        if (plan.position == OnboardingPaywallPosition.start ||
+            (afterPairingPlan != null &&
+                (DeviceGateFlow.savedStep(uid) == DeviceGateFlowStep.training ||
+                    SignupOffers.paywallUnanswered(uid)))) {
           await _showPlannedPaywall(plan);
           if (!mounted || _left) return;
-        } else if (SignupOffers.paywallUnanswered(uid)) {
+        } else if (plan.position == OnboardingPaywallPosition.end && SignupOffers.paywallUnanswered(uid)) {
           // The app was closed on the end paywall: back to it and then Home, not the last step again.
           if (await _finishOnboarding(plan: plan) || !mounted || _left) return;
         }
@@ -544,7 +549,7 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
           : both
               ? _showSecondPaywall
               : null;
-      final connectFirst = _connectFirst(uid);
+      final connectFirst = afterPairingPlan != null || _connectFirst(uid);
       // Who was shown which order, while both are given out; a relaunch in the middle is not a new run.
       if (DeviceGateFlow.savedStep(uid) == null &&
           !PocketOnboardingFlow.resumes(uid) &&
@@ -561,7 +566,8 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
                 onUseDifferentAccount: _useDifferentAccount,
                 onAlreadyFinished: () => unawaited(_routeHome(context)),
                 readStanding: _rerunForTesting ? () async => DeviceGateStanding.newcomer : readDeviceGateStanding,
-                afterPairing: afterPairing,
+                pairingRequiredForOffer: afterPairingPlan != null,
+                afterPairing: afterPairingPlan == null ? afterPairing : () => _showPlannedPaywall(afterPairingPlan),
               )
             : PocketOnboardingFlow(onComplete: onComplete, afterPairing: afterPairing),
       );

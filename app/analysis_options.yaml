@@ -15,6 +15,11 @@ analyzer:
     - integration_test/visual_audit/compat/**
     # Vendored third-party plugin copies keep upstream code as is.
     - packages/**
+    - build/**
+    - android/**
+    - ios/**
+    - web/**
+    - macos/**
   errors:
     use_build_context_synchronously: error
 
