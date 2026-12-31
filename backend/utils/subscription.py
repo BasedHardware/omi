@@ -1673,6 +1673,10 @@ PAID_RENEWAL_GRACE_SECONDS = 86400
 
 
 def _renewing_plan(uid, stored, now, firestore_client):
+    """Keep active, noncanceling paid access for less than 24 hours after a known end.
+    Zero is an expired Unix timestamp. None means no known expiry for legacy, comped or
+    incomplete rows. Never infer an end from the start, which may be months ago on annual plans.
+    """
     if stored is _UNRESOLVED:
         stored = users_db.get_cached_existing_user_subscription(uid, firestore_client=firestore_client)
     if (
