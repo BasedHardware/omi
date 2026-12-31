@@ -413,57 +413,6 @@ class TestSyncAudioLockEnforcement:
 
 
 # =============================================================================
-# Test folders.py — call the real router function
-# =============================================================================
-
-
-class TestFolderConversationRedaction:
-    """H1: Folder listing must redact locked conversation content via the real endpoint."""
-
-    @pytest.fixture(autouse=True)
-    def prepared_folder_rows(self, monkeypatch):
-        import database.conversations as conversations_db
-
-        # These fixtures are already hydrated. Keep the real endpoint projection and redaction.
-        monkeypatch.setattr(conversations_db, 'prepare_listed_conversation', lambda row, uid, **kwargs: row)
-
-    def test_folder_endpoint_redacts_locked(self):
-        """get_folder_conversations must redact locked fields."""
-        import database.folders as folders_db
-
-        folders_db.get_folder = MagicMock(return_value={'id': 'f1', 'name': 'Work'})
-        folders_db.get_conversations_in_folder = MagicMock(
-            return_value=[_make_conversation(locked=True), _make_conversation(locked=False, conversation_id='conv-2')]
-        )
-
-        from routers.folders import get_folder_conversations
-
-        result = get_folder_conversations(folder_id='f1', limit=100, offset=0, include_discarded=False, uid='test-uid')
-
-        locked = result[0].model_dump()
-        assert locked['structured']['action_items'] == []
-        assert locked['structured']['events'] == []
-        assert locked['apps_results'] == []
-        assert locked['transcript_segments'] == []
-
-        unlocked = result[1].model_dump()
-        assert len(unlocked['structured']['action_items']) == 1
-        assert len(unlocked['transcript_segments']) == 1
-
-    def test_folder_endpoint_preserves_title_for_locked(self):
-        """Locked conversations should still show title/overview."""
-        import database.folders as folders_db
-
-        folders_db.get_folder = MagicMock(return_value={'id': 'f1', 'name': 'Work'})
-        folders_db.get_conversations_in_folder = MagicMock(return_value=[_make_conversation(locked=True)])
-
-        from routers.folders import get_folder_conversations
-
-        result = get_folder_conversations(folder_id='f1', limit=100, offset=0, include_discarded=False, uid='test-uid')
-        assert result[0].model_dump()['structured']['title'] == 'Test Conversation'
-
-
-# =============================================================================
 # Test search redaction — call the real search_conversations function
 # =============================================================================
 
@@ -1936,46 +1885,6 @@ class TestFolderMoveLockEnforcement:
         request = MoveConversationRequest(folder_id='folder-1')
         result = move_conversation_to_folder('conv-1', request, uid='test-uid')
         assert result == {"status": "ok", "conversation": _make_conversation(locked=False)}
-
-    def test_bulk_move_rejects_if_any_locked(self):
-        import database.conversations as conversations_db
-        import database.folders as folders_db
-
-        conversations_db.get_conversation = MagicMock(
-            side_effect=[
-                _make_conversation(locked=False, conversation_id='conv-1'),
-                _make_conversation(locked=True, conversation_id='conv-2'),
-            ]
-        )
-        folders_db.get_folder = MagicMock(return_value={'id': 'folder-1', 'name': 'Test'})
-
-        from routers.folders import bulk_move_conversations, BulkMoveConversationsRequest
-
-        request = BulkMoveConversationsRequest(conversation_ids=['conv-1', 'conv-2'])
-        try:
-            bulk_move_conversations('folder-1', request, uid='test-uid')
-            assert False, "Should have raised HTTPException"
-        except Exception as e:
-            assert e.status_code == 402
-
-    def test_bulk_move_allows_all_unlocked(self):
-        import database.conversations as conversations_db
-        import database.folders as folders_db
-
-        conversations_db.get_conversation = MagicMock(
-            side_effect=[
-                _make_conversation(locked=False, conversation_id='conv-1'),
-                _make_conversation(locked=False, conversation_id='conv-2'),
-            ]
-        )
-        folders_db.get_folder = MagicMock(return_value={'id': 'folder-1', 'name': 'Test'})
-        folders_db.bulk_move_conversations_to_folder = MagicMock(return_value=2)
-
-        from routers.folders import bulk_move_conversations, BulkMoveConversationsRequest
-
-        request = BulkMoveConversationsRequest(conversation_ids=['conv-1', 'conv-2'])
-        result = bulk_move_conversations('folder-1', request, uid='test-uid')
-        assert result == {"status": "ok", "moved_count": 2}
 
 
 class TestConversationCanonicalMutationResponses:

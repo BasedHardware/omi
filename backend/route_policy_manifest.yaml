@@ -1786,29 +1786,6 @@ routes:
         state: active
       owner: backend
   - route_type: http
-    method: DELETE
-    path: /v1/goals/{goal_id}/focus
-    policy:
-      review_status: reviewed
-      auth:
-        mechanisms:
-          - firebase_id_token
-        placement: dependency
-        scopes: []
-      byok: not_applicable
-      rate_limit:
-        policy_name: none
-        key_subject: none
-        enforcement: none
-        placement: none
-      timeout_class: default_method
-      surface: first_party_app
-      visibility: first_party
-      data_domain: unknown
-      deprecation:
-        state: active
-      owner: backend
-  - route_type: http
     method: GET
     path: /v1/account/cutover/control
     policy:
@@ -1993,29 +1970,6 @@ routes:
       surface: first_party_app
       visibility: first_party
       data_domain: conversations
-      deprecation:
-        state: active
-      owner: backend
-  - route_type: http
-    method: GET
-    path: /v1/goals/{goal_id}/detail
-    policy:
-      review_status: reviewed
-      auth:
-        mechanisms:
-          - firebase_id_token
-        placement: dependency
-        scopes: []
-      byok: not_applicable
-      rate_limit:
-        policy_name: none
-        key_subject: none
-        enforcement: none
-        placement: none
-      timeout_class: default_method
-      surface: first_party_app
-      visibility: first_party
-      data_domain: unknown
       deprecation:
         state: active
       owner: backend
@@ -2344,98 +2298,6 @@ routes:
   - route_type: http
     method: POST
     path: /v1/candidates/{candidate_id}/reject
-    policy:
-      review_status: reviewed
-      auth:
-        mechanisms:
-          - firebase_id_token
-        placement: dependency
-        scopes: []
-      byok: not_applicable
-      rate_limit:
-        policy_name: none
-        key_subject: none
-        enforcement: none
-        placement: none
-      timeout_class: default_method
-      surface: first_party_app
-      visibility: first_party
-      data_domain: unknown
-      deprecation:
-        state: active
-      owner: backend
-  - route_type: http
-    method: POST
-    path: /v1/goals/canonical
-    policy:
-      review_status: reviewed
-      auth:
-        mechanisms:
-          - firebase_id_token
-        placement: dependency
-        scopes: []
-      byok: not_applicable
-      rate_limit:
-        policy_name: none
-        key_subject: none
-        enforcement: none
-        placement: none
-      timeout_class: default_method
-      surface: first_party_app
-      visibility: first_party
-      data_domain: unknown
-      deprecation:
-        state: active
-      owner: backend
-  - route_type: http
-    method: POST
-    path: /v1/goals/{goal_id}/focus
-    policy:
-      review_status: reviewed
-      auth:
-        mechanisms:
-          - firebase_id_token
-        placement: dependency
-        scopes: []
-      byok: not_applicable
-      rate_limit:
-        policy_name: none
-        key_subject: none
-        enforcement: none
-        placement: none
-      timeout_class: default_method
-      surface: first_party_app
-      visibility: first_party
-      data_domain: unknown
-      deprecation:
-        state: active
-      owner: backend
-  - route_type: http
-    method: POST
-    path: /v1/goals/{goal_id}/lifecycle
-    policy:
-      review_status: reviewed
-      auth:
-        mechanisms:
-          - firebase_id_token
-        placement: dependency
-        scopes: []
-      byok: not_applicable
-      rate_limit:
-        policy_name: none
-        key_subject: none
-        enforcement: none
-        placement: none
-      timeout_class: default_method
-      surface: first_party_app
-      visibility: first_party
-      data_domain: unknown
-      deprecation:
-        state: active
-      owner: backend
-  - route_type: http
-    method: POST
-    path: /v1/goals/{goal_id}/progress-events
     policy:
       review_status: reviewed
       auth:

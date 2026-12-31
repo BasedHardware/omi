@@ -61,14 +61,12 @@ def folder_io(store, monkeypatch):
     monkeypatch.setattr(folders.history_gate, 'HistoryGate', lambda uid: MagicMock(hides=lambda row: False))
     read = MagicMock(side_effect=lambda uid, key, **kw: {'id': key})
     monkeypatch.setattr(folders.conversations_db, 'get_conversation', read)
-    write = MagicMock(side_effect=lambda uid, part, folder: len(part))
-    monkeypatch.setattr(repository, 'bulk_move_conversations_to_folder', write)
-    return read, write
+    return read
 
 
-@pytest.mark.parametrize('phase', ['before', 'after', 'bulk'])
+@pytest.mark.parametrize('phase', ['before', 'after'])
 def test_folder(store, folder_io, monkeypatch, phase):
-    read, bulk = folder_io
+    read = folder_io
     if phase == 'after':
         del store.rows[MARKER]
 
@@ -78,12 +76,8 @@ def test_folder(store, folder_io, monkeypatch, phase):
 
         monkeypatch.setattr(repository, 'move_conversation_to_folder', move)
     with pytest.raises(HTTPException) as raised:
-        if phase == 'bulk':
-            folders.bulk_move_conversations('f', folders.BulkMoveConversationsRequest(conversation_ids=['c']), 'u')
-        else:
-            folders.move_conversation_to_folder('c', folders.MoveConversationRequest(folder_id=None), 'u')
+        folders.move_conversation_to_folder('c', folders.MoveConversationRequest(folder_id=None), 'u')
     assert raised.value.status_code == 404
-    bulk.assert_not_called()
     assert read.call_count == (2 if phase == 'after' else 1)
     if phase == 'before':
         assert len(store.transactions) == 1 and not store.transactions[0].has_written
@@ -115,27 +109,6 @@ def test_projection(store):
     event = MagicMock()
     event.model_dump.return_value = {'evidence_refs': [{'kind': 'conversation', 'id': 'c'}]}
     assert visible_projection('u', [{'conversation_id': 'c'}, {}], [event]) == ([{}], [], False)
-
-
-def test_folder_parts(folder_io, monkeypatch):
-    ids = [str(i) for i in range(451)]
-    request = folders.BulkMoveConversationsRequest(conversation_ids=[*ids, '0'])
-    read, write = folder_io
-    check = MagicMock(return_value={'450'})
-    monkeypatch.setattr(conversation_markers, 'deleted_ids', check)
-    with pytest.raises(HTTPException) as raised:
-        folders.bulk_move_conversations('f', request, 'u')
-    assert raised.value.status_code == 404
-    write.assert_not_called()
-    check.return_value = set()
-    read.reset_mock()
-    assert folders.bulk_move_conversations('f', request, 'u')['moved_count'] == 451
-    assert read.call_count == 451
-    assert [call.args[1] for call in write.call_args_list] == [ids[:240], ids[240:]]
-    write.side_effect = lambda uid, part, folder: len(part) - 1
-    with pytest.raises(HTTPException) as raised:
-        folders.bulk_move_conversations('f', request, 'u')
-    assert raised.value.status_code == 404
 
 
 @pytest.mark.parametrize('transactional', [True, False])

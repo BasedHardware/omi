@@ -5,7 +5,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Any, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from models.action_item import EvidenceRef
 from models.task_intelligence import StableId
@@ -50,132 +50,6 @@ class GoalMetric(BaseModel):
     def validate_bounds(self):
         if self.min is not None and self.max is not None and self.min > self.max:
             raise ValueError('metric min must not exceed max')
-        return self
-
-
-class GoalCreate(BaseModel):
-    """Canonical create shape with explicit compatibility for released request fields."""
-
-    model_config = ConfigDict(extra='forbid', allow_inf_nan=False)
-
-    title: str = Field(min_length=1, max_length=500)
-    desired_outcome: Optional[str] = Field(default=None, max_length=2000)
-    why_it_matters: Optional[str] = Field(default=None, max_length=2000)
-    success_criteria: list[str] = Field(default_factory=list, max_length=20)
-    horizon_at: Optional[datetime] = None
-    status: GoalStatus = GoalStatus.background
-    metric: Optional[GoalMetric] = None
-    source: GoalSource = GoalSource.user
-
-    # Released request compatibility.
-    goal_type: Optional[GoalType] = None
-    target_value: Optional[float] = None
-    current_value: Optional[float] = None
-    min_value: Optional[float] = None
-    max_value: Optional[float] = None
-    unit: Optional[str] = Field(default=None, max_length=64)
-
-    @model_validator(mode='before')
-    @classmethod
-    def normalize_legacy_description(cls, value: object) -> object:
-        """Promote the released `description` field without overriding its canonical replacement."""
-        if not isinstance(value, dict) or 'description' not in value:
-            return value
-        normalized = dict(value)
-        description = normalized.pop('description')
-        if normalized.get('desired_outcome') is None:
-            normalized['desired_outcome'] = description
-        return normalized
-
-    @field_validator('source', mode='before')
-    @classmethod
-    def normalize_legacy_source(cls, value: object) -> object:
-        """Normalize source values emitted by released desktop clients."""
-        if not isinstance(value, str):
-            return value
-        legacy_sources = {
-            'ai': GoalSource.ai_suggested,
-            'onboarding_step_flow': GoalSource.user,
-            'onboarding_typed': GoalSource.user,
-            'onboarding_selected': GoalSource.user,
-        }
-        return legacy_sources.get(value, value)
-
-    @model_validator(mode='after')
-    def normalize_legacy_metric(self):
-        self.title = self.title.strip()
-        if not self.title:
-            raise ValueError('title cannot be blank')
-        self.desired_outcome = (self.desired_outcome or '').strip() or self.title
-        if self.status == GoalStatus.focused:
-            raise ValueError('create the goal first, then focus it explicitly')
-        self.success_criteria = [criterion.strip() for criterion in self.success_criteria if criterion.strip()]
-        if self.metric is None and (self.target_value is not None or self.goal_type is not None):
-            self.metric = GoalMetric(
-                type=self.goal_type or GoalType.scale,
-                current=self.current_value if self.current_value is not None else 0,
-                target=self.target_value if self.target_value is not None else 0,
-                min=self.min_value,
-                max=self.max_value,
-                unit=self.unit,
-            )
-        return self
-
-
-class GoalUpdate(BaseModel):
-    model_config = ConfigDict(extra='forbid', allow_inf_nan=False)
-
-    title: Optional[str] = Field(default=None, min_length=1, max_length=500)
-    desired_outcome: Optional[str] = Field(default=None, max_length=2000)
-    why_it_matters: Optional[str] = Field(default=None, max_length=2000)
-    success_criteria: Optional[list[str]] = Field(default=None, max_length=20)
-    horizon_at: Optional[datetime] = None
-    metric: Optional[GoalMetric] = None
-    clear_metric: bool = False
-
-    # Released request compatibility.
-    target_value: Optional[float] = None
-    current_value: Optional[float] = None
-    min_value: Optional[float] = None
-    max_value: Optional[float] = None
-    unit: Optional[str] = Field(default=None, max_length=64)
-
-    @model_validator(mode='after')
-    def protect_required_fields(self):
-        for field_name in ('title', 'desired_outcome', 'success_criteria'):
-            if field_name in self.model_fields_set and getattr(self, field_name) is None:
-                raise ValueError(f'{field_name} cannot be null')
-        for field_name in ('target_value', 'current_value'):
-            if field_name in self.model_fields_set and getattr(self, field_name) is None:
-                raise ValueError(f'{field_name} cannot be null; use clear_metric to remove the metric')
-        if self.title is not None:
-            self.title = self.title.strip()
-            if not self.title:
-                raise ValueError('title cannot be blank')
-        if self.desired_outcome is not None:
-            self.desired_outcome = self.desired_outcome.strip()
-            if not self.desired_outcome:
-                raise ValueError('desired_outcome cannot be blank')
-        return self
-
-
-class GoalFocusRequest(BaseModel):
-    model_config = ConfigDict(extra='forbid')
-
-    replacement_goal_id: Optional[StableId] = None
-    focus_rank: Optional[int] = Field(default=None, ge=0, le=4)
-
-
-class GoalLifecycleRequest(BaseModel):
-    model_config = ConfigDict(extra='forbid')
-
-    status: GoalStatus
-    relationship_disposition: GoalRelationshipDisposition
-
-    @model_validator(mode='after')
-    def validate_terminal_status(self):
-        if self.status not in {GoalStatus.paused, GoalStatus.achieved, GoalStatus.abandoned}:
-            raise ValueError('goal lifecycle transition must pause or end the goal')
         return self
 
 
@@ -244,11 +118,6 @@ class GoalHistoryEntryResponse(BaseModel):
     recorded_at: datetime
 
 
-class GoalDeleteResponse(BaseModel):
-    success: bool
-    deleted_id: str
-
-
 def sanitize_suggestion_dict(data: Any) -> dict[str, Any]:
     """Sanitize and clamp a goal suggestion dictionary, ensuring numeric targets and bounds are finite floats."""
     if not isinstance(data, dict):
@@ -310,11 +179,7 @@ class AdviceResponse(BaseModel):
 
 __all__ = [
     'AdviceResponse',
-    'GoalCreate',
-    'GoalDeleteResponse',
-    'GoalFocusRequest',
     'GoalHistoryEntryResponse',
-    'GoalLifecycleRequest',
     'GoalMetric',
     'GoalProgressEvent',
     'GoalProgressEventCreate',
@@ -325,6 +190,5 @@ __all__ = [
     'GoalStatus',
     'GoalSuggestionResponse',
     'GoalType',
-    'GoalUpdate',
     'sanitize_suggestion_dict',
 ]

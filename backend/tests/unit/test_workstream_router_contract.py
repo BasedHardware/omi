@@ -11,10 +11,8 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from starlette.requests import Request
 
-import routers.goals as goals_router
 import routers.task_recommendations as task_recommendations_router
 import routers.workstreams as workstreams_router
-from models.goal import GoalCreate, GoalFocusRequest, GoalUpdate
 from models.task_intelligence import TaskWorkflowControl, TaskWorkflowMode
 from models.task_recommendation import NormalizedContextSnapshot, OpenLoopSnapshot, SnapshotReceipt
 from models.workstream import TaskOriginWorkIntent, WorkIntentReceipt, WorkstreamUpdate
@@ -23,7 +21,6 @@ from config.what_matters_now_smoke_fixture import WHAT_MATTERS_NOW_SMOKE_UID
 
 def test_openapi_exposes_intent_and_thread_resources_without_manual_workstream_create():
     app = FastAPI()
-    app.include_router(goals_router.router)
     app.include_router(task_recommendations_router.router)
     app.include_router(workstreams_router.router)
     schema = app.openapi()
@@ -32,16 +29,9 @@ def test_openapi_exposes_intent_and_thread_resources_without_manual_workstream_c
     assert '/v1/workstreams/{workstream_id}' in schema['paths']
     assert 'post' not in schema['paths']['/v1/workstreams/{workstream_id}']
     assert '/v1/workstreams' not in schema['paths']
-    assert 'target_value' not in schema['components']['schemas']['GoalCreate'].get('required', [])
-    assert 'metric' in schema['components']['schemas']['GoalResponse']['properties']
     request_schema = schema['paths']['/v1/work-intents']['post']['requestBody']['content']['application/json']['schema']
     assert request_schema['discriminator']['propertyName'] == 'origin'
     canonical_writes = [
-        ('/v1/goals/canonical', 'post'),
-        ('/v1/goals/{goal_id}/focus', 'post'),
-        ('/v1/goals/{goal_id}/focus', 'delete'),
-        ('/v1/goals/{goal_id}/lifecycle', 'post'),
-        ('/v1/goals/{goal_id}/progress-events', 'post'),
         ('/v1/work-intents', 'post'),
         ('/v1/workstreams/{workstream_id}', 'patch'),
         ('/v1/workstreams/{workstream_id}/events', 'post'),
@@ -282,53 +272,6 @@ def test_what_matters_now_is_available_for_a_uid_outside_the_former_cohort(monke
     assert result is not None
 
 
-def test_qualitative_goal_create_forwards_canonical_shape_without_numeric_defaults(monkeypatch):
-    captured = {}
-    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
-
-    def create(uid, payload):
-        captured.update(payload)
-        return {
-            **payload,
-            'goal_id': payload['id'],
-            'status': 'background',
-            'source': 'user',
-            'is_active': True,
-            'latest_progress_sequence': 0,
-            'created_at': now,
-            'updated_at': now,
-        }
-
-    monkeypatch.setattr(goals_router.goals_db, 'create_goal', create)
-    result = goals_router.create_goal(
-        GoalCreate(
-            title='Launch desktop',
-            desired_outcome='Ship a trustworthy release',
-            why_it_matters='Users rely on it',
-            success_criteria=['Signed build ships'],
-        ),
-        uid='u1',
-    )
-
-    assert captured['desired_outcome'] == 'Ship a trustworthy release'
-    assert 'metric' not in captured
-    assert result['metric'] is None
-    assert result['target_value'] == 0
-
-
-def test_goal_update_rejects_null_required_fields():
-    with pytest.raises(ValueError):
-        GoalUpdate.model_validate({'title': None})
-    with pytest.raises(ValueError):
-        GoalUpdate.model_validate({'desired_outcome': None})
-    with pytest.raises(ValueError):
-        GoalUpdate.model_validate({'success_criteria': None})
-    with pytest.raises(ValueError):
-        GoalUpdate.model_validate({'target_value': None})
-    with pytest.raises(ValueError):
-        GoalUpdate.model_validate({'current_value': None})
-
-
 def test_workstream_update_rejects_empty_or_null_required_fields_and_allows_clearing_review_time():
     with pytest.raises(ValueError):
         WorkstreamUpdate.model_validate({})
@@ -336,26 +279,6 @@ def test_workstream_update_rejects_empty_or_null_required_fields_and_allows_clea
         WorkstreamUpdate.model_validate({'title': None})
     clear = WorkstreamUpdate.model_validate({'next_review_at': None})
     assert clear.model_dump(exclude_unset=True) == {'next_review_at': None}
-
-
-def test_focus_overflow_maps_to_conflict(monkeypatch):
-    monkeypatch.setattr(
-        goals_router.goals_db,
-        'focus_goal',
-        lambda *args, **kwargs: (_ for _ in ()).throw(goals_router.goals_db.GoalConflictError('focus full')),
-    )
-
-    with pytest.raises(HTTPException) as error:
-        goals_router.focus_goal(
-            'g6',
-            GoalFocusRequest(),
-            idempotency_key='focus-g6',
-            account_generation=3,
-            uid='u1',
-        )
-
-    assert error.value.status_code == 409
-    assert error.value.detail == 'focus full'
 
 
 def test_work_intent_route_forwards_idempotency_and_generation(monkeypatch):

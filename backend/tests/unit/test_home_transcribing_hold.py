@@ -284,16 +284,6 @@ def test_star_replacement_retains_transcribing_presentation(api, monkeypatch):
     assert response.json()['conversation']['status'] == 'processing'
 
 
-def test_folder_list_projects_the_same_title(monkeypatch):
-    from routers import folders
-
-    monkeypatch.setattr(folders.folders_db, 'get_folder', lambda *a: {'id': 'folder'})
-    monkeypatch.setattr(folders.folders_db, 'get_conversations_in_folder', lambda *a, **k: [capture()])
-    result = folders.get_folder_conversations('folder', limit=10, offset=0, include_discarded=False, uid='u')
-    assert result[0].structured.title == 'Transcribing…'
-    assert result[0].status.value == 'processing'
-
-
 def test_mcp_list_requests_presentation_receipts_and_projects_title(monkeypatch):
     from routers import mcp
     from starlette.responses import Response

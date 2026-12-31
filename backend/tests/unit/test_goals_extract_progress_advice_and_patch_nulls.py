@@ -3,11 +3,8 @@
 from datetime import datetime, timezone
 from unittest.mock import MagicMock
 
-import pytest
-from fastapi import HTTPException
 
 import database.goals as goals_db
-from models.goal import GoalUpdate
 import routers.goals as goals_router
 import utils.llm.goals as goals_llm
 
@@ -70,7 +67,7 @@ def test_get_goal_advice_handles_cleared_metric_none_values(monkeypatch):
     mock_client.invoke.assert_called_once()
 
 
-def test_update_goal_ignores_explicit_none_legacy_metric_keys_and_rejects_inverted_bounds(monkeypatch):
+def test_update_goal_ignores_explicit_none_legacy_metric_keys(monkeypatch):
     now = datetime(2026, 9, 24, 12, 0, 0, tzinfo=timezone.utc)
     stored = {
         'id': 'goal-1',
@@ -116,11 +113,3 @@ def test_update_goal_ignores_explicit_none_legacy_metric_keys_and_rejects_invert
     assert updated['title'] == 'Save more money'
     assert updated['current_value'] == 200.0
     assert updated['target_value'] == 1000.0
-
-    with pytest.raises(HTTPException) as exc_info:
-        goals_router.update_goal(
-            'goal-1',
-            GoalUpdate(min_value=500.0, max_value=100.0),
-            uid='uid-1',
-        )
-    assert exc_info.value.status_code == 422

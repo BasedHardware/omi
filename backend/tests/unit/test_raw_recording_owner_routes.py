@@ -19,7 +19,7 @@ from database import folders as folders_db
 from database.cells.adapters.folders import CellFolders
 from database.ports.folders import FolderEntity
 from routers import conversations as conversations_router
-from routers import folders as folders_router
+from database.conversation_markers import MarkerReadUnavailable
 from routers import speaker_labels as speaker_labels_router
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils.other import endpoints as auth
@@ -347,16 +347,13 @@ def folder(monkeypatch):
         id='work', name='Work', color='#000000', icon='x', order=0, created_at=T0, updated_at=T0
     ).model_dump()
     monkeypatch.setattr(folders_db, 'get_firestore_client', lambda: store)
-    client = app_client(folders_router.router)
 
     def add(row_id, minute, **fields):
         row = {**stored(row_id, [line('s0', 0, 'kept words')], folder_id='work'), **fields}
         store.rows[f'{root}/conversations/{row_id}'] = {**row, 'created_at': T0 + timedelta(minutes=minute)}
 
     def page(**params):
-        response = client.get('/v1/folders/work/conversations', params=params)
-        assert response.status_code == 200
-        return response
+        return folders_db.get_conversations_in_folder(UID, 'work', **params)
 
     return SimpleNamespace(store=store, root=root, add=add, page=page)
 
@@ -387,7 +384,7 @@ def count(folder, folder_id='work'):
 
 
 def ids(response):
-    return [row['id'] for row in response.json()]
+    return [row['id'] for row in response]
 
 
 @pytest.mark.parametrize('include_discarded', [False, True])
@@ -398,7 +395,7 @@ def test_a_converted_donor_never_comes_back_in_its_folder(folder, include_discar
 
     response = folder.page(include_discarded=include_discarded)
 
-    assert ids(response) == ['copy'] and SECRET not in response.text
+    assert ids(response) == ['copy'] and SECRET not in str(response)
 
 
 def test_a_living_copy_takes_its_donors_place_in_the_folder(folder):
@@ -409,8 +406,8 @@ def test_a_living_copy_takes_its_donors_place_in_the_folder(folder):
 
     response = folder.page()
 
-    assert ids(response) == ['newer', 'copy', 'older'] and SECRET not in response.text
-    assert response.json()[1]['folder_id'] == 'work'
+    assert ids(response) == ['newer', 'copy', 'older'] and SECRET not in str(response)
+    assert response[1]['folder_id'] == 'work'
     assert [ids(folder.page(limit=1, offset=n)) for n in range(4)] == [['newer'], ['copy'], ['older'], []]
     assert count(folder) == 3
 
@@ -425,7 +422,7 @@ def test_a_copy_the_owner_deleted_leaves_the_folder_with_its_donor(folder, state
 
     response = folder.page(include_discarded=True)
 
-    assert ids(response) == [] and SECRET not in response.text
+    assert ids(response) == [] and SECRET not in str(response)
     if state != 'marked':  # The count follows the row's own flag, as for every other card.
         assert count(folder) == 0
 
@@ -435,7 +432,7 @@ def test_a_missing_copy_never_brings_its_donor_back(folder):
 
     response = folder.page(include_discarded=True)
 
-    assert ids(response) == [] and SECRET not in response.text
+    assert ids(response) == [] and SECRET not in str(response)
     assert count(folder) == 0
 
 
@@ -504,9 +501,9 @@ def test_a_deletion_marker_hides_a_folder_row(folder):
 def test_an_unreadable_deletion_marker_serves_no_folder_page(folder, monkeypatch):
     folder.add('card', 1)
     monkeypatch.setattr(folder.store, 'get_all', lambda *a, **k: (_ for _ in ()).throw(TimeoutError()))
-    client = app_client(folders_router.router)
 
-    assert client.get('/v1/folders/work/conversations').status_code == 503
+    with pytest.raises(MarkerReadUnavailable):
+        folder.page()
 
 
 def test_the_cell_folder_reader_follows_the_same_rule():

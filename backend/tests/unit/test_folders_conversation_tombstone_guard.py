@@ -3,7 +3,6 @@
 Verifies that soft-deleted conversations (deleted=True / tombstone)
 are properly guarded and return 404 Not Found in folder conversation endpoints:
 - PATCH /v1/conversations/{conversation_id}/folder
-- POST /v1/folders/{folder_id}/conversations/bulk-move
 """
 
 from __future__ import annotations
@@ -18,7 +17,7 @@ os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7
 
 from database import conversations as conversations_db
 from database import folders as folders_db
-from models.folder import MoveConversationRequest, BulkMoveConversationsRequest
+from models.folder import MoveConversationRequest
 from routers import folders as folders_routes
 
 pytestmark = pytest.mark.usefixtures('no_deletion_markers')
@@ -114,84 +113,3 @@ class TestFolderConversationTombstoneGuard:
         assert res['status'] == 'ok'
         assert res['conversation']['id'] == 'conv-valid'
         move_mock.assert_called_once_with('user-1', 'conv-valid', 'f-target')
-
-    def test_bulk_move_conversations_rejects_deleted(self, monkeypatch):
-        """POST /v1/folders/{id}/conversations/bulk-move must return 404 when a conversation is soft-deleted."""
-
-        def fake_get_conv(uid, conv_id):
-            if conv_id == 'conv-deleted':
-                return _make_conversation(deleted=True, conversation_id=conv_id)
-            return _make_conversation(deleted=False, conversation_id=conv_id)
-
-        monkeypatch.setattr(conversations_db, 'get_conversation', fake_get_conv)
-        monkeypatch.setattr(folders_db, 'get_folder', lambda uid, folder_id: {'id': folder_id, 'name': 'Target'})
-        bulk_mock = MagicMock(return_value=2)
-        monkeypatch.setattr(folders_db, 'bulk_move_conversations_to_folder', bulk_mock)
-
-        req = BulkMoveConversationsRequest(conversation_ids=['conv-valid', 'conv-deleted'])
-        with pytest.raises(HTTPException) as exc_info:
-            folders_routes.bulk_move_conversations('f-target', req, uid='user-1')
-
-        assert exc_info.value.status_code == 404
-        assert exc_info.value.detail == 'Conversation conv-deleted not found'
-        bulk_mock.assert_not_called()
-
-    def test_bulk_move_conversations_rejects_locked(self, monkeypatch):
-        """POST /v1/folders/{id}/conversations/bulk-move must return 402 when a conversation is locked."""
-
-        def fake_get_conv(uid, conv_id):
-            if conv_id == 'conv-locked':
-                return _make_conversation(deleted=False, locked=True, conversation_id=conv_id)
-            return _make_conversation(deleted=False, conversation_id=conv_id)
-
-        monkeypatch.setattr(conversations_db, 'get_conversation', fake_get_conv)
-        monkeypatch.setattr(folders_db, 'get_folder', lambda uid, folder_id: {'id': folder_id, 'name': 'Target'})
-        bulk_mock = MagicMock(return_value=2)
-        monkeypatch.setattr(folders_db, 'bulk_move_conversations_to_folder', bulk_mock)
-
-        req = BulkMoveConversationsRequest(conversation_ids=['conv-valid', 'conv-locked'])
-        with pytest.raises(HTTPException) as exc_info:
-            folders_routes.bulk_move_conversations('f-target', req, uid='user-1')
-
-        assert exc_info.value.status_code == 402
-        assert 'paid plan is required' in exc_info.value.detail
-        bulk_mock.assert_not_called()
-
-    def test_bulk_move_conversations_rejects_nonexistent(self, monkeypatch):
-        """POST /v1/folders/{id}/conversations/bulk-move must return 404 when a conversation does not exist."""
-
-        def fake_get_conv(uid, conv_id):
-            if conv_id == 'conv-none':
-                return None
-            return _make_conversation(deleted=False, conversation_id=conv_id)
-
-        monkeypatch.setattr(conversations_db, 'get_conversation', fake_get_conv)
-        monkeypatch.setattr(folders_db, 'get_folder', lambda uid, folder_id: {'id': folder_id, 'name': 'Target'})
-        bulk_mock = MagicMock(return_value=2)
-        monkeypatch.setattr(folders_db, 'bulk_move_conversations_to_folder', bulk_mock)
-
-        req = BulkMoveConversationsRequest(conversation_ids=['conv-valid', 'conv-none'])
-        with pytest.raises(HTTPException) as exc_info:
-            folders_routes.bulk_move_conversations('f-target', req, uid='user-1')
-
-        assert exc_info.value.status_code == 404
-        assert exc_info.value.detail == 'Conversation conv-none not found'
-        bulk_mock.assert_not_called()
-
-    def test_bulk_move_conversations_allows_valid(self, monkeypatch):
-        """POST /v1/folders/{id}/conversations/bulk-move moves valid conversations successfully."""
-        monkeypatch.setattr(
-            conversations_db,
-            'get_conversation',
-            lambda uid, conv_id: _make_conversation(deleted=False, conversation_id=conv_id),
-        )
-        monkeypatch.setattr(folders_db, 'get_folder', lambda uid, folder_id: {'id': folder_id, 'name': 'Target'})
-        bulk_mock = MagicMock(return_value=2)
-        monkeypatch.setattr(folders_db, 'bulk_move_conversations_to_folder', bulk_mock)
-
-        req = BulkMoveConversationsRequest(conversation_ids=['conv-1', 'conv-2'])
-        res = folders_routes.bulk_move_conversations('f-target', req, uid='user-1')
-
-        assert res['status'] == 'ok'
-        assert res['moved_count'] == 2
-        bulk_mock.assert_called_once_with('user-1', ['conv-1', 'conv-2'], 'f-target')

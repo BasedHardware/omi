@@ -34,7 +34,6 @@ from routers import (
     conversations as app_routes,
     developer,
     episodes,
-    folders,
     integration,
     mcp_sse,
     screen_frames,
@@ -202,11 +201,6 @@ def app_list(world):
         limit=100, offset=0, statuses='completed', include_discarded=False, sources=None, start_date=None,
         end_date=None, folder_id=None, starred=None, uid=UID,
     )  # fmt: skip
-
-
-def app_folder(world):
-    world.patch(folders.folders_db, get_folder=lambda *_a: {'id': 'f'}, get_conversations_in_folder=world.list)
-    return folders.get_folder_conversations(folder_id='f', limit=100, offset=0, include_discarded=False, uid=UID)
 
 
 def app_home(world):
@@ -402,7 +396,7 @@ def integration_search(world):
 
 
 SURFACES = [
-    app_list, app_folder, app_home, app_detail, app_search, app_tasks_page, audio,
+    app_list, app_home, app_detail, app_search, app_tasks_page, audio,
     mcp_list, mcp_detail, mcp_search, mcp_transcript_search,
     chat_list, chat_search, chat_transcript_search, chat_transcript_chunks,
     developer_list, developer_detail, developer_ask, integration_list, integration_search,

@@ -20,8 +20,6 @@ backend-main:http:DELETE:/v1/dev/user/conversations/{conversation_id}
 backend-main:http:DELETE:/v1/dev/user/goals/{goal_id}
 backend-main:http:DELETE:/v1/dev/user/memories/{memory_id}
 backend-main:http:DELETE:/v1/focus-sessions/{session_id}
-backend-main:http:DELETE:/v1/folders/{folder_id}
-backend-main:http:DELETE:/v1/goals/{goal_id}
 backend-main:http:DELETE:/v1/import/jobs/{job_id}
 backend-main:http:DELETE:/v1/import/limitless/conversations
 backend-main:http:DELETE:/v1/integrations/{app_key}
@@ -116,11 +114,9 @@ backend-main:http:GET:/v1/fair-use/status
 backend-main:http:GET:/v1/focus-sessions
 backend-main:http:GET:/v1/focus-stats
 backend-main:http:GET:/v1/folders
-backend-main:http:GET:/v1/folders/{folder_id}/conversations
 backend-main:http:GET:/v1/goals/advice
 backend-main:http:GET:/v1/goals/suggest
 backend-main:http:GET:/v1/goals/{goal_id}/advice
-backend-main:http:GET:/v1/goals/{goal_id}/history
 backend-main:http:GET:/v1/health
 backend-main:http:GET:/v1/import/jobs
 backend-main:http:GET:/v1/import/jobs/{job_id}
@@ -248,9 +244,6 @@ backend-main:http:PATCH:/v1/dev/user/conversations/{conversation_id}
 backend-main:http:PATCH:/v1/dev/user/goals/{goal_id}
 backend-main:http:PATCH:/v1/dev/user/goals/{goal_id}/progress
 backend-main:http:PATCH:/v1/dev/user/memories/{memory_id}
-backend-main:http:PATCH:/v1/folders/{folder_id}
-backend-main:http:PATCH:/v1/goals/{goal_id}
-backend-main:http:PATCH:/v1/goals/{goal_id}/progress
 backend-main:http:PATCH:/v1/mcp/action-items/{action_item_id}
 backend-main:http:PATCH:/v1/mcp/memories/{memory_id}
 backend-main:http:PATCH:/v1/personas/{persona_id}
@@ -330,10 +323,6 @@ backend-main:http:POST:/v1/dev/user/memories
 backend-main:http:POST:/v1/dev/user/memories/batch
 backend-main:http:POST:/v1/files
 backend-main:http:POST:/v1/focus-sessions
-backend-main:http:POST:/v1/folders
-backend-main:http:POST:/v1/folders/reorder
-backend-main:http:POST:/v1/folders/{folder_id}/conversations/bulk-move
-backend-main:http:POST:/v1/goals
 backend-main:http:POST:/v1/goals/extract-progress
 backend-main:http:POST:/v1/import/jobs/{job_id}/cancel
 backend-main:http:POST:/v1/import/limitless

@@ -4,7 +4,7 @@ import os
 import sys
 import types
 from datetime import datetime, timezone
-from unittest.mock import patch, MagicMock
+from unittest.mock import MagicMock
 
 os.environ.setdefault(
     "ENCRYPTION_SECRET",
@@ -311,7 +311,6 @@ class TestCallSitesMigrated:
         'routers/mcp.py',
         'routers/mcp_sse.py',
         'routers/integration.py',
-        'routers/folders.py',
     ]
 
     ENRICH_CONSUMERS = [

@@ -14,7 +14,6 @@ import database.workstreams as workstreams_db
 from models.action_item import EvidenceKind, EvidenceRef, EvidenceScope
 from models.candidate import CandidateCreate, CandidateRecord, CandidateStatus
 from models.goal import (
-    GoalCreate,
     GoalMetric,
     GoalProgressEventCreate,
     GoalRelationshipDisposition,
@@ -199,9 +198,7 @@ def seed_control(fake_db, generation=3, mode='read'):
     }
 
 
-def test_goal_contract_supports_qualitative_outcomes_and_never_evicts_on_create(fake_db):
-    qualitative = GoalCreate(title='Launch desktop', why_it_matters='Trust', success_criteria=['Shipped'])
-    assert qualitative.metric is None
+def test_goal_create_never_evicts(fake_db):
     for index in range(7):
         create_goal(fake_db, f'g{index}')
 
