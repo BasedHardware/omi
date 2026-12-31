@@ -18658,4 +18658,33 @@ class AppLocalizationsBs extends AppLocalizations {
   String homeLastUpdated(String time) {
     return 'Posljednji put ažurirano $time';
   }
+
+  @override
+  String get batteryAfterFirstCharge => 'Baterija se prikazuje nakon prvog punjenja (~20–30 min)';
+
+  @override
+  String get batteryChargingFirstReading => 'Punjenje baterije · očitanje za ~20–30 min';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Očitanje baterije';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'Postotak baterije na vašem Omi postaje pouzdan nakon prvog punjenja. Do tada ga sakrivamo kako ne biste vidjeli netočan broj.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'Pouzdano očitanje';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Oko 20–30 minuta na punjaču';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'Puno punjenje';
+
+  @override
+  String get batteryFirstChargeFullValue => 'Oko 45–60 minuta';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'Tokom punjenja, očitanje može ostati skriveno dok na kratko ne skinete Omi s punjača.';
 }

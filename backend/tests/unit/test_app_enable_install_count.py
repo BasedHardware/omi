@@ -56,3 +56,122 @@ def test_rank_tracks_the_original_install(monkeypatch, tester):
     for uid in ('user-1', 'user-2'):
         apps.disable_app_endpoint('app-1', _fake_request(), uid=uid)
     assert int(fake.get('plugins:app-1:installs') or 0) == 0
+
+
+@pytest.mark.parametrize(
+    'change',
+    [
+        {'capabilities': ['memories', 'chat']},
+        {'external_integration': {'actions': [{'action': 'read_tasks'}]}},
+        {'external_integration': {'triggers_on': 'audio_bytes'}},
+        {'proactive_notification': {'scopes': ['user_chat']}},
+    ],
+)
+def test_access_additions_require_review(change):
+    apps._prepare_catalog_tool_review(_public_app(), change)
+    assert change['approved'] is False
+    assert change['status'] == 'under-review'
+
+
+def test_access_reordering_and_removal_do_not_request_review():
+    patch = {'capabilities': ['memories']}
+    apps._prepare_catalog_tool_review({**_public_app(), 'capabilities': ['chat', 'memories']}, patch)
+    assert 'approved' not in patch
+
+
+@pytest.mark.parametrize('legacy', [False, True])
+def test_renewal_is_explicit_and_bound_to_current_access(monkeypatch, legacy):
+    from utils import apps as service
+
+    fake = fakeredis.FakeRedis()
+    monkeypatch.setattr(redis_db, 'r', fake)
+    app = _public_app()
+
+    def lookup(*args, **kw):
+        return app.copy()
+
+    monkeypatch.setattr(apps, 'get_available_app_by_id', lookup)
+    monkeypatch.setattr(service, 'get_available_app_by_id', lookup)
+    monkeypatch.setattr(apps, 'get_available_app_by_id_with_reviews', lambda *a: dict(app, enabled=True))
+    monkeypatch.setattr(apps, 'get_is_user_paid_app', lambda *a: False)
+    monkeypatch.setattr(apps, 'is_tester', lambda uid: False)
+    monkeypatch.setattr(apps, 'record_product_event', lambda *a, **kw: None)
+
+    def install(headers=()):
+        request = Request({'type': 'http', 'headers': headers})
+        asyncio.run(apps.enable_app_endpoint('app-1', request, uid='user'))
+
+    def pending():
+        response = apps.Response()
+        apps.get_app_details('app-1', uid='user', response=response)
+        return response.headers.get('X-App-Access-Review')
+
+    if legacy:
+        fake.sadd('users:user:enabled_plugins', 'app-1')
+    else:
+        install()
+        assert pending() is None
+    app['legacy_access'] = ['capability:memories']
+    app['capabilities'].add('chat')
+    install()  # ordinary retries cannot widen a grant
+    assert set(service.get_app_for_execution('app-1', 'user')['capabilities']) == {'memories'}
+    headers = [(b'x-app-access-review', pending().encode())]
+    app['capabilities'].add('other')
+    with pytest.raises(apps.HTTPException) as error:
+        install(headers)
+    assert error.value.status_code == 409
+    current = [(b'x-app-access-review', pending().encode())]
+    install(current)
+    assert pending() is None
+    assert set(service.get_app_for_execution('app-1', 'user')['capabilities']) == app['capabilities']
+    redis_db.disable_app('user', 'app-1')
+    assert not redis_db.get_app_grants('user', ['app-1'])
+    with pytest.raises(apps.HTTPException):
+        install(current)
+
+
+def test_personas_onboarding_respects_access_review(monkeypatch):
+    import json
+    from pathlib import Path
+    from urllib.parse import parse_qs, urlsplit
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from utils import apps as service
+
+    root = Path(__file__).resolve().parents[3]
+    fixture = root / 'web/personas-open-source/src/lib/server/enable-plugins.requests.json'
+    with fixture.open(encoding='utf-8') as request_file:
+        requests = json.load(request_file)
+    ids = [parse_qs(urlsplit(req['url']).query)['app_id'][0] for req in requests]
+    catalog = {key: dict(_public_app(), id=key) for key in ids}
+
+    def lookup(app_id, uid, **kwargs):
+        return catalog[app_id].copy()
+
+    monkeypatch.setattr(redis_db, 'r', fakeredis.FakeRedis())
+    monkeypatch.setattr(apps, 'get_available_app_by_id', lookup)
+    monkeypatch.setattr(service, 'get_available_app_by_id', lookup)
+    monkeypatch.setattr(apps, 'get_available_app_by_id_with_reviews', lambda key, *a: dict(catalog[key], enabled=True))
+    monkeypatch.setattr(apps, 'get_is_user_paid_app', lambda *a: False)
+    monkeypatch.setattr(apps, 'is_tester', lambda uid: False)
+    monkeypatch.setattr(apps, 'record_product_event', lambda *a, **kw: None)
+
+    api = FastAPI()
+    api.include_router(apps.router)
+    api.dependency_overrides[apps.auth.get_current_user_uid] = lambda: 'user'
+    client = TestClient(api)
+    for req in requests:
+        assert client.request(**req).status_code == 200
+    assert redis_db.get_app_grants('user', ids) == {key: {'capability:memories'} for key in ids}
+
+    key = ids[0]
+    catalog[key]['capabilities'].add('chat')
+    assert client.request(**requests[0]).status_code == 200
+    assert set(service.get_app_for_execution(key, 'user')['capabilities']) == {'memories'}
+    details = apps.Response()
+    apps.get_app_details(key, uid='user', response=details)
+    headers = {**requests[0]['headers'], 'X-App-Access-Review': details.headers['X-App-Access-Review']}
+    assert client.request(**dict(requests[0], headers=headers)).status_code == 200
+    assert set(service.get_app_for_execution(key, 'user')['capabilities']) == {'memories', 'chat'}

@@ -553,7 +553,8 @@ enum DeviceScanEmptyDiagnosisScanOutcome {
   unfinished("unfinished"),
   blocked("blocked"),
   failed("failed"),
-  completed("completed");
+  completed("completed"),
+  scanFailed("scan_failed");
   const DeviceScanEmptyDiagnosisScanOutcome(this.wireName);
   final String wireName;
 }
@@ -4737,6 +4738,38 @@ final class BatteryReadingHidden extends RegisteredEvent {
   String get wireName => "Battery Reading Hidden";
   @override
   Map<String, Object> get properties => {"reason": reason.wireName};
+}
+
+enum BatteryReadingRevealedReason {
+  chargingLow("charging_low"),
+  firstPairing("first_pairing"),
+  longCharge("long_charge"),
+  flat("flat"),
+  unconfirmed("unconfirmed");
+  const BatteryReadingRevealedReason(this.wireName);
+  final String wireName;
+}
+
+enum BatteryReadingRevealedFirmwareFamily {
+  legacy3021OrOlder("legacy_3_0_21_or_older"),
+  frozen3024Or26("frozen_3_0_24_or_26"),
+  newer3027Plus("newer_3_0_27_plus"),
+  unknown("unknown");
+  const BatteryReadingRevealedFirmwareFamily(this.wireName);
+  final String wireName;
+}
+
+final class BatteryReadingRevealed extends RegisteredEvent {
+  const BatteryReadingRevealed({required this.reason, required this.elapsedSeconds, required this.firstCharge, required this.wasCharging, required this.firmwareFamily});
+  final BatteryReadingRevealedReason reason;
+  final int elapsedSeconds;
+  final bool firstCharge;
+  final bool wasCharging;
+  final BatteryReadingRevealedFirmwareFamily firmwareFamily;
+  @override
+  String get wireName => "Battery Reading Revealed";
+  @override
+  Map<String, Object> get properties => {"reason": reason.wireName, "elapsed_seconds": elapsedSeconds, "first_charge": firstCharge, "was_charging": wasCharging, "firmware_family": firmwareFamily.wireName};
 }
 
 enum ConversationAudioReadySource {

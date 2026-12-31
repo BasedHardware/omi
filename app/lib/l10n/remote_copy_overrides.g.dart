@@ -389,8 +389,17 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'baselineMemory',
     'basicPlan',
     'battery',
+    'batteryAfterFirstCharge',
+    'batteryChargingFirstReading',
     'batteryDrainIncrease',
     'batteryDrainSignificantly',
+    'batteryFirstChargeFullLabel',
+    'batteryFirstChargeFullValue',
+    'batteryFirstChargeReliableLabel',
+    'batteryFirstChargeReliableValue',
+    'batteryFirstChargeSheetBody',
+    'batteryFirstChargeSheetTitle',
+    'batteryFirstChargeUnplugTip',
     'batteryFullyChargedBody',
     'batteryFullyChargedTitle',
     'batteryHistory',
@@ -6832,12 +6841,48 @@ mixin RemoteCopyOverrides on AppLocalizations {
   String get battery => RemoteCopy.active?.text('battery', localeName) ?? super.battery;
 
   @override
+  String get batteryAfterFirstCharge =>
+      RemoteCopy.active?.text('batteryAfterFirstCharge', localeName) ?? super.batteryAfterFirstCharge;
+
+  @override
+  String get batteryChargingFirstReading =>
+      RemoteCopy.active?.text('batteryChargingFirstReading', localeName) ?? super.batteryChargingFirstReading;
+
+  @override
   String get batteryDrainIncrease =>
       RemoteCopy.active?.text('batteryDrainIncrease', localeName) ?? super.batteryDrainIncrease;
 
   @override
   String get batteryDrainSignificantly =>
       RemoteCopy.active?.text('batteryDrainSignificantly', localeName) ?? super.batteryDrainSignificantly;
+
+  @override
+  String get batteryFirstChargeFullLabel =>
+      RemoteCopy.active?.text('batteryFirstChargeFullLabel', localeName) ?? super.batteryFirstChargeFullLabel;
+
+  @override
+  String get batteryFirstChargeFullValue =>
+      RemoteCopy.active?.text('batteryFirstChargeFullValue', localeName) ?? super.batteryFirstChargeFullValue;
+
+  @override
+  String get batteryFirstChargeReliableLabel =>
+      RemoteCopy.active?.text('batteryFirstChargeReliableLabel', localeName) ?? super.batteryFirstChargeReliableLabel;
+
+  @override
+  String get batteryFirstChargeReliableValue =>
+      RemoteCopy.active?.text('batteryFirstChargeReliableValue', localeName) ?? super.batteryFirstChargeReliableValue;
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      RemoteCopy.active?.text('batteryFirstChargeSheetBody', localeName) ?? super.batteryFirstChargeSheetBody;
+
+  @override
+  String get batteryFirstChargeSheetTitle =>
+      RemoteCopy.active?.text('batteryFirstChargeSheetTitle', localeName) ?? super.batteryFirstChargeSheetTitle;
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      RemoteCopy.active?.text('batteryFirstChargeUnplugTip', localeName) ?? super.batteryFirstChargeUnplugTip;
 
   @override
   String get batteryFullyChargedBody =>

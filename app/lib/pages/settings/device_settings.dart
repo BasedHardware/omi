@@ -25,6 +25,7 @@ import 'package:omi/pages/settings/device/device_control_sheets.dart';
 import 'package:omi/pages/settings/device/device_info_groups.dart';
 import 'package:omi/pages/settings/device/device_last_seen_card.dart';
 import 'package:omi/pages/settings/device/device_live_sections.dart';
+import 'package:omi/pages/settings/device/first_charge_battery_sheet.dart';
 import 'package:omi/pages/settings/device/heard_today.dart';
 import 'package:omi/pages/episodes/episode_presentation.dart';
 import 'package:omi/pages/episodes/live_episode_page.dart';
@@ -739,6 +740,8 @@ class _DeviceSettingsState extends State<DeviceSettings> {
             isCharging: connected != null && provider.isCharging,
             showUnknownBattery: showUnknownBattery,
             batteryStuck: connected != null && provider.batteryReadingStuck,
+            awaitingFirstBatteryReading: connected != null && provider.awaitingFirstBatteryReading,
+            firmwareRevision: (paired ?? connected)?.firmwareRevision,
           ),
           if (deviceStreaming && canPause) ...[
             DeviceControlsGroup(paused: devicePaused, onToggle: () => _togglePause(capture)),
@@ -800,6 +803,8 @@ extension _DeviceLiveSections on _DeviceSettingsState {
     required bool isCharging,
     required bool showUnknownBattery,
     bool batteryStuck = false,
+    bool awaitingFirstBatteryReading = false,
+    String? firmwareRevision,
   }) {
     const gap = SizedBox(height: OmiSpacing.xxl);
     return Builder(builder: (context) {
@@ -858,6 +863,14 @@ extension _DeviceLiveSections on _DeviceSettingsState {
                           isCharging: isCharging,
                           showUnknownBattery: showUnknownBattery,
                           batteryStuck: batteryStuck,
+                          awaitingFirstBatteryReading: awaitingFirstBatteryReading,
+                          onOpenFirstChargeBatteryInfo: awaitingFirstBatteryReading
+                              ? () => showFirstChargeBatterySheet(
+                                    context,
+                                    isCharging: isCharging,
+                                    firmwareRevision: firmwareRevision,
+                                  )
+                              : null,
                           heardTodaySeconds: _heardTodaySeconds(context),
                           onDeviceSeconds: local.onDeviceSeconds,
                           pipeline: pipeline,

@@ -83,12 +83,12 @@ void main() {
     expect(result.devices.single.type, DeviceType.bee);
   });
 
-  test('a scan in flight reports unfinished with no peripheral count', () async {
+  test('pending native acceptance does not count as a started scan', () async {
     advertised = [peripheral('Headphones')];
 
     await NativeBluetoothDiscoverer().discover(timeout: 1);
 
-    expect(duringScan?.outcome, DeviceScanEmptyDiagnosisScanOutcome.unfinished);
+    expect(duringScan?.outcome, DeviceScanEmptyDiagnosisScanOutcome.notStarted);
     expect(duringScan?.peripheralsSeen, 0);
   });
 
@@ -111,7 +111,7 @@ void main() {
     expect(NativeBluetoothDiscoverer.lastScan.peripheralsSeen, 1);
 
     messenger.setMockMessageHandler('${_prefix}startScan', (message) async {
-      return BleHostApi.pigeonChannelCodec.encodeMessage(<Object?>['scan_failed', 'CoreBluetooth refused', null]);
+      return BleHostApi.pigeonChannelCodec.encodeMessage(<Object?>['channel-error', 'CoreBluetooth refused', null]);
     });
 
     await expectLater(NativeBluetoothDiscoverer().discover(timeout: 1), throwsA(isA<PlatformException>()));
@@ -119,19 +119,41 @@ void main() {
     expect(NativeBluetoothDiscoverer.lastScan.peripheralsSeen, 0);
   });
 
-  test('a scan already in flight when the window opens reports its real outcome, not not_started', () async {
-    advertised = [peripheral('Headphones'), peripheral('Watch')];
-    ({int sequence, bool inFlight})? mark;
-    handle('startScan', () {
-      mark = NativeBluetoothDiscoverer.markScanWindow(); // Connect opens mid-scan.
-      advertised.forEach(BleBridge.instance.peripheralDiscoveredCallback!);
-      return null;
+  testWidgets('a native block is never acknowledged as a started or completed scan', (tester) async {
+    messenger.setMockMessageHandler('${_prefix}startScan', (message) async {
+      return BleHostApi.pigeonChannelCodec.encodeMessage(<Object?>['scan_blocked', 'bluetooth_off', null]);
     });
+    final result = await NativeBluetoothDiscoverer().discover();
+    expect(result.isBlocked, isTrue);
+    expect(NativeBluetoothDiscoverer.lastScan.outcome, DeviceScanEmptyDiagnosisScanOutcome.blocked);
+  });
 
-    final result = await NativeBluetoothDiscoverer().discover(timeout: 1);
+  testWidgets('Android registration failure interrupts the wait and cannot complete as empty', (tester) async {
+    final scan = NativeBluetoothDiscoverer().discover();
+    await tester.pump();
+    expect(NativeBluetoothDiscoverer.lastScan.outcome, DeviceScanEmptyDiagnosisScanOutcome.unfinished);
+    final failure = expectLater(
+        scan,
+        throwsA(isA<PlatformException>()
+            .having((e) => e.code, 'code', 'scan_failed')
+            .having((e) => e.details, 'details', 2)));
+    BleBridge.instance.onScanFailed(2);
+    await tester.pump();
+    await failure;
+    expect(BleBridge.instance.scanFailedCallback, isNull);
+    await tester.pump(const Duration(seconds: 6));
+    expect(NativeBluetoothDiscoverer.lastScan.outcome, DeviceScanEmptyDiagnosisScanOutcome.scanFailed);
+  });
 
-    expect(result.devices, isEmpty);
-    final scan = NativeBluetoothDiscoverer.scanSince(mark!);
+  testWidgets('a scan already in flight when the window opens reports its real outcome', (tester) async {
+    advertised = [peripheral('Headphones'), peripheral('Watch')];
+    final result = NativeBluetoothDiscoverer().discover(timeout: 1);
+    await tester.pump();
+    final mark = NativeBluetoothDiscoverer.markScanWindow();
+    expect(mark.inFlight, isTrue);
+    await tester.pump(const Duration(seconds: 1));
+    expect((await result).devices, isEmpty);
+    final scan = NativeBluetoothDiscoverer.scanSince(mark);
     expect(scan.outcome, DeviceScanEmptyDiagnosisScanOutcome.completed);
     expect(scan.peripheralsSeen, 2);
   });

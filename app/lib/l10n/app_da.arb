@@ -5585,5 +5585,14 @@
     "connectDotSetUp": "Konfigurer i Dot",
     "homeOfflineUpdated": "Offline · Opdateret {time}",
     "homeCouldNotRefreshUpdated": "Kunne ikke opdatere · Opdateret {time}",
-    "homeLastUpdated": "Senest opdateret {time}"
+    "homeLastUpdated": "Senest opdateret {time}",
+    "batteryAfterFirstCharge": "Batteriet vises efter første opladning (~20–30 min)",
+    "batteryChargingFirstReading": "Batteriet oplades · aflæsning om ~20–30 min",
+    "batteryFirstChargeSheetTitle": "Batteriaflæsning",
+    "batteryFirstChargeSheetBody": "Din Omis batteriprocent bliver pålidelig efter den første opladning. Indtil da skjuler vi den, så du ikke ser et unøjagtigt tal.",
+    "batteryFirstChargeReliableLabel": "Pålidelig aflæsning",
+    "batteryFirstChargeReliableValue": "Ca. 20–30 minutter på opladeren",
+    "batteryFirstChargeFullLabel": "Fuld opladning",
+    "batteryFirstChargeFullValue": "Ca. 45–60 minutter",
+    "batteryFirstChargeUnplugTip": "Mens der oplades, kan aflæsningen forblive skjult, indtil du kort tager Omi af opladeren."
 }

@@ -13017,5 +13017,14 @@
     "connectDotSetUp": "Dot-এ সেটআপ করুন",
     "homeOfflineUpdated": "অফলাইন · {time} আপডেট করা হয়েছে",
     "homeCouldNotRefreshUpdated": "রিফ্রেশ করা যায়নি · {time} আপডেট করা হয়েছে",
-    "homeLastUpdated": "সর্বশেষ আপডেট {time}"
+    "homeLastUpdated": "সর্বশেষ আপডেট {time}",
+    "batteryAfterFirstCharge": "প্রথম চার্জের পর ব্যাটারি দেখা যাবে (~২০–৩০ মিনিট)",
+    "batteryChargingFirstReading": "ব্যাটারি চার্জ হচ্ছে · রিডিং আসবে ~২০–৩০ মিনিটে",
+    "batteryFirstChargeSheetTitle": "ব্যাটারি রিডিং",
+    "batteryFirstChargeSheetBody": "প্রথম চার্জের পরে Omi এর ব্যাটারির শতাংশ নির্ভরযোগ্য হয়ে ওঠে। তার আগে আমরা এটি লুকিয়ে রাখি, যাতে আপনি ভুল সংখ্যা না দেখেন।",
+    "batteryFirstChargeReliableLabel": "নির্ভরযোগ্য রিডিং",
+    "batteryFirstChargeReliableValue": "চার্জারে প্রায় ২০–৩০ মিনিট",
+    "batteryFirstChargeFullLabel": "সম্পূর্ণ চার্জ",
+    "batteryFirstChargeFullValue": "প্রায় ৪৫–৬০ মিনিট",
+    "batteryFirstChargeUnplugTip": "চার্জের সময় রিডিং লুকানো থাকতে পারে, যতক্ষণ না আপনি চার্জার থেকে Omi সাময়িকভাবে নামিয়ে নেন।"
 }

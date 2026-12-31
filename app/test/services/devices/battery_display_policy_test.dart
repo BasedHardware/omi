@@ -160,19 +160,98 @@ void main() {
     expect(p.hideReason(1, charging: false), BatteryHideReason.unconfirmed, reason: 'no longer remembered as stuck');
   });
 
-  test('a first-pairing suspicion is not remembered across an app restart', () {
+  test('a first-pairing suspicion is never stored as stuck, while first-charge pending survives restart', () {
     final store = InMemoryBatteryStuckStore();
     var p = BatteryDisplayPolicy(clock: () => now, store: store)..beginConnection('omi');
     p.markFirstPairing('omi');
     p.onSample(2, charging: false);
     expect(p.hideReason(2, charging: false), BatteryHideReason.firstPairing);
+    expect(p.awaitingFirstCharge, isTrue);
     p.rememberIfStuck(2, charging: false);
-    expect(store.load(), isEmpty);
+    expect(store.load(), isEmpty, reason: 'never stored as a stuck reading');
 
     p = BatteryDisplayPolicy(clock: () => now, store: store)..beginConnection('omi');
     p.onSample(2, charging: false);
-    expect(p.hideReason(2, charging: false), BatteryHideReason.unconfirmed,
-        reason: 'never proven stuck, so not remembered; it waits for a fall again');
+    expect(p.awaitingFirstCharge, isTrue, reason: 'first-charge calibration persists until a believable reading');
+    expect(p.hideReason(2, charging: false), BatteryHideReason.firstPairing,
+        reason: 'does not fall through to flat or suggest restarting a brand-new pendant');
+
+    // A genuine off-charger drain step still proves the reading real and clears first-charge pending.
+    p.onSample(1, charging: false);
+    expect(p.hideReason(1, charging: false), isNull);
+    expect(p.awaitingFirstCharge, isFalse);
+    expect(store.loadFirstChargePending(), isEmpty);
+  });
+
+  test('charging below 20% keeps first-charge pending; reaching 20% clears it and emits reveal', () {
+    final store = InMemoryBatteryStuckStore();
+    var p = BatteryDisplayPolicy(clock: () => now, store: store)..beginConnection('omi');
+    p.markFirstPairing('omi');
+    p.onCharging('omi', true);
+    p.onSample(10, charging: true);
+    expect(p.hideReason(10, charging: true), BatteryHideReason.chargingLow);
+    expect(p.awaitingFirstCharge, isTrue, reason: '10% while charging is still withheld, not believable');
+    expect(
+      p.noteDisplayState(level: 10, charging: true, reason: BatteryHideReason.chargingLow, recordHide: true),
+      isNull,
+    );
+
+    // App restarts mid-charge after 22 minutes; reading crosses 20%.
+    advance(const Duration(minutes: 22));
+    p = BatteryDisplayPolicy(clock: () => now, store: store)..beginConnection('omi');
+    p.onCharging('omi', true);
+    p.onSample(20, charging: true);
+    expect(p.hideReason(20, charging: true), isNull);
+    expect(p.awaitingFirstCharge, isFalse);
+    final reveal = p.noteDisplayState(level: 20, charging: true, reason: null, recordHide: true);
+    expect(reveal, isNotNull);
+    expect(reveal!.reason, BatteryHideReason.chargingLow);
+    expect(reveal.elapsed, const Duration(minutes: 22));
+    expect(reveal.firstCharge, isTrue);
+    expect(reveal.wasCharging, isTrue);
+
+    // Subsequent believable samples do not emit a second reveal.
+    expect(p.noteDisplayState(level: 25, charging: true, reason: null, recordHide: true), isNull);
+  });
+
+  test('returning user reveal reports firstCharge false and measures elapsed time until unplug', () {
+    final store = InMemoryBatteryStuckStore();
+    final p = BatteryDisplayPolicy(clock: () => now, store: store)..beginConnection('omi');
+    p.onCharging('omi', true);
+    p.onSample(1, charging: true);
+    expect(
+      p.noteDisplayState(level: 1, charging: true, reason: BatteryHideReason.chargingLow, recordHide: true),
+      isNull,
+    );
+    advance(const Duration(minutes: 30));
+    p.onCharging('omi', false);
+    p.onSample(68, charging: false);
+    final reveal = p.noteDisplayState(level: 68, charging: false, reason: null, recordHide: true);
+    expect(reveal, isNotNull);
+    expect(reveal!.reason, BatteryHideReason.chargingLow);
+    expect(reveal.elapsed, const Duration(minutes: 30));
+    expect(reveal.firstCharge, isFalse);
+    expect(reveal.wasCharging, isFalse);
+  });
+
+  test('an opening sub-20% sample before charging status arrives does not clear first-charge pending', () {
+    final store = InMemoryBatteryStuckStore();
+    final p = BatteryDisplayPolicy(clock: () => now, store: store)..beginConnection('omi');
+    p.markFirstPairing('omi');
+    p.onSample(10, charging: false, opening: true);
+    expect(p.awaitingFirstCharge, isTrue, reason: 'charging status is not confirmed yet');
+    // Once charging status arrives as not charging, noteDisplayState clears it.
+    expect(p.noteDisplayState(level: 10, charging: false, reason: null, recordHide: true), isNull);
+    expect(p.awaitingFirstCharge, isFalse);
+  });
+
+  test('first-charge pending expires after a week', () {
+    final store = InMemoryBatteryStuckStore()..saveFirstChargePending({'omi': now});
+    advance(BatteryDisplayPolicy.firstChargeMemory + const Duration(minutes: 1));
+    final p = BatteryDisplayPolicy(clock: () => now, store: store)..beginConnection('omi');
+    expect(p.awaitingFirstCharge, isFalse);
+    p.onSample(1, charging: false);
+    expect(p.hideReason(1, charging: false), BatteryHideReason.unconfirmed);
   });
 
   test('a stuck reading is hidden at once on the next connection, until a real reading arrives', () {

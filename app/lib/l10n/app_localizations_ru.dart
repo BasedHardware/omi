@@ -18688,4 +18688,33 @@ class AppLocalizationsRu extends AppLocalizations {
   String homeLastUpdated(String time) {
     return 'Последнее обновление $time';
   }
+
+  @override
+  String get batteryAfterFirstCharge => 'Уровень заряда появится после первой зарядки (~20–30 мин)';
+
+  @override
+  String get batteryChargingFirstReading => 'Батарея заряжается · показания через ~20–30 мин';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Показания батареи';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'Процент заряда батареи вашего Omi становится надежным после первой зарядки. До этого мы скрываем его, чтобы вы не видели неточное значение.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'Надежные показания';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Около 20–30 минут на зарядке';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'Полная зарядка';
+
+  @override
+  String get batteryFirstChargeFullValue => 'Около 45–60 минут';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'Во время зарядки показания могут оставаться скрытыми, пока вы ненадолго не снимете Omi с зарядки.';
 }

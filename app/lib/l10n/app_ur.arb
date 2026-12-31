@@ -13017,5 +13017,14 @@
     "connectDotSetUp": "Dot میں سیٹ اپ کریں",
     "homeOfflineUpdated": "آفلائن · {time} کو اپ ڈیٹ ہوا",
     "homeCouldNotRefreshUpdated": "تازہ کاری نہیں ہو سکی · {time} کو اپ ڈیٹ ہوا",
-    "homeLastUpdated": "آخری اپ ڈیٹ {time}"
+    "homeLastUpdated": "آخری اپ ڈیٹ {time}",
+    "batteryAfterFirstCharge": "پہلی چارجنگ کے بعد بیٹری دکھائی دے گی (~20–30 منٹ)",
+    "batteryChargingFirstReading": "بیٹری چارج ہو رہی ہے · ریڈنگ ~20–30 منٹ میں",
+    "batteryFirstChargeSheetTitle": "بیٹری ریڈنگ",
+    "batteryFirstChargeSheetBody": "آپ کے Omi کی بیٹری کا فیصد پہلی چارجنگ کے بعد قابل اعتماد ہو جاتا ہے۔ اس سے پہلے ہم اسے چھپا لیتے ہیں تاکہ آپ کو غلط نمبر نہ دکھے۔",
+    "batteryFirstChargeReliableLabel": "قابل اعتماد ریڈنگ",
+    "batteryFirstChargeReliableValue": "چارجر پر تقریباً 20–30 منٹ",
+    "batteryFirstChargeFullLabel": "مکمل چارج",
+    "batteryFirstChargeFullValue": "تقریباً 45–60 منٹ",
+    "batteryFirstChargeUnplugTip": "چارجنگ کے دوران ریڈنگ چھپی رہ سکتی ہے، جب تک کہ آپ Omi کو کچھ دیر کے لیے چارجر سے اتار نہ لیں۔"
 }

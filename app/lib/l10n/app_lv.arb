@@ -5543,5 +5543,14 @@
     "connectDotSetUp": "Iestatīt lietotnē Dot",
     "homeOfflineUpdated": "Bezsaistē · Atjaunināts {time}",
     "homeCouldNotRefreshUpdated": "Nevarēja atsvaidzināt · Atjaunināts {time}",
-    "homeLastUpdated": "Pēdējoreiz atjaunināts {time}"
+    "homeLastUpdated": "Pēdējoreiz atjaunināts {time}",
+    "batteryAfterFirstCharge": "Baterija tiek rādīta pēc pirmās uzlādes (~20–30 min)",
+    "batteryChargingFirstReading": "Baterija uzlādējas · rādījums pēc ~20–30 min",
+    "batteryFirstChargeSheetTitle": "Baterijas rādījums",
+    "batteryFirstChargeSheetBody": "Jūsu Omi baterijas uzlādes līmeņa rādījums kļūst uzticams pēc pirmās uzlādes. Līdz tam mēs to slēpjam, lai jūs neredzētu neprecīzu skaitli.",
+    "batteryFirstChargeReliableLabel": "Uzticams rādījums",
+    "batteryFirstChargeReliableValue": "Aptuveni 20–30 minūtes uz lādētāja",
+    "batteryFirstChargeFullLabel": "Pilna uzlāde",
+    "batteryFirstChargeFullValue": "Aptuveni 45–60 minūtes",
+    "batteryFirstChargeUnplugTip": "Uzlādes laikā rādījums var palikt paslēpts, līdz jūs īsu brīdi noņemat Omi no lādētāja."
 }

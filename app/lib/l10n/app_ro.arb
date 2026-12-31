@@ -5543,5 +5543,14 @@
     "connectDotSetUp": "Configurează în Dot",
     "homeOfflineUpdated": "Offline · Actualizat {time}",
     "homeCouldNotRefreshUpdated": "Nu s-a putut actualiza · Actualizat {time}",
-    "homeLastUpdated": "Ultima actualizare {time}"
+    "homeLastUpdated": "Ultima actualizare {time}",
+    "batteryAfterFirstCharge": "Bateria apare după prima încărcare (~20–30 min)",
+    "batteryChargingFirstReading": "Bateria se încarcă · citire în ~20–30 min",
+    "batteryFirstChargeSheetTitle": "Citirea bateriei",
+    "batteryFirstChargeSheetBody": "Procentul bateriei Omi devine fiabil după prima încărcare. Până atunci, îl ascundem ca să nu vezi un număr inexact.",
+    "batteryFirstChargeReliableLabel": "Citire fiabilă",
+    "batteryFirstChargeReliableValue": "Aproximativ 20–30 minute în încărcător",
+    "batteryFirstChargeFullLabel": "Încărcare completă",
+    "batteryFirstChargeFullValue": "Aproximativ 45–60 minute",
+    "batteryFirstChargeUnplugTip": "În timpul încărcării, citirea poate rămâne ascunsă până când scoți Omi pentru scurt timp din încărcător."
 }

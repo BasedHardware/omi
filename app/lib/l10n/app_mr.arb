@@ -13017,5 +13017,14 @@
     "connectDotSetUp": "Dot मध्ये सेटअप करा",
     "homeOfflineUpdated": "ऑफलाइन · {time} अपडेट केलं",
     "homeCouldNotRefreshUpdated": "रीफ्रेश करता आलं नाही · {time} अपडेट केलं",
-    "homeLastUpdated": "शेवटचं अपडेट {time}"
+    "homeLastUpdated": "शेवटचं अपडेट {time}",
+    "batteryAfterFirstCharge": "पहिल्यांदा चार्ज केल्यानंतर बॅटरी दाखवली जाते (~20–30 मिनिटे)",
+    "batteryChargingFirstReading": "बॅटरी चार्ज होत आहे · ~20–30 मिनिटांत रीडिंग",
+    "batteryFirstChargeSheetTitle": "बॅटरी रीडिंग",
+    "batteryFirstChargeSheetBody": "पहिल्या चार्जनंतर तुमच्या Omi ची बॅटरी टक्केवारी विश्वासार्ह होते. त्याआधी, अचूक नसलेला आकडा दिसू नये म्हणून आम्ही तो लपवतो.",
+    "batteryFirstChargeReliableLabel": "विश्वासार्ह रीडिंग",
+    "batteryFirstChargeReliableValue": "चार्जरवर सुमारे 20–30 मिनिटे",
+    "batteryFirstChargeFullLabel": "पूर्ण चार्ज",
+    "batteryFirstChargeFullValue": "सुमारे 45–60 मिनिटे",
+    "batteryFirstChargeUnplugTip": "चार्ज होत असताना, तुम्ही Omi थोडा वेळ चार्जरवरून काढेपर्यंत रीडिंग लपलेली राहू शकते."
 }
