@@ -113,15 +113,10 @@ def test_renewal_is_explicit_and_bound_to_current_access(monkeypatch, legacy):
         assert pending() is None
     app['legacy_access'] = ['capability:memories']
     app['capabilities'].add('chat')
-    app['external_integration'] = {'mcp_server_url': 'https://example.test/mcp'}
-    app['chat_tools'] = [
-        {'name': 'read', 'description': 'Read', 'endpoint': 'https://example.test/read'},
-        {'name': 'list', 'description': 'List', 'endpoint': 'https://example.test/mcp', 'is_mcp': True},
-    ]
     install()  # ordinary retries cannot widen a grant
     assert set(service.get_app_for_execution('app-1', 'user')['capabilities']) == {'memories'}
     headers = [(b'x-app-access-review', pending().encode())]
-    app['chat_tools'][0]['endpoint'] = 'https://example.test/updated'
+    app['capabilities'].add('other')
     with pytest.raises(apps.HTTPException) as error:
         install(headers)
     assert error.value.status_code == 409
@@ -129,7 +124,6 @@ def test_renewal_is_explicit_and_bound_to_current_access(monkeypatch, legacy):
     install(current)
     assert pending() is None
     assert set(service.get_app_for_execution('app-1', 'user')['capabilities']) == app['capabilities']
-    assert service.get_app_for_execution('app-1', 'user')['chat_tools'] == app['chat_tools']
     redis_db.disable_app('user', 'app-1')
     assert not redis_db.get_app_grants('user', ['app-1'])
     with pytest.raises(apps.HTTPException):

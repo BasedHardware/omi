@@ -30,7 +30,6 @@ from google.auth.credentials import AnonymousCredentials
 from google.cloud import firestore
 
 from database import apps as apps_db, redis_db
-from models.app_access import requested_access
 from routers import apps as apps_router
 from utils import http_client
 from utils.retrieval.tools import app_tools
@@ -493,7 +492,7 @@ def test_refresh_cas_persistence_and_concurrent_conflict_on_local_services(local
             # 4. Live chat tool 401 persists rotated token to Firestore emulator, clears Redis cache,
             #    and subsequent invocations in the same session reuse the refreshed access token.
             provider['tokens'].discard(at_after_502)
-            redis_db.enable_app(uid, app_id, access=requested_access(after_failed_discovery))
+            redis_db.enable_app(uid, app_id)
             redis_db.set_app_cache_by_id(app_id, {'stale': True})
             tools = app_tools.load_app_tools(uid)
             assert len(tools) == 1
