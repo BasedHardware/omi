@@ -13,6 +13,8 @@ from fastapi.responses import JSONResponse
 from utils.other.endpoints import get_current_user_uid
 
 router = APIRouter()
+# desktop-backend still serves these retired contracts independently of apid.
+desktop_only = APIRouter()
 
 _RETIRED_JSON_BODY = {
     "requestBody": {
@@ -30,7 +32,7 @@ def _retired_response() -> JSONResponse:
     )
 
 
-@router.get("/v1/jit/knowledge-ledger/prompt-snapshot", status_code=410, deprecated=True)
+@desktop_only.get("/v1/jit/knowledge-ledger/prompt-snapshot", status_code=410, deprecated=True)
 def retired_ledger_prompt_snapshot(
     request: Request,
     uid: str = Depends(get_current_user_uid),
@@ -38,7 +40,7 @@ def retired_ledger_prompt_snapshot(
     return _retired_response()
 
 
-@router.get("/v1/jit/knowledge-ledger/mirror-snapshot", status_code=410, deprecated=True)
+@desktop_only.get("/v1/jit/knowledge-ledger/mirror-snapshot", status_code=410, deprecated=True)
 def retired_ledger_mirror_snapshot(
     request: Request,
     cursor: str | None = None,
@@ -46,10 +48,6 @@ def retired_ledger_mirror_snapshot(
     uid: str = Depends(get_current_user_uid),
 ) -> JSONResponse:
     return _retired_response()
-
-
-# desktop-backend still serves this retired contract independently of apid.
-desktop_only = APIRouter()
 
 
 @desktop_only.get("/v1/jit/rollout-decision", status_code=410, deprecated=True)
@@ -60,7 +58,7 @@ def retired_jit_rollout_decision(
     return _retired_response()
 
 
-@router.get("/v1/jit/trigger-snapshot", status_code=410, deprecated=True)
+@desktop_only.get("/v1/jit/trigger-snapshot", status_code=410, deprecated=True)
 def retired_jit_trigger_snapshot(
     request: Request,
     uid: str = Depends(get_current_user_uid),
@@ -68,7 +66,7 @@ def retired_jit_trigger_snapshot(
     return _retired_response()
 
 
-@router.post(
+@desktop_only.post(
     "/v1/jit/trigger-feedback",
     status_code=410,
     deprecated=True,
@@ -81,7 +79,7 @@ def retired_jit_trigger_feedback(
     return _retired_response()
 
 
-@router.post(
+@desktop_only.post(
     "/v1/jit/proactivity/reservations",
     status_code=410,
     deprecated=True,
@@ -108,7 +106,7 @@ def retired_memory_use(
     return _retired_response()
 
 
-@router.get("/v1/frame-requests/temporary/{request_id}/image", status_code=410, deprecated=True)
+@desktop_only.get("/v1/frame-requests/temporary/{request_id}/image", status_code=410, deprecated=True)
 def retired_temporary_frame_image(
     request_id: str,
     request: Request,

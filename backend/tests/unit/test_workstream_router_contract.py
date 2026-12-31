@@ -16,7 +16,7 @@ import routers.task_recommendations as task_recommendations_router
 import routers.workstreams as workstreams_router
 from models.goal import GoalCreate, GoalFocusRequest, GoalUpdate
 from models.task_intelligence import TaskWorkflowControl, TaskWorkflowMode
-from models.task_recommendation import NormalizedContextSnapshot, OpenLoopSnapshot, SnapshotReceipt
+from models.task_recommendation import OpenLoopSnapshot, SnapshotReceipt
 from models.workstream import TaskOriginWorkIntent, WorkIntentReceipt, WorkstreamUpdate
 from config.what_matters_now_smoke_fixture import WHAT_MATTERS_NOW_SMOKE_UID
 
@@ -49,9 +49,6 @@ def test_openapi_exposes_intent_and_thread_resources_without_manual_workstream_c
         ('/v1/workstreams/{workstream_id}/artifacts/{artifact_id}/status', 'patch'),
         ('/v1/workstreams/{workstream_id}/checkpoints/{runtime_id}', 'put'),
         ('/v1/workflow-migrations/task-goal-links', 'post'),
-        ('/v1/task-intelligence/interventions', 'post'),
-        ('/v1/task-intelligence/feedback', 'post'),
-        ('/v1/task-intelligence/outcomes', 'post'),
     ]
     for path, method in canonical_writes:
         headers = {
@@ -61,20 +58,6 @@ def test_openapi_exposes_intent_and_thread_resources_without_manual_workstream_c
         }
         assert headers['Idempotency-Key']['required'] is True
         assert headers['X-Account-Generation']['required'] is True
-
-
-def test_task_intelligence_mutations_reject_stale_account_generation(monkeypatch):
-    monkeypatch.setattr(
-        task_recommendations_router,
-        '_rollout',
-        lambda _uid: SimpleNamespace(intelligence_product_enabled=True, account_generation=8),
-    )
-
-    with pytest.raises(HTTPException) as error:
-        task_recommendations_router._require_mutation_generation('u1', 7)
-
-    assert error.value.status_code == 409
-    assert error.value.detail == 'account generation mismatch'
 
 
 def _device_request(*, device_hash: str = 'abcdef12') -> Request:
@@ -108,36 +91,7 @@ def test_task_intelligence_device_scope_rejects_another_device():
     assert error.value.detail == 'Device scope mismatch'
 
 
-@pytest.mark.parametrize(
-    ('route_name', 'snapshot_factory'),
-    [
-        (
-            'replace_context_snapshot',
-            lambda now: NormalizedContextSnapshot(
-                device_id='abcdef12',
-                snapshot_id='snapshot-1',
-                generated_at=now,
-                expires_at=now.replace(hour=now.hour + 1),
-            ),
-        ),
-        (
-            'replace_open_loop_snapshot',
-            lambda now: OpenLoopSnapshot(
-                device_id='abcdef12',
-                owner='u1',
-                runtime_id='runtime-1',
-                workstream_id='workstream-1',
-                conversation_id='conversation-1',
-                context_packet_version='packet-1',
-                generated_at=now,
-                expires_at=now.replace(hour=now.hour + 1),
-            ),
-        ),
-    ],
-)
-def test_task_intelligence_snapshot_writes_canonicalize_accepted_legacy_device_id(
-    monkeypatch, route_name, snapshot_factory
-):
+def test_open_loop_snapshot_write_canonicalizes_accepted_legacy_device_id(monkeypatch):
     now = datetime(2026, 1, 1, tzinfo=timezone.utc)
     captured = {}
     monkeypatch.setattr(
@@ -147,13 +101,22 @@ def test_task_intelligence_snapshot_writes_canonicalize_accepted_legacy_device_i
     )
     monkeypatch.setattr(
         task_recommendations_router.recommendations,
-        'ingest_context_snapshot' if route_name == 'replace_context_snapshot' else 'ingest_open_loop_snapshot',
+        'ingest_open_loop_snapshot',
         lambda _uid, snapshot, **_kwargs: captured.setdefault('device_id', snapshot.device_id)
         or SnapshotReceipt(snapshot_id='snapshot-1', replaced=True, expires_at=now),
     )
 
-    getattr(task_recommendations_router, route_name)(
-        request=snapshot_factory(now),
+    task_recommendations_router.replace_open_loop_snapshot(
+        request=OpenLoopSnapshot(
+            device_id='abcdef12',
+            owner='u1',
+            runtime_id='runtime-1',
+            workstream_id='workstream-1',
+            conversation_id='conversation-1',
+            context_packet_version='packet-1',
+            generated_at=now,
+            expires_at=now.replace(hour=now.hour + 1),
+        ),
         request_context=_device_request(),
         idempotency_key='snapshot-1',
         account_generation=8,

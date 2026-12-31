@@ -805,8 +805,8 @@ def check_desktop_preview_publishing() -> list[str]:
     app_build = ROOT / "desktop/macos/Desktop/Sources/AppBuild.swift"
     updater = ROOT / "desktop/macos/Desktop/Sources/UpdaterViewModel.swift"
     smoke = ROOT / "desktop/macos/scripts/smoke-signed-desktop-artifact.sh"
-    preview_router = ROOT / "backend/routers/updates.py"
-    preview_registry = ROOT / "backend/database/desktop_previews.py"
+    preview_router = ROOT / "backend-go/internal/api/updates/preview_publish.go"
+    preview_registry = ROOT / "backend-go/internal/adapters/updatesstore/preview_publish.go"
 
     if not dispatcher.exists():
         return ["desktop previews are missing the protected GitHub dispatcher"]
@@ -873,19 +873,21 @@ def check_desktop_preview_publishing() -> list[str]:
 
     preview_router_text = preview_router.read_text(encoding="utf-8") if preview_router.exists() else ""
     for required in (
-        '@router.delete("/v2/desktop/previews/{slug}")',
-        "DesktopPreviewDelistRequest",
-        "delist_preview,",
-        "expected_generation=request.expected_generation",
+        'Method: "DELETE", Pattern: "/v2/desktop/previews/{slug}"',
+        'Verify: previewKey(key, "delist")',
+        "apix.Typed(previewInput, w.delist, encodeObject)",
+        "w.store.DelistPreview(ctx, c, slug, *r.expected)",
     ):
         if required not in preview_router_text:
             errors.append(f"desktop preview delisting is missing required router guard fragment: {required}")
 
     preview_registry_text = preview_registry.read_text(encoding="utf-8") if preview_registry.exists() else ""
     for required in (
-        "def delist_preview(",
-        "def _delist_preview_transaction(",
-        "transaction.delete(pointer_ref)",
+        "func (d *Documents) DelistPreview(",
+        "docstore.Doc(slugCollection, slug)",
+        "d.store.Global(ctx, func(tx *docstore.GlobalTx) error",
+        "previewVersion(current, &expected)",
+        "return tx.Delete(ref)",
     ):
         if required not in preview_registry_text:
             errors.append(f"desktop preview delisting is missing required registry guard fragment: {required}")

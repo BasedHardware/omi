@@ -2,7 +2,6 @@ from datetime import datetime, timezone
 
 import pytest
 from fastapi import FastAPI, HTTPException
-from fastapi.testclient import TestClient
 from jsonschema import ValidationError as JsonSchemaValidationError, validate
 
 import database.candidates as candidates_db
@@ -50,62 +49,14 @@ def candidate_router_openapi():
     return app.openapi()
 
 
-def test_candidate_router_publishes_complete_lifecycle_openapi(candidate_router_openapi):
+def test_candidate_router_publishes_remaining_lifecycle_openapi(candidate_router_openapi):
     spec = candidate_router_openapi
     paths = spec['paths']
 
-    assert set(paths['/v1/candidates']) == {'post'}  # apid serves the list
-    assert set(paths['/v1/candidates/{candidate_id}']) == {'get'}
-    assert set(paths['/v1/candidates/{candidate_id}/accept']) == {'post'}
     assert set(paths['/v1/candidates/{candidate_id}/reject']) == {'post'}
     assert set(paths['/v1/candidates/{candidate_id}/expire']) == {'post'}
-    assert set(paths['/v1/candidates/migrate-staged']) == {'post'}
     assert '/v1/candidates/control' not in paths  # served by apid
     assert set(paths['/v1/candidates/integrations/drain']) == {'post'}
-    create_parameters = paths['/v1/candidates']['post']['parameters']
-    required_contract_headers = {
-        (parameter['name'], parameter['in'], parameter.get('required'))
-        for parameter in create_parameters
-        if parameter['name'] in {'Idempotency-Key', 'X-Account-Generation'}
-    }
-    assert required_contract_headers == {
-        ('Idempotency-Key', 'header', True),
-        ('X-Account-Generation', 'header', True),
-    }
-    candidate_schema = spec['components']['schemas']['CandidateCreate']
-    assert 'oneOf' in candidate_schema
-    assert candidate_schema['discriminator']['propertyName'] == 'subject_kind'
-    assert candidate_schema['discriminator']['mapping'] == {
-        'task': '#/components/schemas/TaskCandidate',
-        'workstream': '#/components/schemas/WorkstreamCreateCandidate',
-    }
-    task_union = spec['components']['schemas']['TaskCandidate']
-    assert task_union['discriminator']['propertyName'] == 'proposed_action'
-    assert len(task_union['oneOf']) == 5
-    assert len(spec['components']['schemas']['CandidateRecord']['oneOf']) == 6
-
-
-def _candidate_client() -> TestClient:
-    app = FastAPI()
-    app.include_router(candidates_router.router)
-    app.dependency_overrides[candidates_router.auth.get_current_user_uid] = lambda: 'user-1'
-    return TestClient(app)
-
-
-def test_any_authenticated_user_can_read_universal_candidates(monkeypatch):
-    monkeypatch.setattr(
-        candidates_router.task_control_db,
-        'get_task_workflow_control',
-        lambda _uid: TaskWorkflowControl(workflow_mode='read', account_generation=8),
-    )
-    monkeypatch.setattr(
-        candidates_router.candidates_db,
-        'get_candidate',
-        lambda *args, **kwargs: None,
-    )
-    client = _candidate_client()
-
-    assert client.get('/v1/candidates/candidate-1').status_code == 404
 
 
 def test_candidate_record_serialization_satisfies_its_response_schema():
@@ -136,65 +87,6 @@ def test_candidate_record_response_schema_rejects_payloads_runtime_rejects(patch
         validate(payload, CandidateRecord.model_json_schema())
 
 
-def test_accept_maps_task_link_validation_to_conflict(monkeypatch):
-    monkeypatch.setattr(
-        candidates_router.task_control_db,
-        'get_task_workflow_control',
-        lambda uid: TaskWorkflowControl(workflow_mode='read', account_generation=3),
-    )
-    monkeypatch.setattr(
-        candidates_router.candidate_service,
-        'accept_candidate',
-        lambda *args, **kwargs: (_ for _ in ()).throw(
-            candidates_router.TaskLinkValidationError('workstream and goal do not match')
-        ),
-    )
-
-    with pytest.raises(HTTPException) as error:
-        candidates_router.accept_candidate('candidate-1', account_generation=3, uid='user-1')
-
-    assert error.value.status_code == 409
-    assert error.value.detail == 'workstream and goal do not match'
-
-
-def test_create_candidate_router_forwards_idempotency(monkeypatch):
-    calls = []
-    record = _record()
-    monkeypatch.setattr(
-        candidates_router.candidate_service,
-        'create_candidate',
-        lambda uid, proposal, **kwargs: calls.append((uid, proposal, kwargs)) or record,
-    )
-    monkeypatch.setattr(
-        candidates_router.task_control_db,
-        'get_task_workflow_control',
-        lambda uid: TaskWorkflowControl(workflow_mode='read', account_generation=3),
-    )
-    created = candidates_router.create_candidate(
-        _proposal(),
-        idempotency_key='request-1',
-        account_generation=3,
-        uid='user-1',
-    )
-
-    assert created == record
-    assert calls[0][2] == {'idempotency_key': 'request-1', 'account_generation': 3}
-
-
-def test_candidate_point_read_hides_old_account_generation(monkeypatch):
-    monkeypatch.setattr(candidates_router.candidates_db, 'get_candidate', lambda uid, candidate_id: _record())
-    monkeypatch.setattr(
-        candidates_router.task_control_db,
-        'get_task_workflow_control',
-        lambda uid: TaskWorkflowControl(workflow_mode='read', account_generation=4),
-    )
-
-    with pytest.raises(HTTPException) as error:
-        candidates_router.get_candidate('candidate-1', uid='user-1')
-
-    assert error.value.status_code == 404
-
-
 @pytest.mark.parametrize(
     ('exception', 'expected_status'),
     [
@@ -212,27 +104,24 @@ def test_candidate_router_maps_store_errors_without_leaking_content(monkeypatch,
     )
     monkeypatch.setattr(
         candidates_router.candidate_service,
-        'accept_candidate',
+        'reject_candidate',
         lambda *args, **kwargs: (_ for _ in ()).throw(exception),
     )
 
     with pytest.raises(HTTPException) as error:
-        candidates_router.accept_candidate('candidate-1', account_generation=3, uid='user-1')
+        candidates_router.reject_candidate(
+            'candidate-1',
+            candidates_router.CandidateResolutionRequest(reason='not_mine'),
+            account_generation=3,
+            uid='user-1',
+        )
 
     assert error.value.status_code == expected_status
 
 
-def test_accept_reject_and_expire_return_stable_receipts(monkeypatch):
+def test_reject_and_expire_return_stable_receipts(monkeypatch):
     now = datetime(2026, 7, 9, tzinfo=timezone.utc)
     receipts = {
-        'accept': CandidateResolutionReceipt(
-            candidate_id='candidate-1',
-            status='accepted',
-            receipt_id='receipt-accept',
-            task_id='task-1',
-            newly_resolved=True,
-            resolved_at=now,
-        ),
         'reject': CandidateResolutionReceipt(
             candidate_id='candidate-1',
             status='rejected',
@@ -249,9 +138,6 @@ def test_accept_reject_and_expire_return_stable_receipts(monkeypatch):
         ),
     }
     monkeypatch.setattr(
-        candidates_router.candidate_service, 'accept_candidate', lambda *args, **kwargs: receipts['accept']
-    )
-    monkeypatch.setattr(
         candidates_router.candidate_service, 'reject_candidate', lambda *args, **kwargs: receipts['reject']
     )
     monkeypatch.setattr(
@@ -264,7 +150,6 @@ def test_accept_reject_and_expire_return_stable_receipts(monkeypatch):
     )
     request = candidates_router.CandidateResolutionRequest(reason='not_mine')
 
-    assert candidates_router.accept_candidate('candidate-1', account_generation=3, uid='user-1').task_id == 'task-1'
     assert (
         candidates_router.reject_candidate('candidate-1', request, account_generation=3, uid='user-1').status
         == 'rejected'
@@ -273,44 +158,3 @@ def test_accept_reject_and_expire_return_stable_receipts(monkeypatch):
         candidates_router.expire_candidate('candidate-1', request, account_generation=3, uid='user-1').status
         == 'expired'
     )
-
-
-@pytest.mark.parametrize('workflow_mode', ['off', 'shadow', 'read'])
-def test_candidate_router_old_workflow_modes_do_not_disable_universal_writes(monkeypatch, workflow_mode):
-    control = TaskWorkflowControl(workflow_mode=workflow_mode, account_generation=3)
-    monkeypatch.setattr(candidates_router.task_control_db, 'get_task_workflow_control', lambda uid: control)
-    monkeypatch.setattr(
-        candidates_router.candidate_service,
-        'create_candidate',
-        lambda *args, **kwargs: _record(),
-    )
-
-    assert (
-        candidates_router.create_candidate(
-            _proposal(),
-            idempotency_key='request-1',
-            account_generation=3,
-            uid='user-1',
-        ).candidate_id
-        == 'candidate-1'
-    )
-
-
-def test_candidate_router_rejects_stale_writes(monkeypatch):
-    control = TaskWorkflowControl(workflow_mode='read', account_generation=4)
-    monkeypatch.setattr(candidates_router.task_control_db, 'get_task_workflow_control', lambda uid: control)
-    monkeypatch.setattr(
-        candidates_router.candidate_service,
-        'create_candidate',
-        lambda *args, **kwargs: pytest.fail('stale writes must not reach persistence'),
-    )
-
-    with pytest.raises(HTTPException) as error:
-        candidates_router.create_candidate(
-            _proposal(),
-            idempotency_key='request-1',
-            account_generation=3,
-            uid='user-1',
-        )
-
-    assert error.value.status_code == 409

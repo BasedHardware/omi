@@ -1533,20 +1533,6 @@ def test_preregistered_client_unaffected_by_cimd_path(mcp_client, monkeypatch):
     assert "Connect <span dir=\"ltr\">Claude</span>" in response.text
 
 
-def test_authorization_server_metadata_advertises_cimd():
-    from utils.mcp_server.metadata import authorization_server_document
-
-    assert authorization_server_document()["client_id_metadata_document_supported"] is True
-
-
-def test_authorization_server_metadata_advertises_iss_parameter():
-    """RFC 9207: authorization responses carry ``iss``; the AS metadata must
-    advertise it so clients enforce the binding."""
-    from utils.mcp_server.metadata import authorization_server_document
-
-    assert authorization_server_document()["authorization_response_iss_parameter_supported"] is True
-
-
 def test_cimd_loopback_redirect_accepts_any_port(monkeypatch):
     """Claude Code and Codex register a port-less loopback callback and then
     listen on a random port (RFC 8252 section 7.3)."""

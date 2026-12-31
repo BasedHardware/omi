@@ -141,7 +141,7 @@ def shipped_manifest():
     return inventory.load_manifest(inventory.DEFAULT_MANIFEST_PATH)
 
 
-def test_beta_promotion_token_is_registered_for_only_the_two_beta_admission_routes(shipped_manifest):
+def test_python_routes_do_not_accept_beta_promotion_token(shipped_manifest):
     manifest = shipped_manifest
     assert 'beta_promotion_token' in inventory.AUTH_MECHANISMS
     routes = [
@@ -149,10 +149,7 @@ def test_beta_promotion_token_is_registered_for_only_the_two_beta_admission_rout
         for route in manifest['routes']
         if 'beta_promotion_token' in route.get('policy', {}).get('auth', {}).get('mechanisms', [])
     ]
-    assert [(route.get('method'), route.get('path')) for route in routes] == [
-        ('POST', '/v2/desktop/beta/promote-candidate'),
-        ('POST', '/v2/desktop/beta/candidates/reserve'),
-    ]
+    assert not routes
 
 
 def test_plugin_capability_routes_declare_their_required_scopes(shipped_manifest):

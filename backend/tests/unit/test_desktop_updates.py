@@ -1,4 +1,4 @@
-from unittest.mock import AsyncMock, call, patch
+from unittest.mock import call, patch
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -46,25 +46,6 @@ async def test_beta_admin_rollback_waits_for_cache_publication(monkeypatch):
 
 PREVIEW_SLUG = "new-onboarding"
 PREVIEW_SHA = "a" * 40
-
-
-def _preview_manifest(**overrides):
-    manifest = {
-        "slug": PREVIEW_SLUG,
-        "source_sha": PREVIEW_SHA,
-        "dmg_url": f"https://storage.googleapis.com/omi_macos_updates/previews/{PREVIEW_SLUG}/{PREVIEW_SHA}/Omi-Preview.dmg",
-        "dmg_sha256": "b" * 64,
-        "app_name": "Omi Preview – new-onboarding",
-        "bundle_id": "com.omi.preview.p04a26d265d",
-        "url_scheme": "omi-preview-p04a26d265d",
-        "built_at": "2026-07-15T12:00:00Z",
-        "signer": "Developer ID Application: Omi, Inc.",
-        "notarization": "stapled",
-        "notes": "Try the redesigned onboarding.",
-        "backend_url": "https://api.omi.me",
-    }
-    manifest.update(overrides)
-    return manifest
 
 
 # --- Channel validation ---
@@ -149,37 +130,6 @@ class TestClearCacheEndpoint:
 
 class TestDesktopUpdateAdminEndpoints:
     @pytest.mark.asyncio
-    async def test_beta_reservation_and_promotion_share_only_the_narrow_bearer_capability(self):
-        with (
-            patch.dict("os.environ", {"BETA_PROMOTION_TOKEN": "promotion-token", "ADMIN_KEY": "admin-key"}),
-            patch(
-                "routers.updates.reserve_beta_candidate",
-                return_value={"control_generation": 1, "latest_reserved_tag": "v0.12.93+12093-macos"},
-            ) as reserve,
-        ):
-            async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
-                admin = await client.post(
-                    "/v2/desktop/beta/candidates/reserve",
-                    headers={"secret-key": "admin-key"},
-                    json={"tag": "v0.12.93+12093-macos"},
-                )
-                accepted = await client.post(
-                    "/v2/desktop/beta/candidates/reserve",
-                    headers={"Authorization": "Bearer promotion-token"},
-                    json={"tag": "v0.12.93+12093-macos"},
-                )
-                extra = await client.post(
-                    "/v2/desktop/beta/candidates/reserve",
-                    headers={"Authorization": "Bearer promotion-token"},
-                    json={"tag": "v0.12.93+12093-macos", "generation": 3},
-                )
-
-        assert admin.status_code == 401
-        assert accepted.status_code == 200
-        assert extra.status_code == 422
-        reserve.assert_called_once_with("v0.12.93+12093-macos")
-
-    @pytest.mark.asyncio
     async def test_admission_control_is_admin_only_and_strict(self):
         with (
             patch.dict("os.environ", {"BETA_PROMOTION_TOKEN": "promotion-token", "ADMIN_KEY": "admin-key"}),
@@ -209,127 +159,6 @@ class TestDesktopUpdateAdminEndpoints:
         assert accepted.status_code == 200
         assert extra.status_code == 422
         set_enabled.assert_called_once_with(False)
-
-    @pytest.mark.asyncio
-    async def test_beta_candidate_promotion_requires_the_narrow_bearer_capability(self):
-        """The promotion capability is endpoint-scoped and accepts only a tag."""
-        with patch.dict("os.environ", {"BETA_PROMOTION_TOKEN": "promotion-token"}):
-            async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
-                missing = await client.post(
-                    "/v2/desktop/beta/promote-candidate",
-                    json={"tag": "v0.12.93+12093-macos"},
-                )
-                wrong = await client.post(
-                    "/v2/desktop/beta/promote-candidate",
-                    headers={"Authorization": "Bearer wrong-token"},
-                    json={"tag": "v0.12.93+12093-macos"},
-                )
-
-        assert missing.status_code == wrong.status_code == 401
-        assert missing.json() == wrong.json() == {"detail": "Unauthorized"}
-
-    @pytest.mark.asyncio
-    async def test_beta_candidate_rejects_extra_mutation_controls_before_reads_or_writes(self):
-        with (
-            patch.dict("os.environ", {"BETA_PROMOTION_TOKEN": "promotion-token"}),
-            patch("routers.updates.build_signed_beta_manifest", new_callable=AsyncMock) as read_candidate,
-            patch("routers.updates.admit_qualified_beta_manifest") as write_candidate,
-        ):
-            async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
-                response = await client.post(
-                    "/v2/desktop/beta/promote-candidate",
-                    headers={"Authorization": "Bearer promotion-token"},
-                    json={"tag": "v0.12.93+12093-macos", "channel": "stable"},
-                )
-
-        assert response.status_code == 422
-        read_candidate.assert_not_awaited()
-        write_candidate.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_signed_beta_candidate_success_advances_only_beta_and_returns_a_retry_receipt(self):
-        manifest = {"release_id": "v0.12.93+12093-macos"}
-        receipt = {
-            "manifest": manifest,
-            "pointer": {"release_id": manifest["release_id"], "generation": 7},
-            "idempotent": False,
-        }
-        with (
-            patch.dict("os.environ", {"BETA_PROMOTION_TOKEN": "promotion-token"}),
-            patch("routers.updates.capture_beta_admission", return_value={"control_generation": 7}),
-            patch("routers.updates.build_signed_beta_manifest", new_callable=AsyncMock, return_value=manifest),
-            patch("routers.updates.admit_qualified_beta_manifest", return_value=receipt) as admit,
-            patch("routers.updates.delete_generic_cache") as invalidate,
-        ):
-            async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
-                response = await client.post(
-                    "/v2/desktop/beta/promote-candidate",
-                    headers={"Authorization": "Bearer promotion-token"},
-                    json={"tag": manifest["release_id"]},
-                )
-
-        assert response.status_code == 200
-        assert response.json() == {
-            "tag": manifest["release_id"],
-            "release_id": manifest["release_id"],
-            "generation": 7,
-            "idempotent": False,
-        }
-        admit.assert_called_once_with(manifest, control_generation=7)
-        assert invalidate.call_args_list == [
-            call("github_releases_desktop"),
-            call("desktop_update_pointer:macos:beta"),
-        ]
-
-    @pytest.mark.asyncio
-    async def test_signed_beta_candidate_rejection_writes_nothing_and_never_invalidates_stable(self):
-        from utils.beta_candidate_evidence import BetaCandidateAdmissionError
-
-        with (
-            patch.dict("os.environ", {"BETA_PROMOTION_TOKEN": "promotion-token"}),
-            patch("routers.updates.capture_beta_admission", return_value={"control_generation": 7}),
-            patch(
-                "routers.updates.build_signed_beta_manifest",
-                new_callable=AsyncMock,
-                side_effect=BetaCandidateAdmissionError("missing release"),
-            ),
-            patch("routers.updates.admit_qualified_beta_manifest") as admit,
-            patch("routers.updates.delete_generic_cache") as invalidate,
-        ):
-            async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
-                response = await client.post(
-                    "/v2/desktop/beta/promote-candidate",
-                    headers={"Authorization": "Bearer promotion-token"},
-                    json={"tag": "v0.12.93+12093-macos"},
-                )
-
-        assert response.status_code == 422
-        admit.assert_not_called()
-        invalidate.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_signed_beta_candidate_idempotent_receipt_repairs_release_and_beta_caches_after_transaction(self):
-        manifest = {"release_id": "v0.12.93+12093-macos"}
-        receipt = {"manifest": manifest, "pointer": {"generation": 7}, "idempotent": True}
-        with (
-            patch.dict("os.environ", {"BETA_PROMOTION_TOKEN": "promotion-token"}),
-            patch("routers.updates.capture_beta_admission", return_value={"control_generation": 7}),
-            patch("routers.updates.build_signed_beta_manifest", new_callable=AsyncMock, return_value=manifest),
-            patch("routers.updates.admit_qualified_beta_manifest", return_value=receipt),
-            patch("routers.updates.delete_generic_cache") as invalidate,
-        ):
-            async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
-                response = await client.post(
-                    "/v2/desktop/beta/promote-candidate",
-                    headers={"Authorization": "Bearer promotion-token"},
-                    json={"tag": manifest["release_id"]},
-                )
-
-        assert response.status_code == 200
-        assert invalidate.call_args_list == [
-            call("github_releases_desktop"),
-            call("desktop_update_pointer:macos:beta"),
-        ]
 
     @pytest.mark.asyncio
     async def test_registers_immutable_manifest(self):
@@ -404,7 +233,7 @@ class TestDesktopUpdateAdminEndpoints:
             "generation": 10,
         }
         with (
-            patch("routers.updates.os.getenv", return_value="real-secret"),
+            patch.dict("os.environ", {"ADMIN_KEY": "real-secret"}),
             patch("routers.updates.promote_channel", return_value=pointer) as promote,
             patch("routers.updates.delete_generic_cache") as delete_cache,
         ):
@@ -480,56 +309,3 @@ class TestDesktopUpdateAdminEndpoints:
 
 
 # --- Update policy endpoint ---
-
-
-class TestDesktopPreviewEndpoints:
-    @pytest.mark.asyncio
-    async def test_preview_publish_rejects_admin_key_and_accepts_preview_only_key(self):
-        payload = _preview_manifest(expected_generation=0)
-        published = {"manifest": _preview_manifest(), "pointer": {"generation": 1}}
-        with (
-            patch.dict("os.environ", {"ADMIN_KEY": "admin-key", "DESKTOP_PREVIEW_PUBLISH_KEY": "preview-key"}),
-            patch("routers.updates.publish_preview", return_value=published) as publish,
-        ):
-            async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
-                rejected = await client.post(
-                    "/v2/desktop/previews/publish",
-                    headers={"secret-key": "admin-key"},
-                    json=payload,
-                )
-                accepted = await client.post(
-                    "/v2/desktop/previews/publish",
-                    headers={"secret-key": "preview-key"},
-                    json=payload,
-                )
-
-        assert rejected.status_code == 403
-        assert accepted.status_code == 201
-        assert accepted.json()["pointer"]["generation"] == 1
-        publish.assert_called_once_with(_preview_manifest(), expected_generation=0)
-
-    @pytest.mark.asyncio
-    async def test_preview_delist_requires_preview_key_and_current_generation(self):
-        delisted = {"slug": PREVIEW_SLUG, "deleted": True, "generation": 2}
-        with (
-            patch.dict("os.environ", {"ADMIN_KEY": "admin-key", "DESKTOP_PREVIEW_PUBLISH_KEY": "preview-key"}),
-            patch("routers.updates.delist_preview", return_value=delisted) as delist,
-        ):
-            async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
-                rejected = await client.request(
-                    "DELETE",
-                    f"/v2/desktop/previews/{PREVIEW_SLUG}",
-                    headers={"secret-key": "admin-key"},
-                    json={"expected_generation": 2},
-                )
-                accepted = await client.request(
-                    "DELETE",
-                    f"/v2/desktop/previews/{PREVIEW_SLUG}",
-                    headers={"secret-key": "preview-key"},
-                    json={"expected_generation": 2},
-                )
-
-        assert rejected.status_code == 403
-        assert accepted.status_code == 200
-        assert accepted.json() == {"success": True, **delisted}
-        delist.assert_called_once_with(PREVIEW_SLUG, expected_generation=2)

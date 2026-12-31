@@ -84,7 +84,7 @@ def _tool_call(name, arguments=None, msg_id=7):
     return _msg("tools/call", msg_id=msg_id, params={"name": name, "arguments": arguments or {}})
 
 
-@pytest.mark.parametrize("path", ["/v1/mcp", "/v1/mcp/sse"])
+@pytest.mark.parametrize("path", ["/v1/mcp/", "/v1/mcp/sse"])
 def test_auth_completes_while_shared_db_is_stalled(client, authed, monkeypatch, path):
     monkeypatch.delenv("MCP_AUTH_EXECUTOR", raising=False)
     monkeypatch.setattr(db_preflight, "DB_PREFLIGHT_SECONDS", 1)
@@ -107,7 +107,7 @@ class TestHeaderErrorStatusCodes:
     JSON-RPC error body. Body-level ``_meta`` version problems stay on 200."""
 
     def test_unsupported_header_version_returns_400(self, client, authed):
-        response = _post(client, "/v1/mcp", _msg("tools/list"), **{"mcp-protocol-version": "1999-01-01"})
+        response = _post(client, "/v1/mcp/", _msg("tools/list"), **{"mcp-protocol-version": "1999-01-01"})
         assert response.status_code == 400
         error = response.json()["error"]
         assert error["code"] == -32022
@@ -119,19 +119,19 @@ class TestHeaderErrorStatusCodes:
     def test_header_body_version_mismatch_returns_400(self, client, authed):
         message = _msg("tools/list")
         message["params"] = {"_meta": {META_PROTOCOL_VERSION: "2025-06-18"}}
-        response = _post(client, "/v1/mcp", message, **{"mcp-protocol-version": "2025-03-26"})
+        response = _post(client, "/v1/mcp/", message, **{"mcp-protocol-version": "2025-03-26"})
         assert response.status_code == 400
         assert response.json()["error"]["code"] == -32020
 
     def test_mcp_method_header_mismatch_returns_400(self, client, authed):
-        response = _post(client, "/v1/mcp", _msg("ping"), **{"mcp-method": "tools/list"})
+        response = _post(client, "/v1/mcp/", _msg("ping"), **{"mcp-method": "tools/list"})
         assert response.status_code == 400
         assert response.json()["error"]["code"] == -32020
 
     def test_body_meta_unsupported_version_stays_200(self, client, authed):
         message = _msg("tools/list")
         message["_meta"] = {META_PROTOCOL_VERSION: "1999-01-01"}
-        response = _post(client, "/v1/mcp", message)
+        response = _post(client, "/v1/mcp/", message)
         assert response.status_code == 200
         assert response.json()["error"]["code"] == -32022
 
@@ -143,7 +143,7 @@ class TestPrepareMessagesSseAccept:
     def test_batch_rejection_streams_as_sse(self, client, authed):
         response = _post(
             client,
-            "/v1/mcp",
+            "/v1/mcp/",
             [_msg("ping", 1)],
             accept="text/event-stream",
             **{"mcp-protocol-version": "2026-07-28"},
@@ -154,7 +154,7 @@ class TestPrepareMessagesSseAccept:
         assert '"code":-32600' in response.text or '"code": -32600' in response.text
 
     def test_batch_rejection_json_when_no_sse_accept(self, client, authed):
-        response = _post(client, "/v1/mcp", [_msg("ping", 1)], **{"mcp-protocol-version": "2026-07-28"})
+        response = _post(client, "/v1/mcp/", [_msg("ping", 1)], **{"mcp-protocol-version": "2026-07-28"})
         assert response.status_code == 200
         assert response.json()["error"]["code"] == -32600
 
@@ -187,7 +187,7 @@ class TestRequestObservability:
         ):
             pool.submit(release.wait, 5)
             try:
-                response = _post(client, "/v1/mcp", _msg("ping"))
+                response = _post(client, "/v1/mcp/", _msg("ping"))
             finally:
                 release.set()
         authenticate.assert_not_called()
@@ -219,7 +219,7 @@ class TestRequestObservability:
         and, once accepted, logs HTTP 202 rather than the capabilities 400."""
         response = _post(
             client,
-            "/v1/mcp",
+            "/v1/mcp/",
             {"jsonrpc": "2.0", "method": "notifications/initialized"},
             **{"mcp-protocol-version": "2026-07-28"},
         )
@@ -230,7 +230,7 @@ class TestRequestObservability:
         assert kwargs["is_handshake"] is True
 
     def test_request_log_once_per_post(self, client, authed):
-        _post(client, "/v1/mcp", _msg("tools/list"), **{"mcp-protocol-version": "2025-06-18"})
+        _post(client, "/v1/mcp/", _msg("tools/list"), **{"mcp-protocol-version": "2025-06-18"})
         authed.request_log.assert_called_once()
         kwargs = authed.request_log.call_args.kwargs
         assert kwargs["jsonrpc_methods"] == ["tools/list"]
@@ -249,14 +249,14 @@ class TestRequestObservability:
             patch.object(mcp_transport, "log_mcp_request") as request_log,
             patch.object(mcp_transport, "schedule_mcp_active") as active_event,
         ):
-            response = _post(client, "/v1/mcp", _msg("ping"))
+            response = _post(client, "/v1/mcp/", _msg("ping"))
         assert response.status_code == 401
         request_log.assert_called_once()
         assert request_log.call_args.kwargs["http_status"] == 401
         # The anonymous marker never reaches Redis/PostHog (schedule drops it).
         assert active_event.call_args.kwargs["uid"] == "mcp-anonymous"
 
-    @pytest.mark.parametrize(("path", "label"), [("/v1/mcp", "canonical"), ("/v1/mcp/sse", "legacy_sse")])
+    @pytest.mark.parametrize(("path", "label"), [("/v1/mcp/", "canonical"), ("/v1/mcp/sse", "legacy_sse")])
     def test_request_log_on_auth_403(self, client, path, label):
         """A 403 raised inside authentication still emits exactly one
         structured log line per POST, labeled by path."""
@@ -277,7 +277,7 @@ class TestRequestObservability:
 
     def test_request_log_on_admission_403(self, client, authed):
         authed.admission.side_effect = HTTPException(status_code=403, detail="blocked")
-        response = _post(client, "/v1/mcp", _msg("ping"))
+        response = _post(client, "/v1/mcp/", _msg("ping"))
         assert response.status_code == 403
         authed.request_log.assert_called_once()
         kwargs = authed.request_log.call_args.kwargs
@@ -290,7 +290,7 @@ class TestRequestObservability:
             "check_rate_limit_inline",
             side_effect=HTTPException(status_code=429, detail="Rate limit exceeded"),
         ):
-            response = _post(client, "/v1/mcp", _msg("ping"))
+            response = _post(client, "/v1/mcp/", _msg("ping"))
         assert response.status_code == 429
         authed.request_log.assert_called_once()
         assert authed.request_log.call_args.kwargs["http_status"] == 429
@@ -699,21 +699,21 @@ class TestInitializeNegotiatedAnalytics:
     negotiated initialize result; request log and MCP Active stay in lockstep."""
 
     def test_initialize_requested_version_drives_analytics(self, client, authed):
-        response = _post(client, "/v1/mcp", _msg("initialize", params={"protocolVersion": "2025-11-25"}))
+        response = _post(client, "/v1/mcp/", _msg("initialize", params={"protocolVersion": "2025-11-25"}))
         assert response.status_code == 200
         assert response.json()["result"]["protocolVersion"] == "2025-11-25"
         assert authed.request_log.call_args.kwargs["protocol_version"] == "2025-11-25"
         assert authed.active_event.call_args.kwargs["protocol_version"] == "2025-11-25"
 
     def test_unsupported_initialize_logs_negotiated_fallback(self, client, authed):
-        _post(client, "/v1/mcp", _msg("initialize", params={"protocolVersion": "1999-01-01"}))
+        _post(client, "/v1/mcp/", _msg("initialize", params={"protocolVersion": "1999-01-01"}))
         assert authed.request_log.call_args.kwargs["protocol_version"] == NEGOTIATED_FALLBACK_VERSION
         assert authed.active_event.call_args.kwargs["protocol_version"] == NEGOTIATED_FALLBACK_VERSION
 
     def test_legacy_batch_initialize_logs_its_version(self, client, authed):
         _post(
             client,
-            "/v1/mcp",
+            "/v1/mcp/",
             [_msg("initialize", 1, params={"protocolVersion": "2025-03-26"}), _msg("ping", 2)],
         )
         assert authed.request_log.call_args.kwargs["protocol_version"] == "2025-03-26"
@@ -722,7 +722,7 @@ class TestInitializeNegotiatedAnalytics:
     def test_initialize_negotiated_result_beats_disagreeing_header(self, client, authed):
         response = _post(
             client,
-            "/v1/mcp",
+            "/v1/mcp/",
             _msg("initialize", params={"protocolVersion": "2025-11-25"}),
             **{"mcp-protocol-version": "2024-11-05"},
         )
@@ -738,7 +738,7 @@ class TestInitializeNegotiatedAnalytics:
                 "_meta": {META_PROTOCOL_VERSION: "2025-11-25"},
             },
         )
-        _post(client, "/v1/mcp", message)
+        _post(client, "/v1/mcp/", message)
         assert authed.request_log.call_args.kwargs["protocol_version"] == "2025-11-25"
 
 
@@ -750,7 +750,7 @@ class TestRequestToolDimension:
         with patch.object(mcp_transport, "execute_tool", return_value={}):
             response = _post(
                 client,
-                "/v1/mcp",
+                "/v1/mcp/",
                 [_tool_call("get_memories", msg_id=1), _tool_call("get_people", msg_id=2)],
                 **{"mcp-protocol-version": "2025-03-26"},
             )
@@ -759,14 +759,14 @@ class TestRequestToolDimension:
 
     def test_single_tool_name_preserved(self, client, authed):
         with patch.object(mcp_transport, "execute_tool", return_value={}):
-            _post(client, "/v1/mcp", _tool_call("get_people"))
+            _post(client, "/v1/mcp/", _tool_call("get_people"))
         assert authed.request_log.call_args.kwargs["tool_name"] == "get_people"
 
     def test_tool_plus_ping_keeps_tool_name(self, client, authed):
         with patch.object(mcp_transport, "execute_tool", return_value={}):
             _post(
                 client,
-                "/v1/mcp",
+                "/v1/mcp/",
                 [_tool_call("get_people", msg_id=1), _msg("ping", 2)],
                 **{"mcp-protocol-version": "2025-03-26"},
             )
@@ -776,7 +776,7 @@ class TestRequestToolDimension:
         with patch.object(mcp_transport, "execute_tool", return_value={}):
             response = _post(
                 client,
-                "/v1/mcp",
+                "/v1/mcp/",
                 [_tool_call("get_people", msg_id=1), _tool_call("get_people", msg_id=2)],
                 **{"mcp-protocol-version": "2025-03-26"},
             )

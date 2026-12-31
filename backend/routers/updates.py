@@ -1,6 +1,4 @@
-import hmac
 import logging
-import os
 import re
 from datetime import datetime, timezone
 from typing import Any, Optional, Dict, Literal
@@ -8,13 +6,9 @@ from typing import Any, Optional, Dict, Literal
 from fastapi import APIRouter, HTTPException, Header
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 
-from database.desktop_previews import delist_preview, publish_preview
 from database.desktop_update_channels import (
-    admit_qualified_beta_manifest,
-    capture_beta_admission,
     promote_channel,
     register_release_manifest,
-    reserve_beta_candidate,
     set_beta_admission_enabled,
 )
 from database.desktop_beta_breakglass import emergency_rollout_beta, rollback_beta
@@ -23,7 +17,7 @@ from database.redis_db import delete_generic_cache
 from database.desktop_update_cache import BetaCacheUnavailable, live_cache_key, publish_beta_pointer_release
 from utils.executors import db_executor, run_blocking
 from utils.beta_candidate_evidence import BetaCandidateAdmissionError
-from utils.beta_breakglass_evidence import build_emergency_beta_manifest, build_signed_beta_manifest
+from utils.beta_breakglass_evidence import build_emergency_beta_manifest
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -125,14 +119,6 @@ class DesktopChannelPromotionRequest(BaseModel):
     serving_backends: Optional[ServingBackendsObservation] = None
 
 
-class BetaCandidatePromotionRequest(BaseModel):
-    """The caller can name one immutable macOS candidate and nothing else."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    tag: str = Field(pattern=r"^v[0-9]+\.[0-9]+\.[0-9]+\+[1-9][0-9]*-macos$")
-
-
 class BetaAdmissionControlRequest(BaseModel):
     """The operator can pause/resume only the one server-owned Beta fence."""
 
@@ -161,88 +147,12 @@ class BetaBreakglassRequest(BaseModel):
     normal_path_unavailable: Optional[str] = Field(default=None, min_length=1, max_length=1000)
 
 
-class DesktopPreviewPublishRequest(BaseModel):
-    """Immutable metadata for a signed desktop preview artifact."""
-
-    slug: str
-    source_sha: str
-    dmg_url: str
-    dmg_sha256: str
-    app_name: str
-    bundle_id: str
-    url_scheme: str
-    built_at: str
-    signer: str
-    notarization: str
-    notes: Optional[str] = None
-    backend_url: Optional[str] = None
-    expected_generation: Optional[int] = Field(default=None, ge=0)
-
-
-class DesktopPreviewDelistRequest(BaseModel):
-    """Compare-and-delete request for a mutable preview landing-page pointer."""
-
-    expected_generation: int = Field(ge=0)
-
-
 VALID_CHANNELS = {"beta", "stable"}
 
 
 def _verify_admin_key(secret_key: str | None) -> None:
     if not has_valid_admin_key(secret_key):
         raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
-
-
-def _has_preview_publish_authorization(secret_key: str) -> bool:
-    """Require a preview-only secret and fail closed when it is not configured."""
-    preview_key = os.getenv("DESKTOP_PREVIEW_PUBLISH_KEY")
-    return bool(preview_key) and hmac.compare_digest(secret_key.encode(), preview_key.encode())
-
-
-def _has_beta_promotion_authorization(authorization: str | None) -> bool:
-    """Keep the shared capability fail-closed and limited to this one route."""
-    configured = os.getenv("BETA_PROMOTION_TOKEN")
-    if not configured or not authorization or not authorization.startswith("Bearer "):
-        return False
-    return hmac.compare_digest(authorization.removeprefix("Bearer ").encode(), configured.encode())
-
-
-@router.post("/v2/desktop/previews/publish", status_code=201)
-async def publish_desktop_preview(request: DesktopPreviewPublishRequest, secret_key: str = Header(...)):
-    """Register a preview artifact without touching normal desktop release state."""
-    if not _has_preview_publish_authorization(secret_key):
-        raise HTTPException(status_code=403, detail="You are not authorized to publish desktop previews")
-    try:
-        result = await run_blocking(
-            db_executor,
-            publish_preview,
-            request.model_dump(exclude={"expected_generation"}),
-            expected_generation=request.expected_generation,
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=409, detail=_sanitize_update_error(exc)) from exc
-    return {"success": True, **result}
-
-
-@router.delete("/v2/desktop/previews/{slug}")
-async def delist_desktop_preview(
-    slug: str,
-    request: DesktopPreviewDelistRequest,
-    secret_key: str = Header(...),
-):
-    """Remove only a slug's mutable landing-page pointer, retaining immutable artifacts."""
-    if not _has_preview_publish_authorization(secret_key):
-        raise HTTPException(status_code=403, detail="You are not authorized to delist desktop previews")
-    try:
-        result = await run_blocking(
-            db_executor,
-            delist_preview,
-            slug,
-            expected_generation=request.expected_generation,
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=409, detail=_sanitize_update_error(exc)) from exc
-    return {"success": True, **result}
 
 
 @router.post("/v2/desktop/clear-cache", response_model=ClearCacheResponse)
@@ -269,45 +179,6 @@ async def register_desktop_release(request: Dict[str, Any], secret_key: str = He
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=_sanitize_update_error(exc)) from exc
     return {"success": True, "manifest": manifest}
-
-
-@router.post("/v2/desktop/beta/promote-candidate")
-async def promote_beta_candidate(
-    request: BetaCandidatePromotionRequest,
-    authorization: str | None = Header(default=None),
-):
-    """Authenticate, independently admit, then atomically advance macOS Beta only."""
-    if not _has_beta_promotion_authorization(authorization):
-        raise HTTPException(status_code=401, detail="Unauthorized")
-    try:
-        control = await run_blocking(db_executor, capture_beta_admission, request.tag)
-        manifest = await build_signed_beta_manifest(request.tag)
-        receipt = await run_blocking(
-            db_executor,
-            admit_qualified_beta_manifest,
-            manifest,
-            control_generation=control["control_generation"],
-        )
-    except BetaCandidateAdmissionError:
-        logger.info("beta_candidate_promotion tag=%s result=rejected", request.tag)
-        raise HTTPException(status_code=422, detail="Beta candidate rejected") from None
-    except ValueError:
-        logger.info("beta_candidate_promotion tag=%s result=conflict", request.tag)
-        raise HTTPException(status_code=409, detail="Beta candidate promotion conflict") from None
-    # A prior successful commit can lose its cache deletion. Every committed
-    # receipt, including an idempotent retry, repairs the Beta pointer and the
-    # raw GitHub release projection used to resolve Omi.Beta.zip.
-    await run_blocking(db_executor, delete_generic_cache, "github_releases_desktop")
-    await run_blocking(db_executor, delete_generic_cache, live_cache_key("macos", "beta"))
-    logger.info(
-        "beta_candidate_promotion tag=%s result=%s", request.tag, "idempotent" if receipt["idempotent"] else "promoted"
-    )
-    return {
-        "tag": receipt["manifest"]["release_id"],
-        "release_id": receipt["manifest"]["release_id"],
-        "generation": receipt["pointer"]["generation"],
-        "idempotent": receipt["idempotent"],
-    }
 
 
 @router.post("/v2/desktop/beta/breakglass")
@@ -354,22 +225,6 @@ async def mutate_broken_beta(
         "release_id": receipt["pointer"]["release_id"],
         "generation": receipt["pointer"]["generation"],
     }
-
-
-@router.post("/v2/desktop/beta/candidates/reserve")
-async def reserve_beta_candidate_endpoint(
-    request: BetaCandidatePromotionRequest,
-    authorization: str | None = Header(default=None),
-):
-    """Fence an immutable candidate before GitHub makes it canonical."""
-    if not _has_beta_promotion_authorization(authorization):
-        raise HTTPException(status_code=401, detail="Unauthorized")
-    try:
-        control = await run_blocking(db_executor, reserve_beta_candidate, request.tag)
-    except ValueError as exc:
-        raise HTTPException(status_code=409, detail=_sanitize_update_error(exc)) from exc
-    logger.info("beta_candidate_reservation tag=%s generation=%s", request.tag, control["control_generation"])
-    return {"tag": control["latest_reserved_tag"], "generation": control["control_generation"]}
 
 
 @router.put("/v2/desktop/beta/admission")

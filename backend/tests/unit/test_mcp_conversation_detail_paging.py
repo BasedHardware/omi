@@ -316,7 +316,7 @@ def test_default_env_is_owned_in_registry_and_budget(registry_and_budget):
     assert flag['lifecycle'] == 'config_switch'
 
 
-@pytest.mark.parametrize('path', ['/v1/mcp', '/v1/mcp/sse'])
+@pytest.mark.parametrize('path', ['/v1/mcp/', '/v1/mcp/sse'])
 def test_http_pages_and_bad_cursor_tool_error(stored, monkeypatch, path):
     stored[0]['transcript_segments'] = stored[0]['transcript_segments'][:3]
 

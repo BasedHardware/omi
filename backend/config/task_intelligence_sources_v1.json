@@ -450,7 +450,6 @@
         "backend/routers/candidates.py",
         "backend/utils/task_intelligence/candidate_service.py",
         "backend/utils/task_intelligence/candidate_integration_sweeper.py",
-        "backend/utils/task_intelligence/summary_tasks.py",
         "backend/database/summary_task_links.py",
         "desktop/macos/Desktop/Sources/MainWindow/Conversations/ConversationSummaryTaskPromoter.swift"
       ],

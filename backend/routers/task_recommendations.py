@@ -11,14 +11,7 @@ import database.task_intelligence_control as task_control_db
 from models.task_recommendation import (
     DecisionDebugProjection,
     EvaluationRequest,
-    FeedbackCreate,
-    FeedbackRecord,
-    InterventionCreate,
-    InterventionRecord,
-    NormalizedContextSnapshot,
     OpenLoopSnapshot,
-    OutcomeCreate,
-    OutcomeRecord,
     SnapshotReceipt,
     WhatMattersNowProjection,
 )
@@ -77,14 +70,6 @@ def _require_same_product_rollout(uid: str, initial_rollout) -> None:
     refreshed_rollout = _require_product(uid)
     if refreshed_rollout.account_generation != initial_rollout.account_generation:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='Not found')
-
-
-def _require_mutation_generation(uid: str, account_generation: int) -> None:
-    rollout = _rollout(uid)
-    if not rollout.intelligence_product_enabled:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='Not found')
-    if rollout.account_generation != account_generation:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail='account generation mismatch')
 
 
 def _require_evaluation_ingress(uid: str):
@@ -169,75 +154,6 @@ def evaluate_what_matters_now(
         _raise_store_error(exc)
     _require_same_product_rollout(uid, rollout)
     return projection
-
-
-@router.post('/v1/task-intelligence/interventions', response_model=InterventionRecord, tags=['task-intelligence'])
-def register_intervention(
-    request: InterventionCreate,
-    idempotency_key: IdempotencyHeader,
-    account_generation: AccountGenerationHeader,
-    uid: str = Depends(auth.get_current_user_uid),
-):
-    _require_mutation_generation(uid, account_generation)
-    try:
-        return recommendations.register_intervention(
-            uid, request, idempotency_key=idempotency_key, account_generation=account_generation
-        )
-    except (recommendation_db.TaskRecommendationStoreError, recommendations.SnapshotValidationError) as exc:
-        _raise_store_error(exc)
-
-
-@router.post('/v1/task-intelligence/feedback', response_model=FeedbackRecord, tags=['task-intelligence'])
-def create_feedback(
-    request: FeedbackCreate,
-    idempotency_key: IdempotencyHeader,
-    account_generation: AccountGenerationHeader,
-    uid: str = Depends(auth.get_current_user_uid),
-):
-    _require_mutation_generation(uid, account_generation)
-    try:
-        return recommendations.record_feedback(
-            uid, request, idempotency_key=idempotency_key, account_generation=account_generation
-        )
-    except (recommendation_db.TaskRecommendationStoreError, recommendations.SnapshotValidationError) as exc:
-        _raise_store_error(exc)
-
-
-@router.post('/v1/task-intelligence/outcomes', response_model=OutcomeRecord, tags=['task-intelligence'])
-def create_outcome(
-    request: OutcomeCreate,
-    idempotency_key: IdempotencyHeader,
-    account_generation: AccountGenerationHeader,
-    uid: str = Depends(auth.get_current_user_uid),
-):
-    _require_mutation_generation(uid, account_generation)
-    try:
-        return recommendations.record_outcome(
-            uid, request, idempotency_key=idempotency_key, account_generation=account_generation
-        )
-    except recommendation_db.TaskRecommendationStoreError as exc:
-        _raise_store_error(exc)
-
-
-@router.put('/v1/task-intelligence/context-snapshot', response_model=SnapshotReceipt, tags=['task-intelligence'])
-def replace_context_snapshot(
-    request: NormalizedContextSnapshot,
-    request_context: Request,
-    idempotency_key: IdempotencyHeader,
-    account_generation: AccountGenerationHeader,
-    uid: str = Depends(auth.get_current_user_uid),
-):
-    _require_evaluation_generation(uid, account_generation)
-    device_id = _bound_device_id(request_context, request.device_id, required=True)
-    try:
-        return recommendations.ingest_context_snapshot(
-            uid,
-            request.model_copy(update={'device_id': device_id}),
-            account_generation=account_generation,
-            idempotency_key=idempotency_key,
-        )
-    except (recommendation_db.TaskRecommendationStoreError, recommendations.SnapshotValidationError) as exc:
-        _raise_store_error(exc)
 
 
 @router.put('/v1/task-intelligence/open-loop-snapshot', response_model=SnapshotReceipt, tags=['task-intelligence'])

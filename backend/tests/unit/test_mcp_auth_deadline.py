@@ -151,7 +151,7 @@ def test_stalled_rpc_uses_only_remaining_auth_budget(hosted, rpcs, authorization
     rpcs.stall = stall
     shared = _client.get_firestore_client()
     failed = _client.get_mcp_auth_firestore_client()
-    path = '/v1/mcp' if authorization == LEGACY else '/v1/mcp/sse'
+    path = '/v1/mcp/' if authorization == LEGACY else '/v1/mcp/sse'
     with TestClient(hosted) as client:
         response = client.post(path, headers={'Authorization': authorization}, json={})
     assert rpcs.calls[-1] == stall
@@ -177,7 +177,7 @@ def test_queued_auth_cannot_restart_the_firestore_budget(hosted, rpcs, monkeypat
 
     monkeypatch.setattr(transport.mcp_auth_executor, 'submit', delayed_submit)
     with TestClient(hosted) as client:
-        response = client.post('/v1/mcp', headers={'Authorization': OAUTH}, json={})
+        response = client.post('/v1/mcp/', headers={'Authorization': OAUTH}, json={})
     assert rpcs.now == 5
     assert rpcs.calls == (['token'] if queued_seconds < 5 else [])
     assert response.status_code == 503
@@ -344,7 +344,7 @@ def test_recycle_opens_new_tcp_connection_and_keeps_shared_channel(hosted, monke
 
                 def ping():
                     return client.post(
-                        '/v1/mcp', headers={'Authorization': OAUTH}, json={'jsonrpc': '2.0', 'id': 1, 'method': 'ping'}
+                        '/v1/mcp/', headers={'Authorization': OAUTH}, json={'jsonrpc': '2.0', 'id': 1, 'method': 'ping'}
                     )
 
                 failure = ping()

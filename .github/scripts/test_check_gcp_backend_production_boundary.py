@@ -55,7 +55,7 @@ def icon_candidate_documents():
     return revision, service
 
 
-UPDATES_SOURCE = (ROOT / "backend/routers/updates.py").read_text(encoding="utf-8")
+UPDATES_SOURCE = (ROOT / "backend-go/internal/api/updates/beta_publish.go").read_text(encoding="utf-8")
 
 MODULE_PATH = ROOT / ".github/scripts/check-gcp-backend-production-boundary.py"
 SPEC = importlib.util.spec_from_file_location("check_gcp_backend_production_boundary", MODULE_PATH)
@@ -524,22 +524,21 @@ class GcpBackendProductionBoundaryTests(unittest.TestCase):
         if match is None:
             self.fail("production reservation smoke must send an exact tag body")
 
-        schema = re.search(
-            r'class BetaCandidatePromotionRequest\(BaseModel\):.*?tag: str = Field\(pattern=r"(?P<pattern>[^"]+)"\)',
-            UPDATES_SOURCE,
-            re.DOTALL,
-        )
+        schema = re.search(r'const pattern = `(?P<pattern>[^`]+)`', UPDATES_SOURCE)
         if schema is None:
             self.fail("Beta candidate tag schema must remain statically inspectable")
         self.assertRegex(match.group("tag"), re.compile(schema.group("pattern")))
-
-        reserve = UPDATES_SOURCE[
-            UPDATES_SOURCE.index("async def reserve_beta_candidate_endpoint(") : UPDATES_SOURCE.index(
-                '@router.put("/v2/desktop/beta/admission")'
-            )
-        ]
-        self.assertIn("if not _has_beta_promotion_authorization(authorization):", reserve)
-        self.assertIn('raise HTTPException(status_code=401, detail="Unauthorized")', reserve)
+        self.assertIn("case !rules.CandidateTag(tag):", UPDATES_SOURCE)
+        self.assertIn("verify := betaAuthorization(betaToken)", UPDATES_SOURCE)
+        self.assertIn(
+            'Pattern: "/v2/desktop/beta/candidates/reserve", Policy: policy, Verify: verify, '
+            'Handle: apix.Typed(betaInput, writer.reserve, encodeObject)',
+            UPDATES_SOURCE,
+        )
+        auth = UPDATES_SOURCE[UPDATES_SOURCE.index("func betaAuthorization(") : UPDATES_SOURCE.index("func betaInput(")]
+        self.assertIn('strings.CutPrefix(in.Header("Authorization"), "Bearer ")', auth)
+        self.assertIn('token != "" && subtle.ConstantTimeCompare', auth)
+        self.assertIn('Status: 401, Reason: apix.ReasonUnauthenticated, Detail: "Unauthorized"', auth)
 
     def test_rejects_production_boundary_regressions(self) -> None:
         mutations = {

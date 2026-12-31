@@ -8,7 +8,7 @@ import database.candidates as candidates_db
 from models.candidate import CandidateRecord, CandidateStatus
 from models.task_intelligence import TaskWorkflowControl
 import routers.staged_tasks as staged_router
-from utils.task_intelligence.staged_migration import migrate_staged_tasks, proposal_from_legacy_staged
+from utils.task_intelligence.staged_migration import proposal_from_legacy_staged
 
 NOW = datetime(2026, 8, 11, tzinfo=timezone.utc)
 
@@ -53,27 +53,6 @@ def _stub_candidates(monkeypatch, records: list[CandidateRecord]) -> None:
             (records, len(records), records[-1] if records else None) if kwargs.get('cursor') is None else ([], 0, None)
         ),
     )
-
-
-def test_migration_report_is_permanently_read_only_in_every_old_mode(monkeypatch):
-    rows = [
-        {'id': 'active-1', 'description': 'Send budget'},
-        {'id': 'active-2', 'description': 'Call Sarah'},
-    ]
-    monkeypatch.setattr(
-        'database.staged_tasks.get_all_staged_tasks_for_migration',
-        lambda uid: rows,
-    )
-
-    for mode in ('off', 'shadow', 'write', 'read'):
-        report = migrate_staged_tasks(
-            'user-1',
-            TaskWorkflowControl(workflow_mode=mode, account_generation=7),
-        )
-        assert report.dry_run is True
-        assert report.scanned == 2
-        assert report.unchanged == 2
-        assert report.created == report.reconciled == report.failed == 0
 
 
 def test_legacy_proposal_retains_compatibility_metadata_on_candidate_envelope():

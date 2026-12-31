@@ -5,10 +5,11 @@ from routers.retired_app_client_contracts import desktop_only, router
 from utils.other.endpoints import get_current_user_uid
 
 
-def _client() -> TestClient:
+def _client(*, desktop: bool = True) -> TestClient:
     app = FastAPI()
     app.include_router(router)
-    app.include_router(desktop_only)
+    if desktop:
+        app.include_router(desktop_only)
     app.dependency_overrides[get_current_user_uid] = lambda: "test-user"
     return TestClient(app)
 
@@ -42,3 +43,7 @@ def test_retired_write_operations_keep_the_released_request_boundary_in_openapi(
         operation = schema["paths"][path]["post"]
         assert operation["requestBody"]["required"] is True
         assert operation["requestBody"]["content"]["application/json"]["schema"]["additionalProperties"] is True
+
+
+def test_main_only_serves_the_remaining_memory_contract():
+    assert set(_client(desktop=False).get("/openapi.json").json()["paths"]) == {"/v3/memories/{memory_id}/use"}

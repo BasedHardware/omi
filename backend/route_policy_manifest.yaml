@@ -1283,50 +1283,6 @@ routes:
       owner: backend
   - route_type: http
     method: POST
-    path: /v2/desktop/previews/publish
-    policy:
-      review_status: reviewed
-      auth:
-        mechanisms:
-          - desktop_preview_publish_key
-        placement: inline
-        scopes: []
-      byok: not_applicable
-      rate_limit:
-        policy_name: none
-        key_subject: none
-        enforcement: none
-        placement: none
-      timeout_class: default_method
-      surface: desktop_update
-      visibility: admin
-      data_domain: desktop_updates
-      deprecation:
-        state: active
-  - route_type: http
-    method: DELETE
-    path: /v2/desktop/previews/{slug}
-    policy:
-      review_status: reviewed
-      auth:
-        mechanisms:
-          - desktop_preview_publish_key
-        placement: inline
-        scopes: []
-      byok: not_applicable
-      rate_limit:
-        policy_name: none
-        key_subject: none
-        enforcement: none
-        placement: none
-      timeout_class: default_method
-      surface: desktop_update
-      visibility: admin
-      data_domain: desktop_updates
-      deprecation:
-        state: active
-  - route_type: http
-    method: POST
     path: /v2/desktop/releases
     policy:
       review_status: reviewed
@@ -1366,50 +1322,6 @@ routes:
       timeout_class: default_method
       surface: desktop_update
       visibility: admin
-      data_domain: desktop_updates
-      deprecation:
-        state: active
-  - route_type: http
-    method: POST
-    path: /v2/desktop/beta/promote-candidate
-    policy:
-      review_status: reviewed
-      auth:
-        mechanisms:
-          - beta_promotion_token
-        placement: inline
-        scopes: []
-      byok: not_applicable
-      rate_limit:
-        policy_name: none
-        key_subject: none
-        enforcement: none
-        placement: none
-      timeout_class: default_method
-      surface: desktop_update
-      visibility: internal
-      data_domain: desktop_updates
-      deprecation:
-        state: active
-  - route_type: http
-    method: POST
-    path: /v2/desktop/beta/candidates/reserve
-    policy:
-      review_status: reviewed
-      auth:
-        mechanisms:
-          - beta_promotion_token
-        placement: inline
-        scopes: []
-      byok: not_applicable
-      rate_limit:
-        policy_name: none
-        key_subject: none
-        enforcement: none
-        placement: none
-      timeout_class: default_method
-      surface: desktop_update
-      visibility: internal
       data_domain: desktop_updates
       deprecation:
         state: active
@@ -1952,29 +1864,6 @@ routes:
       owner: backend
   - route_type: http
     method: GET
-    path: /v1/candidates/{candidate_id}
-    policy:
-      review_status: reviewed
-      auth:
-        mechanisms:
-          - firebase_id_token
-        placement: dependency
-        scopes: []
-      byok: not_applicable
-      rate_limit:
-        policy_name: none
-        key_subject: none
-        enforcement: none
-        placement: none
-      timeout_class: default_method
-      surface: first_party_app
-      visibility: first_party
-      data_domain: unknown
-      deprecation:
-        state: active
-      owner: backend
-  - route_type: http
-    method: GET
     path: /v1/conversations/{conversation_id}/action-items/count
     policy:
       review_status: reviewed
@@ -2205,99 +2094,7 @@ routes:
       owner: backend
   - route_type: http
     method: POST
-    path: /v1/candidates
-    policy:
-      review_status: reviewed
-      auth:
-        mechanisms:
-          - firebase_id_token
-        placement: dependency
-        scopes: []
-      byok: not_applicable
-      rate_limit:
-        policy_name: none
-        key_subject: none
-        enforcement: none
-        placement: none
-      timeout_class: default_method
-      surface: first_party_app
-      visibility: first_party
-      data_domain: unknown
-      deprecation:
-        state: active
-      owner: backend
-  - route_type: http
-    method: POST
-    path: /v1/candidates/from-conversation
-    policy:
-      review_status: reviewed
-      auth:
-        mechanisms:
-          - firebase_id_token
-        placement: dependency
-        scopes: []
-      byok: not_applicable
-      rate_limit:
-        policy_name: none
-        key_subject: none
-        enforcement: none
-        placement: none
-      timeout_class: default_method
-      surface: first_party_app
-      visibility: first_party
-      data_domain: action_items
-      deprecation:
-        state: active
-      owner: backend
-  - route_type: http
-    method: POST
     path: /v1/candidates/integrations/drain
-    policy:
-      review_status: reviewed
-      auth:
-        mechanisms:
-          - firebase_id_token
-        placement: dependency
-        scopes: []
-      byok: not_applicable
-      rate_limit:
-        policy_name: none
-        key_subject: none
-        enforcement: none
-        placement: none
-      timeout_class: default_method
-      surface: first_party_app
-      visibility: first_party
-      data_domain: unknown
-      deprecation:
-        state: active
-      owner: backend
-  - route_type: http
-    method: POST
-    path: /v1/candidates/migrate-staged
-    policy:
-      review_status: reviewed
-      auth:
-        mechanisms:
-          - firebase_id_token
-        placement: dependency
-        scopes: []
-      byok: not_applicable
-      rate_limit:
-        policy_name: none
-        key_subject: none
-        enforcement: none
-        placement: none
-      timeout_class: default_method
-      surface: first_party_app
-      visibility: first_party
-      data_domain: unknown
-      deprecation:
-        state: active
-      owner: backend
-  - route_type: http
-    method: POST
-    path: /v1/candidates/{candidate_id}/accept
     policy:
       review_status: reviewed
       auth:
@@ -2458,75 +2255,6 @@ routes:
       owner: backend
   - route_type: http
     method: POST
-    path: /v1/task-intelligence/feedback
-    policy:
-      review_status: reviewed
-      auth:
-        mechanisms:
-          - firebase_id_token
-        placement: dependency
-        scopes: []
-      byok: not_applicable
-      rate_limit:
-        policy_name: none
-        key_subject: none
-        enforcement: none
-        placement: none
-      timeout_class: default_method
-      surface: first_party_app
-      visibility: first_party
-      data_domain: unknown
-      deprecation:
-        state: active
-      owner: backend
-  - route_type: http
-    method: POST
-    path: /v1/task-intelligence/interventions
-    policy:
-      review_status: reviewed
-      auth:
-        mechanisms:
-          - firebase_id_token
-        placement: dependency
-        scopes: []
-      byok: not_applicable
-      rate_limit:
-        policy_name: none
-        key_subject: none
-        enforcement: none
-        placement: none
-      timeout_class: default_method
-      surface: first_party_app
-      visibility: first_party
-      data_domain: unknown
-      deprecation:
-        state: active
-      owner: backend
-  - route_type: http
-    method: POST
-    path: /v1/task-intelligence/outcomes
-    policy:
-      review_status: reviewed
-      auth:
-        mechanisms:
-          - firebase_id_token
-        placement: dependency
-        scopes: []
-      byok: not_applicable
-      rate_limit:
-        policy_name: none
-        key_subject: none
-        enforcement: none
-        placement: none
-      timeout_class: default_method
-      surface: first_party_app
-      visibility: first_party
-      data_domain: unknown
-      deprecation:
-        state: active
-      owner: backend
-  - route_type: http
-    method: POST
     path: /v1/what-matters-now/evaluate
     policy:
       review_status: reviewed
@@ -2637,29 +2365,6 @@ routes:
       surface: first_party_app
       visibility: first_party
       data_domain: action_items
-      deprecation:
-        state: active
-      owner: backend
-  - route_type: http
-    method: PUT
-    path: /v1/task-intelligence/context-snapshot
-    policy:
-      review_status: reviewed
-      auth:
-        mechanisms:
-          - firebase_id_token
-        placement: dependency
-        scopes: []
-      byok: not_applicable
-      rate_limit:
-        policy_name: none
-        key_subject: none
-        enforcement: none
-        placement: none
-      timeout_class: default_method
-      surface: first_party_app
-      visibility: first_party
-      data_domain: unknown
       deprecation:
         state: active
       owner: backend
@@ -3501,39 +3206,6 @@ routes:
         state: active
       owner: backend
   - route_type: http
-    method: POST
-    path: /v1/mcp
-    policy:
-      review_status: reviewed
-      auth:
-        mechanisms:
-          - mcp_api_key
-          - mcp_oauth
-        placement: handler
-        scopes:
-          - memories.read
-          - memories.write
-          - conversations.read
-          - action_items.read
-          - action_items.write
-          - goals.read
-          - chat.read
-          - screen_activity.read
-          - people.read
-      byok: not_applicable
-      rate_limit:
-        policy_name: mcp:sse
-        key_subject: uid
-        enforcement: fail_open
-        placement: inline
-      timeout_class: default_method
-      surface: mcp
-      visibility: public_documented
-      data_domain: unknown
-      deprecation:
-        state: active
-      owner: backend
-  - route_type: http
     method: GET
     path: /v1/mcp
     policy:
@@ -3704,52 +3376,6 @@ routes:
       timeout_class: default_method
       surface: mcp
       visibility: public_undocumented
-      data_domain: auth
-      deprecation:
-        state: active
-      owner: backend
-  - route_type: http
-    method: GET
-    path: /.well-known/oauth-protected-resource/v1/mcp
-    policy:
-      review_status: reviewed
-      auth:
-        mechanisms:
-          - public
-        placement: none
-        scopes: []
-      byok: not_applicable
-      rate_limit:
-        policy_name: none
-        key_subject: none
-        enforcement: none
-        placement: none
-      timeout_class: default_method
-      surface: well_known
-      visibility: well_known
-      data_domain: auth
-      deprecation:
-        state: active
-      owner: backend
-  - route_type: http
-    method: HEAD
-    path: /.well-known/oauth-protected-resource/v1/mcp
-    policy:
-      review_status: reviewed
-      auth:
-        mechanisms:
-          - public
-        placement: none
-        scopes: []
-      byok: not_applicable
-      rate_limit:
-        policy_name: none
-        key_subject: none
-        enforcement: none
-        placement: none
-      timeout_class: default_method
-      surface: well_known
-      visibility: well_known
       data_domain: auth
       deprecation:
         state: active
@@ -4507,12 +4133,6 @@ routes:
   - {route_type: http, method: POST, path: /v2/batch-pipeline/provider-stt/run, policy: {review_status: reviewed, auth: {mechanisms: [service_oidc], placement: dependency, scopes: []}, byok: not_applicable, rate_limit: {policy_name: none, key_subject: none, enforcement: none, placement: none}, timeout_class: sync_job, surface: internal_task, visibility: internal, data_domain: sync_audio, deprecation: {state: active}, owner: backend}}
   - {route_type: http, method: POST, path: /v2/batch-pipeline/shadow-recover, policy: {review_status: reviewed, auth: {mechanisms: [service_oidc], placement: dependency, scopes: []}, byok: not_applicable, rate_limit: {policy_name: shadow_paid_hourly_cap, key_subject: custom, enforcement: fail_closed, placement: inline}, timeout_class: sync_job, surface: internal_task, visibility: internal, data_domain: sync_audio, deprecation: {state: active}, owner: backend}}
   - {route_type: http, method: POST, path: /v2/batch-pipeline/shadow-project, policy: {review_status: reviewed, auth: {mechanisms: [service_oidc], placement: dependency, scopes: []}, byok: not_applicable, rate_limit: {policy_name: shadow_projection_hourly_cap, key_subject: custom, enforcement: fail_closed, placement: inline}, timeout_class: sync_job, surface: internal_task, visibility: internal, data_domain: sync_audio, deprecation: {state: active}, owner: backend}}
-  - {"route_type":"http","method":"GET","path":"/v1/jit/knowledge-ledger/prompt-snapshot","policy":{"review_status":"reviewed","auth":{"mechanisms":["firebase_id_token","admin_key_uid_prefix"],"placement":"dependency","scopes":[]},"byok":"not_applicable","rate_limit":{"policy_name":"none","key_subject":"none","enforcement":"none","placement":"none"},"timeout_class":"default_method","surface":"first_party_app","visibility":"first_party","data_domain":"user_profile","deprecation":{"state":"deprecated"},"owner":"backend"}}
-  - {"route_type":"http","method":"GET","path":"/v1/jit/knowledge-ledger/mirror-snapshot","policy":{"review_status":"reviewed","auth":{"mechanisms":["firebase_id_token","admin_key_uid_prefix"],"placement":"dependency","scopes":[]},"byok":"not_applicable","rate_limit":{"policy_name":"none","key_subject":"none","enforcement":"none","placement":"none"},"timeout_class":"default_method","surface":"first_party_app","visibility":"first_party","data_domain":"memories","deprecation":{"state":"deprecated"},"owner":"backend"}}
-  - {"route_type":"http","method":"GET","path":"/v1/jit/trigger-snapshot","policy":{"review_status":"reviewed","auth":{"mechanisms":["firebase_id_token","admin_key_uid_prefix"],"placement":"dependency","scopes":[]},"byok":"not_applicable","rate_limit":{"policy_name":"none","key_subject":"none","enforcement":"none","placement":"none"},"timeout_class":"default_method","surface":"first_party_app","visibility":"first_party","data_domain":"memories","deprecation":{"state":"deprecated"},"owner":"backend"}}
-  - {"route_type":"http","method":"POST","path":"/v1/jit/trigger-feedback","policy":{"review_status":"reviewed","auth":{"mechanisms":["firebase_id_token","admin_key_uid_prefix"],"placement":"dependency","scopes":[]},"byok":"not_applicable","rate_limit":{"policy_name":"none","key_subject":"none","enforcement":"none","placement":"none"},"timeout_class":"default_method","surface":"first_party_app","visibility":"first_party","data_domain":"memories","deprecation":{"state":"deprecated"},"owner":"backend"}}
-  - {"route_type":"http","method":"POST","path":"/v1/jit/proactivity/reservations","policy":{"review_status":"reviewed","auth":{"mechanisms":["firebase_id_token","admin_key_uid_prefix"],"placement":"dependency","scopes":[]},"byok":"not_applicable","rate_limit":{"policy_name":"none","key_subject":"none","enforcement":"none","placement":"none"},"timeout_class":"default_method","surface":"first_party_app","visibility":"first_party","data_domain":"memories","deprecation":{"state":"deprecated"},"owner":"backend"}}
-  - {"route_type":"http","method":"GET","path":"/v1/frame-requests/temporary/{request_id}/image","policy":{"review_status":"reviewed","auth":{"mechanisms":["firebase_id_token","admin_key_uid_prefix"],"placement":"dependency","scopes":[]},"byok":"not_applicable","rate_limit":{"policy_name":"none","key_subject":"none","enforcement":"none","placement":"none"},"timeout_class":"default_method","surface":"first_party_app","visibility":"first_party","data_domain":"user_profile","deprecation":{"state":"deprecated"},"owner":"backend"}}
   - {"route_type":"http","method":"POST","path":"/v1/apps/{app_id}/mcp/authorize","policy":{"review_status":"reviewed","auth":{"mechanisms":["firebase_id_token","admin_key_uid_prefix"],"placement":"dependency","scopes":[]},"byok":"not_applicable","rate_limit":{"policy_name":"none","key_subject":"none","enforcement":"none","placement":"none"},"timeout_class":"default_method","surface":"first_party_app","visibility":"first_party","data_domain":"credentials","deprecation":{"state":"active"},"owner":"backend"}}
   - {"route_type":"http","method":"GET","path":"/v1/apps/persona-sources","policy":{"review_status":"reviewed","auth":{"mechanisms":["firebase_id_token","admin_key_uid_prefix"],"placement":"dependency","scopes":[]},"byok":"not_applicable","rate_limit":{"policy_name":"none","key_subject":"none","enforcement":"none","placement":"none"},"timeout_class":"default_method","surface":"first_party_app","visibility":"first_party","data_domain":"apps","deprecation":{"state":"active"},"owner":"backend"}}
   - {"route_type":"http","method":"PUT","path":"/v1/apps/{app_id}/persona-sources","policy":{"review_status":"reviewed","auth":{"mechanisms":["firebase_id_token","admin_key_uid_prefix"],"placement":"dependency","scopes":[]},"byok":"not_applicable","rate_limit":{"policy_name":"apps:persona_sources","key_subject":"uid","enforcement":"fail_open","placement":"dependency"},"timeout_class":"default_method","surface":"first_party_app","visibility":"first_party","data_domain":"apps","deprecation":{"state":"active"},"owner":"backend"}}

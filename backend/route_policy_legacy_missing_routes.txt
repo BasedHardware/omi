@@ -48,9 +48,6 @@ backend-main:http:DELETE:/v2/desktop/messages
 backend-main:http:DELETE:/v2/messages
 backend-main:http:DELETE:/v3/memories
 backend-main:http:DELETE:/v3/memories/{memory_id}
-backend-main:http:GET:/.well-known/oauth-authorization-server
-backend-main:http:GET:/.well-known/oauth-protected-resource
-backend-main:http:GET:/.well-known/oauth-protected-resource/v1/mcp/sse
 backend-main:http:GET:/.well-known/openai-apps-challenge
 backend-main:http:GET:/authorize
 backend-main:http:GET:/memory/admin/users/{uid}/non-active-route-report
@@ -194,10 +191,7 @@ backend-main:http:GET:/v1/users/onboarding
 backend-main:http:GET:/v1/users/people
 backend-main:http:GET:/v1/users/people/{person_id}
 backend-main:http:GET:/v1/wrapped/{year}
-backend-main:http:GET:/v1/x/connection-status
-backend-main:http:GET:/v1/x/oauth-url
 backend-main:http:GET:/v1/x/oauth/callback
-backend-main:http:GET:/v1/x/posts
 backend-main:http:GET:/v2/apps
 backend-main:http:GET:/v2/apps/capability/{capability_id}/grouped
 backend-main:http:GET:/v2/apps/search
@@ -216,9 +210,6 @@ backend-main:http:GET:/v2/messages/shared/{token}
 backend-main:http:GET:/v3/memories
 backend-main:http:GET:/v3/memories/review-queue
 backend-main:http:GET:/v3/speech-profile
-backend-main:http:HEAD:/.well-known/oauth-authorization-server
-backend-main:http:HEAD:/.well-known/oauth-protected-resource
-backend-main:http:HEAD:/.well-known/oauth-protected-resource/v1/mcp/sse
 backend-main:http:HEAD:/v1/health
 backend-main:http:HEAD:/v1/mcp/sse
 backend-main:http:PATCH:/v1/action-items/batch
@@ -395,7 +386,6 @@ backend-main:http:POST:/v1/users/private-cloud-sync
 backend-main:http:POST:/v1/users/store-recording-permission
 backend-main:http:POST:/v1/users/training-data-opt-in
 backend-main:http:POST:/v1/wrapped/{year}/generate
-backend-main:http:POST:/v1/x/disconnect
 backend-main:http:POST:/v1/x/sync
 backend-main:http:POST:/v2/audio-merge-jobs/run
 backend-main:http:POST:/v2/chat-sessions

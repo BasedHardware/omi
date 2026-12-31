@@ -1,6 +1,6 @@
 """Contract tests for the hosted MCP Streamable HTTP transport.
 
-Covers the canonical ``/v1/mcp`` endpoint, the permanent ``/v1/mcp/sse`` alias,
+Covers the ``/v1/mcp/`` endpoint, the permanent ``/v1/mcp/sse`` alias,
 protocol-version negotiation and stateless declarations, batch admission,
 rate-limit charging, the tool result contract (``structuredContent`` /
 ``outputSchema`` / ``isError``), and the privacy-safe analytics seams.
@@ -25,7 +25,7 @@ import utils.mcp_server.transport as mcp_transport
 from database import mcp_oauth as mcp_oauth_db
 from routers import mcp as rest_mcp
 from routers import mcp_sse
-from utils.mcp_scopes import MCP_FULL_ACCESS_SCOPES, MCP_SUPPORTED_SCOPES
+from utils.mcp_scopes import MCP_SUPPORTED_SCOPES
 from utils.mcp_server.auth import MCPAuthContext
 from utils.mcp_server.errors import ToolExecutionError, authorization_denied_error
 from utils.mcp_server.metadata import (
@@ -176,26 +176,19 @@ def _post(client, path, body, **headers):
 
 
 class TestRouteParity:
-    def test_trailing_slash_post_matches_canonical_without_redirect(self, client, authed):
+    def test_trailing_slash_post_served_without_redirect(self, client, authed):
         """``/v1/mcp/`` is served in place. A 307 would follow the request scheme
         and, behind the load balancer, downgrade https to http."""
         for body in (_msg("ping"), _msg("initialize", params={"protocolVersion": PROTOCOL_VERSION_2026})):
-            canonical = client.post(
-                "/v1/mcp",
-                json=body,
-                headers={"Authorization": "Bearer tok"},
-                follow_redirects=False,
-            )
             slashed = client.post(
                 "/v1/mcp/",
                 json=body,
                 headers={"Authorization": "Bearer tok"},
                 follow_redirects=False,
             )
-            assert canonical.status_code == 200
             assert slashed.status_code == 200
             assert slashed.headers.get("location") is None
-            assert slashed.json() == canonical.json()
+            assert slashed.json()["id"] == body["id"]
 
     def test_trailing_slash_get_head_delete_are_not_redirects(self, client):
         get_canonical = client.get("/v1/mcp", follow_redirects=False)
@@ -216,7 +209,7 @@ class TestRouteParity:
         assert "/v1/mcp/sse" not in challenge
 
     def test_post_serves_both_paths(self, client, authed):
-        for path in ("/v1/mcp", "/v1/mcp/sse"):
+        for path in ("/v1/mcp/", "/v1/mcp/sse"):
             response = _post(client, path, _msg("ping"))
             assert response.status_code == 200
             assert response.json() == {"jsonrpc": "2.0", "id": 1, "result": {}}
@@ -241,30 +234,6 @@ class TestRouteParity:
         with patch.object(mcp_transport, "authenticate_mcp_request", return_value=_full_auth()):
             for path in ("/v1/mcp", "/v1/mcp/sse"):
                 assert client.delete(path, headers={"Authorization": "Bearer tok"}).status_code == 204
-
-    def test_protected_resource_metadata_is_per_path(self, client):
-        """Each well-known document describes the resource for its own path;
-        the unqualified root keeps the legacy audience for now."""
-        canonical = client.get("/.well-known/oauth-protected-resource/v1/mcp").json()
-        legacy = client.get("/.well-known/oauth-protected-resource/v1/mcp/sse").json()
-        root = client.get("/.well-known/oauth-protected-resource").json()
-        assert canonical["resource"] == mcp_oauth_db.MCP_RESOURCE_URL
-        assert legacy["resource"] == mcp_oauth_db.MCP_LEGACY_RESOURCE_URL
-        assert root["resource"] == mcp_oauth_db.MCP_LEGACY_RESOURCE_URL
-        assert canonical["authorization_servers"]
-        assert legacy["authorization_servers"]
-        for path in (
-            "/.well-known/oauth-protected-resource",
-            "/.well-known/oauth-protected-resource/v1/mcp",
-            "/.well-known/oauth-protected-resource/v1/mcp/sse",
-        ):
-            assert client.head(path).status_code == 200
-
-    def test_authorization_server_metadata(self, client):
-        doc = client.get("/.well-known/oauth-authorization-server").json()
-        assert doc["issuer"]
-        assert "client_registration_endpoint" not in doc  # no DCR/CIMD claimed
-        assert doc["code_challenge_methods_supported"] == ["S256"]
 
     def test_sse_info_advertises_canonical_endpoint_on_legacy_path(self, client):
         """The info route lives on the legacy /sse path but must teach the
@@ -461,7 +430,7 @@ class TestBatchAdmission:
     def test_batch_end_to_end_over_http(self, client, authed):
         response = _post(
             client,
-            "/v1/mcp",
+            "/v1/mcp/",
             [_msg("ping", 1), _msg("ping", 2)],
             **{"mcp-protocol-version": "2025-03-26"},
         )
@@ -535,7 +504,7 @@ class TestBatchAdmission:
     def test_batch_response_stays_array_after_notification_trimmed(self, client, authed):
         response = _post(
             client,
-            "/v1/mcp",
+            "/v1/mcp/",
             [_msg("ping", 1), {"jsonrpc": "2.0", "method": "notifications/initialized"}],
             **{"mcp-protocol-version": "2025-03-26"},
         )
@@ -548,19 +517,19 @@ class TestBatchAdmission:
 
 class TestRateLimitCharging:
     def test_admission_charged_per_message(self, client, authed):
-        _post(client, "/v1/mcp", _msg("ping"))
+        _post(client, "/v1/mcp/", _msg("ping"))
         assert authed.admission.call_count == 1
         authed.admission.reset_mock()
         _post(
             client,
-            "/v1/mcp",
+            "/v1/mcp/",
             [_msg("ping", 1), _msg("ping", 2), _msg("ping", 3)],
             **{"mcp-protocol-version": "2025-03-26"},
         )
         assert authed.admission.call_count == 3
 
     def test_notifications_charged_and_return_202(self, client, authed):
-        response = _post(client, "/v1/mcp", {"jsonrpc": "2.0", "method": "notifications/initialized"})
+        response = _post(client, "/v1/mcp/", {"jsonrpc": "2.0", "method": "notifications/initialized"})
         assert response.status_code == 202
         assert response.content == b""
         assert authed.admission.call_count == 1
@@ -578,7 +547,7 @@ class TestRateLimitCharging:
             patch.object(mcp_transport, "check_rate_limit_context") as write_limiter,
         ):
             for message in bad_messages:
-                response = _post(client, "/v1/mcp", message)
+                response = _post(client, "/v1/mcp/", message)
                 assert response.status_code == 200
         write_limiter.assert_not_called()
 
@@ -588,7 +557,7 @@ class TestRateLimitCharging:
             patch.object(mcp_transport, "authenticate_mcp_request", return_value=auth),
             patch.object(mcp_transport, "execute_tool", return_value=FAKE_SUCCESS["create_memory"]),
         ):
-            _post(client, "/v1/mcp", _tool_call("create_memory", {"content": "x"}))
+            _post(client, "/v1/mcp/", _tool_call("create_memory", {"content": "x"}))
         authed.context_limit.assert_called_once_with(auth.memory_context, "memories:create")
 
     def test_write_bucket_429_returns_iserror_with_retry_hint(self, client, authed):
@@ -602,7 +571,7 @@ class TestRateLimitCharging:
                 side_effect=HTTPException(status_code=429, detail="Rate limit exceeded"),
             ),
         ):
-            response = _post(client, "/v1/mcp", _tool_call("create_memory", {"content": "x"}))
+            response = _post(client, "/v1/mcp/", _tool_call("create_memory", {"content": "x"}))
         assert response.status_code == 200
         result = response.json()["result"]
         assert result["isError"] is True
@@ -624,7 +593,7 @@ class TestRateLimitCharging:
             ),
             caplog.at_level(logging.WARNING),
         ):
-            response = _post(client, "/v1/mcp", _tool_call("create_memory", {"content": "x"}))
+            response = _post(client, "/v1/mcp/", _tool_call("create_memory", {"content": "x"}))
         assert response.status_code == 200
         result = response.json()["result"]
         assert result["isError"] is True
@@ -654,7 +623,7 @@ class TestRateLimitCharging:
             patch.object(mcp_transport, "authenticate_mcp_request", return_value=auth),
             patch.object(mcp_transport, "execute_tool", return_value={"success": True}),
         ):
-            response = _post(client, "/v1/mcp", _tool_call("complete_action_item", {"action_item_id": "ai-1"}))
+            response = _post(client, "/v1/mcp/", _tool_call("complete_action_item", {"action_item_id": "ai-1"}))
         assert response.status_code == 200
         inline_calls = [c.args for c in authed.admission.call_args_list]
         assert ("uid-test", "mcp:sse") in inline_calls
@@ -667,7 +636,7 @@ class TestRateLimitCharging:
             patch.object(mcp_transport, "authenticate_mcp_request", return_value=auth),
             patch.object(mcp_transport, "execute_tool", return_value={"success": True}),
         ):
-            response = _post(client, "/v1/mcp", _tool_call("create_memory", {"content": "x"}))
+            response = _post(client, "/v1/mcp/", _tool_call("create_memory", {"content": "x"}))
         assert response.status_code == 200
         inline_calls = [c.args for c in authed.admission.call_args_list]
         assert ("uid-test", "mcp:sse") in inline_calls
@@ -708,12 +677,12 @@ class TestMalformedJsonRpc:
         assert mcp_transport.handle_mcp_message(auth, {"jsonrpc": "2.0", "method": "notifications/bogus"}) is None
 
     def test_malformed_over_http(self, client, authed):
-        response = _post(client, "/v1/mcp", {"jsonrpc": "1.0", "id": 1, "method": "ping"})
+        response = _post(client, "/v1/mcp/", {"jsonrpc": "1.0", "id": 1, "method": "ping"})
         assert response.status_code == 200
         assert response.json()["error"]["code"] == -32600
 
     def test_nonobject_body_over_http(self, client, authed):
-        response = client.post("/v1/mcp", content='"nope"', headers={"Authorization": "Bearer tok"})
+        response = client.post("/v1/mcp/", content='"nope"', headers={"Authorization": "Bearer tok"})
         assert response.status_code == 200
         assert response.json()["error"]["code"] == -32600
 
@@ -792,7 +761,7 @@ class TestUnknownsAndScope:
     @pytest.mark.parametrize(
         ("path", "metadata_url"),
         [
-            ("/v1/mcp", MCP_PROTECTED_RESOURCE_METADATA_URL),
+            ("/v1/mcp/", MCP_PROTECTED_RESOURCE_METADATA_URL),
             ("/v1/mcp/sse", MCP_LEGACY_PROTECTED_RESOURCE_METADATA_URL),
         ],
     )
@@ -824,7 +793,7 @@ class TestDailyCapAdmission:
             patch.object(mcp_transport, "enforce_daily_cap", side_effect=outage),
             patch.object(mcp_transport, "execute_tool") as execute,
         ):
-            response = _post(client, "/v1/mcp", _tool_call("get_memories"))
+            response = _post(client, "/v1/mcp/", _tool_call("get_memories"))
         assert response.status_code == 503
         assert response.headers["Retry-After"] == "30"
         assert response.json()["detail"] == "usage_unavailable"
@@ -846,7 +815,7 @@ class TestDailyCapAdmission:
             patch.object(mcp_transport, "enforce_daily_cap", side_effect=capped),
             patch.object(mcp_transport, "execute_tool") as execute,
         ):
-            response = _post(client, "/v1/mcp", _tool_call("get_memories"))
+            response = _post(client, "/v1/mcp/", _tool_call("get_memories"))
         assert response.status_code == 200
         result = response.json()["result"]
         assert result["isError"] is True
@@ -978,14 +947,14 @@ class TestToolResultContract:
 
 class TestSseAcceptAndAudiences:
     def test_accept_event_stream_returns_sse_body(self, client, authed):
-        response = _post(client, "/v1/mcp", _msg("ping"), accept="text/event-stream")
+        response = _post(client, "/v1/mcp/", _msg("ping"), accept="text/event-stream")
         assert response.status_code == 200
         assert "text/event-stream" in response.headers["content-type"]
         assert "event: message" in response.text
         assert "data: " in response.text
 
     def test_sse_sets_content_length_without_connection_header(self, client, authed):
-        response = _post(client, "/v1/mcp", _msg("ping"), accept="text/event-stream")
+        response = _post(client, "/v1/mcp/", _msg("ping"), accept="text/event-stream")
         assert response.status_code == 200
         assert response.headers.get("content-type", "").startswith("text/event-stream")
         assert int(response.headers["content-length"]) == len(response.content)
@@ -1015,7 +984,7 @@ class TestSseAcceptAndAudiences:
         with patch.object(mcp_transport, "execute_tool", return_value={"action_items": items}):
             response = _post(
                 gzip_client,
-                "/v1/mcp",
+                "/v1/mcp/",
                 _tool_call("get_action_items", {"limit": 50}),
                 accept="text/event-stream",
                 **{"accept-encoding": accept_encoding},
@@ -1039,7 +1008,7 @@ class TestSseAcceptAndAudiences:
     def test_sse_batch_and_error_set_content_length(self, client, authed):
         batch = _post(
             client,
-            "/v1/mcp",
+            "/v1/mcp/",
             [_msg("ping", 1), _msg("ping", 2)],
             accept="text/event-stream",
             **{"mcp-protocol-version": "2025-03-26"},
@@ -1053,7 +1022,7 @@ class TestSseAcceptAndAudiences:
 
         error_resp = _post(
             client,
-            "/v1/mcp",
+            "/v1/mcp/",
             [_msg("ping", 1)],
             accept="text/event-stream",
             **{"mcp-protocol-version": "2026-07-28"},
@@ -1066,7 +1035,7 @@ class TestSseAcceptAndAudiences:
         assert "error" in json.loads(error_frame[len("data: ") :])
 
     def test_json_default_when_no_sse_accept(self, client, authed):
-        response = _post(client, "/v1/mcp", _msg("ping"))
+        response = _post(client, "/v1/mcp/", _msg("ping"))
         assert "application/json" in response.headers["content-type"]
 
     def test_resource_audience_canonical_equivalence(self):
@@ -1112,7 +1081,7 @@ class TestSseAcceptAndAudiences:
         assert mcp_oauth_db._grant_document_id(uid, client_id, "https://api.omiapi.com/v1/mcp") != expected
         assert mcp_oauth_db._grant_document_id(uid, client_id, "https://api.omiapi.com/v1/mcp/") != expected
 
-    @pytest.mark.parametrize("path", ["/v1/mcp", "/v1/mcp/sse"])
+    @pytest.mark.parametrize("path", ["/v1/mcp/", "/v1/mcp/sse"])
     def test_oauth_validation_uses_canonical_resource_on_both_paths(self, client, path):
         ctx = {
             "uid": "u1",
@@ -1222,7 +1191,7 @@ class TestObservabilityNormalization:
         with caplog.at_level(logging.INFO, logger="utils.mcp_server.transport"):
             response = _post(
                 client,
-                "/v1/mcp",
+                "/v1/mcp/",
                 _tool_call(self.PII_TOOL, {"x": 1}),
                 **{"mcp-protocol-version": self.PII_VERSION},
             )
@@ -1505,7 +1474,9 @@ class TestProfileAndScreenOutputVariants:
             patch.object(other_handlers.screen_activity_db, "get_screen_activity_page") as page_fn,
             patch.object(other_handlers.screen_activity_db, "get_screen_activity_summary") as summary_fn,
         ):
-            response = _post(client, "/v1/mcp", _tool_call("get_screen_activity", {"summary": True, "group_by": "app"}))
+            response = _post(
+                client, "/v1/mcp/", _tool_call("get_screen_activity", {"summary": True, "group_by": "app"})
+            )
         result = response.json()["result"]
         assert result["isError"] is True
         assert result["structuredContent"]["error"]["code"] == "invalid_arguments"
@@ -1568,7 +1539,7 @@ class TestOutputSchemaTimestampFormats:
         moment = datetime(2026, 6, 11, 10, 30, 0, tzinfo=timezone.utc)
         fake = {"conversations": [{"id": "c1", "meta": {"created_at": moment}}]}
         with patch.object(mcp_transport, "execute_tool", return_value=fake):
-            json_response = _post(client, "/v1/mcp", _tool_call("get_conversations"))
+            json_response = _post(client, "/v1/mcp/", _tool_call("get_conversations"))
         result = json_response.json()["result"]
         assert result["structuredContent"]["conversations"][0]["meta"]["created_at"] == "2026-06-11T10:30:00+00:00"
         assert result["content"][0]["text"] == json.dumps(
@@ -1576,7 +1547,7 @@ class TestOutputSchemaTimestampFormats:
         )
 
         with patch.object(mcp_transport, "execute_tool", return_value=fake):
-            sse_response = _post(client, "/v1/mcp", _tool_call("get_conversations"), accept="text/event-stream")
+            sse_response = _post(client, "/v1/mcp/", _tool_call("get_conversations"), accept="text/event-stream")
         frame = next(line for line in sse_response.text.splitlines() if line.startswith("data: "))
         sse_result = json.loads(frame[len("data: ") :])["result"]
         assert sse_result["structuredContent"] == result["structuredContent"]
@@ -1588,7 +1559,7 @@ class TestClientCapabilities2026:
     ``_meta`` object — both official SDKs stamp it on every modern call.
     Notifications are exempt: the spec requirement is on requests."""
 
-    @pytest.mark.parametrize("path", ["/v1/mcp", "/v1/mcp/sse"])
+    @pytest.mark.parametrize("path", ["/v1/mcp/", "/v1/mcp/sse"])
     def test_2026_header_without_capabilities_rejected(self, client, authed, path):
         response = _post(client, path, _msg("tools/list"), **{"mcp-protocol-version": PROTOCOL_VERSION_2026})
         assert response.status_code == 400
@@ -1598,7 +1569,7 @@ class TestClientCapabilities2026:
         assert META_CLIENT_CAPABILITIES in error["message"]
         assert body["id"] == 1
 
-    @pytest.mark.parametrize("path", ["/v1/mcp", "/v1/mcp/sse"])
+    @pytest.mark.parametrize("path", ["/v1/mcp/", "/v1/mcp/sse"])
     @pytest.mark.parametrize("method", ["notifications/initialized", "notifications/cancelled"])
     def test_2026_notification_without_capabilities_accepted(self, client, authed, path, method):
         # Prod regression: a 2026 Go client sends notifications with no id and
@@ -1612,7 +1583,7 @@ class TestClientCapabilities2026:
         assert response.status_code == 202
         assert response.content == b""
 
-    @pytest.mark.parametrize("path", ["/v1/mcp", "/v1/mcp/sse"])
+    @pytest.mark.parametrize("path", ["/v1/mcp/", "/v1/mcp/sse"])
     def test_2026_meta_without_capabilities_rejected(self, client, authed, path):
         message = _msg("tools/list")
         message["params"] = {"_meta": {META_PROTOCOL_VERSION: PROTOCOL_VERSION_2026}}
@@ -1624,7 +1595,7 @@ class TestClientCapabilities2026:
     def test_2026_non_object_capabilities_rejected(self, client, authed, caps):
         message = _msg("tools/list")
         message["params"] = {"_meta": {META_PROTOCOL_VERSION: PROTOCOL_VERSION_2026, META_CLIENT_CAPABILITIES: caps}}
-        response = _post(client, "/v1/mcp", message)
+        response = _post(client, "/v1/mcp/", message)
         assert response.status_code == 400
         assert response.json()["error"]["code"] == -32602
 
@@ -1636,18 +1607,18 @@ class TestClientCapabilities2026:
             message["params"] = {"_meta": meta}
         else:
             message["_meta"] = meta
-        response = _post(client, "/v1/mcp", message)
+        response = _post(client, "/v1/mcp/", message)
         assert response.status_code == 200
         assert response.json()["result"]["resultType"] == "complete"
 
     def test_2026_header_accepts_capabilities_in_meta(self, client, authed):
         message = _msg("tools/list")
         message["params"] = {"_meta": {META_CLIENT_CAPABILITIES: {}}}
-        response = _post(client, "/v1/mcp", message, **{"mcp-protocol-version": PROTOCOL_VERSION_2026})
+        response = _post(client, "/v1/mcp/", message, **{"mcp-protocol-version": PROTOCOL_VERSION_2026})
         assert response.status_code == 200
         assert response.json()["result"]["resultType"] == "complete"
 
-    @pytest.mark.parametrize("path", ["/v1/mcp", "/v1/mcp/sse"])
+    @pytest.mark.parametrize("path", ["/v1/mcp/", "/v1/mcp/sse"])
     @pytest.mark.parametrize("header", [PROTOCOL_VERSION_2026, "2099-01-01"])
     def test_initialize_ignores_protocol_version_header(self, client, authed, path, header):
         # Prod regression 2026-09-25: a client sent ``MCP-Protocol-Version: 2026-07-28``
@@ -1664,12 +1635,12 @@ class TestClientCapabilities2026:
 
     @pytest.mark.parametrize("version", ["2025-11-25", "2025-03-26"])
     def test_handshake_requests_need_no_capabilities(self, client, authed, version):
-        response = _post(client, "/v1/mcp", _msg("tools/list"), **{"mcp-protocol-version": version})
+        response = _post(client, "/v1/mcp/", _msg("tools/list"), **{"mcp-protocol-version": version})
         assert response.status_code == 200
         assert "tools" in response.json()["result"]
 
     def test_undeclared_request_needs_no_capabilities(self, client, authed):
-        response = _post(client, "/v1/mcp", _msg("tools/list"))
+        response = _post(client, "/v1/mcp/", _msg("tools/list"))
         assert response.status_code == 200
         assert "tools" in response.json()["result"]
 
@@ -1707,11 +1678,11 @@ class TestCutoverRequestEnforcement:
             self._seams(),
             patch("utils.mcp_server.auth.enforce_account_cutover_http_access") as enforce,
         ):
-            response = _post(client, "/v1/mcp", _msg("ping"), **{"x-account-generation": "4"})
+            response = _post(client, "/v1/mcp/", _msg("ping"), **{"x-account-generation": "4"})
         assert response.status_code == 200
         enforce.assert_called_once()
         assert enforce.call_args.kwargs["method"] == "POST"
-        assert enforce.call_args.kwargs["path"] == "/v1/mcp"
+        assert enforce.call_args.kwargs["path"] == "/v1/mcp/"
         assert enforce.call_args.kwargs["headers"]["authorization"] == "Bearer tok"
         assert enforce.call_args.kwargs["headers"]["x-account-generation"] == "4"
 
@@ -1752,9 +1723,9 @@ class TestCutoverRequestEnforcement:
             self._seams(),
             patch.object(account_cutover_db, "get_account_cutover_record", return_value=record),
         ):
-            permitted = _post(client, "/v1/mcp", _msg("ping"), **{"x-account-generation": "4"})
-            mismatched = _post(client, "/v1/mcp", _msg("ping"), **{"x-account-generation": "3"})
-            missing = _post(client, "/v1/mcp", _msg("ping"))
+            permitted = _post(client, "/v1/mcp/", _msg("ping"), **{"x-account-generation": "4"})
+            mismatched = _post(client, "/v1/mcp/", _msg("ping"), **{"x-account-generation": "3"})
+            missing = _post(client, "/v1/mcp/", _msg("ping"))
         assert permitted.status_code == 200
         assert mismatched.status_code == 403
         assert mismatched.json()["detail"]["code"] == "account_generation_mismatch"
@@ -1765,7 +1736,7 @@ class TestCutoverRequestEnforcement:
             self._seams(enforce_on=False),
             patch("utils.mcp_server.auth.enforce_account_cutover_http_access") as enforce,
         ):
-            response = _post(client, "/v1/mcp", _msg("ping"))
+            response = _post(client, "/v1/mcp/", _msg("ping"))
         assert response.status_code == 200
         enforce.assert_not_called()
 

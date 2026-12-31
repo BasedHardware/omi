@@ -253,19 +253,19 @@ def test_local_http_success_marker_includes_shared_defaults_and_ignores_failed_p
     try:
         with TestClient(app) as client:
             for method in ('initialize', 'tools/list'):
-                assert client.post('/v1/mcp', json={'jsonrpc': '2.0', 'id': 1, 'method': method}).status_code == 200
+                assert client.post('/v1/mcp/', json={'jsonrpc': '2.0', 'id': 1, 'method': method}).status_code == 200
             request = {
                 'jsonrpc': '2.0',
                 'id': 2,
                 'method': 'tools/call',
                 'params': {'name': 'get_memories', 'arguments': {}},
             }
-            failed = client.post('/v1/mcp', json=request)
+            failed = client.post('/v1/mcp/', json=request)
             assert failed.status_code == 200
             assert failed.json()['result']['isError'] is True
             assert rolled == []
-            assert client.post('/v1/mcp', json=request).status_code == 200
-            assert client.post('/v1/mcp', json=request).status_code == 200
+            assert client.post('/v1/mcp/', json=request).status_code == 200
+            assert client.post('/v1/mcp/', json=request).status_code == 200
         # MCP-RAW-100: two successes reach the daily rollup; no raw event is captured.
         assert not any(call.kwargs['event'] == analytics.MCP_TOOL_USE_SUCCEEDED for call in fake.capture.call_args_list)
         assert len(rolled) == 2

@@ -10,7 +10,7 @@ from pydantic.json_schema import JsonSchemaValue
 from typing_extensions import TypeAliasType
 
 from models.action_item import EvidenceRef, TaskChangePayload, TaskCreatePayload, TaskStatus
-from models.task_intelligence import StableId, TaskWorkflowMode
+from models.task_intelligence import StableId
 from models.task_due import ReminderOrigin
 
 
@@ -42,12 +42,6 @@ class SummaryTaskReference(BaseModel):
     conversation_id: StableId
     action_item_index: int = Field(ge=0)
     expected_description: str = Field(min_length=1, max_length=4096)
-
-
-class CandidateAcceptanceRequest(BaseModel):
-    model_config = ConfigDict(extra='forbid')
-
-    summary_item: Optional[SummaryTaskReference] = None
 
 
 class WorkstreamProposal(BaseModel):
@@ -388,34 +382,10 @@ class CandidateResolutionReceipt(BaseModel):
     resolved_at: datetime
 
 
-class CandidateMigrationReport(BaseModel):
-    model_config = ConfigDict(extra='forbid', frozen=True)
-
-    workflow_mode: TaskWorkflowMode
-    account_generation: int = Field(ge=0)
-    dry_run: bool
-    scanned: int = Field(ge=0)
-    created: int = Field(ge=0)
-    reconciled: int = Field(ge=0)
-    unchanged: int = Field(ge=0)
-    failed: int = Field(ge=0)
-    failure_ids: list[StableId]
-    checkpoint: Optional[StableId] = None
-
-
-class CandidateMigrationRequest(BaseModel):
-    model_config = ConfigDict(extra='forbid')
-
-    after_id: Optional[StableId] = None
-    limit: int = Field(default=500, ge=1, le=500)
-
-
 __all__ = [
     'CandidateAction',
     'CandidateCompatibilityMetadata',
     'CandidateCreate',
-    'CandidateMigrationReport',
-    'CandidateMigrationRequest',
     'CandidateRecord',
     'CandidateResolutionReceipt',
     'CandidateResolutionRequest',

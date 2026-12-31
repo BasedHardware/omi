@@ -4,7 +4,7 @@ Hosted MCP Server via Streamable HTTP Transport
 Thin FastAPI surface for the hosted MCP server. The canonical endpoint is
 ``/v1/mcp``; ``/v1/mcp/`` is the same canonical route (no slash redirect) and
 ``/v1/mcp/sse`` remains a permanent alias for released clients.
-Protocol dispatch, tools, auth, OAuth, and discovery documents live under
+Protocol dispatch, tools, auth and OAuth live under
 ``utils/mcp_server/`` — this module only binds routes and re-exports the
 public seams existing tests and integrations rely on.
 """
@@ -29,7 +29,6 @@ import database.vector_db as vector_db
 import database.x_posts as x_posts_db
 from database._client import db
 from utils.mcp_analytics import schedule_mcp_tool_call  # noqa: F401 — compat re-export
-from utils.mcp_server import metadata as _metadata
 from utils.mcp_server import oauth as _oauth
 from utils.mcp_server import transport as _transport
 from utils.mcp_server.versions import PROTOCOL_VERSION_2026
@@ -104,7 +103,6 @@ def _path_kind(request: Request) -> str:
     return "canonical" if request.url.path.rstrip("/") == "/v1/mcp" else "legacy_sse"
 
 
-@router.post("/v1/mcp", tags=["mcp"], response_class=Response)
 @router.post("/v1/mcp/", tags=["mcp"], response_class=Response, include_in_schema=False)
 @router.post("/v1/mcp/sse", tags=["mcp"], response_class=Response)
 async def mcp_streamable_http(
@@ -116,7 +114,7 @@ async def mcp_streamable_http(
     """
     Streamable HTTP Transport endpoint for MCP clients.
 
-    Canonical path ``/v1/mcp`` and permanent alias ``/v1/mcp/sse`` share one
+    The trailing-slash path ``/v1/mcp/`` and permanent alias ``/v1/mcp/sse`` share one
     stateless implementation in ``utils.mcp_server.transport``.
     """
     return await _transport.handle_post_request(request, authorization, path_kind=_path_kind(request))
@@ -153,36 +151,6 @@ def mcp_delete_session(
 ):
     """Delete/terminate an MCP session (stateless: always 204 when authed)."""
     return _transport.handle_delete(authorization, path_kind=_path_kind(request), request=request)
-
-
-@router.get("/.well-known/oauth-protected-resource", tags=["mcp"])
-@router.get("/.well-known/oauth-protected-resource/v1/mcp", tags=["mcp"])
-@router.get("/.well-known/oauth-protected-resource/v1/mcp/sse", tags=["mcp"])
-def oauth_protected_resource_metadata(request: Request):
-    """Per-path RFC 9728 document: the unqualified root keeps describing the
-    legacy ``/v1/mcp/sse`` resource until canonical OAuth clients roll out."""
-    if request.url.path.rstrip("/").endswith("/v1/mcp"):
-        resource = mcp_oauth_db.MCP_RESOURCE_URL
-    else:
-        resource = mcp_oauth_db.MCP_LEGACY_RESOURCE_URL
-    return _metadata.protected_resource_document(resource)
-
-
-@router.head("/.well-known/oauth-protected-resource", tags=["mcp"])
-@router.head("/.well-known/oauth-protected-resource/v1/mcp", tags=["mcp"])
-@router.head("/.well-known/oauth-protected-resource/v1/mcp/sse", tags=["mcp"])
-def oauth_protected_resource_metadata_head():
-    return Response(status_code=200)
-
-
-@router.get("/.well-known/oauth-authorization-server", tags=["mcp"])
-def oauth_authorization_server_metadata():
-    return _metadata.authorization_server_document()
-
-
-@router.head("/.well-known/oauth-authorization-server", tags=["mcp"])
-def oauth_authorization_server_metadata_head():
-    return Response(status_code=200)
 
 
 @router.get("/.well-known/openai-apps-challenge", tags=["mcp"])

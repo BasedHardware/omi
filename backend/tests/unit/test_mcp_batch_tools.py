@@ -1425,8 +1425,8 @@ class TestBatchResponseBudgetOverHttp:
                 side_effect=_batch_fetch(rows),
             ),
         ):
-            plain = client.post("/v1/mcp", json=body)
-            framed = client.post("/v1/mcp", json=body, headers={"Accept": "text/event-stream"})
+            plain = client.post("/v1/mcp/", json=body)
+            framed = client.post("/v1/mcp/", json=body, headers={"Accept": "text/event-stream"})
         assert plain.status_code == 200
         assert len(plain.text) <= MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS
         assert len(framed.text) <= MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS

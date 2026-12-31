@@ -682,7 +682,6 @@ tests/unit/external_oauth/test_admission.py	3.5
 tests/unit/test_live_stt_restart_burst_sim.py	3.5
 tests/unit/test_translation_optimization.py	3.5
 tests/unit/test_tts_synthesis.py	3.5
-tests/unit/test_summary_task_promotion.py	3.5
 tests/unit/test_pusher_audio_projection.py	3.5
 tests/unit/test_batch_pipeline_flight.py	3.5
 tests/unit/test_conversations_v3_settled_cards.py	3.5
@@ -1036,7 +1035,6 @@ tests/unit/test_feedback_media_consumers.py	2.6
 tests/unit/test_summary_repair_limits.py	2.6
 tests/unit/test_sync_donor_live_dedupe.py	2.6
 tests/unit/test_beta_client_marker.py	2.6
-tests/unit/test_signed_beta_promotion.py	2.6
 tests/unit/test_server_batch_first_run_live_words.py	2.6
 tests/unit/test_soniox_ack_association.py	2.6
 tests/unit/test_backlog_release_prod_config.py	2.6

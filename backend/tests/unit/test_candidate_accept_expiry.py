@@ -4,13 +4,10 @@ from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from unittest.mock import Mock
 
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 import pytest
 
 from database import _client, candidates, workstreams
 from models.candidate import CandidateRecord
-from routers import candidates as router
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils.task_intelligence import candidate_service
 
@@ -87,28 +84,23 @@ def harness(monkeypatch):
         monkeypatch.setattr(candidate_service, name, effect)
         effects.append(effect)
     monkeypatch.setattr(candidate_service, '_workstream_resolver', workstreams.resolve_workstream_candidate)
-    app = FastAPI()
-    app.include_router(router.router)
-    app.dependency_overrides[router.auth.get_current_user_uid] = lambda: UID
-    with TestClient(app) as client:
-        yield db, client, effects
+    return db, effects
 
 
-def accept(client):
-    return client.post('/v1/candidates/candidate-1/accept', headers={'X-Account-Generation': '3'})
+def accept(uid):
+    return candidate_service.accept_candidate(uid, 'candidate-1', account_generation=3)
 
 
 @pytest.mark.parametrize('kind', ['create', 'update', 'complete', 'cancel', 'supersede', 'workstream'])
 @pytest.mark.parametrize('legacy', [False, True])
 @pytest.mark.parametrize('age', [timedelta(0), timedelta(days=10)])
 def test_expired_accept_conflicts_without_any_writes_or_delivery(harness, kind, legacy, age):
-    db, client, effects = harness
+    db, effects = harness
     candidate = record(kind, deadline=NOW - age, legacy=legacy)
     db.rows[('users', UID, 'candidates', candidate.candidate_id)] = candidate.model_dump(mode='python')
     before = deepcopy(db.rows)
-    response = accept(client)
-    assert response.status_code == 409, response.text
-    assert response.json()['detail'] == 'Candidate suggestion has expired'
+    with pytest.raises(candidates.CandidateConflictError, match='Candidate suggestion has expired'):
+        accept(UID)
     assert db.rows == before
     for effect in effects:
         effect.assert_not_called()
@@ -117,29 +109,26 @@ def test_expired_accept_conflicts_without_any_writes_or_delivery(harness, kind, 
 @pytest.mark.parametrize('kind', ['create', 'workstream'])
 @pytest.mark.parametrize('legacy', [False, True])
 def test_live_accept_and_old_successful_replay_keep_the_same_receipt(harness, monkeypatch, kind, legacy):
-    db, client, _ = harness
+    db, _ = harness
     candidate = record(kind, deadline=NOW + timedelta(microseconds=1), legacy=legacy)
     db.rows[('users', UID, 'candidates', candidate.candidate_id)] = candidate.model_dump(mode='python')
-    first = accept(client)
-    assert first.status_code == 200, first.text
-    assert first.json()['newly_resolved'] is True
+    first = accept(UID)
+    assert first.newly_resolved is True
     monkeypatch.setattr(Clock, 'now', classmethod(lambda cls, tz=None: NOW + timedelta(days=30)))
     before = deepcopy(db.rows)
-    replay = accept(client)
-    assert replay.status_code == 200, replay.text
-    assert replay.json()['newly_resolved'] is False
-    assert replay.json()['receipt_id'] == first.json()['receipt_id']
-    assert replay.json()['task_id'] == first.json()['task_id']
+    replay = accept(UID)
+    assert replay.newly_resolved is False
+    assert replay.receipt_id == first.receipt_id
+    assert replay.task_id == first.task_id
     assert db.rows == before
 
 
 @pytest.mark.parametrize('kind', ['create', 'workstream'])
 def test_generation_fence_precedes_expiry(harness, kind):
-    db, client, _ = harness
+    db, _ = harness
     candidate = record(kind).model_copy(update={'account_generation': 2})
     db.rows[('users', UID, 'candidates', candidate.candidate_id)] = candidate.model_dump(mode='python')
     before = deepcopy(db.rows)
-    response = accept(client)
-    assert response.status_code == 409
-    assert response.json()['detail'] == 'Account generation mismatch'
+    with pytest.raises(candidates.CandidateGenerationMismatchError):
+        accept(UID)
     assert db.rows == before
