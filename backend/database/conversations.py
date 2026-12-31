@@ -1188,7 +1188,13 @@ def _stage_notes_identity(transaction, user_ref, write_data, existing, *, defer=
         decode_segments=_decode_transcript_segments_strict,
         decode_receipt=decode_manual_speaker_assignments,
         encode=lambda data, owner, level: _prepare_conversation_for_write(
-            data, owner, level, conversation_id=write_data.get('id'), allow_offload=False
+            data,
+            owner,
+            level,
+            conversation_id=write_data.get('id'),
+            allow_offload=False,
+            conversation_state={**(existing or {}), **write_data},
+            home_list_context=write_data,
         ),
     )
 
@@ -4847,6 +4853,7 @@ def migrate_conversations_level_batch(uid: str, conversation_ids: List[str], tar
                 target_level,
                 preserve_transcript_identity=bool(current.get('has_transcript_corrections')),
                 conversation_id=doc_snapshot.reference.id,
+                conversation_state=current,
             )
             guard_match_score_size(prepared, current, getattr(doc_snapshot.reference, 'path', None))
             if had_match_scores and match_scores.FIELD not in prepared:

@@ -101,3 +101,40 @@ def test_overflow_coalesces_scans_and_fences_loss_of_coverage(monkeypatch):
     client.window = [Doc(str(i), dict(started_at=AT)) for i in range(129)]
     with pytest.raises(Conflict, match='source_changed'):
         intervals.check_builder_evidence('owner', {'card': {'_v3_evidence': probe}}, client, Mock())
+
+
+def test_notes_identity_and_level_migration_preserve_sync_revision(monkeypatch):
+    from database import conversations as conversations_db
+
+    existing = {
+        'id': 'card-1',
+        'data_protection_level': 'standard',
+        'sync_content_revision': 3,
+        'sync_live_target': True,
+        'record_lane_owner': 'batch_live_v1',
+        'visibility': 'private',
+        'status': 'completed',
+    }
+    segments = [{'id': 's1', 'text': 'hello', 'start': 0.0, 'end': 1.0, 'speaker_id': 0}]
+
+    # F2: _stage_notes_identity encode callback must preserve sync_content_revision and live metadata.
+    captured = {}
+
+    def fake_stage(transaction, user_ref, write_data, current, *, decode_segments, decode_receipt, encode):
+        captured.update(encode({'transcript_segments': segments}, 'owner', 'standard'))
+
+    monkeypatch.setattr(conversations_db, 'stage_notes_identity', fake_stage)
+    getattr(conversations_db, '_stage_notes_identity')(Mock(), Mock(), dict(existing), existing)
+    assert captured['has_sync_speech'] is False
+    assert captured['has_sync_speech_revision'] == 3
+
+    # F3: migrate_conversations_level_batch must pass conversation_state=current.
+    prepared = getattr(conversations_db, '_prepare_conversation_for_write')(
+        {'data_protection_level': 'enhanced', 'transcript_segments': segments},
+        'owner',
+        'enhanced',
+        conversation_id='card-1',
+        conversation_state=existing,
+    )
+    assert prepared['has_sync_speech'] is False
+    assert prepared['has_sync_speech_revision'] == 3

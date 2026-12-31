@@ -52,8 +52,43 @@ def test_home_reuses_source_and_claimant_marker_only_until_reload(pair):
     views = media.page_views(uid, [compact], budget, reload, prefetched={'markers': media.has_markers(uid)})
     assert views == {'card': None}
     # Previously 10 before reload (including the marker probe), then four fresh reads.
-    assert (reads, delta_reads(before).reads) == ([7], 11)
-    assert budget.docs_scanned == 11
+    # Only positive tombstones are reused; unmarked source IDs are rechecked in visible_cards.
+    assert (reads, delta_reads(before).reads) == ([8], 12)
+    assert budget.docs_scanned == 12
+
+
+def test_home_rechecks_unmarked_neighbor_deleted_before_visible_cards(pair, monkeypatch):
+    arm = pair.old
+    uid = arm.user.id
+    markers = arm.user.collection('deleted_conversations')
+    markers.document('unrelated').set({'id': 'unrelated'})
+    source = arm.coll.document('source')
+    source.set(
+        recording(
+            'source',
+            DAY,
+            3,
+            claims=[span(0, 22, 'card'), span(0, 22, 'neighbor')],
+        )
+    )
+    card = _card()
+    compact = dict(card)
+    compact.pop('transcript_segments')
+
+    real_visible = media.visible_cards
+
+    def delete_neighbor_before_visible(*args, **kwargs):
+        markers.document('neighbor').set({'id': 'neighbor'})
+        return real_visible(*args, **kwargs)
+
+    monkeypatch.setattr(media, 'visible_cards', delete_neighbor_before_visible)
+    # Give card an existing own cut so it enters visible_cards while neighbor starts unmarked.
+    compact['deleted_spans'] = [span(0, 1, 'earlier')]
+    card['deleted_spans'] = [span(0, 1, 'earlier')]
+    budget = ListReadBudget(deadline_monotonic=time.monotonic() + 10)
+    views = media.page_views(uid, [compact], budget, lambda ids: [card], prefetched={'markers': media.has_markers(uid)})
+    # Neighbor's full-card claim is now marked deleted, so card's speech must not be shown.
+    assert views['card'] is None
 
 
 @pytest.mark.asyncio

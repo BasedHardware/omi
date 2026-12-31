@@ -1174,7 +1174,7 @@ def visible_cards(
         wanted = set[str]().union(*(_ids(row.get('v3_recording_ids')) for row in rows))
         # What was merged into a card or its recordings. The owner's view does not ask.
         wanted.update(*(_ids(_merged_from(row)) for row in rows if not owner))
-        checked = dict(checked_markers or {})
+        checked = {cid: True for cid, gone in (checked_markers or {}).items() if gone}
         while wanted := wanted - sources.keys():
             reused = wanted.intersection(listed_sources or {})
             try:
@@ -1409,7 +1409,7 @@ def page_views(uid, rows, budget, load, *, capture=False, prefetched=None):
         budget=budget,
         copy_sources=copy_sources,
         listed_sources=listed_sources,
-        checked_markers={cid: cid in marked for cid in checked},
+        checked_markers={cid: True for cid in marked},
     ):
         views[view['id']] = view
     for row in affected:
