@@ -44,7 +44,6 @@ from fastapi import (
     Depends,
     Header,
     HTTPException,
-    Query,
     Request,
     UploadFile,
     File,
@@ -57,7 +56,6 @@ from multipart.multipart import shutil
 from pydantic import BaseModel
 
 import database.chat as chat_db
-from database.account_deletion_marker import account_deletion_blocks_user_work
 import database.notifications as notification_db
 from utils.chat_screen_text import drop_screen_text
 from utils.chat_session_target import resolve_chat_target
@@ -70,12 +68,8 @@ from models.chat import (
     ResponseMessage,
     FileChat,
     RateMessageRequest,
-    ShareChatMessagesRequest,
-    DeviceToolResultRequest,
-    DeviceToolResultResponse,
 )
 from utils.apps import get_available_app_by_id
-from utils.device_tools import UnknownDeviceToolCall, store_device_tool_result
 from utils.conversation_helpers import extract_memory_ids
 from utils.chat import (
     acquire_chat_session,
@@ -103,14 +97,13 @@ from config.stt_provider_policy import MODULATE_PROVIDER, STTServingSurface, pro
 from utils.stt.outcomes import TranscriptionFailure, bounded_provider, failure_from_exception
 from utils.observability.transcription import TranscriptionAttempt
 from utils.llm.goals import extract_and_update_goal_progress
-from database.redis_db import try_acquire_goal_extraction_lock, check_rate_limit, store_chat_share, get_chat_share
+from database.redis_db import try_acquire_goal_extraction_lock, check_rate_limit
 from database.users import set_chat_message_rating_score
 from utils.chat_rating_triage import extract_rating_triage_fields
 from utils.feedback import record_chat_message_feedback
 from utils.rate_limit_config import get_effective_limit, RATE_LIMIT_SHADOW
 from utils.llm.gateway_client import CHAT_AGENT_ROUTE_DIRECT, get_chat_agent_route
 from utils.subscription import enforce_chat_quota
-from utils import share_links
 from utils.other import chat_file_thumbnails, endpoints as auth, storage
 from utils.other.chat_file import (
     FileChatTool,
@@ -128,7 +121,6 @@ from utils.multipart import (
 )
 from utils.retrieval.graph import execute_chat_stream
 from utils.llm.usage_tracker import set_usage_context, reset_usage_context, Features
-from utils.users import get_user_display_name
 from utils.log_sanitizer import sanitize_pii
 from utils.chat_followup import followup_content_blocks
 from utils.observability import submit_langsmith_feedback
@@ -193,30 +185,8 @@ def _transcription_http_error(failure: TranscriptionFailure, error: BaseExceptio
     return HTTPException(status_code=failure.status_code, detail=failure.as_detail())
 
 
-class MessageReportResponse(BaseModel):
-    message: str
-
-
 class ChatRatingResponse(BaseModel):
     status: str
-
-
-class ShareChatMessagesResponse(BaseModel):
-    url: str
-    token: str
-
-
-class SharedChatMessage(BaseModel):
-    id: str
-    text: str
-    sender: str
-    created_at: Optional[str] = None
-
-
-class SharedChatMessagesResponse(BaseModel):
-    sender_name: str
-    messages: List[SharedChatMessage] = []
-    count: int
 
 
 def _parse_context_keywords(raw: Optional[str]) -> List[str]:
@@ -275,55 +245,6 @@ def send_message(
     )
 
 
-@router.post('/v2/messages/device-tool/{call_id}/result', tags=['chat'], response_model=DeviceToolResultResponse)
-def submit_device_tool_result(
-    call_id: str,
-    data: DeviceToolResultRequest,
-    uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "chat:device_tool_result")),
-):
-    """Deliver a client's result for an in-flight device tool call.
-
-    The awaiting tool coroutine may be on a different worker than this request,
-    so the result is handed over through Redis rather than an in-process future.
-    The key is scoped by uid, so one user cannot answer another user's call.
-
-    A result is only accepted for a call that is actually in flight for this uid.
-    Without that check the endpoint is a write primitive: an authenticated caller
-    could invent call ids and park an oversized value in shared Redis for each
-    one, at the full rate limit, for the length of the TTL.
-    """
-    if not call_id or len(call_id) > 100:
-        raise HTTPException(status_code=400, detail='Invalid call_id')
-
-    try:
-        store_device_tool_result(uid, call_id, data.result)
-    except ValueError:
-        raise HTTPException(status_code=413, detail='Device tool result too large')
-    except UnknownDeviceToolCall:
-        # 404 rather than 409: to a caller that never made this call, it does not
-        # exist. The same answer covers an expired call and an invented one, so
-        # this cannot be used to probe which calls are in flight.
-        raise HTTPException(status_code=404, detail='No such in-flight device tool call')
-    # Whether a coroutine was still waiting is deliberately not reported: it
-    # would let a caller probe which calls are in flight, and a late result is
-    # harmless because the tool has already returned its timeout.
-    return {'status': 'accepted'}
-
-
-@router.post('/v2/messages/{message_id}/report', tags=['chat'], response_model=MessageReportResponse)
-def report_message(message_id: str, uid: str = Depends(auth.get_current_user_uid)):
-    result = chat_db.get_message(uid, message_id)
-    if result is None:
-        raise HTTPException(status_code=404, detail='Message not found')
-    message, msg_doc_id = result
-    if message.sender != 'ai':
-        raise HTTPException(status_code=400, detail='Only AI messages can be reported')
-    if message.reported:
-        raise HTTPException(status_code=400, detail='Message already reported')
-    chat_db.report_message(uid, msg_doc_id)
-    return {'message': 'Message reported'}
-
-
 @router.delete('/v2/messages', tags=['chat'], response_model=Message)
 def clear_chat_messages(
     app_id: Optional[str] = None,
@@ -368,57 +289,6 @@ def create_initial_message(
 ):
     compat_app_id = app_id or plugin_id
     return initial_message_util(uid, compat_app_id)
-
-
-@router.get('/v2/messages', response_model=List[Message], tags=['chat'])
-def get_messages(
-    plugin_id: Optional[str] = None,
-    app_id: Optional[str] = None,
-    chat_session_id: Optional[str] = None,
-    limit: int = Query(100, ge=1, le=1000),
-    offset: int = Query(0, ge=0),
-    uid: str = Depends(auth.get_current_user_uid),
-    conversation_id: str | None = None,
-):
-    chat_session_id = _conversation_chat_session_id(conversation_id, chat_session_id)
-    compat_app_id = app_id or plugin_id
-    if compat_app_id in ['null', '']:
-        compat_app_id = None
-
-    target = resolve_chat_target(uid, compat_app_id, chat_session_id)
-    compat_app_id = target.app_id
-    chat_session_id = target.session_id
-
-    messages = chat_db.get_messages(
-        uid,
-        limit=limit,
-        offset=offset,
-        include_conversations=True,
-        app_id=compat_app_id,
-        chat_session_id=chat_session_id,
-    )
-    logger.info(f'get_messages {len(messages)} {compat_app_id}')
-
-    # Debug: Check for messages with ratings
-    rated_messages = [m for m in messages if m.get('rating') is not None]
-    if rated_messages:
-        logger.info(f'📊 Messages with ratings: {len(rated_messages)}')
-        for m in rated_messages[:5]:  # Show first 5
-            logger.info(f"  - Message {m.get('id')}: rating={m.get('rating')}")
-
-    if not messages:
-        return []
-    # FastAPI validates the response against Message, so one malformed/legacy stored row would
-    # 500 the whole page; skip bad rows the same way the send path does.
-    return Message.deserialize_many_safe(
-        chat_file_thumbnails.sign_message_chat_thumbnails(uid, messages),
-        on_error=lambda record, exc: logger.warning(
-            'Skipping malformed chat message %s for uid=%s: %s',
-            record.get('id') if isinstance(record, dict) else None,
-            uid,
-            type(exc).__name__,
-        ),
-    )
 
 
 @router.post(
@@ -1868,74 +1738,3 @@ def rate_message(
         logger.error(f"LangSmith feedback submission error (non-fatal): {e}")
 
     return {'status': 'ok'}
-
-
-# MARK: - Chat Sharing
-
-
-@router.post('/v2/messages/share', tags=['chat'], response_model=ShareChatMessagesResponse)
-def share_chat_messages(
-    data: ShareChatMessagesRequest,
-    uid: str = Depends(auth.get_current_user_uid),
-):
-    """Create a shareable link for chat messages."""
-    message_ids = data.message_ids
-    if not message_ids:
-        raise HTTPException(status_code=400, detail='No message IDs provided')
-
-    # Validate messages belong to user
-    for mid in message_ids:
-        msg = chat_db.get_message(uid, mid)
-        if not msg:
-            raise HTTPException(status_code=404, detail=f'Message {mid} not found')
-
-    display_name = get_user_display_name(uid)
-    token = uuid.uuid4().hex
-    result = store_chat_share(token, uid, display_name, message_ids)
-    if result is None:
-        raise HTTPException(status_code=500, detail='Failed to create share link')
-
-    return {"url": share_links.build_share_url(f"/chat/{token}"), "token": token}
-
-
-@router.get('/v2/messages/shared/{token}', tags=['chat'], response_model=SharedChatMessagesResponse)
-def get_shared_chat_messages(token: str):
-    """Public endpoint — get shared chat messages (no auth required)."""
-    share_data = get_chat_share(token)
-    if not share_data:
-        raise HTTPException(status_code=404, detail='Share link expired or not found')
-
-    sender_uid = share_data['uid']
-    message_ids = share_data['message_ids']
-
-    try:
-        if account_deletion_blocks_user_work(sender_uid):
-            raise HTTPException(status_code=404, detail='Share link expired or not found')
-        found = [chat_db.get_message(sender_uid, mid, public=True) for mid in message_ids]
-    except HTTPException:
-        raise
-    except chat_db.SourceRemoved as exc:
-        # Hide the whole share: the messages around that answer can repeat what it said.
-        raise HTTPException(status_code=404, detail='Share link expired or not found') from exc
-    except Exception as exc:
-        logger.warning('shared chat unavailable error_type=%s', type(exc).__name__)
-        raise HTTPException(status_code=503, detail='Shared chat unavailable') from exc
-
-    messages = []
-    for msg_result in found:
-        if msg_result:
-            message, _ = msg_result
-            messages.append(
-                {
-                    "id": message.id,
-                    "text": message.text,
-                    "sender": message.sender,
-                    "created_at": message.created_at.isoformat() if message.created_at else None,
-                }
-            )
-
-    return {
-        "sender_name": share_data['display_name'],
-        "messages": messages,
-        "count": len(messages),
-    }

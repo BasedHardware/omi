@@ -11,7 +11,7 @@ from utils.generated_compute import require_generated_compute
 import logging
 from typing import Any, Callable, List, cast
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 import database.chat as chat_db
@@ -25,7 +25,6 @@ from models.chat_session import (
     DeleteMessagesResponse,
     GenerateTitleResponse,
     InitialMessageResponse,
-    SaveMessageResponse,
 )
 from models.shared import StatusResponse
 from utils.chat import initial_message_util
@@ -34,9 +33,6 @@ from utils.llm.clients import get_llm
 from utils.llm.usage_tracker import Features, track_usage
 from utils.other import chat_file_thumbnails, endpoints as auth
 from utils.other.chat_file import delete_session_files
-from utils.product_metrics import record_product_event
-from utils import feature_activity
-from config.on_demand_gates import CHAT
 
 logger = logging.getLogger(__name__)
 
@@ -61,21 +57,6 @@ class CreateChatSessionRequest(BaseModel):
 class UpdateChatSessionRequest(BaseModel):
     title: str | None = Field(None, max_length=500)
     starred: bool | None = None
-
-
-class SaveMessageRequest(BaseModel):
-    text: str = Field(..., min_length=1, max_length=100000)
-    sender: str = Field(..., pattern=r'^(human|ai)$')
-    app_id: str | None = Field(None, max_length=200)
-    session_id: str | None = Field(None, max_length=200)
-    metadata: str | None = None
-    content_blocks: list[dict[str, Any]] | None = Field(
-        None,
-        description='First-class structured chat content; message text remains the required fallback.',
-    )
-    client_message_id: str | None = Field(None, pattern=r'^[A-Za-z0-9_-]{1,128}$')
-    message_source: str = Field('desktop_chat', pattern=r'^(desktop_chat|realtime_voice)$')
-    journal_revision: int | None = Field(None, ge=1, le=9_007_199_254_740_991)
 
 
 # Client `surface` values -> ledger surfaces. The client resolves 'notification'
@@ -183,35 +164,6 @@ def delete_chat_session(
 # Uses /v2/desktop/messages to avoid conflict with chat.py's /v2/messages
 # (chat.py POST streams AI responses; these are persistence-only)
 # ============================================================================
-
-
-@router.post('/v2/desktop/messages', tags=['chat-sessions'], response_model=SaveMessageResponse)
-def save_message(
-    request: SaveMessageRequest,
-    http_request: Request,
-    x_app_platform: str | None = Header(None),
-    uid: str = Depends(auth.get_current_user_uid),
-):
-    try:
-        saved = chat_db.save_message(
-            uid,
-            text=request.text,
-            sender=request.sender,
-            app_id=request.app_id,
-            session_id=request.session_id,
-            metadata=request.metadata,
-            content_blocks=request.content_blocks,
-            client_message_id=request.client_message_id,
-            message_source=request.message_source,
-            journal_revision=request.journal_revision,
-        )
-    except chat_db.ClientMessageIdPayloadConflict as exc:
-        record_product_event('chat_message_sent', request=http_request, uid=uid, outcome='error')
-        raise HTTPException(status_code=409, detail='client_message_id payload conflict') from exc
-    record_product_event('chat_message_sent', request=http_request, uid=uid, outcome='ok')
-    if request.sender == 'human':
-        feature_activity.note(uid, CHAT)
-    return saved
 
 
 @router.get('/v2/desktop/messages', tags=['chat-sessions'], response_model=list[Message])

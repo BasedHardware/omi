@@ -360,49 +360,6 @@ class TestRouterResponseSigning:
         finally:
             harness.cleanup(saved)
 
-    def test_v2_messages_signs_thumbnails_on_read(self):
-        from tests.unit import _chat_router_test_harness as harness
-        from tests.unit.test_chat_file_upload_picked_name import _make_chat_client
-
-        client, chat_mod, saved = _make_chat_client()
-        try:
-            now = datetime.datetime.now(datetime.timezone.utc)
-            raw_messages = [
-                {
-                    'id': 'm1',
-                    'text': 'look',
-                    'created_at': now,
-                    'sender': 'human',
-                    'type': 'text',
-                    'files_id': ['f1'],
-                    'files': [
-                        {
-                            'id': 'f1',
-                            'name': 'pic.png',
-                            'mime_type': 'image/png',
-                            'openai_file_id': 'file-1',
-                            'thumbnail': 'test-uid/pic_thumb.png',
-                            'created_at': now,
-                        }
-                    ],
-                }
-            ]
-            chat_mod.chat_db.get_messages = MagicMock(return_value=raw_messages)
-            chat_mod.chat_file_thumbnails.sign_message_chat_thumbnails = MagicMock(
-                side_effect=lambda uid, msgs: [
-                    {**m, 'files': [{**f, 'thumbnail': 'https://signed.example/read'} for f in m['files']]}
-                    for m in msgs
-                ]
-            )
-
-            resp = client.get('/v2/messages')
-            assert resp.status_code == 200
-            body = resp.json()
-            assert body[0]['files'][0]['thumbnail'] == 'https://signed.example/read'
-            chat_mod.chat_file_thumbnails.sign_message_chat_thumbnails.assert_called_once()
-        finally:
-            harness.cleanup(saved)
-
     def test_chat_video_route_returns_signed_thumbnail(self, monkeypatch):
         from fastapi import FastAPI
         from fastapi.testclient import TestClient

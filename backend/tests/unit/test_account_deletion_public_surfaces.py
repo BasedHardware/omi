@@ -5,23 +5,7 @@ from unittest.mock import Mock
 import pytest
 from fastapi import HTTPException
 
-from routers import action_items, chat, screen_frames, users
-
-
-def test_pending_owner_cannot_read_an_existing_shared_chat_link(monkeypatch):
-    monkeypatch.setattr(
-        chat,
-        'get_chat_share',
-        lambda _token: {'uid': 'owner', 'message_ids': ['message-1'], 'display_name': 'Owner'},
-    )
-    monkeypatch.setattr(chat, 'account_deletion_blocks_user_work', lambda _uid: True)
-    monkeypatch.setattr(chat.chat_db, 'get_message', Mock())
-
-    with pytest.raises(HTTPException) as error:
-        chat.get_shared_chat_messages('share-token')
-
-    assert error.value.status_code == 404
-    chat.chat_db.get_message.assert_not_called()
+from routers import action_items, screen_frames, users
 
 
 def test_pending_owner_cannot_read_an_existing_shared_daily_summary(monkeypatch):

@@ -276,6 +276,27 @@ def _deployed_operations():
     }
 
 
+def test_chat_data_operations_are_absent_and_sibling_routes_remain():
+    operations = _deployed_operations()
+    retired = {
+        ('GET', '/v2/messages'),
+        ('GET', '/v2/messages/shared/{token}'),
+        ('POST', '/v1/chat-first/blocks/validate'),
+        ('POST', '/v1/chat/deferrals'),
+        ('POST', '/v1/chat/materialize-prompts'),
+        ('POST', '/v2/chat/materialize-prompts'),
+        ('POST', '/v2/desktop/messages'),
+        ('POST', '/v2/messages/device-tool/{call_id}/result'),
+        ('POST', '/v2/messages/share'),
+        ('POST', '/v2/messages/{message_id}/report'),
+    }
+    assert operations.isdisjoint(retired)
+    assert ('GET', '/v2/desktop/messages') in operations
+    assert ('POST', '/v1/messages/{message_id}/report') in operations
+    assert ('POST', '/v2/messages') in operations
+    assert ('DELETE', '/v2/messages') in operations
+
+
 def test_read_and_hosted_mcp_deletion_holds():
     """SCA-10339: release each operation explicitly, independent of the Go traffic percentage."""
     held = {

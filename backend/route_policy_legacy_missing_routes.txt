@@ -213,8 +213,6 @@ backend-main:http:GET:/v2/integrations/{app_id}/conversations
 backend-main:http:GET:/v2/integrations/{app_id}/memories
 backend-main:http:GET:/v2/integrations/{app_id}/tasks
 backend-main:http:GET:/v2/integrations/{app_key}/callback
-backend-main:http:GET:/v2/messages
-backend-main:http:GET:/v2/messages/shared/{token}
 backend-main:http:GET:/v3/memories
 backend-main:http:GET:/v3/memories/review-queue
 backend-main:http:GET:/v3/speech-profile
@@ -404,7 +402,6 @@ backend-main:http:POST:/v2/chat-sessions
 backend-main:http:POST:/v2/chat/generate-title
 backend-main:http:POST:/v2/chat/initial-message
 backend-main:http:POST:/v2/desktop/clear-cache
-backend-main:http:POST:/v2/desktop/messages
 backend-main:http:POST:/v2/files
 backend-main:http:POST:/v2/initial-message
 backend-main:http:POST:/v2/integrations/{app_id}/notification
@@ -412,8 +409,6 @@ backend-main:http:POST:/v2/integrations/{app_id}/search/conversations
 backend-main:http:POST:/v2/integrations/{app_id}/user/conversations
 backend-main:http:POST:/v2/integrations/{app_id}/user/memories
 backend-main:http:POST:/v2/messages
-backend-main:http:POST:/v2/messages/share
-backend-main:http:POST:/v2/messages/{message_id}/report
 backend-main:http:POST:/v2/sync-jobs/run
 backend-main:http:POST:/v2/sync-local-files
 backend-main:http:POST:/v2/tts/synthesize

@@ -2,13 +2,11 @@
 
 Clients address a thread by id and are not required to restate which app it
 belongs to. When the router derived the app id from the query string instead of
-from the resolved session, three app-scoped operations ran against the wrong
+from the resolved session, two app-scoped operations ran against the wrong
 app:
 
 - `DELETE /v2/messages` filtered the message delete by `plugin_id == None`, so
   an app session's record was deleted while its messages survived;
-- `GET /v2/messages` must read the selected app session; an empty history now
-  returns no messages and creates no greeting;
 - `POST /v2/messages` ran the turn with no app, giving the wrong persona and
   storing the reply as main chat.
 
@@ -99,52 +97,6 @@ def test_clearing_a_named_app_session_deletes_its_messages(monkeypatch, sessions
     assert recorded['app_id'] == 'app-9'
     assert recorded['greeting_session_id'] == 'sess-app'
     assert deleted == []
-
-
-def test_reading_an_empty_named_session_returns_no_messages_and_writes_no_greeting(monkeypatch, sessions):
-    recorded = {}
-
-    def _get_messages(uid, limit=100, offset=0, include_conversations=False, app_id=None, chat_session_id=None):
-        recorded['app_id'] = app_id
-        recorded['chat_session_id'] = chat_session_id
-        return []
-
-    monkeypatch.setattr(chat_router.chat_db, 'get_messages', _get_messages)
-    initial = Mock(return_value={'id': 'greeting'})
-    add_message = Mock()
-    monkeypatch.setattr(chat_router, 'initial_message_util', initial)
-    monkeypatch.setattr(chat_router.chat_db, 'add_message', add_message)
-
-    result = chat_router.get_messages(
-        plugin_id=None, app_id=None, chat_session_id='sess-app', limit=100, offset=0, uid='uid-1'
-    )
-
-    assert result == []
-    assert recorded == {'chat_session_id': 'sess-app', 'app_id': 'app-9'}
-    initial.assert_not_called()
-    add_message.assert_not_called()
-
-
-def test_reading_a_named_session_scopes_history_to_its_app(monkeypatch, sessions):
-    recorded = {}
-
-    def _get_messages(uid, limit=100, offset=0, include_conversations=False, app_id=None, chat_session_id=None):
-        recorded['app_id'] = app_id
-        recorded['chat_session_id'] = chat_session_id
-        recorded['limit'] = limit
-        recorded['offset'] = offset
-        return [{'id': 'm1'}]
-
-    monkeypatch.setattr(chat_router.chat_db, 'get_messages', _get_messages)
-
-    chat_router.get_messages(plugin_id=None, app_id=None, chat_session_id='sess-app', limit=100, offset=0, uid='uid-1')
-
-    assert recorded == {
-        'app_id': 'app-9',
-        'chat_session_id': 'sess-app',
-        'limit': 100,
-        'offset': 0,
-    }
 
 
 def test_over_quota_turn_in_a_named_session_carries_session_and_app(monkeypatch, sessions):

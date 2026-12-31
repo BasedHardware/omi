@@ -1,23 +1,20 @@
-"""A public chat link never shows an answer whose source conversation the owner deleted."""
+"""The owner keeps chat answers and cards after a source conversation is deleted."""
 
 import copy
 import json
 from datetime import datetime, timezone
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 from google.api_core.exceptions import InvalidArgument, ServiceUnavailable
 
 from database.conversation_sources import filter_chat_sources
 from database.firestore_retry import FIRESTORE_NO_RETRY
-from routers import chat
+import database.chat as chat_db
 from tests.unit.fixtures.generic_firestore_fake import FakeFirestore, FakeQuery
 from utils.messaging.undo import edit_receipt_block
 
 UID = 'synthetic-owner'
 CREATED = datetime(2026, 12, 24, tzinfo=timezone.utc)
-MISSING = {'detail': 'Share link expired or not found'}
 
 # The shapes writers store. The Mac app: ChatContentBlockCodec.swift and ChatResource.swift.
 MAC_BLOCKS = {
@@ -124,62 +121,8 @@ def store(monkeypatch):
     fake = Store()
     fake.conversation('live')
     fake.conversation('also-live')
-    monkeypatch.setattr(chat.chat_db, 'db', fake)
-    monkeypatch.setattr(chat, 'account_deletion_blocks_user_work', lambda _uid: False)
+    monkeypatch.setattr(chat_db, 'db', fake)
     return fake
-
-
-@pytest.fixture
-def open_link(monkeypatch):
-    app = FastAPI()
-    app.include_router(chat.router)
-    client = TestClient(app, raise_server_exceptions=False)
-
-    def get(*message_ids):
-        share = {'uid': UID, 'display_name': 'Owner', 'message_ids': list(message_ids)}
-        monkeypatch.setattr(chat, 'get_chat_share', lambda token: share if token == 'link' else None)
-        return client.get('/v2/messages/shared/link')
-
-    return get
-
-
-def shown(message_id, sender='ai'):
-    return {'id': message_id, 'text': f'text of {message_id}', 'sender': sender, 'created_at': CREATED.isoformat()}
-
-
-def test_a_share_without_a_deleted_source_is_unchanged(store, open_link):
-    store.message('question', sender='human')
-    store.message('answer', memories_id=['live', 'also-live'])
-    store.message('no-references')
-    store.delete_conversation('unrelated')
-
-    response = open_link('question', 'answer', 'removed-message', 'no-references')
-
-    assert response.status_code == 200
-    assert response.json() == {
-        'sender_name': 'Owner',
-        'messages': [shown('question', sender='human'), shown('answer'), shown('no-references')],
-        'count': 3,
-    }
-
-
-@pytest.mark.parametrize(
-    'references',
-    [
-        {'memories_id': ['live', 'deleted', 'also-live']},
-        {'evidence': {'references': [{'conversation_id': 'live'}, {'conversation_id': 'deleted'}]}},
-        {'content_blocks': [{'type': 'itemLink', 'kind': 'conversation', 'id': 'deleted', 'title': 'A talk'}]},
-        *KEPT_FOR_OWNER.values(),
-    ],
-    ids=['linked-conversations', 'evidence', 'item-link', *KEPT_FOR_OWNER],
-)
-def test_one_deleted_source_answers_like_a_missing_link(store, open_link, references):
-    store.message('answer', **references)
-    store.delete_conversation('deleted')
-
-    response = open_link('answer')
-
-    assert (response.status_code, response.json()) == (404, MISSING)
 
 
 @pytest.mark.parametrize('references', KEPT_FOR_OWNER.values(), ids=KEPT_FOR_OWNER)
@@ -192,104 +135,10 @@ def test_the_owner_keeps_the_cards_that_hide_the_link(store, references):
     assert row == {'id': 'answer', **references}
 
 
-@pytest.mark.parametrize(
-    'references',
-    [
-        {'memories_id': None},
-        {'memories_id': ['not/a-document-id']},
-        {'content_blocks': [{**MAC_BLOCKS['citation'], 'sourceId': 'not/a-document-id'}]},
-        {'metadata': json.dumps({'resources': None, 'evidence': None})},
-        {'metadata': '{not json'},
-        *({'memories_id': [key]} for key in REFUSED_IDS),
-        *({'content_blocks': [{**TOOL_CALL, 'output': json.dumps({'resource_id': key})}]} for key in REFUSED_IDS),
-    ],
-)
-def test_a_malformed_reference_does_not_close_the_link(store, open_link, references):
-    store.message('answer', **references)
-    store.message('sourced', content_blocks=[{**MAC_BLOCKS['capture-link'], 'conversationId': 'live'}])
-
-    assert open_link('answer', 'sourced').json()['messages'] == [shown('answer'), shown('sourced')]
-
-    store.markers_readable = False
-    assert open_link('answer', 'sourced').status_code == 503
-
-    store.markers_readable = True
-    store.delete_conversation('live')
-    assert open_link('answer', 'sourced').status_code == 404
-
-
-def test_the_messages_around_a_hidden_answer_are_hidden_too(store, open_link):
-    store.message('question', sender='human')
-    store.message('answer', memories_id=['deleted'])
-    store.message('follow-up')
-    store.delete_conversation('deleted')
-
-    response = open_link('question', 'answer', 'follow-up')
-
-    assert (response.status_code, response.json()) == (404, MISSING)
-
-
-def test_an_unreadable_marker_shows_nothing(store, open_link, caplog):
-    store.message('no-references')
-    store.message('answer', memories_id=['live'])
-    store.markers_readable = False
-
-    response = open_link('no-references', 'answer')
-
-    assert (response.status_code, response.json()) == (503, {'detail': 'Shared chat unavailable'})
-    assert [r.getMessage() for r in caplog.records if r.name == 'routers.chat'] == [
-        'shared chat unavailable error_type=MarkerReadUnavailable'
-    ]
-
-
-def test_a_merged_source_follows_the_conversation_it_became(store, open_link):
-    store.conversation('first', deleted=True, sync_merged_into='second')
-    store.conversation('second', deleted=True, sync_merged_into='merged')
-    store.conversation('merged')
-    store.message('answer', memories_id=['first'])
-
-    assert open_link('answer').json()['messages'] == [shown('answer')]
-
-    store.delete_conversation('merged')
-    assert (open_link('answer').status_code, open_link('answer').json()) == (404, MISSING)
-
-
-@pytest.mark.parametrize(
-    'row',
-    [
-        None,
-        {'deleted': True},
-        {'deleted': True, 'sync_merged_into': 'erased'},
-        {'pre_pairing_quarantined': True},
-        {'home_hidden_reason': 'pre_account_untrusted_capture'},
-    ],
-    ids=['erased-by-a-manual-merge', 'hidden', 'merged-into-an-erased-one', 'early', 'early-by-its-reason'],
-)
-def test_a_source_that_is_gone_without_a_marker_closes_the_link(store, open_link, row):
-    if row:
-        store.conversation('source', **row)
-    store.message('answer', memories_id=['live', 'source'])
-
-    response = open_link('answer')
-
-    assert (response.status_code, response.json()) == (404, MISSING)
-
-
-def test_a_tool_call_may_mention_things_that_are_no_conversation(store, open_link):
-    memory = '5b2ff1c8-06a1-4c0e-9d1a-0c5a3f0a7b11'
-    store.message('answer', content_blocks=[{**TOOL_CALL, 'output': f'{{"sourceId": "a-task"}} {memory}'}])
-
-    assert open_link('answer').json()['messages'] == [shown('answer')]
-
-    store.delete_conversation(memory)
-    assert open_link('answer').status_code == 404
-
-
-def test_the_owner_still_reads_the_hidden_answer(store, open_link):
+def test_the_owner_still_reads_the_hidden_answer(store):
     store.message('answer', memories_id=['live', 'deleted'])
     store.delete_conversation('deleted')
 
-    assert open_link('answer').status_code == 404
-    message, _ = chat.chat_db.get_message(UID, 'answer')
+    message, _ = chat_db.get_message(UID, 'answer')
 
     assert (message.text, message.memories_id) == ('text of answer', ['live'])

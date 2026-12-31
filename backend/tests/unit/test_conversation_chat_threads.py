@@ -75,7 +75,7 @@ def test_resume_does_not_replace_links_or_enter_the_home_index(store: StrictFire
 
 @pytest.mark.parametrize('cid', ['', ' ', '.', '..', 'a/b/c', '__bad__', 'x' * 196, 'unowned'])
 def test_invalid_or_unowned_never_falls_back(api: TestClient, calls: Mock, store: StrictFirestore, cid: str):
-    assert api.get('/v2/messages', params={'conversation_id': cid}).status_code == 404
+    assert api.delete('/v2/messages', params={'conversation_id': cid}).status_code == 404
     calls.get_chat_session.assert_not_called()
     calls.get_messages.assert_not_called()
     assert not any(tx.creates for tx in store.transactions)
@@ -85,31 +85,22 @@ def test_invalid_or_unowned_never_falls_back(api: TestClient, calls: Mock, store
 def test_named_session_rechecks_source_even_after_first_open(
     api: TestClient, calls: Mock, store: StrictFirestore, removed: str
 ):
-    assert api.get('/v2/messages?conversation_id=dinner').status_code == 200
+    assert chat_db.get_or_create_conversation_chat_session('owner', 'dinner') is not None
     if removed == 'marker':
         store.rows[('users', 'owner', 'deleted_conversations', 'dinner')] = {}
     elif removed == 'missing':
         del store.rows[SOURCE]
     else:
         store.rows[SOURCE][removed] = True
-    assert api.get('/v2/messages?chat_session_id=conv_dinner').status_code == 404
+    assert api.delete('/v2/messages?chat_session_id=conv_dinner').status_code == 404
     assert api.delete('/v2/messages?conversation_id=dinner').status_code == 404
     calls.clear_chat.assert_not_called()
-    calls.get_messages.assert_called_once()
+    calls.get_messages.assert_not_called()
 
 
-def test_scope_and_explicit_session_resolve_identically_and_home_is_unchanged(
+def test_clear_rejects_conflicting_scope_and_targets_only_the_conversation(
     api: TestClient, calls: Mock, store: StrictFirestore
 ):
-    for query, expected in [
-        ('?conversation_id=dinner', 'conv_dinner'),
-        ('?chat_session_id=conv_walk', 'conv_walk'),
-        ('?chat_session_id=conv_dinner', 'conv_dinner'),
-        ('', 'home'),
-    ]:
-        assert api.get('/v2/messages' + query).json() == []
-        assert calls.get_messages.call_args.kwargs['chat_session_id'] == expected
-    calls.get_chat_session.assert_called_once_with('owner', app_id=None)
     assert api.delete('/v2/messages?conversation_id=dinner&chat_session_id=home').status_code == 400
     calls.clear_chat.assert_not_called()
     assert api.delete('/v2/messages?conversation_id=dinner').status_code == 200

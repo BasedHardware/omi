@@ -270,7 +270,7 @@ _ensure_package_path("models", BACKEND_DIR / "models")
 _ensure_package_path("utils", BACKEND_DIR / "utils")
 _ensure_package_path("utils.other", BACKEND_DIR / "utils" / "other")
 
-from routers.chat_sessions import SaveMessageRequest, RateMessageRequest  # noqa: E402
+from routers.chat_sessions import RateMessageRequest  # noqa: E402
 from routers.focus_sessions import CreateFocusSessionRequest  # noqa: E402
 from routers.advice import CreateAdviceRequest  # noqa: E402
 from routers.staged_tasks import BatchUpdateScoresRequest, BatchScoreEntry  # noqa: E402
@@ -298,30 +298,6 @@ class RecordLlmUsageBucketRequest(BaseModel):
 # ===========================================================================
 # 1. PYDANTIC REQUEST VALIDATION (boundary tests)
 # ===========================================================================
-
-
-class TestSaveMessageRequestValidation:
-    def test_empty_text_fails(self):
-        """SaveMessageRequest with empty text (min_length=1) should fail."""
-        with pytest.raises(ValidationError) as exc_info:
-            SaveMessageRequest(text='', sender='human')
-        assert 'text' in str(exc_info.value)
-
-    def test_invalid_sender_fails(self):
-        """SaveMessageRequest with sender not 'human' or 'ai' should fail."""
-        with pytest.raises(ValidationError) as exc_info:
-            SaveMessageRequest(text='hello', sender='bot')
-        assert 'sender' in str(exc_info.value)
-
-    def test_valid_human_sender(self):
-        """SaveMessageRequest with sender='human' should pass."""
-        msg = SaveMessageRequest(text='hello', sender='human')
-        assert msg.sender == 'human'
-
-    def test_valid_ai_sender(self):
-        """SaveMessageRequest with sender='ai' should pass."""
-        msg = SaveMessageRequest(text='reply', sender='ai')
-        assert msg.sender == 'ai'
 
 
 class TestRateMessageRequestValidation:

@@ -520,7 +520,6 @@ def test_only_user_facing_reads_know_the_gate():
     }
     assert users == {
         'models/conversation.py',
-        'routers/chat_first.py',
         'routers/conversation_tasks.py',
         'routers/conversations.py',
         'routers/developer.py',
