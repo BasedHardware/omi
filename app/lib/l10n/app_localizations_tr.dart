@@ -18689,4 +18689,41 @@ class AppLocalizationsTr extends AppLocalizations {
   @override
   String get useLocationInChatDesc =>
       'Hava durumu ve yakın yerler gibi yerel yanıtlar için konumunuzu Omi sohbeti ve web aramasıyla paylaşın.';
+
+  @override
+  String get pairingTurnBluetoothOn => 'Bluetooth\'u Aç';
+
+  @override
+  String get pairingAndroidBluetoothOff => 'Bluetooth kapalı. Omi\'nizi bulmak için açın.';
+
+  @override
+  String get pairingBluetoothWaiting => 'Bluetooth hazır olduğu anda Omi aramaya başlayacak.';
+
+  @override
+  String get pairingBluetoothUnavailable => 'Telefonunuzun Bluetooth ayarlarını kontrol edin ve tekrar deneyin.';
+
+  @override
+  String get pairingNearbyDevices => 'Yakındaki Cihazlara İzin Ver';
+
+  @override
+  String get pairingNearbyReason => 'Omi, giyilebilir cihazınızı bulmak ve ona bağlanmak için bu izne ihtiyaç duyar.';
+
+  @override
+  String get pairingLocationReason => 'Bu Android sürümü, Omi\'nizi bulmak için Konum erişimine ihtiyaç duyar.';
+
+  @override
+  String get pairingNearbySettings => 'Ayarlar\'da İzinler\'e dokunun ve Omi için Yakındaki Cihazlara izin verin.';
+
+  @override
+  String get pairingLocationSettings =>
+      'Ayarlar\'da İzinler\'e dokunun ve Omi için uygulamayı kullanırken Konum\'a izin verin.';
+
+  @override
+  String get pairingBluetoothOffTitle => 'Bluetooth\'u Aç';
+
+  @override
+  String get pairingBluetoothWaitingTitle => 'Bluetooth bekleniyor';
+
+  @override
+  String get pairingBluetoothUnavailableTitle => 'Bluetooth kullanılamıyor';
 }

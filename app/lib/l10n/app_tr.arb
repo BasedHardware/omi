@@ -5592,5 +5592,17 @@
     "batteryFirstChargeFullValue": "Yaklaşık 45–60 dakika",
     "batteryFirstChargeUnplugTip": "Şarj sırasında, Omi'yi kısa bir süre şarj cihazından çıkarana kadar okuma gizli kalabilir.",
     "useLocationInChat": "Sohbette konumu kullan",
-    "useLocationInChatDesc": "Hava durumu ve yakın yerler gibi yerel yanıtlar için konumunuzu Omi sohbeti ve web aramasıyla paylaşın."
+    "useLocationInChatDesc": "Hava durumu ve yakın yerler gibi yerel yanıtlar için konumunuzu Omi sohbeti ve web aramasıyla paylaşın.",
+    "pairingTurnBluetoothOn": "Bluetooth'u Aç",
+    "pairingAndroidBluetoothOff": "Bluetooth kapalı. Omi'nizi bulmak için açın.",
+    "pairingBluetoothWaiting": "Bluetooth hazır olduğu anda Omi aramaya başlayacak.",
+    "pairingBluetoothUnavailable": "Telefonunuzun Bluetooth ayarlarını kontrol edin ve tekrar deneyin.",
+    "pairingNearbyDevices": "Yakındaki Cihazlara İzin Ver",
+    "pairingNearbyReason": "Omi, giyilebilir cihazınızı bulmak ve ona bağlanmak için bu izne ihtiyaç duyar.",
+    "pairingLocationReason": "Bu Android sürümü, Omi'nizi bulmak için Konum erişimine ihtiyaç duyar.",
+    "pairingNearbySettings": "Ayarlar'da İzinler'e dokunun ve Omi için Yakındaki Cihazlara izin verin.",
+    "pairingLocationSettings": "Ayarlar'da İzinler'e dokunun ve Omi için uygulamayı kullanırken Konum'a izin verin.",
+    "pairingBluetoothOffTitle": "Bluetooth'u Aç",
+    "pairingBluetoothWaitingTitle": "Bluetooth bekleniyor",
+    "pairingBluetoothUnavailableTitle": "Bluetooth kullanılamıyor"
 }

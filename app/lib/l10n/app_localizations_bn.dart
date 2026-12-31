@@ -18656,4 +18656,42 @@ class AppLocalizationsBn extends AppLocalizations {
   @override
   String get useLocationInChatDesc =>
       'আবহাওয়া এবং কাছাকাছি জায়গার মতো স্থানীয় উত্তরের জন্য Omi চ্যাট ও ওয়েব সার্চের সাথে আপনার অবস্থান শেয়ার করুন।';
+
+  @override
+  String get pairingTurnBluetoothOn => 'ব্লুটুথ চালু করুন';
+
+  @override
+  String get pairingAndroidBluetoothOff => 'ব্লুটুথ বন্ধ আছে। আপনার Omi খুঁজে পেতে এটি চালু করুন।';
+
+  @override
+  String get pairingBluetoothWaiting => 'ব্লুটুথ প্রস্তুত হওয়ামাত্রই Omi খুঁজতে শুরু করবে।';
+
+  @override
+  String get pairingBluetoothUnavailable => 'আপনার ফোনের ব্লুটুথ সেটিংস পরীক্ষা করুন এবং আবার চেষ্টা করুন।';
+
+  @override
+  String get pairingNearbyDevices => 'নিকটবর্তী ডিভাইসের অনুমতি দিন';
+
+  @override
+  String get pairingNearbyReason =>
+      'আপনার ওয়্যারেবল ডিভাইস খুঁজে পেতে এবং তার সাথে সংযোগ করতে Omi-র এই অনুমতির প্রয়োজন।';
+
+  @override
+  String get pairingLocationReason => 'আপনার Omi খুঁজে পেতে Android-এর এই সংস্করণের লোকেশন অ্যাক্সেস প্রয়োজন।';
+
+  @override
+  String get pairingNearbySettings => 'সেটিংসে অনুমতিগুলিতে ট্যাপ করুন এবং Omi-র জন্য নিকটবর্তী ডিভাইসের অনুমতি দিন।';
+
+  @override
+  String get pairingLocationSettings =>
+      'সেটিংসে অনুমতিগুলিতে ট্যাপ করুন এবং অ্যাপ ব্যবহারের সময় Omi-র জন্য লোকেশনের অনুমতি দিন।';
+
+  @override
+  String get pairingBluetoothOffTitle => 'ব্লুটুথ চালু করুন';
+
+  @override
+  String get pairingBluetoothWaitingTitle => 'ব্লুটুথের জন্য অপেক্ষা';
+
+  @override
+  String get pairingBluetoothUnavailableTitle => 'ব্লুটুথ উপলব্ধ নয়';
 }

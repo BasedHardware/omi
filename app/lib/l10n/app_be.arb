@@ -13031,5 +13031,17 @@
     "batteryFirstChargeFullValue": "Каля 45–60 хвілін",
     "batteryFirstChargeUnplugTip": "Падчас зараджання паказ можа заставацца схаваным, пакуль вы не зняце Omi з зараднай прылады хоць на імгненне.",
     "useLocationInChat": "Выкарыстоўваць месцазнаходжанне ў чаце",
-    "useLocationInChatDesc": "Абагульвайце сваё месцазнаходжанне з чатам Omi і пошукам у інтэрнэце для мясцовых адказаў, напрыклад аб надвор'і і бліжэйшых месцах."
+    "useLocationInChatDesc": "Абагульвайце сваё месцазнаходжанне з чатам Omi і пошукам у інтэрнэце для мясцовых адказаў, напрыклад аб надвор'і і бліжэйшых месцах.",
+    "pairingTurnBluetoothOn": "Уключыць Bluetooth",
+    "pairingAndroidBluetoothOff": "Bluetooth выключаны. Уключыце яго, каб знайсці ваш Omi.",
+    "pairingBluetoothWaiting": "Omi пачне пошук, як толькі Bluetooth будзе гатовы.",
+    "pairingBluetoothUnavailable": "Праверце налады Bluetooth на тэлефоне і паспрабуйце яшчэ раз.",
+    "pairingNearbyDevices": "Дазволіць прылады побач",
+    "pairingNearbyReason": "Omi патрэбны гэты дазвол, каб знайсці вашу носімую прыладу і падключыцца да яе.",
+    "pairingLocationReason": "Гэтая версія Android патрабуе доступу да месцазнаходжання, каб знайсці ваш Omi.",
+    "pairingNearbySettings": "У Параметрах націсніце «Дазволы» і дазвольце прылады побач для Omi.",
+    "pairingLocationSettings": "У Параметрах націсніце «Дазволы» і дазвольце месцазнаходжанне для Omi падчас выкарыстання дадатка.",
+    "pairingBluetoothOffTitle": "Уключыце Bluetooth",
+    "pairingBluetoothWaitingTitle": "Чакаем Bluetooth",
+    "pairingBluetoothUnavailableTitle": "Bluetooth недаступны"
 }
