@@ -14,7 +14,6 @@ from threading import Lock
 KILL_SWITCHES = {
     'AUDIO_LINK_CLEANUP_ENABLED': True,
     'SYNC_ARCHIVE_FOLLOWUP_ENABLED': True,
-    'SYNC_LEGACY_CONFLICT_WAIT_ENABLED': True,
     'CLOUD_ADMISSION_GATE_ENABLED': False,
     'GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED': False,
     'BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED': True,
@@ -265,7 +264,6 @@ def kill_switch(name: str, *, policy_id: str = 'control', flags=None, log: bool 
         if value in {'false', '0', 'no'}:
             logger.warning("only 'off' disables %s; value '%s' keeps it ON", name, value)
     elif name in {
-        'SYNC_LEGACY_CONFLICT_WAIT_ENABLED',
         'CONVERSATION_TERMINAL_FAMILY_MODE',
         'BATCH_PIPELINE_FRESH_GUARD_ENABLED',
         'BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED',
