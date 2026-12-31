@@ -65,6 +65,7 @@ type XStatus struct {
 
 // ImportJob is the released progress response, including nulls for absent legacy fields.
 type ImportJob struct {
+	CancellationPending  bool    `json:"cancellation_pending"`
 	ID                   string  `json:"job_id"`
 	Status               string  `json:"status"`
 	SourceType           *string `json:"source_type"`
