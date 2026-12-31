@@ -335,6 +335,23 @@
         "title": "AvailableLanguagesResponse",
         "type": "object"
       },
+      "CandidateAcceptanceRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "summary_item": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SummaryTaskReference"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "CandidateAcceptanceRequest",
+        "type": "object"
+      },
       "CandidateAction": {
         "enum": [
           "create",
@@ -389,6 +406,25 @@
         "title": "CandidateCompatibilityMetadata",
         "type": "object"
       },
+      "CandidateCreate": {
+        "description": "Strict request union; each wire arm contains only fields valid for that action.",
+        "discriminator": {
+          "mapping": {
+            "task": "#/components/schemas/TaskCandidate",
+            "workstream": "#/components/schemas/WorkstreamCreateCandidate"
+          },
+          "propertyName": "subject_kind"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/TaskCandidate"
+          },
+          {
+            "$ref": "#/components/schemas/WorkstreamCreateCandidate"
+          }
+        ],
+        "title": "CandidateCreate"
+      },
       "CandidateListResponse": {
         "properties": {
           "candidates": {
@@ -408,6 +444,113 @@
           "candidates"
         ],
         "title": "CandidateListResponse",
+        "type": "object"
+      },
+      "CandidateMigrationReport": {
+        "additionalProperties": false,
+        "properties": {
+          "account_generation": {
+            "minimum": 0.0,
+            "title": "Account Generation",
+            "type": "integer"
+          },
+          "checkpoint": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checkpoint"
+          },
+          "created": {
+            "minimum": 0.0,
+            "title": "Created",
+            "type": "integer"
+          },
+          "dry_run": {
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "failed": {
+            "minimum": 0.0,
+            "title": "Failed",
+            "type": "integer"
+          },
+          "failure_ids": {
+            "items": {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+              "type": "string"
+            },
+            "title": "Failure Ids",
+            "type": "array"
+          },
+          "reconciled": {
+            "minimum": 0.0,
+            "title": "Reconciled",
+            "type": "integer"
+          },
+          "scanned": {
+            "minimum": 0.0,
+            "title": "Scanned",
+            "type": "integer"
+          },
+          "unchanged": {
+            "minimum": 0.0,
+            "title": "Unchanged",
+            "type": "integer"
+          },
+          "workflow_mode": {
+            "$ref": "#/components/schemas/TaskWorkflowMode"
+          }
+        },
+        "required": [
+          "workflow_mode",
+          "account_generation",
+          "dry_run",
+          "scanned",
+          "created",
+          "reconciled",
+          "unchanged",
+          "failed",
+          "failure_ids"
+        ],
+        "title": "CandidateMigrationReport",
+        "type": "object"
+      },
+      "CandidateMigrationRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "after_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "After Id"
+          },
+          "limit": {
+            "default": 500,
+            "maximum": 500.0,
+            "minimum": 1.0,
+            "title": "Limit",
+            "type": "integer"
+          }
+        },
+        "title": "CandidateMigrationRequest",
         "type": "object"
       },
       "CandidateRecord": {
@@ -1144,6 +1287,207 @@
         "title": "EvidenceScope",
         "type": "string"
       },
+      "FeedbackCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/TaskIntelligenceFeedbackAction"
+          },
+          "context_snapshot_hash": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context Snapshot Hash"
+          },
+          "intervention_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Intervention Id"
+          },
+          "later_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Later Until"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaskIntelligenceFeedbackReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "subject_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+            "title": "Subject Id",
+            "type": "string"
+          },
+          "subject_kind": {
+            "$ref": "#/components/schemas/FeedbackSubjectKind"
+          }
+        },
+        "required": [
+          "subject_kind",
+          "subject_id",
+          "action"
+        ],
+        "title": "FeedbackCreate",
+        "type": "object"
+      },
+      "FeedbackRecord": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/TaskIntelligenceFeedbackAction"
+          },
+          "attribution_chain_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+            "title": "Attribution Chain Id",
+            "type": "string"
+          },
+          "context_snapshot_hash": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context Snapshot Hash"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "dedupe_key": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dedupe Key"
+          },
+          "feedback_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+            "title": "Feedback Id",
+            "type": "string"
+          },
+          "intervention_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Intervention Id"
+          },
+          "later_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Later Until"
+          },
+          "proposed_completion": {
+            "default": false,
+            "title": "Proposed Completion",
+            "type": "boolean"
+          },
+          "proposed_completion_candidate_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposed Completion Candidate Id"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaskIntelligenceFeedbackReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "subject_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+            "title": "Subject Id",
+            "type": "string"
+          },
+          "subject_kind": {
+            "$ref": "#/components/schemas/FeedbackSubjectKind"
+          }
+        },
+        "required": [
+          "subject_kind",
+          "subject_id",
+          "action",
+          "feedback_id",
+          "attribution_chain_id",
+          "created_at"
+        ],
+        "title": "FeedbackRecord",
+        "type": "object"
+      },
       "FirmwareVersionResponse": {
         "properties": {
           "changelog": {
@@ -1770,6 +2114,130 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "InterventionCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "dedupe_key": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+            "title": "Dedupe Key",
+            "type": "string"
+          },
+          "evidence_refs": {
+            "items": {
+              "$ref": "#/components/schemas/EvidenceRef"
+            },
+            "maxItems": 50,
+            "title": "Evidence Refs",
+            "type": "array"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "subject_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+            "title": "Subject Id",
+            "type": "string"
+          },
+          "subject_kind": {
+            "$ref": "#/components/schemas/FeedbackSubjectKind"
+          },
+          "surface": {
+            "$ref": "#/components/schemas/InterventionSurface"
+          }
+        },
+        "required": [
+          "surface",
+          "subject_kind",
+          "subject_id",
+          "dedupe_key",
+          "expires_at"
+        ],
+        "title": "InterventionCreate",
+        "type": "object"
+      },
+      "InterventionRecord": {
+        "additionalProperties": false,
+        "properties": {
+          "attribution_chain_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+            "title": "Attribution Chain Id",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "dedupe_key": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+            "title": "Dedupe Key",
+            "type": "string"
+          },
+          "evidence_refs": {
+            "items": {
+              "$ref": "#/components/schemas/EvidenceRef"
+            },
+            "maxItems": 50,
+            "title": "Evidence Refs",
+            "type": "array"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "intervention_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+            "title": "Intervention Id",
+            "type": "string"
+          },
+          "subject_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+            "title": "Subject Id",
+            "type": "string"
+          },
+          "subject_kind": {
+            "$ref": "#/components/schemas/FeedbackSubjectKind"
+          },
+          "surface": {
+            "$ref": "#/components/schemas/InterventionSurface"
+          }
+        },
+        "required": [
+          "surface",
+          "subject_kind",
+          "subject_id",
+          "dedupe_key",
+          "expires_at",
+          "intervention_id",
+          "attribution_chain_id",
+          "created_at"
+        ],
+        "title": "InterventionRecord",
+        "type": "object"
+      },
+      "InterventionSurface": {
+        "enum": [
+          "suggested",
+          "what_matters_now"
+        ],
+        "title": "InterventionSurface",
+        "type": "string"
+      },
       "LlmTotalCostResponse": {
         "properties": {
           "total_cost_usd": {
@@ -1936,6 +2404,169 @@
           "review_id"
         ],
         "title": "MemoryReviewItemResponse",
+        "type": "object"
+      },
+      "NormalizedContextMatch": {
+        "additionalProperties": false,
+        "properties": {
+          "signals": {
+            "items": {
+              "$ref": "#/components/schemas/ContextMatchSignal"
+            },
+            "maxItems": 4,
+            "minItems": 1,
+            "title": "Signals",
+            "type": "array"
+          },
+          "subject_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+            "title": "Subject Id",
+            "type": "string"
+          },
+          "subject_kind": {
+            "$ref": "#/components/schemas/RecommendationSubjectKind"
+          }
+        },
+        "required": [
+          "subject_kind",
+          "subject_id",
+          "signals"
+        ],
+        "title": "NormalizedContextMatch",
+        "type": "object"
+      },
+      "NormalizedContextSnapshot": {
+        "additionalProperties": false,
+        "description": "A bounded local match result; raw local context has no field to enter through.",
+        "properties": {
+          "device_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+            "title": "Device Id",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "generated_at": {
+            "format": "date-time",
+            "title": "Generated At",
+            "type": "string"
+          },
+          "matches": {
+            "items": {
+              "$ref": "#/components/schemas/NormalizedContextMatch"
+            },
+            "maxItems": 32,
+            "title": "Matches",
+            "type": "array"
+          },
+          "schema_version": {
+            "const": 1,
+            "default": 1,
+            "title": "Schema Version",
+            "type": "integer"
+          },
+          "snapshot_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+            "title": "Snapshot Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "device_id",
+          "snapshot_id",
+          "generated_at",
+          "expires_at"
+        ],
+        "title": "NormalizedContextSnapshot",
+        "type": "object"
+      },
+      "OutcomeCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "attribution_chain_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+            "title": "Attribution Chain Id",
+            "type": "string"
+          },
+          "outcome_code": {
+            "$ref": "#/components/schemas/TaskIntelligenceOutcomeCode"
+          },
+          "subject_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+            "title": "Subject Id",
+            "type": "string"
+          },
+          "subject_kind": {
+            "$ref": "#/components/schemas/FeedbackSubjectKind"
+          }
+        },
+        "required": [
+          "attribution_chain_id",
+          "subject_kind",
+          "subject_id",
+          "outcome_code"
+        ],
+        "title": "OutcomeCreate",
+        "type": "object"
+      },
+      "OutcomeRecord": {
+        "additionalProperties": false,
+        "properties": {
+          "attribution_chain_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+            "title": "Attribution Chain Id",
+            "type": "string"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "outcome_code": {
+            "$ref": "#/components/schemas/TaskIntelligenceOutcomeCode"
+          },
+          "outcome_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+            "title": "Outcome Id",
+            "type": "string"
+          },
+          "subject_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+            "title": "Subject Id",
+            "type": "string"
+          },
+          "subject_kind": {
+            "$ref": "#/components/schemas/FeedbackSubjectKind"
+          }
+        },
+        "required": [
+          "attribution_chain_id",
+          "subject_kind",
+          "subject_id",
+          "outcome_code",
+          "outcome_id",
+          "occurred_at"
+        ],
+        "title": "OutcomeRecord",
         "type": "object"
       },
       "PaywallStatusResponse": {
@@ -2641,6 +3272,37 @@
         "title": "StoreRecordingPermissionResponse",
         "type": "object"
       },
+      "SummaryTaskReference": {
+        "additionalProperties": false,
+        "description": "The summary row the reader explicitly chose, not a client-authored task.",
+        "properties": {
+          "action_item_index": {
+            "minimum": 0.0,
+            "title": "Action Item Index",
+            "type": "integer"
+          },
+          "conversation_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+            "title": "Conversation Id",
+            "type": "string"
+          },
+          "expected_description": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Expected Description",
+            "type": "string"
+          }
+        },
+        "required": [
+          "conversation_id",
+          "action_item_index",
+          "expected_description"
+        ],
+        "title": "SummaryTaskReference",
+        "type": "object"
+      },
       "Targeting": {
         "description": "Controls who sees the announcement",
         "properties": {
@@ -2830,6 +3492,146 @@
         "title": "TaskAssistantSettings",
         "type": "object"
       },
+      "TaskCancelCandidate": {
+        "additionalProperties": false,
+        "properties": {
+          "capture_confidence": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Capture Confidence",
+            "type": "number"
+          },
+          "compatibility": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CandidateCompatibilityMetadata"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "evidence_refs": {
+            "items": {
+              "$ref": "#/components/schemas/EvidenceRef"
+            },
+            "minItems": 1,
+            "title": "Evidence Refs",
+            "type": "array"
+          },
+          "goal_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Goal Id"
+          },
+          "ownership_confidence": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Ownership Confidence",
+            "type": "number"
+          },
+          "proposed_action": {
+            "const": "cancel",
+            "default": "cancel",
+            "title": "Proposed Action",
+            "type": "string"
+          },
+          "reminder_origin": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReminderOrigin"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source_surface": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Source Surface",
+            "type": "string"
+          },
+          "subject_kind": {
+            "const": "task",
+            "default": "task",
+            "title": "Subject Kind",
+            "type": "string"
+          },
+          "task_change": {
+            "$ref": "#/components/schemas/TaskChangePayload"
+          },
+          "task_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+            "title": "Task Id",
+            "type": "string"
+          },
+          "workstream_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workstream Id"
+          }
+        },
+        "required": [
+          "capture_confidence",
+          "ownership_confidence",
+          "evidence_refs",
+          "source_surface",
+          "task_id",
+          "task_change"
+        ],
+        "title": "TaskCancelCandidate",
+        "type": "object"
+      },
+      "TaskCandidate": {
+        "discriminator": {
+          "mapping": {
+            "cancel": "#/components/schemas/TaskCancelCandidate",
+            "complete": "#/components/schemas/TaskCompleteCandidate",
+            "create": "#/components/schemas/TaskCreateCandidate",
+            "supersede": "#/components/schemas/TaskSupersedeCandidate",
+            "update": "#/components/schemas/TaskUpdateCandidate"
+          },
+          "propertyName": "proposed_action"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/TaskCreateCandidate"
+          },
+          {
+            "$ref": "#/components/schemas/TaskUpdateCandidate"
+          },
+          {
+            "$ref": "#/components/schemas/TaskCompleteCandidate"
+          },
+          {
+            "$ref": "#/components/schemas/TaskCancelCandidate"
+          },
+          {
+            "$ref": "#/components/schemas/TaskSupersedeCandidate"
+          }
+        ]
+      },
       "TaskChangePayload": {
         "additionalProperties": false,
         "properties": {
@@ -2953,6 +3755,220 @@
           }
         },
         "title": "TaskChangePayload",
+        "type": "object"
+      },
+      "TaskCompleteCandidate": {
+        "additionalProperties": false,
+        "properties": {
+          "capture_confidence": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Capture Confidence",
+            "type": "number"
+          },
+          "compatibility": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CandidateCompatibilityMetadata"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "evidence_refs": {
+            "items": {
+              "$ref": "#/components/schemas/EvidenceRef"
+            },
+            "minItems": 1,
+            "title": "Evidence Refs",
+            "type": "array"
+          },
+          "goal_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Goal Id"
+          },
+          "ownership_confidence": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Ownership Confidence",
+            "type": "number"
+          },
+          "proposed_action": {
+            "const": "complete",
+            "default": "complete",
+            "title": "Proposed Action",
+            "type": "string"
+          },
+          "reminder_origin": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReminderOrigin"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source_surface": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Source Surface",
+            "type": "string"
+          },
+          "subject_kind": {
+            "const": "task",
+            "default": "task",
+            "title": "Subject Kind",
+            "type": "string"
+          },
+          "task_change": {
+            "$ref": "#/components/schemas/TaskChangePayload"
+          },
+          "task_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+            "title": "Task Id",
+            "type": "string"
+          },
+          "workstream_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workstream Id"
+          }
+        },
+        "required": [
+          "capture_confidence",
+          "ownership_confidence",
+          "evidence_refs",
+          "source_surface",
+          "task_id",
+          "task_change"
+        ],
+        "title": "TaskCompleteCandidate",
+        "type": "object"
+      },
+      "TaskCreateCandidate": {
+        "additionalProperties": false,
+        "properties": {
+          "capture_confidence": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Capture Confidence",
+            "type": "number"
+          },
+          "compatibility": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CandidateCompatibilityMetadata"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "evidence_refs": {
+            "items": {
+              "$ref": "#/components/schemas/EvidenceRef"
+            },
+            "minItems": 1,
+            "title": "Evidence Refs",
+            "type": "array"
+          },
+          "goal_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Goal Id"
+          },
+          "ownership_confidence": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Ownership Confidence",
+            "type": "number"
+          },
+          "proposed_action": {
+            "const": "create",
+            "default": "create",
+            "title": "Proposed Action",
+            "type": "string"
+          },
+          "reminder_origin": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReminderOrigin"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source_surface": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Source Surface",
+            "type": "string"
+          },
+          "subject_kind": {
+            "const": "task",
+            "default": "task",
+            "title": "Subject Kind",
+            "type": "string"
+          },
+          "task_change": {
+            "$ref": "#/components/schemas/TaskCreatePayload"
+          },
+          "workstream_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workstream Id"
+          }
+        },
+        "required": [
+          "capture_confidence",
+          "ownership_confidence",
+          "evidence_refs",
+          "source_surface",
+          "task_change"
+        ],
+        "title": "TaskCreateCandidate",
         "type": "object"
       },
       "TaskCreatePayload": {
@@ -3142,6 +4158,39 @@
         "title": "TaskDue",
         "type": "object"
       },
+      "TaskIntelligenceFeedbackAction": {
+        "enum": [
+          "do_now",
+          "later",
+          "dismiss",
+          "accept_candidate",
+          "edit",
+          "complete"
+        ],
+        "title": "TaskIntelligenceFeedbackAction",
+        "type": "string"
+      },
+      "TaskIntelligenceFeedbackReason": {
+        "enum": [
+          "already_handled",
+          "not_mine",
+          "not_useful"
+        ],
+        "title": "TaskIntelligenceFeedbackReason",
+        "type": "string"
+      },
+      "TaskIntelligenceOutcomeCode": {
+        "enum": [
+          "task_completed",
+          "artifact_approved",
+          "artifact_delivered",
+          "decision_resolved",
+          "agent_output_applied",
+          "workstream_advanced"
+        ],
+        "title": "TaskIntelligenceOutcomeCode",
+        "type": "string"
+      },
       "TaskOwner": {
         "enum": [
           "user",
@@ -3169,6 +4218,228 @@
         ],
         "title": "TaskStatus",
         "type": "string"
+      },
+      "TaskSupersedeCandidate": {
+        "additionalProperties": false,
+        "properties": {
+          "capture_confidence": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Capture Confidence",
+            "type": "number"
+          },
+          "compatibility": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CandidateCompatibilityMetadata"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "evidence_refs": {
+            "items": {
+              "$ref": "#/components/schemas/EvidenceRef"
+            },
+            "minItems": 1,
+            "title": "Evidence Refs",
+            "type": "array"
+          },
+          "goal_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Goal Id"
+          },
+          "ownership_confidence": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Ownership Confidence",
+            "type": "number"
+          },
+          "proposed_action": {
+            "const": "supersede",
+            "default": "supersede",
+            "title": "Proposed Action",
+            "type": "string"
+          },
+          "reminder_origin": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReminderOrigin"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source_surface": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Source Surface",
+            "type": "string"
+          },
+          "subject_kind": {
+            "const": "task",
+            "default": "task",
+            "title": "Subject Kind",
+            "type": "string"
+          },
+          "task_change": {
+            "$ref": "#/components/schemas/TaskChangePayload"
+          },
+          "task_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+            "title": "Task Id",
+            "type": "string"
+          },
+          "workstream_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workstream Id"
+          }
+        },
+        "required": [
+          "capture_confidence",
+          "ownership_confidence",
+          "evidence_refs",
+          "source_surface",
+          "task_id",
+          "task_change"
+        ],
+        "title": "TaskSupersedeCandidate",
+        "type": "object"
+      },
+      "TaskUpdateCandidate": {
+        "additionalProperties": false,
+        "properties": {
+          "capture_confidence": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Capture Confidence",
+            "type": "number"
+          },
+          "compatibility": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CandidateCompatibilityMetadata"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "evidence_refs": {
+            "items": {
+              "$ref": "#/components/schemas/EvidenceRef"
+            },
+            "minItems": 1,
+            "title": "Evidence Refs",
+            "type": "array"
+          },
+          "goal_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Goal Id"
+          },
+          "ownership_confidence": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Ownership Confidence",
+            "type": "number"
+          },
+          "proposed_action": {
+            "const": "update",
+            "default": "update",
+            "title": "Proposed Action",
+            "type": "string"
+          },
+          "reminder_origin": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReminderOrigin"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source_surface": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Source Surface",
+            "type": "string"
+          },
+          "subject_kind": {
+            "const": "task",
+            "default": "task",
+            "title": "Subject Kind",
+            "type": "string"
+          },
+          "task_change": {
+            "$ref": "#/components/schemas/TaskChangePayload"
+          },
+          "task_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+            "title": "Task Id",
+            "type": "string"
+          },
+          "workstream_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workstream Id"
+          }
+        },
+        "required": [
+          "capture_confidence",
+          "ownership_confidence",
+          "evidence_refs",
+          "source_surface",
+          "task_id",
+          "task_change"
+        ],
+        "title": "TaskUpdateCandidate",
+        "type": "object"
       },
       "TaskWorkflowControl": {
         "additionalProperties": false,
@@ -3667,6 +4938,136 @@
           }
         },
         "title": "WebSearchAssistantSettings",
+        "type": "object"
+      },
+      "WorkstreamCreateCandidate": {
+        "additionalProperties": false,
+        "properties": {
+          "capture_confidence": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Capture Confidence",
+            "type": "number"
+          },
+          "compatibility": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CandidateCompatibilityMetadata"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "evidence_refs": {
+            "items": {
+              "$ref": "#/components/schemas/EvidenceRef"
+            },
+            "minItems": 1,
+            "title": "Evidence Refs",
+            "type": "array"
+          },
+          "goal_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Goal Id"
+          },
+          "ownership_confidence": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Ownership Confidence",
+            "type": "number"
+          },
+          "proposed_action": {
+            "const": "create",
+            "default": "create",
+            "title": "Proposed Action",
+            "type": "string"
+          },
+          "reminder_origin": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReminderOrigin"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source_surface": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Source Surface",
+            "type": "string"
+          },
+          "subject_kind": {
+            "const": "workstream",
+            "default": "workstream",
+            "title": "Subject Kind",
+            "type": "string"
+          },
+          "workstream_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workstream Id"
+          },
+          "workstream_proposal": {
+            "$ref": "#/components/schemas/WorkstreamProposal"
+          }
+        },
+        "required": [
+          "capture_confidence",
+          "ownership_confidence",
+          "evidence_refs",
+          "source_surface",
+          "workstream_proposal"
+        ],
+        "title": "WorkstreamCreateCandidate",
+        "type": "object"
+      },
+      "WorkstreamProposal": {
+        "additionalProperties": false,
+        "properties": {
+          "anchor_task": {
+            "$ref": "#/components/schemas/TaskCreatePayload"
+          },
+          "objective": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Objective",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "objective",
+          "anchor_task"
+        ],
+        "title": "WorkstreamProposal",
         "type": "object"
       },
       "WorkstreamProposal-Output": {
@@ -4343,6 +5744,112 @@
         "tags": [
           "candidates"
         ]
+      },
+      "post": {
+        "operationId": "create_candidate_v1_candidates_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 512,
+              "minLength": 1,
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Account-Generation",
+            "required": true,
+            "schema": {
+              "minimum": 0,
+              "title": "X-Account-Generation",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CandidateCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CandidateRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Create Candidate",
+        "tags": [
+          "candidates"
+        ]
       }
     },
     "/v1/candidates/control": {
@@ -4417,6 +5924,404 @@
           }
         ],
         "summary": "Get Candidate Workflow Control",
+        "tags": [
+          "candidates"
+        ]
+      }
+    },
+    "/v1/candidates/from-conversation": {
+      "post": {
+        "description": "Prepare only; the reader must separately accept to materialize a task.",
+        "operationId": "prepare_conversation_task_candidate_v1_candidates_from_conversation_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Account-Generation",
+            "required": true,
+            "schema": {
+              "minimum": 0,
+              "title": "X-Account-Generation",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 512,
+              "minLength": 1,
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SummaryTaskReference"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CandidateRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Prepare Conversation Task Candidate",
+        "tags": [
+          "candidates"
+        ]
+      }
+    },
+    "/v1/candidates/migrate-staged": {
+      "post": {
+        "operationId": "migrate_staged_candidates_v1_candidates_migrate_staged_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CandidateMigrationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CandidateMigrationReport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Migrate Staged Candidates",
+        "tags": [
+          "candidates"
+        ]
+      }
+    },
+    "/v1/candidates/{candidate_id}": {
+      "get": {
+        "operationId": "get_candidate_v1_candidates__candidate_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "candidate_id",
+            "required": true,
+            "schema": {
+              "title": "Candidate Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CandidateRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Get Candidate",
+        "tags": [
+          "candidates"
+        ]
+      }
+    },
+    "/v1/candidates/{candidate_id}/accept": {
+      "post": {
+        "operationId": "accept_candidate_v1_candidates__candidate_id__accept_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "candidate_id",
+            "required": true,
+            "schema": {
+              "title": "Candidate Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Account-Generation",
+            "required": true,
+            "schema": {
+              "minimum": 0,
+              "title": "X-Account-Generation",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/CandidateAcceptanceRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Request"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CandidateResolutionReceipt"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Accept Candidate",
         "tags": [
           "candidates"
         ]
@@ -4597,6 +6502,107 @@
         "tags": [
           "folders"
         ]
+      }
+    },
+    "/v1/frame-requests/temporary/{request_id}/image": {
+      "get": {
+        "deprecated": true,
+        "operationId": "retired_temporary_frame_image_v1_frame_requests_temporary__request_id__image_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "account_generation",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Account Generation"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Retired Temporary Frame Image"
       }
     },
     "/v1/goals": {
@@ -5064,6 +7070,262 @@
         ]
       }
     },
+    "/v1/jit/knowledge-ledger/mirror-snapshot": {
+      "get": {
+        "deprecated": true,
+        "operationId": "retired_ledger_mirror_snapshot_v1_jit_knowledge_ledger_mirror_snapshot_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "title": "Page Size",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Retired Ledger Mirror Snapshot"
+      }
+    },
+    "/v1/jit/knowledge-ledger/prompt-snapshot": {
+      "get": {
+        "deprecated": true,
+        "operationId": "retired_ledger_prompt_snapshot_v1_jit_knowledge_ledger_prompt_snapshot_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Retired Ledger Prompt Snapshot"
+      }
+    },
+    "/v1/jit/proactivity/reservations": {
+      "post": {
+        "deprecated": true,
+        "operationId": "retired_jit_proactivity_reservation_v1_jit_proactivity_reservations_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Retired Jit Proactivity Reservation"
+      }
+    },
     "/v1/jit/rollout-decision": {
       "get": {
         "deprecated": true,
@@ -5135,6 +7397,246 @@
           }
         ],
         "summary": "Retired Jit Rollout Decision"
+      }
+    },
+    "/v1/jit/trigger-feedback": {
+      "post": {
+        "deprecated": true,
+        "operationId": "retired_jit_trigger_feedback_v1_jit_trigger_feedback_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Retired Jit Trigger Feedback"
+      }
+    },
+    "/v1/jit/trigger-snapshot": {
+      "get": {
+        "deprecated": true,
+        "operationId": "retired_jit_trigger_snapshot_v1_jit_trigger_snapshot_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Retired Jit Trigger Snapshot"
+      }
+    },
+    "/v1/mcp": {
+      "post": {
+        "description": "Streamable HTTP Transport endpoint for MCP clients.\n\nCanonical path ``/v1/mcp`` and permanent alias ``/v1/mcp/sse`` share one\nstateless implementation in ``utils.mcp_server.transport``.",
+        "operationId": "mcp_streamable_http_v1_mcp_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Mcp-Session-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Mcp-Session-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Accept",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Accept"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Mcp Streamable Http",
+        "tags": [
+          "mcp"
+        ]
       }
     },
     "/v1/proactivity/feed": {
@@ -5326,6 +7828,438 @@
         "summary": "Get Review Changes",
         "tags": [
           "review"
+        ]
+      }
+    },
+    "/v1/task-intelligence/context-snapshot": {
+      "put": {
+        "operationId": "replace_context_snapshot_v1_task_intelligence_context_snapshot_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 512,
+              "minLength": 1,
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Account-Generation",
+            "required": true,
+            "schema": {
+              "minimum": 0,
+              "title": "X-Account-Generation",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NormalizedContextSnapshot"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SnapshotReceipt"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Replace Context Snapshot",
+        "tags": [
+          "task-intelligence"
+        ]
+      }
+    },
+    "/v1/task-intelligence/feedback": {
+      "post": {
+        "operationId": "create_feedback_v1_task_intelligence_feedback_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 512,
+              "minLength": 1,
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Account-Generation",
+            "required": true,
+            "schema": {
+              "minimum": 0,
+              "title": "X-Account-Generation",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FeedbackCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedbackRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Create Feedback",
+        "tags": [
+          "task-intelligence"
+        ]
+      }
+    },
+    "/v1/task-intelligence/interventions": {
+      "post": {
+        "operationId": "register_intervention_v1_task_intelligence_interventions_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 512,
+              "minLength": 1,
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Account-Generation",
+            "required": true,
+            "schema": {
+              "minimum": 0,
+              "title": "X-Account-Generation",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InterventionCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InterventionRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Register Intervention",
+        "tags": [
+          "task-intelligence"
+        ]
+      }
+    },
+    "/v1/task-intelligence/outcomes": {
+      "post": {
+        "operationId": "create_outcome_v1_task_intelligence_outcomes_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 512,
+              "minLength": 1,
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Account-Generation",
+            "required": true,
+            "schema": {
+              "minimum": 0,
+              "title": "X-Account-Generation",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OutcomeCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OutcomeRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Create Outcome",
+        "tags": [
+          "task-intelligence"
         ]
       }
     },

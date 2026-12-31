@@ -114,7 +114,7 @@ async def mcp_streamable_http(
     """
     Streamable HTTP Transport endpoint for MCP clients.
 
-    The trailing-slash path ``/v1/mcp/`` and permanent alias ``/v1/mcp/sse`` share one
+    Canonical path ``/v1/mcp`` and permanent alias ``/v1/mcp/sse`` share one
     stateless implementation in ``utils.mcp_server.transport``.
     """
     return await _transport.handle_post_request(request, authorization, path_kind=_path_kind(request))
