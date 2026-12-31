@@ -368,7 +368,8 @@ func (b *batch) openDocs(ctx context.Context, auth apix.Authenticators, names []
 		return err
 	}
 	receipts := slices.Contains(names, synchttp.ReceiptsWaitName)
-	if slices.Contains(names, "edge") || slices.Contains(names, "updates") || slices.Contains(names, "conversations") || slices.Contains(names, "conversation-entities") || slices.Contains(names, "entity-pages") || slices.Contains(names, "speakers") || slices.Contains(names, "speakerstail") || slices.Contains(names, "convwrite") || slices.Contains(names, "chat-data") || syncFlags || receipts {
+	if slices.Contains(names, "edge") || slices.Contains(names, "updates") || slices.Contains(names, "conversations") || slices.Contains(names, "conversation-entities") || slices.Contains(names, "entity-pages") || slices.Contains(names, "speakers") || slices.Contains(names, "speakerstail") || slices.Contains(names, "convwrite") || slices.Contains(names, "chat-data") ||
+		slices.Contains(names, "flag-experiments") || syncFlags || receipts {
 		if err = b.openFlags(ctx, emulator, receipts); err != nil {
 			return err
 		}
