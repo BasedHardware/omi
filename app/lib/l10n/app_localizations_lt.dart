@@ -18704,4 +18704,44 @@ class AppLocalizationsLt extends AppLocalizations {
   @override
   String get useLocationInChatDesc =>
       'Bendrinkite savo vietovę su Omi pokalbiais ir paieška internete, kad gautumėte vietinius atsakymus, pavyzdžiui, apie orus ir netoliese esančias vietas.';
+
+  @override
+  String get pairingTurnBluetoothOn => 'Įjungti Bluetooth';
+
+  @override
+  String get pairingAndroidBluetoothOff => 'Bluetooth išjungtas. Įjunkite jį, kad rastumėte savo Omi.';
+
+  @override
+  String get pairingBluetoothWaiting => 'Kai tik Bluetooth bus paruoštas, Omi pradės ieškoti.';
+
+  @override
+  String get pairingBluetoothUnavailable => 'Patikrinkite telefono Bluetooth nustatymus ir bandykite dar kartą.';
+
+  @override
+  String get pairingNearbyDevices => 'Leisti netoliese esančius įrenginius';
+
+  @override
+  String get pairingNearbyReason =>
+      'Šis leidimas reikalingas, kad Omi galėtų rasti jūsų nešiojamą įrenginį ir prie jo prisijungti.';
+
+  @override
+  String get pairingLocationReason =>
+      'Ši „Android“ versija reikalauja prieigos prie vietos, kad galėtų rasti jūsų Omi.';
+
+  @override
+  String get pairingNearbySettings =>
+      'Nustatymuose palieskite „Leidimai“ ir leiskite Omi naudoti netoliese esančius įrenginius.';
+
+  @override
+  String get pairingLocationSettings =>
+      'Nustatymuose palieskite „Leidimai“ ir leiskite Omi naudoti vietą, kol naudojatės programa.';
+
+  @override
+  String get pairingBluetoothOffTitle => 'Įjunkite Bluetooth';
+
+  @override
+  String get pairingBluetoothWaitingTitle => 'Laukiama Bluetooth';
+
+  @override
+  String get pairingBluetoothUnavailableTitle => 'Bluetooth neprieinamas';
 }

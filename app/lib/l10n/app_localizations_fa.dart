@@ -18662,4 +18662,41 @@ class AppLocalizationsFa extends AppLocalizations {
   @override
   String get useLocationInChatDesc =>
       'موقعیت مکان خود را با گفتگوی Omi و جستجوی وب به اشتراک بگذارید تا پاسخ‌های محلی مانند آب‌وهوا و مکان‌های نزدیک دریافت کنید.';
+
+  @override
+  String get pairingTurnBluetoothOn => 'روشن کردن بلوتوث';
+
+  @override
+  String get pairingAndroidBluetoothOff => 'بلوتوث خاموش است. برای یافتن Omi خود آن را روشن کنید.';
+
+  @override
+  String get pairingBluetoothWaiting => 'Omi به محض آماده شدن بلوتوث جستجو را شروع می‌کند.';
+
+  @override
+  String get pairingBluetoothUnavailable => 'تنظیمات بلوتوث گوشی خود را بررسی کنید و دوباره تلاش کنید.';
+
+  @override
+  String get pairingNearbyDevices => 'اجازه دستگاه‌های نزدیک';
+
+  @override
+  String get pairingNearbyReason => 'Omi برای یافتن و اتصال به دستگاه پوشیدنی شما به این مجوز نیاز دارد.';
+
+  @override
+  String get pairingLocationReason => 'این نسخه از اندروید برای یافتن Omi شما به دسترسی به موقعیت مکانی نیاز دارد.';
+
+  @override
+  String get pairingNearbySettings => 'در تنظیمات، روی مجوزها ضربه بزنید و دستگاه‌های نزدیک را برای Omi مجاز کنید.';
+
+  @override
+  String get pairingLocationSettings =>
+      'در تنظیمات، روی مجوزها ضربه بزنید و موقعیت مکانی را برای Omi هنگام استفاده از اپلیکیشن مجاز کنید.';
+
+  @override
+  String get pairingBluetoothOffTitle => 'بلوتوث را روشن کنید';
+
+  @override
+  String get pairingBluetoothWaitingTitle => 'در انتظار بلوتوث';
+
+  @override
+  String get pairingBluetoothUnavailableTitle => 'بلوتوث در دسترس نیست';
 }

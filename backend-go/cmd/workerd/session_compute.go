@@ -45,11 +45,16 @@ const serverTextCheckTimeout = 5 * time.Second
 
 func (s sessionGPU) Pull(ctx context.Context, request batch.PullRequest) ([]batchLeaseWire, error) {
 	packed, err := s.claimCompute(ctx, request)
-	if err != nil || len(packed) == 0 {
+	if err != nil {
 		return nil, err
 	}
-	if waiting, checkErr := s.waitsForServerText(ctx, packed); waiting || checkErr != nil {
+	if len(packed) == 0 {
+		return []batchLeaseWire{}, nil
+	}
+	if waiting, checkErr := s.waitsForServerText(ctx, packed); checkErr != nil {
 		return nil, checkErr
+	} else if waiting {
+		return []batchLeaseWire{}, nil
 	}
 	leases, unreadable, err := deliverSessionLeases(packed)
 	if err != nil {

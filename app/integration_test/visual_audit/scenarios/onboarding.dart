@@ -113,7 +113,11 @@ final onboardingScenarios = <AuditScenario>[
         // In the app it is an item of the connect page's list.
         Center(
           child: SingleChildScrollView(
-            child: FindDevicesPage(goNext: () {}, isFromOnboarding: true),
+            child: FindDevicesPage(
+              goNext: () {},
+              isFromOnboarding: true,
+              builder: (context, pairing, devices, recovery) => devices,
+            ),
           ),
         ),
         scaffold: true,

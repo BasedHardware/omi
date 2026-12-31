@@ -18778,4 +18778,43 @@ class AppLocalizationsCa extends AppLocalizations {
   @override
   String get useLocationInChatDesc =>
       'Compartiu la vostra ubicació amb el xat d\'Omi i la cerca web per obtenir respostes locals com el temps i llocs propers.';
+
+  @override
+  String get pairingTurnBluetoothOn => 'Activar el Bluetooth';
+
+  @override
+  String get pairingAndroidBluetoothOff => 'El Bluetooth està desactivat. Activeu-lo per trobar el vostre Omi.';
+
+  @override
+  String get pairingBluetoothWaiting => 'L\'Omi cercarà tan bon punt el Bluetooth estigui a punt.';
+
+  @override
+  String get pairingBluetoothUnavailable => 'Comproveu la configuració del Bluetooth del telèfon i torneu-ho a provar.';
+
+  @override
+  String get pairingNearbyDevices => 'Permet dispositius propers';
+
+  @override
+  String get pairingNearbyReason =>
+      'L\'Omi necessita aquest permís per trobar el vostre dispositiu portàtil i connectar-s\'hi.';
+
+  @override
+  String get pairingLocationReason =>
+      'Aquesta versió d\'Android necessita accés a la ubicació per trobar el vostre Omi.';
+
+  @override
+  String get pairingNearbySettings => 'A Configuració, toqueu Permisos i permeteu dispositius propers per a l\'Omi.';
+
+  @override
+  String get pairingLocationSettings =>
+      'A Configuració, toqueu Permisos i permeteu la ubicació per a l\'Omi mentre utilitzeu l\'aplicació.';
+
+  @override
+  String get pairingBluetoothOffTitle => 'Activa el Bluetooth';
+
+  @override
+  String get pairingBluetoothWaitingTitle => 'Esperant el Bluetooth';
+
+  @override
+  String get pairingBluetoothUnavailableTitle => 'Bluetooth no disponible';
 }

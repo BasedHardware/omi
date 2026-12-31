@@ -5,6 +5,7 @@ import json
 from collections.abc import Iterator
 from typing import Any
 
+import httpx
 from pydantic import ValidationError
 
 from models.app import ChatTool
@@ -29,6 +30,20 @@ def _action_key(item: dict[str, Any]) -> str:
     return f'action:{getattr(action, "value", action)}'
 
 
+def _webhook_key(url: str) -> str:
+    # Mobile displays the final colon-delimited field. Bind even same-host edits
+    # without putting credentials, private paths or query strings in the prompt.
+    digest = hashlib.sha256(url.encode()).hexdigest()
+    try:
+        parsed = httpx.URL(url)
+        host = parsed.raw_host.decode('ascii')
+        if parsed.port:
+            host += f' (port {parsed.port})'
+    except httpx.InvalidURL:
+        host = ''
+    return f'webhook:{digest}:→ {host or "?"}'
+
+
 def requested_access(app: dict[str, Any]) -> set[str]:
     integration = app.get('external_integration') or {}
     notifications = app.get('proactive_notification') or {}
@@ -38,6 +53,8 @@ def requested_access(app: dict[str, Any]) -> set[str]:
     access.update(key for key, _ in _chat_tools(app))
     if trigger := integration.get('triggers_on'):
         access.add(f'trigger:{trigger}')
+    if url := integration.get('webhook_url'):
+        access.add(_webhook_key(url))
     return access
 
 
@@ -64,6 +81,10 @@ def permitted_app(app: dict[str, Any], grant: set[str] | None) -> dict[str, Any]
             item for item in integration.get('actions') or [] if isinstance(item, dict) and _action_key(item) in allowed
         ]
         trigger = integration.get('triggers_on')
+        url = integration.get('webhook_url')
+        if url and _webhook_key(url) not in allowed:
+            integration = {**integration, 'webhook_url': None}
+            trigger = None
         result['external_integration'] = {
             **integration,
             'actions': actions,

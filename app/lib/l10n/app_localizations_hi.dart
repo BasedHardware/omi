@@ -18654,4 +18654,43 @@ class AppLocalizationsHi extends AppLocalizations {
   @override
   String get useLocationInChatDesc =>
       'मौसम और आस-पास की जगहों जैसे स्थानीय जवाबों के लिए Omi चैट और वेब सर्च के साथ अपनी लोकेशन साझा करें।';
+
+  @override
+  String get pairingTurnBluetoothOn => 'ब्लूटूथ चालू करें';
+
+  @override
+  String get pairingAndroidBluetoothOff => 'ब्लूटूथ बंद है. अपना Omi खोजने के लिए इसे चालू करें.';
+
+  @override
+  String get pairingBluetoothWaiting => 'ब्लूटूथ तैयार होते ही Omi खोज शुरू कर देगा।';
+
+  @override
+  String get pairingBluetoothUnavailable => 'अपने फ़ोन की ब्लूटूथ सेटिंग्स जांचें और पुनः प्रयास करें.';
+
+  @override
+  String get pairingNearbyDevices => 'आस-पास के डिवाइसों को अनुमति दें';
+
+  @override
+  String get pairingNearbyReason =>
+      'Omi को आपका पहनने योग्य डिवाइस खोजने और उससे कनेक्ट करने के लिए इस अनुमति की आवश्यकता है.';
+
+  @override
+  String get pairingLocationReason => 'आपका Omi खोजने के लिए Android के इस वर्शन को लोकेशन एक्सेस की आवश्यकता है.';
+
+  @override
+  String get pairingNearbySettings =>
+      'सेटिंग्स में, अनुमतियां पर टैप करें और Omi के लिए आस-पास के डिवाइसों को अनुमति दें.';
+
+  @override
+  String get pairingLocationSettings =>
+      'सेटिंग्स में, अनुमतियां पर टैप करें और ऐप का उपयोग करते समय Omi के लिए लोकेशन की अनुमति दें.';
+
+  @override
+  String get pairingBluetoothOffTitle => 'ब्लूटूथ चालू करें';
+
+  @override
+  String get pairingBluetoothWaitingTitle => 'ब्लूटूथ की प्रतीक्षा में';
+
+  @override
+  String get pairingBluetoothUnavailableTitle => 'ब्लूटूथ उपलब्ध नहीं है';
 }

@@ -13031,5 +13031,17 @@
     "batteryFirstChargeFullValue": "ಸುಮಾರು 45–60 ನಿಮಿಷ",
     "batteryFirstChargeUnplugTip": "ಚಾರ್ಜ್ ಆಗುವಾಗ, ನೀವು ಸ್ವಲ್ಪ ಹೊತ್ತು Omi ಅನ್ನು ಚಾರ್ಜರ್‌ನಿಂದ ತೆಗೆಯುವವರೆಗೆ ರೀಡಿಂಗ್ ಮರೆಮಾಡಲ್ಪಟ್ಟಿರಬಹುದು.",
     "useLocationInChat": "ಚಾಟ್‌ನಲ್ಲಿ ಸ್ಥಳವನ್ನು ಬಳಸಿ",
-    "useLocationInChatDesc": "ಹವಾಮಾನ ಮತ್ತು ಹತ್ತಿರದ ಸ್ಥಳಗಳಂತಹ ಸ್ಥಳೀಯ ಉತ್ತರಗಳಿಗಾಗಿ ನಿಮ್ಮ ಸ್ಥಳವನ್ನು Omi ಚಾಟ್ ಮತ್ತು ವೆಬ್ ಹುಡುಕಾಟದೊಂದಿಗೆ ಹಂಚಿಕೊಳ್ಳಿ."
+    "useLocationInChatDesc": "ಹವಾಮಾನ ಮತ್ತು ಹತ್ತಿರದ ಸ್ಥಳಗಳಂತಹ ಸ್ಥಳೀಯ ಉತ್ತರಗಳಿಗಾಗಿ ನಿಮ್ಮ ಸ್ಥಳವನ್ನು Omi ಚಾಟ್ ಮತ್ತು ವೆಬ್ ಹುಡುಕಾಟದೊಂದಿಗೆ ಹಂಚಿಕೊಳ್ಳಿ.",
+    "pairingTurnBluetoothOn": "ಬ್ಲೂಟೂತ್ ಆನ್ ಮಾಡಿ",
+    "pairingAndroidBluetoothOff": "ಬ್ಲೂಟೂತ್ ಆಫ್ ಆಗಿದೆ. ನಿಮ್ಮ Omi ಅನ್ನು ಹುಡುಕಲು ಅದನ್ನು ಆನ್ ಮಾಡಿ.",
+    "pairingBluetoothWaiting": "ಬ್ಲೂಟೂತ್ ಸಿದ್ಧವಾದ ತಕ್ಷಣ Omi ಹುಡುಕಲು ಪ್ರಾರಂಭಿಸುತ್ತದೆ.",
+    "pairingBluetoothUnavailable": "ನಿಮ್ಮ ಫೋನ್‌ನ ಬ್ಲೂಟೂತ್ ಸೆಟ್ಟಿಂಗ್‌ಗಳನ್ನು ಪರಿಶೀಲಿಸಿ ಮತ್ತು ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",
+    "pairingNearbyDevices": "ಹತ್ತಿರದ ಸಾಧನಗಳನ್ನು ಅನುಮತಿಸಿ",
+    "pairingNearbyReason": "ನಿಮ್ಮ ಧರಿಸಬಹುದಾದ ಸಾಧನವನ್ನು ಹುಡುಕಲು ಮತ್ತು ಸಂಪರ್ಕಿಸಲು Omi ಗೆ ಈ ಅನುಮತಿ ಬೇಕು.",
+    "pairingLocationReason": "ನಿಮ್ಮ Omi ಅನ್ನು ಹುಡುಕಲು ಈ Android ಆವೃತ್ತಿಗೆ ಸ್ಥಳ ಪ್ರವೇಶ ಬೇಕು.",
+    "pairingNearbySettings": "ಸೆಟ್ಟಿಂಗ್‌ಗಳಲ್ಲಿ, ಅನುಮತಿಗಳನ್ನು ಟ್ಯಾಪ್ ಮಾಡಿ ಮತ್ತು Omi ಗಾಗಿ ಹತ್ತಿರದ ಸಾಧನಗಳನ್ನು ಅನುಮತಿಸಿ.",
+    "pairingLocationSettings": "ಸೆಟ್ಟಿಂಗ್‌ಗಳಲ್ಲಿ, ಅನುಮತಿಗಳನ್ನು ಟ್ಯಾಪ್ ಮಾಡಿ ಮತ್ತು ಅಪ್ಲಿಕೇಶನ್ ಬಳಸುವಾಗ Omi ಗಾಗಿ ಸ್ಥಳವನ್ನು ಅನುಮತಿಸಿ.",
+    "pairingBluetoothOffTitle": "ಬ್ಲೂಟೂತ್ ಆನ್ ಮಾಡಿ",
+    "pairingBluetoothWaitingTitle": "ಬ್ಲೂಟೂತ್‌ಗಾಗಿ ಕಾಯಲಾಗುತ್ತಿದೆ",
+    "pairingBluetoothUnavailableTitle": "ಬ್ಲೂಟೂತ್ ಲಭ್ಯವಿಲ್ಲ"
 }

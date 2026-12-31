@@ -18671,4 +18671,41 @@ class AppLocalizationsEt extends AppLocalizations {
   @override
   String get useLocationInChatDesc =>
       'Jagage oma asukohta Omi vestluse ja veebiotsinguga, et saada kohalikke vastuseid, nagu ilm ja lähedalasuvad kohad.';
+
+  @override
+  String get pairingTurnBluetoothOn => 'Lülita Bluetooth sisse';
+
+  @override
+  String get pairingAndroidBluetoothOff => 'Bluetooth on välja lülitatud. Lülita see sisse, et oma Omi üles leida.';
+
+  @override
+  String get pairingBluetoothWaiting => 'Omi alustab otsimist niipea, kui Bluetooth on valmis.';
+
+  @override
+  String get pairingBluetoothUnavailable => 'Kontrolli telefoni Bluetooth-seadeid ja proovi uuesti.';
+
+  @override
+  String get pairingNearbyDevices => 'Luba lähedusseadmed';
+
+  @override
+  String get pairingNearbyReason => 'Omi vajab seda luba, et leida sinu kantav seade ja luua sellega ühendus.';
+
+  @override
+  String get pairingLocationReason => 'See Androidi versioon vajab sinu Omi leidmiseks juurdepääsu asukohale.';
+
+  @override
+  String get pairingNearbySettings => 'Seadetes puuduta Lubad ja luba Omi jaoks lähedusseadmed.';
+
+  @override
+  String get pairingLocationSettings =>
+      'Seadetes puuduta Lubad ja luba Omi jaoks asukoht ainult rakenduse kasutamise ajal.';
+
+  @override
+  String get pairingBluetoothOffTitle => 'Lülita Bluetooth sisse';
+
+  @override
+  String get pairingBluetoothWaitingTitle => 'Oodatakse Bluetoothi';
+
+  @override
+  String get pairingBluetoothUnavailableTitle => 'Bluetooth pole saadaval';
 }

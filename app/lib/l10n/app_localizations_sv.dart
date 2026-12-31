@@ -18696,4 +18696,43 @@ class AppLocalizationsSv extends AppLocalizations {
   @override
   String get useLocationInChatDesc =>
       'Dela din plats med Omi-chatten och webbsökning för lokala svar som väder och platser i närheten.';
+
+  @override
+  String get pairingTurnBluetoothOn => 'Slå på Bluetooth';
+
+  @override
+  String get pairingAndroidBluetoothOff => 'Bluetooth är avstängt. Slå på det för att hitta din Omi.';
+
+  @override
+  String get pairingBluetoothWaiting => 'Omi börjar söka så snart Bluetooth är klart.';
+
+  @override
+  String get pairingBluetoothUnavailable => 'Kontrollera telefonens Bluetooth-inställningar och försök igen.';
+
+  @override
+  String get pairingNearbyDevices => 'Tillåt närliggande enheter';
+
+  @override
+  String get pairingNearbyReason =>
+      'Omi behöver den här behörigheten för att hitta och ansluta till din bärbara enhet.';
+
+  @override
+  String get pairingLocationReason => 'Den här versionen av Android behöver åtkomst till plats för att hitta din Omi.';
+
+  @override
+  String get pairingNearbySettings =>
+      'Gå till Inställningar, tryck på Behörigheter och tillåt närliggande enheter för Omi.';
+
+  @override
+  String get pairingLocationSettings =>
+      'Gå till Inställningar, tryck på Behörigheter och tillåt plats för Omi medan du använder appen.';
+
+  @override
+  String get pairingBluetoothOffTitle => 'Slå på Bluetooth';
+
+  @override
+  String get pairingBluetoothWaitingTitle => 'Väntar på Bluetooth';
+
+  @override
+  String get pairingBluetoothUnavailableTitle => 'Bluetooth är inte tillgängligt';
 }
