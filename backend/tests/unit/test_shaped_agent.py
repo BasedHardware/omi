@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager, nullcontext
 import json
 from datetime import datetime, timezone
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import google.auth.credentials  # noqa: F401
 import httpx
@@ -23,7 +23,7 @@ from testing.import_isolation import stub_modules
 from utils import byok
 from utils.conversations import process_conversation as pc
 from utils.conversations.meeting_context import merge_meeting_contexts, store_meeting_context, stored_meeting_context
-from utils.llm import clients
+from utils.llm import chat, clients
 from utils.llm import conversation_processing as notes
 from utils.llm import shaped_agent as shaped
 from utils.llm import shaped_notes_transport
@@ -371,18 +371,31 @@ def test_chat_real_shared_loop_with_tools(monkeypatch, shadow):
 
 
 @pytest.mark.parametrize(
-    'mode,opt_in,new_path', [(None, True, False), ('off', True, False), ('on', True, True), ('on', False, False)]
+    'mode,opt_in,surface,new_path',
+    [
+        (None, True, None, False),
+        ('off', True, None, False),
+        ('on', True, None, True),
+        ('on', False, None, False),
+        ('off', True, 'app', True),
+        ('on', True, 'channel', True),
+    ],
 )
-def test_execute_chat_stream_mount_wiring_and_off_bytes(monkeypatch, mode, opt_in, new_path):
+def test_execute_chat_stream_mount_wiring_and_off_bytes(monkeypatch, mode, opt_in, surface, new_path):
     if mode:
         monkeypatch.setenv(shaped.FLAG, mode)
-    monkeypatch.setattr(agentic, '_get_agentic_qa_prompt', lambda *a, **k: 'Original prompt bytes')
+    legacy = Mock(return_value='Original prompt bytes')
+    name = Mock(return_value='Mira')
+    goals = Mock(return_value=[{'title': 'Read', 'current_value': 3, 'target_value': 8, 'id': 'private'}])
+    monkeypatch.setattr(agentic, '_get_agentic_qa_prompt', legacy)
+    monkeypatch.setattr(chat, 'get_user_name', name)
+    monkeypatch.setattr(chat.goals_db, 'get_user_goals', goals)
     monkeypatch.setattr(agentic, 'load_app_tools', lambda *a: [])
     monkeypatch.setattr(langsmith_prompts, 'get_prompt_metadata', lambda: ('legacy-prompt', 'abc123', 'langsmith'))
     captured = []
 
     async def runner(*args):
-        captured.append(copy.deepcopy(args[0:3]))
+        captured.append((*copy.deepcopy(args[0:3]), args[7].get('shaped_profile')))
         args[5].append('Original answer bytes\n')
         await args[4].put_data('Original answer bytes\n')
         await args[4].end()
@@ -394,6 +407,8 @@ def test_execute_chat_stream_mount_wiring_and_off_bytes(monkeypatch, mode, opt_i
     callback_data = {}
 
     async def run():
+        if surface:
+            agentic.surface_runtime.set(agentic.SurfaceRuntime(surface, '', agentic.Principal(shaped.COHORT_UID)))
         return [
             chunk
             async for chunk in agentic.execute_agentic_chat_stream(
@@ -402,6 +417,7 @@ def test_execute_chat_stream_mount_wiring_and_off_bytes(monkeypatch, mode, opt_i
                 callback_data=callback_data,
                 tz='UTC',
                 current_datetime_block='Today',
+                platform=' iOS ' if surface is None else 'unrecognized',
                 shaped_invocation=opt_in,
             )
         ]
@@ -410,7 +426,27 @@ def test_execute_chat_stream_mount_wiring_and_off_bytes(monkeypatch, mode, opt_i
     assert captured, callback_data
     assert chunks == ['think: Preparing response…', 'data: Original answer bytes\n', None]
     assert callback_data['answer'].encode() == b'Original answer bytes\n'
-    assert captured[0][0].startswith('Original prompt bytes')
+    if surface == 'channel':
+        legacy.assert_not_called()
+        name.assert_not_called()
+        goals.assert_not_called()
+        assert not captured[0][3]
+    elif new_path:
+        legacy.assert_not_called()
+        name.assert_called_once_with(shaped.COHORT_UID)
+        goals.assert_called_once_with(shaped.COHORT_UID, limit=100)
+        profile = captured[0][3]
+        assert profile['user_name'] == 'Mira'
+        assert profile['user_goals'] == [{'title': 'Read', 'current_value': 3, 'target_value': 8}]
+        if surface is None:
+            assert 'iPhone' in profile['user_platform']
+        else:
+            assert 'user_platform' not in profile
+    else:
+        legacy.assert_called_once()
+        name.assert_not_called()
+        goals.assert_not_called()
+        assert captured[0][0].startswith('Original prompt bytes')
     assert captured[0][1] == [{'role': 'user', 'content': 'Today\n\nHello'}]
     forbidden.assert_not_awaited()
     stamp = (callback_data['prompt_name'], callback_data['prompt_commit'])
