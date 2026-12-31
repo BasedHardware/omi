@@ -589,3 +589,17 @@ def test_omitting_deleted_full_card_drops_unplanned_neighbour_hide_patch(strict,
     stored_neighbour = strict.rows[R[:-1] + ('neighbour',)]
     assert stored_neighbour['home_hidden'] is False
     assert stored_neighbour[store.home_visibility_index.FIELD] is True
+
+
+def test_in_place_rebuild_of_loaded_discarded_card_still_commits(strict):
+    strict.rows[R] = dict(RECORDING)
+    discarded_card = card(id='disc', discarded=True, home_hidden=True)
+    strict.rows[R[:-1] + ('disc',)] = dict(discarded_card)
+    token = store.leases.acquire('synthetic', 'builder', firestore_client=strict)
+    source = {'id': 'r', **RECORDING, '_v3_revision': 1}
+    existing = {'disc': {**discarded_card, '_v3_revision': 1}}
+    store.commit_projection(
+        'synthetic', token, {'r': source}, existing, [dict(discarded_card)], [], firestore_client=strict
+    )
+    assert strict.rows[R[:-1] + ('disc',)]['discarded'] is True
+    assert strict.rows[R]['v3_pending'] is False

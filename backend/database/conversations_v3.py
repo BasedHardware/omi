@@ -2902,7 +2902,14 @@ def commit_projection(
                     )
                 ):
                     raise Conflict('source_changed')
-                if plan and not confirmed and (current.get('discarded') or current.get('sync_merged_into')):
+                if (
+                    plan
+                    and not confirmed
+                    and (
+                        (current.get('discarded') and (cid not in existing or not plan.get('discarded')))
+                        or (current.get('sync_merged_into') and not plan.get('sync_merged_into'))
+                    )
+                ):
                     raise Conflict('target_exists')
                 if (
                     confirmed
