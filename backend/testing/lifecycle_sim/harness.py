@@ -53,12 +53,12 @@ SERVER_FLAGS = {
 class LifecycleSim:
     """Reusable WP-B fixture: one synthetic capture, bounded explicit ticks."""
 
-    def __init__(self, stack: Stack, *, fault: BoundaryFault | None = None, stt_profile: STTProfile | None = None):
+    def __init__(self, stack: Stack, *, stt_profile: STTProfile | None = None):
         preflight(stack.state_dir)
         self.stack = stack
         self.uid = 'synthetic-lifecycle-' + uuid.uuid4().hex[:12]
         self.cid = str(uuid.uuid4())
-        self.fault = fault
+        self.fault: BoundaryFault | None = None
         self.store = FirestoreStore(f'batch_pipeline_test_lifecycle_{self.cid[:8]}', firestore_client=stack.firestore)
         self.storage = create_local_storage()
         self.artifacts = create_artifact_store(

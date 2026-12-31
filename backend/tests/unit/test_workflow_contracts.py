@@ -1507,33 +1507,15 @@ def _mobile_eligibility_env(**overrides: str) -> dict[str, str]:
         ),
     ],
 )
-def test_merge_group_cancellation_is_isolated_and_fails_closed(
+def test_merge_group_gate_fails_closed_on_cancelled_work(
     workflow, gate_id, gate_name, work_ids, scope_env, result_prefixes, tmp_path
 ):
     path = BACKEND_DIR.parent / ".github/workflows" / workflow
     document = yaml.safe_load(path.read_text(encoding="utf-8"))
     assert "write" not in document["permissions"].values()
     jobs = document["jobs"]
-    assert {job_id for job_id, job in jobs.items() if job.get("permissions", {}).get("actions") == "write"} == {
-        f"cancel-failed-{work_id}" for work_id in work_ids
-    }
-    for work_id in work_ids:
-        coordinator = jobs[f"cancel-failed-{work_id}"]
-        condition = "github.event_name == 'merge_group' && failure()"
-        if "needs" in jobs[work_id]:
-            condition += f" && needs.{work_id}.result == 'failure'"
-        assert coordinator["if"] == "${{ " + condition + " }}"
-        assert coordinator["needs"] == work_id
-        assert coordinator["permissions"] == {"actions": "write"}
-        assert coordinator["timeout-minutes"] == 1
-        assert coordinator["steps"] == [
-            {
-                "name": "Cancel this merge-group run",
-                "env": {"GH_TOKEN": "${{ github.token }}"},
-                "run": 'gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"',
-            }
-        ]
-
+    for job in jobs.values():
+        assert job.get("permissions", {}) != "write-all" and job.get("permissions", {}).get("actions") != "write"
     gate = jobs[gate_id]
     assert gate["name"] == gate_name
     assert "always()" in gate["if"]
