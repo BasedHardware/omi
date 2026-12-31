@@ -5,7 +5,6 @@
 # added without a matching backend/route_policy_manifest.yaml entry.
 # Remove keys from this file as routes get reviewed and added to the manifest.
 backend-main:http:DELETE:/v1/action-items/{action_item_id}
-backend-main:http:DELETE:/v1/advice/{advice_id}
 backend-main:http:DELETE:/v1/announcements/{announcement_id}
 backend-main:http:DELETE:/v1/apps/tester/access
 backend-main:http:DELETE:/v1/apps/{app_id}
@@ -26,7 +25,6 @@ backend-main:http:DELETE:/v1/import/jobs/{job_id}
 backend-main:http:DELETE:/v1/import/limitless/conversations
 backend-main:http:DELETE:/v1/integrations/{app_key}
 backend-main:http:DELETE:/v1/joan/{memory_id}/followup-question
-backend-main:http:DELETE:/v1/knowledge-graph
 backend-main:http:DELETE:/v1/mcp/action-items/{action_item_id}
 backend-main:http:DELETE:/v1/mcp/keys/{key_id}
 backend-main:http:DELETE:/v1/mcp/memories/{memory_id}
@@ -59,11 +57,8 @@ backend-main:http:GET:/memory/search
 backend-main:http:GET:/memory/vector/search
 backend-main:http:GET:/metrics
 backend-main:http:GET:/v1/action-items
-backend-main:http:GET:/v1/action-items/ids
-backend-main:http:GET:/v1/action-items/pending-sync
 backend-main:http:GET:/v1/action-items/search
 backend-main:http:GET:/v1/action-items/shared/{token}
-backend-main:http:GET:/v1/action-items/{action_item_id}
 backend-main:http:GET:/v1/admin/fair-use/case/{case_ref}
 backend-main:http:GET:/v1/admin/fair-use/flagged
 backend-main:http:GET:/v1/admin/fair-use/user/{uid}
@@ -96,7 +91,6 @@ backend-main:http:GET:/v1/calendar/onboarding/status
 backend-main:http:GET:/v1/conversations
 backend-main:http:GET:/v1/conversations/count
 backend-main:http:GET:/v1/conversations/{conversation_id}
-backend-main:http:GET:/v1/conversations/{conversation_id}/action-items
 backend-main:http:GET:/v1/conversations/{conversation_id}/recording
 backend-main:http:GET:/v1/conversations/{conversation_id}/shared
 backend-main:http:GET:/v1/conversations/{conversation_id}/suggested-apps
@@ -126,7 +120,6 @@ backend-main:http:GET:/v1/import/jobs
 backend-main:http:GET:/v1/import/jobs/{job_id}
 backend-main:http:GET:/v1/integrations/{app_key}
 backend-main:http:GET:/v1/integrations/{app_key}/oauth-url
-backend-main:http:GET:/v1/knowledge-graph
 backend-main:http:GET:/v1/mcp/action-items
 backend-main:http:GET:/v1/mcp/action-items/search
 backend-main:http:GET:/v1/mcp/chat
@@ -176,7 +169,6 @@ backend-main:http:GET:/v1/task-integrations/{app_key}/oauth-url
 backend-main:http:GET:/v1/tools/action-items
 backend-main:http:GET:/v1/tools/conversations
 backend-main:http:GET:/v1/tools/memories
-backend-main:http:GET:/v1/trends
 backend-main:http:GET:/v1/users/ai-profile
 backend-main:http:GET:/v1/users/analytics/memory_summary
 backend-main:http:GET:/v1/users/daily-summaries
@@ -221,11 +213,9 @@ backend-main:http:HEAD:/.well-known/oauth-protected-resource
 backend-main:http:HEAD:/.well-known/oauth-protected-resource/v1/mcp/sse
 backend-main:http:HEAD:/v1/health
 backend-main:http:HEAD:/v1/mcp/sse
-backend-main:http:PATCH:/v1/action-items/batch
 backend-main:http:PATCH:/v1/action-items/sync-batch
 backend-main:http:PATCH:/v1/action-items/{action_item_id}
 backend-main:http:PATCH:/v1/action-items/{action_item_id}/completed
-backend-main:http:PATCH:/v1/advice/{advice_id}
 backend-main:http:PATCH:/v1/apps/{app_id}
 backend-main:http:PATCH:/v1/apps/{app_id}/change-visibility
 backend-main:http:PATCH:/v1/apps/{app_id}/popular
@@ -283,8 +273,6 @@ backend-main:http:POST:/v1/action-items/share
 backend-main:http:POST:/v1/admin/fair-use/user/{uid}/reset
 backend-main:http:POST:/v1/admin/fair-use/user/{uid}/resolve-event/{event_id}
 backend-main:http:POST:/v1/admin/fair-use/user/{uid}/set-stage
-backend-main:http:POST:/v1/advice
-backend-main:http:POST:/v1/advice/mark-all-read
 backend-main:http:POST:/v1/agent/execute-tool
 backend-main:http:POST:/v1/announcements
 backend-main:http:POST:/v1/announcements/{announcement_id}/dismiss

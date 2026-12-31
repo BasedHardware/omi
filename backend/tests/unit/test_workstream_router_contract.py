@@ -17,37 +17,29 @@ import routers.workstreams as workstreams_router
 from models.goal import GoalCreate, GoalFocusRequest, GoalUpdate
 from models.task_intelligence import TaskWorkflowControl, TaskWorkflowMode
 from models.task_recommendation import NormalizedContextSnapshot, OpenLoopSnapshot, SnapshotReceipt
-from models.workstream import TaskOriginWorkIntent, WorkIntentReceipt, WorkstreamUpdate
+from models.workstream import WorkstreamUpdate
 from config.what_matters_now_smoke_fixture import WHAT_MATTERS_NOW_SMOKE_UID
 
 
-def test_openapi_exposes_intent_and_thread_resources_without_manual_workstream_create():
+def test_openapi_exposes_thread_resources_without_manual_workstream_create():
     app = FastAPI()
     app.include_router(goals_router.router)
     app.include_router(task_recommendations_router.router)
     app.include_router(workstreams_router.router)
     schema = app.openapi()
 
-    assert '/v1/work-intents' in schema['paths']
     assert '/v1/workstreams/{workstream_id}' in schema['paths']
     assert 'post' not in schema['paths']['/v1/workstreams/{workstream_id}']
     assert '/v1/workstreams' not in schema['paths']
     assert 'target_value' not in schema['components']['schemas']['GoalCreate'].get('required', [])
     assert 'metric' in schema['components']['schemas']['GoalResponse']['properties']
-    request_schema = schema['paths']['/v1/work-intents']['post']['requestBody']['content']['application/json']['schema']
-    assert request_schema['discriminator']['propertyName'] == 'origin'
     canonical_writes = [
         ('/v1/goals/canonical', 'post'),
         ('/v1/goals/{goal_id}/focus', 'post'),
         ('/v1/goals/{goal_id}/focus', 'delete'),
         ('/v1/goals/{goal_id}/lifecycle', 'post'),
         ('/v1/goals/{goal_id}/progress-events', 'post'),
-        ('/v1/work-intents', 'post'),
         ('/v1/workstreams/{workstream_id}', 'patch'),
-        ('/v1/workstreams/{workstream_id}/events', 'post'),
-        ('/v1/workstreams/{workstream_id}/artifacts', 'post'),
-        ('/v1/workstreams/{workstream_id}/artifacts/{artifact_id}/status', 'patch'),
-        ('/v1/workstreams/{workstream_id}/checkpoints/{runtime_id}', 'put'),
         ('/v1/workflow-migrations/task-goal-links', 'post'),
         ('/v1/task-intelligence/interventions', 'post'),
         ('/v1/task-intelligence/feedback', 'post'),
@@ -358,45 +350,11 @@ def test_focus_overflow_maps_to_conflict(monkeypatch):
     assert error.value.detail == 'focus full'
 
 
-def test_work_intent_route_forwards_idempotency_and_generation(monkeypatch):
-    captured = {}
-    receipt = WorkIntentReceipt(
-        receipt_id='receipt-1',
-        workstream_id='w1',
-        task_id='t1',
-        newly_created=True,
-        created_at=datetime.now(timezone.utc),
-    )
-
-    def resolve(uid, request, **kwargs):
-        captured.update(uid=uid, request=request, **kwargs)
-        return receipt
-
-    monkeypatch.setattr(workstreams_router.workstreams_db, 'resolve_work_intent', resolve)
-    refreshed = []
-    monkeypatch.setattr(
-        workstreams_router,
-        'refresh_workstream_association_index',
-        lambda uid, workstream_id: refreshed.append((uid, workstream_id)),
-    )
-    result = workstreams_router.resolve_work_intent(
-        TaskOriginWorkIntent(task_id='t1'),
-        idempotency_key='click-1',
-        account_generation=7,
-        uid='u1',
-    )
-
-    assert result == receipt
-    assert captured['idempotency_key'] == 'click-1'
-    assert captured['account_generation'] == 7
-    assert refreshed == [('u1', 'w1')]
-
-
 def test_formerly_noncanonical_task_dependency_requires_authentication():
     app = FastAPI()
     app.include_router(workstreams_router.router)
 
-    response = TestClient(app).get('/v1/workstreams/workstream-1')
+    response = TestClient(app).patch('/v1/workstreams/workstream-1', json={'title': 'New title'})
 
     assert response.status_code == 401
     assert response.json()['detail'] == 'Authorization header not found'

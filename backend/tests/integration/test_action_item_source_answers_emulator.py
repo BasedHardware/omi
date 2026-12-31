@@ -226,25 +226,6 @@ def test_reminder_text(person, sent, action, sources, visible):
     assert sent.pop() == (TEXT if visible else None)
 
 
-def test_unsourced_tasks_leave_the_reminders_queue(person, monkeypatch):
-    client, user, _ = person
-    rows = user.collection('action_items')
-    waiting = {'description': TEXT, 'completed': False, 'created_at': NOW, 'updated_at': NOW, 'sync_requested': True}
-    refs = [{'kind': 'conversation', 'scope': 'canonical', 'id': 'a'}]
-    for index in range(50):
-        rows.document(f'a{index}').set({**waiting, 'provenance': refs})
-    rows.document('z').set(waiting)
-    pending = lambda: client.get('/v1/action-items/pending-sync')
-    remove(user, 'a')
-    with monkeypatch.context() as failing:
-        unavailable(failing)
-        assert pending().status_code == 503
-    assert rows.document('a0').get().to_dict()['sync_requested'] is True
-    assert pending().json()['pending_export'] == []
-    assert [row['id'] for row in pending().json()['pending_export']] == ['z']
-    assert rows.document('a0').get().to_dict()['description'] == TEXT
-
-
 @pytest.mark.parametrize('undo_write', [_undone, _undone_edit])
 def test_a_failed_check_does_not_stop_an_undo(person, sent, monkeypatch, undo_write):
     client, user, uid = person

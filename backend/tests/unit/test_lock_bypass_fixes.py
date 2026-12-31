@@ -922,60 +922,6 @@ class TestWebhookLockEnforcement:
 
 
 # =============================================================================
-# Test action_items.py — call the real endpoint
-# =============================================================================
-
-
-class TestActionItemsLockEnforcement:
-    """M4: Per-conversation action items endpoint must return 402 for locked."""
-
-    @pytest.fixture(autouse=True)
-    def _unmarked_conversation(self, monkeypatch):
-        from routers import action_items
-
-        monkeypatch.setattr(action_items, 'removed_action_item_sources', lambda uid, ids: set())
-
-    def test_conversation_action_items_rejects_locked(self):
-        """get_conversation_action_items must raise 402 for locked conversations."""
-        import database.conversations as conversations_db
-
-        conversations_db.get_conversation = MagicMock(return_value=_make_conversation(locked=True))
-
-        from routers.action_items import get_conversation_action_items
-        from fastapi import HTTPException
-
-        with pytest.raises(HTTPException) as exc_info:
-            get_conversation_action_items(conversation_id='conv-1', uid='test-uid')
-        assert exc_info.value.status_code == 402
-
-    def test_conversation_action_items_allows_unlocked(self):
-        """get_conversation_action_items should proceed for unlocked conversations."""
-        import database.conversations as conversations_db
-        import database.action_items as action_items_db
-
-        conversations_db.get_conversation = MagicMock(return_value=_make_conversation(locked=False))
-        action_items_db.get_action_items_by_conversation = MagicMock(return_value=[])
-
-        from routers.action_items import get_conversation_action_items
-
-        result = get_conversation_action_items(conversation_id='conv-1', uid='test-uid')
-        assert result['conversation_id'] == 'conv-1'
-
-    def test_conversation_action_items_404_missing(self):
-        """get_conversation_action_items should return 404 when conversation doesn't exist."""
-        import database.conversations as conversations_db
-
-        conversations_db.get_conversation = MagicMock(return_value=None)
-
-        from routers.action_items import get_conversation_action_items
-        from fastapi import HTTPException
-
-        with pytest.raises(HTTPException) as exc_info:
-            get_conversation_action_items(conversation_id='missing', uid='test-uid')
-        assert exc_info.value.status_code == 404
-
-
-# =============================================================================
 # Test MCP SSE locked redaction — import and test real code path
 # =============================================================================
 

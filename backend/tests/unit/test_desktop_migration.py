@@ -77,7 +77,6 @@ for module_prefix in [
     "utils",
     "routers.chat_sessions",
     "routers.focus_sessions",
-    "routers.advice",
     "routers.staged_tasks",
 ]:
     _remove_module_tree(module_prefix)
@@ -255,7 +254,6 @@ redis_stub.try_acquire_user_platform_write_lock = MagicMock(return_value=True)
 # ---------------------------------------------------------------------------
 import database.users as users_db  # noqa: E402
 import database.chat as chat_db  # noqa: E402
-import database.action_items as action_items_db  # noqa: E402
 import database.llm_usage as llm_usage_db  # noqa: E402
 import database.staged_tasks as staged_tasks_db  # noqa: E402
 
@@ -272,7 +270,6 @@ _ensure_package_path("utils.other", BACKEND_DIR / "utils" / "other")
 
 from routers.chat_sessions import SaveMessageRequest, RateMessageRequest  # noqa: E402
 from routers.focus_sessions import CreateFocusSessionRequest  # noqa: E402
-from routers.advice import CreateAdviceRequest  # noqa: E402
 from routers.staged_tasks import BatchUpdateScoresRequest, BatchScoreEntry  # noqa: E402
 import routers.staged_tasks as staged_router  # noqa: E402
 
@@ -407,27 +404,6 @@ class TestCreateFocusSessionValidation:
     def test_valid_distracted(self):
         r = CreateFocusSessionRequest(status='distracted', app_or_site='Twitter', description='scrolling')
         assert r.status == 'distracted'
-
-
-class TestCreateAdviceValidation:
-    def test_confidence_above_1_fails(self):
-        """CreateAdviceRequest with confidence > 1.0 should fail."""
-        with pytest.raises(ValidationError) as exc_info:
-            CreateAdviceRequest(content='take a break', confidence=1.5)
-        assert 'confidence' in str(exc_info.value)
-
-    def test_confidence_below_0_fails(self):
-        with pytest.raises(ValidationError) as exc_info:
-            CreateAdviceRequest(content='take a break', confidence=-0.1)
-        assert 'confidence' in str(exc_info.value)
-
-    def test_confidence_1_passes(self):
-        r = CreateAdviceRequest(content='take a break', confidence=1.0)
-        assert r.confidence == 1.0
-
-    def test_confidence_default_is_half(self):
-        r = CreateAdviceRequest(content='take a break')
-        assert r.confidence == 0.5
 
 
 # ===========================================================================

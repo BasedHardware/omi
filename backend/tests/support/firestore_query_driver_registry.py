@@ -1250,8 +1250,6 @@ _add(
 )
 _add(DriverEntry('database.action_items.unlock_all_action_items', base={'uid': UID}, domains={'limit': [None, 100]}))
 
-_add(DriverEntry('database.advice.mark_all_advice_read', base={'uid': UID}))
-
 _add(DriverEntry('database.announcements.get_app_changelogs', base={'from_version': '1.0.0', 'to_version': '2.0.0'}))
 _add(DriverEntry('database.announcements.get_dismissed_announcement_ids', base={'uid': UID}))
 _add(
@@ -4087,18 +4085,6 @@ _add(
     )
 )
 
-
-def _seed_trends_categories(client, combo, trial):
-    """Queue one valid category so the nested ``topics`` streams execute.
-
-    The consume-once queues feed the top-level ``trends`` stream (one
-    ``ceo`` category) and the per-category ``trends/{id}/topics`` stream.
-    """
-    client.queue_results([client.snapshot('trends/trend-ceo-1', {'id': 'trend-ceo-1', 'category': 'ceo'})])
-    client.queue_results([])
-
-
-_add(DriverEntry('database.trends.get_trends_data', setup=_seed_trends_categories))
 
 _add(
     CoveredByEntry(

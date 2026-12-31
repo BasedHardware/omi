@@ -180,14 +180,13 @@ def test_mobile_prepare_accept_read_refresh_integrations_and_generation_contract
     receipt = accept(client, candidate_id)
     assert receipt.status_code == 200, receipt.text
     task_id = receipt.json()['task_id']
-    task = client.get(f'/v1/action-items/{task_id}')
-    assert task.status_code == 200, task.text
-    assert task.json()['description'] == 'Send budget'
-    assert task.json()['completed'] is False
     for _ in range(2):
         refreshed = client.get('/v1/action-items?limit=100&offset=0')
         assert refreshed.status_code == 200, refreshed.text
-        assert {item['id'] for item in refreshed.json()['action_items']} == {task_id, 'phone-task'}
+        tasks = {item['id']: item for item in refreshed.json()['action_items']}
+        assert set(tasks) == {task_id, 'phone-task'}
+        assert tasks[task_id]['description'] == 'Send budget'
+        assert tasks[task_id]['completed'] is False
         assert refreshed.json()['has_more'] is False
     first = client.get('/v1/action-items?limit=1&offset=0').json()
     second = client.get('/v1/action-items?limit=1&offset=1').json()

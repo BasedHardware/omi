@@ -306,14 +306,10 @@ def test_real_action_item_user_path(monkeypatch):
                     json={'description': 'Forbidden foreign edit'},
                 )
                 assert foreign.status_code == 404
-                assert request('GET', f'/v1/action-items/{item_id}').json()['description'] == updated
+                search(owner, updated, required_id=item_id, expected_text=updated)
                 assert request('DELETE', f'/v1/action-items/{item_id}').status_code == 204
                 search(owner, updated, absent_id=item_id)
                 verify_provider(item_id, absent=True)
-                assert (
-                    client.get(f'/v1/action-items/{item_id}', headers={'X-Partition-Test-Owner': owner}).status_code
-                    == 404
-                )
                 evidence['checks'].append(
                     {'kind': 'create-search-update-delete-owner-isolation', 'repeat': repeat + 1, 'passed': True}
                 )

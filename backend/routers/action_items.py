@@ -1,4 +1,3 @@
-from utils.conversations.layer import read_product as read_product_conversation
 import asyncio
 import logging
 import uuid
@@ -13,13 +12,10 @@ from datetime import datetime, timezone
 import database.action_items as action_items_db
 from utils.action_item_visibility import (
     MARKER_RESERVE_SECONDS,
-    TASK_SOURCE_FIELDS,
-    removed_action_item_sources,
     source_refs,
     visible_action_items,
 )
 from database.account_deletion_marker import account_deletion_blocks_user_work
-import database.conversations as conversations_db
 import database.redis_db as redis_db
 from utils.task_intelligence.task_source_validation import TaskSourceValidationError
 from utils.retrieval.tool_services.action_items import (
@@ -73,8 +69,6 @@ from models.action_item import (
     ActionItemUpdateRequest,
     ActionItemsResponse,
     ActionItemsSearchResponse,
-    ConversationActionItemsResponse,
-    PendingSyncResponse,
 )
 from utils.task_intelligence import task_links
 from utils.product_telemetry import emit_product_event
@@ -112,11 +106,6 @@ def _batch_mutation_response(result, *, locked_ids: Optional[set[str]] = None) -
         if locked_ids:
             body["locked_ids"] = sorted(locked_ids)
     return body
-
-
-class ActionItemIdsResponse(BaseModel):
-    ids: List[str]
-    completed_scope: Optional[bool] = None
 
 
 class BatchMutationResponse(BaseModel):
@@ -219,33 +208,6 @@ def _get_valid_action_item(uid: str, action_item_id: str) -> dict:
 
 
 # *****************************
-# ******* BATCH OPERATIONS ****
-# *****************************
-
-
-class BatchUpdateActionItemEntry(BaseModel):
-    id: str
-    sort_order: Optional[int] = None
-    indent_level: Optional[int] = Field(default=None, ge=0, le=3)
-
-
-class BatchUpdateActionItemsRequest(BaseModel):
-    items: List[BatchUpdateActionItemEntry] = Field(..., max_length=500)
-
-
-@router.patch(
-    "/v1/action-items/batch",
-    response_model=BatchMutationResponse,
-    response_model_exclude_none=True,
-    tags=['action-items'],
-)
-def batch_update_action_items(request: BatchUpdateActionItemsRequest, uid: str = Depends(auth.get_current_user_uid)):
-    """Batch update sort_order and indent_level for multiple action items."""
-    result = action_items_db.batch_update_action_items(uid, request.items)
-    return _batch_mutation_response(result)
-
-
-# *****************************
 # ****** REMINDERS SYNC *******
 # *****************************
 
@@ -262,32 +224,6 @@ class SyncBatchItem(BaseModel):
 
 class SyncBatchRequest(BaseModel):
     items: List[SyncBatchItem] = Field(..., max_length=100)
-
-
-@router.get("/v1/action-items/pending-sync", response_model=PendingSyncResponse, tags=['action-items'])
-def get_pending_sync_items(
-    platform: str = Query('apple_reminders', description="Sync platform"),
-    uid: str = Depends(auth.get_current_user_uid),
-):
-    """Get action items that need sync: pending export + already synced items for bidirectional sync."""
-    result = action_items_db.get_pending_apple_reminders_sync(uid)
-    pending_export = [
-        item for item in result["pending_export"] if not item.get('deleted', False) and not item.get('is_locked', False)
-    ]
-    synced_items = [
-        item for item in result["synced_items"] if not item.get('deleted', False) and not item.get('is_locked', False)
-    ]
-    shown = {item['id'] for item in visible_action_items(uid, pending_export + synced_items, include_evidence=True)}
-    # A task without a source is never exported, so it must not keep one of the queue's places.
-    action_items_db.batch_set_sync_requested(
-        uid, [item['id'] for item in pending_export if item['id'] not in shown], requested=False
-    )
-    pending_export = [item for item in pending_export if item['id'] in shown]
-    synced_items = [item for item in synced_items if item['id'] in shown]
-    return {
-        "pending_export": _safe_action_item_responses(pending_export, uid=uid, context='pending_export'),
-        "synced_items": _safe_action_item_responses(synced_items, uid=uid, context='synced_items'),
-    }
 
 
 @router.patch(
@@ -774,58 +710,6 @@ def search_action_items(
     return {"action_items": _safe_action_item_responses(action_items, uid=uid)}
 
 
-@router.get("/v1/action-items/ids", response_model=ActionItemIdsResponse, tags=['action-items'])
-def list_action_item_ids(
-    completed: Optional[bool] = Query(
-        None,
-        description="When present, return only non-deleted IDs in this completion bucket",
-    ),
-    uid: str = Depends(auth.get_current_user_uid),
-    request: Request = None,  # type: ignore[assignment]
-    response: Response = None,  # type: ignore[assignment]
-):
-    """Return the user's action-item IDs (lightweight reconciliation).
-
-    Without ``completed``: returns every ID, soft-deleted ones included — the cheapest
-    way for a client to know which tasks it has without paging the full list.
-
-    With ``completed``: returns only non-deleted IDs in the requested bucket. The
-    ``completed`` bucket is filtered server-side; only documents in that bucket are
-    streamed (a ``completed``, ``deleted``, ``conversation_id`` projection), and the ``deleted``
-    exclusion is still applied in Python since Firestore equality filters would drop
-    undeleted rows that have no ``deleted`` field. Tasks whose source conversation was
-    deleted are left out.
-
-    Both forms answer 503 when the read is cut short, never a partial list.
-
-    Declared before /v1/action-items/{action_item_id} so the static path is not
-    captured as an action item id.
-    """
-    budget = list_read_budget_for_request(request, route='action-item-ids')
-    if completed is None:
-        result = {"ids": action_items_db.get_action_item_ids(uid, budget=budget, product=True)}
-    else:
-        refs = action_items_db.get_visible_action_item_refs(
-            uid, completed=completed, budget=budget, extra_fields=TASK_SOURCE_FIELDS
-        )
-        if not budget.truncated:
-            refs = visible_action_items(uid, refs, budget=budget)
-        result = {"ids": [ref['id'] for ref in refs], "completed_scope": completed}
-    finish_list_budget(response, budget)
-    if budget.truncated:
-        # Clients delete local tasks missing from this list, so a partial list must fail.
-        raise HTTPException(status_code=503, detail='Action items temporarily unavailable')
-    return result
-
-
-@router.get("/v1/action-items/{action_item_id}", response_model=ActionItemResponse, tags=['action-items'])
-def get_action_item(action_item_id: str, uid: str = Depends(auth.get_current_user_uid)):
-    """Get a specific action item by ID."""
-    action_item = _get_valid_action_item(uid, action_item_id)
-
-    return ActionItemResponse(**action_item)
-
-
 @router.patch("/v1/action-items/{action_item_id}", response_model=ActionItemResponse, tags=['action-items'])
 def update_action_item(
     action_item_id: str,
@@ -1007,53 +891,6 @@ def batch_delete_action_items(
     if deleted_ids:
         record_product_event('action_item_mutated', request=http_request, op='batch_delete', count=len(deleted_ids))
     return {"status": "Ok", "deleted_count": len(deleted_ids), "deleted_ids": deleted_ids}
-
-
-# *****************************
-# *** CONVERSATION-SPECIFIC ***
-# *****************************
-
-
-def _require_action_item_conversation(uid: str, conversation_id: str) -> None:
-    conversation = read_product_conversation(conversations_db.get_conversation, uid, conversation_id)
-    if not conversation or conversation.get('deleted', False) or removed_action_item_sources(uid, [conversation_id]):
-        raise HTTPException(status_code=404, detail="Conversation not found")
-    if conversation.get('is_locked', False):
-        raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
-
-
-@router.get(
-    "/v1/conversations/{conversation_id}/action-items",
-    response_model=ConversationActionItemsResponse,
-    tags=['action-items'],
-)
-def get_conversation_action_items(conversation_id: str, uid: str = Depends(auth.get_current_user_uid)):
-    """Get all action items for a specific conversation."""
-    _require_action_item_conversation(uid, conversation_id)
-    action_items = action_items_db.get_action_items_by_conversation(uid, conversation_id)
-    response_items = _safe_action_item_responses(action_items, uid=uid, context=f'conversation {conversation_id}')
-
-    return {"action_items": response_items, "conversation_id": conversation_id}
-
-
-class ConversationActionItemsCountResponse(BaseModel):
-    total: int
-    completed: int
-    incomplete: int
-
-
-@router.get(
-    "/v1/conversations/{conversation_id}/action-items/count",
-    response_model=ConversationActionItemsCountResponse,
-    tags=['action-items'],
-)
-def get_conversation_action_items_count(conversation_id: str, uid: str = Depends(auth.get_current_user_uid)):
-    """Return total / completed / incomplete action-item counts for one conversation.
-
-    A task-progress badge (e.g. 2 of 3 done) for a conversation without paging its items.
-    """
-    _require_action_item_conversation(uid, conversation_id)
-    return action_items_db.get_action_items_count_by_conversation(uid, conversation_id)
 
 
 @router.post("/v1/action-items/batch", response_model=BatchCreateActionItemsResponse, tags=['action-items'])

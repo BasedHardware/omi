@@ -333,16 +333,6 @@ class ActionItemsSearchResponse(BaseModel):
     action_items: list[ActionItemResponse]
 
 
-class ConversationActionItemsResponse(BaseModel):
-    action_items: list[ActionItemResponse]
-    conversation_id: str
-
-
-class PendingSyncResponse(BaseModel):
-    pending_export: list[ActionItemResponse]
-    synced_items: list[ActionItemResponse]
-
-
 class TaskCreatePayload(BaseModel):
     """Candidate task-create payload; envelope metadata is intentionally absent."""
 
@@ -409,11 +399,9 @@ __all__ = [
     "ActionItemsSearchResponse",
     "CanonicalTaskCreate",
     "CanonicalTaskUpdate",
-    "ConversationActionItemsResponse",
     "EvidenceKind",
     "EvidenceRef",
     "EvidenceScope",
-    "PendingSyncResponse",
     "TaskChangePayload",
     "TaskCreatePayload",
     "TaskOwner",

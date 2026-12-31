@@ -178,40 +178,6 @@ def test_the_legacy_rebuild_still_clears_the_graph_itself(monkeypatch):
     assert calls == [UID]
 
 
-def test_legacy_principal_can_delete(client, monkeypatch, deleted, fallbacks):
-    _legacy_principal(monkeypatch)
-
-    response = client.delete("/v1/knowledge-graph")
-
-    assert response.status_code == 200
-    assert response.json()["status"] == "deleted"
-    assert deleted == [UID]
-
-
-def test_the_legacy_fail_open_reports_shared_fallback_telemetry(client, monkeypatch, deleted, fallbacks):
-    # AGENTS.md: a fail-open branch calls the shared record_fallback helper.
-    # Silent UX healing is fine; a silently degraded mutation path is not.
-    _legacy_principal(monkeypatch)
-
-    assert client.delete("/v1/knowledge-graph").status_code == 200
-
-    assert len(fallbacks) == 1
-    assert fallbacks[0]["component"] == "knowledge_graph"
-    assert fallbacks[0]["from_mode"] == "canonical_graph"
-    assert fallbacks[0]["to_mode"] == "legacy_graph"
-    assert fallbacks[0]["outcome"] == "degraded"
-
-
-def test_a_conflicting_account_reports_no_fallback(client, monkeypatch, deleted, fallbacks):
-    # The conflict is a hard refusal, not a degraded path; it must not inflate
-    # the fallback counter that measures how many accounts still run on legacy.
-    _head(monkeypatch, _established_head())
-
-    assert client.delete("/v1/knowledge-graph").status_code == 409
-
-    assert fallbacks == []
-
-
 def test_an_established_head_with_zero_assertions_still_conflicts(client, monkeypatch, deleted, fallbacks):
     # The state head is the "canonical state established" signal, not whether a
     # materialized page happens to carry assertions. An account mid-migration
@@ -225,12 +191,9 @@ def test_an_established_head_with_zero_assertions_still_conflicts(client, monkey
     monkeypatch.setattr(kg_db, "has_stored_memory_graph_assertions", _must_not_be_consulted)
 
     rebuild = client.post("/v1/knowledge-graph/rebuild")
-    delete = client.delete("/v1/knowledge-graph")
 
     assert rebuild.status_code == 409
-    assert delete.status_code == 409
     assert rebuild.json()["detail"] == kg_router.CANONICAL_GRAPH_MUTATION_CONFLICT
-    assert delete.json()["detail"] == kg_router.CANONICAL_GRAPH_MUTATION_CONFLICT
     assert deleted == []
 
 
@@ -247,13 +210,11 @@ def test_an_unanswered_canonical_probe_must_not_delete_the_legacy_graph(
     monkeypatch.setattr(kg_router, "_rebuild_graph_task", lambda uid, user_name: scheduled.append(uid))
 
     rebuild = client.post("/v1/knowledge-graph/rebuild")
-    delete = client.delete("/v1/knowledge-graph")
 
     assert deleted == []
     assert scheduled == []
     assert rebuild.status_code == 503
-    assert delete.status_code == 503
-    assert delete.json()["detail"] == kg_router.CANONICAL_GRAPH_STATE_UNVERIFIED
+    assert rebuild.json()["detail"] == kg_router.CANONICAL_GRAPH_STATE_UNVERIFIED
 
 
 def test_a_malformed_head_without_a_read_error_must_not_delete_the_legacy_graph(
@@ -273,9 +234,9 @@ def test_a_malformed_head_without_a_read_error_must_not_delete_the_legacy_graph(
     )
     monkeypatch.setattr(kg_db, "has_stored_memory_graph_assertions", lambda uid, **_kw: False)
 
-    delete = client.delete("/v1/knowledge-graph")
+    rebuild = client.post("/v1/knowledge-graph/rebuild")
 
-    assert delete.status_code == 503
+    assert rebuild.status_code == 503
     assert deleted == []
 
 
@@ -286,10 +247,8 @@ def test_stored_assertions_still_conflict_without_a_state_head(client, monkeypat
     monkeypatch.setattr(kg_db, "has_stored_memory_graph_assertions", lambda uid, **_kw: True)
 
     rebuild = client.post("/v1/knowledge-graph/rebuild")
-    delete = client.delete("/v1/knowledge-graph")
 
     assert rebuild.status_code == 409
-    assert delete.status_code == 409
     assert deleted == []
 
 

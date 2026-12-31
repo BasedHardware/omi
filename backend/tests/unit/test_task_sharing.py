@@ -8,7 +8,6 @@ Covers:
 5. Completion notification fires for shared tasks
 """
 
-import json
 import types
 from datetime import datetime, timezone
 from unittest.mock import ANY, MagicMock, call, patch
@@ -572,84 +571,6 @@ class TestAcceptSkipsLocked:
 
             # Token should have been rolled back
             mock_redis.undo_accept_task_share.assert_called_once_with("tok1", "uid_bob")
-
-
-class TestPendingSyncFiltersLocked:
-    """Gap 1: GET /v1/action-items/pending-sync must filter locked items."""
-
-    def test_pending_sync_filters_locked_items(self):
-        from routers.action_items import get_pending_sync_items
-
-        with patch("routers.action_items.action_items_db") as mock_db:
-            mock_db.get_pending_apple_reminders_sync.return_value = {
-                "pending_export": [
-                    {
-                        "id": "t1",
-                        "description": "Visible",
-                        "completed": False,
-                        "is_locked": False,
-                        "due_at": None,
-                        "conversation_id": None,
-                        "exported": False,
-                        "export_date": None,
-                        "export_platform": None,
-                        "apple_reminder_id": None,
-                        "sort_order": 0,
-                        "indent_level": 0,
-                    },
-                    {
-                        "id": "t2",
-                        "description": "Secret",
-                        "completed": False,
-                        "is_locked": True,
-                        "due_at": None,
-                        "conversation_id": None,
-                        "exported": False,
-                        "export_date": None,
-                        "export_platform": None,
-                        "apple_reminder_id": None,
-                        "sort_order": 0,
-                        "indent_level": 0,
-                    },
-                ],
-                "synced_items": [
-                    {
-                        "id": "t3",
-                        "description": "Synced OK",
-                        "completed": False,
-                        "is_locked": False,
-                        "due_at": None,
-                        "conversation_id": None,
-                        "exported": True,
-                        "export_date": None,
-                        "export_platform": "apple_reminders",
-                        "apple_reminder_id": "ar-1",
-                        "sort_order": 0,
-                        "indent_level": 0,
-                    },
-                    {
-                        "id": "t4",
-                        "description": "Locked synced",
-                        "completed": False,
-                        "is_locked": True,
-                        "due_at": None,
-                        "conversation_id": None,
-                        "exported": True,
-                        "export_date": None,
-                        "export_platform": "apple_reminders",
-                        "apple_reminder_id": "ar-2",
-                        "sort_order": 0,
-                        "indent_level": 0,
-                    },
-                ],
-            }
-
-            result = get_pending_sync_items(platform='apple_reminders', uid='test-uid')
-
-        assert len(result["pending_export"]) == 1
-        assert result["pending_export"][0].id == "t1"
-        assert len(result["synced_items"]) == 1
-        assert result["synced_items"][0].id == "t3"
 
 
 class TestSyncBatchSkipsLocked:

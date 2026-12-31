@@ -1,7 +1,5 @@
 test_action_item_dedup.py
 test_admit_producer_proof.py
-test_advice_deserialization_resilience.py
-test_advice_update_missing_doc_guard.py
 test_agent_tool_geolocation_async.py
 test_agent_vm_account_cleanup.py
 test_app_client_generator_utf8_contract.py

@@ -30,26 +30,6 @@ def unavailable(monkeypatch):
     monkeypatch.setattr(markers, 'deleted_ids', Mock(side_effect=markers.MarkerReadUnavailable('synthetic')))
 
 
-SYNC = {
-    'pending_export': {'sync_requested': True},
-    'synced_items': {'exported': True, 'export_platform': 'apple_reminders', 'apple_reminder_id': 'r'},
-}
-
-
-@CASES
-@pytest.mark.parametrize('bucket', SYNC)
-def test_pending_sync(person, monkeypatch, bucket, sources, visible):
-    client, user, _ = person
-    add(user, sources, **SYNC[bucket])
-    assert [row['id'] for row in client.get('/v1/action-items/pending-sync').json()[bucket]] == ['task']
-    if sources:
-        with monkeypatch.context() as broken:
-            unavailable(broken)
-            assert client.get('/v1/action-items/pending-sync').status_code == 503
-    remove(user, 'a')
-    assert len(client.get('/v1/action-items/pending-sync').json()[bucket]) == visible
-
-
 @CASES
 @pytest.mark.parametrize('path', ['vector', 'lexical', 'throttled'])
 def test_notes_context(person, monkeypatch, path, sources, visible):

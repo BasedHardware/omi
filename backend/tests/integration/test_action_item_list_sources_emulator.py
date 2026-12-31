@@ -85,7 +85,6 @@ def shown(client, uid, task_id):
     return {
         'list': task_id in rows('/v1/action-items'),
         'open list': task_id in rows('/v1/action-items?completed=false'),
-        'ids': task_id in client.get('/v1/action-items/ids?completed=false').json()['ids'],
         'developer': task_id in [row['id'] for row in client.get('/v1/dev/user/action-items').json()],
         'mcp': task_id in tool({}),
         'mcp changes': task_id in tool({'updated_since': '2020-01-01T00:00:00Z'}),
@@ -106,13 +105,12 @@ def shown(client, uid, task_id):
         ('a', 'a', {'sync_merged_into': 'b'}, True),
     ],
 )
-def test_lists_and_single_read_agree(person, sources, removed, merge, visible):
+def test_task_lists_agree_on_source_visibility(person, sources, removed, merge, visible):
     client, user, uid = person
     task_id = accept(client, *sources)
     assert user.collection('action_items').document(task_id).get().to_dict().get('conversation_id') is None
     for source in removed:
         remove(user, source, **merge)
-    assert client.get(f'/v1/action-items/{task_id}').status_code == (200 if visible else 404)
     seen = shown(client, uid, task_id)
     assert seen == dict.fromkeys(seen, visible)
 

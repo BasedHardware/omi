@@ -234,6 +234,7 @@ def test_conversation_action_items_delete_has_one_handler():
 def test_graduated_reads_are_absent_from_deployable_roles():
     graduated = {
         '/v1/advice',
+        '/v1/trends',
         '/v1/announcements/all',
         '/v1/announcements/features',
         '/v1/announcements/general',
@@ -290,7 +291,6 @@ def test_read_and_hosted_mcp_deletion_holds():
     """SCA-10339: release each operation explicitly, independent of the Go traffic percentage."""
     held = {
         ('GET', '/v1/action-items/shared/{token}'),
-        ('GET', '/v1/trends'),
         ('GET', '/v1/conversations/{conversation_id}/shared/screenshots'),
         ('GET', '/v1/conversations/{conversation_id}'),
         ('GET', '/.well-known/oauth-authorization-server'),

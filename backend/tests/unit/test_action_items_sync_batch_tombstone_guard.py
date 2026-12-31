@@ -6,7 +6,6 @@ from database.action_items import BatchMutationResult, get_pending_apple_reminde
 from routers.action_items import (
     SyncBatchItem,
     SyncBatchRequest,
-    get_pending_sync_items,
     sync_batch_update,
 )
 
@@ -128,55 +127,6 @@ class TestSyncBatchUpdateTombstoneGuard:
             assert NONEXISTENT_TASK_ID not in updated_ids
 
         assert NONEXISTENT_TASK_ID in response.get("missing_ids", [])
-
-
-class TestGetPendingSyncItemsTombstoneGuard:
-    @patch("routers.action_items.action_items_db")
-    def test_get_pending_sync_items_omits_deleted(self, mock_db):
-        mock_db.get_pending_apple_reminders_sync.return_value = {
-            "pending_export": [
-                {
-                    "id": LIVE_TASK_ID,
-                    "description": "Live task",
-                    "completed": False,
-                    "deleted": False,
-                    "is_locked": False,
-                },
-                {
-                    "id": DELETED_TASK_ID,
-                    "description": "Deleted task",
-                    "completed": False,
-                    "deleted": True,
-                    "is_locked": False,
-                },
-            ],
-            "synced_items": [
-                {
-                    "id": "synced-1",
-                    "description": "Synced live",
-                    "completed": False,
-                    "deleted": False,
-                    "is_locked": False,
-                },
-                {
-                    "id": "synced-deleted",
-                    "description": "Synced deleted",
-                    "completed": False,
-                    "deleted": True,
-                    "is_locked": False,
-                },
-            ],
-        }
-
-        result = get_pending_sync_items(platform="apple_reminders", uid=UID)
-
-        pending_ids = [item.id for item in result["pending_export"]]
-        assert LIVE_TASK_ID in pending_ids
-        assert DELETED_TASK_ID not in pending_ids
-
-        synced_ids = [item.id for item in result["synced_items"]]
-        assert "synced-1" in synced_ids
-        assert "synced-deleted" not in synced_ids
 
 
 class TestDatabasePendingSyncTombstoneGuard:

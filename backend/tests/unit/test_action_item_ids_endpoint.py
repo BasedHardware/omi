@@ -1,26 +1,17 @@
-"""GET /v1/action-items/ids returns the user's action-item IDs (lightweight reconciliation).
-
-The full list endpoint returns every field for every task; there was no cheap way to fetch
-just the set of IDs a user has. This reuses the IDs-only get_action_item_ids helper.
-
-Test isolation: routers.action_items imports cleanly, so the test imports it normally,
-patches the import-cheap db helper with monkeypatch.setattr, and calls the handler directly.
-"""
+"""Action-item ID scans and batch-delete preflight."""
 
 import os
 from unittest.mock import MagicMock
 
 import pytest
-from fastapi import FastAPI, HTTPException
-from fastapi.testclient import TestClient
+from fastapi import HTTPException
 
 os.environ.setdefault('OPENAI_API_KEY', 'sk-test-not-real')
 os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv')
 
 from routers import action_items as ai_mod  # noqa: E402
-from database import action_items as action_items_db, conversation_markers  # noqa: E402
+from database import action_items as action_items_db  # noqa: E402
 from database.firestore_read_metrics import FIRESTORE_READ_OPERATIONS  # noqa: E402
-from utils.other import endpoints  # noqa: E402
 
 
 class _Doc:
@@ -114,44 +105,6 @@ class _Firestore:
 def _ids(client, *, completed):
     refs = action_items_db.get_visible_action_item_refs('user-9', completed=completed, firestore_client=client)
     return [ref['id'] for ref in refs]
-
-
-def test_list_action_item_ids_returns_ids(monkeypatch):
-    monkeypatch.setattr(ai_mod.action_items_db, 'get_action_item_ids', lambda uid, **kwargs: ['a1', 'a2', 'a3'])
-    assert ai_mod.list_action_item_ids(completed=None, uid='u1') == {'ids': ['a1', 'a2', 'a3']}
-
-
-def test_list_action_item_ids_empty(monkeypatch):
-    monkeypatch.setattr(ai_mod.action_items_db, 'get_action_item_ids', lambda uid, **kwargs: [])
-    assert ai_mod.list_action_item_ids(completed=None, uid='u1') == {'ids': []}
-
-
-def test_list_action_item_ids_scopes_to_caller(monkeypatch):
-    seen = {}
-
-    def fake(uid, **kwargs):
-        seen['uid'] = uid
-        return []
-
-    monkeypatch.setattr(ai_mod.action_items_db, 'get_action_item_ids', fake)
-    ai_mod.list_action_item_ids(completed=None, uid='user-9')
-    assert seen['uid'] == 'user-9'
-
-
-def test_list_action_item_ids_scopes_select_all_to_completion_bucket(monkeypatch):
-    seen = {}
-
-    def fake(uid, *, completed, **kwargs):
-        seen.update(uid=uid, completed=completed)
-        return [{'id': 'done-1', 'conversation_id': None}]
-
-    monkeypatch.setattr(ai_mod.action_items_db, 'get_visible_action_item_refs', fake)
-
-    assert ai_mod.list_action_item_ids(completed=True, uid='user-9') == {
-        'ids': ['done-1'],
-        'completed_scope': True,
-    }
-    assert seen == {'uid': 'user-9', 'completed': True}
 
 
 def test_visible_action_item_ids_matches_explicit_bucket_and_excludes_deleted():
@@ -295,77 +248,6 @@ def test_batch_delete_preflight_chunks_large_id_lists(monkeypatch):
 
     assert preflight_chunks == [500, 500, 200]
     assert result['deleted_count'] == 1200
-
-
-@pytest.fixture
-def ids_route(monkeypatch):
-    """GET the ID list for the given documents and return the response with each source lookup."""
-    lookups = []
-
-    def deleted_ids(uid, ids, **kwargs):
-        lookups.append(sorted(set(ids)))
-        return {'gone'} & set(ids)
-
-    def get(docs, query=''):
-        monkeypatch.setattr(action_items_db, 'get_firestore_client', lambda: _Firestore(docs))
-        app = FastAPI()
-        app.include_router(ai_mod.router)
-        app.dependency_overrides[endpoints.get_current_user_uid] = lambda: 'user-9'
-        with TestClient(app) as client:
-            return client.get(f'/v1/action-items/ids{query}'), lookups
-
-    monkeypatch.setattr(conversation_markers, 'deleted_ids', deleted_ids)
-    return get
-
-
-_BOTH_BUCKETS = pytest.mark.parametrize('completed', [False, True])
-_EVERY_FORM = pytest.mark.parametrize('query', ['', '?completed=false', '?completed=true'])
-
-
-def _sourced(completed):
-    return [
-        _Doc('from-live', {'completed': completed, 'conversation_id': 'live'}),
-        _Doc('from-deleted', {'completed': completed, 'conversation_id': 'gone'}),
-        _Doc('from-deleted-too', {'completed': completed, 'conversation_id': 'gone'}),
-        _Doc('manual', {'completed': completed}),
-    ]
-
-
-@_BOTH_BUCKETS
-def test_ids_route_leaves_out_tasks_from_deleted_conversations(ids_route, completed):
-    response, lookups = ids_route(_sourced(completed), f'?completed={str(completed).lower()}')
-    assert response.json() == {'ids': ['from-live', 'manual'], 'completed_scope': completed}
-    assert lookups == [['gone', 'live']]
-
-
-def test_unfiltered_ids_route_returns_every_id(ids_route):
-    docs = _sourced(False) + [_Doc('soft-deleted', {'deleted': True}), _Doc('done', {'completed': True})]
-    response, lookups = ids_route(docs)
-    assert response.json()['ids'] == [doc.id for doc in docs]
-    assert lookups == []
-
-
-@_EVERY_FORM
-def test_ids_route_fails_when_the_scan_is_cut_short(ids_route, monkeypatch, query):
-    monkeypatch.setenv('OMI_LIST_READ_MAX_DOCUMENTS', '1')
-    response, _ = ids_route(_sourced('true' in query), query)
-    assert response.status_code == 503
-    assert 'ids' not in response.json()
-
-
-@_EVERY_FORM
-def test_ids_route_fails_when_time_runs_out(ids_route, monkeypatch, query):
-    monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '0')
-    assert ids_route(_sourced('true' in query), query)[0].status_code == 503
-
-
-@_BOTH_BUCKETS
-def test_ids_route_fails_when_only_some_sources_were_checked(ids_route, monkeypatch, completed):
-    def partly_checked(uid, ids, **kwargs):
-        raise conversation_markers.PartialMarkerCheck({'live'}, set())
-
-    monkeypatch.setattr(conversation_markers, 'deleted_ids', partly_checked)
-    assert ids_route(_sourced(completed), f'?completed={str(completed).lower()}')[0].status_code == 503
 
 
 def test_id_scan_budget_retains_prefix_and_stops_before_another_page():

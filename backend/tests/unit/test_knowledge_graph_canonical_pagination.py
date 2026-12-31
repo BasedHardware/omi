@@ -1,17 +1,13 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-import logging
 from types import SimpleNamespace
 
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 import pytest
 
 from database import knowledge_graph as kg_db
 from database.memory_collections import MemoryCollections
 from models.memory_promotion import PromotionGraphPlan, build_memory_graph_assertion
-from routers import knowledge_graph as kg_router
 from utils.memory import canonical_graph as kg
 
 UID = "uid-canonical-graph"
@@ -464,126 +460,6 @@ def test_canonical_graph_rejects_tampered_and_stale_cursors(monkeypatch):
     db.state["commit_sequence"] += 1
     with pytest.raises(kg.CanonicalGraphCursorError):
         kg.get_canonical_knowledge_graph(UID, db_client=db, limit=1, cursor=cursor)
-
-
-def test_both_graph_routes_use_canonical_assertions_with_compatible_response_shapes(
-    monkeypatch,
-):
-    canonical_payload = {
-        "nodes": [{"id": "canonical-node"}],
-        "edges": [],
-        "catalog_nodes": [{"id": "memory:catalog-only"}],
-        "has_more": True,
-        "next_cursor": "v3.opaque.signed",
-    }
-    monkeypatch.setattr(
-        kg_router.canonical_graph_service,
-        "get_canonical_knowledge_graph",
-        lambda *_args, **_kwargs: SimpleNamespace(**canonical_payload),
-    )
-    app = FastAPI()
-    app.include_router(kg_router.router)
-    app.dependency_overrides[kg_router.auth.get_current_user_uid] = lambda: UID
-    client = TestClient(app)
-
-    legacy_response = client.get("/v1/knowledge-graph")
-    canonical_response = client.get("/v1/knowledge-graph/canonical?limit=200")
-
-    assert legacy_response.status_code == 200
-    assert legacy_response.json() == {
-        "nodes": [{"id": "canonical-node"}],
-        "edges": [],
-        "truncated": True,
-        "node_count": 1,
-        "edge_count": 0,
-        "node_limit": kg_router.canonical_graph_service.MAX_CANONICAL_GRAPH_PAGE_LIMIT,
-        "edge_limit": kg_router.canonical_graph_service.MAX_CANONICAL_GRAPH_PAGE_LIMIT,
-    }
-    assert canonical_response.status_code == 200
-    assert canonical_response.json() == canonical_payload
-
-
-def test_legacy_graph_route_filters_edges_to_returned_nodes_and_marks_truncation(monkeypatch):
-    canonical_payload = {
-        "nodes": [{"id": "node-a"}, {"id": "node-b"}],
-        "edges": [
-            {"id": "edge-ok", "source_id": "node-a", "target_id": "node-b"},
-            {"id": "edge-dangling", "source_id": "node-a", "target_id": "node-missing"},
-        ],
-        "catalog_nodes": [],
-        "has_more": False,
-        "next_cursor": None,
-    }
-    monkeypatch.setattr(
-        kg_router.canonical_graph_service,
-        "get_canonical_knowledge_graph",
-        lambda *_args, **_kwargs: SimpleNamespace(**canonical_payload),
-    )
-    app = FastAPI()
-    app.include_router(kg_router.router)
-    app.dependency_overrides[kg_router.auth.get_current_user_uid] = lambda: UID
-    client = TestClient(app)
-
-    response = client.get("/v1/knowledge-graph")
-
-    assert response.status_code == 200
-    payload = response.json()
-    assert payload["nodes"] == canonical_payload["nodes"]
-    assert payload["edges"] == [canonical_payload["edges"][0]]
-    assert payload["truncated"] is True
-    node_ids = {node["id"] for node in payload["nodes"]}
-    assert all(edge["source_id"] in node_ids and edge["target_id"] in node_ids for edge in payload["edges"])
-
-
-def test_canonical_route_fails_closed_for_invalid_cursor(monkeypatch):
-    monkeypatch.setattr(
-        kg_router.canonical_graph_service,
-        "get_canonical_knowledge_graph",
-        lambda *_args, **_kwargs: (_ for _ in ()).throw(kg.CanonicalGraphCursorError("invalid_signature")),
-    )
-    app = FastAPI()
-    app.include_router(kg_router.router)
-    app.dependency_overrides[kg_router.auth.get_current_user_uid] = lambda: UID
-
-    response = TestClient(app).get("/v1/knowledge-graph/canonical?cursor=bad")
-
-    assert response.status_code == 400
-    assert response.json()["detail"] == "invalid_or_stale_cursor"
-
-
-@pytest.mark.parametrize(
-    ('reason', 'logged_reason'),
-    [
-        ('missing_state_head', 'missing_state_head'),
-        ('malformed_state_head', 'malformed_state_head'),
-        ('malformed_memory_state_head', 'malformed_memory_state_head'),
-        ('read_failed', 'read_failed'),
-        ('missing_cursor_secret', 'missing_cursor_secret'),
-        ('canonical_revision_changed_during_read', 'canonical_revision_changed_during_read'),
-        ('unexpected failure with private data', 'unknown'),
-    ],
-)
-def test_canonical_route_maps_read_unavailable_to_503(monkeypatch, caplog, reason, logged_reason):
-    monkeypatch.setattr(
-        kg_router.canonical_graph_service,
-        "get_canonical_knowledge_graph",
-        lambda *_args, **_kwargs: (_ for _ in ()).throw(kg.CanonicalGraphReadUnavailable(reason)),
-    )
-    app = FastAPI()
-    app.include_router(kg_router.router)
-    app.dependency_overrides[kg_router.auth.get_current_user_uid] = lambda: UID
-
-    with caplog.at_level(logging.INFO, logger=kg_router.__name__):
-        response = TestClient(app).get("/v1/knowledge-graph/canonical")
-
-    assert response.status_code == 503
-    assert response.json()["detail"] == "canonical_graph_unavailable"
-    assert response.headers.get('x-omi-knowledge-graph-state') == (
-        'unestablished' if reason == 'missing_state_head' else None
-    )
-    records = [record for record in caplog.records if record.name == kg_router.__name__]
-    assert [record.getMessage() for record in records] == [f'canonical_graph_unavailable reason={logged_reason}']
-    assert records[0].exc_info is None
 
 
 def test_canonical_graph_retries_once_when_revision_changes_during_read(monkeypatch):

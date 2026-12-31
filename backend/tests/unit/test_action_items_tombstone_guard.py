@@ -11,7 +11,6 @@ from routers.action_items import (
     _get_valid_action_item,
     accept_shared_action_items,
     delete_action_item,
-    get_action_item,
     get_shared_action_items,
     share_action_items,
     toggle_action_item_completion,
@@ -34,21 +33,6 @@ class TestGetValidActionItemTombstoneGuard:
 
         with pytest.raises(HTTPException) as exc_info:
             _get_valid_action_item(UID, TASK_ID)
-
-        assert exc_info.value.status_code == 404
-        assert exc_info.value.detail == "Action item not found"
-
-    @patch("routers.action_items.action_items_db")
-    def test_get_action_item_endpoint_rejects_deleted(self, mock_db):
-        mock_db.get_action_item.return_value = {
-            "id": TASK_ID,
-            "description": "Deleted task",
-            "deleted": True,
-            "is_locked": False,
-        }
-
-        with pytest.raises(HTTPException) as exc_info:
-            get_action_item(action_item_id=TASK_ID, uid=UID)
 
         assert exc_info.value.status_code == 404
         assert exc_info.value.detail == "Action item not found"

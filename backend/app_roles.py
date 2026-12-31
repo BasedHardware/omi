@@ -56,7 +56,6 @@ from routers import (
     users,
     support,
     legacy_referral_links,
-    trends,
     sync,
     batch_pipeline,
     batch_provider_stt,
@@ -121,7 +120,6 @@ from routers import (
     feedback_admin,
     staged_tasks,
     focus_sessions,
-    advice,
     chat_sessions,
     chat_generation,
     desktop_agent_vm,
@@ -247,7 +245,6 @@ ROUTER_MOUNTS: tuple[Mount, ...] = (
     Mount(pending_work),
     Mount(boundary_evidence),
     Mount(episodes),  # main #22877 via sync 15 (same position as main.py)
-    Mount(trends),
     Mount(other, roles=EVERY),  # health and readiness
     Mount(updates),
     Mount(sync, roles=API_WORKERS),  # uploads (api) and Cloud Tasks /v2/sync-jobs/run (workers)
@@ -299,7 +296,6 @@ ROUTER_MOUNTS: tuple[Mount, ...] = (
     Mount(fair_use_admin),
     Mount(staged_tasks),
     Mount(focus_sessions),
-    Mount(advice),
     Mount(chat_sessions),
     Mount(chat_generation),
     Mount(stt),
