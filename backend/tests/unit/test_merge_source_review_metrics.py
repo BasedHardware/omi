@@ -59,7 +59,8 @@ def test_unreadable_source_review_count_is_unknown(failure, label):
 )
 def test_the_review_age_rule_preserves_missing_samples(uid, label):
     for name in ('alert-rules.json', 'alerts/go-batch.json'):
-        rules = json.loads((BACKEND / 'charts' / 'monitoring' / name).read_text())
+        with (BACKEND / 'charts' / 'monitoring' / name).open(encoding='utf-8') as stream:
+            rules = json.load(stream)
         rule = next(rule for rule in rules if rule['uid'] == uid)
         assert rule['noDataState'] == 'NoData'
         assert rule['data'][0]['model']['expr'] == f'max(omi_sync_originals_owed_oldest_seconds{{why="{label}"}} >= 0)'
@@ -69,7 +70,8 @@ def test_the_review_age_rule_preserves_missing_samples(uid, label):
 
 @pytest.mark.parametrize('profile', ['sidecar', 'backend_integration', 'backend_sync', 'sync'])
 def test_merge_review_is_scraped_on_cloud_run(profile):
-    rules = profile_rules((BACKEND / 'deploy' / f'cloud_run_gmp_{profile}.yaml').read_text())
+    with (BACKEND / 'deploy' / f'cloud_run_gmp_{profile}.yaml').open(encoding='utf-8') as stream:
+        rules = profile_rules(stream.read())
     for sample in NAMES:
         assert kept(rules, sample), sample
 
@@ -77,7 +79,8 @@ def test_merge_review_is_scraped_on_cloud_run(profile):
 @pytest.mark.parametrize('chart', ['backend-listen', 'pusher'])
 def test_merge_review_is_scraped_on_the_pod(chart):
     config = BACKEND / 'charts' / chart / f"prod_omi_{chart.replace('-', '_')}_values.yaml"
-    rules = yaml.safe_load(config.read_text())['podMonitoring']
+    with config.open(encoding='utf-8') as stream:
+        rules = yaml.safe_load(stream)['podMonitoring']
     for sample in NAMES:
         assert not re.fullmatch(rules['dropMetrics'], sample)
         assert not any(
