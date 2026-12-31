@@ -490,8 +490,8 @@ void main() {
     expect(find.text('Auto'), findsOneWidget);
     expect(find.text('Parakeet v3'), findsOneWidget);
     // The last card sits below the fold on a 393x852 phone: it must be listed and reachable by scrolling.
-    await tester.scrollUntilVisible(find.text('Whisper base'), 200, scrollable: find.byType(Scrollable));
-    expect(find.text('Whisper base'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('TinyASR'), 200, scrollable: find.byType(Scrollable));
+    expect(find.text('TinyASR'), findsOneWidget);
   });
 
   testWidgets('android speech model chooser on a small-memory phone', (tester) async {
@@ -499,7 +499,7 @@ void main() {
         await sherpaController(tester, const AsrDevice(androidSdk: 36, arm64: true, ramMiB: 3700), language: 'de');
     await shoot(tester, '27-android-model-chooser-low-memory.png',
         platform: TargetPlatform.android, home: OnDeviceModelChoicePage(controller: value));
-    expect(find.textContaining('less than 6 GB'), findsOneWidget);
+    expect(find.text('TinyASR'), findsOneWidget);
     expect(find.text('Parakeet v3'), findsNothing);
   });
 
@@ -508,9 +508,9 @@ void main() {
         await sherpaController(tester, const AsrDevice(androidSdk: 36, arm64: true, ramMiB: 7600), language: 'ja');
     await shoot(tester, '28-android-setup-model-choice.png',
         platform: TargetPlatform.android, home: OnDeviceSetupPage(controller: value));
-    expect(find.text('Auto (SenseVoice)'), findsOneWidget);
+    expect(find.text('Auto (TinyASR)'), findsOneWidget);
     expect(find.text('Download only while charging'), findsOneWidget);
-    expect(find.text('226 MB'), findsOneWidget);
+    expect(find.text('37 MB'), findsOneWidget);
   });
 }
 

@@ -17,7 +17,8 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
-// setting writes the owner's profile and delivers the notice that Python sends after that commit.
+// setting writes the owner's profile and delivers the notice that Python sends after that commit. The switch is
+// later than every upload of the test.
 func (f *recordFixture) setting(profile map[string]any, second, state string) int {
 	f.t.Helper()
 	profile["data_protection_level"] = "standard"
@@ -30,7 +31,7 @@ func (f *recordFixture) setting(profile map[string]any, second, state string) in
 			return &idtoken.Payload{Issuer: "accounts.google.com", Subject: "trusted"}, nil
 		}, "worker-audience", "trusted")}, f.privacy)
 	r := httptest.NewRequestWithContext(f.t.Context(), http.MethodPost, sessionPrivacyPath, strings.NewReader(
-		`{"version":1,"uid":"`+f.uid+`","revision":"2026-12-25T00:00:0`+second+`Z","generation":1,`+state+`}`))
+		`{"version":1,"uid":"`+f.uid+`","revision":"2099-12-25T00:00:0`+second+`Z","generation":1,`+state+`}`))
 	r.Header.Set("Authorization", "Bearer fixture")
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, r)
@@ -52,8 +53,8 @@ func (f *recordFixture) audioLeft() int {
 	return f.count("SELECT count(*) FROM session_chunks WHERE object_uri IS NOT NULL")
 }
 
-// Whenever the switch comes, the recording the server already accepted gets its text, and then its audio goes.
-func TestCloudSyncOffPublishesAcceptedRecordingThenErasesItsAudio(t *testing.T) {
+// Whenever the switch comes, the recording the server already accepted gets its text and keeps its audio.
+func TestCloudSyncOffPublishesAcceptedRecordingAndKeepsItsAudio(t *testing.T) {
 	for name, run := range map[string]func(*recordFixture){
 		"waiting": func(f *recordFixture) {
 			f.cloudSync(false, "1")
@@ -125,22 +126,19 @@ func TestCloudSyncOffPublishesAcceptedRecordingThenErasesItsAudio(t *testing.T) 
 					t.Fatal(err)
 				}
 			}
-			kept := 0
-			if name == "off and on again" {
-				kept = 1
-			}
-			if got := f.audioLeft(); got != kept {
-				t.Fatalf("kept the audio of %d transcribed chunks, want %d", got, kept)
+			if got := f.audioLeft(); got != 1 {
+				t.Fatalf("kept the audio of %d transcribed chunks, want 1", got)
 			}
 			if f.words(f.sid) != 1 || f.count("SELECT count(*) FROM session_chunks WHERE state='complete' AND result IS NOT NULL") != 1 {
-				t.Fatal("erasing the audio took the text with it")
+				t.Fatal("the cleanup took the text")
 			}
 		})
 	}
 }
 
-// Every way of finishing a transcription drops the audio. A failed one keeps it, because it can still become text.
-func TestCloudSyncOffErasesAudioHoweverItIsTranscribed(t *testing.T) {
+// Every way of finishing a transcription drops audio that arrived after the switch, and keeps audio from before it.
+// A failed one keeps it either way, because it can still become text.
+func TestCloudSyncOffErasesOnlyAudioThatArrivedLater(t *testing.T) {
 	for name, tc := range map[string]struct {
 		finish func(keptAudio, func())
 		state  session.State
@@ -161,19 +159,21 @@ func TestCloudSyncOffErasesAudioHoweverItIsTranscribed(t *testing.T) {
 			k.failGPU(new(6.0))
 		}, state: session.Failed, route: session.GPU, kept: true},
 	} {
-		t.Run(name, func(t *testing.T) {
-			k := newKeptAudio(t, true)
-			tc.finish(k, func() {
-				if err := k.privacy.Apply(t.Context(), sessionprivacy.Notice{UID: "owner", Revision: time.Unix(1234, 0), PurgeStaging: true}); err != nil {
-					t.Fatal(err)
+		for when, switched := range map[string]time.Time{"arrived later": time.Unix(1234, 0), "from before": time.Now().Add(time.Hour).Truncate(time.Microsecond)} {
+			t.Run(name+" "+when, func(t *testing.T) {
+				k := newKeptAudio(t, true)
+				tc.finish(k, func() {
+					if err := k.privacy.Apply(t.Context(), sessionprivacy.Notice{UID: "owner", Revision: switched, PurgeStaging: true}); err != nil {
+						t.Fatal(err)
+					}
+				})
+				k.want(tc.state, tc.route)
+				k.purge()
+				if kept := k.bucket.names() != ""; kept != (tc.kept || when == "from before") {
+					t.Fatalf("audio left: %q", k.bucket.names())
 				}
 			})
-			k.want(tc.state, tc.route)
-			k.purge()
-			if kept := k.bucket.names() != ""; kept != tc.kept {
-				t.Fatalf("audio left: %q", k.bucket.names())
-			}
-		})
+		}
 	}
 }
 

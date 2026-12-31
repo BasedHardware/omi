@@ -48,6 +48,7 @@ def world(monkeypatch, tmp_path):
         pytest.skip('requires a loopback Firestore emulator')
     for name in ('BUCKET_CANONICAL_AUDIO', 'BUCKET_AUDIO_DERIVED'):
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv('OMI_ENV_STAGE', 'local')  # Which upload links to read.
     client = Storage(tmp_path / 'objects')
     monkeypatch.setattr(storage, '_get_storage_client', lambda: client)
     monkeypatch.setattr(merge, '_get_storage_client', lambda: client)
@@ -59,6 +60,17 @@ def world(monkeypatch, tmp_path):
     world = FirestoreWorld(client, 'merge-own-audio-' + uuid4().hex)
     yield world
     get_firestore_client().recursive_delete(world.documents.parent)
+
+
+def test_closing_manual_admission_does_not_interrupt_an_accepted_merge(world, monkeypatch):
+    world.ordinary('a', (0, 10, 1))
+    world.v3('b', 'rec', 100, 10, 2)
+    world.seed()
+    job = conversation_merge_jobs.admit(world.uid, ['a', 'b'], False)
+    assert job
+    monkeypatch.setenv('MANUAL_CONVERSATION_MERGE_ENABLED', 'false')
+    assert asyncio.run(coordinator.run(job['job_id'], job['dispatch_generation'])) == 'completed'
+    assert world.heard(job['merge_target_id']) == [(0, 10, 1), (100, 10, 2)]
 
 
 def test_two_merges_in_a_row_keep_and_later_erase_every_audio_file(world):
@@ -150,5 +162,5 @@ def test_the_originals_of_a_source_go_with_the_conversation_a_stopped_merge_move
         # s still lists x, so x stays and is owed. It goes with s.
         assert all(blob.exists() for blob in uploads.values())
         assert delete('s') == 'erased'
-    expected = [('raw-sync', 'both'), ('raw-mobile-batch', 'both')] if paused else []
+    expected = [('raw-sync', 'both'), ('raw-mobile-batch', 'both')]
     assert [name for name, blob in uploads.items() if blob.exists()] == expected

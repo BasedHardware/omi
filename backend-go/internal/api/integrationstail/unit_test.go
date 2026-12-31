@@ -1,10 +1,12 @@
 package integrationstail_test
 
 import (
+	"net/http"
 	"slices"
 	"testing"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/integrationstail"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 )
 
@@ -44,4 +46,18 @@ func TestRouteDifference(t *testing.T) {
 		t.Fatalf("unexpected routes %v", got)
 	}
 	apitest.Open(t, u, apitest.Deps{Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}})
+}
+
+func TestCalendarOnboarding(t *testing.T) {
+	u := integrationstail.CalendarOnboarding(nil, nil)
+	if u.Name != "calendar-onboarding" || len(u.Routes) != 2 {
+		t.Fatal("unexpected onboarding unit")
+	}
+	for _, r := range u.Routes {
+		p := r.Policy
+		if r.Method != http.MethodPost || p.Effect != apix.EffectMutation || p.Deletion != apix.GateEnforced ||
+			p.AuthActivity != apix.AuthWithActivityHooks || p.MaxBodyBytes != apix.BodyNone {
+			t.Errorf("unexpected policy for %s", r.Pattern)
+		}
+	}
 }

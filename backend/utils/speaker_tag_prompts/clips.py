@@ -16,6 +16,7 @@ import io
 import wave
 from typing import Any, List, Mapping, Optional
 
+from models.playback_spans import unpack_audio_file
 from database.audio_timeline import chunk_span_bounds
 from utils.audio_timeline import coverage_outcome
 from utils.conversations.audio_placement import audio_window_present, capture_window, locate, provisional_window
@@ -39,7 +40,7 @@ def v2_relevant_timestamps(conversation: Mapping[str, Any], abs_start: float, ab
     """Chunk timestamps whose validated span intersects the clip window."""
     relevant: List[float] = []
     for audio_file in conversation.get('audio_files') or []:
-        spans = audio_file.get('chunk_spans') or []
+        spans = unpack_audio_file(audio_file).get('chunk_spans') or []
         timestamps = audio_file.get('chunk_timestamps') or []
         if not spans or len(spans) != len(timestamps):
             return []
@@ -109,7 +110,7 @@ def conversation_clip_pcm(
         spans = [
             bounds
             for audio_file in conversation.get('audio_files') or []
-            for bounds in (chunk_span_bounds(span) for span in (audio_file.get('chunk_spans') or []))
+            for bounds in (chunk_span_bounds(span) for span in (unpack_audio_file(audio_file).get('chunk_spans') or []))
             if bounds is not None and bounds[0] < abs_end and bounds[1] > abs_start
         ]
         buffer_start = min(start for start, _ in spans)

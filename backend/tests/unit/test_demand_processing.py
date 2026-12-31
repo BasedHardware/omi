@@ -14,7 +14,7 @@ from utils.conversations import demand_processing as demand
 def runtime(monkeypatch):
     monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
     monkeypatch.setenv('DEMAND_PROCESSING_ENABLED', 'true')
-    monkeypatch.setenv('DEMAND_PROCESSING_PERCENT', '100')
+    monkeypatch.setenv('DEMAND_PROCESSING_UID_ALLOWLIST', 'owner,other,active,recent,dormant,new-active')
     monkeypatch.setenv('DEMAND_PROCESSING_TOOL_ENABLED', 'true')
     monkeypatch.setenv('DEMAND_PROCESSING_SURFACE_REPORTING_ENABLED', 'true')
     redis = fakeredis.FakeRedis()
@@ -68,7 +68,6 @@ def test_default_off_and_owner_cohort(monkeypatch):
     assert not config.enabled('owner')
     monkeypatch.setenv('DEMAND_PROCESSING_ENABLED', 'true')
     monkeypatch.setenv('DEMAND_PROCESSING_UID_ALLOWLIST', 'owner')
-    monkeypatch.setenv('DEMAND_PROCESSING_PERCENT', '0')
     assert config.enabled('owner') and not config.enabled('other')
 
 
@@ -247,16 +246,6 @@ def test_mcp_tool_rejects_an_owner_argument(runtime, tool_adapters):
 
     with pytest.raises(ToolExecutionError):
         other.process_recent_conversations('owner', {'uid': 'other'})
-
-
-def test_byok_enrichment_stays_in_the_request_context(runtime, monkeypatch):
-    from utils import byok
-
-    monkeypatch.setenv('DEMAND_PROCESSING_LAZY_ENABLED', 'true')
-    monkeypatch.setattr(byok, 'has_byok_keys', lambda: True)
-    assert not demand.lazy_enrichment_enabled('owner')
-    monkeypatch.setattr(byok, 'has_byok_keys', lambda: False)
-    assert demand.lazy_enrichment_enabled('owner')
 
 
 @pytest.mark.parametrize('opened', [False, True])

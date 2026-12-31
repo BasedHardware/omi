@@ -78,6 +78,91 @@ class VerifyBackendReleaseFloorTest(unittest.TestCase):
                 self.git('update-ref', 'refs/remotes/origin/main', self.commit())
                 self.assertIn('Cannot read a valid backend release floor', self.check_sha(self.floor).stderr)
 
+    def listen_step(self, image, revision='', mode='rollback', **extra):
+        import yaml
+
+        workflow = WORKFLOW.with_name('gcp_backend_listen_helm.yml')
+        steps = yaml.safe_load(workflow.read_text())['jobs']['helm-upgrade']['steps']
+        gate = next(step for step in steps if step['name'].startswith('Check the production Listen image'))
+        roll = next(step for step in steps if step['name'] == 'Roll back backend-listen Helm release')
+        self.assertLess(steps.index(gate), steps.index(roll))
+        self.assertEqual(gate['if'], "${{ inputs.environment == 'prod' && (inputs.mode == 'deploy' || "
+                         "inputs.mode == 'weighted' || (inputs.mode == 'rollback' && "
+                         "env.LISTEN_WEIGHTED_RECOVERED != 'true')) }}")
+        self.assertEqual(gate['env']['MODE'], '${{ inputs.mode }}')
+        self.assertEqual(gate['env']['TARGET_REVISION'], '${{ github.event.inputs.helm_revision }}')
+        for name, body in {
+            'helm': """
+                echo "$*" >> "$LOG"
+                case "$3" in
+                  status) echo '{"version":12}' ;;
+                  get) echo "$MANIFEST" ;;
+                  rollback|history) exit 0 ;;
+                  *) exit 2 ;;
+                esac
+            """,
+            'docker': 'test "$4" = "$IMAGE" || exit 2\necho "$LABEL"\nexit "$STATUS"',
+            'kubectl': 'echo image',
+            'gcloud': 'exit 0',
+            'python3': 'if [ "$1" = -m ]; then exit 3; fi\nexec "$PYTHON" "$@"',
+        }.items():
+            path = self.repo / name
+            path.write_text('#!/bin/sh\n' + body)
+            path.chmod(0o755)
+        release = 'prod-omi-backend-listen'
+        manifest = {'kind': 'Deployment', 'metadata': {'name': release},
+                    'spec': {'template': {'spec': {'containers': [{'image': image}]}}}}
+        output, log = self.repo / 'env', self.repo / 'log'
+        output.write_text('')
+        log.write_text('')
+        env = {**os.environ, 'PATH': f"{self.repo}{os.pathsep}{os.environ['PATH']}", 'PYTHON': sys.executable,
+               'MODE': mode, 'TARGET_REVISION': revision, 'LISTEN_RELEASE': release, 'GITHUB_ENV': str(output),
+               'IMAGE': image, 'MANIFEST': json.dumps(manifest), 'LOG': str(log), 'LABEL': self.release,
+               'STATUS': '0', **extra}
+
+        def run(script):
+            return subprocess.run(['bash', '-e', '-c', script], cwd=self.repo, env=env, capture_output=True, text=True)
+
+        result = run(gate['run'])
+        if mode == 'rollback' and result.returncode == 0:
+            env.update(line.split('=', 1) for line in output.read_text().splitlines())
+            result = run(roll['run'].replace('${{ inputs.environment }}', 'prod').replace('${{ vars.ENV }}', 'prod'))
+        self.helm_calls = log.read_text()
+        return result
+
+    def test_listen_rollback_uses_the_revision_checked_against_the_floor(self):
+        repo = 'gcr.io/based-hardware/backend'
+        for revision, image in [('', repo + '@sha256:' + 'a' * 64), ('7', repo + ':' + self.floor[:7]),
+                                ('9', repo + ':' + self.release)]:
+            with self.subTest(image=image):
+                result = self.listen_step(image, revision)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                target = revision or '11'
+                self.assertIn(f'get manifest prod-omi-backend-listen --revision {target}\n', self.helm_calls)
+                self.assertIn(f'rollback prod-omi-backend-listen {target} --wait', self.helm_calls)
+
+    def test_listen_rollback_refuses_old_or_unreadable_images(self):
+        repo = 'gcr.io/based-hardware/backend'
+        for failure in ({'LABEL': self.old}, {'LABEL': ''}, {'LABEL': '<no value>'}, {'STATUS': '1'},
+                        {'image': repo + ':' + self.old[:7]}, {'image': repo + ':latest'}):
+            with self.subTest(failure=failure):
+                image = failure.pop('image', repo + '@sha256:' + 'b' * 64)
+                result = self.listen_step(image, **failure)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertNotIn(' rollback ', self.helm_calls)
+                self.assertIn('helm_revision', result.stderr)
+                self.assertIn('weighted recovery', result.stderr)
+
+    def test_listen_checks_requested_and_kept_images(self):
+        digest = 'sha256:' + 'd' * 64
+        for mode in ('deploy', 'weighted'):
+            for sha in (self.old, self.release):
+                for fields in ({'BACKEND_LISTEN_SOURCE_SHA': sha}, {'BACKEND_LISTEN_IMAGE_TAG': sha[:7]},
+                               {'BACKEND_LISTEN_IMAGE_DIGEST': digest, 'LABEL': sha}):
+                    with self.subTest(mode=mode, fields=fields):
+                        result = self.listen_step('gcr.io/based-hardware/backend@' + digest, mode=mode, **fields)
+                        self.assertEqual(result.returncode, int(sha == self.old), result.stderr)
+
     def workerd_step(self, name, **env):
         import yaml
 

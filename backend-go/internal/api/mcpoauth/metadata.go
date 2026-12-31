@@ -3,6 +3,7 @@ package mcpoauth
 import (
 	"strings"
 
+	"github.com/BasedHardware/omi/backend-go/internal/api/mcpoauth/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
 
@@ -21,7 +22,7 @@ type MetadataConfig struct {
 func MetadataDeclaration() apix.Unit { return metadataUnit(MetadataConfig{}) }
 
 // MetadataUnit serves only the RFC 8414 and RFC 9728 discovery documents (GET and the
-// HEAD routes Python declares). Token, authorize, challenge and MCP routes stay in Unit.
+// HEAD routes Python declares). Token issuance and authorization remain on Python.
 func MetadataUnit(cfg MetadataConfig) (apix.Unit, error) { return metadataUnit(cfg), nil }
 
 func metadataUnit(cfg MetadataConfig) apix.Unit {
@@ -89,11 +90,11 @@ func (r *routes) wellKnown(issuer, resource string) {
 		if path == root+"/v1/mcp" {
 			described = resource
 		}
-		docs = append(docs, document{path, protectedResourceDocument{described, []string{issuer}, supported(), []string{"header"}, "https://docs.omi.me/doc/developer/mcp/setup"}})
+		docs = append(docs, document{path, protectedResourceDocument{described, []string{issuer}, rules.SupportedScopes(), []string{"header"}, "https://docs.omi.me/doc/developer/mcp/setup"}})
 	}
 	docs = append(docs, document{"/.well-known/oauth-authorization-server", authorizationServerDocument{
 		issuer, issuer + "/authorize", issuer + "/token", []string{"code"}, []string{"authorization_code", "refresh_token"},
-		[]string{"S256"}, []string{"client_secret_post", "none"}, supported(), true, true,
+		[]string{"S256"}, []string{"client_secret_post", "none"}, rules.SupportedScopes(), true, true,
 	}})
 	for _, d := range docs {
 		r.add("GET", d.path, public(), apix.SurfaceWellKnown, apix.DomainAuth, read, constant(output{Body: d.body}))

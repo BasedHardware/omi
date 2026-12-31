@@ -507,7 +507,7 @@ class _IntegrationsPageState extends State<IntegrationsPage> with WidgetsBinding
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(leading: const OmiBackButton(), title: Text(context.l10n.integrations)),
+      appBar: OmiPageBar(leading: const OmiBackButton(), title: Text(context.l10n.integrations)),
       body: RefreshIndicator(
         onRefresh: () => Future.wait([_loadFromBackend(forceRefresh: true), reloadAgents(context, _agents)]),
         child: ListView(

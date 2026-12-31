@@ -587,6 +587,35 @@ class AppLocalizationsMr extends AppLocalizations {
       'यामुळे डिव्हाइस अनपेअर होईल जेणेकरून ते दुसर्‍या फोनवर कनेक्ट केले जाऊ शकेल. आपल्याला सेटिंग्ज > Bluetooth वर जावे लागेल आणि प्रक्रिया पूर्ण करण्यासाठी डिव्हाइस विसरावे लागेल.';
 
   @override
+  String get deviceLastKnownLocation => 'शेवटचे ज्ञात स्थान';
+
+  @override
+  String get deviceApproximateLocation => 'अंदाजे शेवटचे स्थान';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'शेवटचे दिसले: $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'शेवटचे दिसले: आत्ताच';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'स्थान $when सेव्ह केले (डिस्कनेक्ट होण्यापूर्वी)';
+  }
+
+  @override
+  String get openInMaps => 'नकाशात उघडा';
+
+  @override
+  String get deviceSaveLastLocation => 'शेवटचे स्थान सेव्ह करा';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'तुमचे डिव्हाइस पुढे कुठे डिस्कनेक्ट होते हे पाहण्यासाठी स्थानाची परवानगी द्या.';
+
+  @override
   String get deviceNotConnected => 'डिव्हाइस कनेक्ट नाही';
 
   @override
@@ -15883,7 +15912,7 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'Omi प्रत्येक संभाषण कुठे झाले ते नोंदवते, त्यामुळे तुम्ही ते नंतर ठिकाणानुसार शोधू शकता. तुम्ही हे सेटिंग्जमध्ये कधीही बदलू शकता.';
+      'Omi तुमचे स्थान संभाषण कुठे झाले याची नोंद घेण्यासाठी आणि AI व वेब शोध वापरून चॅटमध्ये स्थानिक उत्तरे देण्यासाठी (जसे हवामान आणि जवळची ठिकाणे) वापरते. हे तुम्ही कधीही सेटिंग्जमध्ये बदलू शकता.';
 
   @override
   String get permissionPrimingLocationCta => 'स्थान अनुमत करा';
@@ -15908,6 +15937,15 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get pairingConnected => 'कनेक्ट झाले';
+
+  @override
+  String get pairingEmptyWake => 'लाइट नाही? एकदा Omi चे बटण दाबा. तरीही बंद आहे का? चार्ज करा.';
+
+  @override
+  String get pairingEmptyBlue => 'निळी लाइट आहे का? तुमच्या दुसऱ्या फोनवरून Omi डिस्कनेक्ट करा.';
+
+  @override
+  String get pairingEmptyRed => 'लाल लाइट स्थिर किंवा लुमणारी आहे का? तुमच्या iPhone जवळ Omi धरा.';
 
   @override
   String get pairingClosedCheckLight => 'दिवा नाही? चालू करण्यासाठी बटण एकदा दाबा.';
@@ -17413,6 +17451,118 @@ class AppLocalizationsMr extends AppLocalizations {
   String get cancelOfferConfirmKeep => 'माझी योजना कायम ठेवा';
 
   @override
+  String get cancelTrialTitle30 => '30 दिवस घ्या, मोफत';
+
+  @override
+  String get cancelTrialTitle45 => 'आणखी 15 दिवस घ्या, मोफत';
+
+  @override
+  String get cancelTrialSub30 => 'एक आठवडा पटकन संपतो. पूर्ण महिना आमच्याकडून.';
+
+  @override
+  String get cancelTrialSub45 => 'अजून नक्की नाही? सावकाश ठरवा, हे आमच्याकडून.';
+
+  @override
+  String get cancelTrialBadge => 'एकदाच मिळणारी ऑफर';
+
+  @override
+  String get cancelTrialWas7 => '7 दिवस';
+
+  @override
+  String get cancelTrialWas30 => '30 दिवस';
+
+  @override
+  String get cancelTrialFree30 => '30 दिवस\nमोफत';
+
+  @override
+  String get cancelTrialFree45 => '45 दिवस\nमोफत';
+
+  @override
+  String get cancelTrialUnit => 'Omi Pro';
+
+  @override
+  String get cancelTrialToday => 'आज \$0';
+
+  @override
+  String get cancelTrialTodayBody => 'Pro मधील सर्व काही सुरू राहील.';
+
+  @override
+  String get cancelTrialReminder => 'कोणतेही आश्चर्य नाही';
+
+  @override
+  String get cancelTrialReminderBody => 'संपण्याच्या 3 दिवस आधी आम्ही आठवण करून देऊ.';
+
+  @override
+  String cancelTrialTermsYear(String date, String price) {
+    return '$date पर्यंत मोफत, नंतर दरवर्षी $price. त्याआधी कधीही रद्द करा.';
+  }
+
+  @override
+  String cancelTrialTermsMonth(String date, String price) {
+    return '$date पर्यंत मोफत, नंतर दरमहा $price. त्याआधी कधीही रद्द करा.';
+  }
+
+  @override
+  String get cancelTrialAccept30 => '30 मोफत दिवस मिळवा';
+
+  @override
+  String get cancelTrialAccept45 => 'आणखी 15 मोफत दिवस मिळवा';
+
+  @override
+  String cancelPaidTitleMonth(String price) {
+    return 'पुढचा महिना फक्त $price मध्ये';
+  }
+
+  @override
+  String get cancelPaidTitleYear => 'पुढच्या वर्षाचा अर्धा खर्च आमचा';
+
+  @override
+  String get cancelPaidSubtitle => 'Omi Pro सोबत राहा आणि सगळे फायदे कायम ठेवा.';
+
+  @override
+  String cancelPaidAcceptMonth(String price) {
+    return '$price मध्ये एक महिना मिळवा';
+  }
+
+  @override
+  String get cancelPaidAcceptYear => '६ महिने मोफत मिळवा';
+
+  @override
+  String get cancelPaidFreeYear => '६ महिने\nमोफत';
+
+  @override
+  String get cancelPaidUnitYear => 'पुढील वर्षाच्या सदस्यत्वात';
+
+  @override
+  String get cancelPaidUnitMonth => 'संपूर्ण महिनाभर Omi Pro वापरण्यासाठी';
+
+  @override
+  String cancelPaidTodayYear(String date) {
+    return 'तुमची सदस्यता $date पर्यंत चालू आहे.';
+  }
+
+  @override
+  String cancelPaidTodayMonth(String price, String date) {
+    return 'तुमचा $price चा महिना $date पासून सुरू होईल.';
+  }
+
+  @override
+  String get cancelPaidFact => 'सर्व सुविधा उपलब्ध राहतील';
+
+  @override
+  String get cancelPaidFactBody => 'Omi Pro च्या सर्व सुविधा कायम ठेवा.';
+
+  @override
+  String cancelPaidTermsMonth(String price, String date, String renewal, String renewalDate) {
+    return '$price इतके शुल्क $date रोजी आकारले जाईल. त्यानंतर दरमहा $renewal हा दर $renewalDate पासून लागू होईल. कधीही रद्द करा.';
+  }
+
+  @override
+  String cancelPaidTermsYear(String price, String date, String renewal, String renewalDate) {
+    return 'वर्षभरासाठी $price इतके शुल्क $date रोजी आकारले जाईल. त्यानंतर दरवर्षी $renewal हा दर $renewalDate पासून लागू होईल. कधीही रद्द करा.';
+  }
+
+  @override
   String get deviceCalendarTitle => 'डिव्हाइस कॅलेंडर';
 
   @override
@@ -18463,4 +18613,64 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get syncInvalidFile => 'Omi या फॉरमॅटमधील फाइल अपलोड करू शकला नाही. मदतीसाठी सपोर्टशी संपर्क साधा.';
+
+  @override
+  String get transcriptReadUnavailable => 'सध्या हा प्रतिलेख लोड होऊ शकत नाही.';
+
+  @override
+  String get connectDotStepPaste => 'कॉपी केलेला संदेश आपल्या Dot मध्ये पेस्ट करा';
+
+  @override
+  String get connectDotSetUp => 'Dot मध्ये सेटअप करा';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'ऑफलाइन · $time अपडेट केलं';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'रीफ्रेश करता आलं नाही · $time अपडेट केलं';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'शेवटचं अपडेट $time';
+  }
+
+  @override
+  String get batteryAfterFirstCharge => 'पहिल्यांदा चार्ज केल्यानंतर बॅटरी दाखवली जाते (~20–30 मिनिटे)';
+
+  @override
+  String get batteryChargingFirstReading => 'बॅटरी चार्ज होत आहे · ~20–30 मिनिटांत रीडिंग';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'बॅटरी रीडिंग';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'पहिल्या चार्जनंतर तुमच्या Omi ची बॅटरी टक्केवारी विश्वासार्ह होते. त्याआधी, अचूक नसलेला आकडा दिसू नये म्हणून आम्ही तो लपवतो.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'विश्वासार्ह रीडिंग';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'चार्जरवर सुमारे 20–30 मिनिटे';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'पूर्ण चार्ज';
+
+  @override
+  String get batteryFirstChargeFullValue => 'सुमारे 45–60 मिनिटे';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'चार्ज होत असताना, तुम्ही Omi थोडा वेळ चार्जरवरून काढेपर्यंत रीडिंग लपलेली राहू शकते.';
+
+  @override
+  String get useLocationInChat => 'चॅटमध्ये स्थान वापरा';
+
+  @override
+  String get useLocationInChatDesc =>
+      'हवामान आणि जवळची ठिकाणे यांसारखी स्थानिक उत्तरे मिळवण्यासाठी तुमचे स्थान Omi चॅट आणि वेब शोधाबरोबर सामायिक करा.';
 }

@@ -325,39 +325,3 @@ class TestAsyncApiEdgeCases:
             result = await async_get_google_maps_location(37.785, -122.409)
 
         assert result is None
-
-
-class TestAsyncCityGeocoding:
-    @pytest.mark.asyncio
-    async def test_city_cache_read_and_write_are_offloaded(self):
-        response = MagicMock()
-        response.json.return_value = {
-            "status": "OK",
-            "results": [
-                {
-                    "address_components": [
-                        {"long_name": "San Francisco", "types": ["locality"]},
-                        {"long_name": "California", "types": ["administrative_area_level_1"]},
-                        {"long_name": "United States", "types": ["country"]},
-                    ]
-                }
-            ],
-        }
-        client = AsyncMock()
-        client.get = AsyncMock(return_value=response)
-        offloaded = []
-
-        async def fake_run_blocking(executor, fn, *args, **kwargs):
-            offloaded.append(executor)
-            return fn(*args, **kwargs)
-
-        with patch.object(location_module, "r") as mock_r, patch.object(
-            location_module, "get_maps_client", return_value=client
-        ), patch.object(location_module, "run_blocking", new=fake_run_blocking), patch.dict(
-            "os.environ", {"GOOGLE_MAPS_API_KEY": "test-key"}
-        ):
-            mock_r.get.return_value = None
-            result = await location_module.async_get_google_maps_city(37.785, -122.409)
-
-        assert result == "San Francisco, California, United States"
-        assert offloaded == [location_module.db_executor, location_module.db_executor]

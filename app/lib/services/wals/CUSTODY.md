@@ -20,8 +20,29 @@ format. Both native (Android JNI) and Flutter (Dart FFI) acquire OS `flock(2)` o
 locks on `<file_path>.lock` before upload, recovery, or deletion and on `.budget.lock` for shared
 budget admission, so only one engine owns a batch at a time even within the same Android process.
 The native worker parks files when owner, token, cached sync policy, or network checks fail. It
-deletes only after a validated `completed`/`synced` job receipt. `android_bg_batch_journal_enabled`
+deletes only when a `stored` receipt matches the current file’s SHA-256 digest. If the file changed,
+it clears the old job and retries the upload. `android_bg_batch_journal_enabled`
 starts off pending David's Dec 16 battery gate and real-device Android measurement.
+
+### Upload receipts (SCA-7843)
+
+For a successful HTTP 200 upload or completed job, read `audio_disposition` from the response
+or the job's `result`. Conflicting fields, errors, partial failures and held audio never release bytes.
+
+| Disposition | Phone action |
+| --- | --- |
+| `stored` | Allow cleanup only if the current file matches the uploaded digest. |
+| `covered` | Stop retrying. Record transcript coverage only and keep the original. |
+| `silence_proved` | Stop retrying and keep the original. Zero-frame clips contain no audio. |
+| `unproved`, explicit null or missing | Stop retrying and keep the original, including empty legacy completions. |
+| Unknown or conflicting | Keep the original and retry. |
+
+A clean completion with `reason_code: conversation_deleted` ends retries and keeps the phone copy.
+Non-storage receipts preserve existing evidence and never authorize retention or Free up space cleanup.
+
+Flutter verifies the dispatched digest before cleanup. Native Android verifies it under the batch lock.
+A 409 `record_capture_conflict` defers that file for 24 hours. Dead or expired jobs and 404/410
+clear both native job handles and leave the audio for a fresh upload.
 
 There are exactly three audio paths:
 
@@ -84,12 +105,21 @@ Native recordings, by marker (the marker is parsed in exactly one place, `BatchR
 | Marker | Written when | Policy |
 |---|---|---|
 | `omibatch`, `omibatchphone` | the user chose Transcribe Later | `holdForUser`: never auto-uploaded; the user transcribes it from Home |
+| `omibatchpark…` | native pendant capture while the live uplink is parked | auto after release and owner verification, or poll the job if its receipt matches the bytes |
 | `omibatchphoneauto` | the phone mic had no network | auto |
 | `omibatchlimitless` | Limitless flash drained in batch mode | auto (it may be the only copy) |
 | `omibatchwatch` | Apple Watch recovery copy, one per minute | dropped when the live safety copy already covers it; otherwise auto |
 | `omibatchoverflow` | on-device overflow | admitted by `services/on_device/on_device_overflow_intake.dart` as `onDeviceOnly` custody |
 | pendant ring drain (on-device STT) | drained device audio while the user chose on-device transcription | `persistDeviceChunk(phoneOnly: true)` from `ring_storage_sync.dart`; stamps `onDeviceOnly` and `capturedOnDeviceOnly` |
 | server `kept_on_device` (phone-first free tier, SCA-6157 C) | an upload the server refused for the monthly allowance and did not keep | `keepOnPhoneForAllowance` (upload answer or job poll) moves the uploaded WAL back to `miss` with `onDeviceOnly` and `keptForAllowance`; the runner transcribes it with no opt-in; only `releaseKeptAudioForUpload` ("Use This Month's Minutes") returns it to the upload path. One linked to a conversation (`isLinkedAudioKept`) is never transcribed here, because that could make a duplicate; only an upgrade sends it (`releaseLinkedAudioForUpgrade`: all of it on a plan without a monthly limit; newest first, those whose recorded length fits, on the first read after a free account that was out moved to a limited plan, and the rest stays). A new month releases nothing, and a copy with `serverAudio` proof is never sent. On a phone with no speech engine an upgrade also sends the unlinked kept recordings (`includeUnlinked`), because nothing else can transcribe them. Until then the kept card counts linked recordings (`linkedKeptSeconds`) and offers only the upgrade for them. `capturedOnDeviceOnly` is set false (not null) so `repairLegacyImportedCustody` cannot clear the custody. The same keep runs without an upload (`keepIfKnownOutOfMinutes`) when a subscription read from the last 15 minutes, in this UTC month, said the free account has 0 cloud seconds left. A recording with a record wait and no linked conversation uploads instead, because only the server knows whether it already holds the audio. A row an older build saved with both returns to the upload path on load |
+
+The first locked-park cut retains the live recording ID for handoff reconciliation.
+Later cuts carry the same owner and an explicit `postHandoff` stamp. Both native upload
+and Dart retry omit the recording ID so the server can bind by capture time. A missing
+ID alone never establishes a valid park stamp. The Android background journal uses
+`post_handoff` for the same distinction. Neither marker is an upload or deletion receipt.
+An unpark after the configured conversation timeout mints a fresh listen and safety WAL
+identity while BLE stays subscribed.
 
 Overflow discovery runs before native migration retires the legacy owners file, and also in
 `OnDeviceRunner` (foreground and background). This replaces the old dependency on the Home
@@ -103,7 +133,7 @@ provider's scan: keeping that dependency would strand overflow once Home becomes
    `SyncUploadGate.upload`. It also forbids direct `uploadLocalFilesV2`, `fetchSyncJobStatus`, and
    the custody endpoint path outside the ledger and HTTP-client namespace. Native upload is
    serialized with Flutter by the same kernel file lock.
-2. **Delete only on confirmation.** A custody file is deleted only when its upload job completes,
+2. **Delete only on confirmation.** A custody file is deleted only when a completed upload proves storage of those bytes,
    when audited audio receipts cover it, when the user deletes it,
    or when a Watch copy is proven redundant (invariant 5), when a pendant playback copy (never
    custody; [below](#pendant-playback-copies)) ages out, or under the narrowly scoped
@@ -354,10 +384,9 @@ suppresses the repair upload, but it is no proof that the server holds the sound
 
 - `transcript_only`: released by coverage alone.
 - `server_audio` with `custody_sha256`: exact receipts audited against the local frames,
-  or a completed `bp_wh_` job reporting `original_stored` for the matching dispatched stream.
+  or a proved upload disposition bound to the matching dispatched stream.
   Old `server_audio` alone, completed processing and returned conversation IDs are insufficient.
-  On receipt polls, the requested, returned and current job IDs must agree. A recognized empty
-  HTTP 200 stops retries without permitting cleanup. An unknown HTTP 200 keeps the upload pending.
+  On receipt polls, the requested, returned and current job IDs and file count must agree.
   Retention and Free up space recheck the digest before unlinking. A replaced file stays local.
   The receipt journal holds only some minutes of audio, so the proof is copied to the row when it is
   seen, with the release flag on or off. Proof can also arrive after the release. Evidence never
@@ -486,10 +515,12 @@ The upload gate applies the response body's `retry_after_seconds` to that record
 using the WAL upload group (conversation, session, batch family, location).
 Each refused file uses the larger of Retry-After and the body hint, doubling
 on repeated refusals up to 24 hours. The signed-in account's waits survive
-restart. A typed 409 privacy or BYOK refusal parks the file immediately. A new
-409 `record_capture_conflict` instead allows one retry of the submitted file
-after 24 hours. The server checks ownership and coverage again on every attempt.
-Only those explicit 409 refusals park a file. A 503 is temporary: at least 72 hours
+restart. A typed 409 privacy refusal parks the file immediately. A new
+409 `record_capture_conflict` or `record_capture_byok_conflict` instead allows one
+retry of the submitted file after 24 hours: the owner can turn their own key off.
+The server checks ownership, keys and coverage again on every attempt.
+Only an explicit privacy 409 parks a file. An own-key park
+left by an earlier build stays. A 503 is temporary: at least 72 hours
 after the first refusal it moves the submitted file to one retry every 24 hours.
 Any subsequent 503 keeps that
 daily delay. A request consisting entirely of daily probes does not extend
@@ -618,7 +649,7 @@ attention or offer Retry. Original audio remains in the full inventory.
 
 The Catching up dates cover the latest contiguous pending run on one local day.
 Old uploaded handles contribute dates only after a recent authoritative pending
-reply. Completion acknowledges custody; confirmed absence requeues intact audio
+reply. A proved completion acknowledges custody. Confirmed absence requeues intact audio
 through the existing deduplicated upload path. Missing/transient reads alone do
 not imply success or renew a pending span. All backlog counts remain available.
 

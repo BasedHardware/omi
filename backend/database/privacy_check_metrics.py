@@ -165,19 +165,47 @@ POST_WINDOW_CENSUS_OBSERVED_AT = Gauge(
 
 
 ORIGINAL_DECISIONS = Counter('omi_sync_original_cleanup_total', 'Archive cleanup decisions', ['outcome'])
+for _outcome in (
+    'opened',
+    'shared',
+    'erased',
+    'lookup_limit',
+    'incomplete',
+    'legacy',
+    'uncertain',
+    'file_retry',
+    'unknown_destination',
+):
+    ORIGINAL_DECISIONS.labels(_outcome)
+UNCERTAIN_FILES = Gauge(
+    'omi_sync_original_uncertain_files', 'Reviewed versions with uncertain lists and all known owners gone', ['state']
+)
+UNCERTAIN_AGE = Gauge('omi_sync_original_uncertain_oldest_seconds', 'Oldest such version in seconds', ['state'])
 ORIGINAL_STOCK = Gauge('omi_sync_original_cleanup_records', 'Archive cleanup records', ['state'])
-# The longest upload window plus one daily check.
+# Nearly every upload has found its conversations by then. An older record stays owed and counts as overdue.
 ORIGINAL_OPEN_LIMIT = 15 * 86400
 ORIGINAL_AGE = Gauge('omi_sync_original_cleanup_oldest_seconds', 'Oldest open archive cleanup age')
+# What an owner's delete still owes: ``waiting`` for the links of an original or for the end of the pause, ``held`` by a
+# legal hold, or ``unresolved`` when the owed source has no provable destination.
+ORIGINALS_OWED = Gauge('omi_sync_originals_owed_records', 'Archive obligations by review state', ['why'])
+ORIGINALS_OWED_AGE = Gauge('omi_sync_originals_owed_oldest_seconds', 'Oldest of them', ['why'])
 
 
 SESSION_AUDIO_PURGE_PASSES = Counter(
     'omi_go_session_audio_purge_passes_total',
-    'Dispatcher passes over the audio erasures owed by deletes and Go playable-audio saves, by whether one was overdue',
+    'Audio dispatcher passes by overdue work, scan failure, incomplete shared review or clear result',
     ['result'],
 )
-for _result in ('clear', 'overdue', 'error'):
+for _result in ('clear', 'overdue', 'error', 'incomplete'):
     SESSION_AUDIO_PURGE_PASSES.labels(_result)
+
+
+def withdraw_originals() -> None:
+    """Retire samples when another process owns the dispatcher."""
+    UNCERTAIN_FILES.clear()
+    UNCERTAIN_AGE.clear()
+    ORIGINALS_OWED.clear()
+    ORIGINALS_OWED_AGE.clear()
 
 
 def observe_session_audio_overdue(collection, now) -> None:
@@ -198,7 +226,33 @@ def observe_session_audio_overdue(collection, now) -> None:
         shared = collection.where(filter=FieldFilter('last_outcome', '==', 'shared'))
         for label, query in [('open', active), ('shared', shared)]:
             ORIGINAL_STOCK.labels(label).set(query.count().get(timeout=5, retry=None)[0][0].value)
-        result = 'overdue' if overdue else 'clear'
+        for why, field in [
+            ('waiting', 'original_open'),
+            ('held', 'original_held'),
+            ('unresolved', 'original_unresolved_at'),
+            ('merged', 'original_review_due_at'),
+        ]:
+            owed = collection.order_by(field)
+            first = next(iter(owed.limit(1).stream(timeout=5, retry=None)), None)
+            ORIGINALS_OWED_AGE.labels(why).set(max(0, (now - first.get(field)).total_seconds()) if first else 0)
+            ORIGINALS_OWED.labels(why).set(owed.count().get(timeout=5, retry=None)[0][0].value)
+        uncertain = collection.order_by('uncertain_oldest').limit(1)
+        first = next(iter(uncertain.stream(timeout=5, retry=None)), None)
+        count = (
+            collection.order_by('uncertain_count').sum('uncertain_count').get(timeout=5, retry=None)[0][0].value
+            if first
+            else 0
+        )
+        UNCERTAIN_FILES.labels('reviewed').set(count)
+        UNCERTAIN_AGE.labels('reviewed').set(
+            max(0, (now - first.get('uncertain_oldest')).total_seconds()) if first else 0
+        )
+        failed = collection.order_by('review_failed').limit(1)
+        if overdue:
+            result = 'overdue'
+        elif next(iter(failed.stream(timeout=5, retry=None)), None) is None:
+            incomplete = collection.order_by('review_incomplete').limit(1)
+            result = 'incomplete' if next(iter(incomplete.stream(timeout=5, retry=None)), None) else 'clear'
     except Exception as error:  # noqa: BLE001 - a failed count is counted and must not stop the dispatch
         logger.warning('session audio purge check unavailable error_type=%s', type(error).__name__)
     SESSION_AUDIO_PURGE_PASSES.labels(result).inc()

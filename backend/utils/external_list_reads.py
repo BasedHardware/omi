@@ -10,7 +10,7 @@ from concurrent.futures import Future
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from threading import BoundedSemaphore, Lock
-from typing import Any
+from typing import Any, Callable
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from fastapi import Request, Response
@@ -25,6 +25,7 @@ from utils.encryption import derive_key
 from utils.executors import db_executor, submit_with_context
 from utils.mcp_server.cursors import decode_cursor
 from utils.mcp_server.errors import ToolExecutionError
+from utils.observability.conversation_list_failures import record_developer_list_failure, record_mcp_list_failure
 from utils.observability.external_lists import EXTERNAL_LIST_CACHE_TOTAL, observe_action_items_rows
 from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted, list_read_budget_for_request
 from utils.observability.fallback import record_fallback
@@ -342,6 +343,10 @@ class ExternalListCacheRoute(APIRoute):
             except HTTPException as exc:
                 if exc.status_code == 503:
                     request.state.list_failure_reason = _list_failure_reason(exc)
+                    if self.path == '/v1/dev/user/conversations' and request.method == 'GET':
+                        record_developer_list_failure(request, exc)
+                    elif self.path == '/v1/mcp/conversations' and request.method == 'GET':
+                        record_mcp_list_failure(request, exc)
                 raise
             finally:
                 entry = getattr(request.state, 'external_list_cache_entry', None)
@@ -462,6 +467,28 @@ def developer_conversation_list_budget(
             'use date windows for transcript/folder/starred reads. Truncated pages are incomplete.'
         )
     return budget
+
+
+def developer_conversation_page(
+    read: Callable, uid: str, limit: int, offset: int, *, include_transcript: bool, cursor_page: dict, **kwargs: Any
+) -> list[dict]:
+    """Recover an offset transcript scan before disclosure and speaker enrichment."""
+    budget = kwargs.get('budget')
+    retried = False
+    while True:
+        rows = read(uid, limit, offset, cursor_page=cursor_page, **kwargs)
+        if not include_transcript or not offset or budget is None:
+            return rows
+        # A checked checkpoint (including hidden rows) can resume at the storage
+        # offset. Finish the normal visibility checks and keep the page truncated.
+        if not budget.resume_after_query_deadline(
+            partial=bool(cursor_page.get('storage_rows')),
+            can_retry=not retried and not rows and budget.remaining_documents > offset,
+        ):
+            return rows
+        # No progress. Re-read the same window once, paying the offset again.
+        cursor_page.clear()
+        retried = True
 
 
 def validate_developer_action_items(action_items: list[Any], response_model: Any, uid: str, log: Any) -> list[Any]:

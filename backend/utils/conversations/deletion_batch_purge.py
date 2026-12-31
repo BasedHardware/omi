@@ -118,11 +118,18 @@ def settle_interrupted_delete(uid: str, conversation_id: str, scope: conversatio
 
 
 def run_session_audio(job: str, generation: int) -> str:
+    # Keep batch_pipeline/storage imports deferred so routers importing deletion_batch_purge stay lightweight.
     from database import session_audio_purge_jobs
-    from utils.batch_pipeline.go_session_audio import erase_saved_audio
+    from utils.batch_pipeline.go_session_audio import erase_cut_generation, erase_saved_audio
     from utils.other.storage import sweep_originals
 
-    return session_audio_purge_jobs.run(job, generation, erase=erase_saved_audio, sweep_originals=sweep_originals)
+    return session_audio_purge_jobs.run(
+        job,
+        generation,
+        erase=erase_saved_audio,
+        erase_cut=erase_cut_generation,
+        sweep_originals=sweep_originals,
+    )
 
 
 def run_source(job: str, generation: int) -> str:
@@ -143,7 +150,7 @@ def _erase_owed_source(uid: str, parent: str, source: str) -> None:
         audio_packs.delete_conversation(get_canonical_audio_bucket(), uid, source)
     conversations_v3_backfill_runs.purge_conversation_priors(uid, [source], 'deleted')
     voices = conversation_tombstones.erases_voice_samples(uid, parent)
-    erase_claimed_source(uid, source, voices, scope=scope)
+    erase_claimed_source(uid, source, voices, scope=scope, source_of=parent)
     if voices:
         delete_voice_samples_taught_from(uid, [source])
 

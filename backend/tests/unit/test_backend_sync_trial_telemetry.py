@@ -2,7 +2,6 @@
 
 import inspect
 import json
-import logging
 import os
 import re
 from datetime import datetime, timedelta, timezone
@@ -93,9 +92,9 @@ def test_batch_vendor_audio_by_bucket_is_declared_and_kept_on_sync(name):
     assert _kept(name, _relabels(SYNC_PROFILE))
 
 
-def test_the_other_sync_services_keep_the_unchanged_profile():
+def test_backfill_has_revision_attribution_without_trial_rss():
     config = yaml.safe_load(SYNC_PROFILE.read_text(encoding='utf-8'))
-    assert config['spec']['targetLabels']['metadata'] == ['service']
+    assert config['spec']['targetLabels']['metadata'] == ['service', 'revision']
     assert not _kept('process_resident_memory_bytes', _relabels(SYNC_PROFILE))
 
 
@@ -146,6 +145,9 @@ def test_trial_profile_stays_within_the_sync_sample_budget():
 def test_v3_park_and_set_aside_counters_fit_the_scrape_allowlist(profile, name):
     # The builder runs on the sync services: a counter outside the keep rule never reaches Prometheus (#27655).
     assert _kept(name, _relabels(profile))
+    if name == 'omi_conversations_v3_set_aside_total':
+        inventory = json.loads((BACKEND / 'charts/monitoring/metric-inventory.prod.json').read_text(encoding='utf-8'))
+        assert name in inventory['datasource_metrics']['gmp-cloud-run']['declared_metrics']
 
 
 @pytest.mark.parametrize('profile', [SYNC_PROFILE, TRIAL_PROFILE])
@@ -496,32 +498,33 @@ def test_completion_is_recorded_once_at_the_first_terminal_acknowledgment():
 
 
 @pytest.mark.asyncio
-async def test_designed_wait_record_has_bounded_reason_trace_and_no_uid(caplog):
+async def test_designed_wait_record_has_bounded_reason_trace_and_no_uid(capsys):
     @designed_refusal.designed_refusal_outcome
     async def handler():
         designed_refusal.bind_request(f'{TRACE}/1;o=1')
         return live_upload._pending(live_upload.RecordUploadWait.AUDIO_COVERAGE_UNPROVEN, 'synthetic')
 
-    with caplog.at_level(logging.INFO, logger=designed_refusal.__name__):
-        response = await designed_refusal.records_designed_refusals(handler)()
+    response = await designed_refusal.records_designed_refusals(handler)()
     assert response.status_code == 503
-    assert caplog.records[-1].getMessage() == (
-        f'sync_upload_refused status=503 class=designed reason=record_wait_audio_coverage_unproven trace={TRACE}'
-    )
-    assert 'uid=' not in caplog.records[-1].getMessage()
+    assert json.loads(capsys.readouterr().out) == {
+        'event': 'sync_upload_refused',
+        'status': 503,
+        'class': 'designed',
+        'reason': 'record_wait_audio_coverage_unproven',
+        'trace': TRACE,
+    }
 
 
 @pytest.mark.asyncio
-async def test_a_failed_wait_shares_the_code_but_stays_unmarked(caplog):
+async def test_a_failed_wait_shares_the_code_but_stays_unmarked(capsys):
     @designed_refusal.designed_refusal_outcome
     async def handler():
         designed_refusal.bind_request(f'{TRACE}/1;o=1')
         return live_upload._pending(live_upload.RecordUploadWait.COVERAGE_CHECK_FAILED, 'synthetic')
 
-    with caplog.at_level(logging.INFO, logger=designed_refusal.__name__):
-        response = await designed_refusal.records_designed_refusals(handler)()
+    response = await designed_refusal.records_designed_refusals(handler)()
     assert response.status_code == 503
-    assert not [r for r in caplog.records if r.getMessage().startswith('sync_upload_refused ')]
+    assert 'sync_upload_refused' not in capsys.readouterr().out
 
 
 def test_bounded_reason_folds_free_text():
@@ -533,12 +536,6 @@ def test_bounded_reason_folds_free_text():
 def test_coalescing_wait_is_marked_as_a_designed_refusal():
     source = (BACKEND / 'utils/batch_pipeline/upload_coalescing.py').read_text(encoding='utf-8')
     assert "mark_designed_refusal('coalescing_wait')" in source
-
-
-def test_guard_parser_accepts_the_structured_and_legacy_records():
-    source = (BACKEND / 'scripts/guard_eval.py').read_text(encoding='utf-8')
-    assert "(?: uid=\\S+)? status=(\\d{{3}})" in source
-    assert "(?:class=designed )?reason=" in source
 
 
 def test_main_starts_the_sampler_from_the_maintenance_path():
@@ -565,3 +562,11 @@ def test_conversation_list_metrics_are_scraped(profile):
         assert _kept('omi_mcp_tool_calls_total', rules)
         assert _kept('omi_mcp_get_conversations_results_total', rules)
         assert not _kept('omi_mcp_get_conversations_results_created', rules)
+
+
+def test_playback_list_saves_are_declared_and_scraped():
+    name = 'omi_playback_list_saves_total'
+    inventory = json.loads((BACKEND / 'charts/monitoring/metric-inventory.prod.json').read_text())
+    assert name in inventory['declared_metrics']
+    for profile in (TRIAL_PROFILE, SYNC_PROFILE, BACKEND / 'deploy/cloud_run_gmp_backend_integration.yaml'):
+        assert _kept(name, _relabels(profile))

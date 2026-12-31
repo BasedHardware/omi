@@ -243,7 +243,7 @@ class RemoteScheduler:
         segment = item['segment_id']
         owner = hashlib.sha256(identity['owner_id'].encode()).hexdigest()
         staged = re.fullmatch(r'[0-9a-f]{64}', segment) and re.fullmatch(
-            rf'/batch-pipeline/[^/]+/session-staging/owners/{owner}/{segment}/audio', path
+            rf'/batch-pipeline/[^/]+/session-(?:staging|held)/owners/{owner}/{segment}/audio', path
         )
         session_language = item.get('language') if staged or path.endswith(f'/sessions/{segment}/audio') else None
         work = RemoteWorkItem.from_dict(
@@ -470,6 +470,7 @@ class MixedSchedulerPump(Pump):
         self._remote = remote
         self._in_go_flight = ContextVar('batch_go_flight', default=False)
         self._next_go = True
+        self._shadow_local = None
         super().__init__(scheduler, worker, **kwargs)
 
     @property

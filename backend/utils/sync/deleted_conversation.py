@@ -40,6 +40,7 @@ def confirm_only_user_deletions(check: Callable[[list[str]], Any], conversation_
 def deleted_conversation_result(total_segments: int) -> dict[str, Any]:
     """An all-success, ID-free result for content whose conversation the user deleted."""
     return {
+        'reason_code': CONVERSATION_DELETED_REASON_CODE,
         'new_memories': [],
         'updated_memories': [],
         'failed_segments': 0,

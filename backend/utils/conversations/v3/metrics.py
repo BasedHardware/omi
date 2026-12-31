@@ -98,6 +98,8 @@ SET_ASIDE = Counter(
 # Export a baseline before the first deletion or unreadable backfill source.
 for _outcome in ('set_aside', 'left'):
     SET_ASIDE.labels('source_deleted', _outcome)
+# Count confirmed target retries once per committed window, including shared recordings.
+TARGET_DELETED = SET_ASIDE.labels('target_deleted', 'terminal')
 for _stopped in ('under_a_day', 'over_a_day'):
     BLOCKED.labels('backfill_source_unreadable', _stopped)
 
@@ -151,6 +153,10 @@ ADOPTED = Counter('omi_conversations_v3_adopted_total', 'Existing derived rows a
 QUARANTINED_PENDING = Counter(
     'omi_conversations_v3_quarantined_pending_total',
     'Stale pending recordings set aside at each sweep, including owners with other runnable work',
+)
+SWEEP_OUTSIDE_WINDOW = Gauge(
+    'omi_conversations_v3_sweep_outside_window',
+    'Pending recordings older than the recovery sweep window at the last count',
 )
 SWEEP_STEPS = Counter(
     'omi_conversations_v3_sweep_steps_total',

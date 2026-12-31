@@ -33,8 +33,11 @@ type CopyLookup interface {
 
 // Store persists session and chunk state in Postgres.
 type Store struct {
-	ObserveDeletion func(stage, outcome string)
-	ReadDeletion    func(context.Context, docstore.Live, []docstore.DeletionBinding) (bool, error)
+	RecordingReads   bool
+	HeldCopies       HeldCopier
+	RecordingFailure func() // non-nil enables shadow publication
+	ObserveDeletion  func(stage, outcome string)
+	ReadDeletion     func(context.Context, docstore.Live, []docstore.DeletionBinding) (bool, error)
 	// ReadServerTextOff reports an owner whose sound no recogniser may get. Nil asks nobody.
 	ReadServerTextOff func(context.Context, docstore.Live) (bool, error)
 	// ObserveServerText counts those checks by recogniser and outcome.
@@ -65,7 +68,9 @@ type Store struct {
 	observeInterrupted func(route session.Route, cause VendorFailure, outcome string, count int)
 	// observeAudioEvent counts audio seconds per committed transition (RegisterAudioEvents).
 	observeAudioEvent func(AudioEvent)
-	// observeReleaseFailed counts a releaseSettled transaction that failed.
+	// ObserveDamage counts invalid packed audio reads, including retries.
+	ObserveDamage func()
+	// observeReleaseFailed counts failed automatic releases and failed comparisons on request.
 	observeReleaseFailed func()
 	// DisableRepeatCheck counts new files immediately. Pending files still resolve.
 	DisableRepeatCheck bool
@@ -85,6 +90,7 @@ type Store struct {
 	Audio AudioRequester
 	// AudioPull leaves every save to the saver, which claims it. Audio is then asked only for what it hands back.
 	AudioPull bool
+	audioWalk audioWalk
 	// AfterFence is a staging-only fault hook (SCA-9064): it runs after an upload
 	// admission passes its acceptance fence and before COMMIT. workerd sets it only
 	// from GO_BATCH_FAULT_POST_FENCE_STALL, which it refuses outside the dev
@@ -154,6 +160,10 @@ func (s *Store) checkSchema(ctx context.Context, db database, apply pgx.Tx) erro
 			if _, writeErr := apply.Exec(ctx, "INSERT INTO schema_sessionstore VALUES ($1,$2)", file.Name(), checksum); writeErr != nil {
 				return writeErr
 			}
+		case errors.Is(err, pgx.ErrNoRows) && (file.Name() == "028_recording.sql" || file.Name() == "029_owner_retry.sql" || file.Name() == "030_audio_age_cover.sql"):
+			// Readiness of the live session log does not depend on the optional
+			// projection. Manual installation and checksum validation remain strict.
+			continue
 		case err != nil:
 			return fmt.Errorf("session schema %s: %w", file.Name(), err)
 		case got != checksum:

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'package:provider/provider.dart';
@@ -248,6 +250,9 @@ class _InteractiveDeviceOnboardingWrapperState extends State<InteractiveDeviceOn
   Future<void> _completeOnboarding() async {
     if (!await _saveCompletion() || !mounted) return;
     _completed = true;
+    // Standalone replay from Settings finishes with the full crescendo; first-run reserves
+    // celebration() for the final handoff into Home.
+    unawaited(widget.allowExit ? OmiHaptics.celebration() : OmiHaptics.success());
     AnalyticsManager().deviceOnboardingCompleted();
     AnalyticsManager().deviceOnboardingDoubleTapConfigured(_onboardingProvider.selectedDoubleTapAction);
     _onboardingProvider.completeOnboarding();

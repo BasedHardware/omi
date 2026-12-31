@@ -20,7 +20,10 @@ CLAIM = {'conversation_id': 'c', 'start': START, 'end': END}
 
 @pytest.fixture
 def store(monkeypatch):
-    db = StrictFirestore(
+    class RecordingStore(StrictFirestore):
+        reads: list[tuple[str, ...]]
+
+    db = RecordingStore(
         {
             CARD: {
                 'status': 'in_progress',
@@ -38,7 +41,7 @@ def store(monkeypatch):
     def count(ref, *args, **kwargs):
         db.reads.append(ref.path)
         snapshot = get(ref, *args, **kwargs)
-        snapshot.update_time = None
+        setattr(snapshot, 'update_time', None)
         return snapshot
 
     monkeypatch.setattr(StrictFirestoreDocument, 'get', count)
@@ -144,14 +147,16 @@ def test_failure_keeps_original_delete(store, monkeypatch):
         **deletes.deletion_metadata('c', store.rows[CARD], marker['deleted_at']),
         'erases_voice_samples': False,
         'delete_scope': 'not_by_person',
+        'review_history_excluded': True,
         'client_session_id': None,
+        'recording_claimants': [],
     }
     assert store.rows[REC]['deleted_spans'] == [CLAIM]
 
 
 def test_retry_recomputes_from_committed_attempt(store, monkeypatch):
     original = deepcopy(store.rows)
-    run = deletes._in_transaction
+    run = deletes._in_transaction  # pyright: ignore[reportPrivateUsage]
 
     def retry(client, body):
         run(client, body)
@@ -168,7 +173,7 @@ def test_retry_recomputes_from_committed_attempt(store, monkeypatch):
 def test_hold_preserves_claims(store):
     store.rows[(legal_holds.LEGAL_HOLDS_COLLECTION, 'u')] = {
         'active': True,
-        'issuer': next(iter(legal_holds._AUTHORIZED_ISSUERS)),
+        'issuer': next(iter(legal_holds._AUTHORIZED_ISSUERS)),  # pyright: ignore[reportPrivateUsage]
         'schema_version': legal_holds.LEGAL_HOLD_SCHEMA_VERSION,
     }
     delete(store, 'record')
@@ -177,10 +182,11 @@ def test_hold_preserves_claims(store):
 
 
 def test_without_recordings(store, monkeypatch):
+    run = deletes._in_transaction  # pyright: ignore[reportPrivateUsage]
     monkeypatch.setattr(
         deletes,
         '_commit_delete',
-        lambda client, body, **kw: deletes._in_transaction(client, lambda tx: body(tx, False)),
+        lambda client, body, **kw: run(client, lambda tx: body(tx, False)),
     )
     delete(store, 'accept')
     assert store.rows[MARK][FIELD] == []

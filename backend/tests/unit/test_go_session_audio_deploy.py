@@ -43,9 +43,9 @@ def test_a_trial_is_one_pod_that_nothing_starts_again():
     pod = spec['template']['spec']
     assert pod.pop('restartPolicy') == 'Never'
     pod['containers'][0]['env'].remove({'name': 'GO_BATCH_AUDIO_SAVER_STOP_USD', 'value': '2'})
-    assert pod['containers'][0].pop('command') == ['python', 'scripts/go_session_audio_worker.py']
+    pod['containers'][0]['env'].remove({'name': 'GO_BATCH_AUDIO_SAVER_TRIAL', 'value': 'true'})
+    assert pod['containers'][0]['command'] == ['python', 'scripts/go_session_audio_worker.py']
     deployment = documents(*ENABLE)['Deployment', NAME]['spec']['template']['spec']
-    deployment['containers'][0].pop('command')
     assert pod == deployment
     assert render(*trial, '--set', 'audioSaver.replicas=2').returncode != 0
 
@@ -71,13 +71,28 @@ def test_standalone_saver_leaves_worker_release_unchanged():
         pod = spec['template']['spec']
         assert pod['terminationGracePeriodSeconds'] == 60
         (container,) = pod['containers']
+        assert container['command'] == ['python', 'scripts/go_session_audio_worker.py']
+        assert 'args' not in container
         assert container['image'] == 'gcr.io/based-hardware/batch-pipeline-worker@sha256:' + 'a' * 64
         assert container['readinessProbe'] == {'httpGet': {'path': '/metrics', 'port': 'metrics'}}
         env = {entry['name']: entry.get('value') for entry in container['env']}
         assert env['GO_BATCH_AUDIO_SAVER_REPLICAS'] == str(count)
         assert env['GO_BATCH_AUDIO_SAVER_PARALLEL'] == '4'
+        assert env['GO_BATCH_AUDIO_SAVER_STOP_SAVES'] == '0'
+        assert env['GO_BATCH_AUDIO_SAVER_CHECK_SHARE'] == '0.01'
         assert 'GO_BATCH_AUDIO_SAVER_STOP_USD' not in env
     assert render(*RUN, *ONLY, '--set-string', 'image.digest=latest').returncode != 0
+
+
+def test_first_run_is_a_bounded_deployment():
+    options = 'audioSaver.replicas=1,audioSaver.stopSaves=200,audioSaver.checkShare=1'
+    spec = documents(*RUN, *ONLY, '--set', options)['Deployment', NAME]['spec']
+    (container,) = spec['template']['spec']['containers']
+    assert container['command'] == ['python', 'scripts/go_session_audio_worker.py']
+    env = {entry['name']: entry.get('value') for entry in container['env']}
+    assert env['GO_BATCH_AUDIO_SAVER_REPLICAS'] == '1'
+    assert env['GO_BATCH_AUDIO_SAVER_STOP_SAVES'] == '200'
+    assert env['GO_BATCH_AUDIO_SAVER_CHECK_SHARE'] == '1'
 
 
 def test_saver_uses_only_spare_cpu(monkeypatch):
@@ -148,5 +163,9 @@ def test_saver_metrics_have_their_own_scrape():
     (endpoint,) = monitor['endpoints']
     assert endpoint['port'] == 'metrics' and endpoint['path'] == '/metrics'
     assert endpoint['metricRelabeling'] == [
-        {'action': 'keep', 'sourceLabels': ['__name__'], 'regex': 'omi_go_(audio_saver|session_audio)_.*'}
+        {
+            'action': 'keep',
+            'sourceLabels': ['__name__'],
+            'regex': 'omi_go_(audio_saver|session_audio)_.*|omi_playback_span_roundtrip_failures_total|omi_go_batch_session_audio_damaged_total',
+        }
     ]

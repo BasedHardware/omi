@@ -11,6 +11,9 @@ from tests.unit.test_sync_cloud_tasks import _load_sync_router_for_fast_path
 
 import pytest
 
+from database.firestore_read_scope import request_read_budget
+from database.firestore_retry import FIRESTORE_NO_RETRY
+from utils.other.list_budget import ListReadBudget
 from utils.audio_timeline import CaptureTimeline
 from utils.other import storage
 from utils.observability.sync_upload import log_ingest_failure
@@ -182,7 +185,10 @@ async def test_mobile_lease_preserves_shared_live_demand_and_visibility_tracking
 
 
 @pytest.mark.asyncio
-async def test_ingest_deadline_logs_only_operation_and_duration(mobile_sync_router, monkeypatch, caplog):
+@pytest.mark.parametrize('budget_seconds', [None, 1.75])
+async def test_ingest_deadline_logs_only_operation_and_duration(
+    mobile_sync_router, monkeypatch, caplog, budget_seconds
+):
     from utils.sync import capture_receipt_telemetry
 
     module, _, bytes_io = mobile_sync_router
@@ -202,7 +208,12 @@ async def test_ingest_deadline_logs_only_operation_and_duration(mobile_sync_rout
     monkeypatch.setattr(intake, '_default_pin_store', lambda: store)
     filename = 'audio_omimobilebatch001_opus_16000_1_fs160_1000.bin'
     uploads = [UploadFile(filename=filename, file=bytes_io(b'original'))]
-    response = await module.sync_local_files_v2(files=uploads, uid='test-uid')
+    budget = ListReadBudget(deadline_monotonic=budget_seconds, clock=lambda: 0) if budget_seconds else None
+    token = request_read_budget.set(budget)
+    try:
+        response = await module.sync_local_files_v2(files=uploads, uid='test-uid')
+    finally:
+        request_read_budget.reset(token)
     assert response.status_code == 503
     assert response.headers['Retry-After'] == '30'
     assert json.loads(response.body)['code'] == 'sync_batch_unavailable'
@@ -211,11 +222,12 @@ async def test_ingest_deadline_logs_only_operation_and_duration(mobile_sync_rout
         'go_pin_unavailable',
     )
     batch_get.assert_called_once()
-    assert batch_get.call_args.kwargs['timeout'] == 2
-    assert batch_get.call_args.kwargs['retry'] is None
+    assert batch_get.call_args.kwargs['timeout'] == (budget_seconds or 2)
+    assert batch_get.call_args.kwargs['retry'] is (FIRESTORE_NO_RETRY if budget else None)
     document_id = hashlib.sha256(b'test-uid').hexdigest()
     (line,) = [r.message for r in caplog.records if 'event=sync_ingest outcome=failed' in r.message]
-    assert 'exception_type=DeadlineExceeded operation=utils.batch_pipeline.go_session_intake.owner_pin:' in line
+    exception = 'ListReadBudgetExhausted' if budget else 'DeadlineExceeded'
+    assert f'exception_type={exception} operation=utils.batch_pipeline.go_session_intake.owner_pin:' in line
     assert ' rpc=batch_get_documents ' in line
     assert line.split('elapsed_ms=')[-1].isdigit()
     for private in ('test-uid', document_id, filename, 'private-message', 'private-document', '192.0.2.1'):

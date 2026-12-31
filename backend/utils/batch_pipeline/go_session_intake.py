@@ -1,6 +1,7 @@
 """Submit decoded batches to the Go session log while preserving the Go ownership fence."""
 
 import asyncio
+from contextlib import suppress
 from dataclasses import replace
 from datetime import timezone
 from functools import partial
@@ -40,16 +41,18 @@ from database.batch_engine_pin import (
     settle_parked_go_owner,
 )
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, read_batch_owner_snapshot
-from utils.batch_pipeline import go_session, go_session_repeats
+from utils.batch_pipeline import go_session, go_session_repeats, zero_span_sample
 from utils.batch_pipeline.artifact_policy import artifacts_for
 from utils.batch_pipeline.go_transport import AdmissionFailure, GoAdmissionUnavailable
 from utils.subscription import TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS
+from utils.batch_pipeline.route_selection import vendor_tier
 from utils.batch_pipeline.intake_support import (
     next_unit,
     select_intake_route,
     source_decode_context,
     sync_unavailable_response,
     start_response,
+    UnavailableBranch,
     upload_decoder,
 )
 from utils.capture.batch_coverage import covered_response
@@ -136,7 +139,7 @@ def count_record_refusal(owner):
         RECORD_REFUSALS.labels(owner).inc()
 
 
-def record_refusal(owner, branch):
+def record_refusal(owner, branch: UnavailableBranch):
     count_record_refusal(owner)
     return sync_unavailable_response(branch)
 
@@ -591,6 +594,7 @@ async def admit_session_upload(
         store=store,
         priority=int(seed.priority),
         sync_predecessor=False,
+        tier=vendor_tier(user.get('subscription')),
     )
     repeats = spare_directory = None
     spares: list[str] = []
@@ -635,6 +639,7 @@ async def admit_session_upload(
             decoder=upload_decoder(uid, device, intake_context),
         )
     maximum = min(provider_config().max_unit_seconds, go_session.MAX_ADMISSION_UNIT_SECONDS)
+    zero_spans = []
     upload = await run_blocking(sync_executor, go_session.Upload, uid)
     try:
         if repeats is not None and repeats.comparing:
@@ -676,6 +681,10 @@ async def admit_session_upload(
                         'vendor_skip': not spans or seconds < min_speech_seconds(),
                     }
                 recovery_id = getattr(unit, 'recovery_id', None)
+                if evidence_fields.get('vendor_spans') == [] and not (
+                    byok or locked or recovery_id or wal_target or backfill
+                ):
+                    zero_spans.append((capture, unit.duration_seconds))
                 await run_blocking(
                     sync_executor,
                     upload.add,
@@ -730,7 +739,7 @@ async def admit_session_upload(
                 return await resend_whole(repeats)
             repeats.record(upload)
         if not upload and not upload.covered:
-            return covered_response()
+            return covered_response(disposition='unproved')
         facts = await capture_facts(intake_context, client_platform)
         from utils.conversations.v3 import triggers as v3_triggers
 
@@ -776,6 +785,9 @@ async def admit_session_upload(
             repeats.accepted()
         if receipt['disposition'] == 'accepted':  # a cache_hit retry is not a new admission
             batch_rollout.observe_byok_intake('go', byok, user)
+            with suppress(Exception):  # An observation failure must not turn acceptance into a retry.
+                for capture, duration in zero_spans:
+                    zero_span_sample.observe(uid, seed.conversation_id, language or 'multi', capture, duration)
     finally:
         await run_blocking(sync_executor, upload.close)
         if spare_directory is not None:

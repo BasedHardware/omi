@@ -294,7 +294,7 @@ def test_bridge_ancestor_cleanup_never_implies_canonical_erasure(merged_into):
         patch.object(merge_mod, 'record_survivor_deleted'),
     ):
         merge_mod.delete_conversation_with_sync_sources('u', 'source', merged_into=merged_into)
-    cleanup.assert_called_once_with('u', 'donor', purge_sync_sources=False, merged_into=merged_into)
+    cleanup.assert_called_once_with('u', 'donor', purge_sync_sources=False, merged_into=merged_into, source_of='source')
 
 
 def test_canonical_link_failure_aborts_source_deletion():

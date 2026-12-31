@@ -126,6 +126,7 @@ class BleBridge implements BleFlutterApi {
   final Set<void Function(String state)> _bluetoothStateListeners = {};
   final Set<void Function(String reason)> _scanBlockedListeners = {};
   void Function(BlePeripheral peripheral)? peripheralDiscoveredCallback;
+  void Function(int errorCode)? scanFailedCallback;
   void Function(List<String> peripheralUuids)? stateRestoredCallback;
   VoidCallback? pairingLostCallback;
 
@@ -217,6 +218,9 @@ class BleBridge implements BleFlutterApi {
   }
 
   @override
+  void onScanFailed(int errorCode) => scanFailedCallback?.call(errorCode);
+
+  @override
   void onPeripheralDiscovered(BlePeripheral peripheral) {
     peripheralDiscoveredCallback?.call(peripheral);
   }
@@ -228,12 +232,14 @@ class BleBridge implements BleFlutterApi {
     _recoveryDisconnects.remove(key);
     _unexpectedDisconnects.remove(key);
     if (_ingressHealth[key]?.reason != CaptureIngressHealth.cccdRecoveryReason) _invalidateIngress(key);
+    DeviceHealthTelemetry.observeServices(key, services);
     _deviceReadyCallbacks[key]?.call(services);
   }
 
   @override
   Future<void> onPeripheralDisconnected(String peripheralUuid, String? error) async {
     final key = peripheralUuid.toUpperCase();
+    DeviceHealthTelemetry.observeDisconnect(key);
     final cccdRecovery = error == 'cccd_timeout' || error == 'cccd_timeout_exhausted';
     // Native supplies stable iOS reasons; Android carries the HCI status.
     // Unknown, manual, adapter-off and pairing failures never retain identity.

@@ -59,11 +59,13 @@ type Reader interface {
 
 // Cards answers for one owner within one snapshot.
 type Cards struct {
-	ownerPage bool
-	read      Reader
-	owner     string
-	sources   map[string]source
-	user      map[string]any // the owner's document, once read
+	ownerPage           bool
+	allowClaimedSources bool
+	read                Reader
+	owner               string
+	sources             map[string]source
+	removed             map[string]bool // cards of ReviewLines that lose time to a removed recording
+	user                map[string]any  // the owner's document, once read
 }
 
 // source is a stored recording (nil fields: none) and whether its own deletion marker exists.
@@ -74,7 +76,15 @@ type source struct {
 
 // New returns the owner's disclosure rules over one snapshot.
 func New(read Reader, owner string) *Cards {
-	return &Cards{read: read, owner: owner, sources: map[string]source{}}
+	return &Cards{read: read, owner: owner, sources: map[string]source{}, removed: map[string]bool{}}
+}
+
+// WithClaimedSources opts detail and public links into visible sources.
+// The reader shares the same snapshot, but validates each card's own claim.
+func (c *Cards) WithClaimedSources() *Cards {
+	reader := *c
+	reader.allowClaimedSources = true
+	return &reader
 }
 
 // OwnerPage applies visible_cards(owner=True). The card carries the plan
@@ -133,6 +143,7 @@ func (c *Cards) project(row readmodel.Row, owner bool, load func() ([]any, error
 		return nil, false, err
 	}
 	if load != nil && claims.withheld && len(claims.allowed) == 0 {
+		c.removed[cid] = true
 		return nil, false, ErrHidden
 	}
 	// A line can extend beyond the card's timestamps.
@@ -147,6 +158,7 @@ func (c *Cards) project(row readmodel.Row, owner bool, load func() ([]any, error
 	if c.ownerPage && claims.clear(row) {
 		return row, false, nil
 	}
+	c.removed[cid] = len(claims.removed) > 0
 	if claims.uncertain {
 		if !owner {
 			return nil, false, ErrHidden
@@ -188,7 +200,7 @@ func (c *Cards) gather(cid string, ids []string, owner bool) (*claims, error) {
 	}
 	out := &claims{others: map[string][]map[string]any{}}
 	for _, id := range ids {
-		src, blocked, err := c.resolve(id)
+		src, blocked, err := c.resolve(id, cid)
 		if err != nil {
 			return nil, err
 		}
@@ -250,7 +262,7 @@ func (c *Cards) load(ids []string) error {
 // resolve is _resolve_source: the live recording id stands for, following only the owner's merges
 // with reciprocal lineage, and whether that recording may no longer be shown. Nil fields without
 // an error mean the recording is gone without a trace.
-func (c *Cards) resolve(id string) (fields map[string]any, blocked bool, err error) {
+func (c *Cards) resolve(id, cid string) (fields map[string]any, blocked bool, err error) {
 	seen := map[string]bool{}
 	fields, blocked, err = c.recording(id)
 	for err == nil && truthy(fields["sync_merged_into"]) {
@@ -267,10 +279,18 @@ func (c *Cards) resolve(id string) (fields map[string]any, blocked bool, err err
 	if err != nil || fields == nil {
 		return nil, false, err
 	}
-	if fields["recording"] != true || len(seen) > 0 && (blocked || !survives(fields, seen)) {
+	if len(seen) > 0 && (blocked || !survives(fields, seen)) {
 		return nil, false, ErrHidden
 	}
-	return fields, blocked || truthy(fields["deleted"]) || truthy(fields["v3_claims_transferred_to"]), nil
+	blocked = blocked || truthy(fields["deleted"]) || truthy(fields["v3_claims_transferred_to"])
+	if fields["recording"] != true {
+		if !c.allowClaimedSources || blocked || !slices.ContainsFunc(as[[]any](fields["claims"]), func(v any) bool {
+			return as[map[string]any](v)["conversation_id"] == cid
+		}) {
+			return nil, false, ErrHidden
+		}
+	}
+	return fields, blocked, nil
 }
 
 // recording is one stored recording of the owner's and whether its audio is withheld from them;
@@ -325,4 +345,72 @@ func unread(err error) error {
 		return ErrHidden // an id that names no document, as Python's rejected lookup
 	}
 	return fmt.Errorf("%w: %w", ErrUnread, err)
+}
+
+// ReviewFields includes sourceFields because a card named by one change
+// can itself be the recording of another change on the page.
+func ReviewFields() []string {
+	return append(sourceFields(), "v3_recording_ids", "transcript_segments", "transcript_segments_compressed", "data_protection_level")
+}
+
+// Review keeps the reduction decision as well as the lazily selected lines.
+func (c *Cards) Review(row readmodel.Row, load func() ([]any, error)) (readmodel.Row, bool, error) {
+	return c.project(row, true, load)
+}
+
+// Removed reports whether a removed recording, or a removed part of one, reaches a reviewed card.
+func (c *Cards) Removed(id string) bool { return c.removed[id] }
+
+// PrepareReview batches the recording lookups across a journal page. The
+// reader caches marker answers, including those for neighbouring claims.
+func (c *Cards) PrepareReview(rows map[string]docstore.Snapshot) error {
+	pending := map[string]bool{}
+	for id, row := range rows {
+		src := source{}
+		if row.Fields != nil {
+			src.fields = maps.Clone(row.Fields)
+			src.fields["updated_at"] = row.UpdateTime
+		}
+		c.sources[id] = src
+		for _, v := range as[[]any](row.Fields["v3_recording_ids"]) {
+			if rid, ok := validID(v); ok && rid != id {
+				pending[rid] = true
+			}
+		}
+	}
+	neighbours := map[string]bool{}
+	for range maxMergeHops {
+		if len(pending) == 0 {
+			break
+		}
+		if err := c.load(slices.Sorted(maps.Keys(pending))); err != nil {
+			return err
+		}
+		pending = c.reviewDependencies(pending, neighbours)
+	}
+	if len(neighbours) > 0 {
+		if _, err := c.read.GetMany(markers, slices.Sorted(maps.Keys(neighbours))); err != nil {
+			return unread(err)
+		}
+	}
+	return nil
+}
+
+func (c *Cards) reviewDependencies(pending, neighbours map[string]bool) map[string]bool {
+	next := map[string]bool{}
+	for rid := range pending {
+		src := c.sources[rid]
+		if to, ok := mergedInto(src.fields); ok && !src.marked {
+			if _, read := c.sources[to]; !read {
+				next[to] = true
+			}
+			continue
+		}
+		for _, v := range as[[]any](src.fields["claims"]) {
+			if id, ok := validID(as[map[string]any](v)["conversation_id"]); ok {
+				neighbours[id] = true
+			}
+		}
+	}
+	return next
 }

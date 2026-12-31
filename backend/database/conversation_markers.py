@@ -16,6 +16,8 @@ BATCH_READ_SECONDS = 2.0
 class ConversationMarkersUnavailable(RuntimeError):
     """The requested set of conversations could not be checked completely."""
 
+    operation = 'visibility'
+
     @property
     def budget_or_timeout(self) -> bool:
         return isinstance(self.__cause__, (ListReadBudgetExhausted, DeadlineExceeded, TimeoutError))
@@ -40,6 +42,11 @@ class InvalidConversationReference(ConversationMarkersUnavailable):
 
 class MarkerReadUnavailable(ConversationMarkersUnavailable):
     """A deletion-marker lookup failed, as distinct from an unreadable source."""
+
+    operation = 'unknown'
+    attempt: int | None = None
+    first_timeout_operation: str | None = None
+    in_disclosure = False
 
 
 class PartialMarkerCheck(MarkerReadUnavailable):
@@ -144,7 +151,10 @@ def has_markers(uid: str, *, client=None, budget=None, timeout_limit: float = 2.
             raise MarkerReadUnavailable()
         return bool(list(markers.select([]).limit(1).stream(retry=FIRESTORE_NO_RETRY, timeout=timeout)))
     except Exception as exc:
-        raise MarkerReadUnavailable('Conversation visibility unavailable') from exc
+        failure = MarkerReadUnavailable('Conversation visibility unavailable')
+        failure.operation = 'probe'
+        failure.attempt = 1
+        raise failure from exc
 
 
 def deleted_ids(
@@ -158,7 +168,9 @@ def deleted_ids(
     compact: bool = False,
     reserve=None,
     read_deadline=None,
+    export_context=None,
     timeout_limit: float = 2.0,
+    query_retry_timeout_limit: float | None = None,
 ) -> set[str]:
     from database._client import db
     from database.firestore_retry import FIRESTORE_NO_RETRY
@@ -203,13 +215,24 @@ def deleted_ids(
     deleted: set[str] = set()
     start = 0
     while start < len(keys):
+        first_timeout_operation = None
+        attempt_limit = timeout_limit
         for attempt in range(1 if reserve else 2):
+            if export_context is not None:
+                from database.transcript_multipart import ReadDeadline
+
+                # Only failed attempts spend the export's shared recovery allowance.
+                read_deadline = ReadDeadline.start(export_context.marker_seconds_remaining)
             # An expired transcript parent cannot authorize even a retry.
-            limit = min(timeout_limit, read_deadline.remaining()) if read_deadline is not None else timeout_limit
+            limit = min(attempt_limit, read_deadline.remaining()) if read_deadline is not None else attempt_limit
             try:
                 retry_batch = attempt and not probe
                 if probe:
-                    timeout = min(limit, reserve(1) if reserve else _marker_timeout(budget))
+                    timeout = (
+                        limit
+                        if export_context is not None
+                        else min(limit, reserve(1) if reserve else _marker_timeout(budget))
+                    )
                     if attempt:
                         marker_retry()
                     if not has_markers(uid, client=client, budget=budget, timeout_limit=timeout):
@@ -226,8 +249,12 @@ def deleted_ids(
                 size = 30 if grouped else 100
                 batch = keys[start : start + size]
                 refs = [markers.document(key) for key in batch]
-                timeout = min(
-                    limit, reserve(len(refs)) if reserve else _marker_timeout(budget, standard_tail=standard_tail)
+                timeout = (
+                    limit
+                    if export_context is not None
+                    else min(
+                        limit, reserve(len(refs)) if reserve else _marker_timeout(budget, standard_tail=standard_tail)
+                    )
                 )
                 if budget is not None:
                     # Reserve the worst case including retries before issuing the query.
@@ -261,17 +288,34 @@ def deleted_ids(
                 break
             except Exception as exc:
                 if read_deadline is not None:
-                    read_deadline.remaining()
+                    remaining = read_deadline.remaining()
+                    if export_context is not None:
+                        export_context.marker_seconds_remaining = remaining
+                operation = 'probe' if probe else 'query' if grouped else 'batch_get'
                 if reserve or attempt or isinstance(exc, ListReadBudgetExhausted):
+                    failure: MarkerReadUnavailable
                     if start and (budget is not None or compact):
-                        raise PartialMarkerCheck(set(keys[:start]), deleted) from exc
-                    if isinstance(exc, ConversationMarkersUnavailable):
-                        # Preserve the probe's timeout cause for verified-prefix recovery.
+                        failure = PartialMarkerCheck(set(keys[:start]), deleted)
+                    elif isinstance(exc, MarkerReadUnavailable):
+                        failure = exc
+                    elif isinstance(exc, ConversationMarkersUnavailable):
                         raise
-                    raise MarkerReadUnavailable('Conversation visibility unavailable') from exc
+                    else:
+                        failure = MarkerReadUnavailable('Conversation visibility unavailable')
+                    failure.operation = operation
+                    failure.attempt = attempt + 1
+                    failure.first_timeout_operation = first_timeout_operation
+                    if failure is exc:
+                        raise  # Preserve the probe's timeout cause for verified-prefix recovery.
+                    raise failure from exc
                 timed_out = isinstance(exc, (DeadlineExceeded, TimeoutError)) or (
                     isinstance(exc, ConversationMarkersUnavailable) and exc.budget_or_timeout
                 )
+                if timed_out:
+                    first_timeout_operation = operation
+                if operation == 'query' and isinstance(exc, DeadlineExceeded) and query_retry_timeout_limit is not None:
+                    # Only this batch's retry gets more time. Recheck the remaining budget before the RPC.
+                    attempt_limit = query_retry_timeout_limit
                 if large_page_budget is not None and grouped and timed_out:
                     # Spend the existing retry on an independent BatchGet.
                     # A timeout never proves that any of these keys is absent.

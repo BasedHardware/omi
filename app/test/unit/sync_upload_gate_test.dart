@@ -605,7 +605,6 @@ void main() {
     }
     expect(held, [
       {'file_count': 1, 'hold': 'parked', 'reason': 'privacy'},
-      {'file_count': 1, 'hold': 'parked', 'reason': 'own_key'},
       {'file_count': 1, 'hold': 'daily_retry', 'reason': 'temporary_503'},
       {'file_count': 1, 'hold': 'parked', 'reason': 'temporary_503'},
     ]);

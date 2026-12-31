@@ -2,12 +2,14 @@
 
 import asyncio
 import traceback
+from itertools import chain
 
 from prometheus_client import Counter, Histogram
 from starlette.datastructures import Headers
 
 from config.request_clock import bounded_hold_state, parse_upload_age_ms, recovered_label
 from utils.observability.fleet import record_upload
+from utils.other.list_budget import ListReadBudgetExhausted
 from utils.sync.capture_end import parse_trace
 
 UPLOAD_PATHS = frozenset({'/v1/sync-local-files', '/v2/sync-local-files'})
@@ -116,7 +118,11 @@ def log_ingest_failure(logger, error: Exception, intake_started: float) -> None:
     operation = 'sync_local_files_v2'
     rpc = ''
     started = intake_started
-    for frame, line in traceback.walk_tb(error.__traceback__):
+    frames = traceback.walk_tb(error.__traceback__)
+    if isinstance(error, ListReadBudgetExhausted) and error.__cause__ is not None:
+        # The read budget translates DeadlineExceeded. Only its cause retains the GAPIC frame.
+        frames = chain(frames, traceback.walk_tb(error.__cause__.__traceback__))
+    for frame, line in frames:
         module = frame.f_globals.get('__name__', '')
         if module == 'utils.executors' and frame.f_code.co_name == 'run_blocking':
             # Includes executor queue time. Outside an offload, report elapsed intake time.

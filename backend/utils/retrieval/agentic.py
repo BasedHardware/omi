@@ -112,10 +112,6 @@ from utils.chat_followup import (
     FollowUpTailStreamFilter,
     split_followup_tail,
 )
-from database.redis_db import get_cached_user_geolocation
-from database.users import get_user_location_context_consent
-from models.geolocation import Geolocation
-from utils.conversations.location import async_get_google_maps_city
 import logging
 
 try:
@@ -759,14 +755,7 @@ def _messages_to_anthropic(messages: List[Message]) -> list:
 
 
 def _inject_current_datetime(anthropic_messages: list, datetime_block: str) -> list:
-    """Prepend the current-datetime block to the latest user turn.
-
-    The datetime changes every request, so it is kept out of the cache_control system
-    prefix (which must stay byte-identical for prompt-cache hits) and delivered here in the
-    user turn instead. Handles both string content (prepended as text) and list/multimodal
-    content (prepended as a leading text block). Falls back to appending a new user message
-    only if there is no user turn to attach it to.
-    """
+    """Keep the changing clock in the latest user turn, after any separately mounted attachment."""
     if not datetime_block:
         return anthropic_messages
     for msg in reversed(anthropic_messages):
@@ -782,25 +771,6 @@ def _inject_current_datetime(anthropic_messages: list, datetime_block: str) -> l
         return anthropic_messages
     anthropic_messages.append({"role": "user", "content": datetime_block})
     return anthropic_messages
-
-
-async def get_mobile_city(uid: str, platform: Optional[str]) -> Optional[str]:
-    if platform is None or platform.strip().lower() not in {'ios', 'android'}:
-        return None
-    try:
-        consent = await run_blocking(db_executor, get_user_location_context_consent, uid)
-        if consent is None or not consent.is_active():
-            return None
-        geolocation = await run_blocking(db_executor, get_cached_user_geolocation, uid)
-        if not geolocation:
-            return None
-        validated_geolocation = Geolocation.model_validate(geolocation)
-        return await async_get_google_maps_city(validated_geolocation.latitude, validated_geolocation.longitude)
-    except (KeyError, TypeError, ValueError):
-        return None
-    except Exception as error:
-        logger.warning('Mobile city context unavailable error_type=%s', type(error).__name__)
-        return None
 
 
 # ---------------------------------------------------------------------------
@@ -974,7 +944,7 @@ async def _run_openai_agent_stream(
     configurable: dict,
 ) -> Optional[str]:
     """Run the managed agent loop through the OpenAI chat-completions contract."""
-    messages = chat_request_messages(messages, configurable)
+    messages = chat_request_messages(messages, configurable, attachment=await hydrate_attachment(configurable))
     current_turn = len(messages)
     try:
         base_model = get_llm('chat_agent', streaming=True)
@@ -1134,7 +1104,11 @@ async def _run_openai_agent_stream(
     return await end_with_answer_guarantee(callback, full_response, 'openai')
 
 
-from utils.retrieval.shaped_chat import BUDGET_SYNTHESIS_INSTRUCTION, run_shaped_chat_stream as _run_shaped_chat_stream
+from utils.retrieval.shaped_chat import (
+    BUDGET_SYNTHESIS_INSTRUCTION,
+    hydrate_attachment,
+    run_shaped_chat_stream as _run_shaped_chat_stream,
+)
 
 
 class _ShadowCallback:
@@ -1162,6 +1136,7 @@ async def _run_routed_chat_stream(
     if route == 'new':
         return await _run_shaped_chat_stream(*args)
     if route == 'shadow':
+        fields = ('user_id', 'user_timezone', 'chat_scope', 'shaped_selected_app', 'public_shared_conversation_chat')
         start_background_task(
             _run_shaped_chat_stream(
                 system_prompt,
@@ -1171,7 +1146,7 @@ async def _run_routed_chat_stream(
                 _ShadowCallback(),
                 [],
                 AgentSafetyGuard(max_tool_calls=25, max_context_tokens=500000),
-                {key: configurable.get(key) for key in ('user_id', 'chat_scope', 'shaped_selected_app')},
+                {key: configurable.get(key) for key in fields},
                 shadow=True,
             ),
             name='shaped-chat-shadow',
@@ -1257,6 +1232,7 @@ async def execute_agentic_chat_stream(
     client_kind: Optional[ClientKind] = None,
     current_datetime_block: Optional[str] = None,
     tz: Optional[str] = None,
+    location: Optional[Any] = None,
     setup_deadline_at: Optional[float] = None,
     device_tool_names: Optional[set] = None,
     shaped_invocation: bool = False,
@@ -1309,7 +1285,6 @@ async def execute_agentic_chat_stream(
             gateway_feature_mode = should_route_chat_agent_through_gateway()
             logger.debug('Chat agent live runner=openai gateway_lane=%s', gateway_feature_mode)
             tz = tz or await run_blocking(db_executor, get_user_timezone, uid)
-            city = await get_mobile_city(uid, platform) if current_datetime_block is None else None
             system_prompt = await load_legacy_prompt_for_surface(
                 _get_agentic_qa_prompt,
                 uid,
@@ -1497,7 +1472,7 @@ user chose not to send; acknowledge that rather than retrying.
     anthropic_messages = _messages_to_anthropic(messages)
     anthropic_messages = _with_continuation_contract(anthropic_messages)
     anthropic_messages = _inject_current_datetime(
-        anthropic_messages, current_datetime_block or get_current_datetime_block(uid, tz=tz, location=city)
+        anthropic_messages, current_datetime_block or get_current_datetime_block(uid, tz=tz, location=location)
     )
 
     conversations_collected = []

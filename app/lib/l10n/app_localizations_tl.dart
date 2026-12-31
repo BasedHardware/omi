@@ -589,6 +589,35 @@ class AppLocalizationsTl extends AppLocalizations {
       'Ito ay ire-unpair ang device upang maaaring ikonekta sa iba pang telepono. Kailangan mong pumunta sa Settings > Bluetooth at kalimutan ang device upang makumpleto ang proseso.';
 
   @override
+  String get deviceLastKnownLocation => 'Huling kilalang lokasyon';
+
+  @override
+  String get deviceApproximateLocation => 'Tinatayang huling lokasyon';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'Huling nakita $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'Huling nakita ngayon lang';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'Nai-save ang lokasyon $when, bago ito nawalan ng koneksyon';
+  }
+
+  @override
+  String get openInMaps => 'Buksan sa Maps';
+
+  @override
+  String get deviceSaveLastLocation => 'I-save ang Huling Lokasyon';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'Payagan ang access sa lokasyon para makita kung saan madidisconnect ang iyong device sa susunod.';
+
+  @override
   String get deviceNotConnected => 'Device ay Hindi Konektado';
 
   @override
@@ -16008,7 +16037,7 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'Itinatala ng Omi kung saan naganap ang bawat pag-uusap para mahanap mo ito sa ibang pagkakataon ayon sa lugar. Puwede mo itong baguhin anumang oras sa Mga Setting.';
+      'Ginagamit ng Omi ang iyong lokasyon para itala kung saan naganap ang mga pag-uusap at para magbigay ng mga lokal na sagot sa chat (tulad ng panahon at mga kalapit na lugar) gamit ang AI at web search. Maaari mo itong palitan anumang oras sa Mga Setting.';
 
   @override
   String get permissionPrimingLocationCta => 'Payagan ang lokasyon';
@@ -16033,6 +16062,16 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get pairingConnected => 'Nakakonekta';
+
+  @override
+  String get pairingEmptyWake =>
+      'Walang ilaw? Pindutin ang button ng Omi nang isang beses. Nakapatay pa rin? I-charge ito.';
+
+  @override
+  String get pairingEmptyBlue => 'Asul na ilaw? I-disconnect ang Omi mula sa iyong iba pang telepono.';
+
+  @override
+  String get pairingEmptyRed => 'Pulang ilaw na nakapirmi o kumikislap? Hawakan ang Omi nang malapit sa iyong iPhone.';
 
   @override
   String get pairingClosedCheckLight => 'Walang ilaw? Pindutin nang isang beses ang button para buksan ito.';
@@ -17564,6 +17603,118 @@ class AppLocalizationsTl extends AppLocalizations {
   String get cancelOfferConfirmKeep => 'Panatilihin ang Plan Ko';
 
   @override
+  String get cancelTrialTitle30 => 'Kumuha ng 30 araw, libre';
+
+  @override
+  String get cancelTrialTitle45 => 'Kumuha ng 15 pang araw, libre';
+
+  @override
+  String get cancelTrialSub30 => 'Mabilis lumipas ang isang linggo. Sagot namin ang buong buwan.';
+
+  @override
+  String get cancelTrialSub45 => 'Hindi pa sigurado? Huwag magmadali, sagot namin ito.';
+
+  @override
+  String get cancelTrialBadge => 'Isang beses na alok';
+
+  @override
+  String get cancelTrialWas7 => '7 araw';
+
+  @override
+  String get cancelTrialWas30 => '30 araw';
+
+  @override
+  String get cancelTrialFree30 => '30 araw\nlibre';
+
+  @override
+  String get cancelTrialFree45 => '45 araw\nlibre';
+
+  @override
+  String get cancelTrialUnit => 'ng Omi Pro';
+
+  @override
+  String get cancelTrialToday => '\$0 ngayon';
+
+  @override
+  String get cancelTrialTodayBody => 'Mananatiling bukas ang lahat sa Pro.';
+
+  @override
+  String get cancelTrialReminder => 'Walang sorpresa';
+
+  @override
+  String get cancelTrialReminderBody => 'Ipapaalala namin sa iyo 3 araw bago ito matapos.';
+
+  @override
+  String cancelTrialTermsYear(String date, String price) {
+    return 'Libre hanggang $date, pagkatapos ay $price bawat taon. Magkansela anumang oras bago noon.';
+  }
+
+  @override
+  String cancelTrialTermsMonth(String date, String price) {
+    return 'Libre hanggang $date, pagkatapos ay $price bawat buwan. Magkansela anumang oras bago noon.';
+  }
+
+  @override
+  String get cancelTrialAccept30 => 'Kunin ang 30 Libreng Araw';
+
+  @override
+  String get cancelTrialAccept45 => 'Kunin ang 15 Pang Libreng Araw';
+
+  @override
+  String cancelPaidTitleMonth(String price) {
+    return '$price lang ang susunod mong buwan';
+  }
+
+  @override
+  String get cancelPaidTitleYear => 'Sagot namin ang kalahati ng susunod na taon';
+
+  @override
+  String get cancelPaidSubtitle => 'Magpatuloy sa Omi Pro at panatilihin ang lahat ng benepisyo mo.';
+
+  @override
+  String cancelPaidAcceptMonth(String price) {
+    return 'Kunin ang isang buwan sa halagang $price';
+  }
+
+  @override
+  String get cancelPaidAcceptYear => 'Kumuha ng 6 na libreng buwan';
+
+  @override
+  String get cancelPaidFreeYear => '6 na buwan\nna libre';
+
+  @override
+  String get cancelPaidUnitYear => 'sa susunod na taon ng subscription mo';
+
+  @override
+  String get cancelPaidUnitMonth => 'para sa isang buong buwan ng Omi Pro';
+
+  @override
+  String cancelPaidTodayYear(String date) {
+    return 'Bayad na ang subscription mo hanggang $date.';
+  }
+
+  @override
+  String cancelPaidTodayMonth(String price, String date) {
+    return 'Ang buwan mo sa halagang $price ay magsisimula sa $date.';
+  }
+
+  @override
+  String get cancelPaidFact => 'Magagamit mo pa rin ang lahat';
+
+  @override
+  String get cancelPaidFactBody => 'Panatilihin ang lahat ng feature ng Omi Pro.';
+
+  @override
+  String cancelPaidTermsMonth(String price, String date, String renewal, String renewalDate) {
+    return '$price sa $date, pagkatapos ay $renewal bawat buwan simula $renewalDate. Puwedeng magkansela anumang oras.';
+  }
+
+  @override
+  String cancelPaidTermsYear(String price, String date, String renewal, String renewalDate) {
+    return '$price para sa isang taon sa $date, pagkatapos ay $renewal bawat taon simula $renewalDate. Puwedeng magkansela anumang oras.';
+  }
+
+  @override
   String get deviceCalendarTitle => 'Calendar sa Device';
 
   @override
@@ -18624,4 +18775,64 @@ class AppLocalizationsTl extends AppLocalizations {
   @override
   String get syncInvalidFile =>
       'Hindi ma-upload ng Omi ang file sa ganitong format. Makipag-ugnayan sa support para sa tulong.';
+
+  @override
+  String get transcriptReadUnavailable => 'Hindi namin ma-load ang transcript na ito sa ngayon.';
+
+  @override
+  String get connectDotStepPaste => 'I-paste ang nakopyang mensahe sa iyong Dot';
+
+  @override
+  String get connectDotSetUp => 'I-set up sa Dot';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'Offline · Na-update $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'Hindi na-refresh · Na-update $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'Huling na-update $time';
+  }
+
+  @override
+  String get batteryAfterFirstCharge => 'Magpapakita ang battery pagkatapos ng unang charge (~20–30 min)';
+
+  @override
+  String get batteryChargingFirstReading => 'Nagcha-charge ang battery · may reading sa loob ng ~20–30 min';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Reading ng battery';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'Magiging maaasahan ang porsyento ng battery ng iyong Omi pagkatapos ng unang charge nito. Bago pa iyon, itinatago namin ito para hindi mo makita ang numerong hindi tama.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'Maaasahang reading';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Humigit-kumulang 20–30 minuto sa charger';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'Buong charge';
+
+  @override
+  String get batteryFirstChargeFullValue => 'Humigit-kumulang 45–60 minuto';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'Habang nagcha-charge, maaaring manatiling nakatago ang reading hanggang saglit mong alisin ang Omi sa charger.';
+
+  @override
+  String get useLocationInChat => 'Gamitin ang lokasyon sa chat';
+
+  @override
+  String get useLocationInChatDesc =>
+      'Ibahagi ang iyong lokasyon sa Omi chat at web search para sa mga lokal na sagot tulad ng panahon at mga kalapit na lugar.';
 }

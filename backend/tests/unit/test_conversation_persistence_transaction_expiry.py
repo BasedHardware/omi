@@ -79,6 +79,7 @@ class _FakeTransaction:
         self._id = f'txn-{index}'.encode()
         self.payload: Dict[str, Any] | None = None
         self.rolled_back = False
+        self.facts = []
 
     def _clean_up(self) -> None:
         pass
@@ -95,6 +96,10 @@ class _FakeTransaction:
     def update(self, _doc_ref: Any, payload: Dict[str, Any]) -> None:
         # Use the real SDK's field-path parser for the atomic persist update.
         self.payload = DocumentExtractorForUpdate(payload).set_fields
+
+    def create(self, ref, data):
+        assert data['engine'] == 'python' and data['state'] in ('visible', 'silent')
+        self.facts.append((ref.id, data))
 
     def _commit(self) -> None:
         if self._client.commit_errors:

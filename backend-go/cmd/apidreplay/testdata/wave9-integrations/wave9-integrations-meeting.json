@@ -1,0 +1,76 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-w1/meetings/meeting-a": {
+        "fields": {
+          "calendar_event_id": {
+            "stringValue": "event-a"
+          },
+          "duration_minutes": {
+            "integerValue": "30"
+          },
+          "start_time": {
+            "timestampValue": "2026-01-02T04:00:00Z"
+          },
+          "title": {
+            "stringValue": "Planning"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave9-integrations-meeting",
+  "normalize": [],
+  "python": {
+    "commit": "628286b1516de1a29451bfc9432942aeaa784c1a",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave9-integrations.meeting"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "calendar_event_id": "event-a",
+      "calendar_source": "system_calendar",
+      "duration_minutes": 30,
+      "meeting_link": null,
+      "notes": null,
+      "participant_sources": null,
+      "participants": [],
+      "platform": null,
+      "start_time": "2026-01-02T04:00:00Z",
+      "title": "Planning"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "wave9-integrations",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/calendar/meetings/meeting-a",
+    "query": []
+  }
+}

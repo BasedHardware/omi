@@ -229,14 +229,25 @@
       "reviewed": "2026-12-25"
     },
     {
+      "collection": "recording_part_jobs",
+      "owner": "Goal: Pipeline (SCA-11601)",
+      "unit": "recording custody offer, status poll, cancellation or review page",
+      "reads_per_unit_budget": 32,
+      "reads_per_day_budget": 306080,
+      "basis": "planning-bound",
+      "source": "backend/utils/batch_pipeline/recording_parts.py and backend/database/recording_part_reads.py. Per offer allow 2 manifest reads, up to 16 part checks, a reservation and a cancellation. Each status poll reads twice. Plan for 1,000 offers and 120 polls per offer per day (260,000 reads), plus 16 due rows and 16 point rechecks per minute at the default erasure cadence (46,080). These are planning assumptions before retries, with admission disabled in deployment.",
+      "retention": "Owner-scoped intents and receipts persist for replay and cancellation until account erasure. The seven-day review applies to proven duplicate audio, not the receipt.",
+      "reviewed": "2026-12-30"
+    },
+    {
       "collection": "session_audio_purge_jobs",
       "owner": "Go Batch playable audio (SCA-7612)",
       "unit": "delete of a conversation or recording, a source or rolled-back target a manual merge removes, or a playable-audio save that died, failed or lost its target",
       "reads_per_unit_budget": 40,
       "reads_per_day_budget": 1200000,
       "basis": "planning-bound",
-      "source": "Read path in database/session_audio_purge_jobs.py: due scan and overdue check, one row each at most when idle, every minute, plus four archive-cleanup reads of at most one row and two counts (about 10,000/day). A v3 delete ends with one row for the card and its recording, which costs its claim 2 reads, or 1 more for each further deleted card (20 at most). Regular passes run at 1 and 24 hours. Each reads 4 here (scan, dispatch claim, row, finish), 3 for the hold and account gate, 2 per id and up to 8 more per source or card for merge and listing checks before pagination. A merged source adds 10 per pass before redirects and extra listings. Pending ids continue daily, about 14 reads including dispatch for a single listed source. A direct source claim in the delete costs 10, with a fresh claim for deferred canonical audio. A save that finishes writes and deletes its row without a read. Volume: omi_listen_epoch_bump_total{writer=\"user_delete\",phase=\"pre\"} read 5,158 to 26,524 a day over the 11 days to 2026-12-23, an upper bound because it counts other writes too, among them every row a manual merge removes. The existing planning bound predates listing checks and recurring passes. The dispatcher sends at most 120 runs a minute, 172,800 a day. Re-measure once it serves.",
-      "retention": "No TTL: a row is an erasure still owed. The save that wrote it deletes it when it finishes; otherwise the runner deletes it after its last pass once no sources are waiting. A legal hold keeps it until release. Rows outlive an account wipe until drained.",
+      "source": "Read path in database/session_audio_purge_jobs.py: due scan and overdue check, one row each at most when idle, every minute, plus eight archive-cleanup reads of at most one row and five counts (about 18,720/day). A v3 delete ends with one row for the card and its recording, which costs its claim 2 reads, or 1 more for each further deleted card (20 at most). Regular passes run at 1 and 24 hours. Each reads 4 here (scan, dispatch claim, row, finish), 3 for the hold and account gate, 2 per id and up to 9 more per source or card for merge and listing checks before pagination. A merged source adds 11 per pass before redirects and extra listings. Pending ids continue daily, about 15 reads including dispatch for a single listed source. A direct source claim in the delete costs 11, with a fresh claim for deferred canonical audio. A save that finishes writes and deletes its row without a read. An owner's delete also reads the account's `shared` archive-cleanup rows, one read when there is none and 1,000 at most. Distinct destinations, claims and reverse listings add reads. Shared review rotates accounts at most once per ten minutes globally, up to 16 rows per account per day. Allow 5,247 logical reads per slot across collections, including up to 2,000 open paths and 3,000 proof reads, or 755,568 per day before retries. This collection supplies the cursor, page, refreshes and proof records. Owner-triggered work and counts are separate. Volume: omi_listen_epoch_bump_total{writer=\"user_delete\",phase=\"pre\"} read 5,158 to 26,524 a day over the 11 days to 2026-12-23, an upper bound because it counts other writes too, among them every row a manual merge removes. The existing planning bound predates listing checks and recurring passes. The dispatcher sends at most 120 runs a minute, 172,800 a day. Re-measure once it serves.",
+      "retention": "No TTL: a row is an erasure still owed. The save that wrote it deletes it when it finishes; otherwise the runner deletes it after its last pass once no sources are waiting. A legal hold keeps it until release. Chunk rows outlive an account wipe until drained. Shared original records retire on settlement or account wipe, which includes the owner cursor.",
       "reviewed": "2026-12-23"
     },
     {

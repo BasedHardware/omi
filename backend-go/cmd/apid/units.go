@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/BasedHardware/omi/backend-go/cmd/apid/reviewwire"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/actionitemstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/authsessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/chatsessionstore"
@@ -150,7 +151,13 @@ func (b *batch) review() (apix.Unit, error) {
 	enabled, spaces := reviewSettings()
 	c := clock.System{}
 	u := review.Unit(reviewstore.New(b.docs, c, b.secret, nil), enabled, func() bool { return review.OpenLoopsEnabled(os.Getenv("OPEN_LOOPS_ENABLED")) })
-	changes := review.ChangesUnit(reviewstore.NewChanges(b.docs, c, b.secret, reviewstore.DreamAudience{}), reviewstore.NewSpaces(nil, nil, c), enabled, spaces)
+	journal := reviewwire.Changes(b.docs, c, b.secret)
+	if b.metrics != nil {
+		if err := journal.CountHidden(b.metrics); err != nil {
+			return apix.Unit{}, err
+		}
+	}
+	changes := review.ChangesUnit(journal, reviewstore.NewSpaces(nil, nil, c), enabled, spaces)
 	u.Routes = append(u.Routes, changes.Routes...)
 	u.Reasons = review.Reasons()
 	return u, nil
@@ -195,11 +202,15 @@ func (b *batch) conversations() (apix.Unit, error) {
 	list := b.listConfig()
 	list.Redis = homemode.RedisExists(b.redis)
 	views := conversationviews.New(b.docs, crypt.New(b.secret)).WithBatchStage(strings.ToLower(strings.TrimSpace(os.Getenv("OMI_ENV_STAGE"))), slog.Default()).WithList(list, clock.System{}, b.conversationReads)
+	views.ObserveDamage = b.observeDamage
 	return conversations.Unit(views, clock.System{}), nil
 }
 
 func (b *batch) listConfig() conversationviews.ListConfig {
 	list := b.conversationList
+	if list.Home == nil {
+		list.Home = cardHomeConfig()
+	}
 	if b.flags != nil {
 		gate := syncreceipts.Gate{Snapshot: b.flags.Snapshot}
 		list.ExperimentEnabled = gate.Enabled
@@ -223,6 +234,7 @@ func (b *batch) taskPresence() (apix.Unit, error) {
 func (b *batch) folders() (apix.Unit, error) {
 	s := folderstore.New(b.docs, newID)
 	views := conversationviews.New(b.docs, crypt.New(b.secret)).WithList(b.listConfig(), clock.System{}, nil)
+	views.ObserveDamage = b.observeDamage
 	return folders.Unit(folders.Ports{Folders: s, Membership: s, Views: views, Clock: clock.System{}}), nil
 }
 
@@ -293,6 +305,7 @@ func (b *batch) userMigration() (apix.Unit, error) {
 
 func (b *batch) userAudio() (apix.Unit, error) {
 	store := sessionstore.New(b.audioPool, b.jobs)
+	store.ObserveDamage = b.observeDamage
 	store.Plans = &sessionstore.PlanReader{Docs: b.docs, Clock: clock.System{}}
 	return userstail.AudioUnit(store), nil
 }
@@ -355,17 +368,17 @@ func (b *batch) workstreams() (apix.Unit, error) {
 
 func (b *batch) actionItems() (apix.Unit, error) {
 	c := clock.System{}
-	s := b.itemStore()
+	s := actionitemstore.New(b.docs, b.redis, b.jobs, c, actionitemstore.Config{SourceLinks: true})
 	return actionitems.Unit(actionitems.Ports{
 		Reader:        s,
 		Conversations: s,
 		Writer:        s,
 		Cache:         s,
 		Shares:        s,
-		Search:        darkProviders{},
-		Directory:     darkProviders{},
+		Search:        taskSearch{s},
+		Directory:     taskDirectory{b},
 		Throttle:      b,
-		Links:         darkProviders{},
+		Links:         s,
 	}, actionitems.Config{
 		Clock:            c,
 		ShareBaseURL:     actionitems.DefaultShareBaseURL,

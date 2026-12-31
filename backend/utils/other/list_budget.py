@@ -29,6 +29,7 @@ from __future__ import annotations
 import os
 import time
 from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any, Callable, Iterable, Iterator, List, Optional
 
 try:  # google-api_core ships with google-cloud-firestore
@@ -73,6 +74,11 @@ LIST_READ_MIN_PAGE_SECONDS = 1.0
 CONVERSATION_SEARCH_READ_BUDGET_SECONDS = 5.75
 
 BudgetExhaustionReason = str  # 'deadline' | 'documents'
+
+# Set by a dispatcher before it queues a request's work on an executor. Every budget built
+# under it ends no later than one list-read allowance after that moment, so queue delay is
+# charged even where a handler starts its own clock. Shorter stage budgets are unchanged.
+dispatched_monotonic: ContextVar[Optional[float]] = ContextVar('omi_dispatched_monotonic', default=None)
 
 
 def indexed_list_reads_enabled() -> bool:
@@ -170,6 +176,9 @@ class ListReadBudget:
         strict_documents: bool = False,
     ) -> None:
         self.route = route
+        dispatched = dispatched_monotonic.get()
+        if dispatched is not None:
+            deadline_monotonic = min(deadline_monotonic, dispatched + resolve_list_read_budget_seconds())
         self._deadline = float(deadline_monotonic)
         self._started = float(started_monotonic if started_monotonic is not None else deadline_monotonic)
         self._remaining_documents = int(max_documents)
@@ -185,14 +194,22 @@ class ListReadBudget:
         self._exhaustion: Optional[BudgetExhaustionReason] = None
         # Aggregate counters (telemetry only — never user-identifying).
         self.docs_scanned = 0
+        # A page reader may consume the exception and return a truncated page.
+        # Keep the underlying SDK deadline distinct from our own clock expiring.
+        self.firestore_deadline_operation: str | None = None
         self._list_scan: tuple[int, int | None] = (0, None)
         self._list_markers: tuple[int, int | None] = (0, None)
         self.visibility_pending = False
         self.visibility_incomplete = False
         self.visibility_checked_rows = 0
         self.large_conversation_page = False
+        self.require_full_conversation_page = False
         self.standard_conversation_page = False
         self.used_deadline_queries = False
+        # Sticky across Home branches and replays, even if no row reaches the router.
+        self.home_v1_projection = False
+        self.home_v1_refill_rows = 0
+        self.home_v1_replay = False
         self.strict_documents = strict_documents
         # Opt in only for routes whose nested SDK queries all have known bounds.
         self.require_bounded_queries = False
@@ -374,6 +391,22 @@ class ListReadBudget:
         if self._exhaustion is None:
             self._exhaustion = reason
 
+    def resume_after_query_deadline(self, *, partial: bool, can_retry: bool) -> bool:
+        """Return whether the caller must replay a scan after an early SDK deadline.
+
+        Keep all charges and the original clock. Only a full replay can discard
+        the failed scan's truncation, never a page with a consumed checkpoint.
+        """
+        if self._exhaustion != 'deadline' or self.firestore_deadline_operation != 'query_stream':
+            return False
+        if self.remaining_seconds <= LIST_READ_MIN_RPC_SECONDS or not (partial or can_retry):
+            raise ListReadBudgetExhausted('deadline')
+        self._exhaustion = None
+        self.firestore_deadline_operation = None
+        if partial:
+            self.mark_partial()
+        return not partial
+
     def check(self) -> None:
         """Raise :class:`ListReadBudgetExhausted` if the budget is spent."""
         if self._exhaustion is not None:
@@ -528,6 +561,7 @@ def budgeted_stream_list(query: Any, budget: Optional[ListReadBudget]) -> List[A
         iterator = query.stream()
     except _FirestoreDeadlineExceeded as exc:
         # A client that starts the RPC eagerly raises here instead of mid-iteration.
+        budget.firestore_deadline_operation = 'query_stream'
         budget.mark_exhausted('deadline')
         raise ListReadBudgetExhausted('deadline') from exc
     docs: List[Any] = []
@@ -555,6 +589,7 @@ def budgeted_stream_list(query: Any, budget: Optional[ListReadBudget]) -> List[A
                     budget.charge(1)
         except _FirestoreDeadlineExceeded as exc:
             exhausted = exc
+            budget.firestore_deadline_operation = 'query_stream'
             budget.mark_exhausted('deadline')
         finally:
             close = getattr(iterator, 'close', None)
@@ -605,6 +640,7 @@ def budgeted_get_all(
     except TypeError:
         snapshots = list(client.get_all(ref_list, **projection))
     except _FirestoreDeadlineExceeded as exc:
+        budget.firestore_deadline_operation = 'batch_get'
         budget.mark_exhausted('deadline')
         raise ListReadBudgetExhausted('deadline') from exc
     try:
@@ -652,6 +688,7 @@ def budgeted_document_get(
     except TypeError:
         snapshot = reference.get(**read_options)
     except _FirestoreDeadlineExceeded as exc:
+        budget.firestore_deadline_operation = 'document_get'
         budget.mark_exhausted('deadline')
         raise ListReadBudgetExhausted('deadline') from exc
     if _strict_document_budget(budget) or getattr(snapshot, 'exists', False):
@@ -706,6 +743,7 @@ def budgeted_stream_iter(
             # Test fakes predating the budget seam do not accept a timeout kwarg.
             iterator = query.stream()
     except _FirestoreDeadlineExceeded as exc:
+        budget.firestore_deadline_operation = 'query_stream'
         budget.mark_exhausted('deadline')
         raise ListReadBudgetExhausted('deadline') from exc
     iterator = iter(iterator)
@@ -725,6 +763,7 @@ def budgeted_stream_iter(
                     budget.charge(1)
                 return
             except _FirestoreDeadlineExceeded as exc:
+                budget.firestore_deadline_operation = 'query_stream'
                 budget.mark_exhausted('deadline')
                 raise ListReadBudgetExhausted('deadline') from exc
             budget.charge(1)

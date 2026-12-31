@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/BasedHardware/omi/backend-go/cmd/apid/reviewwire"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/reviewstore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/review"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -19,7 +20,7 @@ func TestReviewReads(t *testing.T) {
 		on := strings.EqualFold(strings.TrimSpace(e.Variables["REVIEW_SURFACE_MODE"]), "on")
 		spaces := strings.EqualFold(e.Variables["SPACES_SYNC_API_ENABLED"], "true")
 		u := review.Unit(reviewstore.New(e.Docs, e.Clock, pageSecret, nil), on, func() bool { return review.OpenLoopsEnabled(e.Variables["OPEN_LOOPS_ENABLED"]) })
-		changes := review.ChangesUnit(reviewstore.NewChanges(e.Docs, e.Clock, pageSecret, reviewstore.DreamAudience{}), reviewstore.NewSpaces(nil, nil, e.Clock), on, spaces)
+		changes := review.ChangesUnit(reviewwire.Changes(e.Docs, e.Clock, pageSecret), reviewstore.NewSpaces(nil, nil, e.Clock), on, spaces)
 		u.Routes = append(u.Routes, changes.Routes...)
 		u.Reasons = review.Reasons()
 		return u

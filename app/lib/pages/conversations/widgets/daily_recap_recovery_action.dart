@@ -14,7 +14,7 @@ typedef DailyRecapCreator = Future<ApiResult<DailySummary>> Function(String date
 
 /// One recovery flow shared by the recap list and the reachable notification
 /// settings, including accounts with no recaps and notifications switched off.
-class DailyRecapRecoveryAction extends StatefulWidget {
+class DailyRecapRecoveryAction extends StatefulWidget implements OmiSymbolAction {
   const DailyRecapRecoveryAction({super.key, this.create, this.onCreated, this.settingsRow = false, this.now});
 
   final DailyRecapCreator? create;

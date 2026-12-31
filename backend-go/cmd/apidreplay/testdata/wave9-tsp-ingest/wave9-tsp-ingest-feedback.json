@@ -1,0 +1,253 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "feedback_events/first": {
+        "fields": {
+          "feedback_id": {
+            "stringValue": "first"
+          },
+          "target_id": {
+            "stringValue": "first"
+          },
+          "uid": {
+            "stringValue": "uid-test-w1"
+          },
+          "value": {
+            "integerValue": "1"
+          }
+        }
+      },
+      "feedback_events/second": {
+        "fields": {
+          "feedback_id": {
+            "stringValue": "second"
+          },
+          "target_id": {
+            "stringValue": "second"
+          },
+          "uid": {
+            "stringValue": "uid-test-w1"
+          },
+          "value": {
+            "integerValue": "1"
+          }
+        }
+      },
+      "feedback_events/third": {
+        "fields": {
+          "feedback_id": {
+            "stringValue": "third"
+          },
+          "target_id": {
+            "stringValue": "third"
+          },
+          "uid": {
+            "stringValue": "uid-test-w1"
+          },
+          "value": {
+            "integerValue": "1"
+          }
+        }
+      },
+      "users/uid-test-left": {
+        "fields": {
+          "meeting_note_screenshots_enabled": {
+            "booleanValue": true
+          },
+          "name": {
+            "stringValue": "left"
+          }
+        }
+      },
+      "users/uid-test-right": {
+        "fields": {
+          "meeting_note_screenshots_enabled": {
+            "booleanValue": true
+          },
+          "name": {
+            "stringValue": "right"
+          }
+        }
+      },
+      "users/uid-test-w1": {
+        "fields": {
+          "name": {
+            "stringValue": "Owner"
+          },
+          "time_zone": {
+            "stringValue": "Europe/Berlin"
+          }
+        }
+      },
+      "users/uid-test-w1/conversations/first": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-01-01T08:30:00Z"
+          },
+          "id": {
+            "stringValue": "first"
+          },
+          "screenshot_sharing_enabled": {
+            "booleanValue": true
+          },
+          "status": {
+            "stringValue": "completed"
+          },
+          "uid": {
+            "stringValue": "uid-test-w1"
+          },
+          "visibility": {
+            "stringValue": "private"
+          }
+        }
+      },
+      "users/uid-test-w1/conversations/middle": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-01-01T08:30:00Z"
+          },
+          "id": {
+            "stringValue": "middle"
+          },
+          "screenshot_sharing_enabled": {
+            "booleanValue": true
+          },
+          "status": {
+            "stringValue": "completed"
+          },
+          "uid": {
+            "stringValue": "uid-test-w1"
+          },
+          "visibility": {
+            "stringValue": "private"
+          }
+        }
+      },
+      "users/uid-test-w1/conversations/third": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-01-01T08:30:00Z"
+          },
+          "id": {
+            "stringValue": "third"
+          },
+          "screenshot_sharing_enabled": {
+            "booleanValue": true
+          },
+          "status": {
+            "stringValue": "completed"
+          },
+          "uid": {
+            "stringValue": "uid-test-w1"
+          },
+          "visibility": {
+            "stringValue": "private"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave9-tsp-ingest-feedback",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "06d1bfd6774067591ade4a7a0cbef2fd478454bd",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave9-tsp-ingest.feedback"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "created": true,
+      "event_id": "mobile-feedback-355b34d72536865f532506b163bd5de4dfc3c7a454e060b2ffeb463a3906bb5a",
+      "feedback_id": "test-summary",
+      "persisted": true,
+      "schema_version": "mobile_feedback_receipt.v1"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 5,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "feedback_events/mobile-feedback-355b34d72536865f532506b163bd5de4dfc3c7a454e060b2ffeb463a3906bb5a": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "feedback_id": {
+            "stringValue": "test-summary"
+          },
+          "feedback_kind": {
+            "stringValue": "summary_helpfulness"
+          },
+          "id": {
+            "stringValue": "mobile-feedback-355b34d72536865f532506b163bd5de4dfc3c7a454e060b2ffeb463a3906bb5a"
+          },
+          "platform": {
+            "stringValue": "ios"
+          },
+          "related_conversation_id": {
+            "stringValue": "middle"
+          },
+          "surface": {
+            "stringValue": "conversation_summary"
+          },
+          "target_id": {
+            "stringValue": "middle"
+          },
+          "target_kind": {
+            "stringValue": "conversation"
+          },
+          "uid": {
+            "stringValue": "uid-test-w1"
+          },
+          "value": {
+            "integerValue": "1"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "redis_changed": {
+      "rl:memories:modify:uid-test-w1": {
+        "ttl": 3600,
+        "type": "string",
+        "value": "1"
+      }
+    },
+    "status": 201
+  },
+  "unit": "wave9-tsp-ingest",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "json": {
+      "feedback_id": "test-summary",
+      "kind": "summary_helpfulness",
+      "platform": "ios",
+      "target_id": "middle",
+      "value": 1
+    },
+    "method": "POST",
+    "path": "/v1/mobile/feedback",
+    "query": []
+  }
+}

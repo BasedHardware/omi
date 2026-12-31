@@ -19,14 +19,18 @@ import 'package:omi/utils/mcp_config.dart';
 /// address once it is made, and the person copies both back here.
 ///
 /// The sheet closes with `true` once Claude takes the button.
-Future<bool?> showClaudeConnectSheet(BuildContext context, AgentsController agents) {
-  return showOmiSheet<bool>(context: context, builder: (context) => ClaudeConnectSheet(agents: agents));
+Future<bool?> showClaudeConnectSheet(BuildContext context, AgentsController agents, {GuestAgent? guest}) {
+  return showOmiSheet<bool>(
+    context: context,
+    builder: (context) => ClaudeConnectSheet(agents: agents, guest: guest),
+  );
 }
 
 class ClaudeConnectSheet extends StatefulWidget {
-  const ClaudeConnectSheet({super.key, required this.agents});
+  const ClaudeConnectSheet({super.key, required this.agents, this.guest});
 
   final AgentsController agents;
+  final GuestAgent? guest;
 
   @override
   State<ClaudeConnectSheet> createState() => _ClaudeConnectSheetState();
@@ -144,7 +148,7 @@ class _ClaudeConnectSheetState extends State<ClaudeConnectSheet> with ClosesWhen
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          AgentSetupHeader(agent: HostedAgent.claude, title: l10n.connectClaudeTitle),
+          AgentSetupHeader(agent: HostedAgent.claude, guest: widget.guest, title: l10n.connectClaudeTitle),
           ..._connected ? _routine(l10n) : _connector(l10n),
           const SizedBox(height: OmiSpacing.md),
         ],

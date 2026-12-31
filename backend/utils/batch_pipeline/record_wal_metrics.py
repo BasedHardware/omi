@@ -22,6 +22,10 @@ def deactivate():
     _fresh_until = 0.0
 
 
+park_after_seal = Counter(
+    'omi_record_wal_handoff_park_after_seal_total',
+    'Session-only park uploads routed to ordinary batch intake after sealed coverage, including retries',
+)
 answers = Counter('omi_record_wal_handoff_answers_total', 'WAL custody answers', ['outcome'])
 settlements = Counter(
     'omi_record_wal_handoff_settlements_total',

@@ -261,10 +261,8 @@ async def _run_week_chat(monkeypatch, enabled):
     )
     context = PageContext(type="recap", title="This week", **WEEK_SCOPE)
     with patch.object(agentic, "get_user_timezone", lambda _uid: LA), patch.object(
-        agentic, "get_mobile_city", AsyncMock(return_value=None)
-    ), patch.object(agentic, "load_app_tools", lambda _uid: []), patch.object(
-        agentic, "_run_openai_agent_stream", runner
-    ), patch.object(
+        agentic, "load_app_tools", lambda _uid: []
+    ), patch.object(agentic, "_run_openai_agent_stream", runner), patch.object(
         llm_chat, "get_user_name", MagicMock(return_value="Alice")
     ), patch.object(
         llm_chat.goals_db, "get_user_goals", MagicMock(return_value=[])

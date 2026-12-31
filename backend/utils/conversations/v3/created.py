@@ -4,7 +4,8 @@ Source recordings suppress the legacy finalizer/close fanout, so a derived conve
 exactly once, when it first becomes a visible completed conversation with notes. The obligation is a
 durable row marker armed by the notes settle (or a hidden-to-visible flip); this module drains it
 through the existing `trigger_external_integrations`, with a stable idempotency key so a replay after
-a lost acknowledgement deduplicates at the receiver, as the legacy durable finalizer does.
+a lost acknowledgement deduplicates at the receiver, as the legacy durable finalizer does. Agents that asked for
+`conversation.ready` are woken after it, best effort.
 """
 
 import functools
@@ -17,9 +18,10 @@ from utils.app_integrations import ExternalIntegrationFanoutError, trigger_exter
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.media_disclosure import visible_cards
 from utils.conversations.outgoing import read_budget, stored_row
-from utils.conversations.v3 import metrics, pass_budget, policy
+from utils.conversations.v3 import metrics, pass_budget, policy, sweep_delivery
 from utils.conversations.v3.triggers import enqueue
-from utils.executors import db_executor, run_blocking
+from utils.executors import db_executor, postprocess_executor, run_blocking, submit_with_context
+from utils.webhooks import announce_conversation_ready
 
 logger = logging.getLogger(__name__)
 
@@ -61,10 +63,11 @@ async def deliver(uid):
                 )
                 metrics.CREATED_DELIVERIES.labels('dropped').inc()
                 continue
+            conversation = deserialize_conversation(cards[0])
             refused = []
             await trigger_external_integrations(
                 uid,
-                deserialize_conversation(cards[0]),
+                conversation,
                 idempotency_key=idempotency_key(cid),
                 require_delivery=True,
                 last_delivery_attempt=attempt >= writers.CREATED_MAX_ATTEMPTS,
@@ -90,13 +93,19 @@ async def deliver(uid):
             retry = True
             continue
         await run_blocking(db_executor, writers.finish_created, uid, cid, attempt, delivered=True)
+        submit_with_context(postprocess_executor, announce_conversation_ready, uid, conversation)
         # The final attempt drops per-app failures itself, so it is counted apart from a clean delivery.
         final = attempt >= writers.CREATED_MAX_ATTEMPTS
         metrics.CREATED_DELIVERIES.labels('final_attempt' if final else 'delivered').inc()
         delivered += 1
-    if len(ids) >= writers.CREATED_PAGE:
-        # A full page may hide more owed rows; continue them on a later owner wake.
-        retry = True
+    if len(ids) >= writers.CREATED_PAGE and not retry:
+        # A full page may hide more owed rows. A sweep's claim can also withhold or clear a row without
+        # sending, so look again there and continue unless the page is unchanged: that would never end.
+        retry = (
+            not sweep_delivery.get()
+            or bool(delivered)
+            or await run_blocking(db_executor, writers.pending_created, uid) != ids
+        )
     if retry:
         # No cross-owner sweep owns this marker, so a wake that cannot be scheduled fails the current
         # task: Cloud Tasks retries it instead of the obligation waiting for the owner's next capture.

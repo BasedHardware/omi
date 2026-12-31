@@ -122,7 +122,7 @@ runs:
       id: candidate
       shell: bash
       env:
-        PRODUCT_SOURCE: ${{ inputs.product_source }}
+        PRODUCT_SOURCE: ${{ inputs.product_source || github.sha }}
       run: |
         set -euo pipefail
         source_sha="$PRODUCT_SOURCE"
@@ -259,6 +259,11 @@ runs:
         service: ${{ steps.contract.outputs.service }}
         region: ${{ steps.contract.outputs.region }}
         image: ${{ inputs.target == 'app' && steps.app-image.outputs.reference || steps.candidate.outputs.image }}
+        # The workflow can run ahead of the product commit whose image it deploys.
+        skip_default_labels: true
+        labels: |-
+          managed-by=github-actions
+          commit-sha=${{ steps.candidate.outputs.sha }}
         # Cloud Run rejects --no-traffic when it creates a service. Development
         # first creates therefore receive the platform's initial traffic; every
         # existing service remains an isolated no-traffic candidate.
@@ -282,6 +287,21 @@ runs:
           ${{ steps.contract.outputs.runtime_secrets }}
           ${{ steps.runtime-preflight.outputs.fallback_runtime_secrets }}
         secrets_update_strategy: merge
+
+    - name: Verify candidate revision provenance
+      shell: bash
+      env:
+        REVISION: ${{ steps.candidate.outputs.revision }}
+        EXPECTED_SHA: ${{ steps.candidate.outputs.sha }}
+      run: |
+        set -euo pipefail
+        actual_sha="$(gcloud run revisions describe "$REVISION" \
+          --project="${{ inputs.project_id }}" --region="${{ steps.contract.outputs.region }}" \
+          --format=json | jq -er '.metadata.labels["commit-sha"]')"
+        if [[ "$actual_sha" != "$EXPECTED_SHA" ]]; then
+          echo "Revision $REVISION has commit-sha=$actual_sha, expected $EXPECTED_SHA" >&2
+          exit 1
+        fi
 
     - name: Verify exact Linux app candidate before promotion
       if: inputs.target == 'app'

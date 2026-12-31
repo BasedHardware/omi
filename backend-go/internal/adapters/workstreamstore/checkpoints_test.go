@@ -80,3 +80,38 @@ func TestListCheckpointsSkipsExtraFields(t *testing.T) {
 		t.Fatalf("checkpoints: %+v, %v", rows, err)
 	}
 }
+
+func TestArtifactStatusJournalUsesPathEvenWithStaleDescriptorIDs(t *testing.T) {
+	t.Parallel()
+	b := docstoretest.Open(t)
+	store := New(b.Store, clock.System{}, nil)
+	call := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Class: apix.AuthFirebaseUser, Tenant: "owner"}})
+	root := "users/owner/workstreams/"
+	for _, id := range []string{"target", "sibling"} {
+		if _, err := b.Raw.Doc(root+id).Set(t.Context(), map[string]any{"latest_event_sequence": 0}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fields := workstreams.ArtifactProposal{LogicalKey: "plan", Version: 1, Kind: "document", URI: "https://example.test", ContentHash: "0000000000000000", EventIDs: []string{}, Evidence: []workstreams.EvidenceRef{}}
+	row := workstreams.Artifact{ID: "old", WorkstreamID: "sibling", Status: "draft", CreatedAt: time.Now().UTC(), ArtifactProposal: fields}
+	if _, err := b.Raw.Doc(root+"target/"+artifactCollection+"/current").Set(t.Context(), row); err != nil {
+		t.Fatal(err)
+	}
+	mutation := workstreams.Mutation{Key: "k", WorkstreamID: "target"}
+	_, err := store.TransitionArtifact(t.Context(), call, workstreams.ArtifactTransition{Mutation: mutation, ArtifactID: "current", Status: "awaiting_review"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stream := range []string{"target", "sibling"} {
+		events, err := store.ListEvents(t.Context(), call, workstreams.EventPage{WorkstreamID: stream, Limit: 100})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stream == "sibling" && len(events) != 0 {
+			t.Fatal("journal written to sibling")
+		}
+		if stream == "target" && (len(events) != 1 || events[0].WorkstreamID != stream || events[0].ID != stableDocumentID("wse", "owner", stream, "artifact-status", "current", "awaiting_review")) {
+			t.Fatalf("wrong journal: %+v", events)
+		}
+	}
+}

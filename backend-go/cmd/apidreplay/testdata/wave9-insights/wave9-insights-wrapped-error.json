@@ -1,0 +1,65 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-w1/wrapped/2025": {
+        "fields": {
+          "error": {
+            "stringValue": "internal failure detail"
+          },
+          "status": {
+            "stringValue": "error"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave9-insights-wrapped-error",
+  "normalize": [],
+  "python": {
+    "commit": "9a5538267b71ea58355b70553405dd8249131050",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave9-insights.wrapped-error"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "error": "Failed to generate Wrapped. Please try again later.",
+      "progress": null,
+      "result": null,
+      "status": "error",
+      "year": 2025
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "wave9-insights",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/wrapped/2025",
+    "query": []
+  }
+}

@@ -14,8 +14,8 @@ import (
 type firebaseVerifier struct{ v *firebaseauth.Verifier }
 
 func (f firebaseVerifier) Authenticate(ctx context.Context, _ apix.AuthClass, in apix.Input) (apix.Principal, *apix.Error) {
-	switch in.URLPath {
-	case "/v1/dev/keys", "/v1/mcp/keys", "/v1/mcp/keys/scopes":
+	if in.URLPath == "/v1/dev/keys" || in.URLPath == "/v1/mcp/keys" ||
+		strings.HasPrefix(in.URLPath, "/v1/dev/keys/") || strings.HasPrefix(in.URLPath, "/v1/mcp/keys/") {
 		return f.inventory(ctx, in)
 	}
 	authorization := in.Header("Authorization")

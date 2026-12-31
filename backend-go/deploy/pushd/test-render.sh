@@ -17,6 +17,11 @@ fails() {
   fi
 }
 
+check_pcm_compression_off() {
+  test "$(grep -c 'AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED' <<<"$1")" = 1
+  grep -qF '{name: AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED, value: "false"}' <<<"$1"
+}
+
 # Off by default, in both environments.
 test -z "$(helm template dev-omi-pushd "$chart" --namespace dev-omi-backend)"
 test -z "$(render)"
@@ -31,6 +36,7 @@ grep -qE '^  replicas: 0$' <<<"$shadow"
 grep -qF '{name: PUSHD_MODE, value: "shadow"}' <<<"$shadow"
 grep -qF '{name: PUSHD_SETTINGS, value: "fixed"}' <<<"$shadow"
 grep -qF '{name: PUSHD_CUSTODY, value: "off"}' <<<"$shadow"
+check_pcm_compression_off "$shadow"
 grep -qF '{name: PUSHD_APP_INTEGRATIONS, value: "off"}' <<<"$shadow"
 grep -qF "gcr.io/based-hardware/workerd@$digest" <<<"$shadow"
 grep -qF 'command: ["/pushd"]' <<<"$shadow"
@@ -91,6 +97,7 @@ grep -qF '{name: FIRESTORE_PROJECT, value: "based-hardware"}' <<<"$live"
 grep -qF '{name: FIRESTORE_DATABASE_ID, value: "omi-uc1"}' <<<"$live"
 grep -qF 'iam.gke.io/gcp-service-account: "omi-pushd@based-hardware.iam.gserviceaccount.com"' <<<"$live"
 grep -qF '{name: PUSHD_CUSTODY, value: "off"}' <<<"$live"
+check_pcm_compression_off "$live"
 if grep -q PUSHD_SHADOW_ <<<"$live"; then
   echo "live settings must not render shadow settings" >&2
   exit 1
@@ -111,6 +118,7 @@ render "${serve[@]}" --set resources.limits.memory=1Gi --set maxSessions=32 >/de
 serve+=(--set maxSessions=13)
 custody="$(render "${serve[@]}" --set firestoreServiceAccount=reader@example.com)"
 grep -qF '{name: PUSHD_CUSTODY, value: "live"}' <<<"$custody"
+check_pcm_compression_off "$custody"
 grep -Fxq 'kind: PodMonitor' <<<"$custody"
 grep -Fq 'release: prod-omi-kube-prometheus-stack' <<<"$custody"
 grep -Fq 'regex: omi_live_audio_unreceipted_sessions_total' <<<"$custody"
@@ -150,10 +158,11 @@ fi
 fails "devWebhooks=live needs mode=serve" --set enabled=true --set-string "image.digest=$digest" --set devWebhooks=live
 fails "fcm must be shadow or live" --set enabled=true --set-string "image.digest=$digest" --set fcm=on
 fails "live speaker learning needs" "${serve[@]}" --set speakerLearning.mode=live
-learning="$(render "${serve[@]}" --set devWebhooks=live --set fcm=live --set speakerLearning.mode=live \
+fails "devWebhooks=live requires delivery checks" "${serve[@]}" --set devWebhooks=live
+learning="$(render "${serve[@]}" --set fcm=live --set speakerLearning.mode=live \
   --set speakerLearning.readback=approved --set speakerLearning.handlerUrl=https://sync.example/learn \
   --set speakerLearning.invokerServiceAccount=learn@example.com)"
-grep -qF '{name: PUSHD_DEV_WEBHOOKS, value: "live"}' <<<"$learning"
+grep -qF '{name: PUSHD_DEV_WEBHOOKS, value: "shadow"}' <<<"$learning"
 grep -qF '{name: PUSHD_FCM, value: "live"}' <<<"$learning"
 grep -qF '{name: PUSHD_SPEAKER_LEARNING_READBACK, value: "approved"}' <<<"$learning"
 grep -qF '{name: SPEAKER_LEARNING_TASKS_INVOKER_SA, value: "learn@example.com"}' <<<"$learning"
@@ -207,7 +216,7 @@ if out="$(helm template prod-omi-pusher "$chart" --namespace prod-omi-backend -f
   exit 1
 fi
 
-# The prod serve overlay (row 22E) stays dark until its approvals, then renders the serve shape.
+# The prod serve overlay cannot enable live developer webhooks, even with all approvals.
 overlay=(-f "$chart/values-prod-serve.yaml" --set-string "image.digest=$digest")
 fails "live app integrations need authorization approval" "${overlay[@]}"
 fails "backend-sync headroom approval" "${overlay[@]}" --set appIntegrations.authorizationApproved=true
@@ -215,8 +224,12 @@ approved=("${overlay[@]}" --set appIntegrations.authorizationApproved=true --set
 fails "recordProducerProofCoverage=pusher,pushd" "${approved[@]}"
 approved+=(--set-string 'recordProducerProofCoverage=pusher\,pushd')
 fails "live speaker learning needs" "${approved[@]}"
-cutover="$(render "${approved[@]}" --set speakerLearning.readback=approved \
-  --set speakerLearning.handlerUrl=https://sync.example/learn --set speakerLearning.invokerServiceAccount=learn@example.com)"
+bindings=(--set speakerLearning.readback=approved --set speakerLearning.handlerUrl=https://sync.example/learn
+  --set speakerLearning.invokerServiceAccount=learn@example.com)
+fails "devWebhooks=live requires delivery checks" "${approved[@]}" "${bindings[@]}"
+# Exercise the other template fields independently. The binary refuses serve with shadow webhooks.
+approved+=(--set devWebhooks=shadow)
+cutover="$(render "${approved[@]}" "${bindings[@]}")"
 fails "serve Service requires" "${approved[@]}" --set-string sharedSecretName=
 grep -qFx '  name: prod-omi-pushd-serve' <<<"$cutover"
 test "$(grep -c 'pushd-serve: "true"' <<<"$cutover")" = 2
@@ -243,9 +256,11 @@ grep -qF '{name: PUSHD_REGIONAL_RAW_LIVE, value: "on"}' <<<"$override"
 grep -qF '{name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT, value: "0"}' <<<"$override"
 grep -qF '{name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED, value: "true"}' <<<"$cutover"
 grep -qF '{name: PUSHD_APP_INTEGRATIONS_AUDIENCE, value: "https://backend-sync-hhibjajaja-uc.a.run.app"}' <<<"$cutover"
-for adapter in PUSHD_SETTINGS PUSHD_CUSTODY PUSHD_APP_INTEGRATIONS PUSHD_DEV_WEBHOOKS PUSHD_FCM PUSHD_SPEAKER_LEARNING; do
+grep -qF '{name: PUSHD_DEV_WEBHOOKS, value: "shadow"}' <<<"$cutover"
+for adapter in PUSHD_SETTINGS PUSHD_CUSTODY PUSHD_APP_INTEGRATIONS PUSHD_FCM PUSHD_SPEAKER_LEARNING; do
   grep -qF "{name: $adapter, value: \"live\"}" <<<"$cutover"
 done
+check_pcm_compression_off "$cutover"
 fails "1Gi fits 32 sessions" "${approved[@]}" --set resources.limits.memory=1Gi
 
 proof=(-f "$chart/values-prod-mirror.yaml" --set-string "image.digest=$digest")
@@ -266,6 +281,7 @@ grep -qFx '    iam.gke.io/gcp-service-account: "omi-pushd@based-hardware.iam.gse
 fails "mirror requires the dedicated read-only identity" "${proof[@]}" --set "firestoreServiceAccount=$runtime"
 test "$(grep -c 'pushd-mirror: "true"' <<<"$rendered")" = 2
 grep -qF '{name: PUSHD_MODE, value: "mirror"}' <<<"$rendered"
+check_pcm_compression_off "$rendered"
 grep -qF 'secretKeyRef: {name: "prod-omi-backend-secrets", key: PUSHER_SHARED_SECRET}' <<<"$rendered"
 grep -qF '{name: PUSHD_MAX_SESSIONS, value: "13"}' <<<"$rendered"
 if grep -Eq 'ENCRYPTION_SECRET|BUCKET_PRIVATE|PUSHD_FCM|PUSHD_DEV_WEBHOOKS|PUSHD_SPEAKER_LEARNING|kind: (Ingress|HorizontalPodAutoscaler)' <<<"$rendered"; then exit 1; fi

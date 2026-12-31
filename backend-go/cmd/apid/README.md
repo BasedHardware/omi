@@ -113,7 +113,7 @@ allowlist before any client opens.
 | Unit | Routes | Read handlers | Read GETs | Mountable reads | Mountable GETs |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | account-reads | 2 | 2 | 2 | 2 | 2 |
-| action-items | 18 | 8 | 8 | 1 | 1 |
+| action-items | 18 | 7 | 7 | 1 | 1 |
 | app-installs | 2 | 0 | 0 | 0 | 0 |
 | app-keys | 3 | 1 | 1 | 0 | 0 |
 | app-notification | 1 | 0 | 0 | 0 | 0 |
@@ -125,6 +125,9 @@ allowlist before any client opens.
 | app-tasks | 1 | 1 | 1 | 1 | 1 |
 | appscatalog | 15 | 15 | 15 | 15 | 15 |
 | authsession | 5 | 0 | 0 | 0 | 0 |
+| budget-choice | 2 | 1 | 1 | 0 | 0 |
+| calendar-meetings | 2 | 0 | 0 | 0 | 0 |
+| calendar-onboarding | 2 | 0 | 0 | 0 | 0 |
 | candidate-accept | 1 | 0 | 0 | 0 | 0 |
 | candidate-create | 2 | 0 | 0 | 0 | 0 |
 | chat-data | 10 | 6 | 2 | 6 | 2 |
@@ -139,6 +142,7 @@ allowlist before any client opens.
 | desktop-realtime | 1 | 0 | 0 | 0 | 0 |
 | developer-cards | 1 | 0 | 0 | 0 | 0 |
 | developer-goals | 5 | 0 | 0 | 0 | 0 |
+| developer-key-writes | 4 | 0 | 0 | 0 | 0 |
 | developer-keys | 3 | 3 | 3 | 3 | 3 |
 | device-diagnostics | 1 | 0 | 0 | 0 | 0 |
 | dream-cohort | 1 | 0 | 0 | 0 | 0 |
@@ -146,6 +150,7 @@ allowlist before any client opens.
 | entitlements | 6 | 6 | 6 | 6 | 6 |
 | entity-pages | 1 | 0 | 0 | 0 | 0 |
 | fair-use | 3 | 2 | 2 | 2 | 2 |
+| flag-experiments | 1 | 0 | 0 | 0 | 0 |
 | folders | 9 | 2 | 2 | 2 | 2 |
 | goals | 18 | 9 | 9 | 9 | 9 |
 | import-jobs | 2 | 0 | 0 | 0 | 0 |
@@ -200,7 +205,7 @@ allowlist before any client opens.
 | user-content | 23 | 8 | 8 | 1 | 1 |
 | user-migration | 1 | 0 | 0 | 0 | 0 |
 | user-notifications | 8 | 0 | 0 | 0 | 0 |
-| users | 18 | 9 | 9 | 9 | 9 |
+| users | 16 | 8 | 8 | 8 | 8 |
 | userstail | 2 | 0 | 0 | 0 | 0 |
 | voice-inbox | 2 | 2 | 2 | 2 | 2 |
 | voice-proxy | 6 | 5 | 5 | 2 | 2 |

@@ -588,6 +588,35 @@ class AppLocalizationsLv extends AppLocalizations {
       'Tas atpāros ierīci, lai to varētu savienot ar citu tālruni. Jums būs jādodas uz Iestatījumi > Bluetooth un jāaizmirst ierīce, lai pabeigtu procesu.';
 
   @override
+  String get deviceLastKnownLocation => 'Pēdējā zināmā atrašanās vieta';
+
+  @override
+  String get deviceApproximateLocation => 'Aptuvenā pēdējā atrašanās vieta';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'Pēdējo reizi redzēts $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'Pēdējo reizi redzēts tikko';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'Atrašanās vieta saglabāta $when, pirms atvienošanās';
+  }
+
+  @override
+  String get openInMaps => 'Atvērt kartēs';
+
+  @override
+  String get deviceSaveLastLocation => 'Saglabāt pēdējo atrašanās vietu';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'Atļaujiet piekļuvi atrašanās vietai, lai redzētu, kur jūsu ierīce nākamajā reizē atvienosies.';
+
+  @override
   String get deviceNotConnected => 'Ierīce nav savienota';
 
   @override
@@ -15909,7 +15938,7 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'Omi atzīmē, kur notika katra saruna, lai vēlāk to varētu atrast pēc vietas. To jebkurā laikā varat mainīt iestatījumos.';
+      'Omi izmanto jūsu atrašanās vietu, lai fiksētu, kur notika sarunas, un, izmantojot AI un tīmekļa meklēšanu, sniegtu tērzēšanā vietējas atbildes (piemēram, par laikapstākļiem un tuvumā esošām vietām). To jebkurā laikā varat mainīt Iestatījumos.';
 
   @override
   String get permissionPrimingLocationCta => 'Atļaut atrašanās vietu';
@@ -15934,6 +15963,15 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get pairingConnected => 'Savienots';
+
+  @override
+  String get pairingEmptyWake => 'Nav gaisma? Vienreiz nospiediet Omi pogu. Vēl aizvien izslēgts? Uzlādējiet to.';
+
+  @override
+  String get pairingEmptyBlue => 'Zila gaisma? Atvienojiet Omi no sava cita tālruņa.';
+
+  @override
+  String get pairingEmptyRed => 'Nepārtraukta vai mirgojoša sarkana gaisma? Turiet Omi tuvu savam iPhone.';
 
   @override
   String get pairingClosedCheckLight => 'Nav gaismas? Vienreiz nospiediet pogu, lai to ieslēgtu.';
@@ -17445,6 +17483,118 @@ class AppLocalizationsLv extends AppLocalizations {
   String get cancelOfferConfirmKeep => 'Paturēt manu plānu';
 
   @override
+  String get cancelTrialTitle30 => 'Saņemiet 30 dienas bez maksas';
+
+  @override
+  String get cancelTrialTitle45 => 'Saņemiet vēl 15 dienas bez maksas';
+
+  @override
+  String get cancelTrialSub30 => 'Nedēļa paskrien ātri. Viss mēnesis ir no mums.';
+
+  @override
+  String get cancelTrialSub45 => 'Vēl neesat pārliecināts? Nesteidzieties, tas ir no mums.';
+
+  @override
+  String get cancelTrialBadge => 'Vienreizējs piedāvājums';
+
+  @override
+  String get cancelTrialWas7 => '7 dienas';
+
+  @override
+  String get cancelTrialWas30 => '30 dienas';
+
+  @override
+  String get cancelTrialFree30 => '30 dienas\nbez maksas';
+
+  @override
+  String get cancelTrialFree45 => '45 dienas\nbez maksas';
+
+  @override
+  String get cancelTrialUnit => 'Omi Pro';
+
+  @override
+  String get cancelTrialToday => 'Šodien \$0';
+
+  @override
+  String get cancelTrialTodayBody => 'Viss Pro saturs paliek atbloķēts.';
+
+  @override
+  String get cancelTrialReminder => 'Bez pārsteigumiem';
+
+  @override
+  String get cancelTrialReminderBody => 'Atgādināsim 3 dienas pirms beigām.';
+
+  @override
+  String cancelTrialTermsYear(String date, String price) {
+    return 'Bez maksas līdz $date, pēc tam $price gadā. Līdz tam varat atcelt jebkurā laikā.';
+  }
+
+  @override
+  String cancelTrialTermsMonth(String date, String price) {
+    return 'Bez maksas līdz $date, pēc tam $price mēnesī. Līdz tam varat atcelt jebkurā laikā.';
+  }
+
+  @override
+  String get cancelTrialAccept30 => 'Saņemt 30 bezmaksas dienas';
+
+  @override
+  String get cancelTrialAccept45 => 'Saņemt vēl 15 bezmaksas dienas';
+
+  @override
+  String cancelPaidTitleMonth(String price) {
+    return 'Nākamais mēnesis par $price';
+  }
+
+  @override
+  String get cancelPaidTitleYear => 'Apmaksāsim pusi no nākamā gada';
+
+  @override
+  String get cancelPaidSubtitle => 'Turpiniet lietot Omi Pro un saglabājiet visas priekšrocības.';
+
+  @override
+  String cancelPaidAcceptMonth(String price) {
+    return 'Saņemt mēnesi par $price';
+  }
+
+  @override
+  String get cancelPaidAcceptYear => 'Saņemt 6 mēnešus bez maksas';
+
+  @override
+  String get cancelPaidFreeYear => '6 mēneši\nbez maksas';
+
+  @override
+  String get cancelPaidUnitYear => 'nākamajā abonēšanas gadā';
+
+  @override
+  String get cancelPaidUnitMonth => 'par pilnu Omi Pro mēnesi';
+
+  @override
+  String cancelPaidTodayYear(String date) {
+    return 'Abonements ir apmaksāts līdz $date.';
+  }
+
+  @override
+  String cancelPaidTodayMonth(String price, String date) {
+    return 'Jūsu mēnesis par $price sāksies $date.';
+  }
+
+  @override
+  String get cancelPaidFact => 'Viss paliek pieejams';
+
+  @override
+  String get cancelPaidFactBody => 'Saglabājiet visas Omi Pro funkcijas.';
+
+  @override
+  String cancelPaidTermsMonth(String price, String date, String renewal, String renewalDate) {
+    return 'Maksa $price tiks ieturēta $date, pēc tam $renewal mēnesī no $renewalDate. Varat atcelt jebkurā laikā.';
+  }
+
+  @override
+  String cancelPaidTermsYear(String price, String date, String renewal, String renewalDate) {
+    return 'Gada maksa $price tiks ieturēta $date, pēc tam $renewal gadā no $renewalDate. Varat atcelt jebkurā laikā.';
+  }
+
+  @override
   String get deviceCalendarTitle => 'Ierīces kalendārs';
 
   @override
@@ -18500,4 +18650,64 @@ class AppLocalizationsLv extends AppLocalizations {
   @override
   String get syncInvalidFile =>
       'Omi nevarēja augšupielādēt failu šādā formātā. Palīdzības gadījumā sazinieties ar atbalstu.';
+
+  @override
+  String get transcriptReadUnavailable => 'Pašlaik nevar ielādēt šo transkripciju.';
+
+  @override
+  String get connectDotStepPaste => 'Ielīmējiet nokopēto ziņojumu savā Dot';
+
+  @override
+  String get connectDotSetUp => 'Iestatīt lietotnē Dot';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'Bezsaistē · Atjaunināts $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'Nevarēja atsvaidzināt · Atjaunināts $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'Pēdējoreiz atjaunināts $time';
+  }
+
+  @override
+  String get batteryAfterFirstCharge => 'Baterija tiek rādīta pēc pirmās uzlādes (~20–30 min)';
+
+  @override
+  String get batteryChargingFirstReading => 'Baterija uzlādējas · rādījums pēc ~20–30 min';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Baterijas rādījums';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'Jūsu Omi baterijas uzlādes līmeņa rādījums kļūst uzticams pēc pirmās uzlādes. Līdz tam mēs to slēpjam, lai jūs neredzētu neprecīzu skaitli.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'Uzticams rādījums';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Aptuveni 20–30 minūtes uz lādētāja';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'Pilna uzlāde';
+
+  @override
+  String get batteryFirstChargeFullValue => 'Aptuveni 45–60 minūtes';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'Uzlādes laikā rādījums var palikt paslēpts, līdz jūs īsu brīdi noņemat Omi no lādētāja.';
+
+  @override
+  String get useLocationInChat => 'Izmantot atrašanās vietu tērzēšanā';
+
+  @override
+  String get useLocationInChatDesc =>
+      'Kopīgojiet savu atrašanās vietu ar Omi tērzēšanu un tīmekļa meklēšanu, lai iegūtu vietējas atbildes, piemēram, par laikapstākļiem un tuvumā esošām vietām.';
 }

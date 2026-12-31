@@ -56,7 +56,7 @@ Lane B needs to provide a bounded drain and fenced handback API before enabling 
 | `GO_BATCH_KEEP_STAGED_AUDIO` | `on` | `on` or `off`. Settled chunks keep their staged source audio until the bucket lifecycle or a privacy purge removes it; `off` deletes it at settlement |
 | `GO_BATCH_AUDIO_SAVER_KEY` | unset | Separate key of at least 32 bytes for the ownerless audio claim and the three owner-scoped audio routes only. Required for pull. |
 | `GO_BATCH_SAVE_SESSION_AUDIO` | `on` | `pull` leases up to 64 owed sessions at a time to the saver, and sends a task only for those it hands back. With `on`, a published session asks Python to save its playable audio, one save at a time, again 15 minutes after a save that never answered. `off` asks for nothing: sessions stay owed and are asked for once it is on again. `omi_go_batch_session_audio_unsaved` counts them either way |
-| `GO_BATCH_CHUNK_RECOVERY` | `off` | Production uses `count`, which only counts older failures. Both `count` and a numeric recovery limit enable the extra try after two errors, with its own 10 h/24 h cap. `off` stops scheduling, reopening and granting it. |
+| `GO_BATCH_CHUNK_RECOVERY` | `off` | `retry` enables the extra try after two errors (10 h/24 h cap) without running the startup `CollectRecovery` full-table scan. `count` also counts older failures; a numeric recovery limit resends up to that many. `off` stops scheduling, reopening and granting it. |
 | `GO_BATCH_REPEAT_CHECK_ENABLED` | `on` | `on` or `off`. A metered iPhone file waits to be counted until its owner's live recordings can show it is a repeat; `off` counts new files at settlement. Files already waiting still resolve |
 
 Run `workerd migrate` with the migrator's Postgres URL before starting the worker against a
@@ -391,8 +391,12 @@ out. A match saved by device keeps waiting.
 
 `omi_go_batch_unpublished_sessions_over_1h{step}` counts sessions whose finished
 text has waited over an hour: `create` has no conversation yet, `update` has one
-that is behind. Refused owners and pending deletions are excluded. Every replica
-reads the same database, so take the max.
+that is behind. Refused owners and pending deletions are excluded. Only the leader
+refreshes the gauge, and a former leader keeps its last value. The
+`omi-go-batch-publication-waiting` alert therefore reads only the pod whose
+`omi_go_batch_sampler_leader` is 1 and adds the two steps. It pages Go Batch on
+Telegram when the total stays above 500 for 30 minutes, or when no leader has
+reported for that long.
 
 Use `omi_go_batch_publication_selected_age_seconds` by cohort for selection
 age and count, and `omi_go_batch_publication_retry_deferred_total` for
@@ -420,13 +424,14 @@ not prove a transcript reached a conversation.
 ## Paid-plan release
 
 `POST /internal/batch/session-paid-release` takes `{"key": ...}` under the session owner
-proof. Python calls it for an owner whose transcription is covered and signs the allowance decision in
+proof. Any explicit `older` field returns 422, including false or null. Python calls it for an owner whose transcription is covered and signs the allowance decision in
 `X-Omi-Allowance`. With it, `sessionstore.ReleasePaid` releases held and expired chunks up to that
 allowance; without it, workerd reads the plan and releases nothing for an unpaid owner.
 An expired chunk is reopened only while the bucket still has the exact copy its row names. A missing
 copy stays failed, uncharged and counted as `gone` in the log; any other storage error is a 503.
 The look-ups run before the release takes a lock, 512 a call, and `over_limit` counts the chunks left for the next one.
-A copy past the bucket's age rule counts only while a hold keeps it there, and only if it was written in the hours of
+Only the temporary allowance hold qualifies. Event-based, legal, keep and unrecognized holds stay closed and count as `barred`.
+A copy past the bucket's age rule counts only while that hold keeps it there, and only if it was written in the hours of
 `lockedInDecember` (`sessionstore/cover.go`), whose uploads are locked for up to 60 days. The row does not know of the lock, so every
 such chunk is looked up, for 59 days. Locked audio comes after the owner's other audio, which goes sooner,
 until the last week of those 59 days, and the review lists its owner by when the lock ends.
@@ -444,7 +449,11 @@ different rooms. An Android ID is a hash of the firmware label and phones of one
 compared, nor is a chunk whose capture time is a guess or whose phone is unknown. One call makes 40 queries and reads 800 conversations, and always settles the oldest chunk; later ones are `over_limit`. The
 log has the count, the repeated seconds and `left_seconds`, the audio in those chunks that no recording has. To give
 one back on request, set its `already_recorded` to `0`: the next release takes it without comparing.
-The owner's own Process button and a free month's minutes (`releaseHeldSQL`) do not compare.
+The Process button and a payment without a signed decision compare pending holds before release, as automatic releases do.
+The button spends a finite allowance newest first. Paid work is paced oldest first. If the comparison fails or reaches its
+limit, comparable files it missed stay held. The button returns `none` when all were repeats, or `waiting_choice` without
+a receipt if an incomplete comparison alone prevented release. A payment that made no progress because of a failed
+comparison returns 503 for retry. After progress, `over_limit` indicates more work.
 `POST /internal/batch/session-cover-due` lists the owners to check, under the backend's identity. No index covers
 failed chunks, so a call looks at the next `limit` owners (at most 200) after `after` and answers where to go on in `next`.
 For each listed owner the query checks once whether all work through the sealed epoch has settled.
@@ -581,6 +590,14 @@ measures time since intake of the oldest eligible chunk. `active_leases`
 counts unexpired reservations, including external GPU leases. The elected
 replica samples these four gauges once a minute; the others export none, and a
 sample older than three minutes is withdrawn.
+
+The same leader independently samples `omi_go_batch_foreground_claimable_ready_units`
+once a minute. Both freshness classes count if capture was trusted and at most
+15 minutes old at intake. The GPU duration ceiling tracks the worker chart's
+3,600 seconds. The count saturates at 1,024. If 4,097 candidates cannot establish
+the capped count, or the query fails, `omi_go_batch_foreground_claimable_refreshed_at_seconds`
+does not advance. Both gauges disappear at three minutes. A successful empty
+sample reports zero. These gauges are for comparison only.
 
 Sum local Soniox and Modulate `slots_in_use`, and use the rate of
 `slot_seconds_total` for average busy slots over a window. Both include claim

@@ -194,3 +194,29 @@ def test_the_deletion_record_keeps_the_list_until_it_is_empty(monkeypatch):
         assert users_db.get_pending_chat_provider_files(UID) == []
     finally:
         teardown_fake_firestore()
+
+
+def test_interleaved_deletions_retry_the_last_link(world, monkeypatch):
+    from fake_firestore.transaction import FakeTransaction
+    from google.api_core.exceptions import Aborted
+
+    world.user.collection('chat_sessions').document('s2').set({'file_ids': ['photo', 'video']})
+    observed = []
+
+    def interleave(tx):
+        # The fake stages writes but does not detect conflicts. Commit s2 between
+        # s1's read and commit, then deliver the conflict Firestore would report.
+        conflict.undo()
+        chat_file.delete_session_files(UID, 's2')
+        observed.append((world.sessions, world.rows, list(world.provider.calls)))
+        raise Aborted('another session unlinked the files')
+
+    with monkeypatch.context() as conflict:
+        conflict.setattr(FakeTransaction, '_commit', interleave)
+        chat_file.delete_session_files(UID, 's1')
+
+    assert observed == [({'s1': ['photo', 'video'], 's2': []}, {row['id']: row for row in FILES}, [])]
+    assert world.sessions == {'s1': [], 's2': []}
+    assert sorted(world.provider.calls) == ['file-photo', 'file-sheet', 'file-strip']
+    assert world.provider.files == {'file-elsewhere'}
+    assert world.rows == {'elsewhere': FILES[2]}

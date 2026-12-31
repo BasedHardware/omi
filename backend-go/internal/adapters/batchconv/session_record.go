@@ -80,6 +80,9 @@ func (w RecordWriter) Flush(ctx context.Context, a queue.Admitting, row session.
 	}
 	binding := RecordBinding{TargetID: row.ConversationID, SegmentIDs: keys, Native: true}
 	finish := completion(row)
+	if w.RecordingReads {
+		finish.recordingSession = row.ID
+	}
 	for i, c := range chunks {
 		request, err := w.recordRequest(row, binding, c)
 		if err != nil {
@@ -190,6 +193,11 @@ func (w RecordWriter) bindRecord(ctx context.Context, a queue.Admitting, row ses
 			return session.ErrDeleted
 		}
 		out = session.Conversation{ID: target, Live: true, Protection: value[string](stored, "data_protection_level")}
+		if w.RecordingReads && row.AllowanceHeld {
+			fields := map[string]any{}
+			stampRecording(fields, "held", row.ID)
+			return tx.Update(ref, fields)
+		}
 		return nil
 	})
 	return out, err

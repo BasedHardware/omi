@@ -30,3 +30,13 @@ func TestSeenSelection(t *testing.T) {
 		}
 	}
 }
+
+func TestAttentionCacheControl(t *testing.T) {
+	t.Parallel()
+	for _, partial := range []bool{true, false} {
+		out := attentionResponse(attentionPage{Incomplete: partial, Items: []AttentionItem{}})
+		if (out.Header["Cache-Control"] == "no-store") != partial {
+			t.Fatal(out.Header)
+		}
+	}
+}

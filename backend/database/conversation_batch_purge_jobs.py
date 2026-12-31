@@ -34,7 +34,7 @@ from google.api_core.exceptions import GoogleAPICallError, InvalidArgument, Retr
 from google.cloud import firestore
 from prometheus_client import Gauge
 
-from config.conversation_purge_switches import gate_peer_busy_enabled
+from config.conversation_purge_switches import gate_peer_busy_enabled, review_history_enabled
 from database.account_deletion_policy import ACCOUNT_DELETION_INVALID_STATUS
 from database.account_deletion_projection_fence import read_account_deletion_projection_fence
 from database.canonical_apply_errors import (
@@ -51,9 +51,9 @@ from database.privacy_check_metrics import (
     observe_session_audio_scan_failure,
 )
 from database._client import get_firestore_client, is_expired_transaction_error
-from database import rpc_deadline
-from database import legal_holds
+from database import batch_go_privacy, go_conversation_purge, legal_holds, rpc_deadline
 from database.legal_holds import LegalHoldActive, assert_account_deletion_permitted
+from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
 
@@ -736,8 +736,12 @@ def finish_run(
                 user = client.collection('users').document(row['uid'])
                 marker = user.collection(TOMBSTONES).document(row['conversation_id'])
                 state = marker.get(transaction=transaction).to_dict() or {}
-                if state.get('voice_pending'):
+                merged = state.get('sync_merged_into') or state.get('kept_by_merge')
+                cursor = row.get('review_history_cursor') if state and not merged and review_history_enabled() else None
+                if state.get('voice_pending') or cursor:
                     due = current + _redrive_delay(max(1, int(row.get('attempts') or 0)))
+                    if cursor and cursor.get('resume_at') and not state.get('voice_pending'):
+                        due = cursor['resume_at']
                     transaction.update(ref, {**release, **_schedule(row, due), 'last_outcome': 'rearmed'})
                     return False
                 if (
@@ -1051,6 +1055,24 @@ class _SharedJournal:
         self._leader.checkpoint(self._leader.position, add_segments=add_segments)
 
 
+def _notify_go(client: Any, uid: str, conversation_id: str) -> None:
+    try:
+        if not batch_go_privacy.push_conversation_deletion(uid, conversation_id):
+            raise RuntimeError('Go session purge notice unavailable')
+    except batch_go_privacy.NoticeRejected:
+        # The original notice may already have been acknowledged. Re-arm this member
+        # before completing the purge. A failed write must still keep the purge jobs.
+        ref, fields = go_conversation_purge.notice(client, uid, conversation_id)
+        ref.set(fields)
+        record_fallback(
+            component='audio_custody',
+            from_mode='conversation_delete_push',
+            to_mode='go_notice_reconcile',
+            reason='http_error',
+            outcome='degraded',
+        )
+
+
 def run_job(
     job: str,
     generation: int,
@@ -1061,7 +1083,6 @@ def run_job(
     budget_seconds: float = RUN_BUDGET_SECONDS,
 ) -> str:
     """Execute (or resume) one dispatched generation. Raises on a retryable failure."""
-    from database.batch_go_privacy import push_conversation_deletion
     from database.batch_pipeline_conversation_purge import (
         ArtifactUploadPending,
         PurgeCheckpointed,
@@ -1116,10 +1137,8 @@ def run_job(
                 purge_conversation(uid, conversation_id, progress, clock=clock)
             if _owes_segments(client, job):
                 raise RuntimeError('batch purge finished with segment erasure still recorded')
-            # Every covered conversation owes its own notice; one failure keeps all the jobs.
             for cid in members:
-                if not push_conversation_deletion(uid, cid):
-                    raise RuntimeError('Go session purge notice unavailable')
+                _notify_go(client, uid, cid)
             completed = finish('completed')
         except RunSuperseded:
             finish('checkpointed')  # re-arms rewind and redrive; another owner remains untouched

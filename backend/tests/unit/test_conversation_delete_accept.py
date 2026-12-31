@@ -152,6 +152,9 @@ def cascade(monkeypatch, plane):
     ):
         monkeypatch.setattr(conversations, name, MagicMock())
     monkeypatch.setattr(conversations.conversations_db, 'get_conversation_raw_snapshot', lambda *a, **k: {})
+    # The gate store does not implement Firestore collection queries. The wire
+    # contract exercises real sibling paging with an intervening legal hold.
+    monkeypatch.setattr(conversations.conversations_db, 'delete_pipeline_ledger_row', MagicMock())
     monkeypatch.setattr(conversations, 'retraction_can_be_skipped', lambda *args, **kwargs: True)
     monkeypatch.setattr(conversations.action_items_db, 'get_action_items_by_conversation', lambda *a, **k: [])
     monkeypatch.setattr(conversations.action_items_db, 'get_action_items', lambda *a, **k: [])
@@ -1087,6 +1090,8 @@ def test_delete_holds_one_audio_gate_through_every_blob_delete(
     monkeypatch.setattr(storage, '_get_storage_client', lambda: _Client({'private': private}))
     monkeypatch.setattr(storage, 'get_canonical_audio_bucket', lambda: 'canonical')
     monkeypatch.setattr(storage.audio_purge, '_open_paths', lambda _: set())
+    monkeypatch.setattr(storage.audio_purge, '_left_before', lambda _: {})
+    monkeypatch.setattr(storage.audio_purge, '_is_needed_by', lambda uid, deleting, name: name != deleting)
     monkeypatch.setattr(_Blob, 'metadata', {'conversation_id': 'c1'}, raising=False)
     monkeypatch.setattr(conversations, 'delete_privacy_conversation_audio', storage.delete_privacy_conversation_audio)
     place_transaction = legal_holds._place_legal_hold_transaction.to_wrap
@@ -1306,6 +1311,7 @@ def test_non_cascade_delete_purges_primary_audio_under_audio_gate_without_cascad
     monkeypatch.delenv('BUCKET_AUDIO_DERIVED', raising=False)
     monkeypatch.setattr(storage, 'private_cloud_sync_bucket', 'private')
     monkeypatch.setattr(storage, '_get_storage_client', lambda: _Client({'private': private}))
+    monkeypatch.setattr(storage.audio_purge, '_left_before', lambda _: {})
     monkeypatch.setattr(conversations, 'delete_privacy_conversation_audio', storage.delete_privacy_conversation_audio)
 
     seen_gates = []

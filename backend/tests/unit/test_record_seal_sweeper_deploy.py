@@ -53,7 +53,10 @@ def test_ship_on_cpu_cron_reuses_worker_identity_and_image():
     assert pod['containers'][0]['command'] == ['python', 'scripts/record_seal_sweep.py']
     assert pod['restartPolicy'] == 'Never' and pod['automountServiceAccountToken'] is True
     assert 'tolerations' not in pod and 'nodeSelector' not in pod
-    assert 'nvidia.com/gpu' not in json.dumps(pod['containers'][0]['resources'])
+    resources = pod['containers'][0]['resources']
+    assert 'nvidia.com/gpu' not in json.dumps(resources)
+    assert resources['requests']['cpu'] == '500m'
+    assert resources['limits']['cpu'] == '1'
     assert pod['securityContext']['runAsNonRoot']
     assert pod['containers'][0]['securityContext']['readOnlyRootFilesystem']
     env = {e['name']: e.get('value') for e in pod['containers'][0]['env']}

@@ -26,6 +26,8 @@ from ulid import ULID
 from fastapi import APIRouter, Body, Depends, Form, UploadFile, File, HTTPException, Header, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 
+from models.app_access import requested_access
+from database import redis_db as app_state
 from config import play_billing as play_billing_config
 from config.refactor_modes import default_off
 
@@ -42,6 +44,7 @@ from utils.executors import (
     start_background_task,
     submit_with_context,
 )
+from utils.webhook_delivery import DeliveryBlocked, DeliveryCheckUnavailable, check_delivery
 from utils.http_client import (
     UnsafeWebhookURLError,
     get_pinned_delivery_client,
@@ -244,6 +247,10 @@ def _chat_tools_changed(app: dict, updates: dict) -> bool:
     )
 
 
+def _requires_review(app: dict, updates: dict) -> bool:
+    return _chat_tools_changed(app, updates) or bool(requested_access({**app, **updates}) - requested_access(app))
+
+
 def _prepare_owner_app_update(app: dict, updates: dict) -> None:
     if has_mcp_integration(app):
         # The MCP endpoints manage the registered connection. A catalog payload used
@@ -253,10 +260,12 @@ def _prepare_owner_app_update(app: dict, updates: dict) -> None:
         if private is None:
             updates.pop('private', None)
             private = app.get('private')
-        if not private and (app.get('private') or _chat_tools_changed(app, updates)):
+        if not private and (app.get('private') or _requires_review(app, updates)):
             updates.update(_PUBLICATION_REVIEW)
     elif has_mcp_integration(updates):
         updates.update(_PUBLICATION_REVIEW)
+    else:
+        _prepare_catalog_tool_review(app, updates)
 
 
 def _requested_sources(data: dict) -> Optional[PrivateSources]:
@@ -306,7 +315,7 @@ def _prepare_catalog_tool_review(app: dict, updates: dict) -> None:
     """Compare the final tool definitions after resolving any manifest endpoints."""
     if not app.get('approved') or updates.get('private', app.get('private')) or 'approved' in updates:
         return
-    if _chat_tools_changed(app, updates):
+    if _requires_review(app, updates):
         updates.update(_PUBLICATION_REVIEW)
 
 
@@ -328,7 +337,7 @@ async def _apply_discovered_tools(app_data: dict, update_dict: dict) -> None:
     """Write re-discovered tools; a changed list on a public app goes back to review."""
     if await run_blocking(db_executor, is_app_creator_deletion_blocked, app_data, fresh=True):
         raise HTTPException(status_code=404, detail='App not found')
-    review = not app_data.get('private') and _chat_tools_changed(app_data, update_dict)
+    review = not app_data.get('private') and _requires_review(app_data, update_dict)
     if review:
         update_dict.update(_PUBLICATION_REVIEW)
     await run_blocking(db_executor, update_app_in_db, update_dict)
@@ -1603,10 +1612,17 @@ def get_app_details(
     app_id: str,
     uid: str = Depends(auth.get_current_user_uid),
     http_request: Request = None,  # pyright: ignore[reportArgumentType]  # FastAPI injects Request; direct callers omit it
+    response: Response = None,  # pyright: ignore[reportArgumentType]  # injected by FastAPI
 ):
     app = app_for_viewer(get_available_app_by_id_with_reviews(app_id, uid), uid)
     if not app:
         raise HTTPException(status_code=404, detail='App not found')
+
+    if response is not None and app.enabled:
+        access = requested_access(app.model_dump(mode='json'))
+        grant = app_state.get_app_grants(uid, [app_id]).get(app_id)
+        if grant is None or access - grant:
+            response.headers['X-App-Access-Review'] = json.dumps(sorted(access))
 
     # is user paid
     app.is_user_paid = get_is_user_paid_app(app.id, uid)
@@ -2399,6 +2415,9 @@ async def update_omi_persona_connected_accounts(uid: str):
 # ******************************************************
 
 
+_MCP_UNAVAILABLE = 'MCP server is temporarily unavailable. Please try again shortly.'
+
+
 class McpServerRequest(PydanticBaseModel):
     name: str
     mcp_server_url: str
@@ -2447,7 +2466,10 @@ async def add_mcp_server(data: McpServerRequest, uid: str = Depends(auth.get_cur
     user = await run_blocking(db_executor, get_user_from_uid, uid) or {}
 
     # Check for OAuth metadata
-    oauth_meta = await discover_oauth_metadata(server_url)
+    try:
+        oauth_meta = await discover_oauth_metadata(server_url, uid=uid)
+    except (DeliveryBlocked, DeliveryCheckUnavailable):
+        raise HTTPException(status_code=503, detail=_MCP_UNAVAILABLE) from None
 
     if oauth_meta and oauth_meta.get('authorization_endpoint'):
         # OAuth required — register client and return auth URL
@@ -2461,8 +2483,13 @@ async def add_mcp_server(data: McpServerRequest, uid: str = Depends(auth.get_cur
         if oauth_meta.get('registration_endpoint'):
             try:
                 client_info = await register_oauth_client(
-                    oauth_meta['registration_endpoint'], redirect_uri, scopes=oauth_meta.get('scopes_supported')
+                    oauth_meta['registration_endpoint'],
+                    redirect_uri,
+                    scopes=oauth_meta.get('scopes_supported'),
+                    uid=uid,
                 )
+            except (DeliveryBlocked, DeliveryCheckUnavailable):
+                raise HTTPException(status_code=503, detail=_MCP_UNAVAILABLE) from None
             except HTTPException:
                 raise
             except Exception as e:
@@ -2533,7 +2560,9 @@ async def add_mcp_server(data: McpServerRequest, uid: str = Depends(auth.get_cur
     else:
         # No OAuth — discover tools directly
         try:
-            tools = await discover_mcp_tools(server_url)
+            tools = await discover_mcp_tools(server_url, uid=uid)
+        except (DeliveryBlocked, DeliveryCheckUnavailable):
+            raise HTTPException(status_code=503, detail=_MCP_UNAVAILABLE) from None
         except McpAuthenticationRequired as e:
             raise HTTPException(status_code=422, detail='MCP server requires authentication') from e
         except HTTPException:
@@ -2613,7 +2642,10 @@ async def mcp_oauth_callback(code: str, state: str):
             oauth_tokens['client_id'],
             oauth_tokens.get('client_secret'),
             code_verifier=oauth_tokens.get('code_verifier'),
+            uid=uid,
         )
+    except (DeliveryBlocked, DeliveryCheckUnavailable):
+        return HTMLResponse(f'<html><body><h1>{_MCP_UNAVAILABLE}</h1></body></html>', status_code=503)
     except Exception as e:
         logger.error(f"Token exchange failed: {e}")
         return HTMLResponse(
@@ -2629,7 +2661,9 @@ async def mcp_oauth_callback(code: str, state: str):
 
     # Discover tools with the new access token
     try:
-        tools = await discover_mcp_tools(server_url, token_data['access_token'])
+        tools = await discover_mcp_tools(server_url, token_data['access_token'], uid=uid)
+    except (DeliveryBlocked, DeliveryCheckUnavailable):
+        return HTMLResponse(f'<html><body><h1>{_MCP_UNAVAILABLE}</h1></body></html>', status_code=503)
     except Exception as e:
         logger.error(f"Tool discovery failed: {e}")
         return HTMLResponse(
@@ -2662,7 +2696,7 @@ async def mcp_oauth_callback(code: str, state: str):
     await run_blocking(db_executor, invalidate_popular_apps_cache)
 
     # Auto-enable the app for the user
-    await run_blocking(db_executor, enable_app, uid, app_id)
+    await run_blocking(db_executor, enable_app, uid, app_id, access=requested_access(app_data))
 
     tool_count = len(tools)
     tool_names = ', '.join(escape(t.name) for t in tools)
@@ -2710,7 +2744,10 @@ async def authorize_mcp_server(app_id: str, uid: str = Depends(auth.get_current_
     if not server_url or not tokens.get('client_id') or not tokens.get('redirect_uri'):
         raise HTTPException(status_code=422, detail='App is not an OAuth MCP server app')
 
-    oauth_meta = await discover_oauth_metadata(server_url)
+    try:
+        oauth_meta = await discover_oauth_metadata(server_url, uid=uid)
+    except (DeliveryBlocked, DeliveryCheckUnavailable):
+        raise HTTPException(status_code=503, detail=_MCP_UNAVAILABLE) from None
     if not oauth_meta or not oauth_meta.get('authorization_endpoint'):
         raise HTTPException(status_code=502, detail='MCP server authorization is unavailable')
     try:
@@ -2758,7 +2795,9 @@ async def refresh_mcp_tools(app_id: str, uid: str = Depends(auth.get_current_use
     access_token = oauth_tokens.get('access_token') if oauth_tokens else None
 
     try:
-        tools = await discover_mcp_tools(server_url, access_token)
+        tools = await discover_mcp_tools(server_url, access_token, uid=uid)
+    except (DeliveryBlocked, DeliveryCheckUnavailable):
+        raise HTTPException(status_code=503, detail=_MCP_UNAVAILABLE) from None
     except PermissionError:
         # Try token refresh
         if (
@@ -2776,7 +2815,10 @@ async def refresh_mcp_tools(app_id: str, uid: str = Depends(auth.get_current_use
                     old_refresh_token,
                     oauth_tokens['client_id'],
                     oauth_tokens.get('client_secret'),
+                    uid=uid,
                 )
+            except (DeliveryBlocked, DeliveryCheckUnavailable):
+                raise HTTPException(status_code=503, detail=_MCP_UNAVAILABLE) from None
             except (httpx.HTTPError, UnsafeWebhookURLError, ValueError, KeyError) as refresh_err:
                 status_part = (
                     f' status={refresh_err.response.status_code}'
@@ -2835,7 +2877,9 @@ async def refresh_mcp_tools(app_id: str, uid: str = Depends(auth.get_current_use
                     raise HTTPException(status_code=401, detail='MCP server requires re-authorization')
 
             try:
-                tools = await discover_mcp_tools(server_url, effective_access_token)
+                tools = await discover_mcp_tools(server_url, effective_access_token, uid=uid)
+            except (DeliveryBlocked, DeliveryCheckUnavailable):
+                raise HTTPException(status_code=503, detail=_MCP_UNAVAILABLE) from None
             except PermissionError:
                 raise HTTPException(status_code=401, detail='MCP server requires re-authorization')
             except HTTPException:
@@ -2958,6 +3002,7 @@ async def enable_app_endpoint(app_id: str, request: Request, uid: str = Depends(
             for pinned_url, pin_kwargs in pinned_targets:
                 try:
                     async with get_webhook_semaphore():
+                        await check_delivery(uid, event_type='app_setup')
                         res = await client.get(
                             pinned_url,
                             headers=pin_kwargs['headers'],
@@ -2965,6 +3010,10 @@ async def enable_app_endpoint(app_id: str, request: Request, uid: str = Depends(
                             follow_redirects=False,
                         )
                     break
+                except (DeliveryBlocked, DeliveryCheckUnavailable):
+                    raise HTTPException(
+                        status_code=503, detail='App setup is temporarily unavailable. Please try again shortly.'
+                    ) from None
                 except (UnsafeWebhookURLError, httpx.InvalidURL):
                     # InvalidURL: a malformed developer URL that survived pinning (e.g. illegal
                     # characters in the path) must not 500 — it is an app misconfiguration,
@@ -3016,7 +3065,13 @@ async def enable_app_endpoint(app_id: str, request: Request, uid: str = Depends(
     counted = bool(
         app.approved and not app.private and app.uid != uid and not await run_blocking(db_executor, is_tester, uid)
     )
-    await run_blocking(db_executor, enable_app, uid, app_id, counted)
+    access = requested_access(app.model_dump(mode='json'))
+    review = request.headers.get('X-App-Access-Review')
+    if review is not None and review != json.dumps(sorted(access)):
+        raise HTTPException(status_code=409, detail='App access changed. Reopen the app and try again.')
+    saved = await run_blocking(db_executor, enable_app, uid, app_id, counted, access, review is not None)
+    if review is not None and not saved:
+        raise HTTPException(status_code=409, detail='App is no longer installed.')
     record_product_event('app_enabled', request=request, op='enable')
     return {'status': 'ok'}
 

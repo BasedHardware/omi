@@ -53,11 +53,11 @@ class _NameWidgetState extends State<NameWidget> {
 
   bool get _canContinue => nameController.text.trim().isNotEmpty;
 
-  void _submit() {
+  void _submit({bool fromKeyboard = false}) {
     if (!_canContinue) return;
+    if (fromKeyboard) OmiHaptics.medium();
     FocusManager.instance.primaryFocus?.unfocus();
     AuthService.instance.updateGivenName(nameController.text.trim());
-    OmiHaptics.selection();
     widget.goNext();
   }
 
@@ -74,7 +74,7 @@ class _NameWidgetState extends State<NameWidget> {
               cursorColor: OmiFresh.blue,
               textCapitalization: TextCapitalization.words,
               textInputAction: TextInputAction.done,
-              onSubmitted: (_) => _submit(),
+              onSubmitted: (_) => _submit(fromKeyboard: true),
               decoration: InputDecoration(
                 hintText: context.l10n.enterYourName,
                 hintStyle: OmiFresh.speech.copyWith(color: OmiFresh.faint),
@@ -95,6 +95,7 @@ class _NameWidgetState extends State<NameWidget> {
             label: context.l10n.continueButton,
             expand: true,
             maxLines: null,
+            haptic: OmiHaptic.medium,
             onPressed: _canContinue ? _submit : null,
           ),
         ],
@@ -124,7 +125,7 @@ class _NameWidgetState extends State<NameWidget> {
               textAlign: TextAlign.center,
               textCapitalization: TextCapitalization.words,
               textInputAction: TextInputAction.done,
-              onSubmitted: (_) => _submit(),
+              onSubmitted: (_) => _submit(fromKeyboard: true),
               decoration: InputDecoration(
                 hintText: context.l10n.enterYourName,
                 hintStyle: OmiType.body.copyWith(color: OmiColors.textTertiary),
@@ -143,6 +144,7 @@ class _NameWidgetState extends State<NameWidget> {
             key: const Key('onboarding_name_continue'),
             label: context.l10n.continueButton,
             expand: true,
+            haptic: OmiHaptic.medium,
             onPressed: _canContinue ? _submit : null,
           ),
         ],

@@ -198,6 +198,8 @@ def test_compute_trial_conversion_daily_filters_long_canceled_and_marketplace():
     assert r10['credited_trial_share'] == pytest.approx(2 / 3, abs=1e-5)
     assert r10['conversion_rate_month'] == pytest.approx(0.5)
     assert r10['conversion_rate_year'] == pytest.approx(0.25)
+    assert r10['conversion_rate_month_organic'] == pytest.approx(0.5)
+    assert r10['conversion_rate_year_organic'] == pytest.approx(0.25)
     assert r10['trial_conversion_rate'] == pytest.approx(0.375)
     # Expected MRR = $20 * 0.5 + $5 * 0.25 = $11.25/mo -> / 30.44 = $0.369579/d
     assert r10['trial_credit_usd_day'] == pytest.approx(11.25 / 30.44, abs=1e-4)
@@ -246,14 +248,14 @@ def test_update_plan_revenue_trials_loads_stage_and_updates(tmp_path, monkeypatc
     )
     assert ensured == ['plan_revenue_daily']
     assert res == {'plan_revenue_daily_trials': 1}
-    create, load_call, trials, prepaid = bq_calls
+    create, load_call, trials, prepaid, intervals = bq_calls
     assert load_call[0][:3] == ['load', '--source_format=NEWLINE_DELIMITED_JSON', '--noautodetect']
     ref = load_call[0][3]
     stage = ref.replace(':', '.', 1)
     assert stage.startswith('based-hardware.omi_finops._stage_trial_conv_')
     assert create[1].startswith(f'CREATE TABLE `{stage}` (`date` DATE, ')
     assert 'expiration_timestamp = TIMESTAMP_ADD(CURRENT_TIMESTAMP(), INTERVAL 24 HOUR)' in create[1]
-    assert all(f'FROM `{stage}` AS s' in call[1] for call in (trials, prepaid))
+    assert all(f'FROM `{stage}` AS s' in call[1] for call in (trials, prepaid, intervals))
     assert 'UPDATE `based-hardware.omi_finops.plan_revenue_daily` AS t' in trials[1]
     assert 'SET standard_trialing_subs = s.standard_trialing_subs' in trials[1]
     # Fill-only: a settled day keeps the credit written beside its own mrr_usd (audit F1).
@@ -262,6 +264,12 @@ def test_update_plan_revenue_trials_loads_stage_and_updates(tmp_path, monkeypatc
     assert 'SET prepaid_revenue_usd_day = s.prepaid_revenue_usd_day' in prepaid[1]
     assert 't.trial_credit_organic_delta_usd_day IS NULL' in prepaid[1]
     assert 'trial_credit_usd_day =' not in prepaid[1]
+    # Organic interval rates fill independently without touching trial_credit_usd_day or MRR.
+    assert 'COALESCE(t.conversion_rate_month_organic, s.conversion_rate_month_organic)' in intervals[1]
+    assert 'COALESCE(t.conversion_rate_year_organic, s.conversion_rate_year_organic)' in intervals[1]
+    assert 't.conversion_rate_month_organic IS NULL AND s.conversion_rate_month_organic IS NOT NULL' in intervals[1]
+    assert 'trial_credit_usd_day =' not in intervals[1]
+    assert 'mrr_usd' not in intervals[1]
     assert [cmd[-4:] for cmd in removed] == [['rm', '-f', '-t', ref]]
 
 
@@ -728,6 +736,9 @@ def test_organic_cohort_and_credit_exclude_prepaid_and_full_coupons():
     assert row['cohort_trials'] == 9
     assert row['trial_conversion_rate'] == pytest.approx(2 / 9)
     assert row['trial_conversion_rate_organic'] == pytest.approx(0.5)
+    # Only annual organic cohort trials existed; monthly organic rate stays None (no blended fallback).
+    assert row['conversion_rate_month_organic'] is None
+    assert row['conversion_rate_year_organic'] == pytest.approx(0.5)
     # Published credit: both current trials at the headline rate. Organic: only t_org, at 50%.
     credit = 2 * (269.91 / 12) * (2 / 9) / 30.44
     organic = (269.91 / 12) * 0.5 / 30.44
@@ -756,8 +767,44 @@ def test_margin_daily_view_adds_the_profit_basis_beside_the_headline():
     # The cohort delta applies to the published credit and never drives it below zero.
     assert 'GREATEST(0, revenue.trial_credit_usd_day + revenue.trial_credit_organic_delta_usd_day)' in ddl
     cols = dict(loader.SCHEMAS['plan_revenue_daily'])
-    for col in loader.PREPAID_BASIS_COLUMNS:
+    for col in (*loader.PREPAID_BASIS_COLUMNS, *loader.ORGANIC_INTERVAL_COLUMNS):
         assert cols[col] == 'FLOAT64'
+
+
+def test_preserve_existing_plan_trials_keeps_organic_interval_rates_on_legacy_artifact():
+    loader = load('load_bigquery')
+    plan_rows = [
+        {
+            'date': '2026-12-20',
+            'plan': 'unlimited_v2',
+            'mrr_usd': 50000.0,
+            'standard_trialing_subs': 500,
+            'long_trialing_subs': 80,
+            'trial_conversion_rate': 0.44,
+            'trial_credit_usd_day': 260.0,
+            'conversion_rate_month_organic': None,
+            'conversion_rate_year_organic': None,
+        }
+    ]
+    prior = json.dumps(
+        [
+            {
+                'date': '2026-12-20',
+                'standard_trialing_subs': '490',
+                'long_trialing_subs': '75',
+                'trial_conversion_rate': '0.43',
+                'trial_credit_usd_day': '255.0',
+                'conversion_rate_month_organic': '0.56',
+                'conversion_rate_year_organic': '0.48',
+            }
+        ]
+    )
+    merged = loader.preserve_existing_plan_trials(plan_rows, ['2026-12-20'], lambda args, stdin=None: prior)
+    # Existing non-NULL trial columns stay from the new artifact; missing organic interval columns preserve prior values.
+    assert merged[0]['standard_trialing_subs'] == 500
+    assert merged[0]['trial_credit_usd_day'] == pytest.approx(260.0)
+    assert merged[0]['conversion_rate_month_organic'] == pytest.approx(0.56)
+    assert merged[0]['conversion_rate_year_organic'] == pytest.approx(0.48)
 
 
 def test_bracketed_gap_is_estimated_per_plan_without_counts():

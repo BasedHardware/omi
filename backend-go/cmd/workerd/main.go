@@ -39,6 +39,15 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, logger *slog.Logger) error {
+	if len(args) > 0 && (args[0] == "recording-import" || args[0] == "repair-10783") {
+		return recordingMaintenance(ctx, args, os.LookupEnv, os.Stdout)
+	}
+	if len(args) == 1 && args[0] == "recording-replay" {
+		return recordingReplay(ctx, os.LookupEnv, os.Stdin, os.Stdout)
+	}
+	if len(args) > 0 && args[0] == "owe-audio" {
+		return runOweAudio(ctx, args[1:], os.LookupEnv, os.Stdout)
+	}
 	if len(args) > 0 && args[0] == "summary-cohort" {
 		return runSummaryCohort(ctx, args[1:], os.LookupEnv, os.Stdout)
 	}
@@ -50,8 +59,12 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 	}
 	migrate := len(args) == 1 && args[0] == "migrate"
 	if len(args) != 0 && !migrate {
-		return errors.New("usage: workerd [migrate|migration-plan|migrate-additive|preflight|summary-cohort <S>]")
+		return errors.New("usage: workerd [migrate|migration-plan|migrate-additive|preflight|recording-replay|owe-audio [options]|summary-cohort <S>]")
 	}
+	return startWorkerd(ctx, logger, migrate)
+}
+
+func startWorkerd(ctx context.Context, logger *slog.Logger, migrate bool) error {
 	cfg, err := readConfig(os.LookupEnv, migrate)
 	if err != nil {
 		return err
