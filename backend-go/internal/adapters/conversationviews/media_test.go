@@ -135,7 +135,7 @@ func TestRecordingDeniesPartialOrDeletedAudio(t *testing.T) {
 		}
 	}
 	seedDetail(t, b, "note", map[string]any{"recording": true})
-	if found, err := s.Recording(t.Context(), call, "note"); found || err != nil {
+	if found, err := s.Recording(t.Context(), call, "note"); found || !errors.Is(err, ErrUnsupported) {
 		t.Fatalf("no bucket: %t %v", found, err)
 	}
 }
