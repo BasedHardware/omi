@@ -84,7 +84,6 @@ void main() {
     await sync.walReady;
     await sync.onAudioCodecChanged(BleAudioCodec.opus);
     sync.setDeviceInfo('phone-mic', 'Phone');
-    sync.setActiveRecordingSessionId('recording');
     return sync;
   }
 
@@ -118,11 +117,10 @@ void main() {
     expect(sync.reviewMonoSend(frame, accepted: true), MonoDeferral.missingRecordingGeneration);
   });
 
-  test('restart and retry reconstruct the same intervals without granting cleanup', () async {
+  test('idle restart and another active recording preserve the original mono inputs', () async {
     final sync = await open();
-    for (var i = 0; i < 11; i++) {
-      capture(sync, i);
-    }
+    sync.setActiveRecordingSessionId('recording');
+    final frames = List.generate(11, (i) => capture(sync, i));
     await sync.stop();
     Future<List<LocalMonoInput>> recover(LocalWalSyncImpl ledger) async {
       final row = ledger.testWals.single;
@@ -130,6 +128,14 @@ void main() {
       final generation = ledger.sessionGeneration;
       final inputs = ledger.reviewCommittedMono(row, bytes, generation: generation);
       expect(inputs, hasLength(11));
+      expect(row.recordingSessionId, 'recording');
+      for (final frame in frames) {
+        expect(ledger.reviewMonoSend(frame, accepted: true),
+            identical(ledger, sync) ? MonoDeferral.missingRecordingGeneration : MonoDeferral.pendingCommit);
+      }
+      expect(row.custodyDigest, isNull);
+      expect(row.status, isNot(WalStatus.synced));
+      expect(row.syncedAt, 0);
       expect(row.needsAudioProofForCleanup, isTrue);
       expect(row.audioEvidence, isNot(WalAudioEvidence.serverAudio));
       expect(ledger.reviewCommittedMono(row, bytes, generation: generation + 1), isNull);
@@ -141,13 +147,17 @@ void main() {
     final first = await recover(sync);
     final resumed = await open();
     addTearDown(resumed.stop);
-    final again = await recover(resumed);
-    final retry = await recover(resumed);
-    expect({...first.map((e) => e.key), ...again.map((e) => e.key), ...retry.map((e) => e.key)}, hasLength(11));
-    for (var i = 0; i < 11; i++) {
-      expect(again[i].key, first[i].key);
-      expect(again[i].packetDigest, first[i].packetDigest);
-      expect((again[i].channel, again[i].startSample, again[i].endSample), (1, i * 160, (i + 1) * 160));
+    final idle = await recover(resumed);
+    resumed.setActiveRecordingSessionId('another-recording');
+    final duringCapture = await recover(resumed);
+    expect(first.map((e) => e.key).toSet(), hasLength(11));
+    for (final recovered in [idle, duringCapture]) {
+      for (var i = 0; i < 11; i++) {
+        final input = recovered[i];
+        expect(input.key, first[i].key);
+        expect(input.packetDigest, first[i].packetDigest);
+        expect((input.channel, input.startSample, input.endSample), (1, i * 160, (i + 1) * 160));
+      }
     }
     final row = resumed.testWals.single;
     final bytes = await File('${tempDir.path}/${row.filePath}').readAsBytes();

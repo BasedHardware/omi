@@ -47,6 +47,7 @@ extension MonoInputReview on LocalWalSyncImpl {
         wal.audioReclaimed ||
         wal.playbackCopy ||
         _discardedRecordingSessionIds.contains(wal.recordingSessionId)) return null;
+    // Idle launch and a later capture both leave this row bound to its original recording.
     final recording = wal.recordingSessionId;
     final root = wal.captureRoot;
     final first = wal.sourceFrameStart;
@@ -55,7 +56,6 @@ extension MonoInputReview on LocalWalSyncImpl {
     final start = mic ? wal.micSampleStart : null;
     if (recording == null ||
         recording.isEmpty ||
-        recording != _activeRecordingSessionId ||
         root == null ||
         root.isEmpty ||
         first == null ||
