@@ -8,7 +8,7 @@ import pytest
 from config.batch_pipeline_providers import ProviderConfig
 from diarizer import batch_pipeline_startup as startup
 from diarizer.batch_pipeline import PipelineWorker
-from diarizer.cohere2_words import Cohere2Words, LANGUAGES
+from diarizer.cohere2_words import Cohere2Words, LANGUAGES, MODEL, REVISION
 from utils.batch_pipeline.cohere_text import alignment_text
 from utils.batch_pipeline.contracts import Priority, WorkItem, WorkResult
 from utils.batch_pipeline.word_validation import BatchValidationError, ValidationReason
@@ -124,3 +124,26 @@ def test_silent_ctc_character_loss_is_rejected():
     row = dict(text='测试', chunks=[{'text': '试', 'timestamp': (0, 1)}], alignment_error=None, unaligned_words=[])
     (result,) = adapter([row]).transcribe_batch([[0]])
     assert isinstance(result, BatchValidationError) and result.reason == 'word_clock'
+
+
+@pytest.mark.parametrize('blank', [14964, 13764])
+def test_offline_snapshot_requires_alignment_tokenizer(monkeypatch, blank):
+    hub, transformers = Mock(), Mock()
+    hub.snapshot_download.return_value = '/cache/model'
+    processor = transformers.AutoProcessor.from_pretrained.return_value
+    processor.alignment_tokenizer.convert_tokens_to_ids.return_value = blank
+    monkeypatch.setattr(
+        'diarizer.cohere2_words.import_module', {'huggingface_hub': hub, 'transformers': transformers}.__getitem__
+    )
+    torch = Mock()
+    if blank == 13764:
+        with pytest.raises(ValueError, match='alignment tokenizer'):
+            Cohere2Words.load(torch, 'cuda:0')
+        transformers.AutoModelForSpeechSeq2Seq.from_pretrained.assert_not_called()
+    else:
+        Cohere2Words.load(torch, 'cuda:0')
+        transformers.AutoModelForSpeechSeq2Seq.from_pretrained.assert_called_once_with(
+            '/cache/model', dtype=torch.bfloat16, attn_implementation='sdpa'
+        )
+    hub.snapshot_download.assert_called_once_with(MODEL, revision=REVISION, local_files_only=True)
+    transformers.AutoProcessor.from_pretrained.assert_called_once_with('/cache/model')

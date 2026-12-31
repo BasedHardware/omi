@@ -21,7 +21,10 @@ Replay preserves production admission and serving settings.
 
 The dedicated worker reads `BATCH_PIPELINE_WORDS_PROVIDER` (default `parakeet`).
 For isolated Cohere qualification use `cohere2`, a BF16 CUDA image with Transformers 5.27.1,
-and disable Parakeet phrase boosting. The worker accepts speech only for a frozen
+torch and torchaudio 2.8.0, pyannote-audio 4.0.3 and pydub 0.25.1. Disable
+Parakeet phrase boosting. Prewarm the full pinned Cohere snapshot, including
+the alignment_tokenizer directory, before startup. The offline loader rejects
+a decoder tokenizer substituted for the CTC vocabulary. The worker accepts speech only for a frozen
 `ja`, `ko`, `zh`, `ar` or `vi` route. Auto decoding preserves language switches.
 Zero sample-rounded VAD speech never reaches the recognizer. Positive speech with
 missing or incomplete word alignment cannot publish a partial transcript.

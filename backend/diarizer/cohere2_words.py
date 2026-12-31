@@ -29,9 +29,16 @@ class Cohere2Words:
     def load(cls, torch, device):
         # Only the dedicated image has the cohere_asr_v2 Transformers runtime.
         transformers = import_module('transformers')
-        processor = transformers.AutoProcessor.from_pretrained(MODEL, revision=REVISION)
+        # Offline lookup by Hub ID can silently substitute the decoder tokenizer
+        # for alignment_tokenizer/. Resolve both from the same prewarmed snapshot.
+        hub = import_module('huggingface_hub')
+        snapshot = hub.snapshot_download(MODEL, revision=REVISION, local_files_only=True)
+        processor = transformers.AutoProcessor.from_pretrained(snapshot)
+        blank = processor.alignment_tokenizer.convert_tokens_to_ids(processor.word_start_token)
+        if blank != 14964:  # Last class of this revision's 14965-way CTC head.
+            raise ValueError('Cohere alignment tokenizer does not match the pinned CTC head')
         model = transformers.AutoModelForSpeechSeq2Seq.from_pretrained(
-            MODEL, revision=REVISION, dtype=torch.bfloat16, attn_implementation='sdpa'
+            snapshot, dtype=torch.bfloat16, attn_implementation='sdpa'
         )
         return cls(model.to(device).eval(), processor, torch)
 
