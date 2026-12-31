@@ -78,6 +78,11 @@ def deletions(before, after, *, retired=frozenset(), declared=None, readers=lamb
     if declared is None:
         declared = {key for env in current.values() for key in env}
     for (kind, service), env in environments(before).items():
+        # The stale-value guard protects a workload that remains deployable. A
+        # deleted Cloud Run job is a workload removal, so its old env map is not
+        # a per-key pin edit. Keep rejecting a same-name move to another type.
+        if kind == 'jobs' and not any(name == service for _, name in current):
+            continue
         for key in env.keys() - current.get((kind, service), {}).keys():
             value = env[key]
             if (

@@ -436,6 +436,50 @@ def test_scheduler_cli_parses_unfiltered_and_multiple_job_selections_without_io(
     assert selected.jobs == ["app-review-config-sweep-hourly", "dream-agent-sweep-hourly"]
 
 
+def test_production_dispatch_of_development_only_job_is_rejected_before_auth(monkeypatch, capsys):
+    def auth_must_not_run(*_args, **_kwargs):
+        raise AssertionError("authentication ran before scheduler scope validation")
+
+    monkeypatch.setattr(reconcile.subprocess, "run", auth_must_not_run)
+    result = reconcile.main(
+        [
+            "--environment",
+            "prod",
+            "--project",
+            "based-hardware",
+            "--apply",
+            "--jobs",
+            "frame-request-retention-hourly",
+            "--gcloud-auth",
+        ]
+    )
+
+    assert result == 2
+    assert "jobs are not declared for prod: frame-request-retention-hourly" in capsys.readouterr().err
+
+
+def test_frame_retention_deploy_workflow_is_fixed_to_development():
+    root = Path(__file__).resolve().parents[3]
+    workflow_path = root / ".github/workflows/gcp_frame_request_retention_job.yml"
+    workflow_text = workflow_path.read_text(encoding="utf-8")
+    workflow = yaml.load(workflow_text, Loader=yaml.BaseLoader)
+    runtime = yaml.safe_load((root / "backend/deploy/runtime_env.yaml").read_text(encoding="utf-8"))
+
+    assert set(workflow["on"]) == {"workflow_dispatch"}
+    assert set(workflow["on"]["workflow_dispatch"]["inputs"]) == {"release_sha"}
+    assert workflow["jobs"]["deploy"]["environment"] == "development"
+    assert "workloadIdentityPools/omi-gha-deploy-dev/providers/github" in workflow_text
+    assert "omi-ci-deployer-dev@based-hardware-dev.iam.gserviceaccount.com" in workflow_text
+    assert "gcr.io/based-hardware-dev/" in workflow_text
+    assert "omi-ci-deployer@based-hardware.iam.gserviceaccount.com" not in workflow_text
+    assert "${{ vars.ENV }}" not in workflow_text
+    assert "${{ vars.GCP_PROJECT_ID }}" not in workflow_text
+
+    for environment, expected in (("dev", True), ("prod", False)):
+        jobs = runtime["environments"][environment]["cloud_run"].get("jobs", {})
+        assert ("frame-request-retention-job" in jobs) is expected
+
+
 def test_notifications_cadence_covers_every_local_hour_boundary():
     manifest = reconcile.load_manifest()
     job = next(

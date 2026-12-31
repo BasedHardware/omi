@@ -72,8 +72,8 @@ def test_conversation_frame_read_rejects_missing_conversation(monkeypatch):
         conversation_frame_evidence.read_conversation_frame("uid-1", "conv-1", "photo-1")
 
 
-def test_conversation_frame_deletion_outboxes_before_metadata_and_retries_failed_pixels(monkeypatch):
-    from utils.other import lake_wipe
+def test_conversation_frame_deletion_keeps_metadata_when_pixel_cleanup_fails(monkeypatch):
+    from utils.other import lake_wipe, object_lake
 
     monkeypatch.setattr(lake_wipe, 'purge_conversation_lake_objects', lambda *args: None)
     monkeypatch.setattr(
@@ -111,20 +111,25 @@ def test_conversation_frame_deletion_outboxes_before_metadata_and_retries_failed
     )
     monkeypatch.setattr(
         conversation_frame_evidence.frame_requests_db,
+        "acknowledge_conversation_frame_storage_cleanup",
+        lambda uid, sid: events.append(("storage-ack", uid, sid)),
+    )
+    monkeypatch.setattr(
+        conversation_frame_evidence.frame_requests_db,
         "delete_frame_requests_for_conversation",
         lambda uid, cid: events.append(("request-metadata", uid, cid)),
     )
 
-    conversation_frame_evidence.delete_conversation_and_frame_evidence(
-        "uid-1", "conv-1", delete_conversation=lambda uid, cid: events.append(("conversation", uid, cid))
-    )
+    with pytest.raises(object_lake.LakeFetchError, match="Frame evidence storage deletion is unavailable"):
+        conversation_frame_evidence.delete_conversation_and_frame_evidence(
+            "uid-1", "conv-1", delete_conversation=lambda uid, cid: events.append(("conversation", uid, cid))
+        )
 
     assert events == [
         ("outbox", "uid-1", "conv-1", ["permanent/photo", "temporary/request"]),
-        ("conversation", "uid-1", "conv-1"),
         ("pixels", "uid-1", ["permanent/photo"]),
         ("ack", "uid-1", "conv-1", "permanent/photo"),
-        ("request-metadata", "uid-1", "conv-1"),
+        ("storage-ack", "uid-1", "permanent/photo"),
     ]
 
 

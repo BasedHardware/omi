@@ -19,6 +19,7 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 from database.frame_requests import (
     acknowledge_frame_storage_cleanup,
     attach_frame_request_to_conversation,
+    delete_frame_requests_for_conversation,
     enqueue_frame_request,
     get_frame_request,
     list_pending_frame_requests,
@@ -51,6 +52,33 @@ from utils.retrieval.frame_request_storage import (
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+
+
+async def _cleanup_rejected_promotion(
+    uid: str,
+    conversation_id: str,
+    permanent_storage_id: str,
+    temporary_storage_id: str,
+    *,
+    include_temporary: bool,
+    remove_request_rows: bool,
+) -> None:
+    """Delete rejected promotion bytes before acknowledging their durable receipts."""
+
+    storage_ids = [permanent_storage_id]
+    if include_temporary and temporary_storage_id not in storage_ids:
+        storage_ids.append(temporary_storage_id)
+    try:
+        for storage_id in storage_ids:
+            await run_blocking(storage_executor, delete_frame_request_pixels, uid, storage_id)
+        for storage_id in storage_ids:
+            await run_blocking(db_executor, acknowledge_frame_storage_cleanup, uid, storage_id)
+        if remove_request_rows:
+            await run_blocking(db_executor, delete_frame_requests_for_conversation, uid, conversation_id)
+    except Exception as error:
+        # The receipt and (for conversation deletion) request row remain until
+        # a retry of this request path completes every delete and acknowledgement.
+        raise HTTPException(status_code=503, detail="frame_request_storage_cleanup_unavailable") from error
 
 
 def _sanitize_frame_request_error(exc: Exception, fallback: str) -> str:
@@ -513,13 +541,23 @@ async def promote_frame_request(
         if existing.state != FrameRequestState.uploaded or not existing.storage_id:
             raise ValueError("only uploaded frame requests may be promoted")
         permanent_storage_id = f"{PERMANENT_STORAGE_PREFIX}{request_id.removeprefix('frame-')}"
-        await run_blocking(
+        copy_reserved = await run_blocking(
             db_executor,
             reserve_frame_promotion_copy,
             uid,
             request_id,
             permanent_storage_id,
         )
+        if not copy_reserved:
+            await _cleanup_rejected_promotion(
+                uid,
+                promotion.conversation_id,
+                permanent_storage_id,
+                existing.storage_id,
+                include_temporary=True,
+                remove_request_rows=True,
+            )
+            raise KeyError("conversation not found")
         await run_blocking(
             storage_executor,
             copy_frame_request_pixels_to_permanent,
@@ -537,16 +575,31 @@ async def promote_frame_request(
         # The frame row, photo metadata, and one-keyframe invariant are one
         # Firestore transaction. This makes concurrent promotion idempotent:
         # one caller wins and the retry observes the committed attached row.
-        frame_request = await run_blocking(
-            db_executor,
-            attach_frame_request_to_conversation,
-            uid,
-            request_id,
-            device_id=promotion.device_id,
-            account_generation=promotion.account_generation,
-            conversation_id=promotion.conversation_id,
-            permanent_storage_id=permanent_storage_id,
-        )
+        try:
+            frame_request = await run_blocking(
+                db_executor,
+                attach_frame_request_to_conversation,
+                uid,
+                request_id,
+                device_id=promotion.device_id,
+                account_generation=promotion.account_generation,
+                conversation_id=promotion.conversation_id,
+                permanent_storage_id=permanent_storage_id,
+            )
+        except (KeyError, ValueError) as error:
+            # These are definitive rejections, unlike an ambiguous transaction
+            # transport error. Keep the receipts until both objects are gone;
+            # a conversation tombstone leaves the request row for a retry.
+            conversation_deleted = isinstance(error, KeyError) and error.args == ("conversation not found",)
+            await _cleanup_rejected_promotion(
+                uid,
+                promotion.conversation_id,
+                permanent_storage_id,
+                existing.storage_id,
+                include_temporary=isinstance(error, KeyError),
+                remove_request_rows=conversation_deleted,
+            )
+            raise
         # The attached row now references the permanent object. Temporary
         # deletion is idempotent; a failure is retried by its durable receipt.
         try:

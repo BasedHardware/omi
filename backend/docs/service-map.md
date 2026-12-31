@@ -105,7 +105,7 @@ backend-sync (main.py, Cloud Run)
   ├── ──────► Cloud Tasks queue `import-jobs` ──► POST /v2/internal/imports/limitless/run (OIDC, workers role)
   └── ──────► Cloud Tasks queue `conversation-finalization` ──► POST /v1/conversation-finalization-jobs/run (OIDC, same service)
 
-Cron jobs: notifications (`modal/job.py`), X sync (`modal/x_connector_sync_job.py`), and frame retention (`modal/frame_request_retention_job.py`).
+Cron jobs: notifications (`modal/job.py`), X sync (`modal/x_connector_sync_job.py`), and frame retention (`modal/frame_request_retention_job.py`; development-only, planned, inactive).
 ```
 
 Dream agent: `docs/runbooks/dream-agent.md`.

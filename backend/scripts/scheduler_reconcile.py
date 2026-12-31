@@ -34,6 +34,30 @@ def _mapping(value: Any) -> Mapping[str, Any]:
     return value if isinstance(value, Mapping) else {}
 
 
+def _select_environment_jobs(
+    manifest: Mapping[str, Any],
+    environment: str,
+    project_override: str,
+    selected_jobs: set[str] | None,
+) -> tuple[Mapping[str, Any], list[Mapping[str, Any]]]:
+    environments = _mapping(manifest.get("environments"))
+    config = _mapping(environments.get(environment))
+    if not config:
+        raise ReconcileError(f"environment {environment!r} is not declared")
+    project = config.get("project")
+    if not isinstance(project, str) or project_override != project:
+        raise ReconcileError(f"project mismatch: manifest requires {project}; received {project_override}")
+    declared_jobs = config.get("jobs")
+    if not isinstance(declared_jobs, list):
+        raise ReconcileError(f"{environment}: jobs must be a list")
+    jobs = [job for job in declared_jobs if selected_jobs is None or job["name"] in selected_jobs]
+    selected_names = {job["name"] for job in jobs}
+    if selected_jobs is not None and selected_names != selected_jobs:
+        missing = sorted(selected_jobs - selected_names)
+        raise ReconcileError(f"jobs are not declared for {environment}: {', '.join(missing)}")
+    return config, jobs
+
+
 def load_manifest(path: Path = MANIFEST) -> Mapping[str, Any]:
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     if not isinstance(data, Mapping) or data.get("version") != 1:
@@ -238,18 +262,8 @@ def reconcile(
     selected_jobs: set[str] | None = None,
     include_unlisted: bool = True,
 ) -> tuple[list[str], list[str]]:
-    environments = _mapping(manifest.get("environments"))
-    config = _mapping(environments.get(environment))
-    if not config:
-        raise ReconcileError(f"environment {environment!r} is not declared")
-    project = config.get("project")
-    if not isinstance(project, str) or project_override != project:
-        raise ReconcileError(f"project mismatch: manifest requires {project}; received {project_override}")
-    jobs = [job for job in config["jobs"] if selected_jobs is None or job["name"] in selected_jobs]
-    selected_names = {job["name"] for job in jobs}
-    if selected_jobs is not None and selected_names != selected_jobs:
-        missing = sorted(selected_jobs - selected_names)
-        raise ReconcileError(f"jobs are not declared for {environment}: {', '.join(missing)}")
+    config, jobs = _select_environment_jobs(manifest, environment, project_override, selected_jobs)
+    project = config["project"]
 
     differences: list[str] = []
     messages: list[str] = []
@@ -328,6 +342,14 @@ def _parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
+        manifest = load_manifest(args.manifest)
+        _select_environment_jobs(
+            manifest,
+            args.environment,
+            args.project,
+            set(args.jobs) if args.jobs else None,
+        )
+
         from google.auth import default
         from google.auth.transport.requests import AuthorizedSession
         from google.oauth2.credentials import Credentials
@@ -345,7 +367,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         else:
             credentials, _ = default(scopes=["https://www.googleapis.com/auth/cloud-platform"])
         session = AuthorizedSession(credentials)
-        manifest = load_manifest(args.manifest)
         differences, messages = reconcile(
             session,
             manifest,
