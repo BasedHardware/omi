@@ -12342,7 +12342,7 @@
     "firstMemoryFreeTalkTitle": "ספרו ל-Omi על השבוע שלכם",
     "onTheWayMovingFromOmi": "מעביר את השמע מה-Omi שלכם לטלפון הזה. השיחות מתמלאות כשהשמע מגיע.",
     "pairingConnectFailed": "החיבור נכשל. בדוק שהנורה אדומה ושהמכשיר ליד הטלפון שלך, או בחר מכשיר אחר.",
-    "permissionPrimingLocationBody": "Omi מתעד איפה כל שיחה התקיימה, כדי שתוכלו למצוא אותה בהמשך לפי המקום. אפשר לשנות זאת בכל עת בהגדרות.",
+    "permissionPrimingLocationBody": "Omi משתמש במיקום שלך כדי לציין היכן התקיימו שיחות ולתת תשובות מקומיות בצ'אט (כמו מזג אוויר ומקומות בסביבה) באמצעות AI וחיפוש באינטרנט. אפשר לשנות זאת בכל עת בהגדרות.",
     "deviceOnboardingEndConversationSaved": "נשמר. שיחה חדשה התחילה.",
     "permissionPrimingNotificationsCta": "אישור התראות",
     "localAudioKeepUntilDeleted": "עד שתמחקו אותו",
@@ -13026,5 +13026,7 @@
     "batteryFirstChargeReliableValue": "כ־20–30 דקות על המטען",
     "batteryFirstChargeFullLabel": "טעינה מלאה",
     "batteryFirstChargeFullValue": "כ־45–60 דקות",
-    "batteryFirstChargeUnplugTip": "בזמן טעינה, ייתכן שהקריאה תישאר מוסתרת עד שתוציא לרגע את ה־Omi מהמטען."
+    "batteryFirstChargeUnplugTip": "בזמן טעינה, ייתכן שהקריאה תישאר מוסתרת עד שתוציא לרגע את ה־Omi מהמטען.",
+    "useLocationInChat": "שימוש במיקום בצ'אט",
+    "useLocationInChatDesc": "שתף את המיקום שלך עם הצ'אט של Omi ועם חיפוש באינטרנט כדי לקבל תשובות מקומיות כמו מזג אוויר ומקומות בסביבה."
 }
