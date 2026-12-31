@@ -144,6 +144,7 @@ allowlist before any client opens.
 | developer-goals | 5 | 0 | 0 | 0 | 0 |
 | developer-key-writes | 4 | 0 | 0 | 0 | 0 |
 | developer-keys | 3 | 3 | 3 | 3 | 3 |
+| developer-reads | 4 | 0 | 0 | 0 | 0 |
 | device-diagnostics | 1 | 0 | 0 | 0 | 0 |
 | dream-cohort | 1 | 0 | 0 | 0 | 0 |
 | edge | 16 | 16 | 11 | 16 | 11 |

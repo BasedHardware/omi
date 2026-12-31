@@ -71,10 +71,7 @@ func replayDeveloperRead(t *testing.T, host string, db *redisx.Client, c parityC
 	}
 	allow := func(context.Context, apix.Call, apix.Input) (map[string]string, *apix.Error) { return nil, nil }
 	fences := developer.Fences{Cutover: allow, Directory: allow, DailyCap: allow}
-	limits := func(ctx context.Context, _ apix.Call, l apix.RateLimit, key string) (apix.Count, error) {
-		return redisLimiter{db}.Take(ctx, l, key)
-	}
-	unit := developer.Reads(devapistore.New(docs, fixed, 0), limits, fences)
+	unit := developer.Reads(devapistore.New(docs, fixed, 0), fences)
 	auth := make(apix.Authenticators)
 	auth[apix.AuthDevAPIKey] = verify
 	kit := apitest.Open(t, unit, apitest.Deps{Gate: markerGate{docs}, Limiter: redisLimiter{db}, Clock: fixed, Auth: auth})
