@@ -13,6 +13,7 @@ import 'package:omi/gen/assets.gen.dart';
 import 'package:omi/pages/capture/connect.dart';
 import 'package:omi/providers/auth_provider.dart';
 import 'package:omi/ui/ui.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
 class AuthComponent extends StatefulWidget {
@@ -194,7 +195,7 @@ class _AuthComponentState extends State<AuthComponent> {
             foregroundColor: OmiFresh.onNight,
             minimumSize: const Size.fromHeight(kMinInteractiveDimension),
           ),
-          onPressed: () => unawaited(openOmiStoreFor(context)),
+          onPressed: () => unawaited(openOmiStoreFor(context, source: GetOmiDeviceClickedSource.authScreen)),
           child: Text(
             context.l10n.freshNoOmiGetOne,
             textAlign: TextAlign.center,

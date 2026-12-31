@@ -693,6 +693,18 @@ def delete_cached_signed_url(blob_path: str) -> None:
     r.delete(f'urls:{blob_path}')
 
 
+_GEOLOCATION_TTL_SECONDS = 30 * 60
+
+
+def refresh_user_geolocation_ttl(uid: str) -> None:
+    """Keep the original capture intact, even if renewal fails."""
+    key = f'users:{uid}:geolocation'
+    try:
+        request_deadline_redis_client().expire(key, _GEOLOCATION_TTL_SECONDS)
+    except Exception as exc:
+        _record_cache_write_skipped(key, _cache_write_fail_open_reason(exc) or 'unknown')
+
+
 def cache_user_geolocation(uid: str, geolocation: Dict[str, Any]) -> None:
     # Unset optional fields are dropped rather than serialized as JSON ``null``.
     # This key is written by the API tier and read by pusher, which deploys on its
@@ -707,7 +719,7 @@ def cache_user_geolocation(uid: str, geolocation: Dict[str, Any]) -> None:
     _cache_set_fail_open(
         f'users:{uid}:geolocation',
         _serialize_cache_value(present_fields),
-        60 * 30,
+        _GEOLOCATION_TTL_SECONDS,
     )
 
 
@@ -726,13 +738,6 @@ def delete_cached_user_geolocation(uid: str) -> None:
 # DAILY SUMMARY UID LOOKUP
 def store_daily_summary_to_uid(summary_id: str, uid: str) -> None:
     r.set(f'daily-summary:{summary_id}', uid)
-
-
-def get_daily_summary_uid(summary_id: str) -> str:
-    uid = r.get(f'daily-summary:{summary_id}')
-    if not uid:
-        return ''
-    return uid.decode()
 
 
 def remove_daily_summary_to_uid(summary_id: str) -> None:

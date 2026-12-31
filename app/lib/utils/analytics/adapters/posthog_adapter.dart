@@ -59,7 +59,12 @@ class PostHogAnalyticsAdapter
   static bool isDebugEventName(String eventName) =>
       eventName.toLowerCase().split(_tokenSplit).any(_debugTokens.contains);
 
-  bool _debugCapReached(String eventName) {
+  // Upload retries can swamp the debugging sample. Preserve separate evidence for
+  // each failure class and closed server code, inside the existing absolute caps.
+  final Map<(Object?, Object?), int> _uploadFailures = {};
+  int? _uploadDay;
+
+  bool _debugCapReached(String eventName, Map<String, Object>? properties) {
     if (!isDebugEventName(eventName)) return false;
     final hour = _clock().toUtc().millisecondsSinceEpoch ~/ Duration.millisecondsPerHour;
     final day = hour ~/ 24;
@@ -67,6 +72,16 @@ class PostHogAnalyticsAdapter
     if (counts[0] != hour) counts.setAll(0, [hour, 0]);
     if (counts[2] != day) counts.setAll(2, [day, 0]);
     if (counts[1] >= debugEventHourlyCap || counts[3] >= debugEventDailyCap) return true;
+    if (eventName == 'Recording Upload Failed') {
+      if (_uploadDay != day) {
+        _uploadDay = day;
+        _uploadFailures.clear();
+      }
+      final key = (properties?['failure_class'], properties?['server_code']);
+      final seen = _uploadFailures[key] ?? 0;
+      if (seen >= 5) return true;
+      _uploadFailures[key] = seen + 1;
+    }
     counts[1]++;
     counts[3]++;
     return false;
@@ -105,6 +120,8 @@ class PostHogAnalyticsAdapter
 
   void _identityChanged(String? identity, {bool reset = false}) {
     if (!reset && identity == _flagIdentity) return;
+    _debugCounts.clear();
+    _uploadFailures.clear();
     _installFields = null;
     _flagIdentity = identity;
     _identityGeneration++;
@@ -242,7 +259,7 @@ class PostHogAnalyticsAdapter
 
   @override
   void track({required String eventName, Map<String, Object>? properties}) {
-    if (!_initialized || _debugCapReached(eventName)) return;
+    if (!_initialized || _debugCapReached(eventName, properties)) return;
     final masked = _captureProperties(properties);
     _background(() => Posthog().capture(eventName: eventName, properties: _stampAttribution(eventName, masked)));
   }
@@ -251,7 +268,7 @@ class PostHogAnalyticsAdapter
   Future<void> deliver({required String eventName, required Map<String, Object> properties}) {
     if (!_initialized) return Future.error(StateError('Analytics SDK not ready'));
     // A capped debug event is sampled away, not a delivery failure.
-    if (_debugCapReached(eventName)) return Future<void>.value();
+    if (_debugCapReached(eventName, properties)) return Future<void>.value();
     final masked = _captureProperties(properties);
     return _serialize(() => Posthog().capture(eventName: eventName, properties: _stampAttribution(eventName, masked)));
   }
@@ -463,6 +480,8 @@ class PostHogAnalyticsAdapter
 
   @override
   void disable() {
+    _debugCounts.clear();
+    _uploadFailures.clear();
     _identityGeneration++;
     _installFields = null;
     unawaited(_installReferrer?.invokeMethod<Object?>('take').catchError((Object _) => null));

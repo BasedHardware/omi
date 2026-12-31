@@ -5,7 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/onboarding/first_memory/first_memory_step.dart';
-import 'package:omi/pages/onboarding/permissions/onboarding_permissions_panel.dart';
+import 'package:omi/pages/onboarding/permissions/onboarding_permissions_source.dart';
 import 'package:omi/pages/onboarding/permissions/permission_priming_step.dart';
 import 'package:omi/pages/voice_profile/activation_capture.dart';
 import 'package:omi/ui/components/omi_permission_row.dart';
@@ -19,8 +19,6 @@ class _Source implements OnboardingPermissionsSource {
   final bool fails;
   final List<OnboardingPermission> requested = [];
 
-  @override
-  List<OnboardingPermission> get permissions => const [OnboardingPermission.notifications];
   @override
   Future<OmiPermissionStatus> status(OnboardingPermission permission) async => state;
   @override

@@ -210,7 +210,8 @@ from utils.observability.stt_cap_dispatch import (
     record_phone_first_upload,
 )
 from config.firestore_read_levers import lever_enabled
-from utils.transcription_allowance import FIRST_PAIRING_WINDOW_REASON
+from database.firestore_tier_context import capture_subscription
+from utils.transcription_allowance import FIRST_PAIRING_WINDOW_REASON, PAID_RENEWAL_GRACE_REASON, TranscriptionAllowance
 from utils.subscription import (
     TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS,
     has_transcription_credits,
@@ -332,27 +333,35 @@ SESSION_CLAIM_TRAILING_SLACK_SECONDS = 60.0
 
 def _enrolled_upload_allowance(uid: str, scope: str, byok_request: bool = False):
     """Paid plans fall through. Named and full enforce free or missing subscriptions.
-    The phone-first canary also falls through on unknown plans and lookup errors.
+    The phone-first canary also falls through on unknown plans and unresolved pairing history.
     """
     try:
-        subscription = users_db.get_user_valid_subscription(uid, provision=False)
-        plan = getattr(subscription, 'plan', None)
-        plan = getattr(plan, 'value', plan)
-        if scope == 'percent':
-            # BYOK funding is not what the enforced resolver admits (Deepgram no longer serves), so a
-            # percentage user with BYOK keeps today's answer.
+        with capture_subscription(uid) as rows:
+            subscription = users_db.get_user_valid_subscription(uid, provision=False)
+    except Exception:
+        # The stored plan might be renewing. Never turn a failed read into a Free decision.
+        return TranscriptionAllowance('on_device', 0, 'allowance_unavailable')
+    plan = getattr(subscription, 'plan', None)
+    plan = getattr(plan, 'value', plan)
+    if scope == 'percent':
+        # BYOK and unknown plans keep the canary's existing monthly answer.
+        try:
             if plan != 'basic' or byok_request or users_db.is_byok_active(uid):
                 return None
-            allowance = resolve_transcription_allowance(
-                uid, enforce=True, subscription=subscription, provision_subscription=False
-            )
-            return None if allowance.reason in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS else allowance
-        if subscription is not None and plan != 'basic':
+        except Exception:
             return None
-    except Exception:
-        if scope == 'percent':
-            return None
-    return resolve_transcription_allowance(uid, enforce=True)
+    elif subscription is not None and plan != 'basic':
+        return None
+    allowance = resolve_transcription_allowance(
+        uid,
+        enforce=True,
+        subscription=subscription,
+        stored_subscription=rows[-1] if rows else None,
+        provision_subscription=False,
+    )
+    if scope == 'percent' and allowance.reason in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS:
+        return None
+    return allowance
 
 
 router = APIRouter(route_class=MultipartMaxPartSizeRoute, dependencies=[Depends(sync_stage.require_http_stage)])
@@ -1196,7 +1205,9 @@ async def sync_local_files_v2(
         else None
     )
     if gate is not None and (
-        not gate.managed or upload_scope in ('named', 'full') or gate.reason == FIRST_PAIRING_WINDOW_REASON
+        not gate.managed
+        or upload_scope in ('named', 'full')
+        or gate.reason in (FIRST_PAIRING_WINDOW_REASON, PAID_RENEWAL_GRACE_REASON)
     ):
         should_lock = False
         allowance = gate
@@ -1216,7 +1227,7 @@ async def sync_local_files_v2(
             record_cloud_admission_refusal(allowance.reason, '429', upload_scope)
             return JSONResponse(
                 status_code=429,
-                headers={'Retry-After': '86400'},
+                headers={'Retry-After': '14400'},
                 content={
                     'code': 'cloud_admission_refused',
                     'detail': 'Transcription for this plan runs on the phone; local audio was not consumed',

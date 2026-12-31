@@ -16029,7 +16029,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'Omi notiert, wo jede Unterhaltung stattgefunden hat, damit du sie später nach Ort finden kannst. Du kannst das jederzeit in den Einstellungen ändern.';
+      'Omi verwendet Ihren Standort, um festzuhalten, wo Gespräche stattgefunden haben, und um mithilfe von KI und Websuche lokale Antworten im Chat zu geben (z. B. Wetter und Orte in der Nähe). Sie können dies jederzeit in den Einstellungen ändern.';
 
   @override
   String get permissionPrimingLocationCta => 'Standort erlauben';
@@ -16054,6 +16054,15 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get pairingConnected => 'Verbunden';
+
+  @override
+  String get pairingEmptyWake => 'Kein Licht? Drücken Sie einmal Omis Taste. Immer noch aus? Laden Sie es auf.';
+
+  @override
+  String get pairingEmptyBlue => 'Blaues Licht? Trennen Sie Omi von Ihrem anderen Telefon.';
+
+  @override
+  String get pairingEmptyRed => 'Dauerhaftes oder blinkendes rotes Licht? Halten Sie Omi in die Nähe Ihres iPhone.';
 
   @override
   String get pairingClosedCheckLight => 'Kein Licht? Drücke die Taste einmal, um es einzuschalten.';
@@ -18813,4 +18822,11 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String get batteryFirstChargeUnplugTip =>
       'Während des Ladens kann die Anzeige ausgeblendet bleiben, bis Sie Omi kurz vom Ladegerät nehmen.';
+
+  @override
+  String get useLocationInChat => 'Standort im Chat verwenden';
+
+  @override
+  String get useLocationInChatDesc =>
+      'Teilen Sie Ihren Standort mit dem Omi-Chat und der Websuche, um lokale Antworten wie Wetter und Orte in der Nähe zu erhalten.';
 }

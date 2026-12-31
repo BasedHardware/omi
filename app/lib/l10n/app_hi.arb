@@ -4843,6 +4843,9 @@
     "firstMemoryKeepTalking": "बोलते रहें…",
     "permissionPrimingLocationSample": "Sam के साथ कॉफ़ी · डाउनटाउन",
     "firstMemoryListeningPhone": "आपके फ़ोन से सुन रहा है",
+    "pairingEmptyWake": "लाइट नहीं आ रही? Omi का बटन एक बार दबाएं। फिर भी बंद है? इसे चार्ज करें।",
+    "pairingEmptyBlue": "नीली लाइट? Omi को अपने दूसरे फ़ोन से डिसकनेक्ट करें।",
+    "pairingEmptyRed": "लाल लाइट स्थिर है या टिमटिमा रही है? Omi को अपने iPhone के पास रखें।",
     "pairingClosedCheckLight": "कोई लाइट नहीं? इसे चालू करने के लिए बटन एक बार दबाएं।",
     "pairingClosedCheckCharge": "अब भी लाइट नहीं? इसे कुछ मिनट चार्ज करें।",
     "pairingClosedCheckNear": "अपने डिवाइस को फ़ोन के पास रखें, फिर दोबारा कोशिश करें।",
@@ -4859,7 +4862,7 @@
     "localAudioKeepDays": "{days} दिन",
     "permissionPrimingNotificationsSample": "Sam के साथ आपकी बातचीत: भेजने के लिए 3 फ़ॉलो-अप",
     "pairingConnectFailed": "कनेक्ट नहीं हो पाया। जाँचें कि बत्ती लाल है और डिवाइस आपके फ़ोन के पास है, या कोई दूसरा डिवाइस चुनें।",
-    "permissionPrimingLocationBody": "Omi हर बातचीत की जगह नोट करता है, ताकि आप बाद में उसे जगह के आधार पर ढूँढ सकें। आप इसे कभी भी सेटिंग में बदल सकते हैं।",
+    "permissionPrimingLocationBody": "Omi आपकी लोकेशन का उपयोग करके यह नोट करता है कि बातचीत कहाँ हुई, और AI तथा वेब सर्च की मदद से चैट में स्थानीय जवाब (जैसे मौसम और आस-पास की जगहें) देता है। आप इसे कभी भी सेटिंग्स में बदल सकते हैं।",
     "firstMemoryListeningDevice": "आपके Omi से सुन रहा है",
     "deviceOnboardingEndConversationSaved": "सहेजा गया। नई बातचीत शुरू हुई।",
     "permissionPrimingNotificationsCta": "नोटिफ़िकेशन की अनुमति दें",
@@ -5552,5 +5555,7 @@
     "batteryFirstChargeReliableValue": "चार्जर पर लगभग 20–30 मिनट",
     "batteryFirstChargeFullLabel": "पूरा चार्ज",
     "batteryFirstChargeFullValue": "लगभग 45–60 मिनट",
-    "batteryFirstChargeUnplugTip": "चार्ज करते समय, जब तक आप Omi को थोड़ी देर के लिए चार्जर से नहीं निकालते, रीडिंग छिपी रह सकती है।"
+    "batteryFirstChargeUnplugTip": "चार्ज करते समय, जब तक आप Omi को थोड़ी देर के लिए चार्जर से नहीं निकालते, रीडिंग छिपी रह सकती है।",
+    "useLocationInChat": "चैट में लोकेशन का उपयोग करें",
+    "useLocationInChatDesc": "मौसम और आस-पास की जगहों जैसे स्थानीय जवाबों के लिए Omi चैट और वेब सर्च के साथ अपनी लोकेशन साझा करें।"
 }

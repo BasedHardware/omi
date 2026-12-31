@@ -74,11 +74,11 @@ func TestDetailFreeHistory(t *testing.T) {
 			f.seed("client_devices/web_22222222", map[string]any{"platform": "web"})
 		}
 		f.capture("note", c.created, map[string]any{"status": "completed"})
-		for _, query := range []string{"", poll} {
-			res := f.detail("note", query, c.headers)
+		for _, route := range []struct{ path, query string }{{"note", ""}, {"note", poll}, {"note/photos", ""}, {"note/transcripts", ""}} {
+			res := f.detail(route.path, route.query, c.headers)
 			reason := res.Header().Get("X-Omi-Lock-Reason")
 			if res.Code != c.status || (reason == "history") != (c.status == http.StatusPaymentRequired) {
-				t.Errorf("%s %q: %d reason %q %.200s", c.name, query, res.Code, reason, res.Body)
+				t.Errorf("%s %q: %d reason %q %.200s", c.name, route.path+route.query, res.Code, reason, res.Body)
 			}
 		}
 	}

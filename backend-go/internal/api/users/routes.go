@@ -28,9 +28,8 @@ func (p Ports) routes() []apix.Route {
 	// background and onboarding-only clients have no other activity path (SCA-9189).
 	activity := body
 	activity.AuthActivity = apix.AuthWithActivityHooks
-	firebaseGet, firebaseBody := get, body
+	firebaseGet := get
 	firebaseGet.Auth = []apix.AuthClass{apix.AuthFirebaseUser}
-	firebaseBody.Auth = firebaseGet.Auth
 	feedbackPolicy := body
 	feedbackPolicy.RateLimit = apix.RateLimit{
 		Name: "memories:modify", Subject: apix.SubjectUID, Max: 120, Window: time.Hour, Outage: apix.OutageAllow,
@@ -52,8 +51,6 @@ func (p Ports) routes() []apix.Route {
 		{Method: "GET", Pattern: "/v1/users/private-cloud-sync", Policy: get, Handle: read(p, privateSync)},
 		{Method: "PATCH", Pattern: "/v1/users/onboarding", Policy: activity, Handle: apix.Typed(decodeOnboarding, p.write, output)},
 		{Method: "GET", Pattern: "/v1/users/training-data-opt-in", Policy: get, Handle: read(p, training)},
-		{Method: "GET", Pattern: "/v1/users/location-context-consent", Policy: firebaseGet, Handle: read(p, p.getConsent)},
-		{Method: "PUT", Pattern: "/v1/users/location-context-consent", Policy: firebaseBody, Handle: apix.Typed(decodeConsent, p.setConsent, output)},
 	}
 }
 

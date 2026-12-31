@@ -4878,6 +4878,9 @@
     "firstMemoryKeepTalking": "Terus bicara…",
     "permissionPrimingLocationSample": "Kopi dengan Sam · Pusat kota",
     "firstMemoryListeningPhone": "Mendengarkan melalui ponsel",
+    "pairingEmptyWake": "Tidak ada lampu? Tekan tombol Omi sekali. Masih belum menyala? Cas perangkatnya.",
+    "pairingEmptyBlue": "Lampu biru? Putuskan sambungan Omi dari ponsel lain Anda.",
+    "pairingEmptyRed": "Lampu merah menyala terus atau berkedip? Pegang Omi dekat dengan iPhone Anda.",
     "pairingClosedCheckLight": "Tidak ada lampu? Tekan tombol sekali untuk menyalakannya.",
     "pairingClosedCheckCharge": "Masih tidak ada lampu? Isi daya beberapa menit.",
     "pairingClosedCheckNear": "Dekatkan perangkat Anda ke ponsel, lalu coba lagi.",
@@ -4894,7 +4897,7 @@
     "localAudioKeepDays": "{days} hari",
     "permissionPrimingNotificationsSample": "Percakapan Anda dengan Sam: 3 tindak lanjut untuk dikirim",
     "pairingConnectFailed": "Tidak dapat terhubung. Pastikan lampunya merah dan perangkat berada di dekat ponsel Anda, atau pilih perangkat lain.",
-    "permissionPrimingLocationBody": "Omi mencatat lokasi setiap percakapan agar Anda bisa menemukannya lagi berdasarkan tempat. Anda bisa mengubahnya kapan saja di Setelan.",
+    "permissionPrimingLocationBody": "Omi menggunakan lokasi Anda untuk mencatat tempat terjadinya percakapan dan memberikan jawaban lokal di chat (seperti cuaca dan tempat terdekat) dengan AI dan penelusuran web. Anda dapat mengubahnya kapan saja di Pengaturan.",
     "firstMemoryListeningDevice": "Mendengarkan melalui Omi",
     "deviceOnboardingEndConversationSaved": "Tersimpan. Percakapan baru dimulai.",
     "permissionPrimingNotificationsCta": "Izinkan notifikasi",
@@ -5587,5 +5590,7 @@
     "batteryFirstChargeReliableValue": "Sekitar 20–30 menit di pengisi daya",
     "batteryFirstChargeFullLabel": "Pengisian penuh",
     "batteryFirstChargeFullValue": "Sekitar 45–60 menit",
-    "batteryFirstChargeUnplugTip": "Saat mengisi daya, pembacaan mungkin tetap tersembunyi sampai Anda melepas Omi dari pengisi daya sebentar."
+    "batteryFirstChargeUnplugTip": "Saat mengisi daya, pembacaan mungkin tetap tersembunyi sampai Anda melepas Omi dari pengisi daya sebentar.",
+    "useLocationInChat": "Gunakan lokasi di chat",
+    "useLocationInChatDesc": "Bagikan lokasi Anda dengan chat Omi dan penelusuran web untuk jawaban lokal seperti cuaca dan tempat terdekat."
 }

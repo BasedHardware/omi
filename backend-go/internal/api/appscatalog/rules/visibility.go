@@ -47,7 +47,7 @@ const InstalledByIDLimit = 30
 // Verdict is what a surface does with an app for a viewer. The set is closed.
 type Verdict uint8
 
-// The verdicts. NotFound and Forbidden are given only by SurfaceDetail.
+// The verdicts. NotFound is given only by SurfaceDetail.
 const (
 	// Hidden is an app a list leaves out.
 	Hidden Verdict = iota + 1
@@ -55,8 +55,6 @@ const (
 	Listed
 	// NotFound is a detail request answered as if the app did not exist.
 	NotFound
-	// Forbidden is a detail request for a private app the viewer may know exists.
-	Forbidden
 )
 
 // Facts are the stored properties of an app that visibility depends on.
@@ -100,19 +98,19 @@ func Decide(surface Surface, f Facts, v Viewer) Verdict {
 	case SurfacePublic:
 		return listed(f.public() && !f.Disabled && !f.Persona)
 	case SurfacePopular:
-		return listed(f.Approved && f.Popular && !f.Private && !f.Persona)
+		return listed(f.Approved && f.Popular && !f.Private && !f.Disabled && !f.Persona)
 	case SurfaceUser:
 		return listed(!f.Disabled && userListed(f, v))
 	case SurfaceSearchPublic:
-		return listed(f.public() && !f.Persona)
+		return listed(f.public() && !f.Disabled && !f.Persona)
 	case SurfaceSearchMine:
 		return listed(f.ownedBy(v) && !f.Persona)
 	case SurfaceSearchMineInstalled:
 		return listed(f.ownedBy(v))
 	case SurfaceSearchInstalled:
-		return listed(v.Enabled && (f.ownedBy(v) || !f.MCP || f.public()))
+		return listed(v.Enabled && (f.ownedBy(v) || v.Tester || f.public()))
 	case SurfaceSearchInstalledMany:
-		return listed(v.Enabled && (f.ownedBy(v) || f.public()))
+		return listed(v.Enabled && (f.ownedBy(v) || v.Tester || f.public()))
 	case SurfaceDetail:
 		return detail(f, v)
 	}
@@ -147,32 +145,12 @@ func userListed(f Facts, v Viewer) bool {
 	}
 }
 
-// detail decides a detail request. The owner always sees their app. An MCP connection is
-// available to others only when approved and public; any other app when public, or to a
-// tester. An available app that is unapproved is still not found for a non-owner, and a
-// private one is forbidden.
+// app_for_viewer requires approval and public visibility for every non-owner.
 func detail(f Facts, v Viewer) Verdict {
-	if f.ownedBy(v) {
+	if f.ownedBy(v) || f.public() {
 		return Listed
 	}
-	available := !f.Private || v.Tester
-	if f.MCP {
-		available = f.public()
-	}
-	switch {
-	case !available, !f.Approved:
-		return NotFound
-	case f.Private:
-		return Forbidden
-	default:
-		return Listed
-	}
-}
-
-// DetailNeedsTester reports whether the detail decision depends on the viewer being a
-// tester, so the tester document is read only then.
-func DetailNeedsTester(f Facts, v Viewer) bool {
-	return !f.CreatorDeleting && !f.ownedBy(v) && !f.MCP && f.Private
+	return NotFound
 }
 
 // SearchSurface picks the search surface from the request's flags and how many apps the

@@ -28020,7 +28020,7 @@ abstract class AppLocalizations {
   /// Body of the first-run location permission screen: why Omi uses location.
   ///
   /// In en, this message translates to:
-  /// **'Omi notes where each conversation happened, so you can find it later by place. You can change this anytime in Settings.'**
+  /// **'Omi uses your location to note where conversations happened and to give local answers in chat (like weather and nearby places) using AI and web search. You can change this anytime in Settings.'**
   String get permissionPrimingLocationBody;
 
   /// Button on the first-run location screen that opens the system permission prompt.
@@ -28070,6 +28070,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Connected'**
   String get pairingConnected;
+
+  /// First check after the iPhone pairing sheet showed no devices. Omi is the pendant.
+  ///
+  /// In en, this message translates to:
+  /// **'No light? Press Omi\'s button once. Still off? Charge it.'**
+  String get pairingEmptyWake;
+
+  /// A blue light means the Omi pendant is already connected.
+  ///
+  /// In en, this message translates to:
+  /// **'Blue light? Disconnect Omi from your other phone.'**
+  String get pairingEmptyBlue;
+
+  /// Both red light patterns mean the Omi pendant is ready to pair.
+  ///
+  /// In en, this message translates to:
+  /// **'Steady or blinking red? Hold Omi close to your iPhone.'**
+  String get pairingEmptyRed;
 
   /// Checklist line 1 under 'The pairing window was closed.' Only for a pendant showing no light (off): one short press turns it on. Never tell people to hold the button: a 3-second hold powers Omi off.
   ///
@@ -32510,6 +32528,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'While charging, the reading may stay hidden until you briefly take Omi off the charger.'**
   String get batteryFirstChargeUnplugTip;
+
+  /// Settings toggle label enabling device location in Omi chat.
+  ///
+  /// In en, this message translates to:
+  /// **'Use location in chat'**
+  String get useLocationInChat;
+
+  /// Settings toggle subtitle explaining how chat uses device location.
+  ///
+  /// In en, this message translates to:
+  /// **'Share your location with Omi chat and web search for local answers like weather and nearby places.'**
+  String get useLocationInChatDesc;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

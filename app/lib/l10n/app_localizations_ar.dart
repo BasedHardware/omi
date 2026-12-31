@@ -15814,7 +15814,7 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'يسجّل Omi مكان كل محادثة كي تتمكن من العثور عليها لاحقًا حسب المكان. يمكنك تغيير هذا في أي وقت من الإعدادات.';
+      'يستخدم Omi موقعك لتسجيل أماكن حدوث المحادثات وللإجابات المحلية في الدردشة (مثل الطقس والأماكن القريبة) باستخدام الذكاء الاصطناعي والبحث على الويب. يمكنك تغيير هذا في أي وقت من الإعدادات.';
 
   @override
   String get permissionPrimingLocationCta => 'السماح بالوصول إلى الموقع';
@@ -15839,6 +15839,15 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get pairingConnected => 'متصل';
+
+  @override
+  String get pairingEmptyWake => 'لا يوجد ضوء؟ اضغط زر Omi مرة واحدة. ما زال مطفأً؟ اشحنها.';
+
+  @override
+  String get pairingEmptyBlue => 'ضوء أزرق؟ افصل Omi عن هاتفك الآخر.';
+
+  @override
+  String get pairingEmptyRed => 'ضوء أحمر ثابت أو وامض؟ قرّب Omi من جهاز iPhone الخاص بك.';
 
   @override
   String get pairingClosedCheckLight => 'لا يوجد ضوء؟ اضغط على الزر مرة واحدة لتشغيله.';
@@ -18538,4 +18547,11 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get batteryFirstChargeUnplugTip => 'أثناء الشحن، قد تبقى القراءة مخفية حتى تفصل Omi عن الشاحن لفترة وجيزة.';
+
+  @override
+  String get useLocationInChat => 'استخدام الموقع في الدردشة';
+
+  @override
+  String get useLocationInChatDesc =>
+      'شارك موقعك مع دردشة Omi والبحث على الويب للحصول على إجابات محلية مثل الطقس والأماكن القريبة.';
 }

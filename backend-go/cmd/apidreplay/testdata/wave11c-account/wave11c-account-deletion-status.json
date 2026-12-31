@@ -1,0 +1,90 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-three": {
+        "fields": {
+          "language": {
+            "stringValue": "es"
+          },
+          "name": {
+            "stringValue": "uid-test-three"
+          }
+        }
+      },
+      "users/uid-test-two": {
+        "fields": {
+          "language": {
+            "stringValue": "es"
+          },
+          "name": {
+            "stringValue": "uid-test-two"
+          }
+        }
+      },
+      "users/uid-test-w1": {
+        "fields": {
+          "language": {
+            "stringValue": "es"
+          },
+          "name": {
+            "stringValue": "uid-test-w1"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave11c-account-deletion-status",
+  "normalize": [],
+  "python": {
+    "commit": "73c3a152131a78ba36af5df964e851f6478752c9",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave11c-account.deletion-status"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "grace_period_days": 14,
+      "loss_summary": {
+        "backlog_conversations": 0,
+        "backlog_seconds": 0,
+        "held_audio_seconds": 0,
+        "held_recordings": 0
+      },
+      "pending_deletion": false,
+      "status": null,
+      "wipe_at": null
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "wave11c-account",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/users/deletion-status",
+    "query": []
+  }
+}

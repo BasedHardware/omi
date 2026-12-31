@@ -71,6 +71,9 @@ type Route struct {
 	Pattern string
 	// Policy is required in full; a zero or partial Policy does not mount.
 	Policy Policy
+	// APIKeySubject can refuse a grant or select its counter after the deletion
+	// gate and before the shell charges a SubjectAPIKey limit.
+	APIKeySubject func(context.Context, Call, Input) (string, *Error)
 	// Handle is produced by Typed.
 	Handle HandlerFunc
 	// Verify checks a signed request with the unit's own pure rule. It is required exactly

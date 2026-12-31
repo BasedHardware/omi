@@ -12,6 +12,7 @@ import 'package:omi/backend/schema/agent_delivery.dart';
 import 'package:omi/backend/schema/message.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/services/chat_video_sampler.dart';
+import 'package:omi/services/chat_location_service.dart';
 import 'package:omi/services/device_tools/device_tool_dispatcher.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/off_ui_isolate.dart';
@@ -328,11 +329,18 @@ Stream<ServerMessageChunk> sendMessageStreamServer(
     // Omit time_zone when device timezone is unavailable so chat send is not blocked.
   }
   final dispatcher = DeviceToolDispatcher();
+  ChatLocationSnapshot? chatLocation;
+  try {
+    chatLocation = await ChatLocationService.instance.snapshotForSend();
+  } catch (_) {
+    // Omit location when unavailable so chat send is never blocked.
+  }
   final body = <String, dynamic>{
     'text': text,
     'file_ids': filesId,
     'device_tools': await dispatcher.declaredToolNames(),
     if (deviceTimeZone != null) 'time_zone': deviceTimeZone,
+    if (chatLocation != null) 'location': chatLocation.toJson(),
     if (context != null) 'context': context.toJson(),
   };
 
@@ -388,6 +396,18 @@ const _agentQuestionHeader = {'X-Omi-Agent-Question': '1'};
 Stream<ServerMessageChunk> sendVoiceMessageStreamServer(List<File> files,
     {String? language, String? source, ApiStreamingSeams? seams, Future<void>? abort}) async* {
   var messageId = "1000"; // Default new message
+  String? deviceTimeZone;
+  try {
+    deviceTimeZone = (await FlutterTimezone.getLocalTimezone()).identifier;
+  } catch (_) {
+    // Omit time_zone when device timezone is unavailable so voice send is not blocked.
+  }
+  ChatLocationSnapshot? chatLocation;
+  try {
+    chatLocation = await ChatLocationService.instance.snapshotForSend();
+  } catch (_) {
+    // Omit location when unavailable so voice send is never blocked.
+  }
 
   await for (var line in makeMultipartStreamingApiCall(
     url: '${Env.apiBaseUrl}v2/voice-messages',
@@ -396,6 +416,8 @@ Stream<ServerMessageChunk> sendVoiceMessageStreamServer(List<File> files,
     fields: {
       if (language != null) 'language': language,
       if (source != null) 'source': source,
+      if (deviceTimeZone != null) 'time_zone': deviceTimeZone,
+      if (chatLocation != null) 'location': jsonEncode(chatLocation.toJson()),
     },
     seams: seams,
     abort: abort,

@@ -62,7 +62,8 @@ type effectsPlan struct {
 	deduplicate bool
 	marker      *time.Time
 	// part distinguishes the jobs of one request that writes in several transactions.
-	part int
+	part         int
+	batchChanged *bool // invalidate the list once across independent commits
 }
 
 // admission is the effects job one write recorded before it ran.

@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -156,6 +158,79 @@ func TestMirrorKeepsDeliveryAdaptersDark(t *testing.T) {
 		delete(values, flag)
 		if err == nil || !strings.Contains(err.Error(), flag+"=live") {
 			t.Errorf("mirror with %s=live: %v", flag, err)
+		}
+	}
+}
+
+func TestMirrorProbe(t *testing.T) {
+	const digest = "6be8637ebf1250cf1e650ab6d31cb660090323a1e347b7397f3c0d523fa746ac"
+	const secret = "fixture-secret"
+	values := map[string]string{"PUSHD_MODE": "mirror", "PUSHER_SHARED_SECRET": secret}
+	cfg, err := readConfig(liveEnv(values))
+	if err != nil {
+		t.Fatal(err)
+	}
+	logs := make(mirrorLogs, 10)
+	r := newRecorder(pushd.Settings{PrivateCloudSync: true, AudioApps: true})
+	s := newServer(cfg, r.sinks(), newMetrics(), slog.New(slog.NewJSONHandler(logs, nil)))
+	srv := httptest.NewServer(s.routes(t.Context()))
+	defer srv.Close()
+	values["PUSHD_ADDR"] = srv.Listener.Addr().String()
+	var out bytes.Buffer
+	if mirrorProbe([]string{"-uid", "synthetic", "-seed", "step3"}, liveEnv(values), &out) != 0 {
+		t.Fatal("probe failed")
+	}
+	select {
+	case line := <-logs:
+		var row struct {
+			Event   string `json:"event"`
+			ID      string `json:"mirror_id"`
+			Windows int    `json:"windows"`
+			Samples int    `json:"samples"`
+			Digest  string `json:"digest"`
+		}
+		if json.Unmarshal(line, &row) != nil || row.Event != "custody_mirror" || len(row.ID) != 32 || row.Windows != 4 || row.Samples != 64000 || row.Digest != digest {
+			t.Fatal("unexpected mirror log")
+		}
+		want := "mirror_id=" + row.ID + " windows=4 samples=64000 digest=" + digest + " saw103=true close_code=1000\n"
+		key := sha256.Sum256([]byte("step3"))
+		if out.String() != want || strings.Contains(out.String(), secret) || strings.Contains(out.String(), hex.EncodeToString(key[:])) {
+			t.Fatal("unexpected or sensitive probe output")
+		}
+	case <-time.After(ioTimeout):
+		t.Fatal("missing mirror log")
+	}
+	if tr, a, sp := r.snapshot(); len(tr)+a+sp != 0 {
+		t.Fatal("probe dispatched side effects")
+	}
+}
+
+func TestMirrorProbeRefusals(t *testing.T) {
+	calls := make(chan struct{}, 4)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls <- struct{}{}
+		http.Error(w, r.Header.Get(sharedSecretHeader)+r.Header.Get("X-Mirror-Key"), http.StatusNotFound)
+	}))
+	defer srv.Close()
+	args := []string{"-seed", "step3", "-uid", "synthetic"}
+	for _, tc := range []struct {
+		mode, secret string
+		args         []string
+		wantCalls    int
+	}{
+		{"mirror", "", args, 0},
+		{"shadow", "fixture-secret", args, 0},
+		{"mirror", "fixture-secret", args[:2], 0},
+		{"mirror", "fixture-secret", args, 1}, // route absent
+	} {
+		lookup := liveEnv(map[string]string{"PUSHD_MODE": tc.mode, "PUSHER_SHARED_SECRET": tc.secret, "PUSHD_ADDR": srv.Listener.Addr().String()})
+		var out bytes.Buffer
+		if mirrorProbe(tc.args, lookup, &out) == 0 || len(calls) != tc.wantCalls {
+			t.Fatal("expected refusal")
+		}
+		key := sha256.Sum256([]byte("step3"))
+		if strings.Contains(out.String(), "fixture-secret") || strings.Contains(out.String(), hex.EncodeToString(key[:])) {
+			t.Fatal("sensitive refusal output")
 		}
 	}
 }

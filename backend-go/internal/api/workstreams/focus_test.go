@@ -1,6 +1,8 @@
 package workstreams
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -43,5 +45,16 @@ func TestFocusDayPresence(t *testing.T) {
 	page, err = decodeFocusPage(in)
 	if err != nil || page.Day == nil || !page.Day.IsZero() {
 		t.Fatalf("first calendar day: %+v, %v", page, err)
+	}
+}
+
+func TestWorkflowTimestampsRetainMicrosecondPrecision(t *testing.T) {
+	t.Parallel()
+	stamp := time.Date(2026, 1, 1, 0, 0, 0, 123000000, time.UTC)
+	for _, row := range []any{FocusSession{CreatedAt: stamp}, Event{CreatedAt: stamp}, Artifact{CreatedAt: stamp}, Checkpoint{UpdatedAt: stamp}, AttentionItem{StartedAt: &stamp}, Workstream{NextReview: &stamp}} {
+		data, err := json.Marshal(row)
+		if err != nil || !strings.Contains(string(data), "00:00:00.123000Z") {
+			t.Fatalf("%T: %s %v", row, data, err)
+		}
 	}
 }

@@ -15955,7 +15955,7 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'Omi отмечает место каждого разговора, чтобы позже вы могли найти его по месту. Это можно изменить в настройках в любое время.';
+      'Omi использует ваше местоположение, чтобы отмечать, где проходили разговоры, и давать в чате локальные ответы (например, о погоде и местах рядом) с помощью ИИ и веб-поиска. Вы можете изменить это в любой момент в Настройках.';
 
   @override
   String get permissionPrimingLocationCta => 'Разрешить доступ к геопозиции';
@@ -15980,6 +15980,15 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get pairingConnected => 'Подключено';
+
+  @override
+  String get pairingEmptyWake => 'Нет света? Нажмите кнопку Omi один раз. Всё ещё выключен? Зарядите кулон.';
+
+  @override
+  String get pairingEmptyBlue => 'Синий индикатор? Отключите Omi от другого телефона.';
+
+  @override
+  String get pairingEmptyRed => 'Горит или мигает красный индикатор? Поднесите Omi вплотную к iPhone.';
 
   @override
   String get pairingClosedCheckLight => 'Индикатор не горит? Нажмите кнопку один раз, чтобы включить устройство.';
@@ -18717,4 +18726,11 @@ class AppLocalizationsRu extends AppLocalizations {
   @override
   String get batteryFirstChargeUnplugTip =>
       'Во время зарядки показания могут оставаться скрытыми, пока вы ненадолго не снимете Omi с зарядки.';
+
+  @override
+  String get useLocationInChat => 'Использовать местоположение в чате';
+
+  @override
+  String get useLocationInChatDesc =>
+      'Делитесь своим местоположением с чатом Omi и веб-поиском, чтобы получать локальные ответы, например о погоде и местах рядом.';
 }

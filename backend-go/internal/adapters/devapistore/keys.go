@@ -45,6 +45,9 @@ func (s *Store) CallingKey(ctx context.Context, call apix.Call) (developer.Docum
 		return nil, unauthenticated("Invalid API Key")
 	}
 	result := keyMetadata(id, rows[0].Fields, false, s.now.Now())
+	if timestamp(rows[0].Fields["created_at"]) == nil {
+		result["created_at"] = rows[0].Created
+	}
 	scopes := call.Principal().Scopes
 	if scopes == nil {
 		scopes = rules.ReadOnly()
@@ -66,12 +69,12 @@ func (s *Store) ListKeys(ctx context.Context, call apix.Call, mcp bool) ([]devel
 			return nil, err
 		}
 		for _, row := range rows {
-			result = append(result, keyMetadata(rowID(row.Path), row.Fields, mcp, s.now.Now()))
+			result = append(result, keyMetadata(row.ID, row.Fields, mcp, s.now.Now()))
 		}
 		if len(rows) < 500 {
 			break
 		}
-		afterID = rowID(rows[len(rows)-1].Path)
+		afterID = rows[len(rows)-1].ID
 	}
 	slices.SortFunc(result, func(a, b developer.Document) int {
 		createdA, knownA := a["created_at"].(time.Time)
@@ -231,8 +234,8 @@ func timestamp(value any) *time.Time {
 	return nil
 }
 
-func (s *Store) metadata(ctx context.Context, call apix.Call, mcp bool, id, afterID string) ([]docstore.ScanRow, error) {
-	var rows []docstore.ScanRow
+func (s *Store) metadata(ctx context.Context, call apix.Call, mcp bool, id, afterID string) ([]docstore.CredentialRow, error) {
+	var rows []docstore.CredentialRow
 	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
 		var err error
 		rows, err = tx.CredentialMetadata(mcp, id, afterID)

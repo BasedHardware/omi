@@ -1,0 +1,28 @@
+{
+  "cases": [
+    {
+      "id": "wave9-tsp-requests-create",
+      "sha256": "6ada893d067d6102928e159c4b7e3cc5048120f084bf11d66712f9f679457391"
+    },
+    {
+      "id": "wave9-tsp-requests-state",
+      "sha256": "7b11817397307c5a81e489953c2875de8ee0bcd3f3d11fc4d192fb3dc4a106e0"
+    },
+    {
+      "id": "wave9-tsp-requests-status",
+      "sha256": "6545bdf1711b608dcee56edea5cdcd3634a0d7e6e63b84b78886c9ae2b618682"
+    }
+  ],
+  "python": {
+    "commit": "afd81b36da690c8f6a088bb74fc28b7182878b37",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/frame_requests.py": "2040aaebfddfcdea1f89dfba753ca2c929bf1bf8b586d90fea32d8b9929e6059",
+    "backend/models/frame_request.py": "dc247bb2972179a54b0c3c9e49a07fe65fde57fc944d26487c6cfcaee1d878a9",
+    "backend/routers/frame_requests.py": "411308063a3260fceb68050f650c60cc24374daf57b547933a8cf3361381f62a",
+    "backend/utils/retrieval/frame_request_authority.py": "0bbdfc7ff3c7cbc8094589abf75581ddb144eabaf7c5d1e18c0cf30cfa5ae9f6"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave9-tsp-requests"
+}

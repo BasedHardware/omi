@@ -47,6 +47,7 @@ from utils.batch_pipeline import leaf_timings
 from diarizer.batch_dispatch_vad import MAX_LOOKAHEAD_AUDIO_SECONDS, DispatchVad
 from diarizer import asr_spend
 from diarizer.batch_pipeline_phrase_boost import biasing_for
+from config.stt_provider_policy import cohere_batch_serves
 from utils.batch_pipeline.capacity import within_unit_ceiling
 from utils.batch_pipeline.contracts import (
     WorkItem,
@@ -1022,8 +1023,12 @@ class PipelineWorker:
                     clips = self.timings.call(
                         'windows', lambda: list(speech_windows(item, samples, spans, self.config))
                     )
-                    shapes[item.segment_id]['windows'] = len(clips)
                     speech_spans = vad_speech_spans(spans, len(samples))
+                    # Padding can turn a sub-sample VAD hit into a nonempty window.
+                    # Never dispatch that audio to Cohere, even for empty-ASR recovery.
+                    if self.config.words == 'cohere2' and not speech_spans:
+                        clips = []
+                    shapes[item.segment_id]['windows'] = len(clips)
                     state: dict[str, Any] = {
                         'item': item,
                         'samples': samples,
@@ -1051,6 +1056,8 @@ class PipelineWorker:
                             # Keep encrypted audio for independent recovery; this
                             # is not evidence of an empty recognizer response.
                             raise BatchValidationError(ValidationReason.UNSUPPORTED_LANGUAGE)
+                    elif self.config.words == 'cohere2' and clips and not cohere_batch_serves(state['stt_language']):
+                        raise BatchValidationError(ValidationReason.UNSUPPORTED_LANGUAGE)
                     if not clips:
                         self.counts['silence'] += 1
                         continue
@@ -1207,6 +1214,9 @@ class PipelineWorker:
                     if len(dispatch_outcomes) == len(batch) and dispatch_outcomes[position] == 'words':
                         primary_spend.setdefault(window.segment_id, []).append((dispatch_outcomes, position))
                     try:
+                        if isinstance(hypothesis, BatchValidationError):
+                            # One malformed alignment cannot discard another owner's words.
+                            raise hypothesis
                         checked_words = bounded_window_words(hypothesis, window.duration)
                         for word in checked_words:
                             start, end = [t + window.start for t in word['timestamp']]
