@@ -244,6 +244,13 @@ def conversation_cards_page_core(
         raise_conversation_index_error(e)
 
     next_cursor = None
+    if cursor_kind == 'rest_get_conversations' and budget is not None and budget.truncated:
+        # Replaying the input cursor is only safe when there are no admitted rows.
+        can_resume = not page if resume == after else resume is not None and resume[0] is not None
+        if not can_resume:
+            raise ToolExecutionError(
+                "Conversation list temporarily unavailable. Retry shortly.", code=-32009, http_status=503
+            )
     if budget is not None and budget.truncated and resume == after:
         if cursor_token is not None:
             next_cursor = cursor_token

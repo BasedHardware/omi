@@ -24,6 +24,7 @@ import concurrent.futures
 import json
 import logging
 import time
+from contextlib import ExitStack
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -35,7 +36,7 @@ from google.api_core.exceptions import DeadlineExceeded
 
 import dependencies
 import routers.mcp as rest
-from database import mcp_conversation_pages
+from database import conversation_markers, mcp_conversation_pages, released_memory_projection
 from utils.conversations import media_disclosure
 from utils.observability import conversation_list_failures
 from utils.observability.external_lists import CONVERSATION_LIST_503, ExternalListMetricsMiddleware
@@ -147,6 +148,7 @@ def _failure_event(capsys):
         'paging',
         'transcript',
         'elapsed_ms',
+        'scan_s',
     }
     assert 'private' not in json.dumps(event) and 'synthetic-owner' not in json.dumps(event)
     return event
@@ -198,10 +200,229 @@ def test_marker_failure_identifies_failed_rpc(client_factory, page_store, operat
     _assert_list_unavailable(client.get('/v1/mcp/conversations', params={'limit': 25}))
 
     assert failed.call_count == 2
-    assert [call.kwargs['timeout'] for call in failed.call_args_list] == [2, 2]
+    assert [call.kwargs['timeout'] for call in failed.call_args_list] == [2, 4 if operation == 'batch_get' else 2]
     event = _failure_event(capsys)
     assert event['operation'] == f'marker_{operation}' and event['reason'] == 'firestore_deadline'
     assert event['limit'] == 25 and event['paging'] == 'first'
+
+
+@pytest.fixture
+def timed_store(page_store, monkeypatch):
+    store, cards, markers = page_store
+    cards.document.side_effect = lambda key: SimpleNamespace(id=key, path='conversations/' + key)
+    markers.document.side_effect = lambda key: SimpleNamespace(id=key, path='deleted_conversations/' + key)
+    monkeypatch.setattr(media_disclosure, 'get_firestore_client', lambda: store)
+    state = SimpleNamespace(now=0.0)
+    monkeypatch.setattr(
+        released_memory_projection,
+        'time',
+        SimpleNamespace(monotonic=lambda: state.now, perf_counter_ns=lambda: round(state.now * 1e9)),
+    )
+    factory = rest.list_read_budget_for_request
+
+    def make_budget(request, **kwargs):
+        request.state.omi_request_started_monotonic = 0.0
+        state.now = 0.0
+        state.budget = factory(request, clock=lambda: state.now, **kwargs)
+        return state.budget
+
+    monkeypatch.setattr(rest, 'list_read_budget_for_request', make_budget)
+    return state
+
+
+def _row(key):
+    return SimpleNamespace(id=key, update_time=None, to_dict=lambda: {'created_at': _CREATED_AT, 'status': 'completed'})
+
+
+def _position(key):
+    return rest.mcp_conversation_handlers.conversation_list_cursor_after(
+        'synthetic-owner', {'created_at': _CREATED_AT, 'id': key}, cursor_kind='rest_get_conversations'
+    )
+
+
+@pytest.mark.parametrize('prior,second', [(5.165, 4), (18, 2)])
+def test_primary_batch_retry_rechecks_remaining_and_disclosure(client_factory, page_store, timed_store, prior, second):
+    store, cards, _ = page_store
+
+    def scan(**kwargs):
+        timed_store.now = prior
+        return [_row(str(i)) for i in range(5)]
+
+    def batch(refs, timeout, **kwargs):
+        if store.get_all.call_count == 1:
+            timed_store.now += timeout
+            raise DeadlineExceeded('private timeout')
+        if store.get_all.call_count == 2 and timeout < 3:
+            raise DeadlineExceeded('still too slow')
+        # The primary retry finds one tombstone. Another appears during disclosure.
+        deleted = '0' if store.get_all.call_count == 2 else '1'
+        return [SimpleNamespace(id=ref.id, exists=ref.id == deleted) for ref in refs]
+
+    cards.stream.side_effect = scan
+    store.get_all.side_effect = batch
+    client = client_factory(seconds_ago=0, executor=_ImmediateExecutor(), budget_seconds=24)
+    response = client.get('/v1/mcp/conversations', params={'limit': 10})
+    assert [call.kwargs['timeout'] for call in store.get_all.call_args_list] == (
+        [2, second, 2] if second == 4 else [2, second]
+    )
+    assert timed_store.budget.docs_scanned == (19 if second == 4 else 15)
+    if second == 4:
+        assert response.status_code == 200
+        assert [card['id'] for card in response.json()] == ['2', '3', '4']
+    else:
+        _assert_list_unavailable(response)
+
+
+@pytest.mark.parametrize('complete', [True, False])
+def test_later_singleton_retry_requires_complete_snapshot(
+    client_factory, page_store, marker_stream, timed_store, complete
+):
+    store, cards, _ = page_store
+    cards.stream.return_value = [_row(str(i)) for i in range(101)]
+    marker_stream.return_value = []
+    store.get_all.side_effect = [
+        DeadlineExceeded('private'),
+        [SimpleNamespace(id='100', exists=False)] if complete else [],
+    ]
+    client = client_factory(seconds_ago=0, executor=_ImmediateExecutor(), budget_seconds=24)
+    response = client.get('/v1/mcp/conversations', params={'limit': 100, 'offset': 20})
+    assert [call.kwargs['timeout'] for call in store.get_all.call_args_list] == [2, 4]
+    assert [call.args[0][0].id for call in store.get_all.call_args_list] == ['100', '100']
+    if complete:
+        assert [row['id'] for row in response.json()] == [str(i) for i in range(100)]
+        assert response.headers['X-Next-Cursor'] == _position('99')
+    else:
+        _assert_list_unavailable(response)
+
+
+@pytest.mark.parametrize('paging', ['first', 'offset', 'cursor'])
+@pytest.mark.parametrize('empty', [True, False])
+def test_late_scan_resumes_without_gaps(client_factory, page_store, marker_stream, timed_store, paging, empty, capsys):
+    _, cards, _ = page_store
+    params = {'limit': 200}
+    if paging == 'cursor':
+        params['cursor'] = _position('25')
+    if paging == 'offset':
+        params['offset'] = 20
+
+    def scan(timeout, **kwargs):
+        assert timeout == 22
+        if cards.stream.call_count == 1:
+            if not empty:
+                for i in range(24, 12, -1):
+                    yield _row(f'{i:02}')
+            timed_store.now = timeout - 0.041
+            raise DeadlineExceeded('private interrupted scan')
+        if empty and paging == 'first':
+            assert not cards.start_after.called
+        elif empty and paging == 'offset':
+            assert cards.offset.call_args.args == (20,)
+        else:
+            assert cards.start_after.call_args.args[0]['__name__'].id == ('25' if empty else '13')
+        for i in range(24 if empty else 12, 0, -1):
+            yield _row(f'{i:02}')
+
+    def verify(timeout, **kwargs):
+        if cards.stream.call_count == 1:
+            assert timeout == pytest.approx((24 - timed_store.now) / 2)
+            timed_store.now += 0.300
+        return (
+            [SimpleNamespace(id='22' if marker_stream.call_count == 1 else '18')]
+            if marker_stream.call_count <= 2
+            else []
+        )
+
+    cards.stream.side_effect = scan
+    marker_stream.side_effect = verify
+    client = client_factory(seconds_ago=0, executor=_ImmediateExecutor(), budget_seconds=24)
+    first = client.get('/v1/mcp/conversations', params=params)
+    assert first.status_code == 200 and first.headers['X-Omi-List-Truncated'] == 'true'
+    token = first.headers['X-Next-Cursor']
+    if empty:
+        assert not first.json() and not marker_stream.called
+        assert token == (
+            params.get('cursor')
+            or rest.mcp_conversation_handlers.rest_conversation_retry_cursor(
+                'synthetic-owner', params.get('offset', 0), None, None, []
+            )
+        )
+    else:
+        assert timed_store.now == pytest.approx(22.559)
+        assert token == _position('13')
+    next_page = client.get('/v1/mcp/conversations', params={'limit': 200, 'cursor': token})
+    assert next_page.status_code == 200
+    assert 'X-Omi-List-Truncated' not in next_page.headers and 'X-Next-Cursor' not in next_page.headers
+    assert [row['id'] for row in first.json() + next_page.json()] == [
+        f'{i:02}' for i in range(24, 0, -1) if i not in (22, 18)
+    ]
+    events = [json.loads(line) for line in capsys.readouterr().out.splitlines() if 'mcp_conversation_list_page' in line]
+    assert [(e['limit'], e['paging'], e['truncated']) for e in events] == [(200, paging, True), (200, 'cursor', False)]
+    assert [e['scan_s'] for e in events] == ['le_22', 'le_0.1']
+    assert set(events[0]) == {'event', 'severity', 'limit', 'paging', 'transcript', 'truncated', 'scan_s'}
+    assert token not in json.dumps(events) and 'synthetic-owner' not in json.dumps(events)
+
+
+@pytest.mark.parametrize('failure', ['disclosure', 'missing_position'])
+def test_partial_scan_requires_disclosure_and_resume(client_factory, page_store, timed_store, marker_stream, failure):
+    _, cards, _ = page_store
+
+    def partial(**kwargs):
+        yield from [_row(str(i)) for i in range(10)]
+        if failure == 'missing_position':
+            yield SimpleNamespace(id='10', update_time=None, to_dict=lambda: {})
+        timed_store.now = 21.959
+        raise DeadlineExceeded('private')
+
+    cards.stream.side_effect = partial
+    marker_stream.side_effect = (
+        [[], DeadlineExceeded('private'), DeadlineExceeded('private')] if failure == 'disclosure' else [[], []]
+    )
+    client = client_factory(seconds_ago=0, executor=_ImmediateExecutor(), budget_seconds=24)
+    _assert_list_unavailable(client.get('/v1/mcp/conversations', params={'limit': 100}))
+
+
+@pytest.mark.parametrize('route', ['get_conversations', 'conversations'])
+def test_other_callers_keep_full_scan_and_default_batch_retry(page_store, route):
+    store, cards, _ = page_store
+    budget = rest.ListReadBudget(route=route, deadline_monotonic=24, clock=lambda: 0)
+    store.get_all.side_effect = DeadlineExceeded('private')
+    with pytest.raises(conversation_markers.MarkerReadUnavailable):
+        if route == 'get_conversations':
+            cards.stream.return_value = [_row('one')]
+            mcp_conversation_pages.get_mcp_conversation_cards_page('synthetic-owner', 10, budget=budget)
+        else:
+            conversation_markers.deleted_ids('synthetic-owner', ['one'], client=store, budget=budget)
+    if route == 'get_conversations':
+        assert cards.stream.call_args.kwargs['timeout'] == 24
+    assert [call.kwargs['timeout'] for call in store.get_all.call_args_list] == [2, 2]
+
+
+def test_outer_wait_keeps_verification_time_if_worker_starts_during_submit(monkeypatch):
+    budget = rest.ListReadBudget(route='mcp_conversations', deadline_monotonic=24, clock=lambda: 0)
+    wait = asyncio.wait_for
+
+    async def observe(future, timeout):
+        assert budget.remaining_seconds == 22
+        assert 23 < timeout <= 24
+        return await wait(future, timeout)
+
+    monkeypatch.setattr(rest.asyncio, 'wait_for', observe)
+    with ExitStack() as stack:
+        asyncio.run(
+            rest._read_within_budget(
+                lambda: stack.enter_context(budget.reserve_time(2)), budget, executor=_ImmediateExecutor()
+            )
+        )
+
+
+@pytest.mark.parametrize('error', [TimeoutError, ValueError])
+def test_primary_batch_other_failures_keep_two_seconds(client_factory, page_store, error):
+    store, cards, _ = page_store
+    cards.stream.return_value = [_row('one')]
+    store.get_all.side_effect = error('private')
+    client = client_factory(seconds_ago=0, executor=_ImmediateExecutor(), budget_seconds=24)
+    _assert_list_unavailable(client.get('/v1/mcp/conversations'))
+    assert [call.kwargs['timeout'] for call in store.get_all.call_args_list] == [2, 2]
 
 
 @pytest.mark.parametrize('paging', ['offset', 'cursor'])
@@ -243,8 +464,11 @@ def test_later_marker_batch_timeout_withholds_unverified_suffix(
         cards.start_after.assert_called_once()
 
 
+@pytest.mark.parametrize(
+    'prior,retry,remaining,scan', [(0, 4, ('gt_22', 'le_22'), 'le_0.1'), (19.8, 2, ('le_6', 'le_4'), 'le_20')]
+)
 def test_source_timeout_on_non_transcript_page_is_distinct_from_marker_timeout(
-    client_factory, page_store, marker_stream, monkeypatch, capsys
+    client_factory, page_store, marker_stream, capsys, timed_store, prior, retry, remaining, scan
 ):
     store, cards, _ = page_store
     marker_stream.return_value = []
@@ -253,15 +477,41 @@ def test_source_timeout_on_non_transcript_page_is_distinct_from_marker_timeout(
         'status': 'completed',
         'v3_recording_ids': ['private-recording'],
     }
-    monkeypatch.setattr(media_disclosure, 'get_firestore_client', lambda: store)
-    store.get_all.side_effect = DeadlineExceeded('private source error')
+
+    def read(**kwargs):
+        timed_store.now = prior
+        return cards.stream.return_value
+
+    cards.stream.side_effect = read
+
+    def timeout(refs, timeout, **kwargs):
+        timed_store.now += timeout
+        raise DeadlineExceeded('private source error')
+
+    store.get_all.side_effect = timeout
     client = client_factory(seconds_ago=0, executor=_ImmediateExecutor(), budget_seconds=24)
 
     _assert_list_unavailable(client.get('/v1/mcp/conversations', params={'limit': 200}))
 
     marker_stream.assert_called_once()
-    assert [call.kwargs['timeout'] for call in store.get_all.call_args_list] == [2, 4]
-    event = _failure_event(capsys)
+    assert [call.kwargs['timeout'] for call in store.get_all.call_args_list] == [2, retry]
+    lines = capsys.readouterr().out.splitlines()
+    events = [json.loads(line) for line in lines if 'mcp_conversation_source_batch' in line]
+    assert events == [
+        {
+            'event': 'mcp_conversation_source_batch',
+            'severity': 'WARNING',
+            'attempt': attempt,
+            'pairs_le': 1,
+            'remaining_s': bucket,
+            'scan_s': scan,
+            'outcome': 'deadline',
+        }
+        for attempt, bucket in enumerate(remaining, 1)
+    ]
+    (event,) = [json.loads(line) for line in lines if 'mcp_conversation_list_503' in line]
+    assert 'private' not in json.dumps(event)
+    assert event['scan_s'] == scan
     assert event['operation'] == 'source_batch_get' and event['reason'] == 'firestore_deadline'
     assert event['limit'] == 200 and event['transcript'] is False
 

@@ -1,4 +1,4 @@
-"""Low-volume JSON warnings for failed conversation lists. Never include request or exception text."""
+"""Structured conversation list diagnostics. Never include request or exception text."""
 
 import json
 import sys
@@ -9,7 +9,7 @@ from google.api_core.exceptions import DeadlineExceeded
 
 from database.conversation_markers import ConversationMarkersUnavailable, MarkerReadUnavailable, PartialMarkerCheck
 from database.transcript_multipart import MultipartReadExpired
-from utils.other.list_budget import REQUEST_STARTED_MONOTONIC_STATE_KEY, ListReadBudgetExhausted
+from utils.other.list_budget import REQUEST_STARTED_MONOTONIC_STATE_KEY, ListReadBudget, ListReadBudgetExhausted
 
 
 def failure_fields(error: BaseException | None) -> dict:
@@ -85,12 +85,50 @@ def record_developer_list_failure(request: Request, error: BaseException) -> Non
     )
 
 
+def _seconds_bucket(seconds: float) -> str:
+    for upper in (0.1, 1, 2, 4, 6, 12, 20, 22):
+        if seconds <= upper:
+            return f'le_{upper}'
+    return 'gt_22'
+
+
+def record_mcp_source_read(size: int, attempt: int, remaining: float, budget: ListReadBudget, outcome: str) -> None:
+    _write_event(
+        {
+            'event': 'mcp_conversation_source_batch',
+            'severity': 'INFO' if outcome == 'ok' else 'WARNING',
+            'outcome': outcome,
+            'pairs_le': next(bound for bound in (1, 10, 25, 50, 100) if size <= bound),
+            'attempt': attempt,
+            'remaining_s': _seconds_bucket(remaining),
+            'scan_s': _seconds_bucket(budget.list_scan_ns / 1e9),
+        }
+    )
+
+
+def record_mcp_list_page(request: Request, budget: ListReadBudget) -> None:
+    shape = page_shape(request, 100)
+    if shape['limit'] not in (3, 10, 25, 50, 100, 200, 1000):
+        shape['limit'] = 'other'
+    _write_event(
+        {
+            'event': 'mcp_conversation_list_page',
+            'severity': 'INFO',
+            'truncated': budget.truncated,
+            'scan_s': _seconds_bucket(budget.list_scan_ns / 1e9),
+            **shape,
+        }
+    )
+
+
 def record_mcp_list_failure(request: Request, error: BaseException) -> None:
+    budget = getattr(request.state, 'mcp_list_budget', None)
     _record_list_failure(
         request,
         error,
         default_limit=100,
         event='mcp_conversation_list_503',
+        scan_s=_seconds_bucket(budget.list_scan_ns / 1e9) if budget is not None else None,
         handler_entered=getattr(request.state, 'mcp_list_entered', False),
     )
 
@@ -105,6 +143,10 @@ def _record_list_failure(request: Request, error: BaseException, *, default_limi
         **page_shape(request, default_limit=default_limit),
         **failure_fields(error),
     }
+    _write_event(event)
+
+
+def _write_event(event: dict) -> None:
     try:
         sys.stdout.write(json.dumps(event, separators=(',', ':')) + '\n')
         sys.stdout.flush()

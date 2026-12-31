@@ -42,6 +42,7 @@ from models.conversation import AppResult
 from models.screen_activity import ScreenActivityCoverage
 from utils.conversations.render import populate_speaker_names
 from utils.observability import transcript_omissions
+from utils.observability.conversation_list_failures import record_mcp_list_page
 from utils.conversations.mcp_transcript_search import attach_match_snippets_to_conversations
 from utils.apps import update_personas_async
 from utils.llm.memories import identify_category_for_memory
@@ -673,6 +674,8 @@ async def get_conversations(
         raise HTTPException(status_code=400, detail=f"Invalid category {str(e)}")
 
     budget = list_read_budget_for_request(request, route='mcp_conversations')
+    if request is not None:
+        request.state.mcp_list_budget = budget
     start_dt, end_dt, zone = rest_datetime_window(uid, start_date, end_date, timezone)
 
     def read_page() -> Tuple[Union[List[SimpleConversation], JSONResponse], Optional[str]]:
@@ -722,6 +725,8 @@ async def get_conversations(
         next_cursor = cursor or mcp_conversation_handlers.rest_conversation_retry_cursor(
             uid, offset, start_dt, end_dt, category_list
         )
+    if request is not None:
+        record_mcp_list_page(request, budget)
     if isinstance(payload, JSONResponse):
         return payload
     _next_cursor_header(response, next_cursor)
@@ -752,9 +757,14 @@ async def _read_within_budget(read: Any, budget: ListReadBudget, *, executor: An
         budget.mark_exhausted('deadline')
         raise ListReadBudgetExhausted('deadline')
     context = contextvars.copy_context()
+    # The card worker can reserve part of this budget for verification as soon as it starts.
+    # The outer wait must count dispatch time but keep the original deadline.
+    now = asyncio.get_running_loop().time
+    deadline = now() + budget.remaining_seconds if budget.route == 'mcp_conversations' else None
     future = executor.submit(context.run, read)
     try:
-        return await asyncio.wait_for(asyncio.wrap_future(future), timeout=budget.remaining_seconds)
+        timeout = deadline - now() if deadline is not None else budget.remaining_seconds
+        return await asyncio.wait_for(asyncio.wrap_future(future), timeout=timeout)
     except (asyncio.TimeoutError, TimeoutError):
         budget.mark_exhausted('deadline')
         if not future.cancelled():

@@ -14,6 +14,7 @@ import sys
 import threading
 import time
 from collections import OrderedDict
+from contextlib import contextmanager
 from typing import Any, cast
 
 from prometheus_client import REGISTRY, Counter
@@ -25,6 +26,7 @@ from database.memory_collections import (
 )
 from utils.observability.fallback import record_fallback
 from utils.other.list_budget import (
+    ListReadBudget,
     ListReadBudgetExhausted,
     budgeted_document_get,
     budgeted_stream_iter,
@@ -271,15 +273,30 @@ def projected_stream_list(query: Any, budget: Any = None, *, surface: str, _sour
     return snapshots
 
 
+@contextmanager
+def _scan_window(surface: str, budget: Any):
+    if surface != 'mcp_cards' or not isinstance(budget, ListReadBudget) or budget.route != 'mcp_conversations':
+        yield
+        return
+    budget.begin_list_scan(time.perf_counter_ns())
+    try:
+        # Restore the request deadline before yielding even the first partial row for verification.
+        with budget.reserve_time(2.0):
+            yield
+    finally:
+        budget.end_list_scan(time.perf_counter_ns())
+
+
 def projected_stream_iter(query: Any, budget: Any = None, *, surface: str, offset_reads: int | None = None) -> Any:
     """Preserve MCP's verified partial prefix when a bounded stream times out."""
     try:
-        snapshots = projected_stream_list(
-            query,
-            budget,
-            surface=surface,
-            _source=functools.partial(_source_iter_read, offset_reads=offset_reads),
-        )
+        with _scan_window(surface, budget):
+            snapshots = projected_stream_list(
+                query,
+                budget,
+                surface=surface,
+                _source=functools.partial(_source_iter_read, offset_reads=offset_reads),
+            )
     except ListReadBudgetExhausted as exc:
         yield from getattr(exc, 'partial_snapshots', [])
         raise

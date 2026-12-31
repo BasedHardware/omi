@@ -170,7 +170,7 @@ def deleted_ids(
     read_deadline=None,
     export_context=None,
     timeout_limit: float = 2.0,
-    query_retry_timeout_limit: float | None = None,
+    read_retry_timeout_limit: float | None = None,
 ) -> set[str]:
     from database._client import db
     from database.firestore_retry import FIRESTORE_NO_RETRY
@@ -313,9 +313,13 @@ def deleted_ids(
                 )
                 if timed_out:
                     first_timeout_operation = operation
-                if operation == 'query' and isinstance(exc, DeadlineExceeded) and query_retry_timeout_limit is not None:
-                    # Only this batch's retry gets more time. Recheck the remaining budget before the RPC.
-                    attempt_limit = query_retry_timeout_limit
+                if (
+                    operation in ('query', 'batch_get')
+                    and isinstance(exc, DeadlineExceeded)
+                    and read_retry_timeout_limit is not None
+                ):
+                    # Only the failed primary batch gets more time. Recompute the half-budget cap above.
+                    attempt_limit = read_retry_timeout_limit
                 if large_page_budget is not None and grouped and timed_out:
                     # Spend the existing retry on an independent BatchGet.
                     # A timeout never proves that any of these keys is absent.
