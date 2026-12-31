@@ -9,6 +9,7 @@ import 'package:omi/backend/schema/conversation.dart';
 
 import 'package:omi/services/experiments/on_device_overflow_gate.dart';
 import 'package:omi/services/experiments/on_device_runner_gate.dart';
+import 'package:omi/services/live_preview/live_preview_setup.dart';
 import 'package:omi/services/on_device/on_device_model.dart';
 import 'package:omi/services/on_device/on_device_overflow_intake.dart';
 import 'package:omi/services/on_device/on_device_provenance.dart';
@@ -38,6 +39,7 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
     Future<bool> Function()? readGate,
     Future<bool> Function()? readStorefrontGate,
     Future<bool> Function()? readPhoneFirstGate,
+    Future<LivePreviewPermission> Function()? speechPermission,
     this.canSummarizeOnPhone = false,
     this.manageNativeCustody = true,
     DateTime Function()? clock,
@@ -48,6 +50,7 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
         _readGate = readGate ?? OnDeviceRunnerGate.enabled,
         _readStorefrontGate = readStorefrontGate ?? OnDeviceOverflowGate.read,
         _readPhoneFirstGate = readPhoneFirstGate ?? PhoneFirstGate.enabled,
+        _speechPermission = speechPermission ?? LivePreviewSetup.instance.permission,
         _clock = clock ?? DateTime.now;
 
   static OnDeviceTranscriptionController _instance = OnDeviceTranscriptionController();
@@ -63,6 +66,7 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
   final Future<bool> Function() _readGate;
   final Future<bool> Function() _readStorefrontGate;
   final Future<bool> Function() _readPhoneFirstGate;
+  final Future<LivePreviewPermission> Function() _speechPermission;
   final DateTime Function() _clock;
   bool _storefront = false;
   bool _phoneFirst = false;
@@ -75,9 +79,16 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
   /// The phone can honour a `kept_on_device` answer: phone-first is active and this phone can run
   /// a speech engine. Only then does sync advertise [PhoneFirst.header].
   bool get phoneFirstCapable =>
-      phoneFirstActive && model.engineResolved && !model.detectionFailed && model.status.isSupported;
+      phoneFirstActive && model.engineResolved && !model.detectionFailed && model.status.isSupported && !_speechBlocked;
+
+  /// Speech Recognition is denied or restricted and this phone's engine is Apple's older
+  /// recogniser, the only one that needs it.
+  bool _speechBlocked = false;
+  Future<bool> _readSpeechBlocked() async =>
+      model.engine == 'sfspeech' && await _speechPermission() == LivePreviewPermission.blocked;
 
   Future<void> _syncPhoneFirstCapability() async {
+    _speechBlocked = await _readSpeechBlocked();
     if (!manageNativeCustody) return;
     PhoneFirst.update(active: phoneFirstActive, capable: phoneFirstCapable);
   }
@@ -284,6 +295,7 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
 
   /// Re-reads the phone-first kill (cached ten minutes) so a kill reaches a running app: the
   /// header stops at once. Kept recordings stay on the phone and still transcribe.
+  /// Also re-reads the speech permission, which the reader can change in iOS Settings.
   Future<void> refreshPhoneFirst() async {
     if (!_runnerOn) return;
     bool next;
@@ -292,7 +304,7 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
     } catch (_) {
       return;
     }
-    if (next == _phoneFirst) return;
+    if (next == _phoneFirst && await _readSpeechBlocked() == _speechBlocked) return;
     _phoneFirst = next;
     notifyListeners();
     await _syncNativeCustody();

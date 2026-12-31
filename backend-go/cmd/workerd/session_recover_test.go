@@ -404,11 +404,24 @@ func TestRecoveredVendorChunkReachesItsConversation(t *testing.T) {
 
 func TestChunkRecoverySetting(t *testing.T) {
 	settings := preflightFullEnv()
-	for raw, want := range map[string]chunkRecovery{"": {}, "off": {}, "count": {count: true}, "50": {limit: 50}, "5000": {limit: 5000}} {
+	cases := map[string]struct {
+		want chunkRecovery
+		on   bool
+		walk bool
+	}{
+		"":      {want: chunkRecovery{}, on: false, walk: false},
+		"off":   {want: chunkRecovery{}, on: false, walk: false},
+		"retry": {want: chunkRecovery{retry: true}, on: true, walk: false},
+		"count": {want: chunkRecovery{count: true}, on: true, walk: true},
+		"50":    {want: chunkRecovery{limit: 50}, on: true, walk: true},
+		"5000":  {want: chunkRecovery{limit: 5000}, on: true, walk: true},
+	}
+	for raw, tc := range cases {
 		settings["GO_BATCH_CHUNK_RECOVERY"] = raw
 		var cfg sessionConfig
-		if err := cfg.readAll(envLookup(settings)); err != nil || cfg.chunkRecovery != want {
-			t.Fatalf("%q: %+v %v", raw, cfg.chunkRecovery, err)
+		if err := cfg.readAll(envLookup(settings)); err != nil || cfg.chunkRecovery != tc.want ||
+			cfg.chunkRecovery.on() != tc.on || cfg.chunkRecovery.walk() != tc.walk {
+			t.Fatalf("%q: %+v on=%t walk=%t err=%v", raw, cfg.chunkRecovery, cfg.chunkRecovery.on(), cfg.chunkRecovery.walk(), err)
 		}
 	}
 	for _, raw := range []string{"on", "true", "0", "-1", "5001", "50 "} {

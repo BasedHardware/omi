@@ -2643,7 +2643,18 @@
       "replaced_by": null,
       "phase": "point",
       "intent": null,
-      "properties": {},
+      "properties": {
+        "source": {
+          "type": "enum",
+          "wire_name": "source",
+          "optional": true,
+          "values": [
+            "auth_screen",
+            "connect_device",
+            "onboarding_waiting_room"
+          ]
+        }
+      },
       "consumers": [
         "mobile-instrumentation-presence"
       ],

@@ -79,6 +79,7 @@ class DeviceGateFlow extends StatefulWidget {
     required this.onUseDifferentAccount,
     required this.onAlreadyFinished,
     this.afterPairing,
+    this.pairingRequiredForOffer = false,
     this.readStanding = readDeviceGateStanding,
   });
 
@@ -92,6 +93,9 @@ class DeviceGateFlow extends StatefulWidget {
 
   /// Runs when the reader leaves the connect step; the next step waits for it.
   final Future<void> Function()? afterPairing;
+
+  /// The older placement experiment also makes its offer to readers allowed to skip Connect.
+  final bool pairingRequiredForOffer;
 
   /// Tests replace the account read of the connect step.
   final Future<DeviceGateStanding> Function() readStanding;
@@ -250,6 +254,11 @@ class _DeviceGateFlowState extends State<DeviceGateFlow> {
         analytics.onboardingStepCompleted('Pairing');
         if (connected) unawaited(_startRecording());
       }
+      // A permitted skip must never leave a paired offer pending for the next launch.
+      if (widget.pairingRequiredForOffer && !connected) {
+        _show(_after(DeviceGateFlowStep.training));
+        return;
+      }
       await SharedPreferencesUtil()
           .saveString(DeviceGateFlow.resumeKey(SharedPreferencesUtil().uid), DeviceGateFlowStep.training.name);
       if (!mounted) return;
@@ -303,6 +312,7 @@ class _DeviceGateFlowState extends State<DeviceGateFlow> {
           onUseDifferentAccount: widget.onUseDifferentAccount,
           onAlreadyFinished: widget.onAlreadyFinished,
           onBack: _step == DeviceGateFlowStep.connect ? _goBack : null,
+          connectFirstByPlan: widget.pairingRequiredForOffer,
           mayLeave: _step == DeviceGateFlowStep.training || _pairedHere,
           readStanding: widget.readStanding,
         );
