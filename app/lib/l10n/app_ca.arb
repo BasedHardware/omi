@@ -4843,6 +4843,9 @@
     "firstMemoryKeepTalking": "Continua parlant…",
     "permissionPrimingLocationSample": "Cafè amb Sam · Centre",
     "firstMemoryListeningPhone": "Escoltant a través del telèfon",
+    "pairingEmptyWake": "No light? Press Omi's button once. Still off? Charge it.",
+    "pairingEmptyBlue": "Blue light? Disconnect Omi from your other phone.",
+    "pairingEmptyRed": "Steady or blinking red? Hold Omi close to your iPhone.",
     "pairingClosedCheckLight": "No hi ha llum? Prem el botó un cop per encendre'l.",
     "pairingClosedCheckCharge": "Encara no hi ha llum? Carrega'l uns minuts.",
     "pairingClosedCheckNear": "Acosta el dispositiu al telèfon i torna-ho a provar.",
@@ -5543,8 +5546,5 @@
     "connectDotSetUp": "Configurar al Dot",
     "homeOfflineUpdated": "Fora de línia · Actualitzat {time}",
     "homeCouldNotRefreshUpdated": "No s'ha pogut actualitzar · Actualitzat {time}",
-    "homeLastUpdated": "Darrera actualització {time}",
-    "pairingEmptyWake": "No light? Press Omi's button once. Still off? Charge it.",
-    "pairingEmptyBlue": "Blue light? Disconnect Omi from your other phone.",
-    "pairingEmptyRed": "Steady or blinking red? Hold Omi close to your iPhone."
+    "homeLastUpdated": "Darrera actualització {time}"
 }

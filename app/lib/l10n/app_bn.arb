@@ -12295,6 +12295,9 @@
     "firstMemoryGotYourVoice": "আপনার কণ্ঠ চিনে নিয়েছি",
     "paywallTrialPerMonth": "{price}/মাস",
     "firstMemoryKeepTalking": "কথা বলতে থাকুন…",
+    "pairingEmptyWake": "No light? Press Omi's button once. Still off? Charge it.",
+    "pairingEmptyBlue": "Blue light? Disconnect Omi from your other phone.",
+    "pairingEmptyRed": "Steady or blinking red? Hold Omi close to your iPhone.",
     "pairingClosedCheckLight": "কোনো আলো নেই? চালু করতে বোতামটি একবার চাপুন।",
     "pairingClosedCheckCharge": "এখনও আলো নেই? কয়েক মিনিট চার্জ করুন।",
     "pairingClosedCheckNear": "ডিভাইসটি আপনার ফোনের পাশে রেখে আবার চেষ্টা করুন।",
@@ -13017,8 +13020,5 @@
     "connectDotSetUp": "Dot-এ সেটআপ করুন",
     "homeOfflineUpdated": "অফলাইন · {time} আপডেট করা হয়েছে",
     "homeCouldNotRefreshUpdated": "রিফ্রেশ করা যায়নি · {time} আপডেট করা হয়েছে",
-    "homeLastUpdated": "সর্বশেষ আপডেট {time}",
-    "pairingEmptyWake": "No light? Press Omi's button once. Still off? Charge it.",
-    "pairingEmptyBlue": "Blue light? Disconnect Omi from your other phone.",
-    "pairingEmptyRed": "Steady or blinking red? Hold Omi close to your iPhone."
+    "homeLastUpdated": "সর্বশেষ আপডেট {time}"
 }

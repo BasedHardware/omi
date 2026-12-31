@@ -4843,6 +4843,9 @@
     "firstMemoryKeepTalking": "继续说…",
     "permissionPrimingLocationSample": "与 Sam 喝咖啡 · 市中心",
     "firstMemoryListeningPhone": "正在通过手机收听",
+    "pairingEmptyWake": "No light? Press Omi's button once. Still off? Charge it.",
+    "pairingEmptyBlue": "Blue light? Disconnect Omi from your other phone.",
+    "pairingEmptyRed": "Steady or blinking red? Hold Omi close to your iPhone.",
     "pairingClosedCheckLight": "没有灯？按一下按钮开机。",
     "pairingClosedCheckCharge": "还是没有灯？充电几分钟。",
     "pairingClosedCheckNear": "将设备放在手机旁边，然后重试。",
@@ -5543,8 +5546,5 @@
     "connectDotSetUp": "在 Dot 中设置",
     "homeOfflineUpdated": "离线 · 更新于 {time}",
     "homeCouldNotRefreshUpdated": "无法刷新 · 更新于 {time}",
-    "homeLastUpdated": "上次更新于 {time}",
-    "pairingEmptyWake": "No light? Press Omi's button once. Still off? Charge it.",
-    "pairingEmptyBlue": "Blue light? Disconnect Omi from your other phone.",
-    "pairingEmptyRed": "Steady or blinking red? Hold Omi close to your iPhone."
+    "homeLastUpdated": "上次更新于 {time}"
 }

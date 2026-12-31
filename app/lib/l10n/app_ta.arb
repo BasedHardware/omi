@@ -12295,6 +12295,9 @@
     "firstMemoryGotYourVoice": "உங்கள் குரல் அடையாளம் காணப்பட்டது",
     "paywallTrialPerMonth": "{price}/மாதம்",
     "firstMemoryKeepTalking": "தொடர்ந்து பேசுங்கள்…",
+    "pairingEmptyWake": "No light? Press Omi's button once. Still off? Charge it.",
+    "pairingEmptyBlue": "Blue light? Disconnect Omi from your other phone.",
+    "pairingEmptyRed": "Steady or blinking red? Hold Omi close to your iPhone.",
     "pairingClosedCheckLight": "விளக்கு இல்லையா? இயக்க பொத்தானை ஒருமுறை அழுத்துங்கள்.",
     "pairingClosedCheckCharge": "இன்னும் விளக்கு இல்லையா? சில நிமிடங்கள் சார்ஜ் செய்யுங்கள்.",
     "pairingClosedCheckNear": "உங்கள் சாதனத்தை ஃபோனுக்கு அருகில் வைத்து மீண்டும் முயலுங்கள்.",
@@ -13017,8 +13020,5 @@
     "connectDotSetUp": "Dot-இல் அமைக்கவும்",
     "homeOfflineUpdated": "ஆஃப்லைன் · புதுப்பிக்கப்பட்டது {time}",
     "homeCouldNotRefreshUpdated": "புதுப்பிக்க முடியவில்லை · புதுப்பிக்கப்பட்டது {time}",
-    "homeLastUpdated": "கடைசியாகப் புதுப்பிக்கப்பட்டது {time}",
-    "pairingEmptyWake": "No light? Press Omi's button once. Still off? Charge it.",
-    "pairingEmptyBlue": "Blue light? Disconnect Omi from your other phone.",
-    "pairingEmptyRed": "Steady or blinking red? Hold Omi close to your iPhone."
+    "homeLastUpdated": "கடைசியாகப் புதுப்பிக்கப்பட்டது {time}"
 }

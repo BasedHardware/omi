@@ -4843,6 +4843,9 @@
     "firstMemoryKeepTalking": "Pokračujte v rozprávaní…",
     "permissionPrimingLocationSample": "Káva so Samom · Centrum",
     "firstMemoryListeningPhone": "Počúva cez váš telefón",
+    "pairingEmptyWake": "No light? Press Omi's button once. Still off? Charge it.",
+    "pairingEmptyBlue": "Blue light? Disconnect Omi from your other phone.",
+    "pairingEmptyRed": "Steady or blinking red? Hold Omi close to your iPhone.",
     "pairingClosedCheckLight": "Nesvieti? Raz stlačte tlačidlo a zapnite ho.",
     "pairingClosedCheckCharge": "Stále nesvieti? Nabíjajte ho pár minút.",
     "pairingClosedCheckNear": "Podržte zariadenie pri telefóne a skúste to znova.",
@@ -5543,8 +5546,5 @@
     "connectDotSetUp": "Nastaviť v aplikácii Dot",
     "homeOfflineUpdated": "Offline · Aktualizované {time}",
     "homeCouldNotRefreshUpdated": "Nepodarilo sa obnoviť · Aktualizované {time}",
-    "homeLastUpdated": "Posledná aktualizácia {time}",
-    "pairingEmptyWake": "No light? Press Omi's button once. Still off? Charge it.",
-    "pairingEmptyBlue": "Blue light? Disconnect Omi from your other phone.",
-    "pairingEmptyRed": "Steady or blinking red? Hold Omi close to your iPhone."
+    "homeLastUpdated": "Posledná aktualizácia {time}"
 }

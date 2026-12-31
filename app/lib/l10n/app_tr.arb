@@ -4878,6 +4878,9 @@
     "firstMemoryKeepTalking": "Konuşmaya devam et…",
     "permissionPrimingLocationSample": "Sam ile kahve · Şehir merkezi",
     "firstMemoryListeningPhone": "Telefonunuz üzerinden dinleniyor",
+    "pairingEmptyWake": "No light? Press Omi's button once. Still off? Charge it.",
+    "pairingEmptyBlue": "Blue light? Disconnect Omi from your other phone.",
+    "pairingEmptyRed": "Steady or blinking red? Hold Omi close to your iPhone.",
     "pairingClosedCheckLight": "Işık yok mu? Açmak için düğmeye bir kez basın.",
     "pairingClosedCheckCharge": "Hâlâ ışık yok mu? Birkaç dakika şarj edin.",
     "pairingClosedCheckNear": "Cihazınızı telefonunuzun yanında tutup tekrar deneyin.",
@@ -5578,8 +5581,5 @@
     "connectDotSetUp": "Dot'ta Kurulum Yap",
     "homeOfflineUpdated": "Çevrimdışı · {time} güncellendi",
     "homeCouldNotRefreshUpdated": "Yenilenemedi · {time} güncellendi",
-    "homeLastUpdated": "Son güncelleme {time}",
-    "pairingEmptyWake": "No light? Press Omi's button once. Still off? Charge it.",
-    "pairingEmptyBlue": "Blue light? Disconnect Omi from your other phone.",
-    "pairingEmptyRed": "Steady or blinking red? Hold Omi close to your iPhone."
+    "homeLastUpdated": "Son güncelleme {time}"
 }

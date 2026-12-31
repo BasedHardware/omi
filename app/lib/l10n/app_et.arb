@@ -4843,6 +4843,9 @@
     "firstMemoryKeepTalking": "Jätka rääkimist…",
     "permissionPrimingLocationSample": "Kohv Samiga · Kesklinn",
     "firstMemoryListeningPhone": "Kuulab sinu telefoni kaudu",
+    "pairingEmptyWake": "No light? Press Omi's button once. Still off? Charge it.",
+    "pairingEmptyBlue": "Blue light? Disconnect Omi from your other phone.",
+    "pairingEmptyRed": "Steady or blinking red? Hold Omi close to your iPhone.",
     "pairingClosedCheckLight": "Tuld pole? Vajuta nuppu üks kord, et see sisse lülitada.",
     "pairingClosedCheckCharge": "Ikka tuld pole? Lae seda paar minutit.",
     "pairingClosedCheckNear": "Hoia seadet telefoni kõrval ja proovi uuesti.",
@@ -5543,8 +5546,5 @@
     "connectDotSetUp": "Seadista Dot-is",
     "homeOfflineUpdated": "Võrguühenduseta · Uuendatud {time}",
     "homeCouldNotRefreshUpdated": "Värskendamine nurjus · Uuendatud {time}",
-    "homeLastUpdated": "Viimati uuendatud {time}",
-    "pairingEmptyWake": "No light? Press Omi's button once. Still off? Charge it.",
-    "pairingEmptyBlue": "Blue light? Disconnect Omi from your other phone.",
-    "pairingEmptyRed": "Steady or blinking red? Hold Omi close to your iPhone."
+    "homeLastUpdated": "Viimati uuendatud {time}"
 }

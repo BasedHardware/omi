@@ -4843,6 +4843,9 @@
     "firstMemoryKeepTalking": "Continua a parlare…",
     "permissionPrimingLocationSample": "Caffè con Sam · Centro",
     "firstMemoryListeningPhone": "In ascolto tramite il telefono",
+    "pairingEmptyWake": "No light? Press Omi's button once. Still off? Charge it.",
+    "pairingEmptyBlue": "Blue light? Disconnect Omi from your other phone.",
+    "pairingEmptyRed": "Steady or blinking red? Hold Omi close to your iPhone.",
     "pairingClosedCheckLight": "Nessuna luce? Premi il pulsante una volta per accenderlo.",
     "pairingClosedCheckCharge": "Ancora nessuna luce? Ricaricalo per qualche minuto.",
     "pairingClosedCheckNear": "Tieni il dispositivo vicino al telefono, poi riprova.",
@@ -5543,8 +5546,5 @@
     "connectDotSetUp": "Configura in Dot",
     "homeOfflineUpdated": "Offline · Aggiornato {time}",
     "homeCouldNotRefreshUpdated": "Impossibile aggiornare · Aggiornato {time}",
-    "homeLastUpdated": "Ultimo aggiornamento {time}",
-    "pairingEmptyWake": "No light? Press Omi's button once. Still off? Charge it.",
-    "pairingEmptyBlue": "Blue light? Disconnect Omi from your other phone.",
-    "pairingEmptyRed": "Steady or blinking red? Hold Omi close to your iPhone."
+    "homeLastUpdated": "Ultimo aggiornamento {time}"
 }

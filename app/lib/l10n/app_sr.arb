@@ -12295,6 +12295,9 @@
     "firstMemoryGotYourVoice": "Глас је препознат",
     "paywallTrialPerMonth": "{price}/мес.",
     "firstMemoryKeepTalking": "Наставите да говорите…",
+    "pairingEmptyWake": "No light? Press Omi's button once. Still off? Charge it.",
+    "pairingEmptyBlue": "Blue light? Disconnect Omi from your other phone.",
+    "pairingEmptyRed": "Steady or blinking red? Hold Omi close to your iPhone.",
     "pairingClosedCheckLight": "Нема светла? Притисните дугме једном да га укључите.",
     "pairingClosedCheckCharge": "И даље нема светла? Пуните га неколико минута.",
     "pairingClosedCheckNear": "Приближите уређај телефону и покушајте поново.",
@@ -13017,8 +13020,5 @@
     "connectDotSetUp": "Подеси у апликацији Dot",
     "homeOfflineUpdated": "Офлајн · Ажурирано {time}",
     "homeCouldNotRefreshUpdated": "Није могуће освежити · Ажурирано {time}",
-    "homeLastUpdated": "Последње ажурирање {time}",
-    "pairingEmptyWake": "No light? Press Omi's button once. Still off? Charge it.",
-    "pairingEmptyBlue": "Blue light? Disconnect Omi from your other phone.",
-    "pairingEmptyRed": "Steady or blinking red? Hold Omi close to your iPhone."
+    "homeLastUpdated": "Последње ажурирање {time}"
 }

@@ -12295,6 +12295,9 @@
     "firstMemoryGotYourVoice": "Ваш голас распазнаны",
     "paywallTrialPerMonth": "{price}/мес.",
     "firstMemoryKeepTalking": "Працягвайце гаварыць…",
+    "pairingEmptyWake": "No light? Press Omi's button once. Still off? Charge it.",
+    "pairingEmptyBlue": "Blue light? Disconnect Omi from your other phone.",
+    "pairingEmptyRed": "Steady or blinking red? Hold Omi close to your iPhone.",
     "pairingClosedCheckLight": "Няма святла? Націсніце кнопку адзін раз, каб уключыць яго.",
     "pairingClosedCheckCharge": "Святла ўсё яшчэ няма? Зарадзіце яго некалькі хвілін.",
     "pairingClosedCheckNear": "Паднясіце прыладу да тэлефона і паспрабуйце яшчэ раз.",
@@ -13017,8 +13020,5 @@
     "connectDotSetUp": "Наладзіць у Dot",
     "homeOfflineUpdated": "Па-за сеткай · Абноўлена {time}",
     "homeCouldNotRefreshUpdated": "Не ўдалося абнавіць · Абноўлена {time}",
-    "homeLastUpdated": "Апошняе абнаўленне {time}",
-    "pairingEmptyWake": "No light? Press Omi's button once. Still off? Charge it.",
-    "pairingEmptyBlue": "Blue light? Disconnect Omi from your other phone.",
-    "pairingEmptyRed": "Steady or blinking red? Hold Omi close to your iPhone."
+    "homeLastUpdated": "Апошняе абнаўленне {time}"
 }

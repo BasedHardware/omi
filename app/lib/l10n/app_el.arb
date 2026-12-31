@@ -4843,6 +4843,9 @@
     "firstMemoryKeepTalking": "Συνεχίστε να μιλάτε…",
     "permissionPrimingLocationSample": "Καφές με τον Sam · Κέντρο",
     "firstMemoryListeningPhone": "Ακούει μέσω του τηλεφώνου σου",
+    "pairingEmptyWake": "No light? Press Omi's button once. Still off? Charge it.",
+    "pairingEmptyBlue": "Blue light? Disconnect Omi from your other phone.",
+    "pairingEmptyRed": "Steady or blinking red? Hold Omi close to your iPhone.",
     "pairingClosedCheckLight": "Δεν ανάβει; Πατήστε το κουμπί μία φορά για να το ενεργοποιήσετε.",
     "pairingClosedCheckCharge": "Ακόμα δεν ανάβει; Φορτίστε το για λίγα λεπτά.",
     "pairingClosedCheckNear": "Κράτησε τη συσκευή σου δίπλα στο τηλέφωνό σου και δοκίμασε ξανά.",
@@ -5543,8 +5546,5 @@
     "connectDotSetUp": "Ρύθμιση στο Dot",
     "homeOfflineUpdated": "Εκτός σύνδεσης · Ενημερώθηκε {time}",
     "homeCouldNotRefreshUpdated": "Δεν ήταν δυνατή η ανανέωση · Ενημερώθηκε {time}",
-    "homeLastUpdated": "Τελευταία ενημέρωση {time}",
-    "pairingEmptyWake": "No light? Press Omi's button once. Still off? Charge it.",
-    "pairingEmptyBlue": "Blue light? Disconnect Omi from your other phone.",
-    "pairingEmptyRed": "Steady or blinking red? Hold Omi close to your iPhone."
+    "homeLastUpdated": "Τελευταία ενημέρωση {time}"
 }

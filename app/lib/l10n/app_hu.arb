@@ -4936,6 +4936,9 @@
     "firstMemoryKeepTalking": "Beszélj tovább…",
     "permissionPrimingLocationSample": "Kávé Sammel · Belváros",
     "firstMemoryListeningPhone": "Hallgatás a telefonodon keresztül",
+    "pairingEmptyWake": "No light? Press Omi's button once. Still off? Charge it.",
+    "pairingEmptyBlue": "Blue light? Disconnect Omi from your other phone.",
+    "pairingEmptyRed": "Steady or blinking red? Hold Omi close to your iPhone.",
     "pairingClosedCheckLight": "Nincs fény? Nyomd meg egyszer a gombot a bekapcsoláshoz.",
     "pairingClosedCheckCharge": "Még mindig nincs fény? Töltsd néhány percig.",
     "pairingClosedCheckNear": "Tartsd az eszközt a telefonod mellé, majd próbáld újra.",
@@ -5636,8 +5639,5 @@
     "connectDotSetUp": "Beállítás a Dotban",
     "homeOfflineUpdated": "Offline · Frissítve: {time}",
     "homeCouldNotRefreshUpdated": "Nem sikerült frissíteni · Frissítve: {time}",
-    "homeLastUpdated": "Utoljára frissítve: {time}",
-    "pairingEmptyWake": "No light? Press Omi's button once. Still off? Charge it.",
-    "pairingEmptyBlue": "Blue light? Disconnect Omi from your other phone.",
-    "pairingEmptyRed": "Steady or blinking red? Hold Omi close to your iPhone."
+    "homeLastUpdated": "Utoljára frissítve: {time}"
 }

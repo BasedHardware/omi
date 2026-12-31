@@ -12295,6 +12295,9 @@
     "firstMemoryGotYourVoice": "הקול שלך נקלט",
     "paywallTrialPerMonth": "{price}/חודש",
     "firstMemoryKeepTalking": "המשיכו לדבר…",
+    "pairingEmptyWake": "No light? Press Omi's button once. Still off? Charge it.",
+    "pairingEmptyBlue": "Blue light? Disconnect Omi from your other phone.",
+    "pairingEmptyRed": "Steady or blinking red? Hold Omi close to your iPhone.",
     "pairingClosedCheckLight": "אין אור? לחצו פעם אחת על הכפתור כדי להדליק אותו.",
     "pairingClosedCheckCharge": "עדיין אין אור? טענו אותו לכמה דקות.",
     "pairingClosedCheckNear": "החזיקו את המכשיר ליד הטלפון ונסו שוב.",
@@ -13017,8 +13020,5 @@
     "connectDotSetUp": "הגדר ב-Dot",
     "homeOfflineUpdated": "לא מקוון · עודכן {time}",
     "homeCouldNotRefreshUpdated": "לא ניתן לרענן · עודכן {time}",
-    "homeLastUpdated": "עודכן לאחרונה {time}",
-    "pairingEmptyWake": "No light? Press Omi's button once. Still off? Charge it.",
-    "pairingEmptyBlue": "Blue light? Disconnect Omi from your other phone.",
-    "pairingEmptyRed": "Steady or blinking red? Hold Omi close to your iPhone."
+    "homeLastUpdated": "עודכן לאחרונה {time}"
 }

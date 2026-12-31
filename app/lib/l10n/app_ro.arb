@@ -4843,6 +4843,9 @@
     "firstMemoryKeepTalking": "Continuă să vorbești…",
     "permissionPrimingLocationSample": "Cafea cu Sam · Centru",
     "firstMemoryListeningPhone": "Ascultă prin telefon",
+    "pairingEmptyWake": "No light? Press Omi's button once. Still off? Charge it.",
+    "pairingEmptyBlue": "Blue light? Disconnect Omi from your other phone.",
+    "pairingEmptyRed": "Steady or blinking red? Hold Omi close to your iPhone.",
     "pairingClosedCheckLight": "Nicio lumină? Apasă butonul o dată ca să-l pornești.",
     "pairingClosedCheckCharge": "Tot nu e lumină? Încarcă-l câteva minute.",
     "pairingClosedCheckNear": "Ține dispozitivul lângă telefon, apoi încearcă din nou.",
@@ -5543,8 +5546,5 @@
     "connectDotSetUp": "Configurează în Dot",
     "homeOfflineUpdated": "Offline · Actualizat {time}",
     "homeCouldNotRefreshUpdated": "Nu s-a putut actualiza · Actualizat {time}",
-    "homeLastUpdated": "Ultima actualizare {time}",
-    "pairingEmptyWake": "No light? Press Omi's button once. Still off? Charge it.",
-    "pairingEmptyBlue": "Blue light? Disconnect Omi from your other phone.",
-    "pairingEmptyRed": "Steady or blinking red? Hold Omi close to your iPhone."
+    "homeLastUpdated": "Ultima actualizare {time}"
 }

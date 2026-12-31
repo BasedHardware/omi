@@ -4843,6 +4843,9 @@
     "firstMemoryKeepTalking": "Terus bercakap…",
     "permissionPrimingLocationSample": "Minum kopi dengan Sam · Pusat bandar",
     "firstMemoryListeningPhone": "Mendengar melalui telefon anda",
+    "pairingEmptyWake": "No light? Press Omi's button once. Still off? Charge it.",
+    "pairingEmptyBlue": "Blue light? Disconnect Omi from your other phone.",
+    "pairingEmptyRed": "Steady or blinking red? Hold Omi close to your iPhone.",
     "pairingClosedCheckLight": "Tiada lampu? Tekan butang sekali untuk menghidupkannya.",
     "pairingClosedCheckCharge": "Masih tiada lampu? Cas selama beberapa minit.",
     "pairingClosedCheckNear": "Dekatkan peranti anda dengan telefon, kemudian cuba lagi.",
@@ -5543,8 +5546,5 @@
     "connectDotSetUp": "Sediakan dalam Dot",
     "homeOfflineUpdated": "Luar talian · Dikemas kini {time}",
     "homeCouldNotRefreshUpdated": "Tidak dapat muat semula · Dikemas kini {time}",
-    "homeLastUpdated": "Dikemas kini kali terakhir {time}",
-    "pairingEmptyWake": "No light? Press Omi's button once. Still off? Charge it.",
-    "pairingEmptyBlue": "Blue light? Disconnect Omi from your other phone.",
-    "pairingEmptyRed": "Steady or blinking red? Hold Omi close to your iPhone."
+    "homeLastUpdated": "Dikemas kini kali terakhir {time}"
 }

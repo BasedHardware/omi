@@ -4843,6 +4843,9 @@
     "firstMemoryKeepTalking": "Tiếp tục nói…",
     "permissionPrimingLocationSample": "Cà phê với Sam · Trung tâm thành phố",
     "firstMemoryListeningPhone": "Đang nghe qua điện thoại",
+    "pairingEmptyWake": "No light? Press Omi's button once. Still off? Charge it.",
+    "pairingEmptyBlue": "Blue light? Disconnect Omi from your other phone.",
+    "pairingEmptyRed": "Steady or blinking red? Hold Omi close to your iPhone.",
     "pairingClosedCheckLight": "Không có đèn? Nhấn nút một lần để bật.",
     "pairingClosedCheckCharge": "Vẫn không có đèn? Sạc trong vài phút.",
     "pairingClosedCheckNear": "Đặt thiết bị cạnh điện thoại, rồi thử lại.",
@@ -5543,8 +5546,5 @@
     "connectDotSetUp": "Thiết lập trên Dot",
     "homeOfflineUpdated": "Ngoại tuyến · Đã cập nhật {time}",
     "homeCouldNotRefreshUpdated": "Không thể làm mới · Đã cập nhật {time}",
-    "homeLastUpdated": "Cập nhật lần cuối {time}",
-    "pairingEmptyWake": "No light? Press Omi's button once. Still off? Charge it.",
-    "pairingEmptyBlue": "Blue light? Disconnect Omi from your other phone.",
-    "pairingEmptyRed": "Steady or blinking red? Hold Omi close to your iPhone."
+    "homeLastUpdated": "Cập nhật lần cuối {time}"
 }

@@ -12295,6 +12295,9 @@
     "firstMemoryGotYourVoice": "Nakilala na ang boses mo",
     "paywallTrialPerMonth": "{price}/buwan",
     "firstMemoryKeepTalking": "Magpatuloy sa pagsasalita…",
+    "pairingEmptyWake": "No light? Press Omi's button once. Still off? Charge it.",
+    "pairingEmptyBlue": "Blue light? Disconnect Omi from your other phone.",
+    "pairingEmptyRed": "Steady or blinking red? Hold Omi close to your iPhone.",
     "pairingClosedCheckLight": "Walang ilaw? Pindutin nang isang beses ang button para buksan ito.",
     "pairingClosedCheckCharge": "Wala pa ring ilaw? I-charge ito nang ilang minuto.",
     "pairingClosedCheckNear": "Ilapit ang iyong device sa telepono, pagkatapos ay subukan muli.",
@@ -13017,8 +13020,5 @@
     "connectDotSetUp": "I-set up sa Dot",
     "homeOfflineUpdated": "Offline · Na-update {time}",
     "homeCouldNotRefreshUpdated": "Hindi na-refresh · Na-update {time}",
-    "homeLastUpdated": "Huling na-update {time}",
-    "pairingEmptyWake": "No light? Press Omi's button once. Still off? Charge it.",
-    "pairingEmptyBlue": "Blue light? Disconnect Omi from your other phone.",
-    "pairingEmptyRed": "Steady or blinking red? Hold Omi close to your iPhone."
+    "homeLastUpdated": "Huling na-update {time}"
 }

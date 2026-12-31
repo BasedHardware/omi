@@ -4843,6 +4843,9 @@
     "firstMemoryKeepTalking": "話し続けてください…",
     "permissionPrimingLocationSample": "Samとコーヒー · ダウンタウン",
     "firstMemoryListeningPhone": "スマートフォンで聞き取り中",
+    "pairingEmptyWake": "No light? Press Omi's button once. Still off? Charge it.",
+    "pairingEmptyBlue": "Blue light? Disconnect Omi from your other phone.",
+    "pairingEmptyRed": "Steady or blinking red? Hold Omi close to your iPhone.",
     "pairingClosedCheckLight": "ランプが点いていませんか？ボタンを1回押して電源を入れてください。",
     "pairingClosedCheckCharge": "まだ点灯しませんか？数分間充電してください。",
     "pairingClosedCheckNear": "デバイスをスマートフォンの近くに置いて、もう一度お試しください。",
@@ -5543,8 +5546,5 @@
     "connectDotSetUp": "Dotでセットアップ",
     "homeOfflineUpdated": "オフライン · {time}に更新",
     "homeCouldNotRefreshUpdated": "更新できませんでした · {time}に更新",
-    "homeLastUpdated": "最終更新 {time}",
-    "pairingEmptyWake": "No light? Press Omi's button once. Still off? Charge it.",
-    "pairingEmptyBlue": "Blue light? Disconnect Omi from your other phone.",
-    "pairingEmptyRed": "Steady or blinking red? Hold Omi close to your iPhone."
+    "homeLastUpdated": "最終更新 {time}"
 }

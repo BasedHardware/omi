@@ -4885,6 +4885,9 @@
     "firstMemoryKeepTalking": "Bliv ved med at tale…",
     "permissionPrimingLocationSample": "Kaffe med Sam · Centrum",
     "firstMemoryListeningPhone": "Lytter via din telefon",
+    "pairingEmptyWake": "No light? Press Omi's button once. Still off? Charge it.",
+    "pairingEmptyBlue": "Blue light? Disconnect Omi from your other phone.",
+    "pairingEmptyRed": "Steady or blinking red? Hold Omi close to your iPhone.",
     "pairingClosedCheckLight": "Intet lys? Tryk én gang på knappen for at tænde den.",
     "pairingClosedCheckCharge": "Stadig intet lys? Oplad den i et par minutter.",
     "pairingClosedCheckNear": "Hold enheden tæt på telefonen, og prøv igen.",
@@ -5585,8 +5588,5 @@
     "connectDotSetUp": "Konfigurer i Dot",
     "homeOfflineUpdated": "Offline · Opdateret {time}",
     "homeCouldNotRefreshUpdated": "Kunne ikke opdatere · Opdateret {time}",
-    "homeLastUpdated": "Senest opdateret {time}",
-    "pairingEmptyWake": "No light? Press Omi's button once. Still off? Charge it.",
-    "pairingEmptyBlue": "Blue light? Disconnect Omi from your other phone.",
-    "pairingEmptyRed": "Steady or blinking red? Hold Omi close to your iPhone."
+    "homeLastUpdated": "Senest opdateret {time}"
 }

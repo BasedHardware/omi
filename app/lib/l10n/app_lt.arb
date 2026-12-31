@@ -4843,6 +4843,9 @@
     "firstMemoryKeepTalking": "Kalbėkite toliau…",
     "permissionPrimingLocationSample": "Kava su Samu · Miesto centras",
     "firstMemoryListeningPhone": "Klausomasi per jūsų telefoną",
+    "pairingEmptyWake": "No light? Press Omi's button once. Still off? Charge it.",
+    "pairingEmptyBlue": "Blue light? Disconnect Omi from your other phone.",
+    "pairingEmptyRed": "Steady or blinking red? Hold Omi close to your iPhone.",
     "pairingClosedCheckLight": "Nešviečia? Vieną kartą paspauskite mygtuką, kad įjungtumėte.",
     "pairingClosedCheckCharge": "Vis dar nešviečia? Pakraukite kelias minutes.",
     "pairingClosedCheckNear": "Priglauskite įrenginį prie telefono ir bandykite dar kartą.",
@@ -5543,8 +5546,5 @@
     "connectDotSetUp": "Nustatyti programoje Dot",
     "homeOfflineUpdated": "Neprisijungus · Atnaujinta {time}",
     "homeCouldNotRefreshUpdated": "Nepavyko atnaujinti · Atnaujinta {time}",
-    "homeLastUpdated": "Paskutinį kartą atnaujinta {time}",
-    "pairingEmptyWake": "No light? Press Omi's button once. Still off? Charge it.",
-    "pairingEmptyBlue": "Blue light? Disconnect Omi from your other phone.",
-    "pairingEmptyRed": "Steady or blinking red? Hold Omi close to your iPhone."
+    "homeLastUpdated": "Paskutinį kartą atnaujinta {time}"
 }

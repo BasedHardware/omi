@@ -4843,6 +4843,9 @@
     "firstMemoryKeepTalking": "พูดต่อไป…",
     "permissionPrimingLocationSample": "กาแฟกับ Sam · ใจกลางเมือง",
     "firstMemoryListeningPhone": "กำลังฟังผ่านโทรศัพท์ของคุณ",
+    "pairingEmptyWake": "No light? Press Omi's button once. Still off? Charge it.",
+    "pairingEmptyBlue": "Blue light? Disconnect Omi from your other phone.",
+    "pairingEmptyRed": "Steady or blinking red? Hold Omi close to your iPhone.",
     "pairingClosedCheckLight": "ไม่มีไฟใช่ไหม กดปุ่มหนึ่งครั้งเพื่อเปิดเครื่อง",
     "pairingClosedCheckCharge": "ยังไม่มีไฟใช่ไหม ชาร์จไว้สักสองสามนาที",
     "pairingClosedCheckNear": "วางอุปกรณ์ไว้ข้างโทรศัพท์ แล้วลองอีกครั้ง",
@@ -5543,8 +5546,5 @@
     "connectDotSetUp": "ตั้งค่าใน Dot",
     "homeOfflineUpdated": "ออฟไลน์ · อัปเดตเมื่อ {time}",
     "homeCouldNotRefreshUpdated": "รีเฟรชไม่สำเร็จ · อัปเดตเมื่อ {time}",
-    "homeLastUpdated": "อัปเดตล่าสุดเมื่อ {time}",
-    "pairingEmptyWake": "No light? Press Omi's button once. Still off? Charge it.",
-    "pairingEmptyBlue": "Blue light? Disconnect Omi from your other phone.",
-    "pairingEmptyRed": "Steady or blinking red? Hold Omi close to your iPhone."
+    "homeLastUpdated": "อัปเดตล่าสุดเมื่อ {time}"
 }

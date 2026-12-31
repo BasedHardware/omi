@@ -4843,6 +4843,9 @@
     "firstMemoryKeepTalking": "Продължавайте да говорите…",
     "permissionPrimingLocationSample": "Кафе със Sam · Център",
     "firstMemoryListeningPhone": "Слушане през телефона ви",
+    "pairingEmptyWake": "No light? Press Omi's button once. Still off? Charge it.",
+    "pairingEmptyBlue": "Blue light? Disconnect Omi from your other phone.",
+    "pairingEmptyRed": "Steady or blinking red? Hold Omi close to your iPhone.",
     "pairingClosedCheckLight": "Няма светлина? Натиснете бутона веднъж, за да го включите.",
     "pairingClosedCheckCharge": "Все още няма светлина? Заредете го за няколко минути.",
     "pairingClosedCheckNear": "Доближете устройството до телефона си и опитайте отново.",
@@ -5543,8 +5546,5 @@
     "connectDotSetUp": "Настройка в Dot",
     "homeOfflineUpdated": "Офлайн · Актуализирано {time}",
     "homeCouldNotRefreshUpdated": "Неуспешно опресняване · Актуализирано {time}",
-    "homeLastUpdated": "Последно актуализирано {time}",
-    "pairingEmptyWake": "No light? Press Omi's button once. Still off? Charge it.",
-    "pairingEmptyBlue": "Blue light? Disconnect Omi from your other phone.",
-    "pairingEmptyRed": "Steady or blinking red? Hold Omi close to your iPhone."
+    "homeLastUpdated": "Последно актуализирано {time}"
 }
