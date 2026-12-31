@@ -2,7 +2,7 @@
 # docs/runbooks/batch-vendor-routing-capacity.md#cohere-gpu-lane
 enabled: false
 stage: prod
-GO_RECORDING_SHADOW: "true"
+GO_RECORDING_SHADOW: "false"
 SYNC_PART_CUSTODY: "false"
 SYNC_PART_TRANSCRIBE: "false"
 image:
