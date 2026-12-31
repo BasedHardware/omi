@@ -1074,13 +1074,6 @@ environments:
               secret: POSTHOG_PROJECT_API_KEY
               version: latest
           env:
-            FRAME_REQUEST_CLEANUP_TASKS_QUEUE:
-              value: frame-request-cleanup
-              category: reliability
-            FRAME_REQUEST_CLEANUP_TASKS_HANDLER_URL:
-              env_var: FRAME_REQUEST_CLEANUP_TASKS_HANDLER_URL
-              default: ''
-              category: reliability
             GO_RECORDING_STATE_READS:
               value: 'false'
               category: ops_kill
@@ -1539,13 +1532,6 @@ environments:
               secret: POSTHOG_PROJECT_API_KEY
               version: latest
           env:
-            FRAME_REQUEST_CLEANUP_TASKS_QUEUE:
-              value: frame-request-cleanup
-              category: reliability
-            FRAME_REQUEST_CLEANUP_TASKS_HANDLER_URL:
-              env_var: FRAME_REQUEST_CLEANUP_TASKS_HANDLER_URL
-              default: ''
-              category: reliability
             GO_RECORDING_STATE_READS:
               value: 'false'
               category: ops_kill
@@ -3185,7 +3171,7 @@ environments:
             value: 'false'
             category: ops_kill
           GO_RECORDING_SHADOW:
-            value: 'true'
+            value: 'false'
             category: ops_kill
           SYNC_PART_CUSTODY:
             value: 'false'
@@ -3837,7 +3823,7 @@ environments:
             value: 'false'
             category: ops_kill
           GO_RECORDING_SHADOW:
-            value: 'true'
+            value: 'false'
             category: ops_kill
           SYNC_PART_CUSTODY:
             value: 'false'
@@ -4254,7 +4240,7 @@ environments:
           value: 'false'
           category: ops_kill
         GO_RECORDING_SHADOW:
-          value: 'true'
+          value: 'false'
           category: ops_kill
         SYNC_PART_CUSTODY:
           value: 'false'
@@ -4524,13 +4510,6 @@ environments:
               secret: PLAY_ACCOUNT_ID_HMAC_KEY
               version: latest
           env:
-            FRAME_REQUEST_CLEANUP_TASKS_QUEUE:
-              value: frame-request-cleanup
-              category: reliability
-            FRAME_REQUEST_CLEANUP_TASKS_HANDLER_URL:
-              env_var: FRAME_REQUEST_CLEANUP_TASKS_HANDLER_URL
-              default: ''
-              category: reliability
             GO_RECORDING_STATE_READS:
               value: 'false'
               category: ops_kill
@@ -4541,7 +4520,7 @@ environments:
               value: 'false'
               category: ops_kill
             GO_RECORDING_SHADOW:
-              value: 'true'
+              value: 'false'
               category: ops_kill
             SYNC_PART_CUSTODY:
               value: 'false'
@@ -5335,13 +5314,6 @@ environments:
               secret: OMI_PLUGIN_TRANSPORT_JSON
               version: latest
           env:
-            FRAME_REQUEST_CLEANUP_TASKS_QUEUE:
-              value: frame-request-cleanup
-              category: reliability
-            FRAME_REQUEST_CLEANUP_TASKS_HANDLER_URL:
-              env_var: FRAME_REQUEST_CLEANUP_TASKS_HANDLER_URL
-              default: ''
-              category: reliability
             GO_RECORDING_STATE_READS:
               value: 'false'
               category: ops_kill
@@ -5352,7 +5324,7 @@ environments:
               value: 'false'
               category: ops_kill
             GO_RECORDING_SHADOW:
-              value: 'true'
+              value: 'false'
               category: ops_kill
             SYNC_PART_CUSTODY:
               value: 'false'
@@ -6148,7 +6120,7 @@ environments:
               value: 'false'
               category: ops_kill
             GO_RECORDING_SHADOW:
-              value: 'true'
+              value: 'false'
               category: ops_kill
             SYNC_PART_CUSTODY:
               value: 'false'
@@ -6883,7 +6855,7 @@ environments:
               value: 'false'
               category: ops_kill
             GO_RECORDING_SHADOW:
-              value: 'true'
+              value: 'false'
               category: ops_kill
             SYNC_PART_CUSTODY:
               value: 'false'
@@ -7617,7 +7589,7 @@ environments:
               value: 'false'
               category: ops_kill
             GO_RECORDING_SHADOW:
-              value: 'true'
+              value: 'false'
               category: ops_kill
             SYNC_PART_CUSTODY:
               value: 'false'
@@ -7747,7 +7719,7 @@ environments:
               value: 'false'
               category: ops_kill
             GO_RECORDING_SHADOW:
-              value: 'true'
+              value: 'false'
               category: ops_kill
             SYNC_PART_CUSTODY:
               value: 'false'
@@ -7846,7 +7818,7 @@ environments:
               value: 'false'
               category: ops_kill
             GO_RECORDING_SHADOW:
-              value: 'true'
+              value: 'false'
               category: ops_kill
             SYNC_PART_CUSTODY:
               value: 'false'

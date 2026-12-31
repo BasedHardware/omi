@@ -41,7 +41,6 @@ from services.conversation_frame_evidence import read_conversation_frame
 from utils.executors import db_executor, run_blocking, storage_executor
 from utils.integration_telemetry import emit_posthog_event
 from utils.other.endpoints import get_current_user_uid, with_rate_limit
-from utils.cloud_tasks import enqueue_frame_request_cleanup, is_frame_request_cleanup_dispatch_configured
 from utils.retrieval.frame_request_authority import authorize_frame_request
 from utils.retrieval.frame_request_storage import (
     PERMANENT_STORAGE_PREFIX,
@@ -79,7 +78,7 @@ async def _cleanup_rejected_promotion(
     except Exception as error:
         # The receipt and (for conversation deletion) request row remain until
         # a retry of this request path completes every delete and acknowledgement.
-        raise HTTPException(status_code=503, detail="frame_request_cleanup_unavailable") from error
+        raise HTTPException(status_code=503, detail="frame_request_storage_cleanup_unavailable") from error
 
 
 def _sanitize_frame_request_error(exc: Exception, fallback: str) -> str:
@@ -541,11 +540,6 @@ async def promote_frame_request(
             return FrameRequestEnvelope(request=existing)
         if existing.state != FrameRequestState.uploaded or not existing.storage_id:
             raise ValueError("only uploaded frame requests may be promoted")
-        # A permanent copy can finish after conversation deletion drains its
-        # inventory. Require a configured durable cleanup consumer before
-        # starting that copy, so a failed request cannot strand the object.
-        if not is_frame_request_cleanup_dispatch_configured():
-            raise HTTPException(status_code=503, detail="frame_request_cleanup_unavailable")
         permanent_storage_id = f"{PERMANENT_STORAGE_PREFIX}{request_id.removeprefix('frame-')}"
         copy_reserved = await run_blocking(
             db_executor,
@@ -564,21 +558,6 @@ async def promote_frame_request(
                 remove_request_rows=True,
             )
             raise KeyError("conversation not found")
-        # Bind cleanup custody before creating a permanent object. Environment
-        # bindings alone do not prove that the queue exists or accepts tasks;
-        # if dispatch is unavailable, stop before the copy. The delayed task is
-        # a no-op after a successful attach clears the promotion receipt.
-        try:
-            await run_blocking(
-                db_executor,
-                enqueue_frame_request_cleanup,
-                uid,
-                promotion.conversation_id,
-                permanent_storage_id,
-            )
-        except Exception as error:
-            logger.warning("Frame request promotion cleanup dispatch failed: %s", type(error).__name__)
-            raise HTTPException(status_code=503, detail="frame_request_cleanup_unavailable") from error
         await run_blocking(
             storage_executor,
             copy_frame_request_pixels_to_permanent,

@@ -65,7 +65,7 @@ overlay:
         GO_RECORDING_STATE_READS: {value: 'false', category: ops_kill}
         GO_OWNER_RETRY: {value: 'false', category: ops_kill}
         GO_RECORD_SEAL: {value: 'false', category: ops_kill}
-        GO_RECORDING_SHADOW: {value: 'true', category: ops_kill}
+        GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
         SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
         SYNC_PART_TRANSCRIBE: {value: 'false', category: ops_kill}
         LISTEN_DRAIN_JITTER_SECONDS: {value: '80', category: reliability}
@@ -383,7 +383,7 @@ overlay:
         GO_RECORDING_STATE_READS: {value: 'false', category: ops_kill}
         GO_OWNER_RETRY: {value: 'false', category: ops_kill}
         GO_RECORD_SEAL: {value: 'false', category: ops_kill}
-        GO_RECORDING_SHADOW: {value: 'true', category: ops_kill}
+        GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
         SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
         SYNC_PART_TRANSCRIBE: {value: 'false', category: ops_kill}
         CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
@@ -643,7 +643,7 @@ overlay:
       GO_RECORDING_STATE_READS: {value: 'false', category: ops_kill}
       GO_OWNER_RETRY: {value: 'false', category: ops_kill}
       GO_RECORD_SEAL: {value: 'false', category: ops_kill}
-      GO_RECORDING_SHADOW: {value: 'true', category: ops_kill}
+      GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
       SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
       SYNC_PART_TRANSCRIBE: {value: 'false', category: ops_kill}
       CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
@@ -811,7 +811,7 @@ overlay:
           GO_RECORDING_STATE_READS: {value: 'false', category: ops_kill}
           GO_OWNER_RETRY: {value: 'false', category: ops_kill}
           GO_RECORD_SEAL: {value: 'false', category: ops_kill}
-          GO_RECORDING_SHADOW: {value: 'true', category: ops_kill}
+          GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
           SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
           SYNC_PART_TRANSCRIBE: {value: 'false', category: ops_kill}
           # Restore 'true' on backend, backend-sync and backend-integration to reopen manual admission.
@@ -1431,7 +1431,7 @@ overlay:
           GO_RECORDING_STATE_READS: {value: 'false', category: ops_kill}
           GO_OWNER_RETRY: {value: 'false', category: ops_kill}
           GO_RECORD_SEAL: {value: 'false', category: ops_kill}
-          GO_RECORDING_SHADOW: {value: 'true', category: ops_kill}
+          GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
           SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
           SYNC_PART_TRANSCRIBE: {value: 'false', category: ops_kill}
           MANUAL_CONVERSATION_MERGE_ENABLED: {value: 'false', category: ops_kill}
@@ -2044,7 +2044,7 @@ overlay:
           GO_RECORDING_STATE_READS: {value: 'false', category: ops_kill}
           GO_OWNER_RETRY: {value: 'false', category: ops_kill}
           GO_RECORD_SEAL: {value: 'false', category: ops_kill}
-          GO_RECORDING_SHADOW: {value: 'true', category: ops_kill}
+          GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
           SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
           SYNC_PART_TRANSCRIBE: {value: 'false', category: ops_kill}
           CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
@@ -2539,7 +2539,7 @@ overlay:
           GO_RECORDING_STATE_READS: {value: 'false', category: ops_kill}
           GO_OWNER_RETRY: {value: 'false', category: ops_kill}
           GO_RECORD_SEAL: {value: 'false', category: ops_kill}
-          GO_RECORDING_SHADOW: {value: 'true', category: ops_kill}
+          GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
           SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
           SYNC_PART_TRANSCRIBE: {value: 'false', category: ops_kill}
           MANUAL_CONVERSATION_MERGE_ENABLED: {value: 'false', category: ops_kill}
@@ -3031,7 +3031,7 @@ overlay:
           GO_RECORDING_STATE_READS: {value: 'false', category: ops_kill}
           GO_OWNER_RETRY: {value: 'false', category: ops_kill}
           GO_RECORD_SEAL: {value: 'false', category: ops_kill}
-          GO_RECORDING_SHADOW: {value: 'true', category: ops_kill}
+          GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
           SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
           SYNC_PART_TRANSCRIBE: {value: 'false', category: ops_kill}
           # SCA-6618 2026-12-17: retried after #28856 (paged cohorts) passed at 7200. Rollback: set explicitly to '7200' because job deploys merge env vars.
@@ -3092,7 +3092,7 @@ overlay:
           GO_RECORDING_STATE_READS: {value: 'false', category: ops_kill}
           GO_OWNER_RETRY: {value: 'false', category: ops_kill}
           GO_RECORD_SEAL: {value: 'false', category: ops_kill}
-          GO_RECORDING_SHADOW: {value: 'true', category: ops_kill}
+          GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
           SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
           SYNC_PART_TRANSCRIBE: {value: 'false', category: ops_kill}
           # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
@@ -3115,7 +3115,7 @@ overlay:
           GO_RECORDING_STATE_READS: {value: 'false', category: ops_kill}
           GO_OWNER_RETRY: {value: 'false', category: ops_kill}
           GO_RECORD_SEAL: {value: 'false', category: ops_kill}
-          GO_RECORDING_SHADOW: {value: 'true', category: ops_kill}
+          GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
           SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
           SYNC_PART_TRANSCRIBE: {value: 'false', category: ops_kill}
           # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).

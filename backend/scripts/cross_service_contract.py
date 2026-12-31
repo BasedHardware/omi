@@ -155,19 +155,6 @@ TASK_EDGES: tuple[TaskEdge, ...] = (
         audience_fallback=True,  # _account_deletion_oidc_audience(): audience or handler URL
         deadline_seconds=1500,
     ),
-    TaskEdge(
-        id='frame-request-cleanup',
-        route='/v1/frame-request-cleanups/run',
-        dispatch_when={
-            'FRAME_REQUEST_CLEANUP_TASKS_HANDLER_URL': 'https://backend-sync-hhibjajaja-uc.a.run.app/v1/frame-request-cleanups/run'
-        },
-        target_env='FRAME_REQUEST_CLEANUP_TASKS_HANDLER_URL',
-        dispatch_audience_env='FRAME_REQUEST_CLEANUP_TASKS_OIDC_AUDIENCE',
-        verify_audience_env='FRAME_REQUEST_CLEANUP_TASKS_OIDC_AUDIENCE',
-        verify_audience_fallback_env='FRAME_REQUEST_CLEANUP_TASKS_HANDLER_URL',
-        audience_fallback=True,
-        deadline_seconds=15,
-    ),
     # Legacy-sync retirement (contracts (a)/(d)): outbox wakes for the workers role. dispatch_when names the real
     # runtime switch (M1 Grok L01-2); the ops file (lane 7) declares the queue wiring.
     TaskEdge(

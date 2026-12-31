@@ -598,25 +598,6 @@ def with_object_lake_env(payload: str) -> str:
     return payload
 
 
-def with_frame_request_cleanup_env(payload: str) -> str:
-    for service in ('backend', 'backend-sync'):
-        entries = ',\n'.join(
-            '        ' + json.dumps({'name': name, 'value': value})
-            for name, value in (
-                ('FRAME_REQUEST_CLEANUP_TASKS_QUEUE', 'frame-request-cleanup'),
-                ('FRAME_REQUEST_CLEANUP_TASKS_HANDLER_URL', ''),
-            )
-        )
-        payload = re.sub(
-            rf'("{service}":\s*\{{.*?"env":\s*\[)',
-            lambda match: match.group(1) + '\n' + entries + ',',
-            payload,
-            count=1,
-            flags=re.DOTALL,
-        )
-    return payload
-
-
 def with_cloud_run_oauth_secrets(payload: str) -> str:
     # Keep integration snapshots complete while tests remove unrelated fields.
     payload = re.sub(
@@ -842,7 +823,7 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
     # Prepending lake entries earlier hides the leading GOOGLE_CLOUD_PROJECT
     # anchor used by the translation and sync fixture helpers above.
     payload = with_conversations_v3_env(with_object_lake_env(with_firestore_read_runtime_env(payload)))
-    return with_frame_request_cleanup_env(payload)
+    return payload
 
 
 def validate_cloud_run_workflows_only(validator, *, env: str, manifest_path: Path, workflow_root: Path | None = None):

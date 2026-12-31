@@ -73,18 +73,14 @@ SESSIONS = Counter(
 LISTINGS = Counter(
     'omi_go_session_audio_listings_total', 'Bucket listings made by Go Batch playable audio saves (class A operations)'
 )
-# What workerd records for a piece. ``conflict``: no free name within 5 ms; stored audio is left alone.
-# ``no_retained_text``: the conversation holds none of its words now. Both stay owed and are looked at again
-# whenever their session is saved. ``deleted_span`` settles as ``no_retained_text`` so permanently cut pieces
-# are never written and do not spin; ``send_blocked`` stays unsettled and keeps the session owed until lifted.
-# ``staged_missing`` is final: there is nothing left to save from.
+# What workerd records for a piece. ``conflict`` (no free name within 5 ms) and ``no_retained_text`` stay owed;
+# ``deleted_span`` settles as ``no_retained_text`` so permanently cut pieces never write or spin; ``send_blocked``
+# stays unsettled and owed until lifted; ``staged_missing`` is final.
 STATE = {'stored': 'saved', 'present': 'saved', 'deleted_span': 'no_retained_text'}
 # The states nobody looks at again, so every save that settles one leaves less to do.
 FINAL = ('stored', 'present', 'no_words', 'staged_missing')
 SETTLED = ('stored', 'present', 'no_words', 'no_retained_text', 'deleted_span', 'conflict', 'staged_missing')
-# The owed outcomes are asked for again; the others are final. ``merging``: a merge is running on the target.
-# ``target_changed``: the target was merged away or deleted while the audio was written.
-# ``handed_back``: the saver stored the pieces, and Cloud Run is asked to list them with the conversation's raw audio.
+# Owed outcomes are asked for again (``merging``, ``target_changed`` on merge/delete, ``handed_back`` to Cloud Run).
 OWED = ('blocked', 'failed', 'redirect_unresolved', 'merging', 'target_changed', 'handed_back')
 # Nothing may be saved: every piece of the session takes the outcome as its state.
 # ``row_sync_off``: the conversation itself says cloud sync is off, so audio stored there could not be played. Also one
@@ -113,7 +109,9 @@ MERGE_HOPS = 16
 BATCH = 50
 # A save ends here and workerd asks for the next one, because it holds a pool thread that may be held for 60 s.
 SAVE_SECONDS = 45
-for _outcome in (*SETTLED, 'row_sync_off', 'failed', 'erased'):
+for _outcome in ('equal', 'different', 'missing', 'gone', 'unreadable'):
+    CHECKED.labels(_outcome)
+for _outcome in (*SETTLED, 'send_blocked', 'row_sync_off', 'failed', 'erased'):
     PIECES.labels(_outcome)
 for _outcome in ('saved', 'unlisted', 'gate_busy', *REFUSED, *OWED, *(f'row_sync_off_{kind}' for kind in ROW_SYNC_OFF)):
     SESSIONS.labels(_outcome)

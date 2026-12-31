@@ -124,7 +124,6 @@ def persist_conversation_frame_deletion_outbox(
             },
             merge=True,
         )
-        # The orphan receipt is also the worker's point-addressed custody record.
         # Merge instead of replacing so an in-flight promotion keeps its request
         # and source ids while conversation deletion marks it safe to collect.
         _orphan_collection(uid, firestore_client=client).document(_storage_receipt_id(storage_id)).set(
@@ -138,27 +137,6 @@ def persist_conversation_frame_deletion_outbox(
             },
             merge=True,
         )
-
-
-def get_frame_request_cleanup_receipts(
-    uid: str,
-    conversation_id: str,
-    storage_id: str,
-    *,
-    firestore_client: Any | None = None,
-) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-    """Read only the two point receipts addressed by one cleanup task."""
-
-    orphan = _orphan_collection(uid, firestore_client=firestore_client).document(_storage_receipt_id(storage_id)).get()
-    deletion = (
-        _deletion_outbox_collection(uid, firestore_client=firestore_client)
-        .document(_deletion_receipt_id(conversation_id, storage_id))
-        .get()
-    )
-    return (
-        (orphan.to_dict() or {}) if orphan.exists else None,
-        (deletion.to_dict() or {}) if deletion.exists else None,
-    )
 
 
 def _delete_frame_debt(reference) -> None:
