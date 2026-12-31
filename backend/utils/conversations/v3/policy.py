@@ -402,6 +402,17 @@ def created_eligible(row):
     )
 
 
+def confirmed_target_deleted(row, marker):
+    """Both snapshots belong to this owner. Merge redirects can carry deletion flags too."""
+    mark = marker.to_dict() or {}
+    if any(
+        doc.get('sync_merged_into') or doc.get('kept_by_merge') or doc.get('v3_claims_transferred_to')
+        for doc in (row, mark)
+    ):
+        return False
+    return row.get('deleted') is True or marker.exists
+
+
 def builder_eligible(row):
     """A source recording the builder places into stretches (live and backfill passes alike)."""
     return bool(
