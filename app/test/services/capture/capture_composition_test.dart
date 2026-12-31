@@ -215,10 +215,9 @@ void main() {
     expect(after, contains('sessionOwner:'));
     expect(after, contains('CaptureSessionOwner('));
     expect(after, contains('RecordingTransferCoordinator.instance'));
-    expect(after, contains('ForegroundUtil.lazyAndroidLocationEnabled'));
-    expect(after, contains('ForegroundUtil.startForegroundTask'));
-    expect(after, contains('ForegroundUtil.startMicrophoneTask'));
-    expect(after, contains('ForegroundUtil.stopForegroundTask'));
+    expect(after, contains('ForegroundUtil.stopForegroundTask(onlyIfUnowned: true)'));
+    expect(after, contains('startForeground: ForegroundUtil.startMicrophoneTask'));
+    expect(after, contains('stopForeground: ForegroundUtil.stopForegroundTask'));
     expect(after, contains('Platform.isAndroid'));
   });
 

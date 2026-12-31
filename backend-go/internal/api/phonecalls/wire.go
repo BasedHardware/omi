@@ -76,7 +76,14 @@ func decodeNumber(in apix.Input) (string, *apix.Error) {
 		if violation.Type == rules.TypeJSONInvalid {
 			return "", apix.BadJSON(0)
 		}
-		issues = append(issues, apix.Issue{Type: violation.Type, Loc: violation.Loc})
+		message := "Field required"
+		switch violation.Type {
+		case rules.TypeNotObject:
+			message = "Input should be a valid dictionary or object to extract fields from"
+		case rules.TypeString:
+			message = "Input should be a valid string"
+		}
+		issues = append(issues, apix.Issue{Type: violation.Type, Loc: violation.Loc, Msg: message, Input: violation.Input})
 	}
 	return "", apix.Invalid(issues...)
 }

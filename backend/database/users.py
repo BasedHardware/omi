@@ -96,7 +96,6 @@ from database.speaker_learning_fields import project_person_learning, speech_sam
 from database.speaker_profile_authority import person_teaching_authorized
 from database import speaker_auto_enroll as auto_enroll_db, transcript_pointer
 from database.redis_db import (
-    delete_cached_user_geolocation,
     try_acquire_client_device_write_lock,
     try_acquire_user_platform_write_lock,
 )
@@ -104,10 +103,6 @@ from utils.other.request_deadline import request_deadline_remaining_seconds
 from utils.other.list_budget import ListReadBudget, budgeted_document_get, budgeted_get_all
 from models.stripe_subscription_write import StripeSubscriptionWrite
 from models.users import (
-    LOCATION_CONTEXT_DISCLOSED_PROVIDERS,
-    LOCATION_CONTEXT_PURPOSE,
-    LocationContextConsent,
-    LocationContextConsentStatus,
     Subscription,
     PlanType,
     SubscriptionStatus,
@@ -131,7 +126,6 @@ def _request_deadline_firestore_kwargs() -> dict[str, float]:
 # Run-lock TTL (30 minutes) plus grace for a dead worker's last heartbeat.
 DELETION_WIPE_RUNNING_STALE_AFTER = timedelta(minutes=45)
 _DELETION_WIPE_TERMINAL_STATUSES = frozenset({'completed', 'cancelled'})
-LOCATION_CONTEXT_CONSENT_TTL = timedelta(days=30)
 ONBOARDING_ADMISSION_PATH = "onboarding_admission/current"
 ONBOARDING_ADMISSION_TTL = timedelta(minutes=20)
 
@@ -2795,6 +2789,15 @@ _DEFAULT_GET_USER_SUBSCRIPTION = get_user_subscription
 _DEFAULT_GET_EXISTING_USER_SUBSCRIPTION = get_existing_user_subscription
 
 
+def get_cached_existing_user_subscription(uid: str, *, firestore_client: Any | None = None) -> Optional[Subscription]:
+    """Read just the stored subscription through S4, respecting substituted readers."""
+    if get_existing_user_subscription is not _DEFAULT_GET_EXISTING_USER_SUBSCRIPTION:
+        if firestore_client is None:
+            return get_existing_user_subscription(uid)
+        return get_existing_user_subscription(uid, firestore_client=firestore_client)
+    return get_existing_user_subscription_and_fields_cached(uid, (), firestore_client=firestore_client)[0]
+
+
 def get_existing_user_subscription_and_fields(
     uid: str, fields: tuple[str, ...], *, firestore_client: Any | None = None, transaction=None
 ) -> tuple[Optional[Subscription], dict]:
@@ -2879,66 +2882,6 @@ def get_user_training_data_opt_in(uid: str) -> Optional[dict]:
     user_ref = db.collection('users').document(uid)
     user_data = user_ref.get().to_dict() or {}
     return user_data.get('training_data_opt_in', None)
-
-
-def get_user_location_context_consent(
-    uid: str, *, firestore_client: Any | None = None
-) -> Optional[LocationContextConsent]:
-    """Read the uncached, server-owned city-context consent record fail-closed."""
-    client = firestore_client or get_firestore_client()
-    snapshot = client.collection('users').document(uid).get(['location_context_consent'])
-    user_data = snapshot.to_dict() or {}
-    if not isinstance(user_data, dict):
-        return None
-    raw_consent = user_data.get('location_context_consent')
-    if not isinstance(raw_consent, dict):
-        return None
-    return parse_snapshot_or_none(
-        LocationContextConsent,
-        snapshot,
-        payload_from_snapshot=lambda _snapshot: raw_consent,
-    )
-
-
-def set_user_location_context_consent(
-    uid: str,
-    *,
-    enabled: bool,
-    now: datetime | None = None,
-    firestore_client: Any | None = None,
-) -> LocationContextConsent:
-    """Persist the only authority for city-context disclosure and revoke fail-closed."""
-    current_time = now or datetime.now(timezone.utc)
-    if current_time.tzinfo is None:
-        raise ValueError('location-context consent timestamp must be timezone-aware')
-
-    if enabled:
-        consent = LocationContextConsent(
-            status=LocationContextConsentStatus.granted,
-            purpose=LOCATION_CONTEXT_PURPOSE,
-            disclosed_providers=LOCATION_CONTEXT_DISCLOSED_PROVIDERS,
-            granted_at=current_time,
-            expires_at=current_time + LOCATION_CONTEXT_CONSENT_TTL,
-        )
-    else:
-        consent = LocationContextConsent(
-            status=LocationContextConsentStatus.revoked,
-            purpose=LOCATION_CONTEXT_PURPOSE,
-            disclosed_providers=LOCATION_CONTEXT_DISCLOSED_PROVIDERS,
-            granted_at=current_time,
-            expires_at=current_time,
-            revoked_at=current_time,
-        )
-
-    client = firestore_client or get_firestore_client()
-    merge_user_row(uid, {'location_context_consent': consent.model_dump()}, client=client)
-    if not enabled:
-        try:
-            delete_cached_user_geolocation(uid)
-        except Exception as error:
-            # The persisted revocation is the read gate; Redis cleanup is a best-effort reduction of retained cache.
-            logger.warning('location-context cache deletion failed uid=%s error_type=%s', uid, type(error).__name__)
-    return consent
 
 
 def set_user_training_data_opt_in(uid: str, status: str):

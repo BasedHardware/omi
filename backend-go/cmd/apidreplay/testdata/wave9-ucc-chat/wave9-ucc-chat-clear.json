@@ -1,0 +1,270 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-three": {
+        "fields": {
+          "language": {
+            "stringValue": "es"
+          },
+          "name": {
+            "stringValue": "uid-test-three"
+          }
+        }
+      },
+      "users/uid-test-two": {
+        "fields": {
+          "language": {
+            "stringValue": "es"
+          },
+          "name": {
+            "stringValue": "uid-test-two"
+          }
+        }
+      },
+      "users/uid-test-w1": {
+        "fields": {
+          "language": {
+            "stringValue": "es"
+          },
+          "name": {
+            "stringValue": "uid-test-w1"
+          }
+        }
+      },
+      "users/uid-test-w1/chat_sessions/a": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-01-01T08:00:00Z"
+          },
+          "id": {
+            "stringValue": "a"
+          },
+          "message_count": {
+            "integerValue": "1"
+          },
+          "plugin_id": {
+            "nullValue": null
+          },
+          "title": {
+            "stringValue": "Session a"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-01T08:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-w1/chat_sessions/b": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-01-01T08:00:00Z"
+          },
+          "id": {
+            "stringValue": "b"
+          },
+          "message_count": {
+            "integerValue": "1"
+          },
+          "plugin_id": {
+            "nullValue": null
+          },
+          "title": {
+            "stringValue": "Session b"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-01T08:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-w1/chat_sessions/c": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-01-01T08:00:00Z"
+          },
+          "id": {
+            "stringValue": "c"
+          },
+          "message_count": {
+            "integerValue": "1"
+          },
+          "plugin_id": {
+            "nullValue": null
+          },
+          "title": {
+            "stringValue": "Session c"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-01T08:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-w1/messages/a": {
+        "fields": {
+          "chat_session_id": {
+            "stringValue": "a"
+          },
+          "created_at": {
+            "timestampValue": "2026-01-01T08:00:00Z"
+          },
+          "id": {
+            "stringValue": "a"
+          },
+          "plugin_id": {
+            "nullValue": null
+          },
+          "sender": {
+            "stringValue": "ai"
+          },
+          "text": {
+            "stringValue": "Message a"
+          },
+          "type": {
+            "stringValue": "text"
+          }
+        }
+      },
+      "users/uid-test-w1/messages/b": {
+        "fields": {
+          "chat_session_id": {
+            "stringValue": "b"
+          },
+          "created_at": {
+            "timestampValue": "2026-01-01T08:00:00Z"
+          },
+          "id": {
+            "stringValue": "b"
+          },
+          "plugin_id": {
+            "nullValue": null
+          },
+          "sender": {
+            "stringValue": "ai"
+          },
+          "text": {
+            "stringValue": "Message b"
+          },
+          "type": {
+            "stringValue": "text"
+          }
+        }
+      },
+      "users/uid-test-w1/messages/c": {
+        "fields": {
+          "chat_session_id": {
+            "stringValue": "c"
+          },
+          "created_at": {
+            "timestampValue": "2026-01-01T08:00:00Z"
+          },
+          "id": {
+            "stringValue": "c"
+          },
+          "plugin_id": {
+            "nullValue": null
+          },
+          "sender": {
+            "stringValue": "ai"
+          },
+          "text": {
+            "stringValue": "Message c"
+          },
+          "type": {
+            "stringValue": "text"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave9-ucc-chat-clear",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "158e03969376d584123a7277101e6f974614f76c",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave9-ucc-chat.clear"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "deleted_count": 1,
+      "status": "ok"
+    },
+    "cost": {
+      "firestore_deletes": 1,
+      "firestore_reads": 7,
+      "firestore_writes": 2,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-w1": {
+        "fields": {
+          "chat_context_generation": {
+            "integerValue": "1"
+          },
+          "language": {
+            "stringValue": "es"
+          },
+          "name": {
+            "stringValue": "uid-test-w1"
+          }
+        }
+      },
+      "users/uid-test-w1/chat_sessions/b": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-01-01T08:00:00Z"
+          },
+          "id": {
+            "stringValue": "b"
+          },
+          "message_count": {
+            "integerValue": "0"
+          },
+          "plugin_id": {
+            "nullValue": null
+          },
+          "shaped_context_revision": {
+            "integerValue": "1"
+          },
+          "title": {
+            "stringValue": "Session b"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-01T08:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-w1/messages/b": null
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "wave9-ucc-chat",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "method": "DELETE",
+    "path": "/v2/desktop/messages",
+    "query": [
+      [
+        "session_id",
+        "b"
+      ]
+    ]
+  }
+}

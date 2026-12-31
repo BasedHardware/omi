@@ -1,0 +1,99 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-w1/staged_tasks/a": {
+        "fields": {
+          "description": {
+            "stringValue": "Staged a"
+          }
+        }
+      },
+      "users/uid-test-w1/staged_tasks/b": {
+        "fields": {
+          "description": {
+            "stringValue": "Staged b"
+          }
+        }
+      },
+      "users/uid-test-w1/staged_tasks/c": {
+        "fields": {
+          "description": {
+            "stringValue": "Staged c"
+          }
+        }
+      },
+      "users/uid-test-w1/staged_tasks/d": {
+        "fields": {
+          "description": {
+            "stringValue": "Staged d"
+          }
+        }
+      },
+      "users/uid-test-w1/task_intelligence_control/state": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "7"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave9-staged-tasks-migrate",
+  "normalize": [],
+  "python": {
+    "commit": "1104e2290b94ec770eb05ba7e9452e8fcd5925d0",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave9-staged-tasks.migrate"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "account_generation": 7,
+      "checkpoint": "c",
+      "created": 0,
+      "dry_run": true,
+      "failed": 0,
+      "failure_ids": [],
+      "reconciled": 0,
+      "scanned": 2,
+      "unchanged": 2,
+      "workflow_mode": "read"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 8,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "wave9-staged-tasks",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "json": {
+      "after_id": "a",
+      "limit": 2
+    },
+    "method": "POST",
+    "path": "/v1/candidates/migrate-staged",
+    "query": []
+  }
+}

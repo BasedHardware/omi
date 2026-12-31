@@ -1,0 +1,32 @@
+{
+  "cases": [
+    {
+      "id": "wave9-ucc-users-geolocation",
+      "sha256": "aac40054f5c8394a40c3b0663fd032dd631cb238e9eb1466bb46e9637b22665f"
+    },
+    {
+      "id": "wave9-ucc-users-onboarding",
+      "sha256": "aeb7d69811bac1f6b674ab4781c15dd29aa2d88b751316d2598c38844c54ee1f"
+    },
+    {
+      "id": "wave9-ucc-users-pendant",
+      "sha256": "b0a4b15f81c2a8ab5ec16996324a3f682f0cf846ff7866a7de3f637f7f3e2706"
+    },
+    {
+      "id": "wave9-ucc-users-recording",
+      "sha256": "9614d0dca23c952f42d8516706d8cdc7d436a94a8b68e48f55168efdb0f7f8ec"
+    }
+  ],
+  "python": {
+    "commit": "628286b1516de1a29451bfc9432942aeaa784c1a",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/redis_db.py": "c6b9608a34b1be4cc9bb1480cbf20fbe3bb6df7b18cd99bcec78d4e4f50af3f2",
+    "backend/database/users.py": "47a2c1c23c98801da8da3d116b7132ee5cedc1a0118234adde15f19c73870291",
+    "backend/models/users.py": "66c6ae107919be3e67e617e6018c4c9c56faad107fad80baa6441682ca33116f",
+    "backend/routers/users.py": "485895974da9b1248d92760cc35acc91076fb99fd4205a08900056f669587eb4"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave9-ucc-users"
+}

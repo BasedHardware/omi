@@ -15904,7 +15904,7 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'Omi zaznamenává, kde se každá konverzace odehrála, abyste ji později mohli najít podle místa. Toto můžete kdykoli změnit v Nastavení.';
+      'Omi používá vaši polohu k zaznamenání, kde konverzace proběhly, a k poskytování místních odpovědí v chatu (například počasí a okolní místa) pomocí AI a vyhledávání na webu. Toto můžete kdykoli změnit v Nastavení.';
 
   @override
   String get permissionPrimingLocationCta => 'Povolit přístup k poloze';
@@ -15929,6 +15929,15 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get pairingConnected => 'Připojeno';
+
+  @override
+  String get pairingEmptyWake => 'Žádné světlo? Jednou stiskněte tlačítko na Omi. Stále zhasnuté? Nabijte ho.';
+
+  @override
+  String get pairingEmptyBlue => 'Modré světlo? Odpojte Omi od svého druhého telefonu.';
+
+  @override
+  String get pairingEmptyRed => 'Stálé nebo blikající červené světlo? Držte Omi blízko vašeho iPhonu.';
 
   @override
   String get pairingClosedCheckLight => 'Nesvítí? Jednou stiskněte tlačítko a zapněte ho.';
@@ -18619,4 +18628,40 @@ class AppLocalizationsCs extends AppLocalizations {
   String homeLastUpdated(String time) {
     return 'Naposledy aktualizováno $time';
   }
+
+  @override
+  String get batteryAfterFirstCharge => 'Baterie se zobrazí po prvním nabití (~20–30 min)';
+
+  @override
+  String get batteryChargingFirstReading => 'Nabíjení baterie · odečet za ~20–30 min';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Odečet baterie';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'Procento nabití baterie vašeho Omi se po prvním nabití stane spolehlivým. Do té doby ho skrýváme, abyste neviděli nepřesnou hodnotu.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'Spolehlivý odečet';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Zhruba 20–30 minut na nabíječce';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'Plné nabití';
+
+  @override
+  String get batteryFirstChargeFullValue => 'Zhruba 45–60 minut';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'Během nabíjení může odečet zůstat skrytý, dokud Omi na chvíli nesundáte z nabíječky.';
+
+  @override
+  String get useLocationInChat => 'Používat polohu v chatu';
+
+  @override
+  String get useLocationInChatDesc =>
+      'Sdílejte svou polohu s chatem Omi a vyhledáváním na webu pro místní odpovědi, jako je počasí a okolní místa.';
 }

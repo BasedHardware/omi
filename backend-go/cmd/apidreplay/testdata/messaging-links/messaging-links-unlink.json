@@ -1,0 +1,194 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "channel_identities/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {
+        "fields": {
+          "active": {
+            "booleanValue": true
+          },
+          "channel": {
+            "stringValue": "telegram"
+          },
+          "insights": {
+            "booleanValue": true
+          },
+          "uid": {
+            "stringValue": "uid-test-w1"
+          }
+        }
+      },
+      "channel_identities/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": {
+        "fields": {
+          "active": {
+            "booleanValue": true
+          },
+          "channel": {
+            "stringValue": "telegram"
+          },
+          "insights": {
+            "booleanValue": true
+          },
+          "uid": {
+            "stringValue": "uid-test-w1"
+          }
+        }
+      },
+      "channel_identities/cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": {
+        "fields": {
+          "active": {
+            "booleanValue": true
+          },
+          "channel": {
+            "stringValue": "telegram"
+          },
+          "insights": {
+            "booleanValue": true
+          },
+          "uid": {
+            "stringValue": "uid-test-w1"
+          }
+        }
+      },
+      "users/uid-test-w1/channel_links/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {
+        "fields": {
+          "active": {
+            "booleanValue": true
+          },
+          "channel": {
+            "stringValue": "telegram"
+          },
+          "insights": {
+            "booleanValue": true
+          },
+          "uid": {
+            "stringValue": "uid-test-w1"
+          }
+        }
+      },
+      "users/uid-test-w1/channel_links/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": {
+        "fields": {
+          "active": {
+            "booleanValue": true
+          },
+          "channel": {
+            "stringValue": "telegram"
+          },
+          "insights": {
+            "booleanValue": true
+          },
+          "uid": {
+            "stringValue": "uid-test-w1"
+          }
+        }
+      },
+      "users/uid-test-w1/channel_links/cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": {
+        "fields": {
+          "active": {
+            "booleanValue": true
+          },
+          "channel": {
+            "stringValue": "telegram"
+          },
+          "insights": {
+            "booleanValue": true
+          },
+          "uid": {
+            "stringValue": "uid-test-w1"
+          }
+        }
+      },
+      "users/uid-test-w1/chat_sessions/a": {
+        "fields": {
+          "channel_link_id": {
+            "stringValue": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        }
+      },
+      "users/uid-test-w1/chat_sessions/b": {
+        "fields": {
+          "channel_link_id": {
+            "stringValue": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        }
+      },
+      "users/uid-test-w1/chat_sessions/c": {
+        "fields": {
+          "channel_link_id": {
+            "stringValue": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          }
+        }
+      },
+      "users/uid-test-w1/messages/a": {
+        "fields": {
+          "channel_link_id": {
+            "stringValue": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        }
+      },
+      "users/uid-test-w1/messages/b": {
+        "fields": {
+          "channel_link_id": {
+            "stringValue": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        }
+      },
+      "users/uid-test-w1/messages/c": {
+        "fields": {
+          "channel_link_id": {
+            "stringValue": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "messaging-links-unlink",
+  "normalize": [],
+  "python": {
+    "commit": "2029653b163c000beb69652578c8313a203bda44",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "messaging-links.unlink"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "status": "unlinked"
+    },
+    "cost": {
+      "firestore_deletes": 4,
+      "firestore_reads": 6,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "channel_identities/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": null,
+      "users/uid-test-w1/channel_links/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": null,
+      "users/uid-test-w1/chat_sessions/a": null,
+      "users/uid-test-w1/messages/a": null
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "messaging-links",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "method": "DELETE",
+    "path": "/v1/messaging/links/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "query": []
+  }
+}

@@ -21,6 +21,8 @@ const (
 )
 
 var (
+	// ErrMarkers indicates a failed conversation tombstone lookup.
+	ErrMarkers = errors.New("screen frames: conversation markers unavailable")
 	// ErrMissing denotes missing owner-scoped data.
 	ErrMissing = errors.New("screen frames: missing")
 	// ErrFrameMissing denotes an absent screenshot.

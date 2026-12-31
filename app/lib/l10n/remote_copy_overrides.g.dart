@@ -389,8 +389,17 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'baselineMemory',
     'basicPlan',
     'battery',
+    'batteryAfterFirstCharge',
+    'batteryChargingFirstReading',
     'batteryDrainIncrease',
     'batteryDrainSignificantly',
+    'batteryFirstChargeFullLabel',
+    'batteryFirstChargeFullValue',
+    'batteryFirstChargeReliableLabel',
+    'batteryFirstChargeReliableValue',
+    'batteryFirstChargeSheetBody',
+    'batteryFirstChargeSheetTitle',
+    'batteryFirstChargeUnplugTip',
     'batteryFullyChargedBody',
     'batteryFullyChargedTitle',
     'batteryHistory',
@@ -2864,6 +2873,9 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'pairingDeviceOptions',
     'pairingDeviceStillConnecting',
     'pairingDeviceTapToRetry',
+    'pairingEmptyBlue',
+    'pairingEmptyRed',
+    'pairingEmptyWake',
     'pairingHavingTrouble',
     'pairingHelpKeepClose',
     'pairingHelpLightBlinking',
@@ -4404,6 +4416,8 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'useDifferentAccount',
     'useDifferentAccountMessage',
     'useFreePlan',
+    'useLocationInChat',
+    'useLocationInChatDesc',
     'useMcpApiKey',
     'useMobileAppToCapture',
     'useTemplateFrom',
@@ -6832,12 +6846,48 @@ mixin RemoteCopyOverrides on AppLocalizations {
   String get battery => RemoteCopy.active?.text('battery', localeName) ?? super.battery;
 
   @override
+  String get batteryAfterFirstCharge =>
+      RemoteCopy.active?.text('batteryAfterFirstCharge', localeName) ?? super.batteryAfterFirstCharge;
+
+  @override
+  String get batteryChargingFirstReading =>
+      RemoteCopy.active?.text('batteryChargingFirstReading', localeName) ?? super.batteryChargingFirstReading;
+
+  @override
   String get batteryDrainIncrease =>
       RemoteCopy.active?.text('batteryDrainIncrease', localeName) ?? super.batteryDrainIncrease;
 
   @override
   String get batteryDrainSignificantly =>
       RemoteCopy.active?.text('batteryDrainSignificantly', localeName) ?? super.batteryDrainSignificantly;
+
+  @override
+  String get batteryFirstChargeFullLabel =>
+      RemoteCopy.active?.text('batteryFirstChargeFullLabel', localeName) ?? super.batteryFirstChargeFullLabel;
+
+  @override
+  String get batteryFirstChargeFullValue =>
+      RemoteCopy.active?.text('batteryFirstChargeFullValue', localeName) ?? super.batteryFirstChargeFullValue;
+
+  @override
+  String get batteryFirstChargeReliableLabel =>
+      RemoteCopy.active?.text('batteryFirstChargeReliableLabel', localeName) ?? super.batteryFirstChargeReliableLabel;
+
+  @override
+  String get batteryFirstChargeReliableValue =>
+      RemoteCopy.active?.text('batteryFirstChargeReliableValue', localeName) ?? super.batteryFirstChargeReliableValue;
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      RemoteCopy.active?.text('batteryFirstChargeSheetBody', localeName) ?? super.batteryFirstChargeSheetBody;
+
+  @override
+  String get batteryFirstChargeSheetTitle =>
+      RemoteCopy.active?.text('batteryFirstChargeSheetTitle', localeName) ?? super.batteryFirstChargeSheetTitle;
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      RemoteCopy.active?.text('batteryFirstChargeUnplugTip', localeName) ?? super.batteryFirstChargeUnplugTip;
 
   @override
   String get batteryFullyChargedBody =>
@@ -17363,6 +17413,15 @@ mixin RemoteCopyOverrides on AppLocalizations {
       RemoteCopy.active?.text('pairingDeviceTapToRetry', localeName) ?? super.pairingDeviceTapToRetry;
 
   @override
+  String get pairingEmptyBlue => RemoteCopy.active?.text('pairingEmptyBlue', localeName) ?? super.pairingEmptyBlue;
+
+  @override
+  String get pairingEmptyRed => RemoteCopy.active?.text('pairingEmptyRed', localeName) ?? super.pairingEmptyRed;
+
+  @override
+  String get pairingEmptyWake => RemoteCopy.active?.text('pairingEmptyWake', localeName) ?? super.pairingEmptyWake;
+
+  @override
   String get pairingHavingTrouble =>
       RemoteCopy.active?.text('pairingHavingTrouble', localeName) ?? super.pairingHavingTrouble;
 
@@ -23749,6 +23808,13 @@ mixin RemoteCopyOverrides on AppLocalizations {
 
   @override
   String get useFreePlan => RemoteCopy.active?.text('useFreePlan', localeName) ?? super.useFreePlan;
+
+  @override
+  String get useLocationInChat => RemoteCopy.active?.text('useLocationInChat', localeName) ?? super.useLocationInChat;
+
+  @override
+  String get useLocationInChatDesc =>
+      RemoteCopy.active?.text('useLocationInChatDesc', localeName) ?? super.useLocationInChatDesc;
 
   @override
   String get useMcpApiKey => RemoteCopy.active?.text('useMcpApiKey', localeName) ?? super.useMcpApiKey;

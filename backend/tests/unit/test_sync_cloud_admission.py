@@ -12,6 +12,11 @@ from tests.unit.test_sync_capture_time_skew import client, _default_skew, _filen
 from utils.transcription_allowance import TranscriptionAllowance
 
 
+@pytest.fixture
+def basic_subscription(monkeypatch):
+    monkeypatch.setattr(sync.users_db, 'get_user_valid_subscription', Mock(return_value=SimpleNamespace(plan='basic')))
+
+
 @pytest.mark.parametrize(
     'phone,reason,status',
     [
@@ -26,7 +31,9 @@ from utils.transcription_allowance import TranscriptionAllowance
     ],
 )
 @pytest.mark.parametrize('scope', ['named', 'full'])
-def test_refusal_precedes_staging_and_custody(client, monkeypatch, tmp_path, phone, reason, status, scope):
+def test_refusal_precedes_staging_and_custody(
+    client, basic_subscription, monkeypatch, tmp_path, phone, reason, status, scope
+):
     monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'true')
     from tests.unit.cloud_admission_enrollment import enroll_everyone_named, enroll_full
     from utils.observability import stt_cap_dispatch
@@ -50,7 +57,7 @@ def test_refusal_precedes_staging_and_custody(client, monkeypatch, tmp_path, pho
     if status == 202:
         assert response.json() == {'status': 'kept_on_device', 'reason_code': 'keep_on_device'}
     elif status == 429:
-        assert response.headers['Retry-After'] == '86400'
+        assert response.headers['Retry-After'] == '14400'
         assert response.json() == {
             'code': 'cloud_admission_refused',
             'detail': 'Transcription for this plan runs on the phone; local audio was not consumed',
@@ -81,7 +88,9 @@ def test_refusal_precedes_staging_and_custody(client, monkeypatch, tmp_path, pho
         ('true', False, False, 'plan_within_allowance', False),
     ],
 )
-def test_batch_handoff_preserves_lock_and_lookup_policy(client, monkeypatch, gate, single, first, reason, lock):
+def test_batch_handoff_preserves_lock_and_lookup_policy(
+    client, basic_subscription, monkeypatch, gate, single, first, reason, lock
+):
     if gate is None:
         monkeypatch.delenv('CLOUD_ADMISSION_GATE_ENABLED', raising=False)
     else:
@@ -111,7 +120,7 @@ def test_batch_handoff_preserves_lock_and_lookup_policy(client, monkeypatch, gat
     assert resolve.call_count == int(gate == 'true' or single or not first)
 
 
-def test_enrolled_free_user_with_failed_receipt_is_refused_not_replayed(client, monkeypatch):
+def test_enrolled_free_user_with_failed_receipt_is_refused_not_replayed(client, basic_subscription, monkeypatch):
     """The gate runs before the receipt lookup, so a FAILED earlier receipt never reaches an enrolled
     free user; the phone gets kept_on_device and stops looping on the old failure."""
     monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'true')
@@ -360,7 +369,7 @@ def _off_loop(answer, seen):
     return read
 
 
-def test_the_upload_scope_is_read_off_the_event_loop(client, monkeypatch):
+def test_the_upload_scope_is_read_off_the_event_loop(client, basic_subscription, monkeypatch):
     seen = []
     monkeypatch.setattr(sync, 'cloud_admission_upload_scope', _off_loop('named', seen))
     monkeypatch.setattr(
@@ -448,3 +457,89 @@ def test_batch_fallback_checks_completed_record_alias(client, monkeypatch):
     archive_followup.deliver(Mock(), bucket, row)
     patch = row.reference.update.call_args.args[0]
     assert patch['state'] == 'ready' and patch['empty'] and patch['ids'] == []
+
+
+@pytest.fixture(
+    params=[
+        pytest.param((60, {}, True), id='heavy-mid-month'),
+        pytest.param((86340, {}, True), id='last-minute'),
+        pytest.param((None, {}, True), id='missing-end'),
+        pytest.param((86400, {}, False), id='expired'),
+        pytest.param((60, {'cancel_at_period_end': True}, False), id='scheduled-cancel'),
+        pytest.param((60, {'status': 'inactive'}, False), id='inactive'),
+    ]
+)
+def renewal(request, monkeypatch):
+    from models.users import Subscription
+    from utils import subscription as sub
+
+    late, fields, admitted = request.param
+    end = None if late is None else int(datetime.now(timezone.utc).timestamp()) - late
+    stored = Subscription(plan='unlimited', current_period_end=end, **fields)
+    db = Mock()
+    snapshot = db.collection.return_value.document.return_value.get.return_value
+    snapshot.to_dict.return_value = {'subscription': stored.model_dump()}
+    monkeypatch.setattr(sync.users_db, 'db', db)
+    monkeypatch.setattr(sync.users_db, 'user_snapshot', Mock(return_value=snapshot))
+    monkeypatch.setattr(sync.users_db, 'lever_enabled', lambda *args: False)
+    monkeypatch.setattr(sync.users_db, 'is_byok_active', Mock(return_value=False))
+    monkeypatch.setattr(sub.cloud_admission_grace, 'read_funding', Mock(return_value=(None, None, 1)))
+    monkeypatch.setattr(sub.credits, 'enabled', lambda: False)
+    usage = Mock(return_value={'transcription_seconds': 180000})
+    monkeypatch.setattr(sub, 'get_monthly_usage_for_subscription', usage)
+    monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'true')
+    yield admitted
+    usage.assert_not_called()
+
+
+def test_listen_and_batch_renewal(monkeypatch, renewal):
+    from tests.unit.cloud_admission_enrollment import enroll_full
+    from utils import stt_cap_dispatch, subscription as sub
+
+    enroll_full(monkeypatch)
+    monkeypatch.setattr(stt_cap_dispatch, 'offline_admission_enabled', lambda *args: True)
+    expected = 'paid_renewal_grace' if renewal else 'plan_allowance_exhausted'
+    assert sub.has_transcription_credits('renewal') is renewal
+    assert sub.resolve_transcription_allowance('renewal').reason == expected
+    assert stt_cap_dispatch.funded_allowance('renewal', lane='batch', ready_usage_only=True).reason == expected
+
+
+@pytest.mark.parametrize('scope', ['named', 'percent', 'full'])
+def test_sync_renewal_batch_handoff(client, monkeypatch, scope, renewal):
+    from tests.unit.cloud_admission_enrollment import enroll_everyone_named, enroll_full, enroll_percent
+    from utils import subscription as sub
+
+    if scope == 'named':
+        enroll_everyone_named(monkeypatch)
+    else:
+        (enroll_full if scope == 'full' else enroll_percent)(monkeypatch, 100)
+    monkeypatch.setattr(sync, 'resolve_transcription_allowance', sub.resolve_transcription_allowance)
+    accept = AsyncMock(return_value=JSONResponse(status_code=202, content={'job_id': 'batch'}))
+    monkeypatch.setattr(sync, 'registered_record_response', AsyncMock(return_value=sync.RecordUploadRoute.BATCH))
+    monkeypatch.setattr(sync, 'accept_batch_upload', accept)
+    response = client.post(
+        '/v2/sync-local-files',
+        headers={'X-Omi-Phone-First': '1'},
+        files=[('files', (_filename(-10), bytes(32), 'application/octet-stream'))],
+    )
+    if not renewal:
+        assert response.json() == {'status': 'kept_on_device', 'reason_code': 'keep_on_device'}
+        accept.assert_not_awaited()
+        return
+    assert response.json() == {'job_id': 'batch'}
+    assert accept.await_args.kwargs['should_lock'] is False
+    assert accept.await_args.kwargs['allowance_claim']()[0] == 'funded'
+
+
+@pytest.mark.parametrize('scope', ['percent', 'full'])
+def test_stored_subscription_error_retries_before_custody(client, monkeypatch, scope):
+    monkeypatch.setattr(sync, 'cloud_admission_upload_scope', lambda *args: scope)
+    monkeypatch.setattr(sync.users_db, 'get_user_valid_subscription', Mock(side_effect=TimeoutError))
+    response = client.post(
+        '/v2/sync-local-files',
+        headers={'X-Omi-Phone-First': '1'},
+        files=[('files', (_filename(-10), bytes(32), 'application/octet-stream'))],
+    )
+    assert response.status_code == 503
+    assert response.json() == {'code': 'allowance_unavailable'}
+    assert response.headers['Retry-After'] == '60'

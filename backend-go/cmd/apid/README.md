@@ -113,7 +113,7 @@ allowlist before any client opens.
 | Unit | Routes | Read handlers | Read GETs | Mountable reads | Mountable GETs |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | account-reads | 2 | 2 | 2 | 2 | 2 |
-| action-items | 18 | 8 | 8 | 1 | 1 |
+| action-items | 18 | 7 | 7 | 1 | 1 |
 | app-installs | 2 | 0 | 0 | 0 | 0 |
 | app-keys | 3 | 1 | 1 | 0 | 0 |
 | app-notification | 1 | 0 | 0 | 0 | 0 |
@@ -125,10 +125,14 @@ allowlist before any client opens.
 | app-tasks | 1 | 1 | 1 | 1 | 1 |
 | appscatalog | 15 | 15 | 15 | 15 | 15 |
 | authsession | 5 | 0 | 0 | 0 | 0 |
+| budget-choice | 2 | 1 | 1 | 0 | 0 |
+| calendar-meetings | 2 | 0 | 0 | 0 | 0 |
+| calendar-onboarding | 2 | 0 | 0 | 0 | 0 |
 | candidate-accept | 1 | 0 | 0 | 0 | 0 |
 | candidate-create | 2 | 0 | 0 | 0 | 0 |
 | chat-data | 10 | 6 | 2 | 6 | 2 |
 | chat-sessions | 9 | 5 | 5 | 5 | 5 |
+| compat | 10 | 5 | 5 | 1 | 1 |
 | conversation-entities | 1 | 1 | 1 | 1 | 1 |
 | conversations | 8 | 4 | 4 | 4 | 4 |
 | convwrite | 8 | 1 | 1 | 1 | 1 |
@@ -139,6 +143,7 @@ allowlist before any client opens.
 | desktop-realtime | 1 | 0 | 0 | 0 | 0 |
 | developer-cards | 1 | 0 | 0 | 0 | 0 |
 | developer-goals | 5 | 0 | 0 | 0 | 0 |
+| developer-key-writes | 4 | 0 | 0 | 0 | 0 |
 | developer-keys | 3 | 3 | 3 | 3 | 3 |
 | device-diagnostics | 1 | 0 | 0 | 0 | 0 |
 | dream-cohort | 1 | 0 | 0 | 0 | 0 |
@@ -146,6 +151,7 @@ allowlist before any client opens.
 | entitlements | 6 | 6 | 6 | 6 | 6 |
 | entity-pages | 1 | 0 | 0 | 0 | 0 |
 | fair-use | 3 | 2 | 2 | 2 | 2 |
+| flag-experiments | 1 | 0 | 0 | 0 | 0 |
 | folders | 9 | 2 | 2 | 2 | 2 |
 | goals | 18 | 9 | 9 | 9 | 9 |
 | import-jobs | 2 | 0 | 0 | 0 | 0 |
@@ -160,6 +166,7 @@ allowlist before any client opens.
 | memory-history | 1 | 1 | 1 | 0 | 0 |
 | memory-list | 1 | 1 | 1 | 0 | 0 |
 | memory-search | 1 | 1 | 1 | 0 | 0 |
+| messaging-links | 2 | 0 | 0 | 0 | 0 |
 | messaging-proofs | 1 | 0 | 0 | 0 | 0 |
 | pending-work | 1 | 0 | 0 | 0 | 0 |
 | phone-calls | 6 | 0 | 0 | 0 | 0 |
@@ -167,6 +174,7 @@ allowlist before any client opens.
 | screen-admission | 1 | 1 | 1 | 0 | 0 |
 | screen-frames | 17 | 6 | 6 | 1 | 1 |
 | searchtools | 1 | 1 | 1 | 1 | 1 |
+| spaces | 3 | 1 | 1 | 1 | 1 |
 | speakers | 12 | 5 | 5 | 5 | 5 |
 | speakerstail | 4 | 1 | 1 | 0 | 0 |
 | speech-stt-availability | 1 | 1 | 1 | 1 | 1 |
@@ -200,7 +208,7 @@ allowlist before any client opens.
 | user-content | 23 | 8 | 8 | 1 | 1 |
 | user-migration | 1 | 0 | 0 | 0 | 0 |
 | user-notifications | 8 | 0 | 0 | 0 | 0 |
-| users | 18 | 9 | 9 | 9 | 9 |
+| users | 16 | 8 | 8 | 8 | 8 |
 | userstail | 2 | 0 | 0 | 0 | 0 |
 | voice-inbox | 2 | 2 | 2 | 2 | 2 |
 | voice-proxy | 6 | 5 | 5 | 2 | 2 |
@@ -279,7 +287,14 @@ For the local parity cohort, use `scripts/parity/run.sh` as described in
 with `-tags apidfixture`; that build accepts `APID_FIREBASE_JWKS_FILE` only with a
 loopback Firestore emulator and demo project. Review defaults off unless `REVIEW_SURFACE_MODE=on`.
 Spaces defaults off unless `SPACES_SYNC_API_ENABLED=true`. Enabling the
-flag does not connect a Spaces directory or cell database.
+flag does not connect a Spaces directory or cell database. The `spaces` unit
+owns snapshot, mutations and cursors. The changes feed stays in `review`.
+Run `scripts/parity/record-spaces.sh --check` from backend-go to reproduce
+the Python recordings with a private Postgres enrollment and Firestore emulator.
+The Go replay supplies an empty enrolled cell for the owner snapshot.
+
+`messaging-links` owns visibility updates and unlink. Select PATCH in routes
+mode or use full mode for DELETE. Provider webhooks remain in Python.
 
 ## synchttp-receipts-wait
 

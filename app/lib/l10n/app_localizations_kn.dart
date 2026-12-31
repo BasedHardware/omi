@@ -15957,7 +15957,7 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'ಪ್ರತಿಯೊಂದು ಸಂಭಾಷಣೆ ನಡೆದ ಸ್ಥಳವನ್ನು Omi ದಾಖಲಿಸುತ್ತದೆ, ಹಾಗಾಗಿ ನಂತರ ಸ್ಥಳದ ಆಧಾರದಲ್ಲಿ ಅದನ್ನು ಹುಡುಕಬಹುದು. ಇದನ್ನು ಯಾವಾಗ ಬೇಕಾದರೂ ಸೆಟ್ಟಿಂಗ್‌ಗಳಲ್ಲಿ ಬದಲಾಯಿಸಬಹುದು.';
+      'Omi ನಿಮ್ಮ ಸ್ಥಳವನ್ನು ಸಂವಾದಗಳು ಎಲ್ಲಿ ನಡೆದವು ಎಂಬುದನ್ನು ಗುರುತಿಸಲು ಮತ್ತು AI ಮತ್ತು ವೆಬ್ ಹುಡುಕಾಟ ಬಳಸಿ ಚಾಟ್‌ನಲ್ಲಿ ಸ್ಥಳೀಯ ಉತ್ತರಗಳನ್ನು ನೀಡಲು (ಹವಾಮಾನ ಮತ್ತು ಹತ್ತಿರದ ಸ್ಥಳಗಳಂತಹವು) ಬಳಸುತ್ತದೆ. ಇದನ್ನು ನೀವು ಯಾವಾಗ ಬೇಕಾದರೂ ಸೆಟ್ಟಿಂಗ್‌ಗಳಲ್ಲಿ ಬದಲಾಯಿಸಬಹುದು.';
 
   @override
   String get permissionPrimingLocationCta => 'ಸ್ಥಳಕ್ಕೆ ಅನುಮತಿ ನೀಡಿ';
@@ -15982,6 +15982,15 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get pairingConnected => 'ಸಂಪರ್ಕಗೊಂಡಿದೆ';
+
+  @override
+  String get pairingEmptyWake => 'ಬೆಳಕು ಕಾಣಿಸುತ್ತಿಲ್ಲವೇ? ಓಮಿಯ ಬಟನ್ ಅನ್ನು ಒಮ್ಮೆ ಒತ್ತಿ. ಇನ್ನೂ ಆಫ್ ಆಗಿದೆಯಾ? ಚಾರ್ಜ್ ಮಾಡಿ.';
+
+  @override
+  String get pairingEmptyBlue => 'ನೀಲಿ ಬೆಳಕು ಕಾಣಿಸುತ್ತಿದೆಯಾ? ನಿಮ್ಮ ಇನ್ನೊಂದು ಫೋನ್‌ನಿಂದ ಓಮಿಯನ್ನು ಡಿಸ್ಕನೆಕ್ಟ್ ಮಾಡಿ.';
+
+  @override
+  String get pairingEmptyRed => 'ಸ್ಥಿರ ಅಥವಾ ಮಿನುಗುವ ಕೆಂಪು ಬೆಳಕು ಕಾಣಿಸುತ್ತಿದೆಯಾ? ಓಮಿಯನ್ನು ನಿಮ್ಮ iPhone ಹತ್ತಿರ ಹಿಡಿಯಿರಿ.';
 
   @override
   String get pairingClosedCheckLight => 'ಯಾವುದೇ ಬೆಳಕು ಇಲ್ಲವೇ? ಆನ್ ಮಾಡಲು ಬಟನ್ ಅನ್ನು ಒಮ್ಮೆ ಒತ್ತಿರಿ.';
@@ -18688,4 +18697,40 @@ class AppLocalizationsKn extends AppLocalizations {
   String homeLastUpdated(String time) {
     return 'ಕೊನೆಯ ನವೀಕರಣ $time';
   }
+
+  @override
+  String get batteryAfterFirstCharge => 'ಮೊದಲ ಚಾರ್ಜ್ ನಂತರ ಬ್ಯಾಟರಿ ತೋರಿಸಲಾಗುತ್ತದೆ (~20–30 ನಿಮಿಷ)';
+
+  @override
+  String get batteryChargingFirstReading => 'ಬ್ಯಾಟರಿ ಚಾರ್ಜ್ ಆಗುತ್ತಿದೆ · ~20–30 ನಿಮಿಷದಲ್ಲಿ ರೀಡಿಂಗ್';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'ಬ್ಯಾಟರಿ ರೀಡಿಂಗ್';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'ನಿಮ್ಮ Omi ಬ್ಯಾಟರಿ ಶೇಕಡಾವಾರು ಮೊದಲ ಚಾರ್ಜ್ ನಂತರ ವಿಶ್ವಾಸಾರ್ಹವಾಗುತ್ತದೆ. ಅದರ ಮೊದಲು, ನೀವು ತಪ್ಪಾದ ಸಂಖ್ಯೆಯನ್ನು ನೋಡದಂತೆ ನಾವು ಅದನ್ನು ಮರೆಮಾಡುತ್ತೇವೆ.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'ವಿಶ್ವಾಸಾರ್ಹ ರೀಡಿಂಗ್';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'ಚಾರ್ಜರ್‌ನಲ್ಲಿ ಸುಮಾರು 20–30 ನಿಮಿಷ';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'ಪೂರ್ಣ ಚಾರ್ಜ್';
+
+  @override
+  String get batteryFirstChargeFullValue => 'ಸುಮಾರು 45–60 ನಿಮಿಷ';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'ಚಾರ್ಜ್ ಆಗುವಾಗ, ನೀವು ಸ್ವಲ್ಪ ಹೊತ್ತು Omi ಅನ್ನು ಚಾರ್ಜರ್‌ನಿಂದ ತೆಗೆಯುವವರೆಗೆ ರೀಡಿಂಗ್ ಮರೆಮಾಡಲ್ಪಟ್ಟಿರಬಹುದು.';
+
+  @override
+  String get useLocationInChat => 'ಚಾಟ್‌ನಲ್ಲಿ ಸ್ಥಳವನ್ನು ಬಳಸಿ';
+
+  @override
+  String get useLocationInChatDesc =>
+      'ಹವಾಮಾನ ಮತ್ತು ಹತ್ತಿರದ ಸ್ಥಳಗಳಂತಹ ಸ್ಥಳೀಯ ಉತ್ತರಗಳಿಗಾಗಿ ನಿಮ್ಮ ಸ್ಥಳವನ್ನು Omi ಚಾಟ್ ಮತ್ತು ವೆಬ್ ಹುಡುಕಾಟದೊಂದಿಗೆ ಹಂಚಿಕೊಳ್ಳಿ.';
 }

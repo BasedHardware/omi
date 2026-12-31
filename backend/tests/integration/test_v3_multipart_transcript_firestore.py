@@ -415,6 +415,13 @@ def test_real_projection_fences_cover_part_and_claim_writes(store, monkeypatch, 
         assert staged == [card.id]
         assert not part.get().exists and not card.get().exists
         assert source.get().get('claims') == [original_claim]
+    elif fence == 'target_deleted':
+        # Confirmed-deleted builder targets are omitted instead of retrying: no card, part, or claim is written.
+        assert commit() == set()
+        assert staged == []
+        assert not part.get().exists and not card.get().exists
+        assert source.get().get('claims') == [original_claim]
+        assert source.get().get('v3_pending') is False
     else:
         with pytest.raises(Conflict, match=fence):
             commit()

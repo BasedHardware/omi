@@ -15954,7 +15954,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'Omi anota dónde tuvo lugar cada conversación para que luego puedas encontrarla por el lugar. Puedes cambiarlo en cualquier momento en Ajustes.';
+      'Omi usa tu ubicación para registrar dónde ocurrieron tus conversaciones y para dar respuestas locales en el chat (como el clima y lugares cercanos) mediante IA y búsqueda web. Puedes cambiarlo en cualquier momento en Configuración.';
 
   @override
   String get permissionPrimingLocationCta => 'Permitir ubicación';
@@ -15979,6 +15979,15 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get pairingConnected => 'Conectado';
+
+  @override
+  String get pairingEmptyWake => '¿No hay luz? Pulsa una vez el botón de Omi. ¿Sigue apagado? Cárgalo.';
+
+  @override
+  String get pairingEmptyBlue => '¿Luz azul? Desconecta Omi de tu otro teléfono.';
+
+  @override
+  String get pairingEmptyRed => '¿Rojo fijo o parpadeante? Acerca Omi a tu iPhone.';
 
   @override
   String get pairingClosedCheckLight => '¿No hay luz? Pulsa el botón una vez para encenderlo.';
@@ -18698,4 +18707,40 @@ class AppLocalizationsEs extends AppLocalizations {
   String homeLastUpdated(String time) {
     return 'Última actualización: $time';
   }
+
+  @override
+  String get batteryAfterFirstCharge => 'La batería se muestra tras la primera carga (~20–30 min)';
+
+  @override
+  String get batteryChargingFirstReading => 'Batería en carga · lectura en ~20–30 min';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Lectura de batería';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'El porcentaje de batería de tu Omi se vuelve fiable tras su primera carga. Hasta entonces, lo ocultamos para que no veas una cifra imprecisa.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'Lectura fiable';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Unos 20–30 minutos en el cargador';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'Carga completa';
+
+  @override
+  String get batteryFirstChargeFullValue => 'Unos 45–60 minutos';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'Mientras se carga, la lectura puede permanecer oculta hasta que retires brevemente Omi del cargador.';
+
+  @override
+  String get useLocationInChat => 'Usar ubicación en el chat';
+
+  @override
+  String get useLocationInChatDesc =>
+      'Comparte tu ubicación con el chat de Omi y la búsqueda web para obtener respuestas locales como el clima y lugares cercanos.';
 }

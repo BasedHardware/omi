@@ -1,0 +1,41 @@
+{
+  "cases": [
+    {
+      "id": "developer-key-writes-dev-create",
+      "sha256": "e900a52c7f8bc80efcb11e8c4eae6dad074834585f7bc0c847095063c232dda9"
+    },
+    {
+      "id": "developer-key-writes-dev-delete",
+      "sha256": "5c413634a2ca16b0a4846e560d7a3cd76583824f223f4317405c0cfc21146160"
+    },
+    {
+      "id": "developer-key-writes-mcp-create",
+      "sha256": "298904e09898b16e45dda722962b212b70fffd02695074ccb8b5ea6027072a71"
+    },
+    {
+      "id": "developer-key-writes-mcp-delete",
+      "sha256": "5fe2e646100917176ad541d78c788e82d3a87123a33889e3c0ff7b5c2ca7aa1b"
+    }
+  ],
+  "python": {
+    "commit": "2c642abd9d375d43c0a8f17cd43d27bbf481d098",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/config/mcp_scopes.py": "d299996912dc71f6595326f4d717c98e59da9b1ef77d8bcd2246f0adcd27467e",
+    "backend/database/api_key_metadata.py": "38c5ab3d42f61116afa9e080c5dd63415fa843be4035469b667f97216ee10a7c",
+    "backend/database/dev_api_key.py": "e86b0b268bd06a76bfa59c1ef1b7dd63f0973e1cc02477f46189b832e2603d6c",
+    "backend/database/mcp_api_key.py": "56974df80e8068f2b30358525a6dba437a3bd114ced7579d2e86e310dfa93584",
+    "backend/dependencies.py": "7955a44d6f41ed861b632dfc7299e4288144e90adf27611cbbec68c42bf86d8b",
+    "backend/models/connector_access.py": "0379df5ccd4dce1af51f2956cf06d8fc56ff452852d4ccbcbec5e345c7f701d4",
+    "backend/models/dev_api_key.py": "cf2f7f688d5ac11a6a3632e87256418954d271e129d8aeb984a3838b5dde7262",
+    "backend/models/mcp_api_key.py": "0b9de02668ace0411c04dfad5f227dbeb627786a3f07e838d1de602f7f50a01b",
+    "backend/routers/api_key_management.py": "d80c6c436c8902458e42352b0f43db3be7b329aa9ea40e0bad2847b6b3ec14af",
+    "backend/utils/dev_api_keys.py": "934ec81c567ae9b5263b196ab12879eeba221ccedb2b86fc965523f0fa8be373",
+    "backend/utils/mcp_api_keys.py": "67b1bd5cb089d213f491fac8a28f001fe4d2976dcd3d2af84deeb6751a4742a5",
+    "backend/utils/mcp_scopes.py": "273b4d2d8c0232ba0d0b293eeeb3928b4d20c308802cea078be6857fdffa4465",
+    "backend/utils/scopes.py": "cb7c6b78e34c5dedc55af7d44818dbc4fd4e27d66b640596d6be10289f17a6b9"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "developer-key-writes"
+}

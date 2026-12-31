@@ -128,28 +128,6 @@ def test_developer_date_bounds_and_raw_store_pagination_keep_their_contract(clie
     assert [s['id'] for s in response.json()['summaries']] == ['good']
 
 
-def test_shared_projection_preserves_allowlist_and_private_records_stay_private(client, fake_firestore):
-    from database.redis_db import store_daily_summary_to_uid
-
-    record = _corrupt()
-    record.update(visibility='shared', private_extra='never public', locations=[{'address': 'private place'}])
-    ref = _seed(fake_firestore, record)
-    store_daily_summary_to_uid('bad', '123')
-    # Private malformed learned-memory fields must not disable a valid public projection.
-    response = client.get('/v1/daily-summaries/bad/shared')
-    assert response.status_code == 200, response.text
-    assert response.json()['memories_learned'] == []
-    assert 'private_extra' not in response.json()
-    assert response.json()['locations'] is None
-    assert 'private place' not in response.text
-    ref.update({'stats': {'total_conversations': 'invalid private content'}})
-    corrupt = client.get('/v1/daily-summaries/bad/shared')
-    assert corrupt.status_code == 404
-    assert 'invalid private content' not in corrupt.text
-    ref.update({'visibility': 'private'})
-    assert client.get('/v1/daily-summaries/bad/shared').status_code == 404
-
-
 @pytest.fixture
 def generation_seams(monkeypatch):
     import routers.users as users

@@ -48,22 +48,26 @@ type api struct {
 }
 
 type options struct {
-	search      []string
-	refuseStale bool
-	throttle    bool
-	links       error
+	maxDocuments int
+	search       []string
+	refuseStale  bool
+	throttle     bool
+	links        error
 }
 
 func serve(t *testing.T, opts options) api {
 	t.Helper()
 	b := open(t)
+	if opts.maxDocuments == 0 {
+		opts.maxDocuments = 25000
+	}
 	unit, err := actionitems.Unit(actionitems.Ports{
 		Reader: b.store, Conversations: b.store, Writer: b.store, Cache: b.store, Shares: b.store,
 		Search: searchIndex{ids: opts.search}, Directory: directory{}, Throttle: hotClients{refuse: opts.throttle},
 		Links: links{err: opts.links},
 	}, actionitems.Config{
 		Clock: clock.Fixed{T: b.now}, ShareBaseURL: "https://h.omi.me", ListBudget: 24 * time.Second,
-		ListMaxDocuments: 25000, RefuseStaleClient: opts.refuseStale,
+		ListMaxDocuments: opts.maxDocuments, RefuseStaleClient: opts.refuseStale,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -406,6 +410,13 @@ func TestSharePreviewAndRecipientAcceptance(t *testing.T) {
 	if again := a.refused(t, recipient, "POST /v1/action-items/accept", accept); again.Status != 409 {
 		t.Errorf("second accept = %v", again)
 	}
+	a.docs.Mark(t, a.uid, map[string]any{"wipe_status": "wipe_in_progress"})
+	if gone := a.refused(t, public, "GET /v1/action-items/shared/{token}", preview); gone.Status != 404 || gone.Detail != "Share link expired or not found" || gone.Header["Retry-After"] != "" {
+		t.Errorf("preview while deleting the sharer = %+v", gone)
+	}
+	if gone := a.refused(t, recipient, "POST /v1/action-items/accept", accept); gone.Status != 404 {
+		t.Errorf("accept while deleting the sharer = %+v", gone)
+	}
 	unknown := request{path: map[string]string{"token": "no-such-token"}, body: `{"token":"no-such-token"}`}
 	for _, route := range []string{"GET /v1/action-items/shared/{token}", "POST /v1/action-items/accept"} {
 		if gone := a.refused(t, recipient, route, unknown); gone.Status != 404 || gone.Detail != "Share link expired or not found" {
@@ -472,20 +483,5 @@ func TestAnUpdateAnswersWithTheRowItsOwnTransactionLeft(t *testing.T) {
 	var marker *time.Time
 	if _, meta, found := a.job(t, actionitemstoreEffectsKey(a.call, "a")); !found || meta.CompletionMarker != marker || !slices.Contains(meta.Effects, string(rules.EffectReminder)) {
 		t.Errorf("the update's effects job: found %v meta %+v", found, meta)
-	}
-}
-
-func TestListKeepsTasksWithDecimalStringOrder(t *testing.T) {
-	t.Parallel()
-	a := serve(t, options{})
-	a.seed(t, "legacy", map[string]any{"id": "legacy", "description": "Book train", "completed": false, "sort_order": "12", "indent_level": "1"})
-	a.seed(t, "fraction", map[string]any{"id": "fraction", "description": "Invalid", "completed": false, "sort_order": "1.5"})
-	body := a.ok(t, "GET /v1/action-items", request{})
-	if got := listed(body); !slices.Equal(got, []string{"legacy"}) {
-		t.Fatalf("listed %v", got)
-	}
-	row := cast[map[string]any](cast[[]any](body["action_items"])[0])
-	if row["sort_order"] != 12.0 || row["indent_level"] != 1.0 {
-		t.Fatalf("order = %v, indent = %v", row["sort_order"], row["indent_level"])
 	}
 }

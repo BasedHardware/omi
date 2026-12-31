@@ -5,6 +5,8 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from google.api_core.exceptions import Cancelled, ServiceUnavailable
+
 from config.listen_quiet_finalization import enabled
 from config.refactor_modes import quiet_empty_exit_enabled
 from database import conversation_finalization_jobs as jobs_db
@@ -115,12 +117,18 @@ def run(job_id: str, generation: int, *, firestore_client: Any = None) -> str:
     if not is_listen_finalization_dispatch_enabled() or not is_listen_finalization_dispatch_configured():
         checks_db.ensure_quiet_check_progress(job_id, firestore_client=firestore_client)
         raise lifecycle.FinalizationDispatchUnavailable('quiet finalization dispatch is unavailable')
-    check = checks_db.evaluate_quiet_check(
-        job_id,
-        generation,
-        firestore_client=firestore_client,
-        empty_storage_proof=lambda tx, uid, cid: _empty_storage_proof(tx, uid, cid, firestore_client=firestore_client),
-    )
+    try:
+        check = checks_db.evaluate_quiet_check(
+            job_id,
+            generation,
+            firestore_client=firestore_client,
+            empty_storage_proof=lambda tx, uid, cid: _empty_storage_proof(
+                tx, uid, cid, firestore_client=firestore_client
+            ),
+        )
+    except (Cancelled, ServiceUnavailable) as error:
+        logger.warning('event=quiet_finalization outcome=storage_unavailable exception_type=%s', type(error).__name__)
+        return 'storage_unavailable'
     # An instance may handle its first review before the first counter scrape.
     disposition = check.get('mobile_review')
     if disposition in checks_db.MOBILE_REVIEW_DISPOSITIONS:

@@ -1,10 +1,5 @@
 // The home page: capture start/stop entry point, permission gating,
 // foreground-service lifecycle, and on-device transcription wiring.
-//
-// Foreground-service and location decisions read actual system permission
-// state rather than the stored flag (the OS may have revoked a granted
-// permission), and the static FGS call here stays an App UI handoff -- capture
-// ownership belongs to CaptureSessionOwner (app/lib/services/capture/OWNERSHIP.md).
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/agent_connect/lead_agent_state.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
@@ -24,7 +19,6 @@ import 'package:omi/pages/conversations/home/home_setup_reminder.dart';
 import 'package:flutter/scheduler.dart';
 
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
-import 'package:geolocator/geolocator.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:provider/provider.dart';
@@ -34,7 +28,6 @@ import 'package:omi/services/onboarding_sync_runtime.dart';
 import 'package:omi/backend/http/api/users.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
-import 'package:omi/backend/schema/geolocation.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/pages/action_items/action_items_page.dart';
 import 'package:omi/pages/chat/chat_route.dart';
@@ -182,9 +175,6 @@ class HomePage extends StatefulWidget {
 }
 
 class _HomePageState extends State<HomePage> with WidgetsBindingObserver, TickerProviderStateMixin {
-  CaptureProvider? _foregroundCapture;
-  ForegroundUtil foregroundUtil = ForegroundUtil();
-
   final _upgrader = MyUpgrader(debugLogging: false, debugDisplayOnce: false);
   bool scriptsInProgress = false;
   StreamSubscription? _notificationStreamSubscription;
@@ -460,18 +450,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
     if (data is! Map<String, dynamic>) return;
     if (data['recordingSyncWake'] == true) {
       await RecordingTransferCoordinator.instance.wake(WakeTrigger.periodic);
-      return;
     }
-    if (!(data.containsKey('latitude') && data.containsKey('longitude'))) return;
-    await updateUserGeolocation(
-      geolocation: Geolocation(
-        latitude: data['latitude'],
-        longitude: data['longitude'],
-        accuracy: data['accuracy'],
-        altitude: data['altitude'],
-        time: DateTime.parse(data['time']).toUtc(),
-      ),
-    );
   }
 
   HomeProvider? _homeForNewest;
@@ -507,16 +486,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
     WidgetsBinding.instance.addObserver(this);
 
     WidgetsBinding.instance.addPostFrameCallback((_) async {
-      // Android needs a foreground service to keep capture/location work alive.
-      // On iOS this plugin boots a second Flutter engine; conversation location
-      // is captured directly at recording start and first transcript instead.
-      if (Platform.isAndroid) {
-        final permission = await Geolocator.checkPermission();
-        if (mounted && (permission == LocationPermission.always || permission == LocationPermission.whileInUse)) {
-          _foregroundCapture = context.read<CaptureProvider>();
-          await _foregroundCapture!.setHomeForegroundRequired(true);
-        }
-      } else if (Platform.isIOS) {
+      if (Platform.isIOS) {
         // Stop a headless foreground-task engine persisted by an older build.
         // Native BLE/audio background modes continue to own active capture.
         await ForegroundUtil.stopForegroundTask();
@@ -1334,7 +1304,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
     _freemiumHandler.dispose();
     // Remove foreground task callback to prevent memory leak
     FlutterForegroundTask.removeTaskDataCallback(_onReceiveTaskData);
-    unawaited(_foregroundCapture?.setHomeForegroundRequired(false));
     super.dispose();
   }
 }

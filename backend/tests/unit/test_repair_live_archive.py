@@ -594,15 +594,16 @@ def test_new_voice_skips_the_assistant_number():
     assert [w['speaker_id'] for w in tool.new_voices(voices, named, 'token')] == [100, 101, 102]
 
 
-@pytest.mark.parametrize('deletion', ['span', 'claim', 'tombstone'])
+@pytest.mark.parametrize('deletion', ['span', 'send_blocked', 'claim', 'tombstone'])
 def test_a_recording_with_a_deleted_part_is_refused(setup, cli, monkeypatch, deletion):
-    """Its owner deleted one conversation. The others keep the audio, and those words must not come back."""
+    """Its owner deleted or send-blocked one conversation. Those words must not come back."""
     rows = setup.db.rows
     approval = cli('plan')['approval']
 
     def delete():
-        if deletion == 'span':
-            rows[ROW]['deleted_spans'] = [dict(conversation_id='gone', start=START, end=START + timedelta(seconds=5))]
+        if deletion in ('span', 'send_blocked'):
+            field = 'deleted_spans' if deletion == 'span' else 'send_blocked_spans'
+            rows[ROW][field] = [dict(conversation_id='gone', start=START, end=START + timedelta(seconds=5))]
             return
         rows[ROW]['claims'].append(dict(conversation_id='gone', start=START, end=START + timedelta(seconds=5)))
         rows[USER + '/conversations/gone'] = dict(failed_card('gone'), deleted=deletion == 'claim')
@@ -620,9 +621,10 @@ def test_a_recording_with_a_deleted_part_is_refused(setup, cli, monkeypatch, del
     setup.paid.assert_not_called()
 
 
-def test_a_delete_during_the_paid_call_stops_the_write(setup):
+@pytest.mark.parametrize('field', ['deleted_spans', 'send_blocked_spans'])
+def test_a_delete_during_the_paid_call_stops_the_write(setup, field):
     def paid(*_):
-        setup.db.rows[ROW]['deleted_spans'] = [dict(conversation_id='gone', start=START, end=COMMON['finished_at'])]
+        setup.db.rows[ROW][field] = [dict(conversation_id='gone', start=START, end=COMMON['finished_at'])]
         return [word()]
 
     setup.paid.side_effect = paid

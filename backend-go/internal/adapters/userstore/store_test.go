@@ -27,18 +27,21 @@ func TestLanguageAndProfileReadThroughShell(t *testing.T) {
 	if _, err := ref.Set(t.Context(), map[string]any{
 		"name": "Sample Name", "store_recording_permission": false, "byok": map[string]any{"fingerprint": "sample"},
 		"onboarding":                map[string]any{"completed": true},
-		"transcription_preferences": map[string]any{"vocabulary": []string{"sample"}},
+		"transcription_preferences": map[string]any{"vocabulary": []string{"sample"}, "single_language_mode": true},
 	}); err != nil {
 		t.Fatal(err)
 	}
 	u := users.Unit(users.Ports{Store: userstore.New(bench.Store, nil, "", nil), Clock: clock.System{}})
 	handler := apitest.Open(t, u, apitest.Deps{ActivityHook: apitest.IgnoreActivity, Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}}).Handler()
 	for _, check := range []struct{ method, path, body, want string }{
-		{"PATCH", "language", `{"language":"Japanese"}`, `"status":"ok"`},
+		{"PATCH", "language", `{"language":"Japanese"}`, `"single_language_mode":true`},
 		{"GET", "transcription-preferences", "", `"vocabulary":["sample"]`},
 		{"GET", "profile", "", `"onboarding":{"completed":true}`},
 		{"GET", "profile", "", `"language":"ja"`},
 		{"GET", "profile", "", `"store_recording_permission":false`},
+		{"GET", "transcription-preferences", "", `"single_language_mode":true`},
+		{"PATCH", "language", `{"language":"multi"}`, `"single_language_mode":false`},
+		{"GET", "transcription-preferences", "", `"single_language_mode":false`},
 	} {
 		req := httptest.NewRequestWithContext(t.Context(), check.method, "/v1/users/"+check.path, strings.NewReader(check.body))
 		req.Header.Set("Authorization", apitest.Bearer(uid))
@@ -132,38 +135,6 @@ func TestTranscriptionPreferencesUpdateEvictsCachedOwnerProjection(t *testing.T)
 	}
 }
 
-func TestRevocationRemainsAuthoritativeWhenRedisCleanupIsLost(t *testing.T) {
-	t.Parallel()
-	bench := docstoretest.Open(t)
-	cache := redistest.Open(t, os.Getenv)
-	uid := redistest.Unique(t, "uid-test-consent-")
-	key := "users:" + uid + ":geolocation"
-	if err := cache.SetEX(t.Context(), key, `{"latitude":0,"longitude":0}`, time.Minute); err != nil {
-		t.Fatal(err)
-	}
-	now := time.Unix(1000, 0)
-	call := apitest.CallForTest(t, uid)
-	value := users.Consent{Status: "revoked", Purpose: "chat_city_context", GrantedAt: now, ExpiresAt: now, RevokedAt: &now}
-	withoutRedis := userstore.New(bench.Store, nil, "", nil)
-	if err := withoutRedis.Write(t.Context(), call, users.Patch{Consent: &value}); err != nil {
-		t.Fatal(err)
-	}
-	state, err := withoutRedis.Read(t.Context(), call)
-	if err != nil || state.Consent.Status != "revoked" {
-		t.Fatalf("consent %q (%v)", state.Consent.Status, err)
-	}
-	if _, ok, err := cache.Get(t.Context(), key); err != nil || !ok {
-		t.Fatalf("expected retained cache entry (%v)", err)
-	}
-	withRedis := userstore.New(bench.Store, cache, "", nil)
-	if err := withRedis.Write(t.Context(), call, users.Patch{Consent: &value}); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok, err := cache.Get(t.Context(), key); err != nil || ok {
-		t.Fatalf("expected cleaned cache entry (%v)", err)
-	}
-}
-
 func TestLegacySettingsThroughShell(t *testing.T) {
 	t.Parallel()
 	bench := docstoretest.Open(t)
@@ -176,7 +147,6 @@ func TestLegacySettingsThroughShell(t *testing.T) {
 	}{
 		{map[string]any{"training_data_opt_in": map[string]any{"timestamp": "legacy"}}, "training-data-opt-in", `"opted_in":true`},
 		{map[string]any{"training_data_opt_in": map[string]any{}}, "training-data-opt-in", `"opted_in":false`},
-		{map[string]any{"location_context_consent": "invalid"}, "location-context-consent", `"enabled":false`},
 		{map[string]any{"location_context_consent": "invalid", "language": "en"}, "language", `"language":"en"`},
 	} {
 		if _, err := bench.Raw.Doc("users/"+uid).Set(t.Context(), tc.fields); err != nil {
@@ -188,28 +158,6 @@ func TestLegacySettingsThroughShell(t *testing.T) {
 		handler.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), tc.want) {
 			t.Errorf("%s: %d %s, want %s", tc.path, rec.Code, rec.Body.String(), tc.want)
-		}
-	}
-}
-
-func TestConsentGrantAndRevokeThroughShell(t *testing.T) {
-	t.Parallel()
-	bench := docstoretest.Open(t)
-	const uid = "uid-test-consent-roundtrip"
-	u := users.Unit(users.Ports{Store: userstore.New(bench.Store, nil, "", nil), Clock: clock.System{}})
-	handler := apitest.Open(t, u, apitest.Deps{ActivityHook: apitest.IgnoreActivity, Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}}).Handler()
-	for _, tc := range []struct{ method, body, want string }{
-		{"PUT", `{"enabled":true,"disclosure_accepted":true}`, `"enabled":true`},
-		{"GET", "", `"enabled":true`},
-		{"PUT", `{"enabled":false}`, `"enabled":false`},
-		{"GET", "", `"enabled":false`},
-	} {
-		req := httptest.NewRequestWithContext(t.Context(), tc.method, "/v1/users/location-context-consent", strings.NewReader(tc.body))
-		req.Header.Set("Authorization", apitest.Bearer(uid))
-		rec := httptest.NewRecorder()
-		handler.ServeHTTP(rec, req)
-		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), tc.want) {
-			t.Fatalf("%s: %d %s, want %s", tc.method, rec.Code, rec.Body.String(), tc.want)
 		}
 	}
 }

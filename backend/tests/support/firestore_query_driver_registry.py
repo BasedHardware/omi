@@ -201,6 +201,7 @@ RECEIPT_PAYLOAD_BODY_DIGESTS = {
 }
 
 BODY_DIGEST = {
+    'database.chat.unlink_session_files': '4ca2186bfefb386a94951157d61b334a6dbbf00bf0894a88e406c9af95bd7808',
     'database.action_item_refresh._membership': 'dec819c81c4d33403d2e63a699665a52d2f56d6df793b8b7ad05984279820fc0',
     'database.sync_capture_clock._anchor_probe': '7c792e031505a86736b52aabb9e918326e269fd11d48d0a77e4981f5f3415108',
     'database.conversation_batch_purge_jobs.owner_batch': 'bda70df9bc1a88e5f02ef92e8c43da2cf56bb2f6431b894e9a433595c6a063c9',
@@ -234,8 +235,8 @@ BODY_DIGEST = {
     'database.merged_sources.recheck': '60b2d16683b758836fa5b50c3f2f4047a5cdf8fc293bd242c3f9459d79959c66',
     'database.merged_sources.claim': 'f06d37186368b34b923ce20a9b2ae8b682e22121d934f4742eef4293e4dbca31',
     'database.conversations_v3.record_blocked': 'd99325118b52cffd73a2165e1e8fb720e5df15bf26de631b07896ce02003177a',
-    # Re-reviewed 2026-12-30 after merging #31591. Recording facts use spare writes on live builder commits. Reads and partition limits are unchanged.
-    'database.conversations_v3.commit_projection': '8f4f7d8d7f3af5d3d682a4693d15732ac11301a04dce1ee8c9bbaaf08e9928d0',
+    # Re-reviewed 2026-12-30 (SCA-11601): passes already-loaded observed.get(cid) to recording_facts.project for dedupe. Reads and partition limits are unchanged.
+    'database.conversations_v3.commit_projection': '58edb8f9e5184896eb18a715117c493eb8180f74211303263abff0d56688935d',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': 'dd9e9c02dcb51e2ec4f2d29ef0bc5193ec2b9b23e02a27250894773035fd62e2',
     'database.delete_leftovers.publish_delete_leftovers': 'de5af8ef164efa350e6da577ca2f8bb72286260bb18e48a4fa1a5085ec1a0942',
@@ -258,7 +259,7 @@ BODY_DIGEST = {
     'database.conversations._PageFill._run_lean': '2c7b3b263c68d88522bbeda8a13abd42338529cedd7deab74614a916b6ac60c6',
     'database.conversations.get_closest_fenced_conversation_to_timestamps': '11e1da68257e2f8aba2928086615a63e1f4cebcd77c0312aa83bc54f33e0753f',
     'database.conversations._unbound_candidate_id': '16ec60291c8e1d97894c21cc495a588196d584fe2f2c546bf3761269bcf91630',
-    'database.conversations.assign_sync_conversation': '6fc5a9b1c608de9a213e5d07c66034e7971ff7600c531c039d214e069312e097',
+    'database.conversations.assign_sync_conversation': 'b1b987be7b5238b9e8f3c7bfc391e678b5796ddf26ece2cd811663acc793c65e',
     'database.conversation_batch_purge_jobs.RunProgress.segments': '8abb8d7ed330ab91cc91af8b792809121c06605ff0180e0c90da4b66d6e3ef45',
     'database.conversation_batch_purge_jobs._drop_segment_records': '2db3123e6e11d177d434326668969249a7fd4e0aade9788d045056fbdefe8c9d',
     'database.conversation_batch_purge_jobs._owes_segments': '5945da3db3e539efafe6dbc95560280683ea863b77a8e7e720ee3c2902b59c68',
@@ -289,8 +290,6 @@ BODY_DIGEST = {
     'database.batch_pipeline_projection_release.release_scan_pass': '92308c42482933a9adde1ca3fc20dff803d3c7c3be88d134d608e532061a1d22',
     'database.batch_pipeline_projection_release.release_scan_pass_settled': '0b064975a7115e66ee082bdf546b2b9bcfc75cbdf14bf08e67ccb595027c4de2',
     'database.monthly_usage_totals._rebuild': 'ecd0bcbd7572ede667257feb6c7905df3e510baf0dd999b2536c50d81a9ad0aa',
-    'database.batch_pipeline_shadow.ShadowStore._busy': 'bf2a9290745e8dd01ebb927b03ed67b08fac05fdb43fd76f81f2dcfa54e0b85a',
-    'database.batch_pipeline_shadow.ShadowStore.reap': '014a779e64fb2ab2baded6c4baef3ae9528bd080b8b7bafbd0e68948e8c418d4',
     # Re-reviewed 2026-11-01: intake-outcome evidence kwarg only; no query or read added.
     'database.batch_ramp.ramp_admission_policy': '2d702e87308e65426820bbe9b4b89f492a966a01bc056fa39d63ed3a8545d649',
     # Re-reviewed 2026-11-05: forward presentation visibility only; cursor/query/budget bounds unchanged.
@@ -1521,6 +1520,22 @@ _add(
     )
 )
 _add(DriverEntry('database.chat.get_chat_session', base={'uid': UID}, domains={'app_id': [None, 'app-1']}))
+_add(
+    DriverEntry(
+        'database.chat.get_shared_file_ids',
+        base={'uid': UID, 'exclude_session_id': 's1', 'file_ids': ['f1']},
+        domains={'transaction': [None, ref_transaction()]},
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.chat.unlink_session_files',
+        covered_by=('database.chat.get_shared_file_ids',),
+        reason='Only the shared-link lookup queries a collection. Session and file reads use document references.',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.chat.unlink_session_files'],
+    )
+)
 _add(DriverEntry('database.chat.get_session_ids_with_files', base={'uid': UID}, domains={'app_id': [None, 'app-1']}))
 _add(
     DriverEntry(
@@ -1958,6 +1973,7 @@ _add(
             'export_context': (None, 'export timeout and retry accounting only'),
             'reserve': (None, 'composer read allowance and timeout only'),
             'timeout_limit': (2.0, 'per-attempt timeout only; same query'),
+            'query_retry_timeout_limit': (None, 'only changes the timeout on a retried ID query'),
             'read_deadline': (None, 'bounds transcript RPCs only'),
             'batch_get': (False, 'point reads need no query index'),
             'budget': (None, 'timeout and accounting only'),
@@ -2166,6 +2182,14 @@ _add(
     DriverEntry(
         'database.missing_target_placement_reads.rows_touching',
         base={'uid': UID, 'start': T0, 'end': T1},
+        domains={'transaction': [None, ref_transaction()]},
+    )
+)
+_add(DriverEntry('database.recording_part_reads.due_reviews', base={'now': T1}))
+_add(
+    DriverEntry(
+        'database.recording_part_reads.deletion_markers',
+        base={'uid': UID, 'since': T0, 'transaction': ref_transaction()},
     )
 )
 _add(

@@ -288,18 +288,22 @@
     "Notification Frequency Changed",
     "Notification Sent",
     "Omi Double Tap",
+    "Omi Shop Opened",
     "On Device Capability Observed",
     "Onboarding AI Tools Answered",
     "Onboarding Completed",
+    "Onboarding Device Choice",
     "Onboarding First Capture Choice Selected",
     "Onboarding First Capture Shown",
     "Onboarding First Capture Skipped",
     "Onboarding First Memory Completed",
     "Onboarding Get Started Tapped",
     "Onboarding How Did You Hear",
+    "Onboarding Order Shown",
     "Onboarding Permission Result",
     "Onboarding Second Paywall Answered",
     "Onboarding Second Paywall Shown",
+    "Onboarding Accessory Picker",
     "Onboarding Setup Rating Prompt Answered",
     "Onboarding Setup Rating Prompt Shown",
     "Onboarding Step AI Consent Completed",
@@ -340,6 +344,7 @@
     "Onboarding Step VoiceShortcut Completed",
     "Onboarding Step VoiceShortcut_Skipped Completed",
     "Onboarding Variant Shown",
+    "Onboarding Waiting Room",
     "Onboarding Welcome Shown",
     "Payments Page Opened",
     "Paywall Decline Offer Accepted",
@@ -2509,8 +2514,17 @@
    ]
   },
   "Omi Shop Opened": {
-   "est_events_per_day": 5,
-   "identified": true
+   "est_events_per_day": 170,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/onboarding-activation-funnel.sql"
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-30",
+    "reason": "David approved full coverage of the waiting room, device choice and shop funnel in the T3 thread \"Download-to-activation rate\"."
+   }
   },
   "On Device Queue Outcome": {
    "est_events_per_day": 500,
@@ -2544,7 +2558,15 @@
   "Onboarding Device Choice": {
    "est_events_per_day": 170,
    "identified": true,
-   "purpose": "product"
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/onboarding-activation-funnel.sql"
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-30",
+    "reason": "David approved full coverage of the waiting room, device choice and shop funnel in the T3 thread \"Download-to-activation rate\"."
+   }
   },
   "Onboarding First Capture Choice Selected": {
    "est_events_per_day": 170,
@@ -2821,12 +2843,17 @@
    }
   },
   "Onboarding Waiting Room": {
-   "est_events_per_day": null,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/onboarding-activation-funnel.sql"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-30",
+    "reason": "David approved full coverage of the waiting room, device choice and shop funnel in the T3 thread \"Download-to-activation rate\"."
+   }
   },
   "Onboarding About You Answered": {
    "est_events_per_day": 170,
@@ -2844,7 +2871,12 @@
    "reader": [
     "contracts/analytics/consumers/onboarding-activation-funnel.sql"
    ],
-   "note": "Mobile onboarding: which order (connect_first or previous) a new run was given while onboarding_connect_first is above 0."
+   "note": "Mobile onboarding: which order (connect_first or previous) a new run was given while onboarding_connect_first is above 0.",
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-30",
+    "reason": "David approved full coverage of the waiting room, device choice and shop funnel in the T3 thread \"Download-to-activation rate\"."
+   }
   },
   "Onboarding Welcome Shown": {
    "est_events_per_day": 170,
@@ -3181,14 +3213,14 @@
    "purpose": "debug"
   },
   "Recording Upload Failed": {
-   "est_events_per_day": 208686,
+   "est_events_per_day": 33971,
    "identified": true,
    "purpose": "debug",
    "reader": [
     "grafana:device-signals",
     "aU3qFtY1"
    ],
-   "note": "Refreshed from 2026-12-05 posthog-spend/current.md: 4,848 stored/day at 2.0% = 242,400 raw/day."
+   "note": "SCA-5516 full-adoption estimate. Replay Dec 24-30 UTC at 2%, scaled to raw daily volume, using SDK sessions as a proxy for process restarts. PostHog retains up to five reports per failure class and server code per account per UTC day in each process. Counts are capped diagnostics. The uploader and collector are unchanged."
   },
   "Recording Upload Started": {
    "est_events_per_day": 3646571,
@@ -4251,14 +4283,15 @@
    "identified": true
   },
   "desktop_health_event": {
-   "est_events_per_day": 176400,
+   "est_events_per_day": 66829,
    "identified": true,
    "purpose": "debug",
    "reader": [
     "x8kWRnFm",
     "web/admin/lib/response-reliability.ts",
     "web/admin/lib/telemetry/fallback-triage.ts"
-   ]
+   ],
+   "note": "SCA-5516 full-adoption estimate. Replay Dec 24-30 UTC at 2%, scaled to raw daily volume, using SDK sessions as a proxy for process restarts. Count repeated silent_mic recovered/degraded transitions once per account, UTC hour, from, to, reason and outcome in each process. Exhausted fallback and voice rows are unchanged."
   },
   "fallback_triggered": {
    "est_events_per_day": 6985,
@@ -4441,6 +4474,15 @@
    ],
    "note": "SCA-3665 Package A (2026-12-16): off the keep list, 2% default sample; zero insights and zero query_log reads. Readers weight by omi_sample_pct."
   },
+  "Battery Reading Revealed": {
+   "est_events_per_day": 150,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/battery-reading-revealed.sql"
+   ],
+   "note": "Measures elapsed seconds from a withheld Omi battery reading until the first believable reading appears, segmented by first_charge, initial hide reason, and firmware family."
+  },
   "Pendant Reconnect Nudge Eligible": {
    "est_events_per_day": 170,
    "identified": true,
@@ -4604,6 +4646,19 @@
     "contracts/analytics/consumers/agent-connect.sql"
    ],
    "note": "Mobile: an agent key made from Connect an Agent, by agent label and method (prompt or copied key). Kept in full (waiver raised to 685 on 2026-12-05)."
+  },
+  "Onboarding Accessory Picker": {
+   "est_events_per_day": 170,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/ios-accessory-picker-discovery.sql"
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-30",
+    "reason": "Keep all picker outcomes to measure iOS onboarding pairing recovery (T3 thread 873cab08-98ca-4f1b-9c2f-f8e2073621d0)."
+   }
   },
   "Onboarding AI Tools Answered": {
    "est_events_per_day": 170,

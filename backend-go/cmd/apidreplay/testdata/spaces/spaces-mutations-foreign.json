@@ -1,0 +1,69 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "env": {
+      "SPACES_SYNC_API_ENABLED": "true"
+    },
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "spaces-mutations-foreign",
+  "normalize": [],
+  "python": {
+    "commit": "69b67993062728fb07afadb9241b30b4f06fc3ae",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "spaces.mutations-foreign"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": "Space not found"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "redis_changed": {
+      "rl:spaces:mutations:uid-test-w1": {
+        "ttl": 3600,
+        "type": "string",
+        "value": "1"
+      }
+    },
+    "status": 404
+  },
+  "unit": "spaces",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "json": {
+      "base_revision": 0,
+      "client_mutation_id": "m1",
+      "entity": "task",
+      "entity_id": "t1",
+      "operation": {
+        "type": "delete"
+      }
+    },
+    "method": "POST",
+    "path": "/v1/spaces/other/mutations",
+    "query": []
+  }
+}

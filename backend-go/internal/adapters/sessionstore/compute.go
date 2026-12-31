@@ -257,7 +257,7 @@ func (s *Store) Authorize(ctx context.Context, a queue.Admitting, key session.Id
 }
 
 const recheckGPUSQL = `SELECT s.journal_generation FROM session_chunks c, sessions s
-        WHERE c.route='gpu' AND c.authorized_at IS NOT NULL AND ` + activeComputeReservation
+        WHERE c.route IN ('gpu','cohere') AND c.authorized_at IS NOT NULL AND ` + activeComputeReservation
 
 // RecheckGPU validates a previously granted reservation without granting,
 // renewing or settling it. Unpaid reservations cannot dispatch.

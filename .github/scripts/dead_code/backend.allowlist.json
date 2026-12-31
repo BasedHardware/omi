@@ -5,6 +5,10 @@
       "reason": "pushd custody rollback gate (SCA-8598 rev 3/5, SCA-8610) ships ahead of its caller: the hourly pushd token inventory runner lands with C2, the first writer that can mint a pushd token. Behavior is pinned by backend/tests/unit/test_record_pushd_rollback.py."
     },
     {
+      "path": "backend/utils/batch_pipeline/shadow_transaction.py",
+      "reason": "Read by the Go batch assignment vector generator (backend-go/internal/batch/rules/testdata/assign/generate.py), which this analyzer does not follow. Delete it with that generator."
+    },
+    {
       "path": "backend/utils/external_oauth/admission.py",
       "reason": "External OAuth control-plane scaffold is intentionally unwired: activation requires an explicit owner admission decision against config/external_oauth_admission.json (fail-closed by design). Contract behavior is exercised by backend/tests/unit/external_oauth/*; see docs/integrations/oauth-control-plane.md"
     },
@@ -35,6 +39,10 @@
     {
       "path": "backend/utils/second_audio_comparison.py",
       "reason": "Independent second audio comparison (SCA-9435) ships ahead of its caller: the upload path calls offer_second_comparison in a separate reviewed PR, which must remove this entry. It cannot confirm an upload. Behavior is pinned by backend/tests/unit/test_second_audio_comparison.py."
+    },
+    {
+      "path": "backend/utils/static_map.py",
+      "reason": "SCA-10339: apid serves the route. Go parity generators backend-go/internal/adapters/edgestore/testdata/gen_pins.py and backend-go/internal/api/edge/rules/testdata/gen_static_map.py still read this Python reference by path."
     }
   ]
 }

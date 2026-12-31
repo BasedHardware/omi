@@ -13,6 +13,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/edgestore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/syncreceipts"
+	edgerules "github.com/BasedHardware/omi/backend-go/internal/api/edge/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
@@ -43,24 +44,27 @@ func (r *receiptConfig) read(lookup lookupEnv) error {
 	return nil
 }
 
-func openReceiptWakes(ctx context.Context, cfg config, store *sessionstore.Store, registry *prometheus.Registry, logger *slog.Logger) (func(), error) {
+// flagSnapshot reads the flag rules this replica holds. Nil means the deployment names no flag store.
+type flagSnapshot func(context.Context) edgerules.FlagSnapshot
+
+func openReceiptWakes(ctx context.Context, cfg config, store *sessionstore.Store, registry *prometheus.Registry, logger *slog.Logger) (flagSnapshot, func(), error) {
 	r := cfg.session.receipts
 	if r.host == "" {
-		return func() {}, nil
+		return nil, func() {}, nil
 	}
 	if !slices.Contains([]string{"prod", "dev", "local", "offline"}, cfg.identityStage) {
-		return nil, errors.New("session receipt wakes require OMI_ENV_STAGE")
+		return nil, nil, errors.New("session receipt wakes require OMI_ENV_STAGE")
 	}
 	redis, err := redisx.New(redisx.Config{Addr: net.JoinHostPort(r.host, r.port), Password: r.password, TLS: r.tls, TLSCA: r.tlsCA})
 	if err != nil {
-		return nil, errors.New("invalid session receipt Redis configuration")
+		return nil, nil, errors.New("invalid session receipt Redis configuration")
 	}
 	docs, err := docstore.Open(ctx, docstore.Config{Project: r.project, Database: r.database})
 	if err != nil {
 		if closeErr := redis.Close(); closeErr != nil {
 			logger.Warn("could not close session receipt Redis")
 		}
-		return nil, errors.New("cannot open session receipt flag store")
+		return nil, nil, errors.New("cannot open session receipt flag store")
 	}
 	flags := edgestore.NewFlags(edgestore.FlagsConfig{Docs: docs, Redis: redis, VersionKey: edgestore.FlagsVersionKey}, clock.System{}, logger)
 	outcomes := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_go_batch_receipt_wakes_total",
@@ -80,7 +84,7 @@ func openReceiptWakes(ctx context.Context, cfg config, store *sessionstore.Store
 			outcomes.WithLabelValues("checked").Inc()
 		}
 	}
-	return func() {
+	return flags.WorkerSnapshot, func() {
 		if err := redis.Close(); err != nil {
 			logger.Warn("could not close session receipt Redis")
 		}

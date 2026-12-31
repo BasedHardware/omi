@@ -15902,7 +15902,7 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'Omi märgib üles, kus iga vestlus toimus, et saaksid selle hiljem asukoha järgi üles leida. Saad seda seadetes igal ajal muuta.';
+      'Omi kasutab teie asukohta, et märkida üles, kus vestlused toimusid, ja pakkuda vestluses kohalikke vastuseid (nt ilm ja lähedalasuvad kohad) tehisintellekti ja veebiotsingu abil. Saate seda igal ajal seadetes muuta.';
 
   @override
   String get permissionPrimingLocationCta => 'Luba asukoht';
@@ -15927,6 +15927,15 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get pairingConnected => 'Ühendatud';
+
+  @override
+  String get pairingEmptyWake => 'Valgust pole? Vajutage korra Omi nuppu. Ikka ei sütti? Laadige seda.';
+
+  @override
+  String get pairingEmptyBlue => 'Sinine tuli? Lahutage Omi oma teisest telefonist.';
+
+  @override
+  String get pairingEmptyRed => 'Püsiv või vilkuv punane tuli? Hoidke Omi oma iPhone\'i lähedal.';
 
   @override
   String get pairingClosedCheckLight => 'Tuld pole? Vajuta nuppu üks kord, et see sisse lülitada.';
@@ -18626,4 +18635,40 @@ class AppLocalizationsEt extends AppLocalizations {
   String homeLastUpdated(String time) {
     return 'Viimati uuendatud $time';
   }
+
+  @override
+  String get batteryAfterFirstCharge => 'Aku kuvatakse pärast esimest laadimist (~20–30 min)';
+
+  @override
+  String get batteryChargingFirstReading => 'Aku laadimine · näit ~20–30 min pärast';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Aku näit';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'Teie Omi akuprotsendi näit muutub usaldusväärseks pärast esimest laadimist. Seni hoiame seda peidus, et te ei näeks ebatäpset numbrit.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'Usaldusväärne näit';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Ligikaudu 20–30 minutit laadijal';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'Täislaadimine';
+
+  @override
+  String get batteryFirstChargeFullValue => 'Ligikaudu 45–60 minutit';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'Laadimise ajal võib näit jääda peidetuks, kuni võtate Omi hetkeks laadijalt maha.';
+
+  @override
+  String get useLocationInChat => 'Kasuta asukohta vestluses';
+
+  @override
+  String get useLocationInChatDesc =>
+      'Jagage oma asukohta Omi vestluse ja veebiotsinguga, et saada kohalikke vastuseid, nagu ilm ja lähedalasuvad kohad.';
 }

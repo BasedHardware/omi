@@ -15908,7 +15908,7 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'Omi noterer hvor hver samtale fant sted, så du kan finne den igjen etter sted. Du kan endre dette når som helst i Innstillinger.';
+      'Omi bruker posisjonen din til å notere hvor samtaler fant sted, og til å gi lokale svar i chatten (som vær og steder i nærheten) ved hjelp av AI og søk på nettet. Du kan endre dette når som helst i Innstillinger.';
 
   @override
   String get permissionPrimingLocationCta => 'Tillat posisjon';
@@ -15933,6 +15933,15 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get pairingConnected => 'Tilkoblet';
+
+  @override
+  String get pairingEmptyWake => 'Ikke noe lys? Trykk én gang på Omis knapp. Fortsatt av? Lad det opp.';
+
+  @override
+  String get pairingEmptyBlue => 'Blått lys? Koble Omi fra den andre telefonen din.';
+
+  @override
+  String get pairingEmptyRed => 'Konstant eller blinkende rødt lys? Hold Omi tett inntil iPhone-en din.';
 
   @override
   String get pairingClosedCheckLight => 'Ikke noe lys? Trykk én gang på knappen for å slå den på.';
@@ -18624,4 +18633,40 @@ class AppLocalizationsNo extends AppLocalizations {
   String homeLastUpdated(String time) {
     return 'Sist oppdatert $time';
   }
+
+  @override
+  String get batteryAfterFirstCharge => 'Batteriet vises etter første lading (~20–30 min)';
+
+  @override
+  String get batteryChargingFirstReading => 'Batteriet lades · avlesning om ~20–30 min';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Batteriavlesning';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'Batteriprosenten på Omi-en din blir pålitelig etter første lading. Frem til da skjuler vi den slik at du ikke ser et unøyaktig tall.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'Pålitelig avlesning';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Rundt 20–30 minutter på laderen';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'Full lading';
+
+  @override
+  String get batteryFirstChargeFullValue => 'Rundt 45–60 minutter';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'Under lading kan avlesningen forbli skjult til du tar Omi kort av laderen.';
+
+  @override
+  String get useLocationInChat => 'Bruk posisjon i chatten';
+
+  @override
+  String get useLocationInChatDesc =>
+      'Del posisjonen din med Omi-chatten og nettsøk for å få lokale svar som vær og steder i nærheten.';
 }

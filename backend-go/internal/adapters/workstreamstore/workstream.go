@@ -130,6 +130,9 @@ func (s *Store) Detail(tasks func(docstore.TenantReadTx, string) ([]map[string]a
 			if d.Events, err = listEvents(tx, page); err != nil {
 				return err
 			}
+			if d.Events, err = visibleEvents(tx, d.Events); err != nil {
+				return err
+			}
 			if d.Artifacts, err = listArtifacts(tx, workstreams.ArtifactPage{WorkstreamID: id, Limit: 100}); err != nil {
 				return err
 			}

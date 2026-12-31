@@ -1094,10 +1094,7 @@ def _refresh_claimed(
             raise SmartMergeIncomplete('processing_checkpoint_fenced')
     try:
         # Reprocess never re-embeds; the merged occasion must be findable as a whole.
-        from utils.conversations.demand_processing import lazy_enrichment_enabled
-
-        if not lazy_enrichment_enabled(uid):
-            save_structured_vector(uid, processed)
+        save_structured_vector(uid, processed)
     except _DEFERRED_EXTERNAL_WRITES as error:
         record_conversation_smart_merge_refresh('deferred')
         raise processing_hold.ProcessingDeferred(

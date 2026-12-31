@@ -57,7 +57,7 @@ from database.conversation_terminal_title import (
     kept_row_terminal_update,
     user_time_zone,
 )
-from database.firestore_transaction_retry import run_with_transaction_contention_retry
+from database.firestore_transaction_retry import run_with_transaction_contention_retry, transaction_with_safe_rollback
 from database import transcript_pointer
 from database.firestore_index_registry import (
     FINALIZATION_OLDEST_NONTERMINAL_QUERY,
@@ -3107,7 +3107,7 @@ def defer_finalization_replay(candidate: dict[str, Any], *, firestore_client: An
         transaction.update(ref, updates)
         return True
 
-    return defer(client.transaction())
+    return defer(transaction_with_safe_rollback(client.transaction()))
 
 
 def get_stale_processing_orphan_candidates(
