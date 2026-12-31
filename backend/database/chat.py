@@ -1087,6 +1087,27 @@ def get_chat_session_by_id(uid: str, chat_session_id: str) -> Optional[Dict[str,
     return None
 
 
+def get_shared_file_ids(
+    uid: str, exclude_session_id: str, file_ids: list[str], *, firestore_client: Any = None
+) -> set[str]:
+    """Find attachments still linked to another session, including sessions of other apps."""
+    ids = list(dict.fromkeys(fid for fid in file_ids if isinstance(fid, str) and fid))
+    if not ids:
+        return set()
+
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    sessions = client.collection('users').document(uid).collection('chat_sessions')
+    shared: set[str] = set()
+    # Firestore accepts at most 30 values per array_contains_any query.
+    for start in range(0, len(ids), 30):
+        batch = ids[start : start + 30]
+        query = sessions.where(filter=FieldFilter('file_ids', 'array_contains_any', batch)).select(['file_ids'])
+        for doc in query.stream():
+            if doc.id != exclude_session_id:
+                shared.update(fid for fid in typed_message_document(doc)['file_ids'] if fid in batch)
+    return shared
+
+
 def get_session_ids_with_files(uid: str, app_id: Optional[str]) -> List[str]:
     """Sessions of one app (None = main chat) that have attachments."""
     sessions = db.collection('users').document(uid).collection('chat_sessions')

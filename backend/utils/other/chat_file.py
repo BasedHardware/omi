@@ -138,7 +138,7 @@ def _openai_file_ids(files_data: List[Dict[str, Any]]) -> List[str]:
 
 
 def delete_session_files(uid: str, chat_session_id: str) -> None:
-    """Delete the attachments of a chat the person clears or deletes, or keep them all under a legal hold.
+    """Only delete attachments when their last session link goes away, and keep all under a legal hold.
 
     A row is the only record of its provider file, so it stays until that file is gone and the
     account wipe tries it again. The text we read from the file goes at once, and the chat's link to it.
@@ -153,7 +153,13 @@ def delete_session_files(uid: str, chat_session_id: str) -> None:
         # The chat still disappears for the user; the files stay until the account is erased.
         logger.info('chat files kept under a legal hold count=%d', len(file_ids))
         return
-    files = chat_db.get_chat_files(uid, file_ids)
+    shared_ids = chat_db.get_shared_file_ids(uid, chat_session_id, file_ids)
+    unshared_ids = [fid for fid in file_ids if fid not in shared_ids]
+    if not unshared_ids:
+        chat_db.remove_files_from_chat_session(uid, chat_session_id, file_ids)
+        return
+
+    files = chat_db.get_chat_files(uid, unshared_ids)
     # The text goes before the link, because a repeated delete finds the files by that link.
     chat_db.remove_file_text(uid, files)
     chat_db.remove_files_from_chat_session(uid, chat_session_id, file_ids)

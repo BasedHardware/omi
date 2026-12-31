@@ -165,3 +165,28 @@ def test_a_legal_hold_stops_the_account_deletion_before_the_text(owner, monkeypa
     legal_holds.place_legal_hold(owner.uid, issuer=issuer, active=False)
     users_db.delete_user_data(owner.uid, preserved_plugin_app_ids=None)
     assert not row.get().exists
+
+
+@pytest.mark.parametrize('survivor', [False, True])
+def test_desktop_clear_only_removes_a_shared_file_at_its_last_session(owner, survivor):
+    row = _chat(owner, 'first')
+    row.update({'video.transcript': 'shared transcript'})
+    original = row.get().to_dict()
+    sessions = owner.user.collection('chat_sessions')
+    for sid in ['second'] + (['kept'] if survivor else []):
+        sessions.document(sid).set(
+            {'id': sid, 'created_at': NOW, 'plugin_id': 'other' if sid == 'kept' else None, 'file_ids': [row.id]}
+        )
+
+    response = _client_for(owner).delete('/v2/desktop/messages')
+
+    assert response.status_code == 200, response.text
+    for sid in ('first', 'second'):
+        assert sessions.document(sid).get().to_dict()['file_ids'] == []
+    if survivor:
+        assert sessions.document('kept').get().to_dict()['file_ids'] == [row.id]
+        assert row.get().to_dict() == original
+        assert owner.provider == []
+    else:
+        assert not row.get().exists
+        assert owner.provider == ['first']

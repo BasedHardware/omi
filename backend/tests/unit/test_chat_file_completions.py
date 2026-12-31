@@ -313,6 +313,7 @@ def _cleanup_with_hold(monkeypatch, hold) -> tuple[list, list]:
     provider: list = []
     rows: list = []
     monkeypatch.setattr(chat_file.chat_db, 'get_chat_session_by_id', lambda *_args: session)
+    monkeypatch.setattr(chat_file.chat_db, 'get_shared_file_ids', lambda *_args: set())
     monkeypatch.setattr(
         chat_file.chat_db, 'get_chat_files', lambda *_args: [_stored_row('note.txt', 'text/plain', 'text')]
     )
