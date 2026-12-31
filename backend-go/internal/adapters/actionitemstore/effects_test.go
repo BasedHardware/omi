@@ -154,15 +154,14 @@ func TestAPageReadBeforeAWriteIsNotStoredUnderTheNewVersion(t *testing.T) {
 	}
 }
 
-// The expected keys below were computed by the Python implementation
-// (backend/database/action_items_cache.py at e9e08bd04a0): its query fingerprint.
+// Python's list_cache_key hashes _action_items_list_cache_params, including sources=1.
 func TestCacheKeysAndEntriesMatchThePythonRuntime(t *testing.T) {
 	t.Parallel()
 	b := open(t)
 	done := true
 	fingerprints := map[string]actionitemstore.PageKey{
-		"2daffb994a1d98a7": {Limit: 500, Completed: &done},
-		"da8136498a93ba56": {Limit: 50},
+		"c68f9fa83c95466b": {Limit: 500, Completed: &done},
+		"0376de27eaa2ad40": {Limit: 50},
 	}
 	for fingerprint, key := range fingerprints {
 		b.store.StorePage(t.Context(), b.call, 0, key, `W/"x"`, []byte(`{"a":1}`))
