@@ -40,9 +40,11 @@ from typing import Any, Iterator, TypedDict
 from google.api_core.exceptions import NotFound
 
 from database import conversation_batch_purge_jobs as purge_jobs
-from database import conversation_tombstones
+from database import conversation_tombstones, session_audio_purge_jobs
 from database.conversation_batch_purge_jobs import PARTIAL_ERASURE_COLLECTION, SESSION_AUDIO_COLLECTION
+from utils.batch_pipeline.go_session_audio import erase_cut_generation, erase_saved_audio
 from utils.observability.fallback import record_fallback
+from utils.other.storage import sweep_originals
 from utils.conversations import delayed_purges
 from utils.cloud_tasks import (
     conversation_batch_purge_consumer_ready,
@@ -118,11 +120,13 @@ def settle_interrupted_delete(uid: str, conversation_id: str, scope: conversatio
 
 
 def run_session_audio(job: str, generation: int) -> str:
-    from database import session_audio_purge_jobs
-    from utils.batch_pipeline.go_session_audio import erase_saved_audio
-    from utils.other.storage import sweep_originals
-
-    return session_audio_purge_jobs.run(job, generation, erase=erase_saved_audio, sweep_originals=sweep_originals)
+    return session_audio_purge_jobs.run(
+        job,
+        generation,
+        erase=erase_saved_audio,
+        erase_cut=erase_cut_generation,
+        sweep_originals=sweep_originals,
+    )
 
 
 def run_source(job: str, generation: int) -> str:

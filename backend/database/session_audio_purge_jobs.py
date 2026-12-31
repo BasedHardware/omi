@@ -191,25 +191,6 @@ def owe_cut(uid, cid, blob):
     _ref(get_firestore_client(), uuid4().hex).create(dict(uid=uid, cut=target, armed_at=now, **_due(now)))
 
 
-def _erase_cut(client, uid, cut):
-    from database import audio_purge, record_projection_rebuild
-    from utils.batch_pipeline.go_session_audio_listing import old_recording
-    from utils.other import storage
-
-    bucket = storage.get_private_cloud_sync_bucket()
-    cid, name, version = cut['cid'], cut['name'], cut['generation']
-    if bucket.name != cut['bucket'] or not name.startswith(f'chunks/{uid}/{cid}/') or not version:
-        raise ValueError('invalid cut purge target')
-    with storage.audio_purge_gate(uid):
-        blob = bucket.blob(name, generation=version)
-        with suppress(NotFound):
-            blob.reload(if_generation_match=version)  # Pin the metageneration for the guarded delete.
-            audio_purge.delete_generation(blob)
-    row = client.collection('users').document(uid).collection('conversations').document(cid).get().to_dict()
-    if row and not row.get('deleted') and not old_recording(row):
-        record_projection_rebuild.mark_due(uid, cid)
-
-
 def retire(job: str) -> None:
     client = get_firestore_client()
     ref = _ref(client, job)
@@ -507,6 +488,7 @@ def run(
     generation: int,
     *,
     erase: Callable[[str, list[str]], None],
+    erase_cut: Callable[[str, dict[str, Any]], None] | None = None,
     firestore_client: Any = None,
     sweep_originals: Any = None,
 ) -> str:
@@ -571,7 +553,9 @@ def run(
             waiting.append(cid)
     try:
         if 'cut' in row:
-            _erase_cut(client, uid, row['cut'])
+            if erase_cut is None:
+                raise RuntimeError('cut purge callback not configured')
+            erase_cut(uid, row['cut'])
             return finish('erased')
         if erasable:
             erase(uid, erasable)

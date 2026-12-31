@@ -11,6 +11,7 @@ import math
 import time
 import wave
 from collections import Counter as Tally
+from contextlib import suppress
 from dataclasses import dataclass
 from random import random
 from threading import Condition
@@ -1138,3 +1139,20 @@ def erase_saved_audio(uid: str, conversation_ids: list[str]) -> None:
     with storage.audio_purge_gate(uid):
         for conversation_id in conversation_ids:
             storage.delete_conversation_chunks(uid, conversation_id)
+
+
+def erase_cut_generation(uid: str, cut: dict[str, Any], *, firestore_client: Any = None) -> None:
+    """Erase one uploaded chunk generation blocked by a concurrent cut, for ``session_audio_purge_jobs``."""
+    bucket = storage.get_private_cloud_sync_bucket()
+    cid, name, version = cut['cid'], cut['name'], cut['generation']
+    if bucket.name != cut['bucket'] or not name.startswith(f'chunks/{uid}/{cid}/') or not version:
+        raise ValueError('invalid cut purge target')
+    with storage.audio_purge_gate(uid):
+        blob = bucket.blob(name, generation=version)
+        with suppress(NotFound):
+            blob.reload(if_generation_match=version)  # Pin the metageneration for the guarded delete.
+            audio_purge.delete_generation(blob)
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    row = client.collection('users').document(uid).collection('conversations').document(cid).get().to_dict()
+    if row and not row.get('deleted') and not go_session_audio_listing.old_recording(row):
+        record_projection_rebuild.mark_due(uid, cid)

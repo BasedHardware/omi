@@ -302,10 +302,19 @@ def test_failed_cut_delete_redrives_only_the_uploaded_generation(world, monkeypa
     def erase(*_):
         pytest.fail('unexpected prefix purge')
 
-    assert session_audio_purge_jobs.run(job, claim[0], erase=erase) == 'erased'
+    with pytest.raises(RuntimeError, match='cut purge callback not configured'):
+        session_audio_purge_jobs.run(job, claim[0], erase=erase)
+    assert path in world.client.rows
+    assert (
+        session_audio_purge_jobs.run(job, claim[0], erase=erase, erase_cut=go_session_audio.erase_cut_generation)
+        == 'erased'
+    )
     assert (first.name in world.bucket.names) == replaced
     assert path not in world.client.rows and not world.relisted
-    assert session_audio_purge_jobs.run(job, claim[0], erase=erase) == 'missing'
+    assert (
+        session_audio_purge_jobs.run(job, claim[0], erase=erase, erase_cut=go_session_audio.erase_cut_generation)
+        == 'missing'
+    )
 
 
 def test_failed_cut_erasure_retains_generation_and_obligation(world, monkeypatch):
