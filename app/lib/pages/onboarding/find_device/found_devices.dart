@@ -340,7 +340,7 @@ class _FoundDevicesState extends State<FoundDevices> with WidgetsBindingObserver
       }();
       final onTap = !provider.isClicked
           ? () async {
-              OmiHaptics.selection();
+              OmiHaptics.rigid();
               if (device.type == DeviceType.appleWatch) {
                 await connectAppleWatch(
                   context,

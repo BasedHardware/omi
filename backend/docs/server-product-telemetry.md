@@ -179,8 +179,16 @@ and a `ZADD NX` on the day's dirty set `mcp:roll:dirty:{YYYYMMDD}`). A
 managed task on each API-serving process sweeps every 60 seconds on the DB
 executor and is cancelled during backend shutdown. It emits a cumulative
 `MCP Daily Activity` snapshot (schema 1, `$process_person_profile: false`) at
-most once per 30 minutes per key, plus a final one for every key still dirty
-after its day ends. Redis reads and claims a snapshot atomically. A rejected
+most once per 30 minutes per key through the first snapshot with at least two
+qualifying calls. The setup and activation funnels use day presence. The wall
+uses two calls for daily qualification and reads the largest cumulative snapshot.
+After that claim, new dirty cycles wait two hours unless that would reach the
+next UTC day, in which case they keep the 30-minute delay. Repeat call times
+and cadence reclassification can lag by this interval plus sweep time.
+Every key still dirty after its day ends flushes regardless of its deadline.
+
+Set `MCP_ROLLUP_COALESCE_ENABLED=false` to restore 30 minutes for new cycles.
+Pending deadlines drain normally. Leave `MCP_DAILY_ROLLUP_ENABLED` on. Redis reads and claims a snapshot atomically. A rejected
 capture is requeued. Redis and scheduling failures emit the shared
 `omi_fallback_total` signal with `component="mcp_daily_rollup"`.
 

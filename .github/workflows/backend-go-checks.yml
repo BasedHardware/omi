@@ -124,9 +124,9 @@ jobs:
           while :; do
             attempt=$(( attempt + 1 ))
             echo "::notice::checkout hydration attempt ${attempt}"
-            # A failed checkout can leave its index lock behind; no git process
-            # holds it once the checkout step has ended.
-            rm -f .git/index.lock
+            # A failed or timed-out checkout can leave its index lock or shallow
+            # fetch lock behind, blocking every retry until it is removed.
+            rm -f .git/index.lock .git/shallow.lock
             # The SHA is its own refspec: a merge-group checkout targets the
             # synthetic group commit, which no branch or tag carries, while a
             # failed ref fetch leaves even an ordinary SHA absent. The all-refs
@@ -363,6 +363,21 @@ jobs:
           REDIS_TEST_PASSWORD: backend-go-test
         # make lint already passed above; -o keeps it from running twice.
         run: make -o lint check
+      # Report only: whether this fix's changed Go tests fail once the fix is taken out.
+      - name: Fix test proof (report only)
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        timeout-minutes: 8
+        working-directory: .
+        env:
+          OMI_PR_TITLE: ${{ github.event.pull_request.title }}
+          TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:5432/postgres?sslmode=disable
+          REDIS_TEST_ADDR: 127.0.0.1:6379
+          REDIS_TEST_PASSWORD: backend-go-test
+          TEST_FIRESTORE_REQUIRED: "1"
+        run: >-
+          bash backend-go/scripts/with-firestore.sh
+          python3 .github/scripts/check_fix_pr_test_proof.py --base HEAD^1 --runner go
       - name: Save Go build and lint caches from the nightly main run
         if: inputs.nightly_main_sha != '' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v6

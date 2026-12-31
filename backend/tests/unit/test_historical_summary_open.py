@@ -487,3 +487,20 @@ def test_foreign_historical_row_defers_without_claiming_a_slot(monkeypatch):
     assert not gates.reserved
     gates.claim.assert_not_called()
     gates.process.assert_not_called()
+
+
+def test_recording_at_second_read_releases_claim_before_generation(monkeypatch):
+    gates = Gates(monkeypatch, _row())
+    gates.reread = _row(recording=True)
+    assert _refusal().status_code == 404
+    gates.process.assert_not_called()
+    assert gates.finished == ['failed'] and set(gates.reserved) == set(gates.released)
+
+
+def test_recording_refusal_is_local_to_the_claim(monkeypatch):
+    gates = Gates(monkeypatch, _row())
+    gates.reread = _row(recording=True)
+    monkeypatch.setattr(hs, '_read', gates._read)
+    assert _refusal().status_code == 404
+    gates.process.assert_not_called()
+    assert gates.finished == ['failed']

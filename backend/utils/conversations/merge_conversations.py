@@ -8,13 +8,13 @@ This module provides functions for merging multiple conversations into one.
 
 """
 
+from utils.conversations.index_delete_reason import delete_for
 from utils.conversations.layer import read_product as read_product_conversation
 import config.speaker_match_scores as match_scores
 from config import historical_tier
 from config.batch_pipeline import PLACEMENT_RUN_FIELD
 from config.conversations_v3 import released_audio_purge_paused
 from config.record_wal_storage import canonical_regional_bucket
-
 import copy
 import functools
 import json
@@ -56,7 +56,7 @@ from utils.conversations.merge_skipped_audio import (
     stored_chunk_pcm,
 )
 from utils.conversations.projection_payload import omit_null_processing_state
-from utils.conversations import lifecycle as lifecycle_service
+from utils.conversations import lifecycle as lifecycle_service, merge_steps
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.smart_merge_audit import record_survivor_deleted
 from utils.speech_profile_deletion import delete_voice_samples_taught_from
@@ -281,6 +281,7 @@ def perform_merge_async(
         if merge_job_id is not None:
             lifecycle_service.merge_jobs.checkpoint(merge_job_id, merge_lease_epoch, phase)
 
+    step = functools.partial(merge_steps.run_step, uid, checkpoint if merge_job_id else None)
     new_conversation_id: Optional[str] = None
     failure_phase = MergeFailurePhase.BEFORE_SOURCE_DELETION
     making_summary = False
@@ -354,7 +355,8 @@ def perform_merge_async(
             if enforce_audio
         }
         # Step 9 erases every source's own folder, even if it holds audio without a file record.
-        merged_audio_files = _copy_audio_chunks_for_merge(
+        merged_audio_files = step(
+            _copy_audio_chunks_for_merge,
             uid,
             sorted_convs,
             new_conversation_id,
@@ -364,6 +366,7 @@ def perform_merge_async(
         )
         # Pieces of a source's own audio are rebuilt below from the copied files.
         v3_pieces = [p for c in sorted_convs for p in c.get('recording_pieces') or [] if p['recording_id'] != c['id']]
+        v3_files = []
         if v3_merge:
             v3_files = [
                 af
@@ -372,13 +375,11 @@ def perform_merge_async(
                 for af in c.get('audio_files') or []
                 if not _owns_audio_file(c, af)
             ]
-            from models.audio_file import AudioFile
 
             v3_pieces.extend(
                 {'recording_id': new_conversation_id, 'audio_file_id': af.id, 'start': 0.0, 'end': af.duration}
                 for af in merged_audio_files
             )
-            merged_audio_files.extend(AudioFile(**af) for af in v3_files)
 
         # 4. Determine basic fields from source conversations
         # Use earliest conversation's dates. created_at fallback uses
@@ -447,7 +448,7 @@ def perform_merge_async(
             transcript_segments=merged_segments,
             speaker_match_scores=match_scores.aggregate(sorted_convs),
             photos=merged_photos,
-            audio_files=merged_audio_files,
+            audio_files=[*merged_audio_files, *v3_files],
             geolocation=geolocation,
             visibility=visibility,
             private_cloud_sync_enabled=private_cloud_sync_enabled,
@@ -480,11 +481,14 @@ def perform_merge_async(
         # dumped None would become an explicit Firestore key.
         checkpoint()
         merged_stub = omit_null_processing_state(new_conversation.model_dump())
+        if v3_files:
+            # The presentation model omits unreadable aliases and expands packed ones. Keep their storage bytes.
+            merged_stub['audio_files'] = [af.model_dump() for af in merged_audio_files] + v3_files
         if placement_run:
             merged_stub[PLACEMENT_RUN_FIELD] = placement_run
         if merge_job_id is not None:
             merged_stub[TARGET_JOB] = merge_job_id
-        lifecycle_service.create_processing_conversation(uid, merged_stub)
+        step(lifecycle_service.create_processing_conversation, uid, merged_stub)
 
         # Build the conversation-level playback artifact for the merged conversation.
         # Fingerprint-named task: dedups with the enqueue process_conversation may
@@ -500,7 +504,7 @@ def perform_merge_async(
 
         # Store photos in subcollection if any
         if merged_photos:
-            conversations_db.store_conversation_photos(uid, new_conversation_id, new_conversation.photos)
+            step(conversations_db.store_conversation_photos, uid, new_conversation_id, new_conversation.photos)
 
         # 8. Process conversation to generate title, summary, action items, memories, etc.
         # Its tasks, goal progress and created webhook are held until a failure can no longer roll the record back.
@@ -508,18 +512,28 @@ def perform_merge_async(
         if reprocess or new_conversation.manual_end:
             # A failure here raises: the rollback removes this record and gives the sources back.
             making_summary = True
-            with lifecycle_service.processing_admission_guard(uid, new_conversation_id, rollback_on_failure=False):
-                processed_conversation = process_conversation(
-                    uid,
-                    new_conversation.language or "en",
-                    new_conversation,
-                    trigger=ProcessingTrigger.MERGE,
-                    when_permanent=held_effects.append,
-                )
+
+            def summarize() -> Conversation:
+                # Processing mutates its input and registers callbacks. Publish only the successful attempt's effects.
+                held_effects.clear()
+                attempt = new_conversation.model_copy(deep=True) if merge_job_id else new_conversation
+                with lifecycle_service.processing_admission_guard(
+                    uid, new_conversation_id, rollback_on_failure=False, log_errors=merge_job_id is None
+                ):
+                    process_conversation(
+                        uid,
+                        attempt.language or "en",
+                        attempt,
+                        trigger=ProcessingTrigger.MERGE,
+                        when_permanent=held_effects.append,
+                    )
+                return attempt
+
+            new_conversation = step(summarize)
             making_summary = False
         else:
             # If not reprocessing, just mark as completed
-            lifecycle_service.complete(uid, new_conversation_id)
+            step(lifecycle_service.complete, uid, new_conversation_id)
 
         from database.review_overlay_merge import transfer
 
@@ -529,7 +543,8 @@ def perform_merge_async(
         ):
             raise RuntimeError('source audio arrived after the merge copied it')
         checkpoint('source_retraction')
-        if transfer(
+        if step(
+            transfer,
             uid,
             [c['id'] for c in sorted_convs],
             new_conversation_id,
@@ -569,7 +584,7 @@ def perform_merge_async(
         if v3_merge:
             from database.conversations_v3 import transfer_claims
 
-            transfer_claims(uid, sorted_convs, new_conversation.model_dump())
+            transfer_claims(uid, sorted_convs, merged_stub)
         for conv in sorted_convs:
 
             def mark_source_deletion_started() -> None:
@@ -612,7 +627,7 @@ def perform_merge_async(
                 raise
             # Recovery alone owns rollback of durable claims. A stale worker
             # must never complete sources belonging to a newer lease/job.
-            logger.warning('event=conversation_merge outcome=recovery_pending exception_type=%s', type(e).__name__)
+            merge_steps.report(e, 'recovery_pending')
             if making_summary or isinstance(e, SkippedAudioNotCovered):
                 _release_stopped_merge(merge_job_id, merge_lease_epoch)
             return False
@@ -938,9 +953,9 @@ def _copy_audio_chunks_for_merge(
         try:
             files = conversations_db.create_audio_files_from_chunks(uid, new_conversation_id)
         except Exception as e:
-            logger.error(f"Error creating audio files: {e}")
             if strict:
                 raise
+            logger.error(f"Error creating audio files: {e}")
         # Copied audio that yields no AudioFile is unplayable; a strict caller deletes the
         # sources next, so abort here instead of destroying the only playable copy.
         if strict and not files:
@@ -1463,7 +1478,7 @@ def _delete_conversation_and_related_data(
         # in-flight worker may still be uploading to that immutable source ID.
         # Propagate errors so the durable ancestry can replay cleanup on retry.
         delete_vector(uid, conversation_id)
-        conversations_db._delete_conversation_search_index(uid, conversation_id)
+        delete_for("merge", conversations_db._delete_conversation_search_index, uid, conversation_id)
         return
 
     try:
@@ -1633,6 +1648,5 @@ def _handle_merge_failure(
 def delete_merged_source(uid: str, conversation_id: str, target_id: str, *, merge_claim=None) -> None:
     """Replay the existing idempotent derived/source retraction for a sealed merge."""
     _delete_conversation_and_related_data(uid, conversation_id, merged_into=target_id, merge_claim=merge_claim)
-    # The merge-source delete path also owns the sibling ledger row; the
-    # conversation delete above normally removes it, and this is idempotent.
-    conversations_db.delete_pipeline_ledger_row(uid, conversation_id)
+    # Merge-source retirement also cleans the sibling ledger row (permitted under legal hold).
+    conversations_db.delete_pipeline_ledger_row(uid, conversation_id, enforce_legal_hold=False)

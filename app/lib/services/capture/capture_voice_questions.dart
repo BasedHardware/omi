@@ -87,6 +87,59 @@ extension _CaptureVoiceQuestions on CaptureController {
     }
   }
 
+  void _dispatchPendantButtonAction(
+    PendantButtonAction action,
+    String deviceId,
+    DeviceConnection? link, {
+    int? pendantEndPacket,
+  }) {
+    switch (action) {
+      case PendantButtonAction.none:
+        return;
+      case PendantButtonAction.askOmi:
+        _toggleVoiceCommandSession(deviceId, link);
+        return;
+      case PendantButtonAction.muteUnmute:
+      case PendantButtonAction.starConversation:
+      case PendantButtonAction.endConversation:
+        if (_isProcessingButtonEvent) {
+          Logger.debug("Button action: already processing, ignoring");
+          return;
+        }
+        // Just finished: nothing more to end, so no accepted tick.
+        if (action == PendantButtonAction.endConversation && !_finalizeGate.allowsDoubleTap) return;
+        _buttonPress++;
+        unawaited(_acknowledgeButton(deviceId, link));
+        if (action == PendantButtonAction.muteUnmute) {
+          _togglePauseByDoubleTap(deviceId, link);
+        } else if (action == PendantButtonAction.starConversation) {
+          Logger.debug("Button action: marking conversation for starring");
+          if (!isConversationMarkedForStarring) {
+            markConversationForStarring();
+            PlatformManager.instance.analytics.omiDoubleTap(feature: 'star_conversation');
+            HapticFeedback.mediumImpact();
+          } else {
+            unmarkConversationForStarring();
+            PlatformManager.instance.analytics.omiDoubleTap(feature: 'unstar_conversation');
+            HapticFeedback.lightImpact();
+          }
+        } else {
+          Logger.debug("Button action: processing conversation");
+          PlatformManager.instance.analytics.omiDoubleTap(feature: 'process_conversation');
+          HapticFeedback.lightImpact(); // The tap's only feedback on the phone until the processing row.
+          unawaited(
+            forceProcessingCurrentConversation(manualFinish: true, pendantEndPacket: pendantEndPacket).catchError(
+              (Object error, StackTrace stack) => _reportDetachedCaptureError(
+                'capture_process_now',
+                error,
+                stack,
+              ),
+            ),
+          );
+        }
+    }
+  }
+
   void _togglePauseByDoubleTap(String deviceId, DeviceConnection? link) {
     Logger.debug("Double tap: toggling pause/mute");
     final press = _buttonPress;

@@ -522,12 +522,32 @@ def get_user_app_subscription_customer_id(app_id: str, uid: str) -> Optional[str
     return val.decode()
 
 
-def enable_app(uid: str, app_id: str, counted: bool = False) -> bool:
-    return bool(r.eval(installs.ENABLE, 3, *installs.keys(uid, app_id), app_id, uid, int(counted)))
+def get_app_grants(uid: str, ids: list[str]) -> dict[str, set[str]]:
+    if not ids:
+        return {}
+    values = r.hmget(installs.grants_key(uid), ids)
+    return {key: set(json.loads(raw)) for key, raw in zip(ids, values) if raw is not None}
+
+
+def enable_app(
+    uid: str, app_id: str, counted: bool = False, access: set[str] | None = None, renew: bool = False
+) -> bool:
+    return bool(
+        r.eval(
+            installs.ENABLE,
+            4,
+            *installs.keys(uid, app_id),
+            app_id,
+            uid,
+            int(counted),
+            'renew' if renew else 'install',
+            json.dumps(sorted(access or set())),
+        )
+    )
 
 
 def disable_app(uid: str, app_id: str) -> bool:
-    return bool(r.eval(installs.DISABLE, 3, *installs.keys(uid, app_id), app_id, uid))
+    return bool(r.eval(installs.DISABLE, 4, *installs.keys(uid, app_id), app_id, uid))
 
 
 def is_app_enabled(uid: str, app_id: str) -> bool:
@@ -673,6 +693,18 @@ def delete_cached_signed_url(blob_path: str) -> None:
     r.delete(f'urls:{blob_path}')
 
 
+_GEOLOCATION_TTL_SECONDS = 30 * 60
+
+
+def refresh_user_geolocation_ttl(uid: str) -> None:
+    """Keep the original capture intact, even if renewal fails."""
+    key = f'users:{uid}:geolocation'
+    try:
+        request_deadline_redis_client().expire(key, _GEOLOCATION_TTL_SECONDS)
+    except Exception as exc:
+        _record_cache_write_skipped(key, _cache_write_fail_open_reason(exc) or 'unknown')
+
+
 def cache_user_geolocation(uid: str, geolocation: Dict[str, Any]) -> None:
     # Unset optional fields are dropped rather than serialized as JSON ``null``.
     # This key is written by the API tier and read by pusher, which deploys on its
@@ -687,7 +719,7 @@ def cache_user_geolocation(uid: str, geolocation: Dict[str, Any]) -> None:
     _cache_set_fail_open(
         f'users:{uid}:geolocation',
         _serialize_cache_value(present_fields),
-        60 * 30,
+        _GEOLOCATION_TTL_SECONDS,
     )
 
 

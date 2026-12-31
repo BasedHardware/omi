@@ -9,6 +9,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/devices/bluetooth_readiness.dart';
+import 'package:omi/services/capture/pendant_button_mapping.dart';
 import 'package:omi/services/devices/models.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/analytics/registry/typed_events.dart';
@@ -635,19 +636,13 @@ class NativeBleTransport extends DeviceTransport implements CaptureSubscriptionE
     final controller = _streamControllers['${serviceUuid.toLowerCase()}:$characteristicKey'];
     if (characteristicKey == buttonTriggerCharacteristicUuid &&
         controller?.hasListener != true &&
-        (SharedPreferencesUtil().doubleTapAsks ? _isDoubleTap(value) : _isSingleTap(value))) {
+        SharedPreferencesUtil().pendantButtonMapping.isAskTriggerPayload(value)) {
       // No capture listener: this tap can never start a voice question.
       const TypedEvents()
           .emit(const PendantVoiceQuestionDropped(reason: PendantVoiceQuestionDroppedReason.noButtonListener));
     }
     _deliverCharacteristicValue(controller, characteristicKey == audioDataStreamCharacteristicUuid, value);
   }
-
-  static bool _isSingleTap(Uint8List value) =>
-      value.length >= 4 && value[0] == 1 && value[1] == 0 && value[2] == 0 && value[3] == 0;
-
-  static bool _isDoubleTap(Uint8List value) =>
-      value.length >= 4 && value[0] == 2 && value[1] == 0 && value[2] == 0 && value[3] == 0;
 
   ValueChanged<Uint8List> _prepareCharacteristicBatch(String serviceKey, String characteristicKey) {
     final key = '$serviceKey:$characteristicKey';

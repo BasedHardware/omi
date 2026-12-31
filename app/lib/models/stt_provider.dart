@@ -6,7 +6,7 @@ enum SttProvider {
   omi,
   omiParakeet,
   openai,
-  openaiDiarize,
+  openaiDiarize, // Legacy self-hosted configurations only.
   deepgram,
   deepgramLive,
   falai,
@@ -37,11 +37,12 @@ class OpenAiTranscribe {
   static const String endpointHost = 'api.openai.com';
   static const String languagesParam = 'languages[]';
 
-  /// Whether [name] is a retired OpenAI transcription model that [model] replaces. The diarize
-  /// model is deliberately excluded: nothing replaces its speaker labels.
+  /// The diarize model also retires. Its replacement returns text without speaker labels.
+  static bool isDiarizeModel(String? name) => name?.trim().toLowerCase() == diarizeModel;
+
   static bool isRetiredModel(String? name) {
     final m = (name ?? '').trim().toLowerCase();
-    if (m == 'whisper-1') return true;
+    if (m == 'whisper-1' || isDiarizeModel(m)) return true;
     return m.startsWith('gpt-4o-') && m.contains('transcribe') && !m.contains('diarize');
   }
 
@@ -62,12 +63,17 @@ class OpenAiTranscribe {
 
   /// [params] of a request to OpenAI's endpoint, moved off the retired models and fitted to
   /// gpt-transcribe. Only call it for requests to api.openai.com; other servers keep their params.
-  /// Params that already name another model (for example the diarize model) are left alone.
+  /// Params that already name another model are left alone.
   static Map<String, String> migrateParams(Map<String, String> params, {bool forStorage = false}) {
     final out = Map<String, String>.from(params);
     if (isRetiredModel(out['model'])) out['model'] = model;
     if (out['model'] != model) return out;
     out['response_format'] = 'json';
+    out.removeWhere((key, _) =>
+        key == 'chunking_strategy' ||
+        key.startsWith('chunking_strategy[') ||
+        key.split('[').first == 'known_speaker_names' ||
+        key.split('[').first == 'known_speaker_references');
     out.remove('timestamp_granularities[]');
     out.remove('timestamp_granularities');
     final language = out.remove('language');
@@ -307,9 +313,9 @@ class SttProviderConfig {
       requiresApiKey: true,
       requestType: SttRequestType.multipartForm,
       supportedLanguages: SttLanguages.whisperSupported,
-      supportedModels: ['gpt-4o-transcribe-diarize'],
+      supportedModels: [OpenAiTranscribe.diarizeModel],
       defaultLanguage: 'en',
-      defaultModel: 'gpt-4o-transcribe-diarize',
+      defaultModel: OpenAiTranscribe.diarizeModel,
       responseSchema: SttResponseSchema.openAIDiarize,
       apiKeyUrl: 'https://platform.openai.com/api-keys',
       docsUrl: 'https://platform.openai.com/docs/models/gpt-4o-transcribe-diarize',
@@ -449,7 +455,6 @@ class SttProviderConfig {
 
   static const _visibleProviders = [
     SttProvider.openai,
-    SttProvider.openaiDiarize,
     SttProvider.deepgramLive,
     SttProvider.geminiLive,
     SttProvider.localWhisper,
@@ -458,6 +463,13 @@ class SttProviderConfig {
   ];
 
   static List<SttProviderConfig> get allProviders => _visibleProviders.map((p) => get(p)).toList();
+
+  /// A saved self-hosted preset still needs a matching dropdown item and schema.
+  /// Once the user switches away it is no longer offered.
+  static List<SttProviderConfig> forSelection(SttProvider selected) => [
+        ...allProviders,
+        if (selected == SttProvider.openaiDiarize) get(selected),
+      ];
 
   /// Template names that are live/streaming
   static const Set<String> liveRequestTemplates = {'Deepgram', 'Google Gemini'};
@@ -510,7 +522,7 @@ class SttProviderConfig {
         config['audio_field_name'] = 'file';
         config['headers'] = {'Authorization': 'Bearer ${apiKey ?? ''}'};
         config['params'] = {
-          'model': mdl.isNotEmpty ? mdl : 'gpt-4o-transcribe-diarize',
+          'model': mdl.isNotEmpty ? mdl : OpenAiTranscribe.diarizeModel,
           'language': lang,
           'response_format': 'diarized_json',
           'chunking_strategy': 'auto',

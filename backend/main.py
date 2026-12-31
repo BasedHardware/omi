@@ -65,6 +65,7 @@ from utils.observability import log_langsmith_status
 from services.monthly_usage_shadow import install_month_shadow
 from utils.http_client import close_all_clients
 from utils.cpu_sampler import start_cpu_sampler
+from utils.observability.sync_loop import start_sync_loop_lag_probe
 from utils.device_signal_metrics import register_device_signal_metrics
 from utils.metrics import start_metrics_sidecar_server, stop_metrics_sidecar_server
 from utils.observability.sync_phases import shutdown_sync_metrics
@@ -102,6 +103,7 @@ from services.users.account_analytics_erasure import reconcile_account_analytics
 from services.users.account_deletion import reconcile_pending_deletion_wipes
 from utils.conversations.deletion_batch_purge import reconcile_conversation_batch_purges
 from utils.other.storage import reconcile_audio_purges
+from utils.batch_pipeline.recording_parts import sweep as review_recording_parts
 from utils.other.account_gate_app import register_account_gate_handlers
 from utils.other.local_storage import local_storage_root_from_env
 
@@ -317,6 +319,7 @@ async def startup_event():
     install_month_shadow()
     start_metrics_sidecar_server()
     start_cpu_sampler(app)
+    start_sync_loop_lag_probe(app)
     if listen_rollout.ENABLED:
         start_background_task(listen_rollout.refresh_forever(), name='listen_rollout_accounting')
     start_background_task(refresh_stt_cap_cohort_forever(), name='stt_cap_cohort_refresh')
@@ -454,6 +457,10 @@ def _reconcile_batch_erasure():
         reconcile_audio_purges()
     except Exception as error:
         logger.error("Audio gate recovery failed (%s)", type(error).__name__)
+    try:
+        review_recording_parts()
+    except Exception as error:
+        logger.error('event=recording_part_review_failed error_type=%s', type(error).__name__)
     result = reconcile_conversation_batch_purges()
     if is_conversation_batch_purge_dispatch_configured():
         reconcile_batch_privacy_late_sweeps()

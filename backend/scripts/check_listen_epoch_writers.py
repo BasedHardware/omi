@@ -216,7 +216,7 @@ INVENTORY: dict[str, Writer] = {
     ),
     'backend/database/conversation_merge_jobs.py::finish_recovery': _writer(
         NOT_LIVE,
-        "Writes only sources with status=='merging' and a matching merge_job_id (conversation_merge_jobs.py:281)",
+        "Sets status only on sources with status=='merging' and a matching merge_job_id. From any other it removes only that claim",
     ),
     'backend/database/conversation_mutations.py::apply_conversation_sync_mutation': _writer(
         NOT_LIVE,
@@ -278,10 +278,6 @@ INVENTORY: dict[str, Writer] = {
         BUMP,
         'Commits the hard delete alongside the Go purge notice under the caller’s user-delete epoch.',
         'backend/database/conversations.py::delete_conversation',
-    ),
-    'backend/database/conversations.py::delete_pipeline_ledger_row': _writer(
-        NOT_LIVE,
-        'Deletes users/{uid}/pipeline_ledger/{cid}, not the conversation (conversations.py:3667)',
     ),
     'backend/database/conversations.py::get_public_shared_conversation_bounded': _writer(
         NOT_LIVE,
@@ -573,6 +569,10 @@ INVENTORY: dict[str, Writer] = {
     'backend/routers/apps.py::create_app': _writer(
         NOT_LIVE,
         'Writes the review status through add_app_to_db to plugins_data/{app_id}, never to a conversation.',
+    ),
+    'backend/routers/conversations.py::_prepare_reprocess': _writer(
+        NOT_LIVE,
+        'The admission set is a ContextVar assignment. Processing persists through the lifecycle writer.',
     ),
     'backend/routers/conversations.py::delete_action_item': _writer(
         NOT_LIVE,

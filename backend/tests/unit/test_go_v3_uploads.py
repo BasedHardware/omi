@@ -34,6 +34,11 @@ CASES = json.loads((Path(__file__).parents[1] / 'fixtures/go_v3_upload_rows.json
 LIVE_LINE = 'We should move the planning meeting to Thursday because the venue is booked on Wednesday.'
 
 
+@pytest.fixture(autouse=True)
+def no_other_recordings(monkeypatch):
+    monkeypatch.setattr(service.recording_intervals, 'evidence', lambda *a, **kw: {})
+
+
 @pytest.mark.parametrize('name', sorted(CASES))
 def test_python_projection_stores_the_shared_row(batch_projection, monkeypatch, name):  # noqa: F811
     case, lane = CASES[name], batch_projection

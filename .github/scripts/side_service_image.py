@@ -166,8 +166,15 @@ def qualify(roll):
         )
         for sha, image in pins:
             require(proof.resolve(image)["revision"] == sha, "Attested batch revision mismatch")
+        # A forward roll must land on an image that satisfies the current contract; the image
+        # being replaced may predate a stricter check and must not wedge the roll. A rollback
+        # restores the exact image that served before the receipt-bound forward roll, which may
+        # also predate the current check, so it re-attests both revisions and probes neither.
+        if not roll.inverse:
             proof.contract(
-                proof.probe_image(image, Path(".github/scripts/producer_proof_contract_probe.py")), image, minimum
+                proof.probe_image(roll.target, Path(".github/scripts/producer_proof_contract_probe.py")),
+                roll.target,
+                minimum,
             )
         return
 

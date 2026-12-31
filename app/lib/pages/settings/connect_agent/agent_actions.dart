@@ -35,19 +35,24 @@ Future<void> openAgent(
     case null:
       return;
     case AgentLink.none || AgentLink.needsReconnect:
-      await setUpAgent(context, agents, agent);
+      await setUpAgent(context, agents, agent, guest: guest);
     case AgentLink.waiting || AgentLink.connected:
-      await routeToPage(context, AgentPage(agents: agents, agent: agent));
+      await routeToPage(context, AgentPage(agents: agents, agent: agent, guest: guest));
   }
 }
 
 /// Connects [agent] and gives it the pendant button, from wherever it is now. Resolves whether that finished
 /// while the setup was open.
-Future<bool> setUpAgent(BuildContext context, AgentsController agents, ConnectableAgent agent) async {
+Future<bool> setUpAgent(
+  BuildContext context,
+  AgentsController agents,
+  ConnectableAgent agent, {
+  GuestAgent? guest,
+}) async {
   final key = agent is KeyAgent ? agents.connections?.keyFor(agent) : null;
   final finished = await switch (agent) {
-    HostedAgent.chatGpt => showChatGptConnectSheet(context, agents),
-    HostedAgent.claude => showClaudeConnectSheet(context, agents),
+    HostedAgent.chatGpt => showChatGptConnectSheet(context, agents, guest: guest),
+    HostedAgent.claude => showClaudeConnectSheet(context, agents, guest: guest),
     // It has a key that works, so only the button is missing.
     KeyAgent() when key?.lastUsedAt != null || agent.isManual => showVoiceSetupSheet(context, agents, agent),
     KeyAgent() => showAgentKeySheet(context, agents, agent),
@@ -60,7 +65,7 @@ Future<bool> setUpAgent(BuildContext context, AgentsController agents, Connectab
   }
   // The one that took the button has said so already.
   if (!(agents.connections?.hasButton(agent) ?? false)) {
-    OmiFeedback.confirm(context, context.l10n.connectedToApp(agent.displayName));
+    OmiFeedback.confirm(context, context.l10n.connectedToApp(guest?.displayName ?? agent.displayName));
   }
   return true;
 }

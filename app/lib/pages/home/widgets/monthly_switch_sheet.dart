@@ -69,7 +69,6 @@ class _MonthlySwitchSheetState extends State<MonthlySwitchSheet> {
       Navigator.of(context).maybePop();
       return;
     }
-    OmiHaptics.medium();
     setState(() {
       _switching = true;
       _error = null;
@@ -211,6 +210,7 @@ class _MonthlySwitchSheetState extends State<MonthlySwitchSheet> {
             key: const Key('monthly_switch_confirm'),
             label: l10n.monthlySwitchTitle,
             expand: true,
+            haptic: OmiHaptic.medium,
             isLoading: _switching,
             onPressed: _switching ? null : _switch,
           ),

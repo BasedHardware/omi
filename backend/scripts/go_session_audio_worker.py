@@ -157,7 +157,10 @@ def run(stop: Event, budget: Budget, parallel: int = 1, *, stop_saves=0, check_s
                 return
             if guard.reason or budget.exhausted():
                 break
-            if more and (not claims or raised < len(claims)):
+            if more and not claims:
+                # Avoid a tight 1 s multi-pod spin while workerd walks a cold skipped prefix.
+                stop.wait(5 + uniform(0, 5))
+            elif more and raised < len(claims):
                 stop.wait(1)
             elif len(claims) < limit or raised == len(claims):
                 stop.wait(60 + uniform(0, 10))

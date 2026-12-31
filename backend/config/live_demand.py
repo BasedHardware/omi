@@ -61,15 +61,14 @@ def resolve_live_demand(*, flags=None) -> LiveDemandConfig:
     if resolve_cloud_live_stt_mode(env=env) == WHEN_WATCHED:
         return LiveDemandConfig(enabled=True, percent=100)
     try:
-        percent = float(env.get('STT_LIVE_DEMAND_PERCENT', '0'))
         dwell = float(env.get('STT_LIVE_DEMAND_MIN_DWELL_SECONDS', '15'))
-        if not math.isfinite(percent) or not 0 <= percent <= 100 or not math.isfinite(dwell) or not 5 <= dwell <= 300:
+        if not math.isfinite(dwell) or not 5 <= dwell <= 300:
             return LiveDemandConfig()
         return LiveDemandConfig(
             default_off(
                 'STT_LIVE_DEMAND_ENABLED', env.get('STT_LIVE_DEMAND_ENABLED', 'false').lower() == 'true', environ=env
             ),
-            percent,
+            0,
             frozenset(filter(None, (uid.strip() for uid in env.get('STT_LIVE_DEMAND_UID_ALLOWLIST', '').split(',')))),
             dwell,
         )

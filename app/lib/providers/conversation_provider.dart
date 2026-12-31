@@ -130,7 +130,15 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
   // Add debounce mechanism for refresh
   Timer? _refreshDebounceTimer;
   DateTime? _lastRefreshTime;
+  DateTime? _lastConversationsSyncedAt;
+  bool _lastRefreshFailed = false;
   static const Duration _refreshCooldown = Duration(seconds: 60); // Minimum time between refreshes
+
+  /// When Home's conversation list was last confirmed against the server (or seeded from cache).
+  DateTime? get lastConversationsSyncedAt => _lastConversationsSyncedAt;
+
+  /// Whether the latest full Home list load or refresh failed (cold start or warm resume).
+  bool get hasRefreshFailure => conversationsLoadFailed || _lastRefreshFailed;
   bool Function()? _foregroundProbe;
   bool _pollLifecycleObserved = false;
   bool _resumeProcessingPoll = false;
@@ -471,6 +479,8 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     _refreshDebounceTimer?.cancel();
     _refreshDebounceTimer = null;
     _lastRefreshTime = null;
+    _lastConversationsSyncedAt = null;
+    _lastRefreshFailed = false;
     notifyListeners();
   }
 
@@ -912,14 +922,20 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
       // keep the list and resume any initial retry interrupted by this refresh.
       if (!result.ok) {
         if (interruptedFirstPage) conversationsLoadFailed = true;
+        final refreshFailureChanged = since == null && !_lastRefreshFailed;
+        if (since == null) _lastRefreshFailed = true;
         if (conversationsLoadFailed && !isAwaitingInitialFetchRetry) _scheduleInitialFetchRetry();
         setLoadingConversations(false);
-        if (result.typed != null) notifyListeners();
+        if (result.typed != null || refreshFailureChanged) notifyListeners();
         return;
       }
       if (since == null) {
         _cancelInitialFetchRetry();
         conversationsLoadFailed = false;
+        _lastRefreshFailed = false;
+      }
+      if (!hasActiveHomeFilter) {
+        _lastConversationsSyncedAt = sentAt;
       }
 
       final rawNewConversations = result.items;
@@ -1039,6 +1055,25 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
       }
       conversations.sort((a, b) => (b.startedAt ?? b.createdAt).compareTo(a.startedAt ?? a.createdAt));
 
+      if (since == null && !hasActiveHomeFilter && conversations.isNotEmpty) {
+        final cacheRows = List<ServerConversation>.of(conversations);
+        final owner = SharedPreferencesUtil().uid;
+        unawaited(_queueConversationPersistence(() async {
+          if (generation != _sessionGeneration ||
+              fetchRevision != _conversationFetchRevision ||
+              !_isSignedIn() ||
+              SharedPreferencesUtil().uid != owner) {
+            return;
+          }
+          await SharedPreferencesUtil().cacheConversations(
+            cacheRows.where((row) => !_mergedAwayConversationIds.contains(row.id)).toList(),
+            updatedAt: sentAt,
+          );
+        }).catchError((Object e) {
+          Logger.debug('ConversationProvider: caching refreshed conversations failed: $e');
+        }));
+      }
+
       if (hasActiveSearch) {
         _groupSearchConvosByDateWithoutNotify();
       } else {
@@ -1123,6 +1158,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
         // "No conversations yet" state: keep the cache (if any) and auto-retry
         // so the list self-heals without the user having to pull-to-refresh.
         conversationsLoadFailed = true;
+        _lastRefreshFailed = true;
         if (conversations.isEmpty && selectedFolderId == null) {
           if (!await _restoreCacheForFetch(generation, fetchRevision)) {
             if (_conversationLoadingRevision == fetchRevision) setLoadingConversations(false);
@@ -1144,6 +1180,10 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
       }
 
       conversationsLoadFailed = false;
+      _lastRefreshFailed = false;
+      if (!hasActiveHomeFilter) {
+        _lastConversationsSyncedAt = sentAt;
+      }
       _cancelInitialFetchRetry();
       final fetchedConversations = _filterPendingDeletes(result.items);
       final pageConversationIds = fetchedConversations.map((conversation) => conversation.id).toSet();
@@ -1250,8 +1290,10 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
               SharedPreferencesUtil().uid != owner) {
             return;
           }
-          await SharedPreferencesUtil()
-              .cacheConversations(cacheRows.where((row) => !_mergedAwayConversationIds.contains(row.id)).toList());
+          await SharedPreferencesUtil().cacheConversations(
+            cacheRows.where((row) => !_mergedAwayConversationIds.contains(row.id)).toList(),
+            updatedAt: sentAt,
+          );
         }).catchError((Object e) {
           Logger.debug('ConversationProvider: caching conversations failed: $e');
         }));
@@ -1389,6 +1431,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
         if (shown(conversation)) conversation.id: conversation,
     };
     if (restored.isEmpty) return false;
+    _lastConversationsSyncedAt ??= SharedPreferencesUtil().cachedConversationsUpdatedAt;
     conversations = restored.values.map(_restoreHomeProcessingProjection).toList()
       ..sort((a, b) => (b.startedAt ?? b.createdAt).compareTo(a.startedAt ?? a.createdAt));
     if (searchedConversations.isEmpty) searchedConversations = conversations;

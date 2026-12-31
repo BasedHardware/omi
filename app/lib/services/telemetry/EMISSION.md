@@ -92,8 +92,9 @@ Device Session Ended deliberately remains on PostHog with retirement enabled:
 its client-batch replacement lacks those adoption dimensions. Missing metadata
 is `unknown`. The reconnect owner refreshes DIS before emitting Connected.
 
-`contracts/analytics/posthog.json` keeps Device Paired/Session Ended in the
-keep-list; Device Connected and unlisted long-tail events, including the
+`contracts/analytics/posthog.json` keeps Device Paired in full. Device Session
+Ended takes the 2% default except on the release train’s canary builds,
+where it supplies the full pendant-user denominator. Device Connected and unlisted long-tail events, including the
 firmware funnel, are at 2%. Firmware funnel counts weight rows by
 `omi_sample_pct` instead of asking for a keep-list entry; keeping one at 100%
 takes a PR with a measured estimate and a reader. No collector schema,

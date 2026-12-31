@@ -8,7 +8,7 @@ Speakers: `SpeakerNames`/`DiarizationLabel` (`lib/ui/format/`); `EpisodePresenta
 
 ### Flavors
 - **dev**: Android `com.friend.ios.dev`, iOS `com.friend-app-with-wearable.ios12.development` — uses `.dev.env`, Firebase project `based-hardware-dev`
-- **prod**: Android `com.friend.ios`, iOS `com.friend-app-with-wearable.ios12` — uses `.env`, Firebase project `based-hardware-prod`
+- **prod**: Android `com.friend.ios`, iOS `com.friend-app-with-wearable.ios12` — uses `.env`, Firebase project `based-hardware`
 - **raybanDat**: camera-capable iOS target with the same iOS development identity; `scripts/rayban_dat.sh` excludes mcumgr only for that transaction, then restores the default graph.
 
 ### Version string
@@ -18,7 +18,7 @@ Speakers: `SpeakerNames`/`DiarizationLabel` (`lib/ui/format/`); `EpisodePresenta
 Check active rollouts every 2h. Allow at least 6h for the iOS phase and 4h per Android step (10% → 50% → 100%). **Never withdraw an iOS version Apple has to ship a newer one.** Dart-only fixes ship OTA (Shorebird, hours, no store review). `.github/agent-docs/mobile-release-process.md`.
 
 ### Generated Files (never edit)
-envied, json_serializable, pigeon (`lib/pigeon_interfaces.dart` → `lib/gen/` + iOS/Android stubs), and flutter_gen: `flutter pub run build_runner build`. ARB → `flutter gen-l10n` (`lib/l10n/app_localizations*.dart`). Never edit `*.g.dart` / `*.gen.dart`.
+envied, json_serializable, and flutter_gen: `flutter pub run build_runner build`. ARB → `flutter gen-l10n` (`lib/l10n/app_localizations*.dart`). Never edit `*.g.dart` / `*.gen.dart`.
 
 For direct prod builds, run `bash scripts/verify_prod_env.sh` from `app/` after code generation and before native build steps, as Codemagic does.
 If the generated URL is null, set `API_BASE_URL` in `.env`, run `dart run build_runner clean`, then regenerate. Envied can reuse cached output after `.env` changes.
@@ -45,7 +45,7 @@ Never run `flutterfire configure` — it overwrites prod credentials. Config fil
 - iOS side: `ios/Runner/PigeonCommunicator.g.swift`
 - Android side: `android/app/src/main/kotlin/com/friend/ios/PigeonCommunicator.g.kt`
 - Implementation: `ios/Runner/RecorderHostApiImpl.swift`
-- After editing the contract, regenerate: `flutter pub run build_runner build`
+- After editing the contract, run `dart run pigeon --input lib/pigeon_interfaces.dart` from `app/`.
 
 ### MethodChannel (Phone Calls)
 - Channel: `com.omi/phone_calls` + EventChannel `com.omi/phone_calls/events`

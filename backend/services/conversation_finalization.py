@@ -19,7 +19,7 @@ from functools import partial
 from concurrent.futures import as_completed
 from typing import Any, Mapping
 
-from google.api_core.exceptions import InvalidArgument
+from google.api_core.exceptions import Cancelled, InvalidArgument, ServiceUnavailable
 from prometheus_client import Counter, Gauge
 
 from database import conversation_finalization_jobs as jobs_db
@@ -197,7 +197,9 @@ def _reconcile_quiet_candidate(candidate: dict[str, Any], *, firestore_client: A
         status = quiet_finalization.run(
             job_id, int(candidate['dispatch_generation']), firestore_client=firestore_client
         )
-        if status == 'stale':
+        if status == 'storage_unavailable':
+            outcome = 'error'
+        elif status == 'stale':
             outcome = 'stale'
         else:
             # Verify persisted progress rather than trusting a successful
@@ -218,6 +220,11 @@ def _reconcile_quiet_candidate(candidate: dict[str, Any], *, firestore_client: A
     if outcome in {'stale', 'no_progress', 'error'}:
         try:
             jobs_db.defer_finalization_replay(candidate, firestore_client=firestore_client)
+        except (Cancelled, ServiceUnavailable) as error:
+            # The overdue row remains eligible for the next sweep.
+            logger.warning(
+                'event=quiet_finalization outcome=backoff_unavailable exception_type=%s', type(error).__name__
+            )
         except Exception:
             logger.exception('quiet finalization replay backoff failed')
     return outcome

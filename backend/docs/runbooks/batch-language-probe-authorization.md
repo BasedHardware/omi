@@ -34,7 +34,6 @@ Other callers, inventoried2026-10-29 (not changed here):
 | `utils/sync/pipeline.py` service-selection lambda | `resolve_file` receives vendor funding callback conditional on cap enforcement; no self hook | Characterize privacy/consent at each actual dispatch and preserve its cap-held custody on denial |
 | `utils/stt/batch_language.py:resolve_file` | Forwards the optional vendor hook to `resolve_language`; no self hook parameter | Shared helper contract for the pipeline caller above |
 | `utils/stt/batch_language.py:resolve_url` | Calls `resolve_language` without either hook after bounded download | Inspect upstream callers and authorize classification independently of download |
-| `utils/batch_pipeline/shadow_intake.py` | #24057 supplies both hooks and fresh guard | Shadow discards denied candidates; serving must retain caller custody instead |
 
 This inventory is source evidence, not a production incident count. The remaining
 caller review belongs to the batch/funded-processing owners and the transcription

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'package:omi/ui/ui.dart';
@@ -6,6 +8,7 @@ import 'package:provider/provider.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/providers/device_onboarding_provider.dart';
+import 'package:omi/services/capture/pendant_button_mapping.dart';
 import 'package:omi/pages/onboarding/interactive_device_onboarding/widgets/double_tap_demo_animation.dart';
 import 'package:omi/pages/onboarding/interactive_device_onboarding/widgets/onboarding_step_scaffold.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -23,15 +26,26 @@ class DoublePressConfigStep extends StatefulWidget {
 }
 
 class _DoublePressConfigStepState extends State<DoublePressConfigStep> {
+  int _lastDoublePressCount = 0;
+  bool _wasSingleTapHint = false;
+
   @override
   void initState() {
     super.initState();
+    final initial = context.read<DeviceOnboardingProvider>();
+    _lastDoublePressCount = initial.doublePressCount;
+    _wasSingleTapHint = initial.showSingleTapHint;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !OmiFreshScope.of(context)) return;
       // Mute is the recommended answer, chosen until the reader picks another. A replay shows theirs.
       final tour = context.read<DeviceOnboardingProvider>();
       if (tour.selectedDoubleTapAction == -1) {
-        tour.selectDoubleTapAction(widget.firstRun ? 1 : SharedPreferencesUtil().doubleTapAction);
+        tour.selectDoubleTapAction(
+          PendantButtonMapping.onboardingDoubleTapSelection(
+            firstRun: widget.firstRun,
+            currentCode: SharedPreferencesUtil().doubleTapAction,
+          ),
+        );
       }
     });
   }
@@ -48,7 +62,7 @@ class _DoublePressConfigStepState extends State<DoublePressConfigStep> {
             tag: tag,
             selected: provider.selectedDoubleTapAction == action,
             onTap: () {
-              OmiHaptics.selection();
+              OmiHaptics.rigid();
               provider.selectDoubleTapAction(action);
             },
           ),
@@ -87,6 +101,18 @@ class _DoublePressConfigStepState extends State<DoublePressConfigStep> {
   Widget build(BuildContext context) {
     return Consumer<DeviceOnboardingProvider>(
       builder: (context, provider, _) {
+        if (provider.doublePressCount > _lastDoublePressCount) {
+          _lastDoublePressCount = provider.doublePressCount;
+          unawaited(OmiHaptics.success());
+        } else if (provider.doublePressCount < _lastDoublePressCount) {
+          _lastDoublePressCount = provider.doublePressCount;
+        }
+        if (provider.showSingleTapHint && !_wasSingleTapHint) {
+          _wasSingleTapHint = true;
+          unawaited(OmiHaptics.warning());
+        } else if (!provider.showSingleTapHint && _wasSingleTapHint) {
+          _wasSingleTapHint = false;
+        }
         if (OmiFreshScope.of(context)) return _freshPage(provider);
         return OnboardingStepScaffold(
           title: context.l10n.deviceOnboardingDoubleTapTitle,
@@ -178,7 +204,10 @@ class _DoublePressConfigStepState extends State<DoublePressConfigStep> {
     final isSelected = provider.selectedDoubleTapAction == action;
 
     return GestureDetector(
-      onTap: () => provider.selectDoubleTapAction(action),
+      onTap: () {
+        OmiHaptics.rigid();
+        provider.selectDoubleTapAction(action);
+      },
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 200),
         padding: const EdgeInsets.all(16),

@@ -215,9 +215,9 @@ jobs:
           while :; do
             attempt=$(( attempt + 1 ))
             echo "::notice::checkout hydration attempt ${attempt}"
-            # A failed checkout can leave its index lock behind; no git process
-            # holds it once the checkout step has ended.
-            rm -f .git/index.lock
+            # A failed or timed-out checkout can leave its index lock or shallow
+            # fetch lock behind, blocking every retry until it is removed.
+            rm -f .git/index.lock .git/shallow.lock
             # The SHA is its own refspec: a pull_request checkout targets the
             # synthetic merge commit, which no branch or tag carries, while a
             # failed ref fetch leaves even an ordinary SHA absent. The all-refs
@@ -697,9 +697,9 @@ jobs:
           while :; do
             attempt=$(( attempt + 1 ))
             echo "::notice::checkout hydration attempt ${attempt}"
-            # A failed checkout can leave its index lock behind; no git process
-            # holds it once the checkout step has ended.
-            rm -f .git/index.lock
+            # A failed or timed-out checkout can leave its index lock or shallow
+            # fetch lock behind, blocking every retry until it is removed.
+            rm -f .git/index.lock .git/shallow.lock
             if fetch_and_hydrate; then
               exit 0
             fi
@@ -858,6 +858,18 @@ jobs:
           UNIT_SHARD: ${{ matrix.shard }}
         run: *backend_unit_contract
 
+      # Report only: whether this fix's changed Python tests fail once the fix is taken out.
+      - name: Fix test proof (report only)
+        if: github.event_name == 'pull_request' && matrix.shard == 1
+        continue-on-error: true
+        timeout-minutes: 8
+        env:
+          OMI_PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          # The base is the merge commit's first parent, which a depth-1 checkout lacks.
+          git rev-parse --quiet --verify HEAD^1 > /dev/null || git fetch --no-tags --depth=2 origin "$GITHUB_SHA"
+          python3 .github/scripts/check_fix_pr_test_proof.py --base HEAD^1 --runner pytest
+
   # The same shards for pull requests and manual runs, two at a time: full
   # eight-shard runs held 19 of the 40 shared ubuntu-latest slots while merge
   # groups queued for one (SCA-9202). A second job because max-parallel takes
@@ -966,8 +978,8 @@ jobs:
           TARGET_SHA: ${{ inputs.nightly_main_sha || github.sha }}
           SPARSE_PATTERNS: .github backend contracts scripts
         run: |
-          # A failed checkout can leave its index lock behind; no git process
-          # holds it once the checkout step has ended.
+          # A failed or timed-out checkout can leave its index lock or shallow
+          # fetch lock behind, blocking every retry until it is removed.
           read -r -a sparse_paths <<< "$SPARSE_PATTERNS"
           # Ride out a transient github.com outage inside the step ceiling
           # (FC-checkout-retry-window-shorter-than-outage).
@@ -977,7 +989,9 @@ jobs:
           while :; do
             attempt=$(( attempt + 1 ))
             echo "::notice::checkout hydration attempt ${attempt}"
-            rm -f .git/index.lock
+            # A failed or timed-out checkout can leave its index lock or shallow
+            # fetch lock behind, blocking every retry until it is removed.
+            rm -f .git/index.lock .git/shallow.lock
             # The failed action may have stopped before configuring the cone, so
             # re-apply it here; the checkout below then hydrates only these paths.
             if git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules \

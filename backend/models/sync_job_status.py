@@ -5,6 +5,8 @@ from typing import List, Literal, Optional
 from pydantic import BaseModel, Field
 from utils.sync.lanes import SyncLane
 
+RECORDING_PART_PREFIX = 'part_'
+
 
 class FrameProcessingRange(BaseModel):
     capture_root: str
@@ -15,6 +17,8 @@ class FrameProcessingRange(BaseModel):
 
 
 class SyncLocalFilesResultResponse(BaseModel):
+    reason_code: str | None = None
+    audio_disposition: str | None = None
     new_memories: list[str] = Field(default_factory=list)
     updated_memories: list[str] = Field(default_factory=list)
     failed_segments: int = 0
@@ -35,6 +39,8 @@ class SyncJobStartResponse(BaseModel):
 
 
 class SyncJobStatusResponse(BaseModel):
+    parts: list[Literal['original_stored', 'silent']] | None = None
+    audio_disposition: str | None = None
     job_id: str
     status: str
     total_files: int = 0

@@ -450,8 +450,8 @@ async def test_summary_runs_while_transcription_executor_is_full(monkeypatch):
     # Run the real adapter and executors; a route-level mock hides this wait.
     with ThreadPoolExecutor(max_workers=1) as transcription:
         transcription.submit(release.wait)
-        monkeypatch.setattr(module, 'sync_executor', transcription)
         try:
+            monkeypatch.setattr('utils.executors.sync_executor', transcription)
             response = await asyncio.wait_for(
                 enrichment_adapter.enrichment_response(
                     {'kind': 'sync_reprocess', 'key': 'a' * 64, 'task_token': 'b' * 32}

@@ -3,42 +3,41 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/pages/conversations/widgets/quiet_status_marks.dart';
 
 void main() {
-  testWidgets('each visible interval gets a full spin window, even after expiry', (tester) async {
+  testWidgets('spinner attaches only while visible and keeps spinning across long intervals', (tester) async {
     Future<void> show(bool enabled) => tester.pumpWidget(
           MaterialApp(home: TickerMode(enabled: enabled, child: const QuietSpinner())),
         );
     await show(false);
     final state = tester.state(find.byType(QuietSpinner));
-    await tester.pump(kQuietSpinnerTimeout * 2);
+    await tester.pump(const Duration(seconds: 60));
     expect(debugQuietSpinnerClockSpinners, 0);
-    for (final expire in [false, true]) {
+
+    for (var i = 0; i < 2; i++) {
       await show(true);
       expect(tester.state(find.byType(QuietSpinner)), same(state));
-      await tester.pump(kQuietSpinnerTimeout - kQuietSpinnerFrame);
+      await tester.pump(const Duration(seconds: 60));
       expect(debugQuietSpinnerClockSpinners, 1);
-      if (expire) {
-        await tester.pump(kQuietSpinnerFrame);
-        expect(debugQuietSpinnerClockSpinners, 0);
-      }
       await show(false);
-      await tester.pump(kQuietSpinnerTimeout);
+      await tester.pump(const Duration(seconds: 60));
       expect(debugQuietSpinnerClockSpinners, 0);
     }
+
     await show(true);
     expect(debugQuietSpinnerClockSpinners, 1);
     await tester.pumpWidget(const SizedBox.shrink());
     expect(debugQuietSpinnerClockSpinners, 0);
   });
 
-  testWidgets('foregrounding a hidden tab does not consume its window', (tester) async {
+  testWidgets('foregrounding a hidden tab keeps the spinner clock stopped until shown', (tester) async {
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
     await tester.pumpWidget(const TickerMode(enabled: false, child: QuietSpinner()));
-    await tester.pump(kQuietSpinnerTimeout);
+    await tester.pump(const Duration(seconds: 60));
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-    await tester.pump(kQuietSpinnerTimeout);
+    await tester.pump(const Duration(seconds: 60));
     expect(debugQuietSpinnerClockSpinners, 0);
     await tester.pumpWidget(const TickerMode(enabled: true, child: QuietSpinner()));
     expect(debugQuietSpinnerClockSpinners, 1);
     await tester.pumpWidget(const SizedBox.shrink());
+    expect(debugQuietSpinnerClockSpinners, 0);
   });
 }

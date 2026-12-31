@@ -1,7 +1,14 @@
-// Sweeps upload trouble against the real API and prints what is still stuck afterwards.
-// Not a CI test: backend/testing/phone_upload_stack/run.sh --test test/harness/phone_sync/real_server_explore.dart
+// Sweeps upload trouble against the real API. Not a CI test:
+// backend/testing/phone_upload_stack/run.sh --test test/harness/phone_sync/real_server_explore.dart
+//
+// Two invariants fail a case (invariants.dart). Once an injected answer or random trouble is over, every
+// recording must arrive or ask for an action within [healingDays]. In every case, no audio may leave the
+// phone without a stored receipt for the same bytes. "life" and "go" cases only print what is stuck:
+// their trouble may never end. KNOWN lines are stuck states that main already had (knownStuck).
+//
+// PHONE_EXPLORE=<text> limits it to cases whose name contains the text. PHONE_EXPLORE_SEED and
+// PHONE_EXPLORE_COUNT choose the random sequences; a seed alone runs just that one.
 // ignore_for_file: avoid_print
-// PHONE_EXPLORE=<text> limits it to cases whose name contains the text.
 
 import 'dart:io';
 import 'dart:math';
@@ -17,6 +24,7 @@ import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 
+import 'invariants.dart';
 import 'real_server.dart';
 
 const _pending = '{"code":"record_capture_pending","retry_after_seconds":1800}';
@@ -87,6 +95,43 @@ final polls = <String, Map<String, Object?>>{
   'poll new status': answer(200, job('some_new_status')),
 };
 
+/// Days of a healthy server, two passes a day, in which every recording must settle.
+const healingDays = 16;
+
+/// One step of a random sequence, then the hours until the next one.
+class Trouble {
+  Trouble(this.kind, this.arg, this.hours);
+  final String kind;
+  final Object? arg;
+  final int hours;
+  @override
+  String toString() => '$kind${arg == null ? '' : ' $arg'} +${hours}h';
+}
+
+/// The whole sequence for [seed], drawn before anything runs so that a shorter one replays the rest exactly.
+(List<Trouble>, bool) plan(int seed) {
+  final rng = Random(seed), names = answers.keys.toList();
+  final bind = rng.nextBool();
+  final steps = [
+    for (var i = 0; i < 6; i++)
+      switch (rng.nextInt(12)) {
+        < 6 => ('answer', names[rng.nextInt(names.length)]),
+        6 => ('healthy', null),
+        7 => ('clock', rng.nextBool() ? 400 : -400),
+        8 => ('sign out and in', null),
+        9 => ('device id', 'aaaaaaa${rng.nextInt(9)}'),
+        10 => ('pin', rng.nextBool() ? 'go' : 'python'),
+        _ => ('offline', null),
+      },
+  ];
+  return (
+    [
+      for (final (kind, arg) in steps) Trouble(kind, arg, const [1, 6, 25, 73][rng.nextInt(4)])
+    ],
+    bind
+  );
+}
+
 void main() {
   final server = RealServer.fromEnvironment();
   final only = Platform.environment['PHONE_EXPLORE'] ?? '';
@@ -95,6 +140,7 @@ void main() {
   late Directory dir;
   late Phone phone;
   var owner = 0;
+  var fuzzed = <Wal>[];
 
   setUp(() async {
     TestWidgetsFlutterBinding.ensureInitialized();
@@ -105,7 +151,8 @@ void main() {
       const MethodChannel('plugins.flutter.io/path_provider'),
       (call) async => call.method == 'getApplicationDocumentsDirectory' ? dir.path : null,
     );
-    phone = Phone(server!, dir, 'phone-explore-${owner++}');
+    server!.audit = CustodyAudit();
+    phone = Phone(server, dir, 'phone-explore-${owner++}');
     // With --go every case starts as production runs: Go intake open, every owner in its percent.
     if (withGo) {
       await server.control('go_intake', {'open': true, 'percent': 100});
@@ -116,6 +163,7 @@ void main() {
   tearDown(() async {
     await server!.edge(null);
     await server.control('settings', {'SYNC_LEDGER_FENCE_MODE': 'active', 'GO_BATCH_SESSION_UID_ALLOWLIST': null});
+    expect(await phone.lostAudio(), isEmpty);
     await phone.sync.stop();
     if (dir.existsSync()) dir.deleteSync(recursive: true);
   });
@@ -130,7 +178,7 @@ void main() {
   }
 
   /// Opens the app twice a day for [days] with a healthy server. Null when nothing arrives.
-  Future<double?> heal(List<Wal> wals, {int days = 16}) async {
+  Future<double?> heal(List<Wal> wals, {int days = healingDays}) async {
     for (var half = 0; half < days * 2; half++) {
       if (half.isEven) await phone.boot();
       await phone.pass();
@@ -159,6 +207,13 @@ void main() {
     return tried.join(' ; ');
   }
 
+  /// Prints a stuck state that main already has.
+  bool known(String why, Iterable<Object?> replies) {
+    final cause = knownStuck(why, replies: replies);
+    if (cause != null) print('KNOWN $cause');
+    return cause != null;
+  }
+
   void report(String name, double? days, Iterable<Wal> wals, List<Seen> last) {
     final verdict = days == null ? 'STUCK' : 'ok after ${days}d';
     rows.add('$name | $verdict | ${wals.map(describe).join(' ; ')} | ${last.where((s) => s.isUpload).join(', ')}');
@@ -184,13 +239,12 @@ void main() {
         seen += await phone.pass();
         await server.edge(null);
         final fresh = await phone.record();
-        var days = await heal([...wals, fresh]);
-        if (days == null) {
-          report('$name for ${hours}h', days, [...wals, fresh], seen);
-          print('ROW   $name for ${hours}h: ${await byHand([...wals, fresh])}');
-        } else {
-          report('$name for ${hours}h', days, [...wals, fresh], seen);
-        }
+        final all = [...wals, fresh];
+        final days = await heal(all);
+        report('$name for ${hours}h', days, all, seen);
+        final stuck = [for (final wal in all) phone.stuck(wal)].nonNulls.toList();
+        if (days == null) print('ROW   $name for ${hours}h: ${await byHand(all)}');
+        expect(stuck.where((why) => !known(why, [name])), isEmpty);
       });
     }
   }
@@ -215,7 +269,9 @@ void main() {
       final fresh = await phone.record();
       final days = await heal([wal, fresh]);
       report('$name (left $before)', days, [wal, fresh], seen);
+      final stuck = [phone.stuck(wal), phone.stuck(fresh)].nonNulls.toList();
       if (days == null) print('ROW   $name: ${await byHand([wal, fresh])}');
+      expect(stuck.where((why) => !known(why, [name])), isEmpty);
     });
   }
 
@@ -458,7 +514,7 @@ void main() {
   });
   life('file missing', () async {
     final wal = await phone.record();
-    File('${dir.path}/${wal.filePath}').deleteSync();
+    phone.loseFile(wal);
     await settle('audio file missing', [wal], days: 3);
   });
   life('garbage audio', () async {
@@ -678,69 +734,84 @@ void main() {
     await settle('live copy, then out of minutes', [wal]);
   });
 
-  // Random sequences. A signature is how a file ended up; a full pass that adds none is the stopping rule.
-  probe('fuzz', () async {
-    final found = <String, String>{};
-    final names = answers.keys.toList();
-    final from = int.tryParse(Platform.environment['PHONE_FUZZ_SEED'] ?? '') ?? 1;
-    for (var seed = from; seed < from + 200; seed++) {
-      final rng = Random(seed);
-      final uid = 'phone-fuzz-$seed';
-      await server!.edge(null);
-      await server.control('user', {'uid': uid});
-      phone = Phone(server, dir, uid);
-      PlatformManager.initializeForLocalHarness(deviceIdHash: '01234567');
-      await phone.boot(as: uid);
-      final wals = [await phone.record(), await copyOf('c', 's', bind: rng.nextBool())];
-      final steps = <String>[];
-      for (var i = 0; i < 6; i++) {
-        final op = rng.nextInt(12);
-        if (op < 6) {
-          final name = names[rng.nextInt(names.length)];
-          await server.edge(answers[name]!);
-          steps.add(name);
-        } else if (op == 6) {
+  // Random trouble, one seed per sequence. Every step ends with one pass, a wait and a restart.
+  Future<void> play(String uid, List<Trouble> steps, {required bool bind}) async {
+    await server!.edge(null);
+    await server.control('user', {'uid': uid});
+    server.audit = CustodyAudit();
+    phone = Phone(server, dir, uid);
+    PlatformManager.initializeForLocalHarness(deviceIdHash: '01234567');
+    await phone.boot(as: uid);
+    fuzzed = [await phone.record(), await copyOf('c', 's', bind: bind)];
+    for (final (i, step) in steps.indexed) {
+      switch (step.kind) {
+        case 'answer':
+          await server.edge(answers[step.arg]!);
+        case 'healthy':
           await server.edge(null);
-          steps.add('healthy');
-        } else if (op == 7) {
-          final skew = Duration(days: rng.nextBool() ? 400 : -400);
+        case 'clock':
+          final skew = Duration(days: step.arg as int);
           server.advance(skew);
           await phone.pass();
           server.advance(-skew);
-          steps.add('clock ${skew.inDays}d');
-        } else if (op == 8) {
+        case 'sign out and in':
           await phone.signOut();
           await phone.boot(as: uid);
-          steps.add('sign out and in');
-        } else if (op == 9) {
-          PlatformManager.initializeForLocalHarness(deviceIdHash: 'aaaaaaa${rng.nextInt(9)}');
-          steps.add('new device id');
-        } else if (op == 10) {
-          await pin(rng.nextBool() ? 'go' : 'python', i + 1);
-          steps.add('Go pin change');
-        } else {
+        case 'device id':
+          PlatformManager.initializeForLocalHarness(deviceIdHash: step.arg as String);
+        case 'pin':
+          await pin(step.arg as String, i + 1);
+        case 'offline':
           phone.offline();
-          steps.add('offline');
-        }
-        await phone.pass();
-        server.advance(Duration(hours: const [1, 6, 25, 73][rng.nextInt(4)]));
-        await phone.boot();
       }
-      await server.edge(null);
-      await pin('python', 9);
-      await heal(wals, days: 10);
-      for (final wal in wals) {
-        final w = phone.row(wal);
-        if (gone(w)) continue;
-        final signature = '${wal == wals.first ? 'plain' : 'live copy'} ${w.syncDisplayState.name}'
-            ' ${w.uploadRejectionReason ?? ''} parked=${phone.parked(wal)} can=${w.processing.name}'
-            ' cooldown=${SyncRateLimiter.instance.reason?.name}';
-        if (found.containsKey(signature)) continue;
-        found[signature] = 'seed $seed: ${steps.join(', ')}';
-        print('ROW fuzz | $signature | ${found[signature]} | ${await byHand([wal])}');
+      await phone.pass();
+      server.advance(Duration(hours: step.hours));
+      await phone.boot();
+    }
+    await server.edge(null);
+    await pin('python', 99);
+    await heal(fuzzed, days: healingDays);
+  }
+
+  /// What is wrong now, without anything that differs between two runs of one cause.
+  Future<Set<String>> broken() async => {
+        for (final wal in fuzzed)
+          if (phone.stuck(wal) case final why?) '${wal == fuzzed.first ? 'plain' : 'live copy'} $why',
+        if ((await phone.lostAudio()).isNotEmpty) 'audio deleted without a stored receipt',
+      };
+
+  probe('fuzz', () async {
+    final env = Platform.environment;
+    final seed = int.tryParse(env['PHONE_EXPLORE_SEED'] ?? '');
+    final first = seed ?? 1, count = int.tryParse(env['PHONE_EXPLORE_COUNT'] ?? '') ?? (seed == null ? 200 : 1);
+    final failures = <String, List<int>>{}, causes = <String, String>{}, excused = <String, Set<int>>{};
+    var replay = 0;
+    for (var seed = first; seed < first + count; seed++) {
+      final (steps, bind) = plan(seed);
+      await play('phone-fuzz-$seed', steps, bind: bind);
+      for (final why in await broken()) {
+        final cause = knownStuck(why, replies: steps.map((s) => s.arg));
+        if (cause != null) {
+          (excused[cause] ??= {}).add(seed);
+          continue;
+        }
+        final seeds = failures.putIfAbsent(why, () => [])..add(seed);
+        if (seeds.length > 1) continue;
+        final least = await shrink(steps, (fewer) async {
+          await play('phone-fuzz-$seed-${replay++}', fewer, bind: bind);
+          return (await broken()).contains(why);
+        });
+        causes[why] = least.isEmpty ? 'no trouble at all' : least.join(', ');
+        print('FAIL seed=$seed bind=$bind $why <- ${causes[why]}');
       }
     }
-    print('ROW fuzz | ${found.length} end states in 200 sequences from seed $from');
+    final summary = [
+      for (final MapEntry(key: why, value: seeds) in failures.entries)
+        '$why | seeds ${seeds.join(',')} | least: ${causes[why]}',
+    ];
+    excused.forEach((cause, seeds) => print('KNOWN $cause | seeds ${seeds.join(',')}'));
+    print('FUZZ $count sequences from seed $first, ${failures.length} broken invariants');
+    expect(summary, isEmpty, reason: 'rerun one with PHONE_EXPLORE=fuzz PHONE_EXPLORE_SEED=<seed>');
   });
 
   // ---- With --go: the real Go session service behind the API.

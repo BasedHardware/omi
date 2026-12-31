@@ -229,6 +229,8 @@ class HeavyConnectedDevice extends ChangeNotifier implements DeviceProvider {
   @override
   bool get batteryReadingStuck => false;
   @override
+  bool get awaitingFirstBatteryReading => false;
+  @override
   int get settingsBatteryLevel => batteryLevel;
   @override
   OfflineStorageCapability get offlineStorageCapability => OfflineStorageCapability.unsupported;

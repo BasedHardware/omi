@@ -40,6 +40,7 @@ import 'package:omi/pages/conversations/widgets/conversation_list_item.dart';
 import 'package:omi/pages/conversations/widgets/date_list_item.dart';
 import 'package:omi/pages/conversations/widgets/day_summary_link.dart';
 import 'package:omi/pages/conversations/widgets/empty_conversations.dart';
+import 'package:omi/pages/conversations/widgets/home_freshness_line.dart';
 import 'package:omi/pages/conversations/widgets/recording_list_item.dart';
 import 'package:omi/pages/episodes/episode_presentation.dart';
 import 'package:omi/pages/held_audio/held_audio_views.dart';
@@ -98,6 +99,8 @@ typedef _HomeSnapshot = ({
   bool isLoadingConversations,
   bool isFetchingConversations,
   bool isAwaitingInitialFetchRetry,
+  bool hasRefreshFailure,
+  DateTime? lastConversationsSyncedAt,
   ApiViewPhase apiViewPhase,
   int pendingDeleteCount,
   HomeEmptyExplanation homeEmptyExplanation,
@@ -123,6 +126,8 @@ _HomeSnapshot _homeSnapshot(ConversationProvider c, LocalRecordingsProvider r) =
       isLoadingConversations: c.isLoadingConversations,
       isFetchingConversations: c.isFetchingConversations,
       isAwaitingInitialFetchRetry: c.isAwaitingInitialFetchRetry,
+      hasRefreshFailure: c.hasRefreshFailure,
+      lastConversationsSyncedAt: c.lastConversationsSyncedAt,
       apiViewPhase: c.apiViewState.phase,
       pendingDeleteCount: c.memoriesToDelete.length,
       homeEmptyExplanation: c.homeEmptyExplanation,
@@ -1204,6 +1209,16 @@ class _ConversationsPageState extends State<ConversationsPage>
           controller: _scrollController,
           physics: const AlwaysScrollableScrollPhysics(),
           slivers: [
+            // Quiet freshness line directly under Home when cached rows are stale or offline.
+            if (defaultView && !convoProvider.hasActiveHomeFilter && hasListRows && !showAccessStatus)
+              SliverToBoxAdapter(
+                child: HomeFreshnessLine(
+                  lastSyncedAt: convoProvider.lastConversationsSyncedAt,
+                  loadFailed: convoProvider.hasRefreshFailure,
+                  isLoading: _isBootstrapping || loading,
+                  onRefresh: _onRefresh,
+                ),
+              ),
             // The prompt comes first under Today, followed by capture status and saved conversations.
             if (defaultView)
               SliverToBoxAdapter(

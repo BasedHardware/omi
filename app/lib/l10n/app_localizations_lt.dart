@@ -588,6 +588,35 @@ class AppLocalizationsLt extends AppLocalizations {
       'Taip atjungsite įrenginį, kad jį būtų galima prijungti prie kito telefono. Norėdami užbaigti procesą, turėsite eiti į Nustatymus > „Bluetooth\" ir pamiršti įrenginį.';
 
   @override
+  String get deviceLastKnownLocation => 'Paskutinė žinoma vieta';
+
+  @override
+  String get deviceApproximateLocation => 'Apytikslė paskutinė vieta';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'Paskutinį kartą matyta $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'Paskutinį kartą matyta ką tik';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'Vieta išsaugota $when, iki atsijungimo';
+  }
+
+  @override
+  String get openInMaps => 'Atidaryti žemėlapiuose';
+
+  @override
+  String get deviceSaveLastLocation => 'Išsaugoti paskutinę vietą';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'Leiskite prieigą prie vietos, kad pamatytumėte, kur jūsų įrenginys kitą kartą atsijungs.';
+
+  @override
   String get deviceNotConnected => 'Įrenginys neprijungtas';
 
   @override
@@ -17436,6 +17465,118 @@ class AppLocalizationsLt extends AppLocalizations {
   String get cancelOfferConfirmKeep => 'Palikti mano planą';
 
   @override
+  String get cancelTrialTitle30 => 'Gaukite 30 dienų nemokamai';
+
+  @override
+  String get cancelTrialTitle45 => 'Gaukite dar 15 dienų nemokamai';
+
+  @override
+  String get cancelTrialSub30 => 'Savaitė prabėga greitai. Visas mėnuo – mūsų dovana.';
+
+  @override
+  String get cancelTrialSub45 => 'Dar nesate tikri? Neskubėkite, tai mūsų dovana.';
+
+  @override
+  String get cancelTrialBadge => 'Vienkartinis pasiūlymas';
+
+  @override
+  String get cancelTrialWas7 => '7 dienos';
+
+  @override
+  String get cancelTrialWas30 => '30 dienų';
+
+  @override
+  String get cancelTrialFree30 => '30 dienų\nnemokamai';
+
+  @override
+  String get cancelTrialFree45 => '45 dienos\nnemokamai';
+
+  @override
+  String get cancelTrialUnit => 'Omi Pro';
+
+  @override
+  String get cancelTrialToday => 'Šiandien \$0';
+
+  @override
+  String get cancelTrialTodayBody => 'Visos Pro funkcijos lieka atrakintos.';
+
+  @override
+  String get cancelTrialReminder => 'Jokių netikėtumų';
+
+  @override
+  String get cancelTrialReminderBody => 'Priminsime likus 3 dienoms iki pabaigos.';
+
+  @override
+  String cancelTrialTermsYear(String date, String price) {
+    return 'Nemokamai iki $date, vėliau $price per metus. Iki tol galite bet kada atšaukti.';
+  }
+
+  @override
+  String cancelTrialTermsMonth(String date, String price) {
+    return 'Nemokamai iki $date, vėliau $price per mėnesį. Iki tol galite bet kada atšaukti.';
+  }
+
+  @override
+  String get cancelTrialAccept30 => 'Gauti 30 nemokamų dienų';
+
+  @override
+  String get cancelTrialAccept45 => 'Gauti dar 15 nemokamų dienų';
+
+  @override
+  String cancelPaidTitleMonth(String price) {
+    return 'Kitas mėnuo už $price';
+  }
+
+  @override
+  String get cancelPaidTitleYear => 'Padengsime pusę kitų metų kainos';
+
+  @override
+  String get cancelPaidSubtitle => 'Likite su „Omi Pro“ ir išsaugokite visus turimus privalumus.';
+
+  @override
+  String cancelPaidAcceptMonth(String price) {
+    return 'Gauti mėnesį už $price';
+  }
+
+  @override
+  String get cancelPaidAcceptYear => 'Gauti 6 mėnesius nemokamai';
+
+  @override
+  String get cancelPaidFreeYear => '6 mėnesiai\nnemokamai';
+
+  @override
+  String get cancelPaidUnitYear => 'kitais prenumeratos metais';
+
+  @override
+  String get cancelPaidUnitMonth => 'už visą „Omi Pro“ mėnesį';
+
+  @override
+  String cancelPaidTodayYear(String date) {
+    return 'Prenumerata apmokėta iki $date.';
+  }
+
+  @override
+  String cancelPaidTodayMonth(String price, String date) {
+    return 'Jūsų mėnuo už $price prasidės $date.';
+  }
+
+  @override
+  String get cancelPaidFact => 'Viskas lieka prieinama';
+
+  @override
+  String get cancelPaidFactBody => 'Išsaugokite visas „Omi Pro“ funkcijas.';
+
+  @override
+  String cancelPaidTermsMonth(String price, String date, String renewal, String renewalDate) {
+    return '$price mokėsite $date, vėliau $renewal per mėnesį nuo $renewalDate. Galite bet kada atšaukti.';
+  }
+
+  @override
+  String cancelPaidTermsYear(String price, String date, String renewal, String renewalDate) {
+    return '$price už metus mokėsite $date, vėliau $renewal per metus nuo $renewalDate. Galite bet kada atšaukti.';
+  }
+
+  @override
   String get deviceCalendarTitle => 'Įrenginio kalendorius';
 
   @override
@@ -18496,5 +18637,55 @@ class AppLocalizationsLt extends AppLocalizations {
       'Omi nepavyko įkelti šio formato failo. Jei reikia pagalbos, susisiekite su pagalbos centru.';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => 'Šiuo metu nepavyksta įkelti šios transkripcijos.';
+
+  @override
+  String get connectDotStepPaste => 'Įklijuokite nukopijuotą pranešimą į savo Dot';
+
+  @override
+  String get connectDotSetUp => 'Nustatyti programoje Dot';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'Neprisijungus · Atnaujinta $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'Nepavyko atnaujinti · Atnaujinta $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'Paskutinį kartą atnaujinta $time';
+  }
+
+  @override
+  String get batteryAfterFirstCharge => 'Baterija rodoma po pirmo įkrovimo (~20–30 min)';
+
+  @override
+  String get batteryChargingFirstReading => 'Baterija įkraunama · rodmenys po ~20–30 min';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Baterijos rodmenys';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'Omi baterijos įkrovos lygio rodmuo tampa patikimas po pirmo įkrovimo. Iki tol jį slepiame, kad nematytumėte netikslaus skaičiaus.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'Patikimi rodmenys';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Apie 20–30 minučių įkroviklyje';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'Visiškas įkrovimas';
+
+  @override
+  String get batteryFirstChargeFullValue => 'Apie 45–60 minutes';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'Kol įkraunama, rodmenys gali likti paslėpti, kol trumpam išimsite Omi iš įkroviklio.';
 }
