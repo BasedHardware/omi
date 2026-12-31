@@ -30,7 +30,7 @@ func (s *Store) Delete(ctx context.Context, call apix.Call, id string) (chatsess
 		done := false
 		err := s.docs.Fenced(ctx, call, owner, func(tx *docstore.Tx) error {
 			var batchErr error
-			pending, done, batchErr = deleteSessionBatch(tx, owner, parent, ref, scan)
+			pending, done, batchErr = deleteSessionBatch(tx, owner, id, parent, ref, scan)
 			return batchErr
 		})
 		if err != nil {
@@ -49,7 +49,7 @@ func (s *Store) Delete(ctx context.Context, call apix.Call, id string) (chatsess
 	}
 }
 
-func deleteSessionBatch(tx *docstore.Tx, owner string, parent, ref docstore.Ref, scan docstore.GroupScan) ([]attachment, bool, error) {
+func deleteSessionBatch(tx *docstore.Tx, owner, sessionID string, parent, ref docstore.Ref, scan docstore.GroupScan) ([]attachment, bool, error) {
 	var header map[string]any
 	exists, err := tx.Get(ref, &header)
 	if err != nil || !exists {
@@ -61,7 +61,7 @@ func deleteSessionBatch(tx *docstore.Tx, owner string, parent, ref docstore.Ref,
 			return nil, false, holdErr
 		}
 		if !held {
-			pending, unlinkErr := unlinkAttachments(tx, owner, parent, ref, ids)
+			pending, unlinkErr := unlinkAttachments(tx, owner, sessionID, parent, ref, ids)
 			return pending, false, unlinkErr
 		}
 	}

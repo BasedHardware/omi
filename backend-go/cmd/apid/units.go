@@ -182,6 +182,8 @@ func (b *batch) chats() (apix.Unit, error) {
 		thumbs.Refused = refused.Inc
 	}
 	s := chatsessionstore.New(b.docs, clock.System{}, uuid.NewString, &codec).WithThumbnails(thumbs)
+	// Staged activation: channel-session merge stays default-safe (off) until a separate
+	// deploy-approved Helm PR binds OMI_MESSAGING_CHANNEL_POLICY / OMI_MESSAGING_CHANNELS on apid.
 	s.SessionCohort = integrationsstore.SessionCohort(os.LookupEnv)
 	// The managed gateway has no file-delete operation. Leave DeleteProviderFile
 	// unset so account wipe retains the provider IDs after text is scrubbed.

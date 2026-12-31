@@ -155,3 +155,36 @@ func TestDeleteSessionRechecksFenceAfterProvider(t *testing.T) {
 		t.Fatal("cascade continued after account wipe started")
 	}
 }
+
+func TestDeleteSessionPreservesSharedAttachment(t *testing.T) {
+	t.Parallel()
+	b, store, call, _ := fixture(t, nil)
+	put(t, b, owner, "/chat_sessions/s1", map[string]any{"file_ids": []string{"shared", "shared-provider", "solo"}})
+	put(t, b, owner, "/chat_sessions/s2", map[string]any{"file_ids": []string{"shared", "shared-provider"}})
+	put(t, b, owner, "/files/shared", map[string]any{"id": "shared", "document_text": "keep-text"})
+	put(t, b, owner, "/files/shared-provider", map[string]any{"id": "shared-provider", "openai_file_id": "remote-shared", "document_text": "keep-provider-text",
+		"video": map[string]any{"strip_file_id": "strip-shared", "transcript": "keep-transcript"}})
+	put(t, b, owner, "/files/solo", map[string]any{"id": "solo", "document_text": "delete-me"})
+	var providerCalls []string
+	store.DeleteProviderFile = func(_ context.Context, id string) int {
+		providerCalls = append(providerCalls, id)
+		return http.StatusOK
+	}
+	if _, err := store.Delete(t.Context(), call, "s1"); err != nil {
+		t.Fatal(err)
+	}
+	if b.Exists(t, "users/"+owner+"/chat_sessions/s1") || b.Exists(t, "users/"+owner+"/files/solo") {
+		t.Fatal("s1 or solo attachment survived")
+	}
+	if len(providerCalls) != 0 {
+		t.Fatalf("shared provider file deleted: %v", providerCalls)
+	}
+	if row := get(t, b, "/files/shared"); row["document_text"] != "keep-text" {
+		t.Fatalf("shared file damaged: %v", row)
+	}
+	row := get(t, b, "/files/shared-provider")
+	video, _ := row["video"].(map[string]any)
+	if row["document_text"] != "keep-provider-text" || video["transcript"] != "keep-transcript" {
+		t.Fatalf("shared provider file damaged: %v", row)
+	}
+}

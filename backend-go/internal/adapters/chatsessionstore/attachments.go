@@ -41,8 +41,8 @@ func providerIDs(fields map[string]any) [2]string {
 }
 
 // Commit the text removal and unlink together. Never query files with an empty
-// ID list. Each transaction consumes at most one Firestore IN query.
-func unlinkAttachments(tx *docstore.Tx, owner string, parent, session docstore.Ref, ids []any) ([]attachment, error) {
+// ID list. Preserve any file still referenced by another chat session.
+func unlinkAttachments(tx *docstore.Tx, owner, sessionID string, parent, session docstore.Ref, ids []any) ([]attachment, error) {
 	n := min(len(ids), 30)
 	rows, err := tx.ScanChildren(parent, docstore.GroupScan{
 		Collection: "files", Limit: 30, Fields: []string{"id", "openai_file_id", "document_text", "video"},
@@ -51,12 +51,17 @@ func unlinkAttachments(tx *docstore.Tx, owner string, parent, session docstore.R
 	if err != nil {
 		return nil, err
 	}
+	shared, err := sharedAttachmentIDs(tx, parent, sessionID, ids[:n])
+	if err != nil {
+		return nil, err
+	}
 	var pending []attachment
 	for _, row := range rows {
-		if rowID(row) != row.Fields["id"] {
+		id := rowID(row)
+		if id != row.Fields["id"] || shared[id] {
 			continue
 		}
-		ref, refErr := docstore.Doc("users", owner, "files", rowID(row))
+		ref, refErr := docstore.Doc("users", owner, "files", id)
 		if refErr != nil {
 			return nil, refErr
 		}
@@ -73,6 +78,35 @@ func unlinkAttachments(tx *docstore.Tx, owner string, parent, session docstore.R
 		pending = append(pending, file)
 	}
 	return pending, tx.Update(session, map[string]any{"file_ids": ids[n:]})
+}
+
+func sharedAttachmentIDs(tx *docstore.Tx, parent docstore.Ref, sessionID string, batch []any) (map[string]bool, error) {
+	if len(batch) == 0 {
+		return nil, nil
+	}
+	sessions, err := tx.ScanChildren(parent, docstore.GroupScan{
+		Collection: "chat_sessions", Limit: 100, Fields: []string{"file_ids"},
+		Filters: []docstore.Filter{{Field: "file_ids", Operator: "array-contains-any", Value: batch}},
+	})
+	if err != nil {
+		return nil, err
+	}
+	shared := make(map[string]bool)
+	for _, s := range sessions {
+		if rowID(s) == sessionID {
+			continue
+		}
+		raw, ok := s.Fields["file_ids"].([]any)
+		if !ok {
+			continue
+		}
+		for _, v := range raw {
+			if id, ok := v.(string); ok {
+				shared[id] = true
+			}
+		}
+	}
+	return shared, nil
 }
 
 func removeFileText(tx *docstore.Tx, ref docstore.Ref, fields map[string]any) error {
