@@ -54,9 +54,6 @@ func (s Store) deleteFrames(tx *docstore.Tx, req deletion) ([]screenframes.Objec
 	if err != nil {
 		return nil, screenframes.StoredSet{}, err
 	}
-	if req.bucket == "" {
-		return nil, screenframes.StoredSet{}, screenframes.ErrConflict
-	}
 	enabled, err := enabledForOwner(tx, req.owner)
 	if err != nil {
 		return nil, screenframes.StoredSet{}, err
@@ -64,6 +61,17 @@ func (s Store) deleteFrames(tx *docstore.Tx, req deletion) ([]screenframes.Objec
 	docs, err := scanFrames(tx.ScanChildren, ref)
 	if err != nil {
 		return nil, screenframes.StoredSet{}, err
+	}
+	// With no configured bucket, Python returns its empty set without
+	// a revision bump for an empty conversation. Never retire unbound objects.
+	if req.bucket == "" {
+		if req.frame != "" {
+			return nil, screenframes.StoredSet{}, screenframes.ErrFrameMissing
+		}
+		if len(docs) == 0 {
+			return nil, screenframes.StoredSet{}, nil
+		}
+		return nil, screenframes.StoredSet{}, screenframes.ErrConflict
 	}
 	removed, survivors := req.partition(docs)
 	if req.frame != "" && len(removed) == 0 {

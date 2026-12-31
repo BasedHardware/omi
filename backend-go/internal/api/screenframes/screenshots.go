@@ -3,6 +3,7 @@ package screenframes
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -40,17 +41,51 @@ type frameSet struct {
 	Trusted     *string       `json:"trusted_selection_fingerprint"`
 }
 
-func decodeSettings(in apix.Input) (bool, *apix.Error) {
-	req, err := decodeJSON[struct {
-		Enabled *bool `json:"meeting_note_screenshots_enabled"`
-	}](in, true)
+// Both PATCH models forbid extra fields and use Pydantic's non-strict bool.
+func decodeFlag(in apix.Input, name string) (bool, *apix.Error) {
+	fields, err := decodeJSON[map[string]any](in, false)
 	if err != nil {
 		return false, err
 	}
-	if req.Enabled == nil {
-		return false, issue("body", "meeting_note_screenshots_enabled", "missing", "Field required")
+	var issues []apix.Issue
+	var enabled bool
+	value, exists := fields[name]
+	loc := []any{"body", name}
+	switch v := value.(type) {
+	case bool:
+		enabled = v
+	case string:
+		switch strings.ToLower(v) {
+		case "1", "true", "t", "on", "yes", "y":
+			enabled = true
+		case "0", "false", "f", "off", "no", "n":
+			enabled = false
+		default:
+			issues = append(issues, apix.Issue{Loc: loc, Type: "bool_parsing", Msg: "Input should be a valid boolean, unable to interpret input", Input: value})
+		}
+	default:
+		switch {
+		case !exists:
+			issues = append(issues, apix.Issue{Loc: loc, Type: "missing", Msg: "Field required", Input: fields})
+		case v == float64(0) || v == float64(1):
+			enabled = v == float64(1)
+		default:
+			issues = append(issues, apix.Issue{Loc: loc, Type: "bool_type", Msg: "Input should be a valid boolean", Input: value})
+		}
 	}
-	return *req.Enabled, nil
+	for _, key := range slices.Sorted(maps.Keys(fields)) {
+		if key != name {
+			issues = append(issues, apix.Issue{Loc: []any{"body", key}, Type: "extra_forbidden", Msg: "Extra inputs are not permitted", Input: fields[key]})
+		}
+	}
+	if len(issues) > 0 {
+		return false, apix.Invalid(issues...)
+	}
+	return enabled, nil
+}
+
+func decodeSettings(in apix.Input) (bool, *apix.Error) {
+	return decodeFlag(in, "meeting_note_screenshots_enabled")
 }
 
 func decodeSharing(in apix.Input) (sharingRequest, *apix.Error) {
@@ -58,16 +93,8 @@ func decodeSharing(in apix.Input) (sharingRequest, *apix.Error) {
 	if err != nil {
 		return sharingRequest{}, err
 	}
-	req, err := decodeJSON[struct {
-		Enabled *bool `json:"enabled"`
-	}](in, true)
-	if err != nil {
-		return sharingRequest{}, err
-	}
-	if req.Enabled == nil {
-		return sharingRequest{}, issue("body", "enabled", "missing", "Field required")
-	}
-	return sharingRequest{id, *req.Enabled}, nil
+	enabled, err := decodeFlag(in, "enabled")
+	return sharingRequest{id, enabled}, err
 }
 
 func decodeDelete(in apix.Input) (screenshotRequest, *apix.Error) {
@@ -179,6 +206,8 @@ func screenshotError(err error) error {
 	switch {
 	case err == nil:
 		return nil
+	case errors.Is(err, ErrMarkers):
+		return refusal(503, reasonUnavailable, "Conversation temporarily unavailable")
 	case errors.Is(err, ErrMissing):
 		return refusal(404, reasonMissing, "Conversation not found")
 	default:

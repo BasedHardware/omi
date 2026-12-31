@@ -412,13 +412,20 @@ func (s *Store) PurgeExpired(ctx context.Context, _ apix.Call, now time.Time) (t
 		return telemetry.Purged{}, fault(err)
 	}
 	observations, err := s.purgeCollection(ctx, observationCollection, now)
-	return telemetry.Purged{Dedup: dedup, Observations: observations}, fault(err)
+	if err != nil {
+		return telemetry.Purged{}, fault(err)
+	}
+	attempts, err := s.purgeAttempts(ctx, now)
+	return telemetry.Purged{Dedup: dedup, Observations: observations, Attempts: attempts}, fault(err)
 }
 
 func (s *Store) expiryCandidates(ctx context.Context, collection string, now time.Time) ([]docstore.ScanRow, error) {
-	// Maintenance can scan expiry timestamps only. The underlying records
-	// contain owner data and are deliberately unavailable through ScanGlobal.
-	if collection != dedupCollection && collection != observationCollection {
+	// Attempts also need the owner to fence their deletion.
+	fields := []string{"expires_at"}
+	if collection == attemptCollection {
+		fields = append(fields, "owner")
+	}
+	if collection != dedupCollection && collection != observationCollection && collection != attemptCollection {
 		return nil, docstore.ErrPath
 	}
 	if s.docs == nil {
@@ -428,47 +435,10 @@ func (s *Store) expiryCandidates(ctx context.Context, collection string, now tim
 	// cutoff second in the index scan, then compare the exact instants in the transaction.
 	upper := now.UTC().Truncate(time.Second).Add(time.Second).Format("2006-01-02T15:04:05")
 	return s.docs.ScanCollection(ctx, docstore.GroupScan{
-		Collection: collection, Fields: []string{"expires_at"},
+		Collection: collection, Fields: fields,
 		Filters: []docstore.Filter{{Field: "expires_at", Operator: "<", Value: upper}},
 		Orders:  []docstore.ScanOrder{{Field: "expires_at"}}, Limit: 300,
 	})
-}
-
-func (s *Store) purgeCollection(ctx context.Context, collection string, now time.Time) (int, error) {
-	rows, scanErr := s.expiryCandidates(ctx, collection, now)
-	if scanErr != nil || len(rows) == 0 {
-		return 0, scanErr
-	}
-	deleted := 0
-	err := s.globalWrite(ctx, func(tx *docstore.GlobalTx) error {
-		deleted = 0
-		var expired []docstore.Ref
-		for _, row := range rows {
-			ref, err := docstore.Doc(collection, lastSegment(row.Path))
-			if err != nil {
-				return err
-			}
-			var fields map[string]any
-			found, err := tx.Get(ref, &fields)
-			if err != nil {
-				return err
-			}
-			if found && rules.Expired(fields["expires_at"], now) {
-				expired = append(expired, ref)
-			}
-		}
-		for _, ref := range expired {
-			if err := tx.Delete(ref); err != nil {
-				return err
-			}
-		}
-		deleted = len(expired)
-		return nil
-	})
-	if err != nil {
-		return 0, err
-	}
-	return deleted, nil
 }
 
 // Enroll stores the operator's channel roster entry.

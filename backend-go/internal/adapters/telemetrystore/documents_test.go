@@ -307,7 +307,14 @@ func TestGlobalMaintenanceCommitsTheSealPurgeAndEnrollment(t *testing.T) {
 	const dedup = "client_telemetry_dedup/"
 	b.seed(t, dedup+"expired", map[string]any{"expires_at": rules.IsoZ(now)})
 	b.seed(t, dedup+"fresh", map[string]any{"expires_at": rules.IsoZ(now.Add(time.Microsecond))})
+	const attempts = "client_telemetry_attempts/"
+	b.seed(t, attempts+"expired", map[string]any{"owner": owner, "expires_at": rules.IsoZ(now)})
+	b.seed(t, attempts+"fresh", map[string]any{"owner": owner, "expires_at": rules.IsoZ(now.Add(time.Hour))})
+	b.seed(t, attempts+"legacy", map[string]any{"attempt": true})
 	purged, err := b.store.PurgeExpired(ctx, admin, now)
+	if purged.Attempts != 1 || b.Exists(t, attempts+"expired") || !b.Exists(t, attempts+"fresh") || !b.Exists(t, attempts+"legacy") {
+		t.Fatalf("attempt purge: %+v, %v", purged, err)
+	}
 	if err != nil || purged.Dedup != 1 || b.Exists(t, dedup+"expired") || !b.Exists(t, dedup+"fresh") {
 		t.Fatalf("purge: %+v, %v", purged, err)
 	}
@@ -325,6 +332,7 @@ func TestAnnouncementAdminWritesCreateUpdateAndDelete(t *testing.T) {
 	b := open(t)
 	ctx := t.Context()
 	admin := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Class: apix.AuthAdminKey}})
+	b.seed(t, "announcements/sibling", map[string]any{"active": true, "sentinel": "keep"})
 	announcement := rules.Announcement{ID: "a-1", Type: rules.AnnouncementGeneral, CreatedAt: testNow(), Active: true}
 	if err := b.store.Create(ctx, admin, announcement); err != nil {
 		t.Fatal(err)
@@ -340,6 +348,9 @@ func TestAnnouncementAdminWritesCreateUpdateAndDelete(t *testing.T) {
 		found, err := b.store.Delete(ctx, admin, announcement.ID, soft)
 		if err != nil || !found {
 			t.Fatalf("delete soft=%t: %t, %v", soft, found, err)
+		}
+		if sibling := b.read(t, "announcements/sibling"); sibling["active"] != true || sibling["sentinel"] != "keep" {
+			t.Fatalf("changed sibling: %v", sibling)
 		}
 		if soft && b.read(t, "announcements/a-1")["active"] != false {
 			t.Fatal("soft deletion left announcement active")
