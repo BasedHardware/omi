@@ -790,7 +790,6 @@
   "CLIENT_TELEMETRY_DEVICE_SIGNALS_EXPORT": "Release / SCA-3921",
   "CLOUD_LIVE_STT_MODE": "auditfix",
   "CLOUD_SCREEN_VECTORS_EMBED_REFUSAL_ENABLED": "auditfix",
-  "CONVERSATIONS_LIST_LOCK_HEAL": "Watch: Pipeline health",
   "CONVERSATIONS_V3": "lane/conversations-v3 / lead2",
   "CONVERSATIONS_V3_BACKFILL": "lane/conversations-v3 / lead2",
   "CONVERSATIONS_V3_BACKFILL_QUEUE": "lane/conversations-v3 / lead2",
