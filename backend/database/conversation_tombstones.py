@@ -518,6 +518,8 @@ def accept_deletion(
         owed_fields = accept_fields(uid, conversation_id, audio_source_ids=sources)
         if not write_recordings:
             owed_fields['recording_cut_owed'] = True
+        elif owed.exists and (owed.to_dict() or {}).get('recording_cut_owed'):
+            owed_fields['recording_cut_owed'] = firestore.DELETE_FIELD
         if owes is DeleteScope.WITH_MEMORIES:
             owed_fields['retract_memories'] = True
         if owed.exists:
@@ -819,6 +821,8 @@ def _owe_rest(
         fields['audio_source_ids'] = sources
     if recording_cut_owed:
         fields['recording_cut_owed'] = True
+    elif prior.get('recording_cut_owed'):
+        fields['recording_cut_owed'] = firestore.DELETE_FIELD
     if voice_pending:
         if scope is DeleteScope.EVERYTHING:
             fields['audio_purge_revision'] = None

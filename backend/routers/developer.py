@@ -2875,7 +2875,9 @@ def delete_conversation_endpoint(
     background_tasks: BackgroundTasks = None,
 ):
     """
-    Delete a conversation and its associated photos.
+    Delete a conversation by ID.
+
+    This also deletes any associated photos in the conversation's subcollection.
 
     - **conversation_id**: The ID of the conversation to delete
     - **cascade**: If True, also retract memories extracted from this conversation (defaults to False)
@@ -2905,8 +2907,7 @@ def delete_conversation_endpoint(
     hidden = not conversation or conversation.get('deleted', False)
     repeated = hidden and conversation_tombstones.is_deleted(uid, conversation_id)
     if conversation is None and repeated:
-        # A prior attempt may have purged the lake transcript blob before failing
-        # with 503; fall back to the raw parent row so retries can finish cleanup.
+        # Fall back to the raw parent row when a prior attempt purged the lake blob before 503.
         try:
             conversation = conversations_db.get_conversation_raw_snapshot(uid, conversation_id)
         except Exception as error:
