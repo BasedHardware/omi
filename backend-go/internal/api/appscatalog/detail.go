@@ -189,7 +189,7 @@ func (s *Service) Reviews(ctx context.Context, call apix.Call, id string) ([]rul
 	}
 	var deleting map[string]bool
 	if app.owner() != "" {
-		deleting, err = s.ports.Creators.Deleting(ctx, call, []string{app.owner()})
+		deleting, err = s.ports.Creators.CurrentDeleting(ctx, call, []string{app.owner()})
 	}
 	if err != nil {
 		return nil, refused(err)

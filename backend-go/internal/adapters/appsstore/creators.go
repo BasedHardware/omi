@@ -50,17 +50,31 @@ func (s *Store) deleting(ctx context.Context, call apix.Call, uids []string, fre
 	}
 	s.markersMu.Unlock()
 	read := make(map[string]marker, len(unknown))
+	var valid []string
 	for _, uid := range unknown {
-		fields, err := s.docs.ReadDeletionMarker(ctx, uid)
+		if !docstore.StorableID(uid) {
+			blocked[uid] = true
+			continue
+		}
+		valid = append(valid, uid)
+	}
+	for start := 0; start < len(valid); start += 100 {
+		chunk := valid[start:min(start+100, len(valid))]
+		markers, err := s.docs.ReadDeletionMarkers(ctx, chunk)
 		if err != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return nil, ctxErr
 			}
-			blocked[uid] = true
+			for _, uid := range chunk {
+				blocked[uid] = true
+			}
 			continue
 		}
-		blocked[uid] = docstore.Blocks(fields != nil, fields[markerStatusField])
-		read[uid] = marker{blocked: blocked[uid], readAt: now}
+		for _, uid := range chunk {
+			fields := markers[uid]
+			blocked[uid] = docstore.Blocks(fields != nil, fields[markerStatusField])
+			read[uid] = marker{blocked: blocked[uid], readAt: now}
+		}
 	}
 	s.remember(read, now)
 	return blocked, nil

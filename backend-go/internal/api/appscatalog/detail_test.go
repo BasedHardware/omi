@@ -159,6 +159,34 @@ func TestReviewVisibility(t *testing.T) {
 			t.Fatalf("visible reviews %s %v", body, err)
 		}
 	}
+	// Cached allowed marker (b.deleting[creator]=false) must not hide a live deletion marker.
+	b.deleting = map[string]bool{creator: false}
+	b.currentDeleting = map[string]bool{creator: true}
+	req.as = viewer
+	if _, body, err := b.do(req); err != nil || body != "[]" {
+		t.Fatalf("reviews must use CurrentDeleting: %s %v", body, err)
+	}
+}
+
+func TestPublicCatalogPreservesAuthorIntegrationAddresses(t *testing.T) {
+	t.Parallel()
+	b := open(t)
+	app := stored("a", func(f map[string]any) {
+		f["external_integration"] = map[string]any{
+			"triggers_on": "memory_creation",
+			"webhook_url": "https://hook.example.test/secret",
+		}
+	})
+	b.public = []map[string]any{app}
+	b.byID["a"] = app
+	_, anonBody, err := b.do(request{pattern: "/v1/approved-apps"})
+	if err != nil || strings.Contains(anonBody, "hook.example.test") {
+		t.Fatalf("anonymous public catalog leaked webhook_url: %s %v", anonBody, err)
+	}
+	_, authorBody, err := b.do(request{pattern: "/v1/approved-apps", as: creator})
+	if err != nil || !strings.Contains(authorBody, "hook.example.test") {
+		t.Fatalf("author public catalog stripped own webhook_url: %s %v", authorBody, err)
+	}
 }
 
 func TestDetailTreatsAMarketplaceReviewerAsPaidAndHidesTheLinkFromPlay(t *testing.T) {

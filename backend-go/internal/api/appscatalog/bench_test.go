@@ -32,6 +32,7 @@ type ports struct {
 	access               []string
 	grant                appscatalog.TesterGrant
 	deleting             map[string]bool
+	currentDeleting      map[string]bool
 	checkedCreators      []string
 	paid                 bool
 	usage                appscatalog.Usage
@@ -151,6 +152,13 @@ func (b bench) Usage(context.Context, apix.Call, string) (appscatalog.Usage, err
 }
 
 func (b bench) CurrentDeleting(ctx context.Context, call apix.Call, uids []string) (map[string]bool, error) {
+	if b.currentDeleting != nil {
+		out := map[string]bool{}
+		for _, uid := range uids {
+			out[uid] = b.currentDeleting[uid]
+		}
+		return out, b.err
+	}
 	return b.Deleting(ctx, call, uids)
 }
 

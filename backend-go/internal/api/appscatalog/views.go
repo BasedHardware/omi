@@ -147,11 +147,14 @@ func (s *Service) publicViews(ctx context.Context, call apix.Call, withReviews b
 	if err != nil {
 		return nil, err
 	}
+	viewer := call.AudienceUID()
 	views := make([]view, 0, len(snapshot.Apps))
 	for i := range snapshot.Apps {
 		app := &snapshot.Apps[i]
 		if rules.Decide(rules.SurfacePublic, facts(app, deleting), rules.Viewer{}) == rules.Listed {
-			views = append(views, snapshotView(app, snapshot, withReviews))
+			v := snapshotView(app, snapshot, withReviews)
+			v.owner = viewer != "" && app.owner() == viewer
+			views = append(views, v)
 		}
 	}
 	if withReviews {

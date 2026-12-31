@@ -25,8 +25,10 @@ func policy(user bool, effect apix.Effect, headers ...string) apix.Policy {
 func (s *Service) Routes() []apix.Route {
 	user, public := policy(true, apix.EffectPureRead), policy(false, apix.EffectPureRead)
 	cachedUser, cachedPublic := policy(true, apix.EffectReadWithCache), policy(false, apix.EffectReadWithCache)
+	cachedPublic.OptionalFirebaseAudience = true
 	userLinks := policy(true, apix.EffectReadWithCache, headerPlatform, headerBuild)
 	publicLinks := policy(false, apix.EffectReadWithCache, headerPlatform, headerBuild)
+	publicLinks.OptionalFirebaseAudience = true
 	reviews := public
 	reviews.OptionalFirebaseAudience = true
 	deprecated := public

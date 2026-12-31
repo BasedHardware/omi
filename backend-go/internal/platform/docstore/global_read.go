@@ -20,6 +20,97 @@ func (s *Store) ReadGlobal(ctx context.Context, ref Ref, dst any) (found bool, e
 	return s.readDocument(ctx, ref, dst)
 }
 
+// ReadGlobals reads globally readable documents in bounded batches of up to 100 refs.
+func (s *Store) ReadGlobals(ctx context.Context, refs []Ref) ([]Snapshot, error) {
+	if len(refs) == 0 {
+		return nil, nil
+	}
+	for _, ref := range refs {
+		if !globalReadable(ref.path) {
+			return nil, &GlobalPathError{}
+		}
+	}
+	out := make([]Snapshot, 0, len(refs))
+	for start := 0; start < len(refs); start += 100 {
+		chunk := refs[start:min(start+100, len(refs))]
+		docs := make([]*firestore.DocumentRef, len(chunk))
+		for i, ref := range chunk {
+			doc := s.client.Doc(ref.path)
+			if doc == nil {
+				return nil, ErrPath
+			}
+			docs[i] = doc
+		}
+		snapshots, err := s.client.GetAll(ctx, docs)
+		if err != nil {
+			return nil, classifyMarkerRead(err)
+		}
+		if len(snapshots) != len(chunk) {
+			return nil, &CallError{Kind: KindRejected, Code: "UnexpectedSnapshotCount"}
+		}
+		for _, snap := range snapshots {
+			if snap == nil || !snap.Exists() {
+				out = append(out, Snapshot{})
+				continue
+			}
+			var fields map[string]any
+			if err := snap.DataTo(&fields); err != nil {
+				return nil, &CallError{Kind: KindRejected, Code: "Undecodable"}
+			}
+			out = append(out, Snapshot{Exists: true, Fields: fields, UpdateTime: snap.UpdateTime})
+		}
+	}
+	return out, nil
+}
+
+// ReadDeletionMarkers reads up to 100 account_deletions/{tenant} markers per RPC.
+// An absent marker maps to nil. Invalid tenant IDs or RPC errors fail the batch.
+func (s *Store) ReadDeletionMarkers(ctx context.Context, tenants []string) (map[string]map[string]any, error) {
+	if len(tenants) == 0 {
+		return map[string]map[string]any{}, nil
+	}
+	unique := make([]string, 0, len(tenants))
+	seen := make(map[string]bool, len(tenants))
+	for _, tenant := range tenants {
+		if seen[tenant] {
+			continue
+		}
+		seen[tenant] = true
+		unique = append(unique, tenant)
+	}
+	out := make(map[string]map[string]any, len(unique))
+	for start := 0; start < len(unique); start += 100 {
+		chunk := unique[start:min(start+100, len(unique))]
+		refs := make([]*firestore.DocumentRef, len(chunk))
+		for i, tenant := range chunk {
+			ref, err := Doc(MarkerCollection, tenant)
+			if err != nil {
+				return nil, err
+			}
+			refs[i] = s.client.Doc(ref.path)
+		}
+		snapshots, err := s.client.GetAll(ctx, refs)
+		if err != nil {
+			return nil, classifyMarkerRead(err)
+		}
+		if len(snapshots) != len(chunk) {
+			return nil, &CallError{Kind: KindRejected, Code: "UnexpectedSnapshotCount"}
+		}
+		for i, snapshot := range snapshots {
+			if snapshot == nil || !snapshot.Exists() {
+				out[chunk[i]] = nil
+				continue
+			}
+			var fields map[string]any
+			if err := snapshot.DataTo(&fields); err != nil {
+				return nil, &CallError{Kind: KindRejected, Code: "Undecodable"}
+			}
+			out[chunk[i]] = fields
+		}
+	}
+	return out, nil
+}
+
 func (s *Store) readDocument(ctx context.Context, ref Ref, dst any) (bool, error) {
 	doc := s.client.Doc(ref.path)
 	if doc == nil {
