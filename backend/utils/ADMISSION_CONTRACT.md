@@ -39,10 +39,13 @@ after an upgrade on older clients.
   limits when its period end is missing or less than 24 hours past.
   The exclusive cutoff applies once an end is known. `paid_renewal_grace`
   uses the paid cap, including Plus usage, before Free pairing checks.
-  Percentage sync accepts this answer directly. At Basic exhaustion, Python
-  batch checks the same percentage cohort without an upload header and reuses
-  the stored plan and usage before credit or pairing checks. A failed stored-plan
-  lookup is transient.
+  Percentage sync accepts this answer directly. At Basic exhaustion, all monthly
+  allowance callers check the same percentage cohort without requiring a
+  phone-first upload. Python batch (including fresh Parakeet retries), Listen
+  refresh and Go held-audio cover reuse the stored plan and usage before
+  credit or pairing checks. At 0% this fallback does not apply. A failed
+  stored-plan read is transient. Listen reports `allowance_unavailable`
+  and Go cover raises `GoAdmissionUnavailable`.
 - A verified first trial charge decline can fund exactly one 48-hour window.
   The webhook transaction creates `users/{uid}.cloud_admission_grace` once.
   The Stripe event timestamp starts the window. Expiry is exclusive.
