@@ -327,17 +327,28 @@ class BeeDeviceConnection extends CustomDeviceConnection {
         return const [];
       }
       final frames = _adts.append(plaintext);
-      if (!_keyVerified) _checkKey(plaintext.length);
+      if (!_keyVerified) {
+        _checkKey(plaintext.length);
+      } else if (frames.isNotEmpty && encryptionStatus.value[device.id] != BeeEncryptionStatus.ready) {
+        // A newly saved key says keySaved while this session still decodes.
+        _status(BeeEncryptionStatus.ready);
+      }
       return frames;
     }
-    if (!_appendAudioPayload(data)) return const [];
-    final frames = <List<int>>[];
-    for (var frame = _nextAdtsFrame(); frame != null; frame = _nextAdtsFrame()) {
-      frames.add(frame);
+    final List<List<int>> frames;
+    if (beeFirmwareUsesEncryption(_cachedFirmwareVersion) == null) {
+      // These bytes may be encrypted, and noise can look like one frame: each
+      // frame needs the next one's header, as on the encrypted path.
+      frames = data.length < 2 ? const [] : _adts.append(data.sublist(2));
+    } else {
+      if (!_appendAudioPayload(data)) return const [];
+      frames = [];
+      for (var frame = _nextAdtsFrame(); frame != null; frame = _nextAdtsFrame()) {
+        frames.add(frame);
+      }
     }
-    if (frames.isNotEmpty && encryptionStatus.value[device.id] == BeeEncryptionStatus.awaitingAudio) {
-      _clearStatus(device.id);
-    }
+    // Sound that decodes is readable, whatever the setup said.
+    if (frames.isNotEmpty) _clearStatus(device.id);
     return frames;
   }
 
@@ -865,7 +876,7 @@ class BeeDeviceConnection extends CustomDeviceConnection {
   Future<Map<String, String>> getDeviceInfo() async {
     return {
       'modelNumber': 'Bee',
-      'firmwareRevision': _cachedFirmwareVersion ?? '0.6.0',
+      'firmwareRevision': _cachedFirmwareVersion ?? 'Unknown',
       'hardwareRevision': '1.0.0',
       'manufacturerName': 'Bee',
     };

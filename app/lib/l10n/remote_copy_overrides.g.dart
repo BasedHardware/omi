@@ -429,6 +429,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'beeAudioKeyStoredToken',
     'beeAudioKeyTitle',
     'beeAudioKeyWrongBracelet',
+    'beeAudioUnreadable',
     'beeEncryptionAwaitingAudio',
     'beeEncryptionInstallNoReply',
     'beeEncryptionInstallRejected',
@@ -6990,6 +6991,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get beeAudioKeyWrongBracelet =>
       RemoteCopy.active?.text('beeAudioKeyWrongBracelet', localeName) ?? super.beeAudioKeyWrongBracelet;
+
+  @override
+  String get beeAudioUnreadable =>
+      RemoteCopy.active?.text('beeAudioUnreadable', localeName) ?? super.beeAudioUnreadable;
 
   @override
   String get beeEncryptionAwaitingAudio =>

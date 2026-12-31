@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-bee-audio-unreadable.png",
+      "platform": "mobile-ios",
+      "description": "Device Settings: the Bee audio key row says Omi can't read the bracelet's audio",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}
