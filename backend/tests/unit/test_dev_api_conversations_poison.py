@@ -237,20 +237,6 @@ def test_pagination_is_clamped_before_firestore():
     assert m.call_args_list[2].args[1] == 2  # clamped limit 1 plus lookahead
 
 
-def test_goals_limit_is_clamped_before_firestore():
-    # Sibling of the conversations clamp above: GET /v1/dev/user/goals passed the request `limit`
-    # straight to get_user_goals -> Firestore .limit(), so ?limit=-1 raised (HTTP 500) and an
-    # oversized limit could stream the whole collection. Reuses this file's developer-router
-    # harness (database.goals is already stubbed); call the handler directly.
-    with patch.object(developer_module.goals_db, 'get_user_goals', return_value=[]) as m:
-        developer_module.get_goals(uid='uid1', limit=-1)
-        developer_module.get_goals(uid='uid1', limit=99999)
-        developer_module.get_goals(uid='uid1', limit=0)
-    assert m.call_args_list[0].kwargs['limit'] == 1  # -1 -> 1
-    assert m.call_args_list[1].kwargs['limit'] == 1000  # 99999 -> 1000
-    assert m.call_args_list[2].kwargs['limit'] == 1  # 0 -> 1
-
-
 def test_developer_patch_rejects_blank_title():
     # #13933: {"title": "   "} satisfied min_length=1, so the handler persisted '' to both
     # structured.title and user_title while sibling write paths rejected blank text with 422.

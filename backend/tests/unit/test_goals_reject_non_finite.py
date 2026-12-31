@@ -7,7 +7,7 @@ GoalMetric.model_copy, which does not re-validate. Every later read then seriali
 `null` in fields the response schemas declare as required numbers. Create/update bodies accepted
 `Infinity`/`NaN` the same way.
 
-The goal request models, GoalMetric and both progress query params now set allow_inf_nan=False, so
+The goal request models, GoalMetric and the progress query parameter now set allow_inf_nan=False, so
 a non-finite value is a 422 before anything is persisted.
 """
 
@@ -72,26 +72,17 @@ def _progress_query_field(router, path):
     return next(p for p in route.dependant.query_params if p.name == 'current_value')
 
 
-@pytest.mark.parametrize(
-    'module,path',
-    [
-        (goals_router, '/v1/goals/{goal_id}/progress'),
-        (developer, '/v1/dev/user/goals/{goal_id}/progress'),
-    ],
-    ids=['goals', 'developer'],
-)
 @pytest.mark.parametrize('raw', ['nan', 'NaN', 'inf', '-inf', 'Infinity'])
-def test_progress_query_param_rejects_non_finite(module, path, raw):
-    field = _progress_query_field(module.router, path)
+def test_progress_query_param_rejects_non_finite(raw):
+    path = '/v1/goals/{goal_id}/progress'
+    field = _progress_query_field(goals_router.router, path)
     _, errors = field.validate(raw, {}, loc=('query', 'current_value'))
     assert errors, f'{path} accepted current_value={raw}'
     value, errors = field.validate('4.5', {}, loc=('query', 'current_value'))
     assert not errors and value == 4.5
 
 
-@pytest.mark.parametrize('model_name', ['CreateGoalRequest', 'UpdateGoalRequest'])
 @pytest.mark.parametrize('value', NON_FINITE)
-def test_developer_goal_request_models_reject_non_finite(model_name, value):
-    model = getattr(developer, model_name)
+def test_developer_goal_create_rejects_non_finite(value):
     with pytest.raises(ValidationError):
-        model.model_validate({'title': 'run', 'target_value': value})
+        developer.CreateGoalRequest.model_validate({'title': 'run', 'target_value': value})

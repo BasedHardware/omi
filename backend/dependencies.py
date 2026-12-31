@@ -624,24 +624,6 @@ async def get_uid_with_action_items_write(auth: ApiKeyAuth = Depends(get_api_key
     return auth.uid
 
 
-async def get_auth_with_goals_read(auth: ApiKeyAuth = Depends(get_api_key_auth)) -> ApiKeyAuth:
-    if not has_scope(auth.scopes, Scopes.GOALS_READ):
-        raise HTTPException(status_code=403, detail=f"Insufficient permissions. Required scope: {Scopes.GOALS_READ}")
-    await _check_api_key_rate_limit_async(
-        prefix="dev",
-        uid=auth.uid,
-        app_id=auth.app_id,
-        key_id=auth.key_id,
-        policy_name="dev:goals_read",
-    )
-    return auth
-
-
-async def get_uid_with_goals_read(auth: ApiKeyAuth = Depends(get_api_key_auth)) -> str:
-    await get_auth_with_goals_read(auth)
-    return auth.uid
-
-
 async def get_auth_with_goals_write(auth: ApiKeyAuth = Depends(get_api_key_auth)) -> ApiKeyAuth:
     if not has_scope(auth.scopes, Scopes.GOALS_WRITE):
         raise HTTPException(status_code=403, detail=f"Insufficient permissions. Required scope: {Scopes.GOALS_WRITE}")

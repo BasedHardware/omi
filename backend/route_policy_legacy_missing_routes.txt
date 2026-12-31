@@ -107,9 +107,6 @@ backend-main:http:GET:/v1/dev/user/action-items
 backend-main:http:GET:/v1/dev/user/conversations
 backend-main:http:GET:/v1/dev/user/conversations/{conversation_id}
 backend-main:http:GET:/v1/dev/user/folders
-backend-main:http:GET:/v1/dev/user/goals
-backend-main:http:GET:/v1/dev/user/goals/{goal_id}
-backend-main:http:GET:/v1/dev/user/goals/{goal_id}/history
 backend-main:http:GET:/v1/dev/user/memories
 backend-main:http:GET:/v1/dev/user/memories/vector/search
 backend-main:http:GET:/v1/fair-use/case/{case_ref}/status
@@ -247,8 +244,6 @@ backend-main:http:PATCH:/v1/conversations/{conversation_id}/title
 backend-main:http:PATCH:/v1/conversations/{conversation_id}/visibility
 backend-main:http:PATCH:/v1/dev/user/action-items/{action_item_id}
 backend-main:http:PATCH:/v1/dev/user/conversations/{conversation_id}
-backend-main:http:PATCH:/v1/dev/user/goals/{goal_id}
-backend-main:http:PATCH:/v1/dev/user/goals/{goal_id}/progress
 backend-main:http:PATCH:/v1/dev/user/memories/{memory_id}
 backend-main:http:PATCH:/v1/folders/{folder_id}
 backend-main:http:PATCH:/v1/goals/{goal_id}

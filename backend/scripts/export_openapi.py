@@ -798,7 +798,7 @@ def generate_openapi(surface: str) -> dict[str, Any]:
             import main as backend_main
 
             relink_imported_service_singletons(fake_firestore, fake_redis, get_mock_firestore, get_fake_redis)
-            schema = build_openapi(backend_main.app, surface, include_go_fragment=surface == 'app-client')
+            schema = build_openapi(backend_main.app, surface, include_go_fragment=surface in {'app-client', 'public'})
 
             if network_attempts:
                 raise OpenAPIContractError(
@@ -1062,9 +1062,18 @@ def _publish_negotiated_plan_identity(schema: dict[str, Any]) -> None:
     }
 
 
-def _merge_go_app_client_fragment(app, schema: dict[str, Any]) -> None:
+def _merge_go_app_client_fragment(app, schema: dict[str, Any], *, public: bool = False) -> set[tuple[str, str]]:
     """Add the Go-owned operations. One owner per operation, one definition per component name."""
     fragment = json.loads(GO_APP_CLIENT_FRAGMENT_PATH.read_text(encoding='utf-8'))
+    if public:
+        # Developer operations share the app-client wire schema, but have their own auth and errors.
+        fragment['paths'] = {path: item for path, item in fragment['paths'].items() if is_public_contract_path(path)}
+        fragment['components'] = {
+            'schemas': {
+                name: fragment['components']['schemas'][name]
+                for name in ('GoalHistoryEntryResponse', 'UpdateGoalRequest')
+            }
+        }
     served = {
         (method.lower(), route.path)
         for route in app.routes
@@ -1085,6 +1094,7 @@ def _merge_go_app_client_fragment(app, schema: dict[str, Any]) -> None:
                 raise OpenAPIContractError(
                     f'{kind} component {name} differs between FastAPI and {GO_APP_CLIENT_FRAGMENT_PATH.name}'
                 )
+    return set(documented_route_keys(fragment))
 
 
 def build_openapi(app, surface: str, *, include_go_fragment: bool = False) -> dict[str, Any]:
@@ -1113,7 +1123,10 @@ def build_openapi(app, surface: str, *, include_go_fragment: bool = False) -> di
         contact=OPENAPI_CONTACT,
         license_info=OPENAPI_LICENSE,
     )
+    go_routes = set()
     if surface == 'public':
+        if include_go_fragment:
+            go_routes = _merge_go_app_client_fragment(app, schema, public=True)
         _normalize_bearer_security(schema)
     elif surface in {'app-client', 'dream'}:
         _normalize_app_client_security(schema)
@@ -1122,9 +1135,9 @@ def build_openapi(app, surface: str, *, include_go_fragment: bool = False) -> di
     _normalize_component_names(schema)
     if surface == 'app-client':
         _publish_negotiated_plan_identity(schema)
-    if include_go_fragment:
-        _merge_go_app_client_fragment(app, schema)
-    validate_contract(app, schema, surface)
+        if include_go_fragment:
+            _merge_go_app_client_fragment(app, schema)
+    validate_contract(app, schema, surface, go_routes=go_routes)
     return schema
 
 
@@ -1157,11 +1170,11 @@ def assert_unique_operation_ids(schema: dict[str, Any]) -> None:
         raise OpenAPIContractError('\n'.join(details))
 
 
-def assert_route_inventory(app, schema: dict[str, Any]) -> None:
+def assert_route_inventory(app, schema: dict[str, Any], *, go_routes=()) -> None:
     audited_routes = [
         route for route in app.routes if isinstance(route, APIRoute) and is_audited_public_path(route.path)
     ]
-    expected = set(iter_route_keys(audited_routes))
+    expected = set(iter_route_keys(audited_routes)).union(go_routes)
     documented = set(documented_route_keys(schema))
     allowlisted = set(UNDOCUMENTED_PUBLIC_ROUTES)
 
@@ -1174,7 +1187,9 @@ def assert_route_inventory(app, schema: dict[str, Any]) -> None:
         if missing:
             parts.append('public routes missing from OpenAPI: ' + ', '.join(f'{m} {p}' for m, p in missing))
         if extra:
-            parts.append('OpenAPI routes not present in FastAPI app: ' + ', '.join(f'{m} {p}' for m, p in extra))
+            parts.append(
+                'OpenAPI routes not present in FastAPI app or Go fragment: ' + ', '.join(f'{m} {p}' for m, p in extra)
+            )
         if stale_allowlist:
             parts.append(
                 'stale undocumented route allowlist entries: ' + ', '.join(f'{m} {p}' for m, p in stale_allowlist)
@@ -1182,12 +1197,12 @@ def assert_route_inventory(app, schema: dict[str, Any]) -> None:
         raise OpenAPIContractError('\n'.join(parts))
 
 
-def validate_contract(app, schema: dict[str, Any], surface: str = 'public') -> None:
+def validate_contract(app, schema: dict[str, Any], surface: str = 'public', *, go_routes=()) -> None:
     if schema.get('openapi') != '3.1.0':
         raise OpenAPIContractError(f"expected OpenAPI 3.1.0, got {schema.get('openapi')!r}")
     assert_unique_operation_ids(schema)
     if surface == 'public':
-        assert_route_inventory(app, schema)
+        assert_route_inventory(app, schema, go_routes=go_routes)
         for path in schema.get('paths', {}):
             if not is_public_contract_path(path):
                 raise OpenAPIContractError(f'non-public route leaked into public OpenAPI: {path}')

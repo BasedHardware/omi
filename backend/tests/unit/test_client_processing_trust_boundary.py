@@ -500,7 +500,6 @@ PINNED_CONVERSATION_DUMPS: FrozenSet[DumpSite] = frozenset(
         DumpSite('utils/app_integrations.py', '_delivery_payload', 'conversation_to_dict'),
         DumpSite('utils/webhooks.py', '_build_conversation_webhook_payload_sync', 'conversation_to_dict'),
         DumpSite('utils/memory/developer_memory_list.py', '_validated_memories', 'model_dump'),
-        DumpSite('utils/goals_response.py', 'list_developer_goals', 'model_dump'),
         # Blank-session retry identity only: the request dump has an explicit
         # field allowlist and feeds a hash, never a client or intelligence view.
         DumpSite('routers/developer.py', '_derived_client_session_id', 'model_dump'),
@@ -511,7 +510,6 @@ PINNED_CONVERSATION_DUMPS: FrozenSet[DumpSite] = frozenset(
         # serialization derives the digest only; it is not persisted or sent
         # to an intelligence consumer.
         DumpSite('routers/developer.py', '_derived_client_session_id', 'model_dump'),
-        DumpSite('routers/developer.py', 'update_goal', 'model_dump'),
         # FolderEntity serialization for the Developer API folder response;
         # this path neither reads a Conversation nor feeds intelligence.
         DumpSite('routers/developer.py', 'get_user_folders', 'model_dump'),

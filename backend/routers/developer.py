@@ -47,12 +47,12 @@ from database.firestore_read_metrics import FirestoreReadSite
 
 from models.calendar_context import DevCalendarMeetingContext
 from models.folder import Folder
-from models.goal import GoalHistoryEntryResponse, GoalMetric
+from models.goal import GoalMetric
 from models.daily_summary import DailySummariesResponse, DailySummaryResponse
 from utils.daily_summary_validation import DailySummaryUnavailable, read_daily_summary_page, require_daily_summary
 from utils.client_device import resolve_client_device_from_request
 from utils.product_metrics import extract_app_build, extract_client_kind, record_product_event
-from utils.goals_response import list_developer_goals, normalize_goal_history_entry, normalize_goal_response
+from utils.goals_response import normalize_goal_response
 from models.memories import MemoryCategory, Memory, MemoryDB
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.free_tier_processing_policy import client_summaries_at_cap_enabled
@@ -94,7 +94,6 @@ from dependencies import (
     get_developer_memory_default_memory_create_context,
     get_uid_with_action_items_read,
     get_uid_with_action_items_write,
-    get_uid_with_goals_read,
     get_uid_with_goals_write,
 )
 from utils.apps import update_personas_async
@@ -3171,42 +3170,6 @@ class CreateGoalRequest(BaseModel):
     unit: Optional[str] = Field(default=None, description="Unit label (e.g., 'users', 'points')")
 
 
-class UpdateGoalRequest(BaseModel):
-    model_config = ConfigDict(title='UpdateGoalRequest', allow_inf_nan=False)
-
-    title: Optional[str] = Field(default=None, description="New title", min_length=1, max_length=500)
-    desired_outcome: Optional[str] = Field(default=None, max_length=2000)
-    why_it_matters: Optional[str] = Field(default=None, max_length=2000)
-    success_criteria: Optional[List[str]] = Field(default=None, max_length=20)
-    horizon_at: Optional[datetime] = None
-    target_value: Optional[float] = Field(default=None, description="New target value")
-    current_value: Optional[float] = Field(default=None, description="New progress value")
-    min_value: Optional[float] = Field(default=None, description="New minimum value")
-    max_value: Optional[float] = Field(default=None, description="New maximum value")
-    unit: Optional[str] = Field(default=None, description="New unit label")
-
-    @field_validator('title', 'desired_outcome')
-    @classmethod
-    def required_text_cannot_be_null_or_blank(cls, value: Optional[str]) -> str:
-        if value is None or not value.strip():
-            raise ValueError('required goal text cannot be null or blank')
-        return value.strip()
-
-    @field_validator('success_criteria')
-    @classmethod
-    def success_criteria_cannot_be_null(cls, value: Optional[List[str]]) -> List[str]:
-        if value is None:
-            raise ValueError('success_criteria cannot be null; use an empty list to clear it')
-        return value
-
-    @field_validator('target_value', 'current_value')
-    @classmethod
-    def required_metric_values_cannot_be_null(cls, value: Optional[float]) -> float:
-        if value is None:
-            raise ValueError('metric value cannot be null')
-        return value
-
-
 def _serialize_goal_datetimes(goal: dict) -> dict:
     """Convert datetime objects to ISO strings for JSON serialization."""
     goal = normalize_goal_response(goal)
@@ -3215,64 +3178,6 @@ def _serialize_goal_datetimes(goal: dict) -> dict:
     if 'updated_at' in goal and hasattr(goal['updated_at'], 'isoformat'):
         goal['updated_at'] = goal['updated_at'].isoformat()
     return goal
-
-
-@router.get("/v1/dev/user/goals", tags=["Goals"], response_model=List[GoalResponse], operation_id="listGoals")
-def get_goals(
-    uid: str = Depends(get_uid_with_goals_read),
-    limit: int = 10,
-    include_inactive: bool = False,
-):
-    """
-    Get user goals.
-
-    - **limit**: Maximum number of goals to return
-    - **include_inactive**: If True, includes inactive/completed goals
-    """
-    # Clamp pagination so a negative value cannot reach Firestore (which raises -> HTTP 500) and an
-    # oversized limit cannot stream the whole collection. Mirrors the GET /v3/memories hardening.
-    limit = max(1, min(limit, 1000))
-    return list_developer_goals(
-        uid,
-        limit=limit,
-        include_inactive=include_inactive,
-        goals_db=goals_db,
-        response_model=GoalResponse,
-        logger=logger,
-    )
-
-
-@router.get("/v1/dev/user/goals/{goal_id}", tags=["Goals"], response_model=GoalResponse, operation_id="getGoal")
-def get_goal(
-    goal_id: str,
-    uid: str = Depends(get_uid_with_goals_read),
-    auth: ApiKeyAuth = Depends(get_api_key_auth),
-    request: Request = None,
-):
-    """
-    Get a single goal by ID.
-
-    - **goal_id**: The ID of the goal to retrieve
-    """
-    negative_key = polling_cache.negative_key(request, uid, auth, goal_id)
-    if negative_key and polling_cache.missing(external_lists._redis(), negative_key):
-        raise HTTPException(404, detail='Goal not found', headers={'X-Omi-List-Cache': 'negative; max-age=10'})
-    if negative_key:
-        try:
-            goal = goals_db.get_goal_by_id(uid, goal_id)
-        except (AttributeError, TypeError, ValueError):
-            goal = None  # List projection also hides corrupt rows; never cache them as absent.
-        else:
-            if goal is None:
-                polling_cache.remember_missing(external_lists._redis(), negative_key)
-    else:
-        goals = goals_db.get_all_goals(uid, include_inactive=True)
-        goal = next((g for g in goals if g.get('id') == goal_id), None)
-
-    if not goal:
-        raise HTTPException(status_code=404, detail="Goal not found")
-
-    return _serialize_goal_datetimes(goal)
 
 
 @router.post("/v1/dev/user/goals", tags=["Goals"], response_model=GoalResponse, operation_id="createGoal")
@@ -3313,85 +3218,6 @@ def create_goal(
 
     created_goal = goals_db.create_goal(uid, goal_data)
     return _serialize_goal_datetimes(created_goal)
-
-
-@router.patch("/v1/dev/user/goals/{goal_id}", tags=["Goals"], response_model=GoalResponse, operation_id="updateGoal")
-def update_goal(
-    goal_id: str,
-    request: UpdateGoalRequest,
-    uid: str = Depends(get_uid_with_goals_write),
-):
-    """
-    Update a goal.
-
-    - **goal_id**: The ID of the goal to update
-    - **title**: New title (optional)
-    - **target_value**: New target value (optional)
-    - **current_value**: New progress value (optional)
-    - **min_value**: New minimum value (optional)
-    - **max_value**: New maximum value (optional)
-    - **unit**: New unit label (optional)
-    """
-    update_data = request.model_dump(exclude_unset=True)
-
-    if not update_data:
-        raise HTTPException(status_code=422, detail="At least one field must be provided")
-
-    if 'title' in update_data and update_data['title']:
-        update_data['title'] = update_data['title'].strip()
-
-    updated_goal = goals_db.update_goal(uid, goal_id, update_data)
-
-    if not updated_goal:
-        raise HTTPException(status_code=404, detail="Goal not found")
-
-    return _serialize_goal_datetimes(updated_goal)
-
-
-@router.patch(
-    "/v1/dev/user/goals/{goal_id}/progress",
-    tags=["Goals"],
-    response_model=GoalResponse,
-    operation_id="updateGoalProgress",
-)
-def update_goal_progress(
-    goal_id: str,
-    current_value: float = Query(..., description="New progress value", allow_inf_nan=False),
-    uid: str = Depends(get_uid_with_goals_write),
-):
-    """
-    Update the progress value of a goal.
-
-    - **goal_id**: The ID of the goal to update
-    - **current_value**: New progress value (query parameter)
-    """
-    updated_goal = goals_db.update_goal_progress(uid, goal_id, current_value)
-
-    if not updated_goal:
-        raise HTTPException(status_code=404, detail="Goal not found")
-
-    return _serialize_goal_datetimes(updated_goal)
-
-
-@router.get(
-    "/v1/dev/user/goals/{goal_id}/history",
-    tags=["Goals"],
-    operation_id="listGoalHistory",
-    response_model=List[GoalHistoryEntryResponse],
-)
-def get_goal_history(
-    goal_id: str,
-    days: HistoryDays = 30,
-    uid: str = Depends(get_uid_with_goals_read),
-) -> List[dict]:
-    """
-    Get progress history for a goal.
-
-    - **goal_id**: The ID of the goal
-    - **days**: Number of days of history to return (max 365, default 30)
-    """
-    history = goals_db.get_goal_history(uid, goal_id, days)
-    return [normalize_goal_history_entry(entry) for entry in history]
 
 
 @router.delete(

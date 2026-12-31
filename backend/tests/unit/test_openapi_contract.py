@@ -56,6 +56,21 @@ def test_public_openapi_filters_to_developer_contract():
     assert schema['paths']['/v1/dev/example']['get']['responses']['401'] == {'$ref': '#/components/responses/Error401'}
 
 
+def test_public_export_merges_only_developer_operations_and_applies_developer_auth():
+    app = _make_app()
+    app.add_api_route('/v1/dev/user/goals', lambda: None, methods=['POST'], operation_id='createGoal')
+    schema = export_openapi.build_openapi(app, 'public', include_go_fragment=True)
+
+    assert all(path.startswith('/v1/dev/') for path in schema['paths'])
+    goals = schema['paths']['/v1/dev/user/goals']
+    assert goals['post']['operationId'] == 'createGoal'
+    assert goals['get']['operationId'] == 'listGoals'
+    assert goals['get']['security'] == [{'developerApiKey': []}]
+    assert goals['get']['responses']['403'] == {'$ref': '#/components/responses/Error403'}
+    assert {'GoalHistoryEntryResponse', 'UpdateGoalRequest'} <= schema['components']['schemas'].keys()
+    assert 'UserProfileResponse' not in schema['components']['schemas']
+
+
 def test_recording_speaker_routes_stay_first_party_like_single_conversation_assignments(monkeypatch):
     app = FastAPI()
     routes = {

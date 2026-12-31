@@ -5,8 +5,7 @@ route built ``request.desired_outcome or request.title.strip()`` (routers/develo
 ``create_goal``), so a whitespace-only value such as ``"   "`` is truthy and skipped the fallback.
 The store's payload builder then strips it to ``""`` and raises
 ``ValueError('goal title and desired_outcome are required')`` (database/goals.py,
-``_new_goal_payload``), which nothing catches: HTTP 500. The PATCH route already treats blank
-``desired_outcome`` as invalid input (``UpdateGoalRequest``), and the store's own
+``_new_goal_payload``), which nothing catches: HTTP 500. The store's own
 ``desired_outcome or title`` shows the intended fallback, so a blank value now falls back to the
 title before it reaches the store.
 """

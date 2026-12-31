@@ -1171,7 +1171,6 @@ tests/unit/test_batch_pipeline_stalled_fresh_regression.py	2.3
 tests/unit/test_sync_live_speech_dedupe.py	2.3
 tests/unit/test_client_journey_foundation.py	2.3
 tests/unit/test_mcp_oauth_discovery.py	2.3
-tests/unit/test_dev_goals_response_compat.py	2.3
 tests/unit/test_batch_provider_merge_membership.py	2.3
 tests/unit/test_batch_projection_recording_privacy_target.py	2.3
 tests/unit/test_action_item_refresh.py	2.3

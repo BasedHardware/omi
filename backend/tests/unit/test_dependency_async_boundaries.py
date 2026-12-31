@@ -298,7 +298,6 @@ def test_all_api_key_scope_dependencies_route_rate_limits_through_the_critical_e
                 dependencies.Scopes.MEMORIES_WRITE,
                 dependencies.Scopes.ACTION_ITEMS_READ,
                 dependencies.Scopes.ACTION_ITEMS_WRITE,
-                dependencies.Scopes.GOALS_READ,
                 dependencies.Scopes.GOALS_WRITE,
             ],
             app_id='app-1',
@@ -317,7 +316,6 @@ def test_all_api_key_scope_dependencies_route_rate_limits_through_the_critical_e
             assert await dependencies.get_auth_with_conversations_write(auth) is auth
             assert await dependencies.get_auth_with_action_items_read(auth) is auth
             assert await dependencies.get_auth_with_action_items_write(auth) is auth
-            assert await dependencies.get_auth_with_goals_read(auth) is auth
             assert await dependencies.get_auth_with_goals_write(auth) is auth
 
             read_context = await dependencies.get_developer_memory_default_memory_read_context(auth)
@@ -344,7 +342,6 @@ def test_all_api_key_scope_dependencies_route_rate_limits_through_the_critical_e
             'dev:conversations',
             'dev:action_items_read',
             'dev:action_items_write',
-            'dev:goals_read',
             'dev:goals_write',
             'dev:memories_read',
             'dev:memories',
