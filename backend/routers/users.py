@@ -38,7 +38,7 @@ from database import (
     users as users_db,
 )
 import database.device_pairing_state as device_pairing_state_db
-from database.account_deletion_marker import account_deletion_blocks_user_work
+from utils.other.firestore_transient import is_firestore_transient
 from omi_logging import trace_context
 from database._client import get_customer_firestore_client
 from database.firestore_read_origin import read_origin
@@ -58,6 +58,7 @@ from database.conversations import get_in_progress_conversation, get_conversatio
 from database.redis_db import (
     cache_user_geolocation,
     get_cached_user_geolocation,
+    refresh_user_geolocation_ttl,
     set_user_webhook_db,
     set_user_webhook_url_only_db,
     get_user_webhook_db,
@@ -70,7 +71,6 @@ from database.redis_db import (
     get_generic_cache,
     release_generic_cache,
     set_generic_cache,
-    get_daily_summary_uid,
     store_daily_summary_to_uid,
     remove_daily_summary_to_uid,
 )
@@ -128,8 +128,6 @@ from models.users import (
     PlanType,
     PricingOption,
     PhoneCallQuota,
-    LocationContextConsentResponse,
-    LocationContextConsentUpdate,
 )
 from utils.phone_calls import get_quota_snapshot as get_phone_call_quota_snapshot
 from utils.default_summary_template import DEFAULT_SUMMARY_APP_ID, default_summary_app
@@ -302,13 +300,6 @@ class UserLanguageUpdateResponse(UserStatusResponse):
 class MemorySummaryRatingResponse(BaseModel):
     has_rating: bool
     rating: Optional[int] = None
-
-
-def _location_context_consent_response(consent) -> LocationContextConsentResponse:
-    return LocationContextConsentResponse(
-        enabled=bool(consent and consent.is_active()),
-        expires_at=consent.expires_at if consent and consent.is_active() else None,
-    )
 
 
 class DailySummaryTestResponse(UserStatusResponse):
@@ -500,6 +491,8 @@ async def run_conversation_batch_purge(
     try:
         outcome = await run_blocking(erasure_executor, run, job_id, generation)
     except Exception as e:
+        if is_firestore_transient(e):
+            return retry_response(RetryReason.DEPENDENCY_WARMING)
         # The obligation stays durable; the queue retries and the reconciler redrives.
         logger.warning(
             f'conversation_batch_purge handler: attempt {retry_count + 1} failed kind={kind} job={job_id} '
@@ -532,6 +525,7 @@ def set_user_geolocation(geolocation: GeolocationInput, uid: str = Depends(auth.
 
             # Only update if location has changed up to 4 decimal places
             if last_lat == new_lat and last_lon == new_lon:
+                refresh_user_geolocation_ttl(uid)
                 return {'status': 'ok', 'message': 'Location not changed significantly.'}
 
             cache_user_geolocation(uid, validated_geolocation.model_dump())
@@ -1035,9 +1029,7 @@ def set_chat_message_analytics(
     return {'status': 'ok'}
 
 
-# ***************************************
-# ************* Language ****************
-# ***************************************
+# Language
 
 
 class SetUserLanguageRequest(BaseModel):
@@ -1050,8 +1042,10 @@ def set_user_language(data: SetUserLanguageRequest, uid: str = Depends(auth.get_
     language = normalize_user_language(data.language)
     if not language:
         raise HTTPException(status_code=400, detail="A supported language code is required")
+    single_language_mode = not supports_live_multilingual_mode(language) or (
+        language != 'multi' and bool(get_user_transcription_preferences(uid).get('single_language_mode'))
+    )
     set_user_language_preference(uid, language)
-    single_language_mode = not supports_live_multilingual_mode(language)
     set_user_transcription_preferences(uid, single_language_mode=single_language_mode)
     return {'status': 'ok', 'single_language_mode': single_language_mode}
 
@@ -1256,15 +1250,6 @@ def set_training_data_opt_in_status(enable_cloud_sync: bool = False, uid: str = 
     send_training_data_submitted_notification(uid)
 
     return {'status': 'ok', 'message': 'Your request has been submitted for review. We will let you know soon.'}
-
-
-@router.put('/v1/users/location-context-consent', tags=['v1'], response_model=LocationContextConsentResponse)
-def set_location_context_consent(update: LocationContextConsentUpdate, uid: str = Depends(auth.get_current_user_uid)):
-    """Grant, renew, or revoke city-only location context for interactive chat."""
-    if update.enabled and not update.disclosure_accepted:
-        raise HTTPException(status_code=422, detail='location context requires accepting the provider disclosure')
-    consent = users_db.set_user_location_context_consent(uid, enabled=update.enabled)
-    return _location_context_consent_response(consent)
 
 
 # **************************************
@@ -2537,47 +2522,6 @@ def regenerate_daily_summary(
         raise HTTPException(status_code=503, detail='Daily recap data is temporarily unavailable') from None
 
 
-@router.get('/v1/daily-summaries/{summary_id}/shared', tags=['v1'], response_model=DailySummaryResponse)
-def get_shared_daily_summary(summary_id: str):
-    """
-    Public endpoint to retrieve a daily summary for sharing. No auth required.
-    """
-    uid = get_daily_summary_uid(summary_id)
-    if not uid:
-        raise HTTPException(status_code=404, detail='Daily summary not found')
-
-    try:
-        if account_deletion_blocks_user_work(uid):
-            raise HTTPException(status_code=404, detail='Daily summary not found')
-        summary = daily_summaries_db.get_daily_summary(uid, summary_id, public=True)
-    except HTTPException:
-        raise
-    except Exception as exc:
-        raise HTTPException(status_code=503, detail='Daily summary unavailable') from exc
-
-    if not summary or summary.get('visibility') != 'shared':
-        raise HTTPException(status_code=404, detail='Daily summary not found')
-
-    _PUBLIC_FIELDS = {
-        'id',
-        'date',
-        'headline',
-        'overview',
-        'day_emoji',
-        'stats',
-        'highlights',
-        'action_items',
-        'decisions_made',
-        'knowledge_nuggets',
-    }
-    try:
-        return require_daily_summary(
-            recap_window.public_projection(summary, _PUBLIC_FIELDS), uid=uid, operation='shared'
-        )
-    except DailySummaryUnavailable:
-        raise HTTPException(status_code=404, detail='Daily summary not found') from None
-
-
 # ***********************************
 # *** Mentor Notification Settings ***
 # ***********************************
@@ -2647,7 +2591,9 @@ def export_all_user_data(
             description=(
                 'Stream the export lazily instead of spooling it server-side before headers. '
                 'When true, clients MUST verify the body ends with the "export_complete": true '
-                'completion suffix; a truncated body is a failed export even after HTTP 200.'
+                'completion suffix; a truncated body is a failed export even after HTTP 200. '
+                'If conversation visibility cannot be verified, retry the entire export. '
+                'Streaming returns export_complete=false with a retryable error, and eager export returns HTTP 503.'
             )
         ),
     ] = False,
@@ -2660,20 +2606,20 @@ def export_all_user_data(
     }
     if stream:
         headers['X-Accel-Buffering'] = 'no'
+    # Eager construction validates the full export before committing HTTP 200.
+    try:
         return DataExportStreamingResponse(
             uid,
-            iterator_factory=iter_user_data_export_streaming,
+            iterator_factory=iter_user_data_export_streaming if stream else iter_user_data_export,
             media_type='application/json',
             headers=headers,
         )
-    # Iterator construction eagerly validates and spools the complete export,
-    # including retained image bytes, before HTTP 200 and headers are committed.
-    return DataExportStreamingResponse(
-        uid,
-        iterator_factory=iter_user_data_export,
-        media_type='application/json',
-        headers=headers,
-    )
+    except ConversationMarkersUnavailable as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={'code': 'conversation_markers_unavailable', 'retryable': True},
+            headers={'Retry-After': '5', 'Cache-Control': 'private, no-store'},
+        ) from exc
 
 
 # ============================================================================

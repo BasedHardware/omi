@@ -187,3 +187,22 @@ def test_memory_firestore_indexes_are_checked_in_for_unified_memory_store():
             ("__name__", "DESCENDING"),
         ),
     ) in signatures
+
+
+def test_recording_import_status_and_finish_window_has_a_group_index():
+    from database.firestore_index_registry import INDEX_REQUIREMENTS
+
+    # workerd recordingImportScan expands the status IN into two equality scans.
+    expected = (
+        'conversations',
+        'COLLECTION_GROUP',
+        tuple((key, 'ASCENDING') for key in ('status', 'finished_at', '__name__')),
+    )
+    assert expected in {
+        (index.collection_group, index.query_scope, tuple((field.field_path, field.order) for field in index.fields))
+        for index in INDEX_REQUIREMENTS
+    }
+    root = Path(__file__).resolve().parents[3]
+    assert expected in {
+        _index_signature(index) for index in json.loads((root / 'firestore.indexes.json').read_text())['indexes']
+    }

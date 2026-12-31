@@ -1,0 +1,23 @@
+{
+  "cases": [
+    {
+      "id": "wave9-tsp-activity-list",
+      "sha256": "eee6c73aa6b4f578013ba861bbf539efa45adedcd32dad2f4533eef082e25cde"
+    },
+    {
+      "id": "wave9-tsp-activity-sync",
+      "sha256": "086d24fbe0fb786d021b271768dc4010b49d8bfa1e4ad03922053bcb82afd55f"
+    }
+  ],
+  "python": {
+    "commit": "7fea2a650a9eb96daeb398bffd43cc82e1911d87",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/screen_activity.py": "0afa836dc73befcadfd3941f7e9db716208b95f9bab748be64178b761286f1df",
+    "backend/routers/desktop_screen_crisp.py": "838dd3bb9712b289062b7746dfe1ca39c2cb4e251bc7cedf9c8bc0ba060438e8",
+    "backend/routers/focus_sessions.py": "1d6ef90cc686895f06bba40a40ef3f8b24695df0877ef3a49615b77d9330e300"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave9-tsp-activity"
+}

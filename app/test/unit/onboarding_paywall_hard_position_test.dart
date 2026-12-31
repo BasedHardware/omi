@@ -15,8 +15,9 @@ import 'package:omi/services/experiments/onboarding_trial_paywall_placement.dart
 // The hard/soft, start/end test on the phone: what the server said is kept for the run, a hard
 // paywall holds only while the server keeps confirming it, and the exposure is one event per arm.
 
-const _hardEnd = OnboardingPaywallPlan(arm: 'hard_end', atEnd: true, dismissible: false);
-const _softStart = OnboardingPaywallPlan(arm: 'soft_start', atEnd: false, dismissible: true);
+const _hardEnd = OnboardingPaywallPlan(arm: 'hard_end', position: OnboardingPaywallPosition.end, dismissible: false);
+const _softStart =
+    OnboardingPaywallPlan(arm: 'soft_start', position: OnboardingPaywallPosition.start, dismissible: true);
 
 Future<void> _relaunch() async {
   final prefs = await SharedPreferences.getInstance();
@@ -51,9 +52,21 @@ void main() {
   group('what the server says', () {
     test('position and dismissible decide; the arm is only a name', () {
       final arms = armsOf('{"hard_position": "late_lock", "paywall_position": "end", "paywall_dismissible": false}');
-      expect(arms.hardPosition, const OnboardingPaywallPlan(arm: 'late_lock', atEnd: true, dismissible: false));
+      expect(arms.hardPosition,
+          const OnboardingPaywallPlan(arm: 'late_lock', position: OnboardingPaywallPosition.end, dismissible: false));
       expect(arms.placement, isNull);
       expect(arms.trialTerms, isNull);
+    });
+
+    test('after_connect survives a relaunch and keeps the exact server variant', () {
+      final plan = armsOf(
+        '{"hard_position":"hard_after_connect","paywall_position":"after_connect","paywall_dismissible":false}',
+      ).hardPosition!;
+      expect(plan.position, OnboardingPaywallPosition.afterConnect);
+      expect(plan.dismissible, isFalse);
+      expect(plan.encode(), 'hard_after_connect|after_connect|hard');
+      expect(OnboardingPaywallPlan.decode(plan.encode()), plan);
+      expect(OnboardingPaywallHardPosition.exposureVariant(plan.arm), 'hard_after_connect');
     });
 
     test('an answer without all three fields, or with a position this build does not know, is no plan', () {
@@ -71,7 +84,7 @@ void main() {
       for (final plan in [
         _hardEnd,
         _softStart,
-        const OnboardingPaywallPlan(arm: 'x1', atEnd: true, dismissible: true)
+        const OnboardingPaywallPlan(arm: 'x1', position: OnboardingPaywallPosition.end, dismissible: true)
       ]) {
         expect(OnboardingPaywallPlan.decode(plan.encode()), plan);
       }
@@ -184,7 +197,8 @@ void main() {
       expect(await ask(const OnboardingPaywallArms(hardPosition: _softStart)), isFalse);
       expect(
           await ask(const OnboardingPaywallArms(
-              hardPosition: OnboardingPaywallPlan(arm: 'hard_end', atEnd: true, dismissible: true))),
+              hardPosition:
+                  OnboardingPaywallPlan(arm: 'hard_end', position: OnboardingPaywallPosition.end, dismissible: true))),
           isFalse);
       expect(await ask(const OnboardingPaywallArms(hardPosition: _hardEnd), arm: 'hard_start'), isFalse);
     });

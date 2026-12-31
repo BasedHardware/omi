@@ -2118,3 +2118,63 @@ def test_nonoverlap_decoded_evidence_equals_legacy_alignment(lane):
         for w in assign_words(lane.payload['words'], turns)
     ]
     assert decoded_unit_words(lane, segments) == legacy
+
+
+@pytest.mark.parametrize('origin', ['go', 'python', 'unknown'])
+@pytest.mark.parametrize('split', [False, True])
+@pytest.mark.parametrize('outcome', ['match', 'text_mismatch', 'timing_or_placement_failure'])
+def test_line_checks_before_commit(lane, monkeypatch, origin, split, outcome):
+    # Stop at the decoder. Even a refused line with no output words and no commit counts once per check.
+    counter = batch.Counter('test_line_checks', 'Checks', ['origin', 'split', 'outcome'], registry=None)
+    monkeypatch.setattr(batch, 'LINE_CHECKS', counter)
+    unit = 'unit-a'
+    item = lane.items[unit]
+    if origin == 'go':
+        item = batch.go_units.GoUnit(**vars(item))
+        monkeypatch.setattr(batch.go_units.Results, 'take', lambda self, key: lane.payload)
+        monkeypatch.setattr(
+            batch.go_units, 'fetch_audio', lambda artifacts, ref, budget: artifacts.fetch_audio(ref, read_budget=budget)
+        )
+    elif origin == 'unknown':
+
+        class OtherItem(WorkItem):
+            pass
+
+        item = OtherItem(**vars(item))
+    refs = {unit: (item, 'gs://fake/result#1', lane.binding, ProjectionPolicy())}
+    line = lane.conversation.transcript_segments[0]
+    if split:
+        second = line.model_copy(deep=True)
+        second.id = batch.splitting.split_segment_id(line.id, 1)
+        line.text, second.text = line.text.split(maxsplit=1)
+        lane.conversation.transcript_segments.insert(1, second)
+    if outcome == 'text_mismatch':
+        line.text = 'Changed.'
+    if outcome == 'timing_or_placement_failure':
+        if split:
+            # Same surface text, but a provider word straddles the split.
+            lane.payload['words'] = [{'word': 'Hello there.', 'timestamp': [0.2, 5.8]}]
+        else:
+            lane.payload['words'] = [{'word': 'Hello there.', 'timestamp': [2, 2]}]
+
+    for expected in (1, 2):
+        deadline = time.monotonic() + 60
+        diagnostics = {}
+        decoded = batch.decode_unit_evidence(
+            UID,
+            lane.conversation,
+            refs,
+            object(),
+            lane.artifacts,
+            batch.ArtifactReadBudget(deadline, 1024 * 1024, 2),
+            deadline,
+            diagnostics,
+            batch.UnitFailureContext(),
+        )
+        [(_, _, words, _)] = list(decoded)
+        assert bool(words) == (outcome == 'match')
+        assert len(diagnostics) == (0 if outcome == 'match' else 2 if split else 1)
+        samples = [sample for sample in counter.collect()[0].samples if sample.name.endswith('_total')]
+        assert [(sample.labels, sample.value) for sample in samples] == [
+            ({'origin': origin, 'split': 'yes' if split else 'no', 'outcome': outcome}, expected)
+        ]

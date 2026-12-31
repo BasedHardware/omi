@@ -6,6 +6,8 @@ from dataclasses import dataclass, field
 import threading
 import time
 
+from config.sync_status import status_read_deadline_seconds
+
 
 class ArtifactReadLimit(RuntimeError):
     pass
@@ -54,6 +56,13 @@ class ArtifactReadBudget:
     def release_reserved(self, size: int) -> None:
         with self._lock:
             self.downloaded_bytes -= size
+
+
+def make_status_read_budget(start: float | None) -> ArtifactReadBudget | None:
+    seconds = status_read_deadline_seconds()
+    if seconds == 0:
+        return None
+    return ArtifactReadBudget((start if start is not None else time.monotonic()) + seconds, 0, 0)
 
 
 # One HTTP poll can cross several transactions (duplicate witness, coalesced

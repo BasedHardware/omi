@@ -28,6 +28,7 @@ on:
           - diarizer
           - diarizer-batch
           - batch-pipeline-worker
+          - batch-pipeline-worker-cohere
       release_version:
         description: 'Release version (optional)'
         required: false
@@ -464,6 +465,9 @@ jobs:
           RELEASE_VERSION: ${{ inputs.release_version }}
         run: |
           set -euo pipefail
+          if [[ "$SERVICE" == batch-pipeline-worker-cohere ]]; then
+            [[ "$MODE" == standard && "$PRESERVE_LIVE" != true && "$DRY_RUN" != true && -z "$CANDIDATE_DIGEST$ROLLBACK_RECEIPT" ]] || exit 1
+          fi
           # Never infer a revision from rollout history. An omitted digest must be
           # pinned by the receipt and pass the same validation as an explicit one.
           if [[ -n "$ROLLBACK_RECEIPT" ]]; then
@@ -635,6 +639,12 @@ jobs:
               values_file="backend/charts/diarizer/${DEPLOY_ENV}_omi_diarizer_values.yaml"
               values_overlay="backend/charts/diarizer/${DEPLOY_ENV}_omi_diarizer_batch_values.yaml"
               ;;
+            batch-pipeline-worker-cohere)
+              image_name=batch-pipeline-worker-cohere
+              dockerfile=backend/diarizer/Dockerfile.batch-pipeline-cohere
+              chart=backend/charts/batch-pipeline-worker
+              values_file="backend/charts/batch-pipeline-worker/${DEPLOY_ENV}_omi_batch-pipeline-worker_cohere_values.yaml"
+              ;;
             batch-pipeline-worker)
               image_name=batch-pipeline-worker
               dockerfile=backend/diarizer/Dockerfile.batch-pipeline
@@ -690,6 +700,30 @@ jobs:
       - run: gcloud auth configure-docker
         if: inputs.mode != 'worker-depth-only' && inputs.mode != 'worker-env-primary'
 
+      # The ASR base and final worker share a GPU in one container. Build both from this checkout.
+      - name: Publish pinned Cohere graph server base
+        id: cohere
+        if: env.SERVICE == 'batch-pipeline-worker-cohere' && inputs.mode != 'worker-depth-only' && inputs.mode != 'worker-env-primary' && inputs.mode != 'worker-t4-repin' && github.event.inputs.image_digest == '' && inputs.worker_rollback_receipt == '' && needs.batch-worker-provenance.result == 'skipped' && inputs.worker_dry_run != true
+        env:
+          REPOSITORY: ${{ steps.target.outputs.image_repository }}-vllm
+          DEV_WORKERD: ${{ vars.COHERE_DEV_WORKERD_URL }}
+          DEPLOY_ENV: ${{ vars.ENV }}
+        run: |
+          set -euo pipefail
+          if [[ "$DEPLOY_ENV" == dev ]]; then
+            [[ "$DEV_WORKERD" =~ ^https://[a-zA-Z0-9.-]+$ ]] || { echo "Set COHERE_DEV_WORKERD_URL to the dev intake origin"; exit 1; }
+          fi
+          image="$REPOSITORY:${{ steps.vars.outputs.short_sha }}"
+          docker build -t "$image" -f backend/diarizer/Dockerfile.batch-pipeline-cohere-vllm \
+            --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
+            --label "omi.release.tree=$(git rev-parse 'HEAD^{tree}')" .
+          docker run --rm --network none "$image" python3 -m diarizer.cohere2_vllm_server --check
+          docker push "$image"
+          digest="$(gcloud container images describe "$image" --format='value(image_summary.digest)')"
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image" | grep -Fx "$REPOSITORY@$digest"
+          echo "base=$REPOSITORY@$digest" >> "$GITHUB_OUTPUT"
+
       # Production batch-pipeline-worker builds happen in batch-worker-provenance, where the
       # attestations write token is scoped. Every other service and development run builds here.
       - name: Build and Push Docker image
@@ -698,6 +732,7 @@ jobs:
         env:
           IMAGE_REPOSITORY: ${{ steps.target.outputs.image_repository }}
           DOCKERFILE: ${{ steps.target.outputs.dockerfile }}
+          COHERE_SERVER_IMAGE: ${{ steps.cohere.outputs.base }}
           MODE: ${{ inputs.mode }}
           SOURCE_SHA: ${{ steps.vars.outputs.source_sha }}
         run: |
@@ -707,18 +742,25 @@ jobs:
             image="${IMAGE_REPOSITORY}:${SOURCE_SHA}"
           fi
           # B7: every image names its source commit and tree, so a digest can be promoted by tree equality.
-          docker build -t "$image" -f "$DOCKERFILE" \
+          build_args=()
+          if [[ "$SERVICE" == batch-pipeline-worker-cohere ]]; then
+            build_args+=(--build-arg "COHERE_SERVER_IMAGE=${COHERE_SERVER_IMAGE:?}")
+          fi
+          docker build "${build_args[@]}" -t "$image" -f "$DOCKERFILE" \
             --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
             --label "omi.release.tree=$(git rev-parse 'HEAD^{tree}')" .
           python3 backend/scripts/runtime_image_contracts.py smoke --dockerfile "$DOCKERFILE" --image "$image"
           docker push "$image"
           # diarizer-batch deploys by digest with the tag emptied, matching the
           # batch install runbook; batch-pipeline-worker has always pinned its digest.
-          if [[ "$MODE" == publish-only || "$SERVICE" == "batch-pipeline-worker" || "$SERVICE" == "diarizer-batch" ]]; then
+          if [[ "$MODE" == publish-only || "$SERVICE" == "batch-pipeline-worker" || "$SERVICE" == "diarizer-batch" || "$SERVICE" == batch-pipeline-worker-cohere ]]; then
             image_digest="$(gcloud container images describe "$image" --format='value(image_summary.digest)')"
             if [[ ! "$image_digest" =~ ^sha256:[a-f0-9]{64}$ ]]; then
               echo "Registry did not return a valid image digest for $image"
               exit 1
+            fi
+            if [[ "$SERVICE" == batch-pipeline-worker-cohere ]]; then
+              docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image" | grep -Fx "$IMAGE_REPOSITORY@$image_digest"
             fi
             echo "image_digest=$image_digest" >> "$GITHUB_OUTPUT"
             if [[ "$MODE" == publish-only ]]; then
@@ -889,6 +931,7 @@ jobs:
         env:
           DEPLOY_NAMESPACE: ${{ vars.ENV }}-omi-backend
           DEPLOY_ENV: ${{ vars.ENV }}
+          DEV_WORKERD: ${{ vars.COHERE_DEV_WORKERD_URL }}
           TARGET_CHART: ${{ steps.target.outputs.chart }}
           TARGET_VALUES: ${{ steps.target.outputs.values_file }}
           TARGET_VALUES_OVERLAY: ${{ steps.target.outputs.values_overlay }}
@@ -900,6 +943,14 @@ jobs:
             helm -n "$DEPLOY_NAMESPACE" upgrade --install "$TARGET_RELEASE" "./$TARGET_CHART" \
               --set-string "chartSourceCommit=$CHART_SOURCE_COMMIT" \
               -f "./$TARGET_VALUES" --set-string "image.digest=${{ needs.batch-worker-provenance.outputs.image_digest || steps.build.outputs.image_digest || steps.promote.outputs.image_digest }}"
+          elif [[ "$SERVICE" == batch-pipeline-worker-cohere ]]; then
+            overrides=()
+            if [[ "$DEPLOY_ENV" == dev ]]; then
+              overrides+=(--set-string "worker.goComputeUrl=$DEV_WORKERD" --set-string "worker.goComputeAudience=$DEV_WORKERD")
+            fi
+            helm -n "$DEPLOY_NAMESPACE" upgrade --install "$TARGET_RELEASE" "./$TARGET_CHART" \
+              -f "./$TARGET_VALUES" --set-string "image.digest=${IMAGE_DIGEST:?}" "${overrides[@]}" \
+              --atomic --wait --timeout 45m
           elif [[ "$SERVICE" == "diarizer-batch" ]]; then
             if [[ "$DEPLOY_ENV" == "prod" ]]; then
               # The helper qualifies the external HPA metric while the fallback
@@ -1018,6 +1069,8 @@ jobs:
           rollout_budget=600
           if [[ "$SERVICE" == "batch-pipeline-worker" ]]; then
             rollout_budget=5400
+          elif [[ "$SERVICE" == batch-pipeline-worker-cohere ]]; then
+            rollout_budget=2700
           elif [[ "$SERVICE" == "diarizer-batch" ]]; then
             rollout_budget=900
           fi
@@ -1158,20 +1211,28 @@ jobs:
             --rollback-digest "$ROLLBACK_DIGEST" \
             --receipt "$RUNNER_TEMP/worker-image-receipt.json"
 
-      # Fail distinctly only after the image, fallback and sibling checks pass.
-      - name: Batch rollout held for GPU capacity
-        if: steps.rollout.outputs.gpu_hold == 'true' && inputs.worker_dry_run != true
-        run: |
-          echo "::error::Batch rollout held for GPU capacity"
-          exit 1
-
       - name: Verify worker rollback pod images and health
-        if: inputs.mode != 'publish-only' && inputs.preserve_live_worker == true && inputs.worker_rollback_receipt != '' && inputs.worker_dry_run != true
+        id: rollback_health
+        if: steps.rollout.outputs.gpu_hold != 'true' && inputs.mode != 'publish-only' && inputs.preserve_live_worker == true && inputs.worker_rollback_receipt != '' && inputs.worker_dry_run != true
         env:
           IMAGE_DIGEST: ${{ steps.promote.outputs.image_digest }}
         run: |
           timeout 1440 python3 .github/firestore-workflow/backend/scripts/deploy_status_report.py \
             --env prod --include-gke --gke-service batch-pipeline-worker --worker-rollback-digest "${IMAGE_DIGEST:?}"
+
+      # Jobs API consumers can read this step's success independently of the run conclusion.
+      # A deadline hold alone permits mixed running images and cannot prove restoration.
+      - name: restored_capacity_held
+        if: steps.rollback_health.outputs.gpu_hold == 'true' && inputs.worker_dry_run != true
+        run: echo "Rollback restored on every scheduled worker. Remaining replicas await GPU capacity." >> "$GITHUB_STEP_SUMMARY"
+
+      # omi-deployer requires this exact sole failed step, then rechecks live pods
+      # before returning a restored rollback to idle without a trip or quarantine.
+      - name: Batch rollout held for GPU capacity
+        if: (steps.rollout.outputs.gpu_hold == 'true' || steps.rollback_health.outputs.gpu_hold == 'true') && inputs.worker_dry_run != true
+        run: |
+          echo "::error::Batch rollout held for GPU capacity"
+          exit 1
 
       - name: Dry-run the dormant T4 image repin
         if: inputs.mode == 'worker-t4-repin' && inputs.t4_operation != 'apply' && steps.proof.outcome == 'success'

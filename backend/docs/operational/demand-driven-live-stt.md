@@ -12,11 +12,10 @@ change (including the two-request / 35% GPU gates).
 | Environment variable | Default |
 | --- | --- |
 | `STT_LIVE_DEMAND_ENABLED` | `false` |
-| `STT_LIVE_DEMAND_PERCENT` | `0` |
 | `STT_LIVE_DEMAND_UID_ALLOWLIST` | empty, comma-separated authenticated UIDs |
 | `STT_LIVE_DEMAND_MIN_DWELL_SECONDS` | `15`, valid range 5–300 |
 
-The global enable is required for either allocation or allowlisting. Invalid
+The global enable is required for cohort or allowlist admission. Invalid
 settings disable admission. `STT_FAILOVER_RECOVERY_ENABLED=true` is also required;
 legacy recovery sessions keep their existing routing. English must be declared
 by the user, with single-language mode and exactly English in the expected
@@ -69,20 +68,10 @@ Listen counters:
   into Parakeet never uses a bridged answer. Failures are logged as
   `demand_presence_unavailable error_class=timeout|connection|response|redis_error|other`.
 
-## Lead-owned rollout and rollback
+## Admission and rollback
 
-1. Deploy the code dark. Verify full rollout and scrape coverage. Enable global
-   presence with percent zero and empty allowlist on **all** listen pods; wait
-   for full rollout and old pods/sockets to drain before admitting hidden capture.
-   Mixed revisions cannot prove absence of another client's visibility.
-2. Canary an English single-language allowlisted account. Exercise hidden →
-   visible, two clients with mixed visibility, consumer enablement, and capacity
-   refusal. Confirm transcript/capture continuity and the real GPU capacity curve.
-3. Lead ramps percentage to at most **5%**. Wait **at least 12 hours** before any
-   expansion. Compare session seconds, paid audio seconds, latency, transcript
-   success, window POST/admission pressure and fallback causes against controls.
-4. Roll back with `STT_LIVE_DEMAND_ENABLED=false`, percentage zero and empty
-   allowlist in listen chart/runtime env; deploy through the normal workflow.
-   Existing admitted sessions that observe the kill return to the vendor; pod
-   replacement restores the original route for new sessions. Emergency Helm
-   rollback belongs to the lead. No merge/deploy is part of this lane.
+The percentage rollout is retired. Production listen enables the private cohort with
+an allowlist fallback. The independent `CLOUD_LIVE_STT_MODE=when_watched` setting
+also uses this routing machinery. Check both settings when diagnosing admission.
+For cohort rollback, disable `STT_LIVE_DEMAND_ENABLED` in the listen chart and
+runtime overlay. Verify vendor return and transcript continuity as pods drain.

@@ -46,16 +46,25 @@ Operational controls and capacity arithmetic: [windowed live STT](../../docs/ope
 
 ## Language constraint
 
-`language_policy.py` builds one immutable live-session profile from the client's
+`language_policy.py` builds a live-session profile from the client's
 primary language and the account's single-language setting. Multilingual
 non-English sessions expect the primary plus English. A stable UID hash can
 prefer Soniox ahead of the normal configured chain; the percentage defaults
 to zero in production. The profile and arm survive mid-session failover.
 Multichannel, custom STT, and BYOK sessions stay outside routing and hints;
 an explicit client Parakeet preference retains its existing priority.
-`STT_MULTI_LANGUAGE_HINTS=false` restores Soniox's former unhinted `multi`
+Recorded policies with `multi_language_hints=false` retain their unhinted `multi`
 request. Soniox always keeps language identification enabled. Other providers
 retain their existing language parameters and order.
+
+At each Soniox open, including an idle reopen, Listen uses the session prior
+(including an English primary) unless the active conversation has a majority.
+Five of the last nine alphabetic final segments must agree and contribute at
+least 24 letters together. Missing or mixed labels occupy a slot without voting.
+The declared primary, majority, a second language with at least three votes,
+and learned languages fill up to three valid hints in that order. The window
+ignores late finals owned by another conversation. Its votes never enter the
+account projection. No language change forces a reconnect or edits words.
 
 When `STT_LEARNED_LANGUAGE_PROFILE=true`, a 20-session rolling projection on
 `users/{uid}` supplies a spoken-language prior after three classified sessions.
@@ -66,7 +75,7 @@ non-English Soniox-first UID arm. A failed or slow profile read uses the declare
 prior. Session close schedules one bounded transaction off the listen loop;
 the projection contains normalized language codes and counts only. Single
 language, multichannel, custom STT and BYOK sessions do not read or write it.
-The flag defaults off and is enabled only in development.
+The flag defaults off. Deployment values determine where it is enabled.
 
 Soniox documents a `language` code on every token when identification is on;
 its adapter uses final tokens only and passes a code only when all tokens in

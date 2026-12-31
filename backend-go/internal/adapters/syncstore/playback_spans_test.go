@@ -10,7 +10,7 @@ import (
 
 func TestPackedPlaybackRow(t *testing.T) {
 	bench := docstoretest.Open(t)
-	read := PlaybackRow(bench.Store, func(docstore.TenantReadTx, string, map[string]any) (bool, error) { return true, nil })
+	read := PlaybackRow(bench.Store, func(docstore.TenantReadTx, string, map[string]any) (bool, error) { return true, nil }, nil)
 	f := map[string]any{"chunk_timestamps": []any{10.1249, 12.5}, "chunk_spans": "z1:eJxzUHFgAAEH9QMQWpMBQms3gGkAOpEDIA=="}
 	r := bench.Raw.Doc("users/u/conversations/c")
 	for _, valid := range []bool{true, false} {
@@ -22,8 +22,8 @@ func TestPackedPlaybackRow(t *testing.T) {
 		}
 		row, err := read(t.Context(), apitest.CallForTest(t, "u"), "c", false)
 		if !valid {
-			if err == nil || row != nil {
-				t.Fatal("corrupt spans treated as playable or absent")
+			if err != nil || row == nil {
+				t.Fatal("damaged playback failed the entire request", err)
 			}
 			continue
 		}

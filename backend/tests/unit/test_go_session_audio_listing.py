@@ -11,6 +11,8 @@ import zlib
 import pytest
 
 from database import conversations_v3_row_codec, conversations_v3_write_equality
+from models.playback_spans import pack_audio_file, unpack_audio_file
+from utils.firestore_document_size import estimate_firestore_document_bytes
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreSnapshot
 from tests.unit.test_go_session_audio import CID, START, UID, _card, save, world as world
 from utils.batch_pipeline import (
@@ -392,3 +394,53 @@ def test_recording_changed_during_listing(listing, monkeypatch, field):
     save(last_try=True)
     assert not w.row.get('audio_files') and not w.card['audio_files'] and not w.relisted
     w.wake.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    'packed,switch,expected', [(True, 'true', 'updated'), (False, 'false', 'too_large'), (False, 'true', 'updated')]
+)
+def test_large_quiet_card_adds_sound_only_when_it_fits(listing, monkeypatch, packed, switch, expected):
+    w = listing
+    monkeypatch.setenv('PLAYBACK_SPAN_READER_VERSION', 'z1')
+    monkeypatch.setenv('PLAYBACK_PACK_SPANS_ENABLED', switch)
+    stamps = [START + i * 0.005 for i in range(4000)]
+    w.file.update(chunk_timestamps=stamps, chunk_spans=[{'start': t, 'end': t + 0.005} for t in stamps])
+    w.row['audio_files'] = [w.file]
+    built = _card(w.row, w.card)
+    plain = {k: built[k] for k in ('audio_files', 'recording_pieces')}
+    w.card['padding'] = ''
+    w.card['padding'] = 'x' * (1_054_000 - estimate_firestore_document_bytes({**w.card, **plain}, None))
+    assert estimate_firestore_document_bytes({**w.card, **plain}, None) == 1_054_000
+    if packed:
+        old = dict(plain['audio_files'][0], chunk_timestamps=stamps[:2], chunk_spans=w.file['chunk_spans'][:2])
+        w.card['audio_files'] = [pack_audio_file(old)]
+    cards = quiet.CARDS.labels(expected)._value
+    recordings = quiet.RECORDINGS.labels('unchanged')._value
+    before = cards.get(), recordings.get()
+    save()
+    assert (cards.get(), recordings.get()) == (before[0] + 1, before[1] + 1)
+    if expected == 'updated':
+        assert [unpack_audio_file(f) for f in w.card['audio_files']] == plain['audio_files']
+        assert w.card['recording_pieces'] == plain['recording_pieces']
+        assert estimate_firestore_document_bytes(w.card, None) <= rebuild.jobs.MAX_ROW_BYTES
+    else:
+        assert _path(w.cid) not in w.client.rewritten
+
+
+def test_small_packed_card_is_not_rewritten(listing):
+    w = listing
+    w.file['chunk_spans'] = [dict(start=float(t), end=t + 10.0) for t in w.file['chunk_timestamps']]
+    assert save()['saved'] == 1
+    assert isinstance(w.card['audio_files'][0]['chunk_spans'], list)
+    w.card['audio_files'] = [pack_audio_file(w.card['audio_files'][0])]
+    assert isinstance(w.card['audio_files'][0]['chunk_spans'], str)
+    w.client.rewritten.clear()
+    assert save()['saved'] == 1
+    assert _path(w.cid) not in w.client.rewritten
+
+
+def test_plain_card_missing_list_keeps_main_patch_semantics(monkeypatch):
+    monkeypatch.setenv('PLAYBACK_PACK_SPANS_ENABLED', 'false')
+    card = {'recording_pieces': []}
+    sound = {'recording_pieces': [], 'audio_files': []}
+    assert quiet._same_sound(card, sound) == conversations_v3_write_equality.same_patch(card, sound)

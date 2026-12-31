@@ -740,7 +740,8 @@
             "unfinished",
             "blocked",
             "failed",
-            "completed"
+            "completed",
+            "scan_failed"
           ]
         },
         "peripheralsSeen": {
@@ -1585,7 +1586,8 @@
             "app_closed",
             "manual",
             "gatt_error",
-            "unknown"
+            "unknown",
+            "discovery_timeout"
           ]
         },
         "reasonCode": {
@@ -2641,7 +2643,18 @@
       "replaced_by": null,
       "phase": "point",
       "intent": null,
-      "properties": {},
+      "properties": {
+        "source": {
+          "type": "enum",
+          "wire_name": "source",
+          "optional": true,
+          "values": [
+            "auth_screen",
+            "connect_device",
+            "onboarding_waiting_room"
+          ]
+        }
+      },
       "consumers": [
         "mobile-instrumentation-presence"
       ],
@@ -7558,6 +7571,53 @@
       "correlation": null
     },
     {
+      "id": "batteryReadingRevealed",
+      "wire_name": "Battery Reading Revealed",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "reason": {
+          "type": "enum",
+          "wire_name": "reason",
+          "values": [
+            "charging_low",
+            "first_pairing",
+            "long_charge",
+            "flat",
+            "unconfirmed"
+          ]
+        },
+        "elapsedSeconds": {
+          "type": "int",
+          "wire_name": "elapsed_seconds"
+        },
+        "firstCharge": {
+          "type": "bool",
+          "wire_name": "first_charge"
+        },
+        "wasCharging": {
+          "type": "bool",
+          "wire_name": "was_charging"
+        },
+        "firmwareFamily": {
+          "type": "enum",
+          "wire_name": "firmware_family",
+          "values": [
+            "legacy_3_0_21_or_older",
+            "frozen_3_0_24_or_26",
+            "newer_3_0_27_plus",
+            "unknown"
+          ]
+        }
+      },
+      "consumers": [
+        "battery-reading-revealed"
+      ],
+      "correlation": null
+    },
+    {
       "id": "conversationAudioReady",
       "wire_name": "Conversation Audio Ready",
       "status": "active",
@@ -7655,7 +7715,11 @@
             "none",
             "trial_extension",
             "first_year_199",
-            "yearly_first_year_199"
+            "yearly_first_year_199",
+            "trial_to_30",
+            "trial_to_45",
+            "paid_month_1",
+            "paid_year_half"
           ]
         },
         "reason": {
@@ -7693,7 +7757,11 @@
           "values": [
             "trial_extension",
             "first_year_199",
-            "yearly_first_year_199"
+            "yearly_first_year_199",
+            "trial_to_30",
+            "trial_to_45",
+            "paid_month_1",
+            "paid_year_half"
           ]
         },
         "outcome": {

@@ -41,6 +41,7 @@ class OnDeviceBackgroundWorkerTest {
 
     @After fun tearDown() {
         setSdk(originalSdk)
+        OnDeviceSherpaSupport.blockedSdks = emptySet()
         FlutterInjector.reset()
     }
 
@@ -57,12 +58,20 @@ class OnDeviceBackgroundWorkerTest {
     }
 
     @Test fun supportedRejectsEveryBlockedSdkOnly() {
-        assertTrue(37 in OnDeviceSherpaSupport.blockedSdks)
-        OnDeviceSherpaSupport.blockedSdks.forEach { assertFalse("sdk $it", OnDeviceSherpaSupport.supported(it)) }
+        (29..37).forEach { assertTrue("sdk $it", OnDeviceSherpaSupport.supported(it)) }
+        OnDeviceSherpaSupport.blockedSdks = setOf(37)
+        assertFalse(OnDeviceSherpaSupport.supported(37))
         (29..36).forEach { assertTrue("sdk $it", OnDeviceSherpaSupport.supported(it)) }
     }
 
-    @Test fun android16SchedulesAsToday() {
+    @Test fun android16Schedules() = assertSchedules()
+
+    @Test fun android17Schedules() {
+        setSdk(37)
+        assertSchedules()
+    }
+
+    private fun assertSchedules() {
         OnDeviceBackgroundWorker.schedule(context, charging = true, schedule = "while_charging")
 
         val work = uniqueWork()
@@ -71,9 +80,9 @@ class OnDeviceBackgroundWorkerTest {
         assertTrue(work.single().constraints.requiresCharging())
     }
 
-    @Test fun android17ScheduleLeavesNoEnqueuedWork() {
+    @Test fun blockedSdkScheduleLeavesNoEnqueuedWork() {
         OnDeviceBackgroundWorker.schedule(context, charging = true, schedule = "while_charging")
-        setSdk(37)
+        block37()
 
         OnDeviceBackgroundWorker.schedule(context, charging = true, schedule = "while_charging")
 
@@ -82,10 +91,10 @@ class OnDeviceBackgroundWorkerTest {
 
     // Work queued by an older build or before the OS upgrade: one run cancels it, and the run
     // returns before the Flutter loader that every engine start needs is even initialised.
-    @Test fun android17RunCancelsQueuedJobWithoutStartingAnEngine() {
+    @Test fun blockedSdkRunCancelsQueuedJobWithoutStartingAnEngine() {
         OnDeviceBackgroundWorker.schedule(context, charging = true, schedule = "while_charging")
         assertEquals(WorkInfo.State.ENQUEUED, uniqueWork().single().state)
-        setSdk(37)
+        block37()
 
         val worker = TestListenableWorkerBuilder<OnDeviceBackgroundWorker>(context).build()
         // Off the main looper: without the gate the engine path dispatches to Main and never returns here.
@@ -97,18 +106,45 @@ class OnDeviceBackgroundWorkerTest {
         assertFalse(FlutterInjector.instance().flutterLoader().initialized())
     }
 
-    // The worker can only run Sherpa. Its SDK exclusions must match Dart's, or a device Dart refuses
-    // would still start a headless engine every period (Crashlytics 85c581ed on Android 17).
-    @Test fun blockedSdksMatchDartSupportsSherpa() {
+    @Test fun engineDestructionReleasesOnlyItsOwnInstallLease() {
+        val headless = SpeechInstallLease()
+        val live = SpeechInstallLease()
+        try {
+            assertTrue(headless.acquire())
+            assertFalse(headless.acquire())
+            live.release()
+            assertFalse(live.acquire())
+            headless.onEngineWillDestroy()
+            assertFalse(headless.acquire())
+            assertTrue(live.acquire())
+            headless.release()
+            assertFalse(live.acquire())
+            live.onPreEngineRestart()
+            assertTrue(live.acquire())
+        } finally {
+            headless.onEngineWillDestroy()
+            live.onEngineWillDestroy()
+        }
+    }
+
+    // The worker's SDK exclusions must match Dart's, or a device Dart refuses
+    // would still start a headless engine every period.
+    @Test fun blockedSdksMatchDartSupportsTinyAsr() {
         val catalog = source("app/lib/services/on_device/asr_model_catalog.dart")
-        val getter = Regex("""bool\s+get\s+supportsSherpa\s*=>\s*([^;]+);""").find(catalog)?.groupValues?.get(1)
-            ?.replace(Regex("""\s+"""), " ") ?: error("supportsSherpa getter not found")
+        val getter = Regex("""bool\s+get\s+supportsTinyAsr\s*=>\s*([^;]+);""").find(catalog)?.groupValues?.get(1)
+            ?.replace(Regex("""\s+"""), " ") ?: error("supportsTinyAsr getter not found")
+        assertTrue(getter, getter.contains("androidSdk != null"))
         val dartBlocked = Regex("""androidSdk\s*!=\s*(\d+)""").findAll(getter).map { it.groupValues[1].toInt() }.toSet()
         assertEquals(getter, OnDeviceSherpaSupport.blockedSdks, dartBlocked)
     }
 
     private fun uniqueWork(): List<WorkInfo> =
         WorkManager.getInstance(context).getWorkInfosForUniqueWork(OnDeviceBackgroundWorker.NAME).get()
+
+    private fun block37() {
+        OnDeviceSherpaSupport.blockedSdks = setOf(37)
+        setSdk(37)
+    }
 
     private fun setSdk(sdk: Int) = ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", sdk)
 

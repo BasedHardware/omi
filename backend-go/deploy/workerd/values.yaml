@@ -1,3 +1,11 @@
+GO_RECORDING_STATE_READS: "false"
+GO_OWNER_RETRY: "false"
+GO_OWNER_RETRY_DAILY_HOURS: "1"
+GO_ALLOWANCE_COLDLINE_COPY_ENABLED: "false"
+GO_RECORD_SEAL: "false"
+GO_RECORDING_SHADOW: "false"
+SYNC_PART_CUSTODY: "false"
+SYNC_PART_TRANSCRIBE: "false"
 environment: dev
 image:
   digest: ""
@@ -27,6 +35,10 @@ intake:
   tlsSecret: ""
   edgeSecret: ""
   bucket: ""
+  # Source locations only. Python controls the retained-record cohort.
+  recordPrivateBucket: ""
+  recordRegionalBucket: ""
+  recordDerivedBucket: ""
   namespace: ""
   computeAudience: ""
   computeSubject: ""
@@ -61,8 +73,8 @@ intake:
   audioSaverSecret: ""
   # GO_BATCH_REPEAT_CHECK_ENABLED: check metered iPhone files against live recordings before counting their speech. "" or "on" is on; "off" counts new files at settlement.
   repeatCheck: ""
-  # GO_BATCH_CHUNK_RECOVERY (SCA-10393): "count" counts older failures after one try. A number limits
-  # their resends across restarts. Both enable one final try after two errors (10 hours per rolling day).
+  # GO_BATCH_CHUNK_RECOVERY (SCA-10393): "retry" enables one final try after two errors (10 hours per rolling day)
+  # without running the startup table scan. "count" also counts older failures; a number limits their resends.
   chunkRecovery: "off"
   # Intake only. Set false to stop measuring first-summary cohorts.
   # Release verifies manual migration 015 and the Python receiver before enabling.

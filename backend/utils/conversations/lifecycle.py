@@ -32,12 +32,11 @@ from utils.conversations import merge_conversations_job
 
 from database import conversations as conversations_db
 from database import no_speech_terminal as no_speech_terminal_db
-from database import pipeline_ledger
+from database import pipeline_ledger, recording_facts, sync_cap_recovery
 from database._client import get_firestore_client
 from utils.conversations.no_speech_restore import restore_no_speech_capture as restore_no_speech_capture
 from database import oversized_conversation_terminal as oversized_terminal_db
 from database import recording_sessions as recording_sessions_db
-from database import sync_cap_recovery
 from database import stuck_backfill as stuck_backfill_db
 from database.firestore_read_metrics import FirestoreReadSite
 from database.firestore_transaction_retry import FirestoreContentionExhausted
@@ -185,8 +184,7 @@ def create_in_progress_conversation(
         )
     if idempotent:
         return conversations_db.create_conversation_if_absent_with_lifecycle(uid, conversation_data)
-    conversations_db.upsert_conversation_with_lifecycle(uid, conversation_data)
-    return True
+    return conversations_db.upsert_conversation_with_lifecycle(uid, conversation_data) is not False
 
 
 def create_processing_conversation(uid: str, conversation_data: dict[str, Any], *, idempotent: bool = False) -> bool:
@@ -200,8 +198,7 @@ def create_processing_conversation(uid: str, conversation_data: dict[str, Any], 
     conversation_data.setdefault('processing_admitted_at', datetime.now(timezone.utc))
     if idempotent:
         return conversations_db.create_conversation_if_absent_with_lifecycle(uid, conversation_data)
-    conversations_db.upsert_conversation_with_lifecycle(uid, conversation_data)
-    return True
+    return conversations_db.upsert_conversation_with_lifecycle(uid, conversation_data) is not False
 
 
 def create_unadmitted_conversation(uid: str, conversation_data: dict[str, Any]) -> bool:
@@ -219,8 +216,7 @@ def create_completed_conversation(uid: str, conversation_data: dict[str, Any], *
     if idempotent:
         created = conversations_db.create_conversation_if_absent_with_lifecycle(uid, conversation_data)
     else:
-        conversations_db.upsert_conversation_with_lifecycle(uid, conversation_data)
-        created = True
+        created = conversations_db.upsert_conversation_with_lifecycle(uid, conversation_data) is not False
     if created and not conversation_data.get('deferred'):
         observe_completed_conversation_shape(uid, conversation_data)
     return created
@@ -520,6 +516,7 @@ def _finish_registered_capture(transaction, conversation_ref, current, retained_
         transaction.create(conversation_ref, {**current, **updates})
     else:
         transaction.update(conversation_ref, updates)
+    recording_facts.emit(transaction, conversation_ref, 'transcribing')
 
 
 def complete(uid: str, conversation_id: str) -> bool:

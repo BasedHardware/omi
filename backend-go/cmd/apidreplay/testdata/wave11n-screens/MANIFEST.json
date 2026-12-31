@@ -1,0 +1,20 @@
+{
+  "cases": [
+    {
+      "id": "wave11n-screens-clear",
+      "sha256": "14a09ef24e365dd827c2a2ddb34f9d677d44b87ca3d571fe610deb69d373986e"
+    }
+  ],
+  "python": {
+    "commit": "a7a07b91de1719f62397f3393d2630a1aa1728d9",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/screen_frames.py": "409915a25a03a94a87e91e4a1800c52a6b0e051dfefabf808db9445134262938",
+    "backend/database/users.py": "bfc039fa497da05c4bcf24e16ef387c212a21bde729cf2213a9d447cdd79d7f2",
+    "backend/routers/screen_frames.py": "c08ab8a6a25f8ea257deab0ca102430536fbe6ab88361c5730e06f105ad94b8c",
+    "backend/utils/screen_frames/enforcement.py": "be96c04e0f59398793fc19faf14c41124c782effe80e66de0da958ebca9f43b8"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave11n-screens"
+}

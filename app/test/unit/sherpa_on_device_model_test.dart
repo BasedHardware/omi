@@ -104,9 +104,9 @@ void main() {
         backoff: const [Duration.zero, Duration.zero],
         recheck: recheck,
         powerPoll: powerPoll,
-        // Japanese needs SenseVoice; every other language uses [current].
+        // Japanese needs TinyASR; every other language uses [current].
         choose: ({required language, required picked, required device}) => device.supportsSherpa
-            ? AsrChoice(_spec(language == 'ja' ? AsrModelId.senseVoice : current), AsrChoiceReason.auto,
+            ? AsrChoice(_spec(language == 'ja' ? AsrModelId.tinyAsr : current), AsrChoiceReason.auto,
                 language: language)
             : AsrChoice(null, AsrChoiceReason.unsupportedDevice, language: language),
       );
@@ -132,7 +132,7 @@ void main() {
   test('settings default to Auto and charging-only downloads, and round-trip', () async {
     expect(const OnDeviceSettings().asrModel, asrModelAuto);
     expect(const OnDeviceSettings().chargingOnlyDownload, isTrue);
-    const saved = OnDeviceSettings(asrModel: 'senseVoice', chargingOnlyDownload: false);
+    const saved = OnDeviceSettings(asrModel: 'tinyAsr', chargingOnlyDownload: false);
     await OnDeviceSettingsStore().save(saved);
     expect(OnDeviceSettingsStore().load(), saved);
   });
@@ -364,11 +364,11 @@ void main() {
     await m.download(wifiOnly: false);
     expect(m.status.isInstalled, isTrue);
 
-    language = 'ja'; // SenseVoice, not downloaded.
+    language = 'ja'; // TinyASR, not downloaded.
     expect(await m.openEngine(language: 'ja'), isNull);
-    expect(m.engine, 'test_senseVoice');
+    expect(m.engine, 'test_tinyAsr');
     expect(m.status.phase, OnDeviceModelPhase.notDownloaded);
-    expect(m.status.sizeBytes, _spec(AsrModelId.senseVoice).sizeBytes);
+    expect(m.status.sizeBytes, _spec(AsrModelId.tinyAsr).sizeBytes);
     expect(Directory('${root.path}/parakeetV3').existsSync(), isTrue); // Nothing deleted.
 
     language = 'en';
@@ -380,13 +380,14 @@ void main() {
     final m = model();
     await m.download(wifiOnly: false);
     expect(Directory('${root.path}/parakeetV3').existsSync(), isTrue);
-    current = AsrModelId.senseVoice;
+    current = AsrModelId.tinyAsr;
     await m.choiceChanged();
     expect(Directory('${root.path}/parakeetV3').existsSync(), isFalse);
     expect(m.status.phase, OnDeviceModelPhase.notDownloaded);
     await m.download(wifiOnly: false);
     expect(m.status.isInstalled, isTrue);
-    expect(root.listSync().map((e) => e.uri.pathSegments.where((s) => s.isNotEmpty).last), ['senseVoice']);
+    expect(root.listSync().whereType<Directory>().map((e) => e.uri.pathSegments.where((s) => s.isNotEmpty).last),
+        ['tinyAsr']);
   });
 
   test('a new pinned revision is not treated as installed', () async {
@@ -426,7 +427,7 @@ void main() {
     final m = model();
     await m.download(wifiOnly: false);
     await m.remove();
-    expect(root.existsSync(), isFalse);
+    expect(root.listSync().whereType<Directory>(), isEmpty);
     expect(m.status.phase, OnDeviceModelPhase.notDownloaded);
   });
 

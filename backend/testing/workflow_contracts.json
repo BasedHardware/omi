@@ -1489,7 +1489,8 @@
         "tests/unit/test_auto_dev_backend_scope.py",
         "tests/unit/test_listen_pusher_stack_ci_wiring.py",
         "tests/unit/test_record_token_lease_ci.py",
-        "tests/unit/test_replay_harness.py"
+        "tests/unit/test_replay_harness.py",
+        "tests/unit/test_select_emulator_proofs.py"
       ],
       "checks": [],
       "invariants": [

@@ -22,6 +22,21 @@ const (
 	defaultRow     = "*"
 )
 
+// CohereServes reports the only languages the Cohere lane may take. The model answers other languages with
+// invented text instead of failing, so an undeclared language or Hong Kong and Macau Chinese, usually spoken
+// as Cantonese, stays with a vendor.
+func CohereServes(language string) bool {
+	tag := strings.ReplaceAll(strings.ToLower(language), "_", "-")
+	base, region, _ := strings.Cut(tag, "-")
+	switch base {
+	case "ja", "ko", "ar", "vi":
+		return true
+	case "zh":
+		return !strings.Contains("-"+region+"-", "-hk-") && !strings.Contains("-"+region+"-", "-mo-")
+	}
+	return false
+}
+
 // VendorRouteConfig specifies limits and primary eligibility. Nil numeric
 // values are explicit unset choices. Decode the exact Python schema at the edge.
 type VendorRouteConfig struct {

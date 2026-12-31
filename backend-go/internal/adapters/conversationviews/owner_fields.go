@@ -15,6 +15,9 @@ func (row storedDetail) ownerFields(d *Detail, wait captureWait) {
 	if d.Locked {
 		return
 	}
+	if row.recordingIDs != nil {
+		d.Stored = map[string]any{"v3_recording_ids": row.recordingIDs}
+	}
 	d.CaptureCoverage = row.coverage
 	d.SummaryRetryable = row.retryable
 	d.SummaryFailed = !row.curated() && (wait.failed || row.retryable != nil && *row.retryable)

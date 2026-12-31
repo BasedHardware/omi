@@ -1,0 +1,28 @@
+{
+  "cases": [
+    {
+      "id": "wave9-ucc-chat-clear",
+      "sha256": "94b33c6785a4e9b2853b5648cce6462c69aaea7dc18bce850d5f4f3a7b78bce8"
+    },
+    {
+      "id": "wave9-ucc-chat-create",
+      "sha256": "82e84881e64bd1785002e3fc21fd7842d901491702f981c2c88185434bdb8a1e"
+    },
+    {
+      "id": "wave9-ucc-chat-reconcile",
+      "sha256": "e97a9e5c239367fcc96f32e43911000d6d66b0f7b44eff6be877649f0de1ac8f"
+    }
+  ],
+  "python": {
+    "commit": "158e03969376d584123a7277101e6f974614f76c",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/chat.py": "d0059b4ba718e2b4d3fc79fe06a6540a1f80f3affc013cd2243967f8a4ca8f2e",
+    "backend/models/chat_session.py": "10f914090634621b3d945019b12ea48746e08748d5db46ece6132ad600e8b84a",
+    "backend/routers/chat_sessions.py": "d9710fc35dea2cc7edf90b96a3b3c1836bdf99163b67d579a1d02fa787809106",
+    "backend/utils/other/chat_file.py": "d13833a02c009237fcfad1b3ae7eb6cdc0f356a569a8736cd5bd1ef96e2c7adb"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave9-ucc-chat"
+}

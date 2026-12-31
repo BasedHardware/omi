@@ -14,6 +14,7 @@ from uuid import uuid4
 from google.api_core.exceptions import Aborted, FailedPrecondition, InvalidArgument, NotFound
 from google.cloud import firestore
 
+from config.conversation_purge_switches import review_history_enabled
 from config.parked_conversations import parked_terminal_status_enabled
 from database import _client, conversation_batch_purge_jobs
 from database._client import db
@@ -482,10 +483,14 @@ def accept_deletion(
         blocked = (
             _plan_recordings(client, uid, conversation_id, row, cut=False, sources=seen) if write_recordings else []
         )
+        exclude_history = scope not in SCOPES[1:] or _history_excluded(
+            row, tombstone.to_dict() if tombstone.exists else None
+        )
         if not tombstone_exists:
             payload = _tombstone_payload(
                 conversation_id, row, voices_too, sources=seen, unused_recording=unused, scope=scope
             )
+            payload['review_history_excluded'] = exclude_history
             # Only a new request can opt into tracing recordings. Retries have no stable tap identifier.
             if voices_too and expected_exists and not row.get('deleted'):
                 payload['voice_sources'] = True
@@ -499,6 +504,8 @@ def accept_deletion(
         else:
             existing = tombstone.to_dict() or {}
             added: dict[str, Any] = scope_fields(scope, existing)
+            if existing.get('review_history_excluded') is not exclude_history:
+                added['review_history_excluded'] = exclude_history
             if voices_too:
                 added[ERASES_VOICE_SAMPLES] = True
             if unused:
@@ -517,6 +524,10 @@ def accept_deletion(
             return
         arm(transaction, client, uid, conversation_id, row, owner_deleted=True)
         owed_fields = accept_fields(uid, conversation_id, audio_source_ids=sources)
+        if not write_recordings:
+            owed_fields['recording_cut_owed'] = True
+        elif owed.exists and (owed.to_dict() or {}).get('recording_cut_owed'):
+            owed_fields['recording_cut_owed'] = firestore.DELETE_FIELD
         if owes is DeleteScope.WITH_MEMORIES:
             owed_fields['retract_memories'] = True
         if owed.exists:
@@ -553,11 +564,19 @@ def marked_by_merge(uid: str, conversation_id: str) -> bool:
 
 def deletion_of(client: Any, uid: str, conversation_id: str, *, transaction: Any = None) -> dict | None:
     """The mark of the owner's delete, read live. None without one, or if a merge removed the card."""
+    mark = history_marker(client, uid, conversation_id, transaction=transaction)
+    return None if mark and marked_as_merge(mark) else mark
+
+
+def marked_as_merge(mark: dict) -> bool:
+    return bool(mark.get('sync_merged_into') or mark.get('kept_by_merge'))
+
+
+def history_marker(client: Any, uid: str, conversation_id: str, *, transaction: Any = None) -> dict | None:
+    # Distinguish a merge from a missing record.
     ref = client.collection('users').document(uid).collection(COLLECTION).document(conversation_id)
     snapshot = ref.get(transaction=transaction)
-    mark = snapshot.to_dict() or {}
-    by_merge = mark.get('sync_merged_into') or mark.get('kept_by_merge')
-    return mark if snapshot.exists and not by_merge else None
+    return (snapshot.to_dict() or {}) if snapshot.exists else None
 
 
 def defer_audio_erasure(uid: str, conversation_id: str, *, source_ids: List[str]) -> None:
@@ -644,7 +663,9 @@ def settle_audio_purge(uid: str, conversation_id: str, *, revision: str, source_
             return False
         if not set(source_list(owed.get('audio_source_ids'))) <= set(source_ids):
             return False
-        if _voice_pending(transaction, client, uid, conversation_id):
+        if (review_history_enabled() and owed.get('review_history_cursor')) or _voice_pending(
+            transaction, client, uid, conversation_id
+        ):
             return False
         stage_queue_rows(
             transaction,
@@ -789,6 +810,7 @@ def _owe_rest(
     scope: DeleteScope,
     *,
     voice_pending: bool = False,
+    recording_cut_owed: bool = False,
 ) -> None:
     from database.conversation_batch_purge_jobs import INTERRUPTED_DELETE_SECONDS, accept_fields
 
@@ -805,8 +827,17 @@ def _owe_rest(
         stage_queue_rows(transaction, 'conversation_erasure', 'in')
     elif sources != known:
         fields['audio_source_ids'] = sources
-    if voice_pending and scope is DeleteScope.EVERYTHING:
-        fields['audio_purge_revision'] = None
+    if recording_cut_owed:
+        fields['recording_cut_owed'] = True
+    elif prior.get('recording_cut_owed'):
+        fields['recording_cut_owed'] = firestore.DELETE_FIELD
+    if voice_pending:
+        if scope is DeleteScope.EVERYTHING:
+            fields['audio_purge_revision'] = None
+        if (prior.get('review_history_cursor') or {}).get('resume_at') and prior.get('due_at'):
+            retry = datetime.now(timezone.utc) + timedelta(seconds=INTERRUPTED_DELETE_SECONDS)
+            if prior['due_at'] > retry:
+                fields['due_at'] = retry
     if scope is DeleteScope.WITH_MEMORIES and prior.get('retract_memories') is not True:
         fields['retract_memories'] = True
     if fields:
@@ -816,6 +847,62 @@ def _owe_rest(
 def _voice_pending(transaction: Any, client: Any, uid: str, conversation_id: str) -> bool:
     marker = client.collection('users').document(uid).collection(COLLECTION).document(conversation_id)
     return bool((marker.get(transaction=transaction).to_dict() or {}).get('voice_pending'))
+
+
+def _history_excluded(row: dict, mark: dict | None) -> bool:
+    """Widening a maintenance fence or naming a missing merge donor cannot establish Review ownership."""
+    if source_has_merge_receipt(row) or row.get('sync_merged_into'):
+        return True
+    if mark is None:
+        return not row
+    # Widening an older deletion must never certify a missing parent retroactively.
+    return (
+        mark.get('review_history_excluded') is not False
+        or bool(mark.get('kept_by_merge') or mark.get('sync_merged_into'))
+        or mark.get(DELETE_SCOPE) not in SCOPES[1:]
+    )
+
+
+def covers_history(mark: dict | None, conversation_id: str, scope: DeleteScope) -> bool:
+    """A job cannot confer delete authority on a merge or an unclassified marker."""
+    if (
+        not mark
+        or mark.get('conversation_id', conversation_id) != conversation_id
+        or mark.get('review_history_excluded') is not False
+        or mark.get('kept_by_merge')
+        or mark.get('sync_merged_into')
+    ):
+        return False
+    if scope not in (DeleteScope.EVERYTHING, DeleteScope.WITH_MEMORIES):
+        return False
+    said = mark.get(DELETE_SCOPE)
+    return said == DeleteScope.EVERYTHING.value or (scope is DeleteScope.WITH_MEMORIES and said == scope.value)
+
+
+def save_history_cursor(
+    uid: str, conversation_id: str, scope: DeleteScope, cursor: dict | None, *, observed: dict
+) -> None:
+    """The job that read this page owns its progress, even if a wider job now exists."""
+    ref = conversation_batch_purge_jobs.erasure_job_ref(db, uid, conversation_id, collection=scope.collection)
+
+    def body(transaction):
+        mark = deletion_of(db, uid, conversation_id, transaction=transaction)
+        owed = ref.get(transaction=transaction)
+        current = owed.to_dict() or {}
+        if not covers_history(mark, conversation_id, scope):
+            raise SourcesUndecided(conversation_id)
+        if any(current.get(key) != observed.get(key) for key in ('run_token', 'accepted_at', 'review_history_cursor')):
+            raise SourcesUndecided(conversation_id)
+        if cursor is None:
+            transaction.update(ref, {'review_history_cursor': firestore.DELETE_FIELD})
+        else:
+            _owe_rest(transaction, ref, owed, uid, conversation_id, [], scope)
+            fields: dict[str, Any] = {'review_history_cursor': cursor or {'collection': 0}}
+            if cursor.get('resume_at') and not current.get('run_token') and not (mark or {}).get('voice_pending'):
+                fields['due_at'] = cursor['resume_at']
+            transaction.update(ref, fields)
+
+    _in_transaction(db, body)
 
 
 def save_voice_pending(client: Any, uid: str, conversation_id: str, pending: list[str], previous: list[str]) -> None:
@@ -861,7 +948,9 @@ def settle_partial_erasure(uid: str, conversation_id: str, *, scope: DeleteScope
         owed = snapshot.to_dict() or {}
         if lease_held(owed) or (owed.get('retract_memories') is True and scope is not DeleteScope.WITH_MEMORIES):
             return False
-        if _voice_pending(transaction, db, uid, conversation_id):
+        if (review_history_enabled() and owed.get('review_history_cursor')) or _voice_pending(
+            transaction, db, uid, conversation_id
+        ):
             return False
         stage_queue_rows(
             transaction,
@@ -1060,6 +1149,15 @@ def record_deletion(
             raise ConversationDeleteTargetChanged(conversation_id)
         tombstone = tombstone_ref.get(transaction=transaction)
         owed = owed_ref.get(transaction=transaction) if owed_ref is not None else None
+        if owes is not None and owed is not None and review_history_enabled():
+            job = owed.to_dict() or {}
+            if (
+                job.get('review_history_cursor')
+                and not marked_as_merge(tombstone.to_dict() or {})
+                and not covers_history(tombstone.to_dict(), conversation_id, owes)
+            ):
+                # A saved page cannot widen the mark that authorized it.
+                raise SourcesUndecided(conversation_id)
         if condition is not None:
             _check_delete_condition(condition, row_snapshot, row, tombstone, owed=owed)
         donors = source_list(row.get('sync_merged_from'))
@@ -1087,6 +1185,9 @@ def record_deletion(
             _plan_recordings(db, uid, conversation_id, row, cut=not held, sources=seen) if write_recordings else []
         )
         voices_too = None if source_has_merge_receipt(row) else voice_samples_too
+        exclude_history = (
+            owes is None or kept_by_merge or _history_excluded(row, tombstone.to_dict() if tombstone.exists else None)
+        )
         if not tombstone.exists:
             payload = _tombstone_payload(
                 conversation_id,
@@ -1097,6 +1198,7 @@ def record_deletion(
                 unused_recording=unused,
                 scope=scope or NOT_BY_PERSON,
             )
+            payload['review_history_excluded'] = exclude_history
             # Only a new request can opt into tracing recordings. Retries have no stable tap identifier.
             if voices_too and expected_exists and not row.get('deleted'):
                 payload['voice_sources'] = True
@@ -1107,7 +1209,11 @@ def record_deletion(
         else:
             flags = {ERASES_VOICE_SAMPLES: voices_too, UNUSED_RECORDING: unused}
             added: dict[str, Any] = {field: True for field, value in flags.items() if value}
-            added.update(scope_fields(scope, tombstone.to_dict() or {}))
+            existing = tombstone.to_dict() or {}
+            added.update(scope_fields(scope, existing))
+            # Cleaning up a claimed source must preserve its owner's pending cascade.
+            if (owes is not None or kept_by_merge) and existing.get('review_history_excluded') is not exclude_history:
+                added['review_history_excluded'] = exclude_history
             if added:
                 transaction.update(tombstone_ref, added)
         if row_snapshot.exists:
@@ -1120,7 +1226,16 @@ def record_deletion(
         for reference, fields in obligations:
             transaction.set(reference, fields, merge=True)
         if owed is not None and owes is not None:
-            _owe_rest(transaction, owed_ref, owed, uid, conversation_id, donors + unresolved, owes)
+            _owe_rest(
+                transaction,
+                owed_ref,
+                owed,
+                uid,
+                conversation_id,
+                donors + unresolved,
+                owes,
+                recording_cut_owed=not write_recordings,
+            )
         if owes_audio:
             schedule(transaction, db, uid, sources, conversation_id, covered)
         if unresolved:

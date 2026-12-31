@@ -7,34 +7,40 @@ import 'package:flutter/widgets.dart';
 import 'package:omi/services/experiments/onboarding_paywall_tests.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 
+enum OnboardingPaywallPosition {
+  start('start'),
+  afterConnect('after_connect'),
+  end('end');
+
+  const OnboardingPaywallPosition(this.wire);
+  final String wire;
+}
+
 /// What the server told this phone to do with the onboarding trial paywall in the hard/soft,
 /// start/end test (`product/experiments/onboarding-paywall-hard-position.md`). The phone acts on
-/// [atEnd] and [dismissible] alone; [arm] is only a name for analytics, so the server can add an
+/// [position] and [dismissible] alone; [arm] is only a name for analytics, so the server can add an
 /// arm from its rule payload without an app build.
 @immutable
 class OnboardingPaywallPlan {
-  const OnboardingPaywallPlan({required this.arm, required this.atEnd, required this.dismissible});
+  const OnboardingPaywallPlan({required this.arm, required this.position, required this.dismissible});
 
   final String arm;
 
-  /// After the last onboarding step, right before Home, instead of right after sign-up.
-  final bool atEnd;
+  final OnboardingPaywallPosition position;
 
   /// False is the hard paywall: no close control and no back, while the server keeps saying so.
   final bool dismissible;
 
-  static const _start = 'start';
-  static const _end = 'end';
-
   /// Null unless the server sent all three fields in a form this build understands.
   static OnboardingPaywallPlan? fromWire({String? arm, String? position, bool? dismissible}) {
     if (arm == null || arm.isEmpty || arm.contains('|') || dismissible == null) return null;
-    if (position != _start && position != _end) return null;
-    return OnboardingPaywallPlan(arm: arm, atEnd: position == _end, dismissible: dismissible);
+    final parsed = OnboardingPaywallPosition.values.where((value) => value.wire == position).firstOrNull;
+    if (parsed == null) return null;
+    return OnboardingPaywallPlan(arm: arm, position: parsed, dismissible: dismissible);
   }
 
   /// Kept with the onboarding run (`SignupOffers`), so a relaunch never moves the reader.
-  String encode() => '$arm|${atEnd ? _end : _start}|${dismissible ? 'soft' : 'hard'}';
+  String encode() => '$arm|${position.wire}|${dismissible ? 'soft' : 'hard'}';
 
   static OnboardingPaywallPlan? decode(String stored) {
     final parts = stored.split('|');
@@ -44,10 +50,13 @@ class OnboardingPaywallPlan {
 
   @override
   bool operator ==(Object other) =>
-      other is OnboardingPaywallPlan && other.arm == arm && other.atEnd == atEnd && other.dismissible == dismissible;
+      other is OnboardingPaywallPlan &&
+      other.arm == arm &&
+      other.position == position &&
+      other.dismissible == dismissible;
 
   @override
-  int get hashCode => Object.hash(arm, atEnd, dismissible);
+  int get hashCode => Object.hash(arm, position, dismissible);
 }
 
 /// The hard/soft, start/end test. The server enrolls, splits and stores the account
@@ -61,14 +70,17 @@ abstract final class OnboardingPaywallHardPosition {
   static const control = 'soft_start';
 
   static const _builtIn = {
-    control: OnboardingPaywallPlan(arm: control, atEnd: false, dismissible: true),
-    'hard_start': OnboardingPaywallPlan(arm: 'hard_start', atEnd: false, dismissible: false),
-    'soft_end': OnboardingPaywallPlan(arm: 'soft_end', atEnd: true, dismissible: true),
-    'hard_end': OnboardingPaywallPlan(arm: 'hard_end', atEnd: true, dismissible: false),
+    control: OnboardingPaywallPlan(arm: control, position: OnboardingPaywallPosition.start, dismissible: true),
+    'hard_start':
+        OnboardingPaywallPlan(arm: 'hard_start', position: OnboardingPaywallPosition.start, dismissible: false),
+    'hard_after_connect': OnboardingPaywallPlan(
+        arm: 'hard_after_connect', position: OnboardingPaywallPosition.afterConnect, dismissible: false),
+    'soft_end': OnboardingPaywallPlan(arm: 'soft_end', position: OnboardingPaywallPosition.end, dismissible: true),
+    'hard_end': OnboardingPaywallPlan(arm: 'hard_end', position: OnboardingPaywallPosition.end, dismissible: false),
   };
 
   /// Debug builds only: `--dart-define=OMI_ONBOARDING_PAYWALL_HARD_POSITION=hard_end` (or
-  /// `soft_start`, `hard_start`, `soft_end`) puts every run in that arm without asking the server.
+  /// `soft_start`, `hard_start`, `hard_after_connect`, `soft_end`) puts every run in that arm without asking the server.
   static const _debugOverride = String.fromEnvironment('OMI_ONBOARDING_PAYWALL_HARD_POSITION');
 
   static OnboardingPaywallPlan? get debugOverride => kDebugMode ? _builtIn[_debugOverride] : null;

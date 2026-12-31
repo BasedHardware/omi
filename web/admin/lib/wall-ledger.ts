@@ -352,6 +352,20 @@ export function ledgerSoftwareProfitByDay(ledger: LedgerHistory | undefined) {
   return out;
 }
 
+/** 7-day settled trial-adjusted gross margin (%) per usable ledger day, on profit
+ * basis 2026-12-18.1 only. Same usable-day and null-on-missing-basis contract as
+ * `ledgerSoftwareProfitByDay`. */
+export function ledgerGrossMarginByDay(ledger: LedgerHistory | undefined) {
+  ledger = usableLedger(ledger);
+  const lines = linesByDay(ledger);
+  const out = new Map<string, number | null>();
+  for (const m of ledger?.margin ?? []) {
+    if (ledgerDayGap(m, lines.get(m.day) ?? []) != null) continue;
+    out.set(m.day, headlineProfit(m)?.margin ?? null);
+  }
+  return out;
+}
+
 /** The `cost` frame: one row per ledger day, last `days` days. Stacked fields
  * per group, `variableTotal` (a line), `allInTotal` = `total`, `memoTotal`
  * (tooltip only; margin_daily.memo_usd, basis_class = 'memo' rows only),

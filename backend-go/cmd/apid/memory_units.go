@@ -77,3 +77,7 @@ func (b *batch) memorySearch() (apix.Unit, error) {
 	}
 	return memories.SearchUnit(product), nil
 }
+
+func (b *batch) memoryReviewWrites() (apix.Unit, error) {
+	return memories.ReviewQueueUnit(memorystore.Queue{Store: memorystore.New(b.docs), Clock: clock.System{}}), nil
+}

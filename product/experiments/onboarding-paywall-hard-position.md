@@ -4,6 +4,24 @@
 the test on Dec 21 2026. The paywall, prices, trial terms and plans are the shipped ones in every
 arm.
 
+## 2026-12-30 addendum — hard paywall after pairing
+
+David Zhang approved a new 50/50 comparison on current mobile builds. The proposed weights are
+`{"arms":{"hard_start":50,"hard_after_connect":50}}`. Keep the released-version limits. Only builds
+sending both `paywall_plan=true` and `paywall_after_connect=true` can enter this split. The app
+advertises support at consent even while tuning loads. Turning off Connect-first still allows a
+skip without a paywall.
+
+- `hard_start` (v1) shows the hard Pro paywall after consent, before Connect.
+- `hard_after_connect` goes straight into Connect-first onboarding. Pairing opens the same hard
+  paywall before training, with the same initial confirmation and 20-second safety checks. Anyone
+  without an Omi can shop in the Waiting Room and sees the paywall only after pairing later.
+
+Use new assignments from this comparison only. At entry after consent, PostHog derives
+`$experiment_exposure` from the single `$feature_flag_called` with the exact arm name. Include
+signups that never pair. Judge D14 net paid revenue per signup plus hardware margin, with
+`Device Paired` as the guardrail. The planned sample size is about 1,250–1,900 per arm.
+
 ## Changes since launch
 
 - **2026-12-24 14:29 UTC, rule v327:** weights went from 25/25/25/25 to `soft_start` 50 and
@@ -93,7 +111,7 @@ or a weight change never moves the account. The phone keeps the answer for the r
 closes at Agree: an answer that arrives later leaves that run in the shipped order, unexposed.
 
 The response carries the arm name and two independent fields, `paywall_position` (`start` |
-`end`) and `paywall_dismissible`. The phone acts on the fields, so a new arm is a payload change.
+`after_connect` | `end`) and `paywall_dismissible`. The phone acts on the fields, so a new arm is a payload change.
 
 **Rule payload.** `{"arms": {"soft_start": 25, "hard_start": 25, "soft_end": 25, "hard_end": 25}}`.
 Weights are relative; an arm at 0 takes no new readers and keeps the ones it has; an arm removed

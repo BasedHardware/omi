@@ -43,15 +43,9 @@ func memoryCosts(t *testing.T, c parityCase, raw []byte) []docstore.Accounting {
 	t.Helper()
 	id := c.ID
 	support := supportCase(id) || strings.HasPrefix(id, "dream-cohort-syntax-")
-	if !captureCase(id) && !memoryCase(id) && !appCase(id) && !taskCase(id) && !taskIntegrationCase(id) && !desktopCase(id) && !support {
-		return nil
-	}
 	t.Setenv("FIRESTORE_EMULATOR_HOST", "")
-	wantWrites := c.Then.Cost.Writes
-	if strings.HasPrefix(id, "convwrite-") && c.ExpectGo != nil {
-		t.Fatal("conversation actions must match Python")
-	}
-	var reads, writes atomic.Int64
+	var reads atomic.Int64
+	var meter storeMeter
 	if strings.HasPrefix(id, "synchttp-capture-upload-") {
 		if control := intakeControl(t, raw); control != nil {
 			reads.Add(int64(control.Then.Cost.Reads))
@@ -62,8 +56,12 @@ func memoryCosts(t *testing.T, c parityCase, raw []byte) []docstore.Accounting {
 		if (support || appCase(id) || strings.HasPrefix(id, "convwrite-") || taskCase(id) || ownerCase(id) || chatCase(id) || taskIntegrationCase(id) || desktopCase(id)) && reads.Load() > budget {
 			t.Errorf("read budget exceeded on %s: %d > %d", id, reads.Load(), budget)
 		}
-		if strings.HasPrefix(id, "convwrite-") && writes.Load() != int64(wantWrites) {
-			t.Errorf("commit count mismatch: %d writes, want %d", writes.Load(), wantWrites)
+		if err := meter.compare(c.Then); err != nil {
+			if legacyCommitShape(c) {
+				t.Logf("COMMIT-PARITY GAP %s: %v", id, err)
+			} else {
+				t.Error(err)
+			}
 		}
 		if captureCase(id) {
 			t.Logf("CAPTURE-READS %s Go=%d Python=%d", id, reads.Load(), c.Then.Cost.Reads)
@@ -89,7 +87,7 @@ func memoryCosts(t *testing.T, c parityCase, raw []byte) []docstore.Accounting {
 				reads.Add(int64(n))
 			}
 		},
-		Write: func(_, _, _ string) { writes.Add(1) },
+		Write: meter.record,
 	}}
 }
 
@@ -149,10 +147,7 @@ func checkMemoryWire(t *testing.T, id string, raw []byte, got *httptest.Response
 		t.Fatal(err)
 	}
 	peopleReadEffects(t, id, want)
-	expected := c.expected()
-	if supportCase(id) {
-		expected = c.Then
-	}
+	expected := c.Then
 	if id == "owner-people-people-foreignsample" {
 		omitForeignLink(t, expected.Body)
 		omitForeignLink(t, want.Body)

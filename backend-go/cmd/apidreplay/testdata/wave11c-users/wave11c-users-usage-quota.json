@@ -1,0 +1,89 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-three": {
+        "fields": {
+          "language": {
+            "stringValue": "es"
+          },
+          "name": {
+            "stringValue": "uid-test-three"
+          }
+        }
+      },
+      "users/uid-test-two": {
+        "fields": {
+          "language": {
+            "stringValue": "es"
+          },
+          "name": {
+            "stringValue": "uid-test-two"
+          }
+        }
+      },
+      "users/uid-test-w1": {
+        "fields": {
+          "language": {
+            "stringValue": "es"
+          },
+          "name": {
+            "stringValue": "uid-test-w1"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave11c-users-usage-quota",
+  "normalize": [],
+  "python": {
+    "commit": "c5aaf17f1c777608f42286b9d09a7d4afafb9e25",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave11c-users.usage-quota"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "allowed": true,
+      "is_overage_plan": false,
+      "limit": 30.0,
+      "percent": 0.0,
+      "plan": "Free",
+      "plan_type": "basic",
+      "reset_at": 1769904000,
+      "unit": "questions",
+      "used": 0.0
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 6,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "wave11c-users",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/users/me/usage-quota",
+    "query": []
+  }
+}

@@ -2087,6 +2087,7 @@ INDEX_REQUIREMENTS = (
 # Keep deviceName and clientDeviceId for device_scope_filter.py if filtering moves to
 # Firestore. Restoring indexes requires a collection-group backfill outside the reconciler.
 FIELD_INDEXING_EXEMPTIONS: tuple[tuple[str, str], ...] = (
+    ('recording_facts', 'expires_at'),
     ('llm_gateway_attempts', 'keyed_notes_result'),
     ('llm_gateway_attempts', 'ledger_expires_at'),
     # Gateway attempt payloads. Filter, order, and aggregation fields stay indexed.
@@ -2318,16 +2319,15 @@ def firebase_index_manifest() -> dict[str, list[dict[str, Any]]]:
             raise ValueError(
                 f'Firestore field {collection_group}.{field_path} is both an additive requirement and an exemption'
             )
+        release_ttl = (collection_group, field_path) in {  # Release installs TTL separately.
+            ('llm_gateway_attempts', 'ledger_expires_at'),
+            ('recording_facts', 'expires_at'),
+        }
         field_overrides.append(
             {
                 'collectionGroup': collection_group,
                 'fieldPath': field_path,
-                # Release owns this TTL policy separately. Declare only the index change.
-                **(
-                    {}
-                    if (collection_group, field_path) == ('llm_gateway_attempts', 'ledger_expires_at')
-                    else {'ttl': False}
-                ),
+                **({} if release_ttl else {'ttl': False}),
                 'indexes': [],
             }
         )

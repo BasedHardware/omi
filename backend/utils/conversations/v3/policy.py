@@ -171,12 +171,12 @@ def name_input(segments):
     return transcript, text_word_count(transcript)
 
 
-def name_due(words, named):
-    """Name again once speech grew by half since the last saved name, and by the word minimum.
+def name_due(words, named, rewrites=True):
+    """Name again once speech doubled since the last saved name, and grew by the word minimum.
 
     Every name reads the whole conversation, so naming on each small addition pays for it many times over.
     """
-    return words - named >= max(MIN_TASK_WORDS, named / 2)
+    return words - named >= max(MIN_TASK_WORDS, named) and (rewrites or not named)
 
 
 def quiet_deadline(row):
@@ -400,6 +400,17 @@ def created_eligible(row):
         and not row.get('v3_created_delivered_at')
         and not row.get('v3_created_withheld')
     )
+
+
+def confirmed_target_deleted(row, marker):
+    """Both snapshots belong to this owner. Merge redirects can carry deletion flags too."""
+    mark = marker.to_dict() or {}
+    if any(
+        doc.get('sync_merged_into') or doc.get('kept_by_merge') or doc.get('v3_claims_transferred_to')
+        for doc in (row, mark)
+    ):
+        return False
+    return row.get('deleted') is True or marker.exists
 
 
 def builder_eligible(row):

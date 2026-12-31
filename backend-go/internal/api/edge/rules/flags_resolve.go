@@ -166,6 +166,7 @@ func StoreReadDue(sinceStore time.Duration, hinted bool, hint int64, loaded bool
 // FlagSnapshot is what the flag store adapter holds for the process: the rules of one
 // store version and how long ago the store last confirmed them.
 type FlagSnapshot struct {
+	RefreshFailed bool
 	// Configured is false when the deployment names no flag store.
 	Configured bool
 	// Loaded is false until the store has been read once.

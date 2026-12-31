@@ -2,6 +2,7 @@ package appsstore
 
 import (
 	"context"
+	"encoding/json"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/appscatalog"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -97,6 +98,26 @@ func (s *Store) Tester(ctx context.Context, call apix.Call) (appscatalog.TesterG
 		return readErr
 	})
 	return grant, err
+}
+
+// Access reads the same JSON string array as database.redis_db.get_app_grants.
+func (s *Store) Access(ctx context.Context, call apix.Call, appID string) ([]string, error) {
+	uid, err := tenant(call)
+	if err != nil {
+		return nil, err
+	}
+	value, err := s.redis.Do(ctx, "HGET", "users:"+uid+":app_grants", appID)
+	if err != nil {
+		return nil, signalsDown(err)
+	}
+	if value.Nil {
+		return nil, nil
+	}
+	var grant []string
+	if err := json.Unmarshal([]byte(value.Str), &grant); err != nil || grant == nil {
+		return nil, appscatalog.ErrSignalsUnavailable
+	}
+	return grant, nil
 }
 
 // Paid reports whether the viewer holds the paid app.

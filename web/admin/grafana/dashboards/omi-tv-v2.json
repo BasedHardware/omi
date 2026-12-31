@@ -94,7 +94,7 @@
             "url_options": {
               "method": "GET"
             },
-            "root_selector": "$sift(frames, function($v, $k){$k = $keys($$.frames)[0]}).{\"text\": $exists($$.frames.costSource) ? \"Sw profit/mo\" : \"All-in/day\"}",
+            "root_selector": "$sift(frames, function($v, $k){$k = $keys($$.frames)[0]}).{\"text\": $exists($$.frames.costSource) ? \"Profit/mo\" : \"All-in/day\"}",
             "columns": [
               {
                 "selector": "text",
@@ -107,6 +107,53 @@
           "refId": "variable"
         },
         "definition": "Health cost stat label for the serving cost model",
+        "hide": 2,
+        "skipUrlSync": true,
+        "refresh": 2,
+        "includeAll": false,
+        "multi": false,
+        "sort": 0,
+        "regex": "",
+        "options": [],
+        "current": {}
+      },
+      {
+        "type": "query",
+        "name": "gmLabel",
+        "label": "gmLabel",
+        "datasource": {
+          "type": "yesoreyeram-infinity-datasource",
+          "uid": "omi-admin-api"
+        },
+        "query": {
+          "queryType": "infinity",
+          "infinityQuery": {
+            "refId": "variable",
+            "datasource": {
+              "type": "yesoreyeram-infinity-datasource",
+              "uid": "omi-admin-api"
+            },
+            "type": "json",
+            "source": "url",
+            "format": "table",
+            "parser": "backend",
+            "url": "http://127.0.0.1:8899/api/omi/stats/wall/series/health",
+            "url_options": {
+              "method": "GET"
+            },
+            "root_selector": "$sift(frames, function($v, $k){$k = $keys($$.frames)[0]}).{\"text\": $exists($$.frames.costSource) ? \"Margin\" : \"Cash MRR\"}",
+            "columns": [
+              {
+                "selector": "text",
+                "text": "text",
+                "type": "string"
+              }
+            ]
+          },
+          "query": "",
+          "refId": "variable"
+        },
+        "definition": "Health margin stat label for the serving cost model",
         "hide": 2,
         "skipUrlSync": true,
         "refresh": 2,
@@ -141,7 +188,7 @@
             "url_options": {
               "method": "GET"
             },
-            "root_selector": "$sift(frames, function($v, $k){$k = $keys($$.frames)[0]}).{\"text\": $exists($$.frames.costSource) ? \"Cost comes from one ledger, omi_finops.spend_daily (read through the margin_daily view), basis 2026-11-28.1: settled days only, the newest non-provisional run per day and source. Real Prod COGS = 100% net prod GCP (usage plus the rest of the prod project, excluding prepaid Vertex provisioned throughput and one-time GCP drills) + pay-go Vertex/Gemini, OpenAI, Anthropic API, OpenRouter, Soniox, Deepgram, Modulate, Stripe fees on subscription charges, Pinecone, non-GCP infra, Product SaaS (saas_product_runtime: Redis, Typesense, Intercom, Railway, Featurebase, Twilio, Vercel) and PostHog (saas_posthog). Other SaaS stays memo and is not in this profit: engineering tooling, coding plans, company-overhead and one-time SaaS, and unclassified SaaS, plus the development project's GCP, one-time GCP charges, developer and agent tooling (Anthropic seats, xAI, Replicate) and other Stripe fees. The Modulate volume model is a cross-check beside the measured line, never a cost: in no total, not even memo. A day not wholly on basis 2026-11-28.1, or that the ledger does not call complete, is a gap: never an older method's number, never $0. Sw profit/mo: the newest usable ledger day's 7-day settled trial-adjusted monthly software profit on the headline profit basis (2026-12-18.1 from 2026-12-19: cash MRR plus organic trial credit plus recognized prepaid terms, minus Real Prod COGS, including Product SaaS and PostHog, excluding prepaid Vertex PT and one-time GCP, \u00d7 30.44). Green when positive or improving, red when negative or worsening; change vs the prior usable day, relative %. No absolute cap is printed on the wall. Uptime: of every settled attempt in a core journey over the last 7 days, the share that went the way it should (attempt-weighted, so busy journeys weigh more). Journeys: live capture (an audio session not cut by a queue wait or application error), conversation saved (finalization job success), chat answer (server chat_response) and cloud push-to-talk. Cancelled, degraded and unknown outcomes are not settled. Same counters as Omi Core Features, read from Google Managed Service for Prometheus (GMP) by the board's own sidecar. Change below: percentage points vs the prior 7 days. \" : \"All-in cost counts every line: GCP net of committed-use credits (one-time incidents excluded), Vertex/Gemini LLM, OpenAI and Anthropic invoices, STT and SaaS. STT uses the dated $5.3K/month Soniox-console estimate as of 2026-10-16 until a measured FinOps line exists (the FinOps stt_vendor_low model overstated it ~2\u00d7). SaaS uses the dated fixed $4.8K/month estimate as of 2026-10-16 until a complete fresh Mercury row exists, then it is measured SaaS (Mercury). Measured lines are labeled by source; an estimate older than 35 days is marked stale under Margin by plan. All-in/day: the settled day D\u22122, every line of the all-in stack above (it excludes the margin-only lines OpenRouter and Pinecone); relative % change, up is bad. Uptime: of every settled attempt in a core journey over the last 7 days, the share that went the way it should (attempt-weighted, so busy journeys weigh more). Journeys: live capture (an audio session not cut by a queue wait or application error), conversation saved (finalization job success), chat answer (server chat_response) and cloud push-to-talk. Cancelled, degraded and unknown outcomes are not settled. Same counters as Omi Core Features, read from Google Managed Service for Prometheus (GMP) by the board's own sidecar. Change below: percentage points vs the prior 7 days. \"}",
+            "root_selector": "$sift(frames, function($v, $k){$k = $keys($$.frames)[0]}).{\"text\": $exists($$.frames.costSource) ? \"Cost comes from one ledger, omi_finops.spend_daily (read through the margin_daily view), basis 2026-11-28.1: settled days only, the newest non-provisional run per day and source. Real Prod COGS = 100% net prod GCP (usage plus the rest of the prod project, excluding prepaid Vertex provisioned throughput and one-time GCP drills) + pay-go Vertex/Gemini, OpenAI, Anthropic API, OpenRouter, Soniox, Deepgram, Modulate, Stripe fees on subscription charges, Pinecone, non-GCP infra, Product SaaS (saas_product_runtime: Redis, Typesense, Intercom, Railway, Featurebase, Twilio, Vercel) and PostHog (saas_posthog). Other SaaS stays memo and is not in this profit: engineering tooling, coding plans, company-overhead and one-time SaaS, and unclassified SaaS, plus the development project's GCP, one-time GCP charges, developer and agent tooling (Anthropic seats, xAI, Replicate) and other Stripe fees. The Modulate volume model is a cross-check beside the measured line, never a cost: in no total, not even memo. A day not wholly on basis 2026-11-28.1, or that the ledger does not call complete, is a gap: never an older method's number, never $0. Profit/mo and Margin: the newest usable ledger day's 7-day settled trial-adjusted monthly software profit and gross margin (Margin 50 goal \u226550%) on the headline profit basis (2026-12-18.1 from 2026-12-19: cash MRR plus organic trial credit plus recognized prepaid terms, minus Real Prod COGS, including Product SaaS and PostHog, excluding prepaid Vertex PT and one-time GCP, \u00d7 30.44). Green when positive, red when negative; change vs the prior usable day (relative % for profit, pp for margin). No absolute cap is printed on the wall. Uptime: of every settled attempt in a core journey over the last 7 days, the share that went the way it should (attempt-weighted, so busy journeys weigh more). Journeys: live capture (an audio session not cut by a queue wait or application error), conversation saved (finalization job success), chat answer (server chat_response) and cloud push-to-talk. Cancelled, degraded and unknown outcomes are not settled. Same counters as Omi Core Features, read from Google Managed Service for Prometheus (GMP) by the board's own sidecar. Change below: percentage points vs the prior 7 days. \" : \"All-in cost counts every line: GCP net of committed-use credits (one-time incidents excluded), Vertex/Gemini LLM, OpenAI and Anthropic invoices, STT and SaaS. STT uses the dated $5.3K/month Soniox-console estimate as of 2026-10-16 until a measured FinOps line exists (the FinOps stt_vendor_low model overstated it ~2\u00d7). SaaS uses the dated fixed $4.8K/month estimate as of 2026-10-16 until a complete fresh Mercury row exists, then it is measured SaaS (Mercury). Measured lines are labeled by source; an estimate older than 35 days is marked stale under Margin by plan. All-in/day: the settled day D\u22122, every line of the all-in stack above (it excludes the margin-only lines OpenRouter and Pinecone); relative % change, up is bad. Uptime: of every settled attempt in a core journey over the last 7 days, the share that went the way it should (attempt-weighted, so busy journeys weigh more). Journeys: live capture (an audio session not cut by a queue wait or application error), conversation saved (finalization job success), chat answer (server chat_response) and cloud push-to-talk. Cancelled, degraded and unknown outcomes are not settled. Same counters as Omi Core Features, read from Google Managed Service for Prometheus (GMP) by the board's own sidecar. Change below: percentage points vs the prior 7 days. \"}",
             "columns": [
               {
                 "selector": "text",
@@ -201,53 +248,6 @@
           "refId": "variable"
         },
         "definition": "costHelp: help text for the serving cost model",
-        "hide": 2,
-        "skipUrlSync": true,
-        "refresh": 2,
-        "includeAll": false,
-        "multi": false,
-        "sort": 0,
-        "regex": "",
-        "options": [],
-        "current": {}
-      },
-      {
-        "type": "query",
-        "name": "marginHelp",
-        "label": "marginHelp",
-        "datasource": {
-          "type": "yesoreyeram-infinity-datasource",
-          "uid": "omi-admin-api"
-        },
-        "query": {
-          "queryType": "infinity",
-          "infinityQuery": {
-            "refId": "variable",
-            "datasource": {
-              "type": "yesoreyeram-infinity-datasource",
-              "uid": "omi-admin-api"
-            },
-            "type": "json",
-            "source": "url",
-            "format": "table",
-            "parser": "backend",
-            "url": "http://127.0.0.1:8899/api/omi/stats/wall/series/health",
-            "url_options": {
-              "method": "GET"
-            },
-            "root_selector": "$sift(frames, function($v, $k){$k = $keys($$.frames)[0]}).{\"text\": $exists($$.frames.costSource) ? \"Software profit (Margin 50, David Zhang 2026-12-19: profit basis 2026-12-18.1, goal 50% gross margin): trial-adjusted monthly software profit and gross margin, 7-day settled, from omi_finops.margin_daily over the one ledger omi_finops.spend_daily. Trial-adjusted revenue = cash MRR \u00f7 30.44 plus organic trial credit plus recognized prepaid terms. Real Prod COGS = 100% net prod GCP excluding prepaid Vertex provisioned throughput (PT) and one-time GCP drills, plus AI, STT, Pinecone and Stripe fees, non-GCP infra, Product SaaS (saas_product_runtime: Redis, Typesense, Intercom, Railway, Featurebase, Twilio, Vercel) and PostHog (saas_posthog). Other SaaS stays memo: engineering tooling, coding plans, company-overhead and one-time SaaS. Profit / mo = (trial-adjusted revenue \u2212 Real Prod COGS) \u00d7 30.44 over the trailing 7 settled days. Gross margin = 100 \u00d7 (1 \u2212 Real Prod COGS / trial-adjusted revenue) over the same 7 days, as margin_daily computes them. A day without those 7-day figures shows \u2014 (unavailable), never another basis. The paid-user cash-MRR variable margin rides in the API (variableMargin marginPct; variableMarginStatus). Two 7-day numbers sit side by side. Both are always the latest usable ledger day's 7-day figure. A day is usable when it is on the current basis, complete, its cost stack reconciles with margin_daily within $0.01 (the rule that gaps Cost vs revenue) and its 7-day window is complete. The line below says 7d settled and that date; a newer day that is not usable is named there as a gap (7d settled \u00b7 Nov 25 \u00b7 Nov 26 gap). With no usable day the tile shows \u2014 and the line says No usable ledger day; when the ledger cannot be read, or margin_daily returns no rows, it says Ledger unavailable. The hourly margin meter is not used. Each sparkline is that number's daily 7-day series over 60 days. Green when the 7-day figure is positive, red when it is negative.\" : \"Variable margin (approved 2026-10-24, definition 2026-10-23): (MRR \u2212 real monthly cost) \u00f7 MRR. Real monthly cost = the trailing-7-day run rate (\u00d7 30.44) of GCP net of credits with only the prepaid Vertex reserved capacity excluded (a one-time GCP incident stays in), plus OpenAI, Soniox, Modulate (Mercury cash), OpenRouter and Pinecone (configured, dated estimates) and Stripe fees. The development project's GCP is excluded. It excludes marketing, hardware, SaaS tooling and non-GCP infra (the all-in stack on Health counts those). MRR = the FinOps plan book, USD-only: non-USD paying subscriptions are excluded from the figure and counted in the variableMarginStatus frame of /api/omi/stats/wall/series/health. The headline uses the margin meter's newest hourly row (omi_finops.margin_meter_hourly) while it is under 3 hours old, else the metered Cloud Monitoring estimate lagged 5 minutes when there is one, else the latest settled day's margin. The visible line below names Hourly meter, Live estimate or Settled and its date; a stale meter is named. The meter's figure is its own 24-hour basis, so the last point can step away from the trailing-7d sparkline; the variableMarginStatus frame names the meter hour, or how long it has been stale. Settled through D\u22122 beneath it; the sparkline is the daily trailing-7d series over 60 days. Goal 50%: green at or above, red below. When the latest day has no MRR book snapshot the headline shows no value (no MRR book) unless a fresh margin-meter row supplies it (the meter uses its own revenue basis), never the previous day's margin. The variableMarginStatus frame names each line's source; a missing or stale vendor line is disclosed there, never silently dropped.\"}",
-            "columns": [
-              {
-                "selector": "text",
-                "text": "text",
-                "type": "string"
-              }
-            ]
-          },
-          "query": "",
-          "refId": "variable"
-        },
-        "definition": "marginHelp: help text for the serving cost model",
         "hide": 2,
         "skipUrlSync": true,
         "refresh": 2,
@@ -1405,6 +1405,164 @@
       "id": 8
     },
     {
+      "type": "barchart",
+      "title": "Activation funnel",
+      "description": "Device = paired an Omi within 48 hours of first seen; other paired hardware counts as organic. It is a proxy: a buyer who never paired counts as organic, and pairing is itself an early success, so the gap between the two is overstated. Latest matured weekly new-user cohort across the five funnel steps (Onboarded, D1 capture, W1 capture, Activated, Kept W2\u20135); Kept uses the newest cohort old enough to measure it. Onboarded counts only people who arrived on iOS, Android or Mac, the clients that report it. Sampled capture steps are clamped to 100%.",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "omi-admin-api"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "omi-admin-api"
+          },
+          "type": "json",
+          "source": "url",
+          "format": "table",
+          "parser": "backend",
+          "url": "http://127.0.0.1:8899/api/omi/stats/wall/series/activation",
+          "url_options": {
+            "method": "GET"
+          },
+          "root_selector": "frames.wallFunnel",
+          "columns": [
+            {
+              "selector": "step",
+              "text": "Step",
+              "type": "string"
+            },
+            {
+              "selector": "Device",
+              "text": "Device",
+              "type": "number"
+            },
+            {
+              "selector": "Organic",
+              "text": "Organic",
+              "type": "number"
+            }
+          ]
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#e8e6df"
+          },
+          "custom": {
+            "fillOpacity": 88,
+            "gradientMode": "none",
+            "lineWidth": 0,
+            "axisPlacement": "auto",
+            "axisLabel": "",
+            "axisSoftMin": 0,
+            "axisBorderShow": false
+          },
+          "noValue": "Loading\u2026",
+          "decimals": 0,
+          "min": 0,
+          "max": 115
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Device"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Device"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#d55181"
+                }
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "hidden"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Organic"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Organic"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#a8a69e"
+                }
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "hidden"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        },
+        "orientation": "horizontal",
+        "barWidth": 0.8,
+        "groupWidth": 0.75,
+        "text": {
+          "valueSize": 12
+        },
+        "showValue": "always",
+        "stacking": "none",
+        "xTickLabelRotation": 0,
+        "xTickLabelSpacing": 0,
+        "fullHighlight": false,
+        "barRadius": 0.08
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "indexByName": {
+              "Step": 0,
+              "Device": 1,
+              "Organic": 2
+            },
+            "excludeByName": {},
+            "renameByName": {}
+          }
+        }
+      ],
+      "gridPos": {
+        "x": 5,
+        "y": 4,
+        "w": 5,
+        "h": 8
+      },
+      "id": 9
+    },
+    {
       "type": "timeseries",
       "title": "Activation by platform",
       "description": "Week-one activation for weekly new-user cohorts, dated by the cohort's last day, split by the platform users first arrived on. Rates use the full cohort, including users who never qualified. The latest All point is the Activated stat. \"Other\" platform cohorts are a handful of users, so their rate is in the tooltip only. The shaded band on the right is cohorts still inside their first week: a cohort is drawn 8 days after its last first-seen day, and a new one is added every day, so the line always ends 8 days back. ",
@@ -1428,362 +1586,6 @@
             "method": "GET"
           },
           "root_selector": "frames.activation",
-          "columns": [
-            {
-              "selector": "date",
-              "text": "date",
-              "type": "timestamp"
-            },
-            {
-              "selector": "total",
-              "text": "All",
-              "type": "number"
-            },
-            {
-              "selector": "mobile",
-              "text": "Mobile",
-              "type": "number"
-            },
-            {
-              "selector": "macos",
-              "text": "macOS",
-              "type": "number"
-            },
-            {
-              "selector": "other",
-              "text": "Other",
-              "type": "number"
-            },
-            {
-              "selector": "n",
-              "text": "Cohort users",
-              "type": "number"
-            }
-          ]
-        },
-        {
-          "refId": "B",
-          "datasource": {
-            "type": "yesoreyeram-infinity-datasource",
-            "uid": "omi-admin-api"
-          },
-          "type": "json",
-          "source": "url",
-          "format": "table",
-          "parser": "backend",
-          "url": "http://127.0.0.1:8899/api/omi/stats/wall/series/activation",
-          "url_options": {
-            "method": "GET"
-          },
-          "root_selector": "frames.maturing",
-          "columns": [
-            {
-              "selector": "date",
-              "text": "date",
-              "type": "timestamp"
-            },
-            {
-              "selector": "maturing",
-              "text": "Maturing",
-              "type": "number"
-            }
-          ]
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percent",
-          "color": {
-            "mode": "fixed",
-            "fixedColor": "#e8e6df"
-          },
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 2,
-            "fillOpacity": 0,
-            "gradientMode": "none",
-            "showPoints": "never",
-            "pointSize": 5,
-            "spanNulls": true,
-            "barAlignment": 0,
-            "axisPlacement": "left",
-            "axisLabel": "",
-            "axisSoftMin": 0,
-            "axisBorderShow": false,
-            "axisCenteredZero": false,
-            "stacking": {
-              "mode": "none",
-              "group": "A"
-            },
-            "lineInterpolation": "smooth",
-            "thresholdsStyle": {
-              "mode": "off"
-            }
-          },
-          "noValue": "Loading\u2026",
-          "decimals": 0
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Mobile"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "Mobile"
-              },
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "#d95926"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "macOS"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "macOS"
-              },
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "#3987e5"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Other"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "Other"
-              },
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "#199e70"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "MCP-only"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "MCP-only"
-              },
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "#c98500"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "All"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "All"
-              },
-              {
-                "id": "custom.lineWidth",
-                "value": 3
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Other"
-            },
-            "properties": [
-              {
-                "id": "custom.hideFrom",
-                "value": {
-                  "legend": true,
-                  "tooltip": false,
-                  "viz": true
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Cohort users"
-            },
-            "properties": [
-              {
-                "id": "custom.hideFrom",
-                "value": {
-                  "legend": true,
-                  "tooltip": false,
-                  "viz": true
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Cohort users"
-            },
-            "properties": [
-              {
-                "id": "unit",
-                "value": "short"
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Maturing"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "Maturing"
-              },
-              {
-                "id": "unit",
-                "value": "none"
-              },
-              {
-                "id": "min",
-                "value": 0
-              },
-              {
-                "id": "max",
-                "value": 1
-              },
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "#6b6a63"
-                }
-              },
-              {
-                "id": "custom.drawStyle",
-                "value": "line"
-              },
-              {
-                "id": "custom.lineWidth",
-                "value": 0
-              },
-              {
-                "id": "custom.fillOpacity",
-                "value": 14
-              },
-              {
-                "id": "custom.lineInterpolation",
-                "value": "stepAfter"
-              },
-              {
-                "id": "custom.axisPlacement",
-                "value": "hidden"
-              },
-              {
-                "id": "custom.hideFrom",
-                "value": {
-                  "legend": false,
-                  "tooltip": true,
-                  "viz": false
-                }
-              }
-            ]
-          }
-        ]
-      },
-      "options": {
-        "legend": {
-          "showLegend": true,
-          "displayMode": "list",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "none"
-        }
-      },
-      "transformations": [
-        {
-          "id": "organize",
-          "options": {
-            "indexByName": {
-              "date": 0,
-              "All": 1,
-              "Mobile": 2,
-              "macOS": 3,
-              "Other": 4,
-              "Cohort users": 5,
-              "Maturing": 6
-            },
-            "excludeByName": {},
-            "renameByName": {}
-          }
-        }
-      ],
-      "timeFrom": "95d",
-      "hideTimeOverride": true,
-      "gridPos": {
-        "x": 5,
-        "y": 4,
-        "w": 5,
-        "h": 8
-      },
-      "id": 9
-    },
-    {
-      "type": "timeseries",
-      "title": "Week-one capture",
-      "description": "Share of each new-user cohort with a saved, non-discarded own-device or mic conversation in days 1\u20137, by first platform. The latest All point is the Saved capture stat. The shaded band on the right is cohorts still inside their first week: a cohort is drawn 8 days after its last first-seen day, and a new one is added every day, so the line always ends 8 days back. ",
-      "datasource": {
-        "type": "yesoreyeram-infinity-datasource",
-        "uid": "omi-admin-api"
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "yesoreyeram-infinity-datasource",
-            "uid": "omi-admin-api"
-          },
-          "type": "json",
-          "source": "url",
-          "format": "table",
-          "parser": "backend",
-          "url": "http://127.0.0.1:8899/api/omi/stats/wall/series/activation",
-          "url_options": {
-            "method": "GET"
-          },
-          "root_selector": "frames.capture",
           "columns": [
             {
               "selector": "date",
@@ -3359,7 +3161,7 @@
     {
       "type": "stat",
       "title": "Revenue",
-      "description": "MRR: live Stripe Omi-plan book (change = same-source FinOps 7-day change). Per user = MRR \u00f7 monthly users (qualified MAU; change vs prior week). Hardware: Shopify net device sales, last complete Mon\u2013Sun week vs the prior week. Relative % change.",
+      "description": "MRR: FinOps Stripe Omi-plan book (change = same-source FinOps 7-day change). Trial\u2192paid: organic standard-trial (\u226431d) conversion rate over the rolling 60-day matured cohort (7d post-end payment window, profit basis 2026-12-18.1; change in percentage points vs 7 days prior). Hardware: Shopify net device sales, last complete Mon\u2013Sun week vs the prior week. Relative % change for MRR and Hardware.",
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
         "uid": "omi-admin-api"
@@ -3402,11 +3204,11 @@
           "url_options": {
             "method": "GET"
           },
-          "root_selector": "frames.arpmau",
+          "root_selector": "frames.trialConversion",
           "columns": [
             {
               "selector": "value",
-              "text": "Per user",
+              "text": "Trial\u2192paid",
               "type": "number"
             }
           ]
@@ -3467,20 +3269,20 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Per user"
+              "options": "Trial\u2192paid"
             },
             "properties": [
               {
                 "id": "displayName",
-                "value": "Per user"
+                "value": "Trial\u2192paid"
               },
               {
                 "id": "unit",
-                "value": "currencyUSD"
+                "value": "percent"
               },
               {
                 "id": "decimals",
-                "value": 2
+                "value": 1
               }
             ]
           },
@@ -3522,8 +3324,8 @@
         "wideLayout": false,
         "showPercentChange": false,
         "text": {
-          "titleSize": 13,
-          "valueSize": 26
+          "titleSize": 12,
+          "valueSize": 22
         }
       },
       "gridPos": {
@@ -3566,8 +3368,8 @@
               "type": "string"
             },
             {
-              "selector": "arpmau",
-              "text": "arpmau",
+              "selector": "trialConversion",
+              "text": "trialConversion",
               "type": "string"
             },
             {
@@ -3584,7 +3386,7 @@
           "options": {
             "indexByName": {
               "mrr": 0,
-              "arpmau": 1,
+              "trialConversion": 1,
               "hardware": 2
             },
             "excludeByName": {},
@@ -3954,9 +3756,428 @@
         "x": 15,
         "y": 4,
         "w": 5,
-        "h": 6
+        "h": 7
       },
       "id": 19
+    },
+    {
+      "type": "timeseries",
+      "title": "Trial \u2192 Paid",
+      "description": "Rolling 60-day organic standard-trial (\u226431d) conversion rate from omi_finops.plan_revenue_daily (7-day post-end paid-invoice follow-up, settled D\u22122, profit basis 2026-12-18.1). Excludes prepaid, Shopify-coupon and 100%-off trials. Organic (thick violet): blended rate matching the Trial\u2192paid stat. Monthly (solid white) and Yearly (dashed magenta): organic interval rates. All trials (incl. $0 coupon trials) and active trial counts ride in the tooltip.",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "omi-admin-api"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "omi-admin-api"
+          },
+          "type": "json",
+          "source": "url",
+          "format": "table",
+          "parser": "backend",
+          "url": "http://127.0.0.1:8899/api/omi/stats/wall/series/revenue",
+          "url_options": {
+            "method": "GET"
+          },
+          "root_selector": "frames.trialConversion",
+          "columns": [
+            {
+              "selector": "date",
+              "text": "date",
+              "type": "timestamp"
+            },
+            {
+              "selector": "monthly",
+              "text": "Monthly",
+              "type": "number"
+            },
+            {
+              "selector": "organic",
+              "text": "Organic",
+              "type": "number"
+            },
+            {
+              "selector": "yearly",
+              "text": "Yearly",
+              "type": "number"
+            },
+            {
+              "selector": "headline",
+              "text": "All trials",
+              "type": "number"
+            },
+            {
+              "selector": "standardTrials",
+              "text": "Standard trials",
+              "type": "number"
+            },
+            {
+              "selector": "activeTrials",
+              "text": "Active trials",
+              "type": "number"
+            }
+          ]
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#e8e6df"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "gradientMode": "none",
+            "showPoints": "never",
+            "pointSize": 5,
+            "spanNulls": false,
+            "barAlignment": 0,
+            "axisPlacement": "left",
+            "axisLabel": "",
+            "axisSoftMin": null,
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "lineInterpolation": "smooth",
+            "thresholdsStyle": {
+              "mode": "off"
+            },
+            "insertNulls": 129600000
+          },
+          "noValue": "Loading\u2026",
+          "decimals": 1
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Monthly"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Monthly"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#e8e6df"
+                }
+              },
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.stacking",
+                "value": {
+                  "mode": "none",
+                  "group": "A"
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 2
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Organic"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Organic"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#9085e9"
+                }
+              },
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.stacking",
+                "value": {
+                  "mode": "none",
+                  "group": "A"
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 2.5
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Yearly"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Yearly"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#d55181"
+                }
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    6,
+                    4
+                  ]
+                }
+              },
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.stacking",
+                "value": {
+                  "mode": "none",
+                  "group": "A"
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 2
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "All trials"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "All trials"
+              },
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "max",
+                "value": 100
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "hidden"
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 0
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.pointSize",
+                "value": 1
+              },
+              {
+                "id": "custom.hideFrom",
+                "value": {
+                  "legend": true,
+                  "tooltip": false,
+                  "viz": false
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Standard trials"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Standard trials"
+              },
+              {
+                "id": "unit",
+                "value": "locale"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "max",
+                "value": 1000000.0
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "hidden"
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 0
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.pointSize",
+                "value": 1
+              },
+              {
+                "id": "custom.hideFrom",
+                "value": {
+                  "legend": true,
+                  "tooltip": false,
+                  "viz": false
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Active trials"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Active trials"
+              },
+              {
+                "id": "unit",
+                "value": "locale"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "max",
+                "value": 1000000.0
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "hidden"
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 0
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.pointSize",
+                "value": 1
+              },
+              {
+                "id": "custom.hideFrom",
+                "value": {
+                  "legend": true,
+                  "tooltip": false,
+                  "viz": false
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "indexByName": {
+              "date": 0,
+              "Monthly": 1,
+              "Organic": 2,
+              "Yearly": 3,
+              "All trials": 4,
+              "Standard trials": 5,
+              "Active trials": 6
+            },
+            "excludeByName": {},
+            "renameByName": {}
+          }
+        }
+      ],
+      "timeFrom": "45d",
+      "hideTimeOverride": true,
+      "gridPos": {
+        "x": 15,
+        "y": 11,
+        "w": 5,
+        "h": 8
+      },
+      "id": 20
     },
     {
       "type": "barchart",
@@ -4133,1770 +4354,11 @@
       ],
       "gridPos": {
         "x": 15,
-        "y": 10,
-        "w": 5,
-        "h": 5
-      },
-      "id": 20
-    },
-    {
-      "type": "stat",
-      "title": "Software profit",
-      "description": "${marginHelp}",
-      "datasource": {
-        "type": "yesoreyeram-infinity-datasource",
-        "uid": "omi-admin-api"
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "yesoreyeram-infinity-datasource",
-            "uid": "omi-admin-api"
-          },
-          "type": "json",
-          "source": "url",
-          "format": "table",
-          "parser": "backend",
-          "url": "http://127.0.0.1:8899/api/omi/stats/wall/series/health",
-          "url_options": {
-            "method": "GET"
-          },
-          "root_selector": "$filter(frames.variableMargin, function($r){$not($exists($$.frames.costSource))})",
-          "columns": [
-            {
-              "selector": "marginPct",
-              "text": "Cash MRR",
-              "type": "number"
-            },
-            {
-              "selector": "trialAdjustedMarginPct",
-              "text": "Trial-adj.",
-              "type": "number"
-            }
-          ]
-        },
-        {
-          "refId": "B",
-          "datasource": {
-            "type": "yesoreyeram-infinity-datasource",
-            "uid": "omi-admin-api"
-          },
-          "type": "json",
-          "source": "url",
-          "format": "table",
-          "parser": "backend",
-          "url": "http://127.0.0.1:8899/api/omi/stats/wall/series/health",
-          "url_options": {
-            "method": "GET"
-          },
-          "root_selector": "$filter(frames.variableMargin, function($r){$exists($$.frames.costSource)})",
-          "columns": [
-            {
-              "selector": "profitPerMonth",
-              "text": "Profit / mo",
-              "type": "number"
-            },
-            {
-              "selector": "grossMarginPct",
-              "text": "Gross margin",
-              "type": "number"
-            }
-          ]
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percent",
-          "decimals": 1,
-          "noValue": "no margin",
-          "color": {
-            "mode": "thresholds"
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "#d03b3b",
-                "value": null
-              },
-              {
-                "color": "#0ca30c",
-                "value": 50
-              }
-            ]
-          }
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Cash MRR"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "Cash MRR"
-              },
-              {
-                "id": "noValue",
-                "value": "no margin"
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Trial-adj."
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "Trial-adj."
-              },
-              {
-                "id": "noValue",
-                "value": "\u2014"
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Profit / mo"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "Profit / mo"
-              },
-              {
-                "id": "unit",
-                "value": "currencyUSD"
-              },
-              {
-                "id": "decimals",
-                "value": 1
-              },
-              {
-                "id": "noValue",
-                "value": "\u2014"
-              },
-              {
-                "id": "color",
-                "value": {
-                  "mode": "thresholds"
-                }
-              },
-              {
-                "id": "thresholds",
-                "value": {
-                  "mode": "absolute",
-                  "steps": [
-                    {
-                      "color": "#d03b3b",
-                      "value": null
-                    },
-                    {
-                      "color": "#0ca30c",
-                      "value": 0
-                    }
-                  ]
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Gross margin"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "Gross margin"
-              },
-              {
-                "id": "unit",
-                "value": "percent"
-              },
-              {
-                "id": "decimals",
-                "value": 1
-              },
-              {
-                "id": "noValue",
-                "value": "\u2014"
-              },
-              {
-                "id": "color",
-                "value": {
-                  "mode": "thresholds"
-                }
-              },
-              {
-                "id": "thresholds",
-                "value": {
-                  "mode": "absolute",
-                  "steps": [
-                    {
-                      "color": "#d03b3b",
-                      "value": null
-                    },
-                    {
-                      "color": "#0ca30c",
-                      "value": 0
-                    }
-                  ]
-                }
-              }
-            ]
-          }
-        ]
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "last"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "textMode": "value_and_name",
-        "colorMode": "value",
-        "graphMode": "area",
-        "justifyMode": "center",
-        "orientation": "vertical",
-        "wideLayout": false,
-        "showPercentChange": false,
-        "text": {
-          "titleSize": 13,
-          "valueSize": 26
-        }
-      },
-      "timeFrom": "62d",
-      "hideTimeOverride": true,
-      "gridPos": {
-        "x": 15,
-        "y": 15,
-        "w": 5,
-        "h": 3
-      },
-      "id": 21
-    },
-    {
-      "type": "stat",
-      "title": "",
-      "description": "Basis and date of the Software profit numbers above (ledger: 7d settled); settled is never labelled live.",
-      "datasource": {
-        "type": "yesoreyeram-infinity-datasource",
-        "uid": "omi-admin-api"
-      },
-      "transparent": true,
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "yesoreyeram-infinity-datasource",
-            "uid": "omi-admin-api"
-          },
-          "type": "json",
-          "source": "url",
-          "format": "table",
-          "parser": "backend",
-          "url": "http://127.0.0.1:8899/api/omi/stats/wall/series/health",
-          "url_options": {
-            "method": "GET"
-          },
-          "root_selector": "frames.variableMarginSource",
-          "columns": [
-            {
-              "selector": "text",
-              "text": "Source",
-              "type": "string"
-            }
-          ]
-        }
-      ],
-      "transformations": [],
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "fixed",
-            "fixedColor": "#6b6a63"
-          },
-          "noValue": "Source unavailable",
-          "mappings": []
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "/.*/",
-          "values": false
-        },
-        "textMode": "value",
-        "colorMode": "value",
-        "graphMode": "none",
-        "justifyMode": "center",
-        "orientation": "vertical",
-        "wideLayout": true,
-        "showPercentChange": false,
-        "text": {
-          "valueSize": 14
-        }
-      },
-      "gridPos": {
-        "x": 15,
-        "y": 18,
-        "w": 5,
-        "h": 1
-      },
-      "id": 22
-    },
-    {
-      "type": "timeseries",
-      "title": "Margin by plan",
-      "description": "Real Prod COGS margin by plan from settled revenue and allocated cost. The ledger view uses cash MRR \u00f7 30.44, adds Product SaaS and PostHog on top of all-in in proportion to each plan's share of all-in, assigns costs by usage, revenue or cost-active user-days, and shows days only when both cost totals reconcile to the ledger. Paid plans (Neo, Unlimited, Pro, Plus, Architect) stay margin percentages; free and trial stay the Free $/day bars. The legacy view uses the previous FinOps allocation and shared pool. Paid plans show margins as percentages. Free shows cost per day. The tooltip gives system costs and the unattributed amount. The billed cost belongs to the whole product. Each plan's share is an estimate.",
-      "datasource": {
-        "type": "yesoreyeram-infinity-datasource",
-        "uid": "omi-admin-api"
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "yesoreyeram-infinity-datasource",
-            "uid": "omi-admin-api"
-          },
-          "type": "json",
-          "source": "url",
-          "format": "table",
-          "parser": "backend",
-          "url": "http://127.0.0.1:8899/api/omi/stats/wall/series/health",
-          "url_options": {
-            "method": "GET"
-          },
-          "root_selector": "frames.marginByPlan",
-          "columns": [
-            {
-              "selector": "date",
-              "text": "date",
-              "type": "timestamp"
-            },
-            {
-              "selector": "unlimitedPct",
-              "text": "Neo",
-              "type": "number"
-            },
-            {
-              "selector": "unlimited_v2Pct",
-              "text": "Unlimited",
-              "type": "number"
-            },
-            {
-              "selector": "operatorPct",
-              "text": "Pro",
-              "type": "number"
-            },
-            {
-              "selector": "plusPct",
-              "text": "Plus",
-              "type": "number"
-            },
-            {
-              "selector": "architectPct",
-              "text": "Architect",
-              "type": "number"
-            },
-            {
-              "selector": "basicMargin",
-              "text": "Free $/day",
-              "type": "number"
-            },
-            {
-              "selector": "unlimitedRevenue",
-              "text": "Neo revenue/day",
-              "type": "number"
-            },
-            {
-              "selector": "unlimitedCost",
-              "text": "Neo cost/day",
-              "type": "number"
-            },
-            {
-              "selector": "unlimitedMargin",
-              "text": "Neo margin/day",
-              "type": "number"
-            },
-            {
-              "selector": "unlimited_v2Revenue",
-              "text": "Unlimited revenue/day",
-              "type": "number"
-            },
-            {
-              "selector": "unlimited_v2Cost",
-              "text": "Unlimited cost/day",
-              "type": "number"
-            },
-            {
-              "selector": "unlimited_v2Margin",
-              "text": "Unlimited margin/day",
-              "type": "number"
-            },
-            {
-              "selector": "operatorRevenue",
-              "text": "Pro revenue/day",
-              "type": "number"
-            },
-            {
-              "selector": "operatorCost",
-              "text": "Pro cost/day",
-              "type": "number"
-            },
-            {
-              "selector": "operatorMargin",
-              "text": "Pro margin/day",
-              "type": "number"
-            },
-            {
-              "selector": "plusRevenue",
-              "text": "Plus revenue/day",
-              "type": "number"
-            },
-            {
-              "selector": "plusCost",
-              "text": "Plus cost/day",
-              "type": "number"
-            },
-            {
-              "selector": "plusMargin",
-              "text": "Plus margin/day",
-              "type": "number"
-            },
-            {
-              "selector": "architectRevenue",
-              "text": "Architect revenue/day",
-              "type": "number"
-            },
-            {
-              "selector": "architectCost",
-              "text": "Architect cost/day",
-              "type": "number"
-            },
-            {
-              "selector": "architectMargin",
-              "text": "Architect margin/day",
-              "type": "number"
-            },
-            {
-              "selector": "basicCost",
-              "text": "Free cost/day",
-              "type": "number"
-            },
-            {
-              "selector": "unattributedCost",
-              "text": "Unattributed cost/day",
-              "type": "number"
-            },
-            {
-              "selector": "shared",
-              "text": "Shared pool/day",
-              "type": "number"
-            },
-            {
-              "selector": "allInTotal",
-              "text": "All-in total/day",
-              "type": "number"
-            },
-            {
-              "selector": "systemCost",
-              "text": "System cost/day",
-              "type": "number"
-            }
-          ]
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percent",
-          "color": {
-            "mode": "fixed",
-            "fixedColor": "#e8e6df"
-          },
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 2,
-            "fillOpacity": 0,
-            "gradientMode": "none",
-            "showPoints": "never",
-            "pointSize": 5,
-            "spanNulls": false,
-            "barAlignment": 0,
-            "axisPlacement": "left",
-            "axisLabel": "",
-            "axisSoftMin": null,
-            "axisBorderShow": false,
-            "axisCenteredZero": true,
-            "stacking": {
-              "mode": "none",
-              "group": "A"
-            },
-            "lineInterpolation": "smooth",
-            "thresholdsStyle": {
-              "mode": "off"
-            },
-            "insertNulls": 129600000
-          },
-          "noValue": "No day in the last 35 has both plan cost and revenue",
-          "decimals": 0
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Neo"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "Neo"
-              },
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "#9085e9"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Unlimited"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "Unlimited"
-              },
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "#d55181"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Pro"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "Pro"
-              },
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "#008300"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Plus"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "Plus"
-              },
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "#e66767"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Architect"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "Architect"
-              },
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "#a8a69e"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Free $/day"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "Free $/day"
-              },
-              {
-                "id": "unit",
-                "value": "currencyUSD"
-              },
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "#6b6a63"
-                }
-              },
-              {
-                "id": "custom.drawStyle",
-                "value": "bars"
-              },
-              {
-                "id": "custom.fillOpacity",
-                "value": 70
-              },
-              {
-                "id": "custom.barWidthFactor",
-                "value": 0.7
-              },
-              {
-                "id": "custom.lineWidth",
-                "value": 1
-              },
-              {
-                "id": "custom.axisPlacement",
-                "value": "right"
-              },
-              {
-                "id": "custom.axisCenteredZero",
-                "value": true
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Neo revenue/day"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "Neo revenue/day"
-              },
-              {
-                "id": "unit",
-                "value": "currencyUSD"
-              },
-              {
-                "id": "decimals",
-                "value": 2
-              },
-              {
-                "id": "min",
-                "value": -1000000.0
-              },
-              {
-                "id": "max",
-                "value": 1000000.0
-              },
-              {
-                "id": "custom.axisPlacement",
-                "value": "hidden"
-              },
-              {
-                "id": "custom.lineWidth",
-                "value": 0
-              },
-              {
-                "id": "custom.fillOpacity",
-                "value": 0
-              },
-              {
-                "id": "custom.pointSize",
-                "value": 1
-              },
-              {
-                "id": "custom.hideFrom",
-                "value": {
-                  "legend": true,
-                  "tooltip": false,
-                  "viz": false
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Neo cost/day"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "Neo cost/day"
-              },
-              {
-                "id": "unit",
-                "value": "currencyUSD"
-              },
-              {
-                "id": "decimals",
-                "value": 2
-              },
-              {
-                "id": "min",
-                "value": -1000000.0
-              },
-              {
-                "id": "max",
-                "value": 1000000.0
-              },
-              {
-                "id": "custom.axisPlacement",
-                "value": "hidden"
-              },
-              {
-                "id": "custom.lineWidth",
-                "value": 0
-              },
-              {
-                "id": "custom.fillOpacity",
-                "value": 0
-              },
-              {
-                "id": "custom.pointSize",
-                "value": 1
-              },
-              {
-                "id": "custom.hideFrom",
-                "value": {
-                  "legend": true,
-                  "tooltip": false,
-                  "viz": false
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Neo margin/day"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "Neo margin/day"
-              },
-              {
-                "id": "unit",
-                "value": "currencyUSD"
-              },
-              {
-                "id": "decimals",
-                "value": 2
-              },
-              {
-                "id": "min",
-                "value": -1000000.0
-              },
-              {
-                "id": "max",
-                "value": 1000000.0
-              },
-              {
-                "id": "custom.axisPlacement",
-                "value": "hidden"
-              },
-              {
-                "id": "custom.lineWidth",
-                "value": 0
-              },
-              {
-                "id": "custom.fillOpacity",
-                "value": 0
-              },
-              {
-                "id": "custom.pointSize",
-                "value": 1
-              },
-              {
-                "id": "custom.hideFrom",
-                "value": {
-                  "legend": true,
-                  "tooltip": false,
-                  "viz": false
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Unlimited revenue/day"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "Unlimited revenue/day"
-              },
-              {
-                "id": "unit",
-                "value": "currencyUSD"
-              },
-              {
-                "id": "decimals",
-                "value": 2
-              },
-              {
-                "id": "min",
-                "value": -1000000.0
-              },
-              {
-                "id": "max",
-                "value": 1000000.0
-              },
-              {
-                "id": "custom.axisPlacement",
-                "value": "hidden"
-              },
-              {
-                "id": "custom.lineWidth",
-                "value": 0
-              },
-              {
-                "id": "custom.fillOpacity",
-                "value": 0
-              },
-              {
-                "id": "custom.pointSize",
-                "value": 1
-              },
-              {
-                "id": "custom.hideFrom",
-                "value": {
-                  "legend": true,
-                  "tooltip": false,
-                  "viz": false
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Unlimited cost/day"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "Unlimited cost/day"
-              },
-              {
-                "id": "unit",
-                "value": "currencyUSD"
-              },
-              {
-                "id": "decimals",
-                "value": 2
-              },
-              {
-                "id": "min",
-                "value": -1000000.0
-              },
-              {
-                "id": "max",
-                "value": 1000000.0
-              },
-              {
-                "id": "custom.axisPlacement",
-                "value": "hidden"
-              },
-              {
-                "id": "custom.lineWidth",
-                "value": 0
-              },
-              {
-                "id": "custom.fillOpacity",
-                "value": 0
-              },
-              {
-                "id": "custom.pointSize",
-                "value": 1
-              },
-              {
-                "id": "custom.hideFrom",
-                "value": {
-                  "legend": true,
-                  "tooltip": false,
-                  "viz": false
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Unlimited margin/day"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "Unlimited margin/day"
-              },
-              {
-                "id": "unit",
-                "value": "currencyUSD"
-              },
-              {
-                "id": "decimals",
-                "value": 2
-              },
-              {
-                "id": "min",
-                "value": -1000000.0
-              },
-              {
-                "id": "max",
-                "value": 1000000.0
-              },
-              {
-                "id": "custom.axisPlacement",
-                "value": "hidden"
-              },
-              {
-                "id": "custom.lineWidth",
-                "value": 0
-              },
-              {
-                "id": "custom.fillOpacity",
-                "value": 0
-              },
-              {
-                "id": "custom.pointSize",
-                "value": 1
-              },
-              {
-                "id": "custom.hideFrom",
-                "value": {
-                  "legend": true,
-                  "tooltip": false,
-                  "viz": false
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Pro revenue/day"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "Pro revenue/day"
-              },
-              {
-                "id": "unit",
-                "value": "currencyUSD"
-              },
-              {
-                "id": "decimals",
-                "value": 2
-              },
-              {
-                "id": "min",
-                "value": -1000000.0
-              },
-              {
-                "id": "max",
-                "value": 1000000.0
-              },
-              {
-                "id": "custom.axisPlacement",
-                "value": "hidden"
-              },
-              {
-                "id": "custom.lineWidth",
-                "value": 0
-              },
-              {
-                "id": "custom.fillOpacity",
-                "value": 0
-              },
-              {
-                "id": "custom.pointSize",
-                "value": 1
-              },
-              {
-                "id": "custom.hideFrom",
-                "value": {
-                  "legend": true,
-                  "tooltip": false,
-                  "viz": false
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Pro cost/day"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "Pro cost/day"
-              },
-              {
-                "id": "unit",
-                "value": "currencyUSD"
-              },
-              {
-                "id": "decimals",
-                "value": 2
-              },
-              {
-                "id": "min",
-                "value": -1000000.0
-              },
-              {
-                "id": "max",
-                "value": 1000000.0
-              },
-              {
-                "id": "custom.axisPlacement",
-                "value": "hidden"
-              },
-              {
-                "id": "custom.lineWidth",
-                "value": 0
-              },
-              {
-                "id": "custom.fillOpacity",
-                "value": 0
-              },
-              {
-                "id": "custom.pointSize",
-                "value": 1
-              },
-              {
-                "id": "custom.hideFrom",
-                "value": {
-                  "legend": true,
-                  "tooltip": false,
-                  "viz": false
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Pro margin/day"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "Pro margin/day"
-              },
-              {
-                "id": "unit",
-                "value": "currencyUSD"
-              },
-              {
-                "id": "decimals",
-                "value": 2
-              },
-              {
-                "id": "min",
-                "value": -1000000.0
-              },
-              {
-                "id": "max",
-                "value": 1000000.0
-              },
-              {
-                "id": "custom.axisPlacement",
-                "value": "hidden"
-              },
-              {
-                "id": "custom.lineWidth",
-                "value": 0
-              },
-              {
-                "id": "custom.fillOpacity",
-                "value": 0
-              },
-              {
-                "id": "custom.pointSize",
-                "value": 1
-              },
-              {
-                "id": "custom.hideFrom",
-                "value": {
-                  "legend": true,
-                  "tooltip": false,
-                  "viz": false
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Plus revenue/day"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "Plus revenue/day"
-              },
-              {
-                "id": "unit",
-                "value": "currencyUSD"
-              },
-              {
-                "id": "decimals",
-                "value": 2
-              },
-              {
-                "id": "min",
-                "value": -1000000.0
-              },
-              {
-                "id": "max",
-                "value": 1000000.0
-              },
-              {
-                "id": "custom.axisPlacement",
-                "value": "hidden"
-              },
-              {
-                "id": "custom.lineWidth",
-                "value": 0
-              },
-              {
-                "id": "custom.fillOpacity",
-                "value": 0
-              },
-              {
-                "id": "custom.pointSize",
-                "value": 1
-              },
-              {
-                "id": "custom.hideFrom",
-                "value": {
-                  "legend": true,
-                  "tooltip": false,
-                  "viz": false
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Plus cost/day"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "Plus cost/day"
-              },
-              {
-                "id": "unit",
-                "value": "currencyUSD"
-              },
-              {
-                "id": "decimals",
-                "value": 2
-              },
-              {
-                "id": "min",
-                "value": -1000000.0
-              },
-              {
-                "id": "max",
-                "value": 1000000.0
-              },
-              {
-                "id": "custom.axisPlacement",
-                "value": "hidden"
-              },
-              {
-                "id": "custom.lineWidth",
-                "value": 0
-              },
-              {
-                "id": "custom.fillOpacity",
-                "value": 0
-              },
-              {
-                "id": "custom.pointSize",
-                "value": 1
-              },
-              {
-                "id": "custom.hideFrom",
-                "value": {
-                  "legend": true,
-                  "tooltip": false,
-                  "viz": false
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Plus margin/day"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "Plus margin/day"
-              },
-              {
-                "id": "unit",
-                "value": "currencyUSD"
-              },
-              {
-                "id": "decimals",
-                "value": 2
-              },
-              {
-                "id": "min",
-                "value": -1000000.0
-              },
-              {
-                "id": "max",
-                "value": 1000000.0
-              },
-              {
-                "id": "custom.axisPlacement",
-                "value": "hidden"
-              },
-              {
-                "id": "custom.lineWidth",
-                "value": 0
-              },
-              {
-                "id": "custom.fillOpacity",
-                "value": 0
-              },
-              {
-                "id": "custom.pointSize",
-                "value": 1
-              },
-              {
-                "id": "custom.hideFrom",
-                "value": {
-                  "legend": true,
-                  "tooltip": false,
-                  "viz": false
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Architect revenue/day"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "Architect revenue/day"
-              },
-              {
-                "id": "unit",
-                "value": "currencyUSD"
-              },
-              {
-                "id": "decimals",
-                "value": 2
-              },
-              {
-                "id": "min",
-                "value": -1000000.0
-              },
-              {
-                "id": "max",
-                "value": 1000000.0
-              },
-              {
-                "id": "custom.axisPlacement",
-                "value": "hidden"
-              },
-              {
-                "id": "custom.lineWidth",
-                "value": 0
-              },
-              {
-                "id": "custom.fillOpacity",
-                "value": 0
-              },
-              {
-                "id": "custom.pointSize",
-                "value": 1
-              },
-              {
-                "id": "custom.hideFrom",
-                "value": {
-                  "legend": true,
-                  "tooltip": false,
-                  "viz": false
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Architect cost/day"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "Architect cost/day"
-              },
-              {
-                "id": "unit",
-                "value": "currencyUSD"
-              },
-              {
-                "id": "decimals",
-                "value": 2
-              },
-              {
-                "id": "min",
-                "value": -1000000.0
-              },
-              {
-                "id": "max",
-                "value": 1000000.0
-              },
-              {
-                "id": "custom.axisPlacement",
-                "value": "hidden"
-              },
-              {
-                "id": "custom.lineWidth",
-                "value": 0
-              },
-              {
-                "id": "custom.fillOpacity",
-                "value": 0
-              },
-              {
-                "id": "custom.pointSize",
-                "value": 1
-              },
-              {
-                "id": "custom.hideFrom",
-                "value": {
-                  "legend": true,
-                  "tooltip": false,
-                  "viz": false
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Architect margin/day"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "Architect margin/day"
-              },
-              {
-                "id": "unit",
-                "value": "currencyUSD"
-              },
-              {
-                "id": "decimals",
-                "value": 2
-              },
-              {
-                "id": "min",
-                "value": -1000000.0
-              },
-              {
-                "id": "max",
-                "value": 1000000.0
-              },
-              {
-                "id": "custom.axisPlacement",
-                "value": "hidden"
-              },
-              {
-                "id": "custom.lineWidth",
-                "value": 0
-              },
-              {
-                "id": "custom.fillOpacity",
-                "value": 0
-              },
-              {
-                "id": "custom.pointSize",
-                "value": 1
-              },
-              {
-                "id": "custom.hideFrom",
-                "value": {
-                  "legend": true,
-                  "tooltip": false,
-                  "viz": false
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Free cost/day"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "Free cost/day"
-              },
-              {
-                "id": "unit",
-                "value": "currencyUSD"
-              },
-              {
-                "id": "decimals",
-                "value": 2
-              },
-              {
-                "id": "min",
-                "value": -1000000.0
-              },
-              {
-                "id": "max",
-                "value": 1000000.0
-              },
-              {
-                "id": "custom.axisPlacement",
-                "value": "hidden"
-              },
-              {
-                "id": "custom.lineWidth",
-                "value": 0
-              },
-              {
-                "id": "custom.fillOpacity",
-                "value": 0
-              },
-              {
-                "id": "custom.pointSize",
-                "value": 1
-              },
-              {
-                "id": "custom.hideFrom",
-                "value": {
-                  "legend": true,
-                  "tooltip": false,
-                  "viz": false
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Unattributed cost/day"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "Unattributed cost/day"
-              },
-              {
-                "id": "unit",
-                "value": "currencyUSD"
-              },
-              {
-                "id": "decimals",
-                "value": 2
-              },
-              {
-                "id": "min",
-                "value": -1000000.0
-              },
-              {
-                "id": "max",
-                "value": 1000000.0
-              },
-              {
-                "id": "custom.axisPlacement",
-                "value": "hidden"
-              },
-              {
-                "id": "custom.lineWidth",
-                "value": 0
-              },
-              {
-                "id": "custom.fillOpacity",
-                "value": 0
-              },
-              {
-                "id": "custom.pointSize",
-                "value": 1
-              },
-              {
-                "id": "custom.hideFrom",
-                "value": {
-                  "legend": true,
-                  "tooltip": false,
-                  "viz": false
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Shared pool/day"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "Shared pool/day"
-              },
-              {
-                "id": "unit",
-                "value": "currencyUSD"
-              },
-              {
-                "id": "decimals",
-                "value": 2
-              },
-              {
-                "id": "min",
-                "value": -1000000.0
-              },
-              {
-                "id": "max",
-                "value": 1000000.0
-              },
-              {
-                "id": "custom.axisPlacement",
-                "value": "hidden"
-              },
-              {
-                "id": "custom.lineWidth",
-                "value": 0
-              },
-              {
-                "id": "custom.fillOpacity",
-                "value": 0
-              },
-              {
-                "id": "custom.pointSize",
-                "value": 1
-              },
-              {
-                "id": "custom.hideFrom",
-                "value": {
-                  "legend": true,
-                  "tooltip": false,
-                  "viz": false
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "All-in total/day"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "All-in total/day"
-              },
-              {
-                "id": "unit",
-                "value": "currencyUSD"
-              },
-              {
-                "id": "decimals",
-                "value": 2
-              },
-              {
-                "id": "min",
-                "value": -1000000.0
-              },
-              {
-                "id": "max",
-                "value": 1000000.0
-              },
-              {
-                "id": "custom.axisPlacement",
-                "value": "hidden"
-              },
-              {
-                "id": "custom.lineWidth",
-                "value": 0
-              },
-              {
-                "id": "custom.fillOpacity",
-                "value": 0
-              },
-              {
-                "id": "custom.pointSize",
-                "value": 1
-              },
-              {
-                "id": "custom.hideFrom",
-                "value": {
-                  "legend": true,
-                  "tooltip": false,
-                  "viz": false
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "System cost/day"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "System cost/day"
-              },
-              {
-                "id": "unit",
-                "value": "currencyUSD"
-              },
-              {
-                "id": "decimals",
-                "value": 2
-              },
-              {
-                "id": "min",
-                "value": -1000000.0
-              },
-              {
-                "id": "max",
-                "value": 1000000.0
-              },
-              {
-                "id": "custom.axisPlacement",
-                "value": "hidden"
-              },
-              {
-                "id": "custom.lineWidth",
-                "value": 0
-              },
-              {
-                "id": "custom.fillOpacity",
-                "value": 0
-              },
-              {
-                "id": "custom.pointSize",
-                "value": 1
-              },
-              {
-                "id": "custom.hideFrom",
-                "value": {
-                  "legend": true,
-                  "tooltip": false,
-                  "viz": false
-                }
-              }
-            ]
-          }
-        ]
-      },
-      "options": {
-        "legend": {
-          "showLegend": true,
-          "displayMode": "list",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "none"
-        }
-      },
-      "transformations": [
-        {
-          "id": "organize",
-          "options": {
-            "indexByName": {
-              "date": 0,
-              "Neo": 1,
-              "Unlimited": 2,
-              "Pro": 3,
-              "Plus": 4,
-              "Architect": 5,
-              "Free $/day": 6,
-              "Neo revenue/day": 7,
-              "Neo cost/day": 8,
-              "Neo margin/day": 9,
-              "Unlimited revenue/day": 10,
-              "Unlimited cost/day": 11,
-              "Unlimited margin/day": 12,
-              "Pro revenue/day": 13,
-              "Pro cost/day": 14,
-              "Pro margin/day": 15,
-              "Plus revenue/day": 16,
-              "Plus cost/day": 17,
-              "Plus margin/day": 18,
-              "Architect revenue/day": 19,
-              "Architect cost/day": 20,
-              "Architect margin/day": 21,
-              "Free cost/day": 22,
-              "Unattributed cost/day": 23,
-              "Shared pool/day": 24,
-              "All-in total/day": 25,
-              "System cost/day": 26
-            },
-            "excludeByName": {},
-            "renameByName": {}
-          }
-        }
-      ],
-      "timeFrom": "35d",
-      "hideTimeOverride": true,
-      "gridPos": {
-        "x": 15,
         "y": 19,
         "w": 5,
         "h": 8
       },
-      "id": 23
+      "id": 21
     },
     {
       "type": "stat",
@@ -5925,13 +4387,36 @@
           "columns": [
             {
               "selector": "value",
-              "text": "Sw profit/mo",
+              "text": "Profit/mo",
               "type": "number"
             }
           ]
         },
         {
           "refId": "B",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "omi-admin-api"
+          },
+          "type": "json",
+          "source": "url",
+          "format": "table",
+          "parser": "backend",
+          "url": "http://127.0.0.1:8899/api/omi/stats/wall/series/headline",
+          "url_options": {
+            "method": "GET"
+          },
+          "root_selector": "frames.grossMargin",
+          "columns": [
+            {
+              "selector": "value",
+              "text": "Margin",
+              "type": "number"
+            }
+          ]
+        },
+        {
+          "refId": "C",
           "datasource": {
             "type": "yesoreyeram-infinity-datasource",
             "uid": "omi-admin-api"
@@ -5966,7 +4451,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Sw profit/mo"
+              "options": "Profit/mo"
             },
             "properties": [
               {
@@ -5976,6 +4461,48 @@
               {
                 "id": "unit",
                 "value": "currencyUSD"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "#d03b3b",
+                      "value": null
+                    },
+                    {
+                      "color": "#0ca30c",
+                      "value": 0
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Margin"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "${gmLabel}"
+              },
+              {
+                "id": "unit",
+                "value": "percent"
               },
               {
                 "id": "decimals",
@@ -6043,8 +4570,8 @@
         "wideLayout": false,
         "showPercentChange": false,
         "text": {
-          "titleSize": 13,
-          "valueSize": 26
+          "titleSize": 12,
+          "valueSize": 20
         }
       },
       "gridPos": {
@@ -6053,7 +4580,7 @@
         "w": 4,
         "h": 3
       },
-      "id": 24
+      "id": 22
     },
     {
       "type": "stat",
@@ -6085,6 +4612,11 @@
               "selector": "softwareProfit",
               "text": "softwareProfit",
               "type": "string"
+            },
+            {
+              "selector": "grossMargin",
+              "text": "grossMargin",
+              "type": "string"
             }
           ]
         },
@@ -6114,11 +4646,16 @@
       ],
       "transformations": [
         {
+          "id": "merge",
+          "options": {}
+        },
+        {
           "id": "organize",
           "options": {
             "indexByName": {
               "softwareProfit": 0,
-              "uptime": 1
+              "grossMargin": 1,
+              "uptime": 2
             },
             "excludeByName": {},
             "renameByName": {}
@@ -6180,7 +4717,7 @@
         "w": 4,
         "h": 1
       },
-      "id": 25
+      "id": 23
     },
     {
       "type": "timeseries",
@@ -7923,11 +6460,11 @@
         "w": 4,
         "h": 12
       },
-      "id": 26
+      "id": 24
     },
     {
       "type": "timeseries",
-      "title": "Uptime by journey",
+      "title": "Journey uptime",
       "description": "Uptime: of every settled attempt in a core journey over the last 7 days, the share that went the way it should (attempt-weighted, so busy journeys weigh more). Journeys: live capture (an audio session not cut by a queue wait or application error), conversation saved (finalization job success), chat answer (server chat_response) and cloud push-to-talk. Cancelled, degraded and unknown outcomes are not settled. Same counters as Omi Core Features, read from Google Managed Service for Prometheus (GMP) by the board's own sidecar. Change below: percentage points vs the prior 7 days. One point per UTC day. The white line weights journeys reporting that day by settled attempts, and live capture and conversation saved begin in mid-November 2026. A journey with no settled attempts that day draws a gap. Attempts and failures for the last 7 days are in the Health stat's source frame `journeys`.",
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -8148,7 +6685,7 @@
         "w": 4,
         "h": 10
       },
-      "id": 27
+      "id": 25
     },
     {
       "type": "stat",
@@ -8158,7 +6695,7 @@
         "type": "yesoreyeram-infinity-datasource",
         "uid": "omi-admin-api"
       },
-      "description": "Day before the oldest source read behind the wall's charts (UTC), how many series are still filling, and how many headline stats are a retained earlier value because their source failed; the wall shows stale-but-real data rather than waiting. A chart's own last point can be older (cost settles D\u22122; Margin by plan has its own line). Sources without a defensible read path (crash-free, answer ratings, payer churn, activated \u2192 paid, gross margin) stay off the wall; the full classified reasons are in /api/omi/stats/wall/series/headline.",
+      "description": "Day before the oldest source read behind the wall's charts (UTC), how many series are still filling, and how many headline stats are a retained earlier value because their source failed; the wall shows stale-but-real data rather than waiting. A chart's own last point can be older (cost and trial conversion settle D\u22122). Sources without a defensible read path (crash-free, answer ratings, payer churn, activated \u2192 paid) stay off the wall; the full classified reasons are in /api/omi/stats/wall/series/headline.",
       "targets": [
         {
           "refId": "A",
@@ -8219,7 +6756,7 @@
         "w": 4,
         "h": 1
       },
-      "id": 28
+      "id": 26
     }
   ],
   "links": [],

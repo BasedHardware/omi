@@ -67,7 +67,7 @@ def test_integration_list_uses_presentation_collector(monkeypatch, overdue, gate
     _install_listing(monkeypatch, {'capture': row})
     monkeypatch.setattr(integration, 'verify_api_key', lambda *a: True)
     monkeypatch.setattr(
-        integration.apps_utils, 'get_available_app_by_id', lambda app_id, uid, **kw: {'id': app_id, 'name': 'test'}
+        integration.apps_utils, 'get_app_for_execution', lambda app_id, uid, **kw: {'id': app_id, 'name': 'test'}
     )
     monkeypatch.setattr(integration.redis_db, 'get_enabled_apps', lambda uid: ['app'])
     monkeypatch.setattr(integration.apps_utils, 'app_can_read_conversations', lambda app: True)

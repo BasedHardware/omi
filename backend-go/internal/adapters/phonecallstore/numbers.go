@@ -113,7 +113,7 @@ func (s *Store) Get(ctx context.Context, call apix.Call, id string) (phonecalls.
 	switch {
 	case err != nil:
 		return phonecalls.Record{}, err
-	case !exists:
+	case !exists || len(fields) == 0:
 		return phonecalls.Record{}, phonecalls.ErrNumberNotFound
 	}
 	return phonecalls.Record{ID: id, ProviderSID: text(fields["twilio_sid"])}, nil

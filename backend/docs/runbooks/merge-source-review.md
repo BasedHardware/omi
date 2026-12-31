@@ -31,7 +31,7 @@ the job, source rows, files and corrections throughout review. Leave previously 
 | Live | Verify the owner's completed result, all words, edits and playable audio. Resolve the recorded refusal and verify every source's custody and remaining work. |
 | Merged onward | Follow owner-scoped rows, marks and sealed jobs to the final live result. Apply the live checks there. Leave ambiguous or moving chains pending. |
 | `merging` | A destination is in another merge. Keep the review open and follow that job to its outcome. |
-| `uncertain` | The destination is unconfirmed. Check for a locked or unfinished result, conflicting links or an incomplete chain. Keep the review open. |
+| `uncertain` | The destination is unconfirmed. Check for a locked or unfinished result, conflicting links, an incomplete chain or an earlier rolled-back merge of the result. Keep the review open. |
 | Owner deletion | Verify the deletion mark and its scope. Keep the job owed, with no automated retry. Require authorization and receipts for any further erasure. |
 | Missing | Escalate the same day. Preserve every copy and identify the last proven destination. Require verified custody or an authorized recovery decision before further work. |
 

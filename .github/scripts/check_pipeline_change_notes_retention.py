@@ -127,7 +127,7 @@ def retire(root: Path, days: int, apply: bool, evidence_file: Path | None) -> No
             f"Retire {len(retired)} pipeline change notes more than {days} days older than "
             f"the newest note ({notes[-1][:10] if notes else 'none'}). "
             "Keep external references, operator notes and all citations reachable from surviving notes.\n\n"
-            "## Product invariants affected: none\n\nUI-Evidence: none\nFailure-Class: none\n",
+            "## Product invariants affected: none\n\nUI-Evidence: none\n",
             encoding="utf-8",
         )
     print(json.dumps({"retired": retired}))

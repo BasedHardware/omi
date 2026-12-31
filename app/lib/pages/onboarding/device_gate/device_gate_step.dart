@@ -50,6 +50,7 @@ class DeviceGateStep extends StatefulWidget {
     required this.onAlreadyFinished,
     this.onBack,
     this.mayLeave = false,
+    this.connectFirstByPlan = false,
     this.readStanding = readDeviceGateStanding,
     this.refreshTuning = RetentionTuning.refresh,
     this.openShop,
@@ -67,6 +68,9 @@ class DeviceGateStep extends StatefulWidget {
 
   /// This reader connected an Omi here already; the step only waits for it to come back.
   final bool mayLeave;
+
+  /// The experiment chose Connect first before the tuning read completed.
+  final bool connectFirstByPlan;
 
   /// Tests replace the account read, the payload read and the store.
   final Future<DeviceGateStanding> Function() readStanding;
@@ -162,7 +166,7 @@ class _DeviceGateStepState extends State<DeviceGateStep> with WidgetsBindingObse
   bool get _mayLeave =>
       widget.mayLeave ||
       _standing == DeviceGateStanding.customer ||
-      !RetentionTuning.picks(RetentionKnob.onboardingConnectFirst);
+      !RetentionTuning.picks(RetentionKnob.onboardingConnectFirst, whileLoading: widget.connectFirstByPlan);
 
   /// The pendant already connected, or a saved one reconnecting on its own while the step is open,
   /// completes pairing once; under a page opened from the step, when the reader is back. A
@@ -208,6 +212,9 @@ class _DeviceGateStepState extends State<DeviceGateStep> with WidgetsBindingObse
     // A connect that settles after the reader left must not advance twice.
     if (_done || !mounted) return;
     setState(() => _done = true);
+    // AccessoryPairingStep fires its own success haptic when the sheet confirms; cover all other
+    // connection paths (BLE list, auto-reconnect, Android) here.
+    if (connected && _view != _GateView.accessory) unawaited(OmiHaptics.success());
     _uncover();
     if (connected && _wait != DeviceWait.none) _track(OnboardingWaitingRoomAction.connected);
     unawaited(DeviceWait.none.save(_uid));

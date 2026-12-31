@@ -14,11 +14,11 @@ from database import conversation_visibility_counts, processing_backlog, speaker
 from database.live_speaker_diagnostics import merge_owner_diagnostics as _merge_owner_diagnostics
 from database.live_producer import LiveProducer, permits_flush
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch, bump_conversation_epochs
-from database import conversation_merge_policy
+from database import conversation_merge_policy, recording_writes, recording_facts
 from database import conversation_recorded_time, conversations_v3_backfill_runs, conversations_v3_fence
 from database import conversation_markers, home_feed_writer, home_visibility_index, pipeline_ledger
 from database.batch_privacy_masked_writes import masked_writes_enabled
-from utils.conversations import summary_delivery, lifecycle_clocks, terminal_settled
+from utils.conversations import summary_delivery, lifecycle_clocks, terminal_settled, recording_state
 from utils.conversations.end_checkpoint_receipt import late_tail_patch
 from utils.conversations.v3 import metrics as v3_metrics, policy as v3_policy
 from utils.observability import transcript_omissions
@@ -54,6 +54,12 @@ from google.cloud.firestore_v1 import FieldFilter
 from prometheus_client import Counter, REGISTRY
 from threading import Lock
 from models.audio_file import AudioFile
+from database.playback_list import (
+    AudioFilesChanged,
+    audio_files_revision,
+    prepare_rebuilt_list,
+    rebuild_playback_list as rebuild_playback_list,
+)
 from models.structured import Structured
 from utils.summary_quality import clean_structured, stable_title, content_units, title_basis, valid_title
 from utils.conversations.llm_input_dedupe import NOTES_OUTPUT_HASH, output_fingerprint
@@ -136,7 +142,7 @@ from .firestore_index_registry import (
 )
 from .firestore_read_metrics import FirestoreReadOutcome, FirestoreReadSite, record_document_read
 from .firestore_read_origin import read_origin
-from .conversation_revisions import firestore_revision_datetime
+from .conversation_revisions import SnapshotRow, firestore_revision_datetime
 from .helpers import set_data_protection_level, prepare_for_write, prepare_for_read, with_photos
 from .people_stats_cache import invalidate_people_stats_cache
 from .read_boundary import parse_payload_strict
@@ -465,9 +471,7 @@ def _prepare_conversation_for_write(
     carried_first_week_stamp = isinstance(data.get('first_week_summary'), Mapping) or (
         conversation_state is not None and isinstance(conversation_state.get('first_week_summary'), Mapping)
     )
-    data.pop(list_transcript.FIELD, None)
-    data.pop(list_transcript.SOURCE_VERSION, None)
-    data.pop('home_list_transcript_evidence', None)
+    list_transcript.clear_derived(data, conversation_state)
 
     # Partial writes cannot certify an entire legacy row. Explicit prepare
     # reconciles them; full creates/processing results get compact content now.
@@ -537,18 +541,7 @@ def _prepare_conversation_for_write(
             data['transcript_segments'] = canonicalize_transcript_segments_for_storage(data['transcript_segments'])
         from utils.conversations.speaker_grouping_storage import protect_segments
 
-        # Private rows are inline. Avoid duplicating content that can be
-        # independently removed or crypto-shredded in the transcript lake.
-        home_row = data if home_list_context is None else home_list_context
-        compact = (
-            list_transcript.stamp(
-                uid, data['transcript_segments'], preview_needed=list_transcript.shows_preview(home_row)
-            )
-            if home_row.get('visibility') == 'private'
-            and home_row.get('status') == 'completed'
-            and not home_row.get('is_locked')
-            else None
-        )
+        compact = list_transcript.prepare(uid, data, conversation_state, home_list_context)
         data['transcript_segments'] = transcript_pointer.offload_or_inline(
             uid,
             conversation_id or data.get('id'),
@@ -773,7 +766,7 @@ def _decode_public_transcript_segments_bounded(
             if isinstance(speaker_id, int) and not isinstance(speaker_id, bool):
                 safe_segment['speaker_id'] = speaker_id
             if retain_anchors:
-                for field in ('id', 'segment_id'):
+                for field in ('id', 'segment_id', 'speaker_id_scope'):
                     value = segment.get(field)
                     if value is not None:
                         if not isinstance(value, str) or len(value) > 256:
@@ -908,13 +901,15 @@ def prepare_conversation_for_read(
         decrypted = _decrypt_conversation_data(data, uid, firestore_client=firestore_client, **budget_kwargs)
         if decrypted is None:
             return None
-        return project_home(
+        projected = project_home(
             uid,
             conversation_recorded_time.hydrate(decrypted),
             firestore_client=firestore_client,
             read_budget=read_budget,
             defer_home_title=defer_home_title,
         )
+
+        return SnapshotRow.projected(conversation_data, projected)
 
     # Handle standard level with potential compression
     if data.get('transcript_segments_compressed'):
@@ -944,13 +939,14 @@ def prepare_conversation_for_read(
     _reveal_manual_speaker_assignments_for_read(data, uid)
     _reveal_match_scores_for_read(data, uid)
 
-    return project_home(
+    projected = project_home(
         uid,
         conversation_recorded_time.hydrate(data),
         firestore_client=firestore_client,
         read_budget=read_budget,
         defer_home_title=defer_home_title,
     )
+    return SnapshotRow.projected(conversation_data, projected)
 
 
 def prepare_listed_conversation(data, uid, **options) -> Optional[Dict[str, Any]]:
@@ -981,7 +977,7 @@ def document_data_with_revision(document) -> Optional[Dict[str, Any]]:
     revision = firestore_revision_datetime(getattr(document, 'update_time', None))
     if revision is not None:
         data['updated_at'] = revision
-    return data
+    return SnapshotRow(data, document) if getattr(document, 'create_time', None) else data
 
 
 def prepare_photo_for_write(data: Dict[str, Any], uid: str, level: str) -> Dict[str, Any]:
@@ -1023,7 +1019,14 @@ def export_deleted_ids(uid: str, ids: list[str]) -> set[str]:
     if not ids:
         return set()
     check_portability_read()
-    return conversation_markers.deleted_ids(uid, ids, client=db)
+    context = current_portability_read()
+    if context is None:
+        return conversation_markers.deleted_ids(uid, ids, client=db)
+
+    try:
+        return conversation_markers.deleted_ids(uid, ids, client=db, export_context=context, timeout_limit=5.0)
+    except transcript_multipart.MultipartReadExpired as exc:
+        raise conversation_markers.ConversationMarkersUnavailable('Export marker deadline expired') from exc
 
 
 def iter_all_conversation_photos(uid: str):
@@ -1108,6 +1111,8 @@ def _reapply_current_manual_assignments(uid: str, write_data: dict, existing: di
     if existing.get('has_transcript_corrections'):
         # A reprocessor owns generated output, not captured speech or its legacy
         # anchors. Keep the exact committed blob and encoding across snapshots.
+        for hint in list_transcript.SYNC_HINT_FIELDS:
+            write_data.pop(hint, None)
         for field in ('transcript_segments', 'transcript_segments_compressed', 'data_protection_level'):
             if field in existing:
                 write_data[field] = existing[field]
@@ -1183,7 +1188,13 @@ def _stage_notes_identity(transaction, user_ref, write_data, existing, *, defer=
         decode_segments=_decode_transcript_segments_strict,
         decode_receipt=decode_manual_speaker_assignments,
         encode=lambda data, owner, level: _prepare_conversation_for_write(
-            data, owner, level, conversation_id=write_data.get('id'), allow_offload=False
+            data,
+            owner,
+            level,
+            conversation_id=write_data.get('id'),
+            allow_offload=False,
+            conversation_state={**(existing or {}), **write_data},
+            home_list_context=write_data,
         ),
     )
 
@@ -1968,6 +1979,7 @@ def _collect_visible_conversation_page(
 @prepare_for_write(
     data_arg_name='conversation_data',
     prepare_func=partial(_prepare_conversation_for_write, writer='upsert', allow_offload=False),
+    preserve_refusal=True,
 )
 @after_write('conversations')
 def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
@@ -1987,18 +1999,20 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
     summary_receipt = None
     delivery_outcome = None
     summary_changed = False
+    fresh_recording = False
     ledger_stages: tuple[str, ...] = ()
     source_revision = 0
     settle_enabled = terminal_settled.serving(uid)
 
     @track_queue_transaction(firestore.transactional)
     def _write_processing_result(transaction):
-        nonlocal summary_receipt, summary_changed, delivery_outcome, ledger_stages, source_revision
+        nonlocal summary_receipt, summary_changed, fresh_recording, delivery_outcome, ledger_stages, source_revision
         nonlocal summary_tx
         summary_tx = transaction
         summary_receipt = None
         delivery_outcome = None
         summary_changed = False
+        fresh_recording = False
         ledger_stages = ()
         write_data = copy.deepcopy(conversation_data)
         idle_automatic = write_data.pop('_idle_automatic', False)
@@ -2011,6 +2025,8 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
         source_revision = pipeline_ledger.source_revision(existing_snapshot)
         if getattr(existing_snapshot, 'exists', False):
             existing = existing_snapshot.to_dict() or {}
+            if recording_writes.recording_refused(existing, 'upsert'):
+                return False
             merge_job = write_data.get(conversation_merge_policy.TARGET_JOB)
             if merge_job is not None and existing.get(conversation_merge_policy.TARGET_JOB) != merge_job:
                 raise conversation_merge_policy.MergeTargetTaken()
@@ -2086,6 +2102,7 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
             summary_receipt = summary_delivery.merge_result(existing, write_data, uid)
             stage_conversation_flow(transaction, existing, write_data)
             ledger_stages = pipeline_ledger.summary_stages(summary_receipt)
+            recording_state.stage_summary(existing, write_data, ledger_stages)
             delivery_outcome = summary_terminal_outcome(existing, write_data)
             summary_changed = processing_backlog.stage_transition(
                 transaction, uid, conversation_data['id'], existing, write_data, firestore_client=db
@@ -2101,6 +2118,7 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
                 transaction.update(conversation_ref, privacy_neutral_update(stamped, existing))
             else:
                 transaction.set(conversation_ref, stamped, merge=True)
+            recording_facts.summary(transaction, user_ref, conversation_data['id'], ledger_stages)
             return
 
         if idle_automatic:
@@ -2122,8 +2140,11 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
         stamped = home_visibility_index.stamp(with_creation_scope_index(write_data))
         conversation_headroom.make_space(transaction, conversation_ref, uid, {}, stamped)
         transaction.set(conversation_ref, stamped)
+        fresh_recording = stamped.get('status') == 'in_progress' and stamped.get('recording') is True
+        recording_facts.summary(transaction, user_ref, conversation_data['id'], ledger_stages)
 
-    run_preloaded_transactional(db, _write_processing_result)
+    if run_preloaded_transactional(db, _write_processing_result) is False:
+        return False
     summary_delivery.report_go_commit(uid, conversation_data['id'], summary_receipt, summary_tx)
     if ledger_stages:
         # After the real commit, in the ledger's own fenced transaction.
@@ -2136,10 +2157,12 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
             owner_ref=user_ref,
             firestore_client=db,
         )
-    stop_quiet_check_for_conversation(uid, conversation_data['id'], firestore_client=db)
+    if not fresh_recording:
+        stop_quiet_check_for_conversation(uid, conversation_data['id'], firestore_client=db)
     summary_delivery.emit_result(uid, summary_changed, summary_receipt, delivery_outcome)
-    invalidate_people_stats_cache(uid)
-    _sync_conversation_search_index(uid, conversation_data['id'])
+    if not fresh_recording:
+        invalidate_people_stats_cache(uid)
+        _sync_conversation_search_index(uid, conversation_data['id'])
 
 
 def _quality_processing_notes(uid: str, data: dict, existing: Mapping[str, Any]) -> None:
@@ -2306,6 +2329,13 @@ def persist_processing_result_with_lifecycle(
             return declined('missing')
 
         existing = existing_snapshot.to_dict() or {}
+        if recording_writes.recording_refused(existing, 'processing'):
+            if recording_writes.admission.get() == (uid, conversation_data['id']):
+                raise recording_writes.SourceChanged
+            claim = summary_delivery.PROCESS_CONTEXT.get()
+            if claim and claim.get('claimed') and existing.get('summary_processing_owner') == claim['owner']:
+                transaction.update(conversation_ref, {'summary_processing_lease_until': 0})
+            return declined('recording')
         if idle_automatic and not preserve_idle_processing_write(existing, write_data):
             return declined('idle_policy_changed')
         if not python_owns_finalization(existing):
@@ -2430,6 +2460,7 @@ def persist_processing_result_with_lifecycle(
             for field in (
                 'transcript_segments',
                 'transcript_segments_compressed',
+                *list_transcript.SYNC_HINT_FIELDS,
                 'data_protection_level',
                 'audio_files',
                 'speaker_resolution',
@@ -2599,6 +2630,7 @@ def persist_processing_result_with_lifecycle(
             first_v3_summary = existing
         ledger_stages = pipeline_ledger.summary_stages(summary_receipt)
         delivery_outcome = summary_terminal_outcome(existing, write_data)
+        recording_state.stage_summary(existing, write_data, ledger_stages)
         summary_changed = processing_backlog.stage_transition(
             transaction, uid, conversation_data['id'], existing, write_data, firestore_client=db
         )
@@ -2609,15 +2641,15 @@ def persist_processing_result_with_lifecycle(
         ):
             home_visibility_index.stamp(write_data, existing)
         _stage_multipart_processing(transaction, user_ref, conversation_ref, plan)
+        # Processing never lists audio. Its snapshot may predate files that a save has listed since.
+        if existing.get('audio_files'):
+            write_data.pop('audio_files', None)
         if not multipart:
             conversation_headroom.make_space(transaction, conversation_ref, uid, existing, write_data)
         # Processing materializes the model's False default here too, or a snapshot from before a playable-audio save
         # set the flag. It never owns this one, so it neither adds a False nor replaces a True.
         if existing.get('private_cloud_sync_enabled') is not False and not write_data.get('private_cloud_sync_enabled'):
             write_data.pop('private_cloud_sync_enabled', None)
-        # Nor does it list audio. Its snapshot may predate files that a save has listed since.
-        if existing.get('audio_files'):
-            write_data.pop('audio_files', None)
         if masked_writes_enabled() or family_enabled:
             # Processing materializes the model's False default. Preserve an
             # absent STT marker when that default carries no authority change.
@@ -2627,6 +2659,7 @@ def persist_processing_result_with_lifecycle(
             transaction.update(conversation_ref, privacy_neutral_update(write_data, existing))
         else:
             transaction.set(conversation_ref, write_data, merge=True)
+        recording_facts.summary(transaction, user_ref, conversation_data['id'], ledger_stages)
         if notes_refresh_state_write is not None:
             state_document, state_update = notes_refresh_state_write
             transaction.set(state_document, state_update)
@@ -2659,6 +2692,8 @@ def persist_processing_result_with_lifecycle(
             outcome if isinstance(outcome, conversations_v3_fence.PersistenceDecline) else None,
             quiet=outcome == 'quiet',
         )
+    if isinstance(outcome, conversations_v3_fence.PersistenceDecline) and outcome.reason == 'recording':
+        return False
     persisted = outcome in ('stored', 'quiet')
     if persisted:
         summary_delivery.report_go_commit(uid, conversation_data['id'], summary_receipt, summary_tx)
@@ -2736,8 +2771,9 @@ def create_conversation_if_absent_with_lifecycle(uid: str, conversation_data: di
         _sync_conversation_search_index(uid, conversation_data['id'])
         return False
     summary_delivery.emit_result(uid, summary_changed, summary_receipt, delivery_outcome)
-    invalidate_people_stats_cache(uid)
-    _sync_conversation_search_index(uid, conversation_data['id'])
+    if not (conversation_data.get('status') == 'in_progress' and conversation_data.get('recording') is True):
+        invalidate_people_stats_cache(uid)
+        _sync_conversation_search_index(uid, conversation_data['id'])
     return True
 
 
@@ -2767,6 +2803,7 @@ def get_conversation(
     include_transcript_decode_status: bool | Callable[[dict], bool] = False,
     source_snapshot: 'firestore.DocumentSnapshot | None' = None,
     defer_home_title: bool = False,
+    omit_transcript_if: Callable[[dict], bool] | None = None,
 ):
     data = _get_conversation_with_photos(
         uid,
@@ -2776,6 +2813,9 @@ def get_conversation(
         include_transcript_decode_status=include_transcript_decode_status,
         source_snapshot=source_snapshot,
     )
+    if data and omit_transcript_if and omit_transcript_if(data):
+        # Decide from the same snapshot before resolving a transcript pointer or decoding speech.
+        data.pop('transcript_segments', None)
     return prepare_conversation_for_read(data, uid, defer_home_title=defer_home_title)
 
 
@@ -3040,7 +3080,10 @@ def get_public_shared_conversation_bounded(
     )
     try:
         projected = project(uid, public_conversation, firestore_client=client)
-        card = project_card(uid, conversation_id, {**raw, **projected}, firestore_client=client)
+        # The bounded mask takes its identity from the document path.
+        source = SnapshotRow(dict(raw, id=conversation_id), snapshot)
+        candidate = SnapshotRow.projected(source, {**raw, **projected})
+        card = project_card(uid, conversation_id, candidate, firestore_client=client)
         if not card:
             return None
         segments = projected['transcript_segments'] = card['transcript_segments']
@@ -3050,7 +3093,7 @@ def get_public_shared_conversation_bounded(
         ):
             return None
         for segment in segments:
-            for field in ('id', 'segment_id', 'start', 'end'):
+            for field in ('id', 'segment_id', 'start', 'end', 'speaker_id_scope'):
                 segment.pop(field, None)
         projected.pop('id', None)
         projected.pop('has_transcript_corrections', None)
@@ -3304,6 +3347,12 @@ def get_conversations_without_photos(
                 'user_corrections_compressed',
                 'deleted',
                 'recording',
+                'claims',
+                'deleted_spans',
+                'send_blocked_spans',
+                'sync_live_target',
+                'sync_content_revision',
+                *list_transcript.SYNC_HINT_FIELDS,
                 'home_hidden',
                 'home_hidden_reason',
                 'pre_pairing_quarantined',
@@ -3415,6 +3464,8 @@ def get_conversations_without_photos(
         return collect(conversations_ref, None, on_prepared)
 
     def full_page_fallback(reason: str):
+        if budget is not None:
+            budget.home_v1_replay = True
         # A replay can change order or visibility. Rewind just this branch,
         # preserving any indexed rows preceding a replay of the legacy tail.
         if published and rewind_prepared is not None:
@@ -3452,6 +3503,8 @@ def get_conversations_without_photos(
         return prepared is not None
 
     def hydrate(missing) -> Optional[str]:
+        if budget is not None:
+            budget.home_v1_refill_rows += len(missing)
         # A certified account can still have stale or ineligible rows. Hydrate
         # only those rows. A newer snapshot may use the original checkpoint
         # if neither its ordering nor the fields used by the query changed.
@@ -3514,6 +3567,8 @@ def get_conversations_without_photos(
         publish(row, checkpoint)
         published += 1
 
+    if budget is not None:
+        budget.home_v1_projection = True
     rows = collect(
         conversations_ref.select(hydrate_fields),
         hydrate_fields,
@@ -3632,7 +3687,8 @@ def get_home_hybrid_conversations(
 def prepare_mcp_card_for_read(data, uid, *, read_budget: Optional[ListReadBudget] = None):
     if not data:
         return None
-    prepared = prepare_conversation_for_read({**data, 'clock': None}, uid, read_budget=read_budget)
+    source = SnapshotRow.projected(data, {**data, 'clock': None})
+    prepared = prepare_conversation_for_read(source, uid, read_budget=read_budget)
     if prepared is not None:
         # The card mask omits span bounds, so hydration can synthesize an
         # arrival or replace a stored clock with the legacy fallback.
@@ -3853,7 +3909,11 @@ def get_mcp_conversations_by_id(
 
 
 def _read_export_conversation(doc, uid, deadline):
-    raw = doc.to_dict()
+    def read(snapshot):
+        data = snapshot.to_dict()
+        return SnapshotRow(data, snapshot) if data and getattr(snapshot, 'create_time', None) else data
+
+    raw = read(doc)
     if not transcript_multipart.is_multipart((raw or {}).get('transcript_segments')):
         return prepare_conversation_for_read(raw, uid)
 
@@ -3870,7 +3930,7 @@ def _read_export_conversation(doc, uid, deadline):
         transcript_pointer.clear_memo()
         deadline = transcript_multipart.ReadDeadline.start()
         with transcript_multipart.use_read_deadline(deadline):
-            latest = doc.reference.get(timeout=deadline.remaining(), retry=None).to_dict()
+            latest = read(doc.reference.get(timeout=deadline.remaining(), retry=None))
             prepared = prepare_conversation_for_read(latest, uid)
             deadline.remaining()
             return prepared
@@ -3950,14 +4010,6 @@ def get_conversation_quarantine_status(
     return 'active'
 
 
-class AudioFilesChanged(RuntimeError):
-    """A concurrent projection writer invalidated the pusher's cached inventory."""
-
-
-def audio_files_revision(files: list[dict]) -> list[tuple]:
-    return [(af.get('id'), af.get('source_fingerprint')) for af in files]
-
-
 @after_write('conversations')
 def update_conversation(
     uid: str,
@@ -3966,15 +4018,12 @@ def update_conversation(
     *,
     record_owner_out: dict | None = None,
     expected_audio_files: list[dict] | None = None,
+    saved_audio_files_out: list[dict] | None = None,
     only_if_folder_unassigned: bool = False,
 ) -> bool:
-    """Apply ``update_data`` to a conversation.
+    """Return False for a gone owner or a refused write, including an already assigned or user-chosen folder.
 
-    Returns False when the conversation no longer exists, so callers that keep
-    producing work for it (e.g. the pusher's private-cloud audio sync) can stop
-    instead of writing into a deleted owner.
-    With only_if_folder_unassigned, an existing assignment or a user's explicit
-    choice also returns False.
+    saved_audio_files_out requires an exact expected list and receives the stored files with aliases and packing.
     """
     lifecycle_fields = _LIFECYCLE_FIELDS.intersection(update_data)
     if lifecycle_fields:
@@ -3992,6 +4041,7 @@ def update_conversation(
                 update_data,
                 record_owner_out=record_owner_out,
                 expected_audio_files=expected_audio_files,
+                saved_audio_files_out=saved_audio_files_out,
                 only_if_folder_unassigned=only_if_folder_unassigned,
             )
             break
@@ -4032,13 +4082,24 @@ class _VisibilityPatchRaced(Exception):
 
 
 def _update_conversation_once(
-    uid, conversation_id, doc_ref, update_data, *, record_owner_out, expected_audio_files, only_if_folder_unassigned
+    uid,
+    conversation_id,
+    doc_ref,
+    update_data,
+    *,
+    record_owner_out,
+    expected_audio_files,
+    only_if_folder_unassigned,
+    saved_audio_files_out=None,
 ):
     """One fenced attempt; returns the pre-write snapshot, or None when the row is gone."""
     doc_snapshot = doc_ref.get()
     if not doc_snapshot.exists:
         return None
     current = doc_snapshot.to_dict() or {}
+    generated = any(str(key).partition('.')[0] in {'structured', 'apps_results'} for key in update_data)
+    if (generated or 'recording' in update_data) and recording_writes.recording_refused(current, 'patch'):
+        return None
     if only_if_folder_unassigned and (
         current.get('folder_user_set') or current.get('folder_id') or current.get('deleted')
     ):
@@ -4066,21 +4127,24 @@ def _update_conversation_once(
                 )
                 update_data['transcript_segments'] = apply_manual_assignments(segments, receipt)
 
-    if expected_audio_files is not None and audio_files_revision(
-        doc_snapshot.to_dict().get('audio_files') or []
-    ) != audio_files_revision(expected_audio_files):
+    stored = current.get('audio_files') or []
+    if saved_audio_files_out is not None:
+        files = prepare_rebuilt_list(uid, conversation_id, current, expected_audio_files, update_data['audio_files'])
+        if files is None:
+            return None
+        update_data = {**update_data, 'audio_files': files}
+    elif expected_audio_files is not None and audio_files_revision(stored) != audio_files_revision(
+        expected_audio_files
+    ):
         raise AudioFilesChanged('audio projection changed')
 
     if record_owner_out is not None:
         owner = doc_snapshot.to_dict().get('record_lane_owner')
         if owner in {'batch_live_v1', 'batch_sync_v1'}:
             record_owner_out[conversation_id] = owner
-    doc_level = doc_snapshot.to_dict().get('data_protection_level', 'standard')
-    if isinstance(update_data.get('audio_files'), list):
-        update_data = {
-            **update_data,
-            'audio_files': retain_aliases(update_data['audio_files'], doc_snapshot.to_dict().get('audio_files') or []),
-        }
+    doc_level = current.get('data_protection_level', 'standard')
+    if saved_audio_files_out is None and isinstance(update_data.get('audio_files'), list):
+        update_data = {**update_data, 'audio_files': retain_aliases(update_data['audio_files'], stored)}
     prepared_data = _prepare_conversation_for_write(
         update_data, uid, doc_level, conversation_id=conversation_id, conversation_state=doc_snapshot.to_dict()
     )
@@ -4098,8 +4162,10 @@ def _update_conversation_once(
     except (ValueError, TypeError, OverflowError, RecursionError):
         unchanged = False  # Transforms and other uncomparable values still use Firestore's write path.
     if unchanged:
+        if saved_audio_files_out is not None:
+            saved_audio_files_out.extend(current['audio_files'])
         return doc_snapshot
-    requires_precondition = (
+    requires_precondition = generated or (
         only_if_folder_unassigned or expected_audio_files is not None or changes_visibility or changes_transcript
     )
     fence = lambda: get_firestore_client().write_option(last_update_time=doc_snapshot.update_time)  # noqa: E731
@@ -4123,6 +4189,8 @@ def _update_conversation_once(
         # audio sync take their designed gone-owner path (stop syncing, release
         # the audio budget) instead of logging an ERROR and retrying forever.
         return None
+    if saved_audio_files_out is not None:
+        saved_audio_files_out.extend(prepared_data['audio_files'])
     return doc_snapshot
 
 
@@ -4247,30 +4315,15 @@ def create_audio_files_from_chunks(
     *,
     listed_chunks: Optional[List[dict]] = None,
 ) -> List[AudioFile]:
-    """
-    Create audio file records by merging chunks from a conversation.
-    Chunks are merged unless there's a gap > 30 seconds between segments.
-
-    Args:
-        uid: User ID
-        conversation_id: Conversation ID
-
-    Returns:
-        List of AudioFile objects
-    """
-    # Get all chunks for this conversation
+    """Group stored chunks into playback files, splitting at uncovered ends or overlaps."""
     chunks = list_audio_chunks(uid, conversation_id, source_identity=True) if listed_chunks is None else listed_chunks
     if not chunks:
         return []
 
-    # Group chunks based on gap rule (90s threshold accommodates both 5s and 60s
-    # chunk durations). v2 listings split at actual uncovered ends or overlaps.
     audio_files = []
-    for chunk_group in group_playback_parts(chunks, gap_threshold=90):
-        audio_file = _finalize_audio_file_group(uid, conversation_id, chunk_group, audio_files)
-        if audio_file:
-            audio_files.append(audio_file)
-
+    for group in group_playback_parts(chunks, gap_threshold=90):
+        if file := _finalize_audio_file_group(uid, conversation_id, group, audio_files):
+            audio_files.append(file)
     return audio_files
 
 
@@ -4421,16 +4474,10 @@ def delete_conversation_photos(uid: str, conversation_id: str) -> int:
     return deleted_count
 
 
-def delete_pipeline_ledger_row(uid: str, conversation_id: str) -> None:
-    """Remove the capture's sibling ledger row; a deleted capture must not leave one.
-
-    The ledger is a sibling collection, not a child of the conversation, so the
-    recursive child sweep in :func:`delete_conversation` never reaches it. A
-    failure is raised, not swallowed: a deletion that reports success must not
-    leave the user-owned row behind until its TTL. The delete is idempotent, so
-    the caller's retry completes it.
-    """
-    db.collection('users').document(uid).collection('pipeline_ledger').document(conversation_id).delete()
+def delete_pipeline_ledger_row(uid: str, conversation_id: str, *, enforce_legal_hold: bool = True) -> None:
+    recording_facts.delete_for_conversation(
+        uid, conversation_id, firestore_client=db, enforce_legal_hold=enforce_legal_hold
+    )
 
 
 def delete_conversation(uid, conversation_id, *, merged_into=None, erase_later=False, merge_claim=None):
@@ -4468,9 +4515,9 @@ def delete_conversation(uid, conversation_id, *, merged_into=None, erase_later=F
     # Corrections and the automatic summary retry marker are sibling owner documents, not children.
     user_ref.collection('transcript_corrections').document(conversation_id).delete()
     user_ref.collection('summary_auto_retry').document(conversation_id).delete()
-    # The in-flight ledger is also a sibling; the fence stops new writes but
-    # does not remove the row that already exists.
-    delete_pipeline_ledger_row(uid, conversation_id)
+    # The in-flight ledger is a sibling; merges preserve content and stay permitted under legal hold.
+    kwargs = {'enforce_legal_hold': False} if (merged_into or merge_claim) else {}
+    delete_pipeline_ledger_row(uid, conversation_id, **kwargs)
     invalidate_people_stats_cache(uid)
     from database.proactivity import purge_source_items
 
@@ -4658,6 +4705,7 @@ def _get_conversations_by_id(
                 data, include_discarded=include_discarded, include_recordings=include_recordings
             ):
                 continue
+            data = SnapshotRow(data, doc)
             data['id'] = doc.id
             conversations_by_id[doc.id] = data
         else:
@@ -4805,6 +4853,7 @@ def migrate_conversations_level_batch(uid: str, conversation_ids: List[str], tar
                 target_level,
                 preserve_transcript_identity=bool(current.get('has_transcript_corrections')),
                 conversation_id=doc_snapshot.reference.id,
+                conversation_state=current,
             )
             guard_match_score_size(prepared, current, getattr(doc_snapshot.reference, 'path', None))
             if had_match_scores and match_scores.FIELD not in prepared:
@@ -6655,21 +6704,15 @@ def assign_sync_conversation(
     after_assign: Callable[[Any, tuple], None] | None = None,
     retry_contention: bool = False,
     timing: bool = False,
-    defer_index: Callable[[str, str, list[str]], None] | None = None,
+    defer_index: Callable[[str, str | None, list[str]], None] | None = None,
     absorb_contained_processed_donor: bool = False,
     exclude_recording_denied: bool = False,
 ):
     """Atomically choose, create or append a sync conversation; ``timing`` logs bounded sub-phases.
 
-    ``defer_index`` takes the post-commit search/people-stats step off this
-    call: it receives the canonical and its donor lineage, and the caller
-    converges each conversation once later (``index_sync_assignment``).
-
-    ``exclude_recording_denied`` is the fenced batch projector's opt-in (see
-    ``assign_in_transaction``). When the transaction refuses a discovered live
-    target as recording-policy denied, nothing is written and the call
-    reassigns once as an unbound unit, with a candidate lookup and live
-    discovery. Only that refusal pays those reads.
+    ``defer_index`` coalesces post-commit convergence by canonical (None for donor-only deletes).
+    Only the fenced batch projector sets ``exclude_recording_denied``. A denied discovered target
+    aborts before writes and retries unbound with a new candidate lookup and live discovery.
     """
     from utils.conversations.recorded_time import write_span
 
@@ -6688,6 +6731,7 @@ def assign_sync_conversation(
 
     discovery = SyncAssignmentDiscovery(lineage_eligible)
     absorbed: list[str] = []
+    skip_search_index_ids: list[str] = []
 
     score_snapshots: dict = {}
 
@@ -6754,6 +6798,7 @@ def assign_sync_conversation(
                 full_ids=full_ids,
                 live_candidate_ids=discovery.candidate_ids,
                 absorbed=absorbed,
+                skip_search_index_ids=skip_search_index_ids,
                 absorb_contained_processed_donor=absorb_contained_processed_donor,
                 exclude_recording_denied=exclude_recording_denied,
                 **({'record_obligations': record_obligations} if incoming.get('_batch_replace_live') else {}),
@@ -6815,18 +6860,24 @@ def assign_sync_conversation(
             epoch.add(conversation.get('id'), *absorbed)
         log_assignment_observations(conversation, lineage_eligible=lineage_eligible)
         output_ids = [conversation['id'], *(row['id'] for row, _ in conversation.get('_sync_size_rollover_rows', []))]
-        retired_ids = {*output_ids, *absorbed}
-        for retired_id in sorted(retired_ids):
+        for retired_id in sorted({*output_ids, *absorbed}):
             stop_quiet_check_for_conversation(uid, retired_id, firestore_client=client)
+        sync_output_ids = [cid for cid in output_ids if cid not in skip_search_index_ids]
+        donors = conversation.get('sync_merged_from') or []
         if defer_index is not None:
-            # Coalesce the lineage's retryable donor deletes once per flush.
             clock.donors = len(absorbed)
-            for output_id in output_ids:
-                defer_index(uid, output_id, sorted({*(conversation.get('sync_merged_from') or []), *absorbed}))
+            donors = sorted({*donors, *absorbed})
+            if sync_output_ids:
+                for output_id in sync_output_ids:
+                    defer_index(uid, output_id, donors)
+            elif donors:
+                defer_index(uid, None, donors)
+            else:
+                invalidate_people_stats_cache(uid)
         else:
             with clock.timed('index'):
-                clock.donors = len(conversation.get('sync_merged_from') or [])
-                index_sync_assignment(uid, output_ids, conversation.get('sync_merged_from') or [])
+                clock.donors = len(donors)
+                index_sync_assignment(uid, sync_output_ids, donors)
     return result
 
 
@@ -6841,12 +6892,7 @@ def _unbound_candidate_id(uid: str, incoming: dict) -> Optional[str]:
 
 
 def index_sync_assignment(uid: str, conversation_ids, donor_ids) -> None:
-    """Fail-open search and people-stats convergence after sync assignment commits.
-
-    Donors are redirect tombstones and are deleted directly. Every other id is
-    converged from its current durable state, so a late or coalesced call
-    cannot index stale content or resurrect a donor.
-    """
+    """Delete redirects directly and converge remaining survivors from current state after commit."""
     invalidate_people_stats_cache(uid)
     donors = list(dict.fromkeys(str(donor_id) for donor_id in donor_ids))
     for donor_id in donors:

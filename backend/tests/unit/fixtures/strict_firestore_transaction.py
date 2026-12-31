@@ -283,6 +283,7 @@ class StrictFirestoreDocument:
                     'record_audio_partial',
                 ],
                 ['processing_tier'],
+                ['deleted_spans', 'send_blocked_spans'],
                 ['cloud_admission_grace', 'first_device_paired_at'],
                 ['cloud_admission_grace', 'first_device_paired_at', 'pendant_use_by_v1'],
                 ['deleted'],
@@ -511,6 +512,7 @@ class StrictFirestoreDocument:
                 ],
                 # speech_profile_deletion: whether a merge has taken its source over.
                 ['deleted', 'transcript_corrections_moved_to'],
+                ['audio_files', 'deleted', 'v3_audio_erased'],
                 *_EARLY_RECORDING_FIELDS,
             ):
                 raise UnsupportedFirestoreOperationError(
@@ -1094,6 +1096,7 @@ class StrictFirestore:
             _MOBILE_LATE_FIELDS,
             _STT_DISPATCH_FIELDS,
             ['processing_tier'],
+            ['deleted_spans', 'send_blocked_spans'],
             ['folder_id'],
             ['v3_pending'],
             ['v3_pending', 'v3_pending_since'],
