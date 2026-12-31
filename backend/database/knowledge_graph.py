@@ -49,7 +49,11 @@ def delete_memory_graph_assertion(uid: str, memory_id: str, *, db_client: Any = 
     if not uid.strip() or not memory_id.strip():
         raise ValueError("uid and memory_id are required")
     client = _firestore_client(db_client)
-    client.document(f"{users_collection}/{uid}/{memory_graph_assertions_collection}/{memory_id}").delete()
+    from database.memory_ledger import erase_memory_history
+
+    erase_memory_history(
+        uid, client, client.document(f"{users_collection}/{uid}/{memory_graph_assertions_collection}/{memory_id}")
+    )
 
 
 def _typed_doc(doc: Any) -> Dict[str, Any]:

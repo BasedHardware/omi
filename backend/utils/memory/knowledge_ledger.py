@@ -167,7 +167,8 @@ class LedgerWrite(BaseModel):
         return self
 
 
-def _row_id(uid: str, write: LedgerWrite) -> str:
+def row_id_for_ledger_write(uid: str, write: LedgerWrite) -> str:
+    """Stable identity shared by the writer and Review reversal recovery."""
     return (
         "mem_"
         + deterministic_contract_id(
@@ -223,7 +224,7 @@ def save_ledger_write(
     _direct_user_authority: object | None = None,
 ) -> str:
     """Commit one idempotent semantic row through canonical apply."""
-    memory_id = _row_id(uid, write)
+    memory_id = row_id_for_ledger_write(uid, write)
     evidence_id = _evidence_id(uid, write.provenance)
     evidence = [
         {
@@ -299,6 +300,7 @@ def save_fact(
     visibility: Literal["private", "public", "shared"] = "private",
     user_asserted: bool = False,
     db_client: Any = None,
+    required_source_item: Optional[MemoryItem] = None,
     _direct_user_authority: object | None = None,
 ) -> str:
     return save_ledger_write(
@@ -319,6 +321,7 @@ def save_fact(
             visibility=visibility,
         ),
         db_client=db_client,
+        required_source_item=required_source_item,
         _direct_user_authority=_direct_user_authority,
     )
 
@@ -408,7 +411,7 @@ def reopen_standalone_fact(
         visibility=cast(Literal["private", "public", "shared"], source.visibility),
         preserved_evidence=list(source.evidence),
     )
-    replacement_id = _row_id(uid, write)
+    replacement_id = row_id_for_ledger_write(uid, write)
     control = ensure_canonical_apply_control_state(
         uid,
         db_client=db_client,
@@ -526,6 +529,7 @@ __all__ = [
     "amend_user_fact",
     "close_fact",
     "evidence_id_for_ledger_provenance",
+    "row_id_for_ledger_write",
     "render_profile",
     "reopen_standalone_fact",
     "save_fact",

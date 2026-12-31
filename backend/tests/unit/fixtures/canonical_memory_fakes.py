@@ -47,8 +47,21 @@ class _FakeTransaction:
         self._max_attempts = 1
         self._id = None
 
-    def set(self, ref, data):
+    def set(self, ref, data, merge=False):
+        if merge:
+            data = self._db.docs.get(ref.path, {}) | data
         self.sets.append((ref.path, data))
+
+    def update(self, ref, changes):
+        from google.cloud import firestore
+
+        data = self._db.docs[ref.path].copy()
+        for key, value in changes.items():
+            if value is firestore.DELETE_FIELD:
+                data.pop(key, None)
+            else:
+                data[key] = value
+        self.set(ref, data)
 
     def delete(self, ref):
         self.deletes.append(ref.path)
@@ -128,6 +141,10 @@ class _CollectionRef:
             cursor=self._cursor,
         )
 
+    def select(self, fields):
+        assert fields == ["memories_learned"]
+        return self
+
     def order_by(self, field_path):
         return _CollectionRef(
             self._db,
@@ -158,7 +175,7 @@ class _CollectionRef:
             cursor=self._cursor,
         )
 
-    def stream(self):
+    def stream(self, transaction=None):
         prefix = f"{self.path}/"
         rows = []
         for path, data in sorted(self._db.docs.items()):
@@ -170,8 +187,11 @@ class _CollectionRef:
             rows.append((self._sort_key(data, doc_id), doc_id, data))
         rows.sort(key=lambda row: row[0])
         if self._cursor is not None:
-            cursor_payload = self._cursor.to_dict() or {}
-            cursor_key = self._sort_key(cursor_payload, self._cursor.id)
+            if isinstance(self._cursor, dict):
+                cursor_key = (self._cursor["__name__"].path.rsplit("/", 1)[-1],)
+            else:
+                cursor_payload = self._cursor.to_dict() or {}
+                cursor_key = self._sort_key(cursor_payload, self._cursor.id)
             rows = [row for row in rows if row[0] > cursor_key]
         if self._limit_count is not None:
             rows = rows[: self._limit_count]

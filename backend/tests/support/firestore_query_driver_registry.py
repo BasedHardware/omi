@@ -201,6 +201,7 @@ RECEIPT_PAYLOAD_BODY_DIGESTS = {
 }
 
 BODY_DIGEST = {
+    'database.recap_memory_refs.withdraw_learnings': 'c51e1798cf5228e3ab436a8efeb7a2557a1c8fb206177e80f7c256b9cc9b542d',
     'database.action_item_refresh._membership': 'dec819c81c4d33403d2e63a699665a52d2f56d6df793b8b7ad05984279820fc0',
     'database.sync_capture_clock._anchor_probe': '7c792e031505a86736b52aabb9e918326e269fd11d48d0a77e4981f5f3415108',
     'database.conversation_batch_purge_jobs.owner_batch': 'bda70df9bc1a88e5f02ef92e8c43da2cf56bb2f6431b894e9a433595c6a063c9',
@@ -3435,6 +3436,62 @@ _add(DriverEntry('database.memories.unlock_all_memories', base={'uid': UID}, dom
 
 _add(
     DriverEntry(
+        'database.recap_memory_refs._page',
+        base={'owner': ref_document(f'users/{UID}'), 'transaction': ref_transaction()},
+        domains={'ids': [[], ['mem-1']], 'cursor': [None, 'day-1']},
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.recap_memory_refs.withdraw_learnings',
+        ('database.recap_memory_refs._page',),
+        'The transaction wrapper delegates both query shapes to the page reader. Its cursor is a document lookup.',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.recap_memory_refs.withdraw_learnings'],
+    )
+)
+_add(
+    DriverEntry(
+        'database.merged_memory_retraction.reversed_merges',
+        base={'owner': ref_document(f'users/{UID}'), 'transaction': ref_transaction(), 'uid': UID},
+    )
+)
+_add(
+    DriverEntry(
+        'database.merged_memory_retraction.verified_journal_keys',
+        base={
+            'transaction': ref_transaction(),
+            'owner': ref_document(f'users/{UID}'),
+            'uid': UID,
+            'withdrawn': {
+                'mem-1': SimpleNamespace(
+                    memory_id='mem-1',
+                    ledger_schema_version='knowledge_ledger.v1',
+                    kind='fact',
+                    write_reason='agent_reusable_conclusion',
+                    canonical_memory_id=None,
+                    superseded_by=None,
+                    evidence=[
+                        SimpleNamespace(
+                            source_type='agent_conclusion', source_id='mem-0', conversation_id=None, evidence_id='ev-1'
+                        )
+                    ],
+                )
+            },
+            'restored': [],
+            'mixed_source_ids': set(),
+        },
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.merged_memory_retraction.withdrawal_journals',
+        ('database.merged_memory_retraction.verified_journal_keys',),
+        'The transaction checks both Review formats, including a merge pending publication.',
+    )
+)
+_add(
+    DriverEntry(
         'database.memory_apply_store.cleanup_expired_memory_deletion_receipts',
         base={'uid': UID},
         domains={'now': [None, T0]},
@@ -3470,6 +3527,7 @@ _add(
         base={'uid': UID, 'memory_ids': ['mem-1', 'mem-2']},
         domains={'preserve_source_replacement_receipts': [False, True]},
         neutrals={
+            'pending_merges': (None, 'controls deletion after the query'),
             'revalidate_gate': (False, 'authority check only; no query shape change'),
             'gate_kind': ('explicit_memory_deletion', 'authority identity; no query filter'),
         },
@@ -3486,6 +3544,7 @@ _add(
         'database.memory_ledger.purge_source_replacement_receipts_for_memories',
         base={'uid': UID, 'memory_ids': ['mem-1', 'mem-2']},
         neutrals={
+            'completed_conversation_id': (None, 'controls deletion after the query'),
             'revalidate_gate': (False, 'authority check only; no query shape change'),
             'gate_kind': ('explicit_memory_deletion', 'authority identity; no query filter'),
         },
@@ -3728,6 +3787,7 @@ _add(
         'database.review_queue.purge_stale_review_conflicts_for_memories',
         base={'uid': UID, 'memory_ids': ['mem-1', 'mem-2']},
         neutrals={
+            'pending_merges': (None, 'controls deletion after the query'),
             'revalidate_gate': (False, 'authority check only; no query shape change'),
             'gate_kind': ('explicit_memory_deletion', 'authority identity; no query filter'),
             'reason': ('source_memory_deleted', 'purge payload value; not a query filter'),

@@ -44,6 +44,7 @@ from utils.memory.canonical_visibility_filter import filter_canonical_default_vi
 from utils.memory.decision_path_telemetry import classify_model_about
 from database.document_ids import document_id_from_seed
 from database.memory_collections import MemoryCollections
+from database.merged_memory_retraction import independent_undo_copies, review_fact, review_lineage, reversed_merges
 from database.conversation_effect_fence import ConversationEffectSource
 from database.conversation_sources import visible_records
 from database.memory_apply_store import (
@@ -53,10 +54,12 @@ from database.memory_apply_store import (
     CanonicalReviewResolution,
     CanonicalReviewResolutionConflict,
     ConversationSourceReplacementConflict,
+    ConversationSourceReplacementLimitError,
     EvidenceIdentityConflict,
     apply_direct_user_long_term_patch_firestore,
     apply_long_term_patch_firestore,
     replace_conversation_source_firestore,
+    replacement_lineage_targets,
     tombstone_memory_items_firestore,
     privacy_deletion_receipt_id,
 )
@@ -2709,20 +2712,28 @@ def replace_conversation_sourced_memories(
                 }
         replacement_digest = _conversation_replacement_digest(uid, conversation_id, items)
         replacement_id = f"replace_{replacement_digest[:32]}"
-        terminal_source_ids = [
-            item.memory_id
-            for item in expected_source_items
-            if item.status == MemoryItemStatus.active
-            and not (item.canonical_memory_id or item.superseded_by or "").strip()
-        ]
+        if not items and claim_destructive_gate:
+
+            def lookup(key: str) -> MemoryItem | None:
+                return read_canonical_memory_item(uid, key, db_client=client, include_inactive=True)
+
+            records = reversed_merges(client.document(MemoryCollections(uid=uid).user_root), None, uid)
+            copies = independent_undo_copies(uid, conversation_id, records, lookup)
+            expected_source_items = review_lineage([*expected_source_items, *copies.values()], lookup, lambda: records)
+        source_ids = {item.memory_id for item in expected_source_items}
+        lineage_targets = replacement_lineage_targets(
+            expected_source_items, deleting=not items and claim_destructive_gate
+        )
         expected_reactivation_items = [
             item
             for item in fetch_authoritative_superseded_memory_items_for_targets(
                 uid,
-                terminal_source_ids,
+                lineage_targets,
                 db_client=client,
             )
-            if item.source_state == SourceState.active and not _item_sourced_from_conversation(item, conversation_id)
+            if item.source_state == SourceState.active
+            and item.memory_id not in source_ids
+            and not _item_sourced_from_conversation(item, conversation_id)
         ]
         if not items and not expected_source_items:
             # Nothing extracted, and nothing of this conversation's already in
@@ -2748,7 +2759,7 @@ def replace_conversation_sourced_memories(
             # genuinely retract rows has a non-empty ``expected_source_items``,
             # never reaches here, and is still refused without authority.
             # ``expected_reactivation_items`` derives from
-            # ``terminal_source_ids``, itself derived from
+            # ``lineage_targets``, itself derived from
             # ``expected_source_items``, so it is necessarily empty here too.
             if not claim_destructive_gate:
                 return {
@@ -2885,6 +2896,12 @@ def replace_conversation_sourced_memories(
             break
         except DestructiveOperationInProgress as exc:
             raise account_gate_busy_http_exception() from exc
+        except ConversationSourceReplacementLimitError as exc:
+            if not items and claim_destructive_gate:
+                raise ConversationReplacementConflictError(
+                    "conversation retraction exceeds transaction budget"
+                ) from exc
+            raise
         except ConversationSourceReplacementConflict as exc:
             last_conflict = exc
             _backoff_before_replacement_retry(_attempt, conflict_backoff_seconds)
@@ -2893,6 +2910,10 @@ def replace_conversation_sourced_memories(
             "canonical conversation replacement conflicted repeatedly"
         ) from last_conflict
 
+    if not items and claim_destructive_gate and result.retracted_memory_ids:
+        from database.users import invalidate_ai_profile_cache
+
+        invalidate_ai_profile_cache(uid)
     committed_ids = set(result.committed_memory_ids)
     cleanup_ids = [memory_id for memory_id in result.retracted_memory_ids if memory_id not in committed_ids]
     purge_canonical_memory_projections(
@@ -2904,6 +2925,7 @@ def replace_conversation_sourced_memories(
         revalidate_gate=bool(not items and claim_destructive_gate),
     )
     return {
+        **({"cleanup_recaps": True} if result.cleanup_recaps else {}),
         "retracted_memory_ids": result.retracted_memory_ids,
         "committed_memory_ids": result.committed_memory_ids,
         "reactivated_memory_ids": result.reactivated_memory_ids,
@@ -4035,6 +4057,7 @@ def _already_retracted_result(
     ):
         raise ConversationReplacementConflictError("committed empty replacement receipt is invalid")
     return {
+        **({"cleanup_recaps": True} if receipt.cleanup_recaps else {}),
         "retracted_memory_ids": list(receipt.retracted_memory_ids),
         "committed_memory_ids": [],
         "reactivated_memory_ids": list(receipt.reactivated_memory_ids),
@@ -4053,7 +4076,17 @@ def _keep_person_memories(uid: str, conversation_id: str, *, db_client: Any, cla
         for item in fetch_authoritative_product_memory_items_for_source(uid, conversation_id, db_client=db_client)
         if item.status != MemoryItemStatus.tombstoned and _item_sourced_from_conversation(item, conversation_id)
     ]
-    kept = [item for item in cohort if person_wrote(item)]
+    # An agent rewrite may cite only its predecessor. Resolve those successors
+    # before deciding whether a superseded original belongs to the person.
+    lineage = cohort
+    if claim_destructive_gate and any(item.superseded_by for item in cohort):
+        lineage = review_lineage(
+            cohort,
+            lambda key: read_canonical_memory_item(uid, key, db_client=db_client, include_inactive=True),
+            lambda: reversed_merges(db_client.document(MemoryCollections(uid=uid).user_root), None, uid),
+        )
+    merged_ids = {item.memory_id for item in lineage if claim_destructive_gate and review_fact(item)}
+    kept = [item for item in cohort if person_wrote(item, merged_ids=merged_ids)]
     if not kept:
         return
     gate_token = (
@@ -4069,6 +4102,7 @@ def _keep_person_memories(uid: str, conversation_id: str, *, db_client: Any, cla
             [item.memory_id for item in kept],
             revalidate_gate=claim_destructive_gate,
             reason="person_memory_kept",
+            pending_merges=merged_ids,
             db_client=db_client,
             include_legacy_commits=True,
         )
@@ -4079,6 +4113,7 @@ def _keep_person_memories(uid: str, conversation_id: str, *, db_client: Any, cla
                 item.memory_id,
                 conversation_id,
                 still_cited={evidence.evidence_id for other in remaining.values() for evidence in other.evidence},
+                merged_ids=merged_ids,
                 gate_token=gate_token,
                 db_client=db_client,
             )
@@ -4110,6 +4145,9 @@ def _retract_conversation_sourced_memories_under_gate(
     closed with the conversation and its memories intact.
     """
     client = db_client if db_client is not None else default_db_client
+    from database.conversation_effect_fence import require_active_account
+
+    require_active_account(None, client, uid)
     _keep_person_memories(uid, conversation_id, db_client=client, claim_destructive_gate=claim_destructive_gate)
     last_conflict: Optional[ConversationReplacementConflictError] = None
     for attempt in range(_RETRACT_CONFLICT_ATTEMPTS):

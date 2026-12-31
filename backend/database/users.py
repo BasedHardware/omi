@@ -3644,6 +3644,14 @@ def _write_ai_user_profile_if_unchanged_txn(
     current = (snapshot.to_dict() or {}).get('ai_user_profile') or {}
     if str(current.get('profile_text') or '').strip() != expected_text:
         return False
+    if memory_ids := profile.get('source_memory_ids'):
+        # A refresh can finish after a cascade even if the prior profile was blank.
+        from database.memory_apply_store import privacy_deletion_receipt_id
+
+        receipts = user_ref.collection('memory_deletion_receipts')
+        refs = [receipts.document(privacy_deletion_receipt_id(uid, mid)) for mid in set(memory_ids)]
+        if any(snapshot.exists for snapshot in client.get_all(refs, transaction=transaction)):
+            return False
     transaction.update(user_ref, {'ai_user_profile': profile})
     return True
 
@@ -3664,6 +3672,25 @@ def write_ai_user_profile_if_unchanged(
     )
     invalidate(_USER_AI_PROFILE_CACHE, uid)
     return written
+
+
+def retracted_memory_context_update(transaction: Any, user_ref: Any, removed_ids: set[str]) -> dict[str, Any]:
+    """Invalidate summaries and only generated profile text that used a withdrawn fact."""
+    snapshot = user_ref.get(transaction=transaction)
+    if not snapshot.exists:
+        return {}
+    account = snapshot.to_dict() or {}
+    update = {'chat_context_generation': account.get('chat_context_generation', 0) + 1}
+    profile = account.get('ai_user_profile') or {}
+    if profile.get('source') in {'auto', 'backend'} and removed_ids.intersection(
+        profile.get('source_memory_ids') or []
+    ):
+        update['ai_user_profile'] = firestore.DELETE_FIELD
+    return update
+
+
+def invalidate_ai_profile_cache(uid: str) -> None:
+    invalidate(_USER_AI_PROFILE_CACHE, uid)
 
 
 def delete_ai_user_profile(uid: str) -> None:

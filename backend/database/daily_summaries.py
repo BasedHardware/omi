@@ -38,6 +38,7 @@ from utils.observability.fallback import record_fallback
 from utils.other.list_budget import ListReadBudget, budgeted_document_get, budgeted_stream_iter
 from database.firestore_retry import FIRESTORE_NO_RETRY
 from database.firestore_index_registry import MCP_DAILY_RECORDINGS_QUERY
+from database.recap_memory_refs import save_summary
 from database.conversation_sources import shared_summary_source_gone, visible_records
 from database.live_account_writes import set_for_account
 from models.pre_pairing_quarantine import QUARANTINE_FIELD, QUARANTINE_REASON, is_pre_pairing_quarantined, utc_datetime
@@ -140,7 +141,10 @@ def create_daily_summary(uid: str, summary_data: Dict[str, Any]) -> str:
     """
     user_ref = db.collection('users').document(uid)
     summary_ref = user_ref.collection(DAILY_SUMMARIES_COLLECTION).document(summary_data['id'])
-    set_for_account(uid, summary_ref, summary_data, client=db, during_grace=True)
+    if summary_data.get("memories_learned"):
+        save_summary(uid, db, summary_ref, summary_data)
+    else:
+        set_for_account(uid, summary_ref, summary_data, client=db, during_grace=True)
     return summary_data['id']
 
 
@@ -339,7 +343,11 @@ def update_daily_summary(uid: str, summary_id: str, summary_data: Dict[str, Any]
     # fresh UUID, and we don't want that leaking into the stored payload
     # where readers key off summary['id'].
     payload: Dict[str, Any] = {**summary_data, 'id': summary_id}
-    set_for_account(uid, summary_ref, payload, client=db, during_grace=True)
+    if payload.get("memories_learned"):
+        save_summary(uid, db, summary_ref, payload)
+        summary_data["memories_learned"] = payload["memories_learned"]
+    else:
+        set_for_account(uid, summary_ref, payload, client=db, during_grace=True)
 
 
 def mark_daily_summary_delivery_completed(uid: str, summary_id: str, *, firestore_client: Any = None) -> bool:

@@ -154,6 +154,10 @@ def set_undone(uid, change_id, undone, data):
                 MemoryItem, source, document_path=f'users/{uid}/review_memory_merge/source'
             ),
         )
+        # The second append must still own the first Undo row at commit.
+        first_item = read_canonical_memory_item(uid, first, db_client=store.client())
+        if first_item is None or first_item.status.value != 'active':
+            raise store.ReviewConflict('Memory has a newer edit')
         second = save_fact(
             uid,
             duplicate['content'],
@@ -167,6 +171,7 @@ def set_undone(uid, change_id, undone, data):
             subject_entity_id=duplicate.get('subject_entity_id'),
             visibility=duplicate['visibility'],
             db_client=store.client(),
+            required_source_item=first_item,
             _direct_user_authority=mint_direct_user_write_authority(),
         )
         active = [first, second]
