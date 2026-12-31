@@ -11,6 +11,7 @@ from utils.other.private_sync_get_metrics import Reader, object_get_reader
 # Keep at most four small payloads (48 MiB listed size) in flight in the 1 GiB CronJob.
 WINDOW = 4
 MAX_BYTES = 12 * 1024 * 1024
+GET_TIMEOUT = 60.0  # Match the serial read_reference payload GET.
 
 
 class SweepDownloads:
@@ -24,7 +25,7 @@ class SweepDownloads:
         ref = listed_reference(chunk, default_bucket)
         validate_reference(ref, self.uid, self.cid, allowed)
         blob = self.client.bucket(ref['bucket']).blob(ref['path'], generation=ref['generation'])
-        return download_version(blob, ref['generation'], chunk['metageneration'], self.budget.timeout())
+        return download_version(blob, ref['generation'], chunk['metageneration'], self.budget.timeout(GET_TIMEOUT))
 
     def take(self, index, default_bucket, allowed):
         self.budget.check()
@@ -54,6 +55,6 @@ class SweepDownloads:
         running = [future for future in self.pending.values() if not future.cancel()]
         self.pending.clear()
         if running:
-            _, unfinished = wait(running, timeout=self.budget.timeout())
+            _, unfinished = wait(running, timeout=self.budget.timeout(GET_TIMEOUT))
             if unfinished:
                 raise BudgetExhausted()

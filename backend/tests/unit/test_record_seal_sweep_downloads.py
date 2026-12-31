@@ -40,6 +40,7 @@ def media(source, proof, monkeypatch):
             assert if_generation_match == generation and if_metageneration_match == 7
             assert retry is None and timeout > 0
             calls.append(i)
+            media.timeouts[i] = timeout
             media.before_return(i)
             return bytes([i, 0]) * 4000
 
@@ -47,6 +48,7 @@ def media(source, proof, monkeypatch):
 
     storage = SimpleNamespace(bucket=lambda name: SimpleNamespace(blob=blob))
     media = SimpleNamespace(chunks=chunks, storage=storage, calls=calls, paths=paths, before_return=lambda i: None)
+    media.timeouts = {}
     media.run = lambda **kw: sweeper.sweep(
         source[0], storage, source[2], inventory=proof, discover=lambda *_: ['pending'], **kw
     )
@@ -81,6 +83,15 @@ def test_sweep_overlaps_gets_but_preserves_serial_proof_and_single_tail_read(med
     assert (report['plan_chunks'], report['plan_bytes']) == (8, 64000)
     assert plans == [serial]
     assert media.calls[0] == 7 and sorted(media.calls) == list(range(8))
+
+
+@pytest.mark.parametrize('remaining, expected', [(150, 60), (23, 23)])
+def test_prefetch_keeps_serial_get_timeout_within_sweep_deadline(media, remaining, expected):
+    budget = sweeper.SweepBudget(remaining, clock=lambda: 0.0)
+    assert media.run(budget=budget)['outcome'] == 'ok'
+    assert media.timeouts[7] == 60  # Serial tail precheck.
+    assert all(media.timeouts[i] == expected for i in range(7))
+    assert budget.timeout() == 10  # Other sweep RPCs keep their original ceiling.
 
 
 def test_prefetched_version_race_aborts_before_any_write(media, source):
