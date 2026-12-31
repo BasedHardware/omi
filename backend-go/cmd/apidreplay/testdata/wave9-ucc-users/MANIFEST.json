@@ -1,10 +1,6 @@
 {
   "cases": [
     {
-      "id": "wave9-ucc-users-consent",
-      "sha256": "681e007ac714ec2cec9c14deed85f33cd2c8d6f9c079095041bfa5252dd3bdce"
-    },
-    {
       "id": "wave9-ucc-users-geolocation",
       "sha256": "aac40054f5c8394a40c3b0663fd032dd631cb238e9eb1466bb46e9637b22665f"
     },

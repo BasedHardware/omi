@@ -2035,8 +2035,7 @@
         "PATCH /v1/users/geolocation",
         "PATCH /v1/users/onboarding",
         "POST /v1/users/pendant-stop-feedback",
-        "POST /v1/users/store-recording-permission",
-        "PUT /v1/users/location-context-consent"
+        "POST /v1/users/store-recording-permission"
       ],
       "rules": []
     }
