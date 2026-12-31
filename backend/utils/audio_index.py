@@ -1,16 +1,23 @@
 """Pull a playback projection from the authenticated source's immutable objects."""
 
+import asyncio
 from collections import Counter as Counts
+from functools import partial
+from itertools import islice
 import logging
 import time
 
+from google.api_core.exceptions import DeadlineExceeded
 from prometheus_client import Counter, Histogram
+from requests.exceptions import Timeout as RequestTimeout
 
 from database import conversations as conversations_db
 from database import record_projection_rebuild as jobs
 from config import audio_archive
 from config.playback_index import read_mode
 from database.conversations import AudioFilesChanged
+from utils.executors import playback_inventory_executor, run_blocking
+from utils.other.audio_frame_table import io_timeout
 from utils.observability.fallback import record_fallback
 from utils.other import storage
 from utils.other.playback_identity import PlaybackSourceChanged, resolve_sources
@@ -28,8 +35,8 @@ def _bounded_exception_type(error: BaseException) -> str:
 
 ATTEMPTS = Counter(
     'omi_playback_index_derive_total',
-    'Completed source index checks',
-    ['mode', 'caller', 'outcome'],
+    'Playback index checks by open, card, child recording or warmup',
+    ['mode', 'caller', 'outcome', 'scope', 'reason'],
 )
 LATENCY = Histogram(
     'omi_playback_index_derive_seconds',
@@ -41,25 +48,52 @@ RETRY = frozenset({'error', 'partial', 'conflict'})
 PUBLISHED = frozenset({'filled', 'grew', 'match', 'unstamped'})
 MAX_CARD_SOURCES = 4
 LISTING_BUDGET_SECONDS = 8.0
+REGIONAL_WINDOW = 12
+
+
+def _regional_map(project, reads, *, deadline):
+    """Only the dedicated synchronous open coordinator drives this loop.
+
+    Keep at most one window of verified results, in receipt order. No worker
+    that performs a blocking read waits for another worker.
+    """
+
+    async def read_window(window):
+        async with asyncio.timeout(io_timeout(deadline)):
+            return await asyncio.gather(*(run_blocking(playback_inventory_executor, project, read) for read in window))
+
+    window = list(islice(reads, REGIONAL_WINDOW))
+    if not window:
+        return
+    with asyncio.Runner() as runner:
+        while window:
+            yield from runner.run(read_window(window))
+            window = list(islice(reads, REGIONAL_WINDOW))
 
 
 def list_sources(uid, cid, *, deadline=None):
-    remaining = LISTING_BUDGET_SECONDS if deadline is None else max(0.0, deadline - time.monotonic())
-    if remaining <= 0:
-        raise TimeoutError('playback index listing budget exhausted')
+    # Only check_open supplies a deadline. Sync warmups retain serial discovery.
+    regional_map = map if deadline is None else partial(_regional_map, deadline=deadline)
+    if deadline is None:
+        deadline = time.monotonic() + LISTING_BUDGET_SECONDS
     encoded = storage.list_audio_chunks(
         uid,
         cid,
         source_identity=True,
         include_archive=False,
-        timeout=min(3.0, remaining),
-        deadline=time.monotonic() + remaining,
+        timeout=io_timeout(deadline, 3),
+        deadline=deadline,
         max_count=4096,
     )
+    io_timeout(deadline)
     if not audio_archive.admitted(uid, 'READ'):
         return encoded
-    raw = validated_uncovered_packs(storage.get_private_cloud_sync_bucket(), uid, cid, encoded)
-    return sorted([*encoded, *raw], key=lambda chunk: chunk['timestamp'])
+    raw = validated_uncovered_packs(
+        storage.get_private_cloud_sync_bucket(), uid, cid, encoded, deadline=deadline, regional_map=regional_map
+    )
+    sources = sorted([*encoded, *raw], key=lambda chunk: chunk['timestamp'])
+    io_timeout(deadline)
+    return sources
 
 
 def _unpacked(part):
@@ -88,12 +122,12 @@ def _coverage(files):
 def compare(stored, files, sources):
     """Compare source coverage, not part counts. Legacy unstamped rows are not lost."""
     if not stored:
-        return 'filled' if files else 'no_objects'
+        return ('filled' if files else 'no_objects'), 'none'
 
     stored_parts = [_unpacked(part) for part in stored]
     derived_parts = [_unpacked(part) for part in files]
     if any(part is None for part in stored_parts):
-        return 'lost'
+        return 'lost', 'invalid_stored_spans'
     stored_parts = [part for part in stored_parts if part is not None]
     previous, previous_spans = _coverage(stored_parts)
     current, current_spans = _coverage(derived_parts)
@@ -112,28 +146,28 @@ def compare(stored, files, sources):
         )
 
     if [identity(part) for part in stored_parts] == [identity(part) for part in derived_parts]:
-        return 'match'
+        return 'match', 'none'
     if previous == current and previous_spans == current_spans:
         if not stamped:
-            return 'unstamped'
+            return 'unstamped', 'none'
         try:
             for part in stored_parts:
                 resolve_sources(part, sources)
         except (PlaybackSourceChanged, KeyError, TypeError, ValueError):
-            return 'lost'
-        return 'match'
+            return 'lost', 'source_identity'
+        return 'match', 'none'
     if previous and previous < current:
         if not stamped:
-            return 'grew'
+            return 'grew', 'none'
         try:
             for part in stored_parts:
                 resolve_sources(part, sources)
         except (PlaybackSourceChanged, KeyError, TypeError, ValueError):
-            return 'lost'
-        return 'grew'
+            return 'lost', 'source_identity'
+        return 'grew', 'none'
     if not stamped:
-        return 'unstamped'
-    return 'lost'
+        return 'unstamped', 'none'
+    return 'lost', 'coverage' if files else 'empty_derived'
 
 
 def refresh(uid, cid, mode, caller, *, card_id=None, rearm=False, owner=None, deadline=None):
@@ -143,7 +177,8 @@ def refresh(uid, cid, mode, caller, *, card_id=None, rearm=False, owner=None, de
     Neither authorizes a write. Shadow never mutates or wakes the planner.
     Serve writes only a fill or verified growth under the privacy transaction.
     """
-    outcome, result = 'error', []
+    scope = 'recording' if card_id else ('open' if owner is not None else 'warm')
+    outcome, result, reason = 'error', [], 'none'
     try:
         for _ in range(2):
             row, generation = owner or jobs.index_owner(uid, cid)
@@ -164,7 +199,13 @@ def refresh(uid, cid, mode, caller, *, card_id=None, rearm=False, owner=None, de
                 break
             try:
                 sources = list_sources(uid, cid, deadline=deadline)
-            except (ValueError, TimeoutError):
+            except (ValueError, TimeoutError, RequestTimeout, DeadlineExceeded) as error:
+                if isinstance(error, ValueError):
+                    reason = 'validation'
+                elif isinstance(error, TimeoutError) and deadline is not None and time.monotonic() < deadline:
+                    reason = 'inventory_limit'
+                else:
+                    reason = 'deadline'
                 outcome = 'partial'
                 result = row.get('audio_files') or []
                 break
@@ -173,7 +214,7 @@ def refresh(uid, cid, mode, caller, *, card_id=None, rearm=False, owner=None, de
                 for part in conversations_db.create_audio_files_from_chunks(uid, cid, listed_chunks=sources)
             ]
             prior = row.get('audio_files') or []
-            comparison = compare(prior, files, sources)
+            comparison, reason = compare(prior, files, sources)
             if mode == 'serve' and comparison in {'filled', 'grew'}:
                 try:
                     result = jobs.apply_index(uid, cid, row, generation, files)
@@ -225,7 +266,7 @@ def refresh(uid, cid, mode, caller, *, card_id=None, rearm=False, owner=None, de
                 reason='other',
                 outcome='degraded',
             )
-    ATTEMPTS.labels(mode, caller, outcome).inc()
+    ATTEMPTS.labels(mode, caller, outcome, scope, reason).inc()
     return outcome, result
 
 
@@ -254,9 +295,12 @@ def check_open(uid, cid, mode, caller, missing_pieces=True):
 
 def _check_open(uid, cid, mode, caller, missing_pieces):
     """A card owns windows; only its claimed recordings can gain source files."""
+    deadline = time.monotonic() + LISTING_BUDGET_SECONDS
+    scope = 'open'
     try:
         row, generation = jobs.index_owner(uid, cid)
         if jobs.is_index_card(row):
+            scope = 'card'
             recording_ids = row.get('v3_recording_ids')
             ids = list(
                 dict.fromkeys(
@@ -277,11 +321,10 @@ def _check_open(uid, cid, mode, caller, missing_pieces):
             if len(ids) > MAX_CARD_SOURCES:
                 start = int(time.time() // 900) * MAX_CARD_SOURCES % len(ids)
                 ids = ids[start:] + ids[:start]
-            deadline = time.monotonic() + LISTING_BUDGET_SECONDS
             outcomes = []
             for rid in ids[:MAX_CARD_SOURCES]:
                 if time.monotonic() >= deadline:
-                    ATTEMPTS.labels(mode, caller, 'partial').inc()
+                    ATTEMPTS.labels(mode, caller, 'partial', scope, 'deadline').inc()
                     return 'partial'
                 outcomes.append(
                     refresh(uid, rid, mode, caller, card_id=cid, rearm=missing_pieces, deadline=deadline)[0]
@@ -292,13 +335,13 @@ def _check_open(uid, cid, mode, caller, missing_pieces):
                 outcome = 'no_objects'
             else:
                 outcome = 'card'
-            ATTEMPTS.labels(mode, caller, outcome).inc()
+            ATTEMPTS.labels(mode, caller, outcome, scope, 'child' if outcome == 'partial' else 'none').inc()
             return outcome
-        return refresh(uid, cid, mode, caller, owner=(row, generation))[0]
+        return refresh(uid, cid, mode, caller, owner=(row, generation), deadline=deadline)[0]
     except jobs.IndexUnavailable as error:
         outcome = error.outcome
     except Exception as error:
         logger.warning('event=playback_index operation=check_open exception_type=%s', _bounded_exception_type(error))
         outcome = 'error'
-    ATTEMPTS.labels(mode, caller, outcome).inc()
+    ATTEMPTS.labels(mode, caller, outcome, scope, 'none').inc()
     return outcome
