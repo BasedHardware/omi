@@ -2179,6 +2179,33 @@
         "POST /v1/mcp/keys"
       ]
     },
+    "messaging-links": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/messaging.py",
+        "backend/models/messaging.py",
+        "backend/database/messaging.py",
+        "backend/database/messaging_lines.py",
+        "backend/config/messaging.py"
+      ],
+      "routes": [
+        "DELETE /v1/messaging/links/{link_id}",
+        "PATCH /v1/messaging/links/{link_id}"
+      ]
+    },
+    "spaces": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/spaces.py",
+        "backend/models/space_sync.py",
+        "backend/config/spaces_sync_api.py"
+      ],
+      "routes": [
+        "GET /v1/spaces/{sid}/snapshot",
+        "POST /v1/spaces/{sid}/mutations",
+        "POST /v1/spaces/{sid}/cursors"
+      ]
+    },
     "compat": {
       "python_sources": [
         "backend/routers/episodes.py",

@@ -72,6 +72,7 @@
 {"method":"GET","path":"/v1/review/changes"}
 {"method":"GET","path":"/v1/review/open-loops"}
 {"method":"GET","path":"/v1/spaces/fixture/changes"}
+{"method":"GET","path":"/v1/spaces/fixture/snapshot"}
 {"method":"GET","path":"/v1/conversations/fixture/shared/screenshots"}
 {"method":"GET","path":"/v1/candidates"}
 {"method":"GET","path":"/v1/candidates/control"}

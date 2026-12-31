@@ -166,6 +166,7 @@ allowlist before any client opens.
 | memory-history | 1 | 1 | 1 | 0 | 0 |
 | memory-list | 1 | 1 | 1 | 0 | 0 |
 | memory-search | 1 | 1 | 1 | 0 | 0 |
+| messaging-links | 2 | 0 | 0 | 0 | 0 |
 | messaging-proofs | 1 | 0 | 0 | 0 | 0 |
 | pending-work | 1 | 0 | 0 | 0 | 0 |
 | phone-calls | 6 | 0 | 0 | 0 | 0 |
@@ -173,6 +174,7 @@ allowlist before any client opens.
 | screen-admission | 1 | 1 | 1 | 0 | 0 |
 | screen-frames | 17 | 6 | 6 | 1 | 1 |
 | searchtools | 1 | 1 | 1 | 1 | 1 |
+| spaces | 3 | 1 | 1 | 1 | 1 |
 | speakers | 12 | 5 | 5 | 5 | 5 |
 | speakerstail | 4 | 1 | 1 | 0 | 0 |
 | speech-stt-availability | 1 | 1 | 1 | 1 | 1 |
@@ -285,7 +287,14 @@ For the local parity cohort, use `scripts/parity/run.sh` as described in
 with `-tags apidfixture`; that build accepts `APID_FIREBASE_JWKS_FILE` only with a
 loopback Firestore emulator and demo project. Review defaults off unless `REVIEW_SURFACE_MODE=on`.
 Spaces defaults off unless `SPACES_SYNC_API_ENABLED=true`. Enabling the
-flag does not connect a Spaces directory or cell database.
+flag does not connect a Spaces directory or cell database. The `spaces` unit
+owns snapshot, mutations and cursors. The changes feed stays in `review`.
+Run `scripts/parity/record-spaces.sh --check` from backend-go to reproduce
+the Python recordings with a private Postgres enrollment and Firestore emulator.
+The Go replay supplies an empty enrolled cell for the owner snapshot.
+
+`messaging-links` owns visibility updates and unlink. Select PATCH in routes
+mode or use full mode for DELETE. Provider webhooks remain in Python.
 
 ## synchttp-receipts-wait
 
