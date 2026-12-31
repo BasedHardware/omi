@@ -5557,5 +5557,17 @@
     "batteryFirstChargeFullValue": "Etwa 45–60 Minuten",
     "batteryFirstChargeUnplugTip": "Während des Ladens kann die Anzeige ausgeblendet bleiben, bis Sie Omi kurz vom Ladegerät nehmen.",
     "useLocationInChat": "Standort im Chat verwenden",
-    "useLocationInChatDesc": "Teilen Sie Ihren Standort mit dem Omi-Chat und der Websuche, um lokale Antworten wie Wetter und Orte in der Nähe zu erhalten."
+    "useLocationInChatDesc": "Teilen Sie Ihren Standort mit dem Omi-Chat und der Websuche, um lokale Antworten wie Wetter und Orte in der Nähe zu erhalten.",
+    "pairingTurnBluetoothOn": "Bluetooth aktivieren",
+    "pairingAndroidBluetoothOff": "Bluetooth ist deaktiviert. Aktivieren Sie es, um Ihr Omi zu finden.",
+    "pairingBluetoothWaiting": "Omi beginnt zu suchen, sobald Bluetooth bereit ist.",
+    "pairingBluetoothUnavailable": "Prüfen Sie die Bluetooth-Einstellungen Ihres Telefons und versuchen Sie es erneut.",
+    "pairingNearbyDevices": "Geräte in der Nähe zulassen",
+    "pairingNearbyReason": "Omi benötigt diese Berechtigung, um Ihr Wearable zu finden und eine Verbindung herzustellen.",
+    "pairingLocationReason": "Diese Android-Version benötigt Standortzugriff, um Ihr Omi zu finden.",
+    "pairingNearbySettings": "Tippen Sie in den Einstellungen auf Berechtigungen und erlauben Sie Geräte in der Nähe für Omi.",
+    "pairingLocationSettings": "Tippen Sie in den Einstellungen auf Berechtigungen und erlauben Sie Standort für Omi, während Sie die App verwenden.",
+    "pairingBluetoothOffTitle": "Bluetooth aktivieren",
+    "pairingBluetoothWaitingTitle": "Warten auf Bluetooth",
+    "pairingBluetoothUnavailableTitle": "Bluetooth nicht verfügbar"
 }

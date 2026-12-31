@@ -18678,4 +18678,41 @@ class AppLocalizationsVi extends AppLocalizations {
   @override
   String get useLocationInChatDesc =>
       'Chia sẻ vị trí của bạn với trò chuyện Omi và tìm kiếm web để nhận câu trả lời dựa trên vị trí như thời tiết và các địa điểm lân cận.';
+
+  @override
+  String get pairingTurnBluetoothOn => 'Bật Bluetooth';
+
+  @override
+  String get pairingAndroidBluetoothOff => 'Bluetooth đang tắt. Hãy bật để tìm Omi của bạn.';
+
+  @override
+  String get pairingBluetoothWaiting => 'Omi sẽ tìm kiếm ngay khi Bluetooth sẵn sàng.';
+
+  @override
+  String get pairingBluetoothUnavailable => 'Kiểm tra cài đặt Bluetooth trên điện thoại và thử lại.';
+
+  @override
+  String get pairingNearbyDevices => 'Cho phép thiết bị lân cận';
+
+  @override
+  String get pairingNearbyReason => 'Omi cần quyền này để tìm và kết nối với thiết bị đeo của bạn.';
+
+  @override
+  String get pairingLocationReason => 'Phiên bản Android này cần quyền truy cập vị trí để tìm Omi của bạn.';
+
+  @override
+  String get pairingNearbySettings => 'Trong Cài đặt, nhấn Quyền và cho phép thiết bị lân cận cho Omi.';
+
+  @override
+  String get pairingLocationSettings =>
+      'Trong Cài đặt, nhấn Quyền và cho phép Omi truy cập vị trí khi sử dụng ứng dụng.';
+
+  @override
+  String get pairingBluetoothOffTitle => 'Bật Bluetooth';
+
+  @override
+  String get pairingBluetoothWaitingTitle => 'Đang chờ Bluetooth';
+
+  @override
+  String get pairingBluetoothUnavailableTitle => 'Bluetooth không khả dụng';
 }

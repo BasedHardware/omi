@@ -23,6 +23,7 @@ from database.redis_db import (
     get_cached_user_geolocation,
     delete_app_cache_by_id,
     get_enabled_apps,
+    get_app_grants,
 )
 from database.webhook_health import (
     ACTION_REDIRECT_NOT_FOLLOWED,
@@ -34,6 +35,7 @@ from database.webhook_health import (
     ENDPOINT_MCP_TOOL,
 )
 from models.app import App, ChatTool
+from models.app_access import permitted_app
 from utils.mcp_client import McpSignInRequired, call_mcp_tool
 from utils.http_client import UnsafeWebhookURLError, get_webhook_circuit_breaker, pinned_request
 from utils.executors import db_executor, run_blocking
@@ -777,6 +779,7 @@ def load_app_tools(uid: str) -> List[BaseTool]:
         List of LangChain tool functions
     """
     enabled_app_ids = get_enabled_apps(uid)
+    grants = None
     tools: List[BaseTool] = []
 
     for app_id in enabled_app_ids:
@@ -786,7 +789,13 @@ def load_app_tools(uid: str) -> List[BaseTool]:
 
         stored = app_data
         app_data = marketplace_record_for_viewer(stored, uid)
-        if not app_data or app_data.get('disabled'):
+        if not app_data or app_data.get('disabled') or not app_data.get('chat_tools'):
+            continue
+
+        if grants is None:
+            grants = get_app_grants(uid, enabled_app_ids)
+        app_data = permitted_app(app_data, grants.get(app_id))
+        if not app_data.get('chat_tools'):
             continue
 
         try:

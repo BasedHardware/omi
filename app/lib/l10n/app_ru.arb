@@ -5592,5 +5592,17 @@
     "batteryFirstChargeFullValue": "Около 45–60 минут",
     "batteryFirstChargeUnplugTip": "Во время зарядки показания могут оставаться скрытыми, пока вы ненадолго не снимете Omi с зарядки.",
     "useLocationInChat": "Использовать местоположение в чате",
-    "useLocationInChatDesc": "Делитесь своим местоположением с чатом Omi и веб-поиском, чтобы получать локальные ответы, например о погоде и местах рядом."
+    "useLocationInChatDesc": "Делитесь своим местоположением с чатом Omi и веб-поиском, чтобы получать локальные ответы, например о погоде и местах рядом.",
+    "pairingTurnBluetoothOn": "Включить Bluetooth",
+    "pairingAndroidBluetoothOff": "Bluetooth выключен. Включите его, чтобы найти свой Omi.",
+    "pairingBluetoothWaiting": "Omi начнёт поиск, как только Bluetooth будет готов.",
+    "pairingBluetoothUnavailable": "Проверьте настройки Bluetooth на телефоне и попробуйте снова.",
+    "pairingNearbyDevices": "Разрешить доступ к устройствам поблизости",
+    "pairingNearbyReason": "Omi нужно это разрешение, чтобы найти ваше носимое устройство и подключиться к нему.",
+    "pairingLocationReason": "Этой версии Android нужен доступ к местоположению, чтобы найти ваш Omi.",
+    "pairingNearbySettings": "В настройках нажмите «Разрешения» и разрешите приложению Omi доступ к устройствам поблизости.",
+    "pairingLocationSettings": "В настройках нажмите «Разрешения» и разрешите приложению Omi доступ к местоположению во время использования приложения.",
+    "pairingBluetoothOffTitle": "Включите Bluetooth",
+    "pairingBluetoothWaitingTitle": "Ожидание Bluetooth",
+    "pairingBluetoothUnavailableTitle": "Bluetooth недоступен"
 }

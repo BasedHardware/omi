@@ -13031,5 +13031,17 @@
     "batteryFirstChargeFullValue": "Humigit-kumulang 45–60 minuto",
     "batteryFirstChargeUnplugTip": "Habang nagcha-charge, maaaring manatiling nakatago ang reading hanggang saglit mong alisin ang Omi sa charger.",
     "useLocationInChat": "Gamitin ang lokasyon sa chat",
-    "useLocationInChatDesc": "Ibahagi ang iyong lokasyon sa Omi chat at web search para sa mga lokal na sagot tulad ng panahon at mga kalapit na lugar."
+    "useLocationInChatDesc": "Ibahagi ang iyong lokasyon sa Omi chat at web search para sa mga lokal na sagot tulad ng panahon at mga kalapit na lugar.",
+    "pairingTurnBluetoothOn": "I-on ang Bluetooth",
+    "pairingAndroidBluetoothOff": "Naka-off ang Bluetooth. I-on ito para mahanap ang iyong Omi.",
+    "pairingBluetoothWaiting": "Maghahanap agad ang Omi kapag handa na ang Bluetooth.",
+    "pairingBluetoothUnavailable": "Tingnan ang mga setting ng Bluetooth ng iyong telepono at subukan ulit.",
+    "pairingNearbyDevices": "Payagan ang Mga Kalapit na Device",
+    "pairingNearbyReason": "Kailangan ng Omi ang pahintulot na ito para mahanap at ikonekta ang iyong wearable.",
+    "pairingLocationReason": "Kailangan ng bersyon ng Android na ito ng access sa Location para mahanap ang iyong Omi.",
+    "pairingNearbySettings": "Sa Mga Setting, i-tap ang Permissions at payagan ang Mga Kalapit na Device para sa Omi.",
+    "pairingLocationSettings": "Sa Mga Setting, i-tap ang Permissions at payagan ang Location para sa Omi habang ginagamit ang app.",
+    "pairingBluetoothOffTitle": "I-on ang Bluetooth",
+    "pairingBluetoothWaitingTitle": "Naghihintay sa Bluetooth",
+    "pairingBluetoothUnavailableTitle": "Hindi available ang Bluetooth"
 }

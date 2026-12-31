@@ -5557,5 +5557,17 @@
     "batteryFirstChargeFullValue": "Περίπου 45–60 λεπτά",
     "batteryFirstChargeUnplugTip": "Κατά τη φόρτιση, η ένδειξη μπορεί να παραμείνει κρυφή έως ότου αφαιρέσετε για λίγο το Omi από τον φορτιστή.",
     "useLocationInChat": "Χρήση τοποθεσίας στη συνομιλία",
-    "useLocationInChatDesc": "Μοιραστείτε την τοποθεσία σας με τη συνομιλία του Omi και την αναζήτηση στο διαδίκτυο για τοπικές απαντήσεις όπως τον καιρό και κοντινά μέρη."
+    "useLocationInChatDesc": "Μοιραστείτε την τοποθεσία σας με τη συνομιλία του Omi και την αναζήτηση στο διαδίκτυο για τοπικές απαντήσεις όπως τον καιρό και κοντινά μέρη.",
+    "pairingTurnBluetoothOn": "Ενεργοποίηση Bluetooth",
+    "pairingAndroidBluetoothOff": "Το Bluetooth είναι απενεργοποιημένο. Ενεργοποιήστε το για να βρείτε το Omi σας.",
+    "pairingBluetoothWaiting": "Το Omi θα ξεκινήσει την αναζήτηση μόλις το Bluetooth είναι έτοιμο.",
+    "pairingBluetoothUnavailable": "Ελέγξτε τις ρυθμίσεις Bluetooth του τηλεφώνου σας και δοκιμάστε ξανά.",
+    "pairingNearbyDevices": "Να επιτρέπονται συσκευές σε κοντινή απόσταση",
+    "pairingNearbyReason": "Το Omi χρειάζεται αυτή την άδεια για να εντοπίσει τη φορητή σας συσκευή και να συνδεθεί με αυτήν.",
+    "pairingLocationReason": "Αυτή η έκδοση του Android χρειάζεται πρόσβαση στην τοποθεσία για να εντοπίσει το Omi σας.",
+    "pairingNearbySettings": "Στις Ρυθμίσεις, πατήστε Άδειες και επιτρέψτε τις συσκευές σε κοντινή απόσταση για το Omi.",
+    "pairingLocationSettings": "Στις Ρυθμίσεις, πατήστε Άδειες και επιτρέψτε την τοποθεσία για το Omi κατά τη χρήση της εφαρμογής.",
+    "pairingBluetoothOffTitle": "Ενεργοποίηση Bluetooth",
+    "pairingBluetoothWaitingTitle": "Αναμονή για Bluetooth",
+    "pairingBluetoothUnavailableTitle": "Μη διαθέσιμο Bluetooth"
 }

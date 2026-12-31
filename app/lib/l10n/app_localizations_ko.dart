@@ -18392,4 +18392,40 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get useLocationInChatDesc => '날씨나 주변 장소 같은 현지 답변을 위해 Omi 채팅과 웹 검색에 위치를 공유합니다.';
+
+  @override
+  String get pairingTurnBluetoothOn => '블루투스 켜기';
+
+  @override
+  String get pairingAndroidBluetoothOff => '블루투스가 꺼져 있습니다. Omi를 찾으려면 켜주세요.';
+
+  @override
+  String get pairingBluetoothWaiting => '블루투스가 준비되는 대로 Omi가 바로 검색을 시작합니다.';
+
+  @override
+  String get pairingBluetoothUnavailable => '휴대전화의 블루투스 설정을 확인하고 다시 시도해 주세요.';
+
+  @override
+  String get pairingNearbyDevices => '근처 기기 허용';
+
+  @override
+  String get pairingNearbyReason => 'Omi에서 웨어러블을 찾고 연결하려면 이 권한이 필요합니다.';
+
+  @override
+  String get pairingLocationReason => '이 버전의 Android에서 Omi를 찾으려면 위치 접근 권한이 필요합니다.';
+
+  @override
+  String get pairingNearbySettings => '설정에서 권한을 탭한 후 Omi에 대해 근처 기기를 허용해 주세요.';
+
+  @override
+  String get pairingLocationSettings => '설정에서 권한을 탭한 후 Omi에 대해 앱 사용 중 위치를 허용해 주세요.';
+
+  @override
+  String get pairingBluetoothOffTitle => '블루투스 켜기';
+
+  @override
+  String get pairingBluetoothWaitingTitle => '블루투스 대기 중';
+
+  @override
+  String get pairingBluetoothUnavailableTitle => '블루투스 사용 불가';
 }

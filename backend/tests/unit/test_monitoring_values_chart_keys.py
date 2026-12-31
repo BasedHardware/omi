@@ -55,3 +55,10 @@ def test_top_level_keys_are_chart_keys():
 def test_operator_has_cpu_and_memory_requests():
     requests = _values()['prometheusOperator']['resources']['requests']
     assert requests.get('cpu') and requests.get('memory')
+
+
+def test_default_dashboards_disabled_while_recording_rules_stay_enabled():
+    values = _values()
+    assert values['grafana'].get('defaultDashboardsEnabled') is False
+    # Chart defaults defaultRules.create to true; ensure we never accidentally turn off recording rules.
+    assert values.get('defaultRules', {}).get('create', True) is True

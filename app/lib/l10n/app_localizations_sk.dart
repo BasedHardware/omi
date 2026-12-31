@@ -18667,4 +18667,43 @@ class AppLocalizationsSk extends AppLocalizations {
   @override
   String get useLocationInChatDesc =>
       'Zdieľajte svoju polohu s chatom Omi a vyhľadávaním na webe, aby ste získavali lokálne odpovede, napríklad počasie a okolité miesta.';
+
+  @override
+  String get pairingTurnBluetoothOn => 'Zapnúť Bluetooth';
+
+  @override
+  String get pairingAndroidBluetoothOff => 'Bluetooth je vypnutý. Zapnite ho, aby ste mohli nájsť svoje Omi.';
+
+  @override
+  String get pairingBluetoothWaiting => 'Omi začne vyhľadávať, hneď ako bude Bluetooth pripravený.';
+
+  @override
+  String get pairingBluetoothUnavailable => 'Skontrolujte nastavenia Bluetooth v telefóne a skúste to znova.';
+
+  @override
+  String get pairingNearbyDevices => 'Povoliť zariadenia v okolí';
+
+  @override
+  String get pairingNearbyReason =>
+      'Omi potrebuje toto povolenie na vyhľadanie vášho nositeľného zariadenia a pripojenie k nemu.';
+
+  @override
+  String get pairingLocationReason => 'Táto verzia Androidu vyžaduje prístup k polohe na nájdenie vášho Omi.';
+
+  @override
+  String get pairingNearbySettings =>
+      'V Nastaveniach klepnite na Povolenia a povoľte aplikácii Omi prístup k zariadeniam v okolí.';
+
+  @override
+  String get pairingLocationSettings =>
+      'V Nastaveniach klepnite na Povolenia a povoľte aplikácii Omi prístup k polohe počas používania aplikácie.';
+
+  @override
+  String get pairingBluetoothOffTitle => 'Zapnúť Bluetooth';
+
+  @override
+  String get pairingBluetoothWaitingTitle => 'Čakanie na Bluetooth';
+
+  @override
+  String get pairingBluetoothUnavailableTitle => 'Bluetooth nedostupný';
 }

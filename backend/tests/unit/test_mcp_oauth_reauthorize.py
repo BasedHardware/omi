@@ -198,13 +198,21 @@ def test_mcp_oauth_callback_auto_enable_saves_requested_access(route, monkeypatc
     monkeypatch.setattr(
         apps_router, 'exchange_oauth_code', AsyncMock(return_value={'access_token': 'synthetic-access'})
     )
-    monkeypatch.setattr(apps_router, 'discover_mcp_tools', AsyncMock(return_value=[]))
+    tool = apps_router.ChatTool(name='read', description='Read', endpoint='https://mcp.example.test/new', is_mcp=True)
+    monkeypatch.setattr(apps_router, 'discover_mcp_tools', AsyncMock(return_value=[tool]))
 
     state = mcp_client.create_mcp_oauth_state('app-1', 'owner')
     response = asyncio.run(apps_router.mcp_oauth_callback(code='synthetic-code', state=state))
 
     assert response.status_code == 200
-    enable.assert_called_once_with('owner', 'app-1', access={'capability:external_integration'})
+    expected = apps_router.requested_access(
+        {
+            'capabilities': ['external_integration'],
+            'external_integration': {'mcp_server_url': tool.endpoint},
+            'chat_tools': [tool.model_dump()],
+        }
+    )
+    enable.assert_called_once_with('owner', 'app-1', access=expected)
 
 
 @pytest.mark.parametrize('held_stage', ['exchange', 'discovery'])
