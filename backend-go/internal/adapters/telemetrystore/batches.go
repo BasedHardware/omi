@@ -412,20 +412,13 @@ func (s *Store) PurgeExpired(ctx context.Context, _ apix.Call, now time.Time) (t
 		return telemetry.Purged{}, fault(err)
 	}
 	observations, err := s.purgeCollection(ctx, observationCollection, now)
-	if err != nil {
-		return telemetry.Purged{}, fault(err)
-	}
-	attempts, err := s.purgeAttempts(ctx, now)
-	return telemetry.Purged{Dedup: dedup, Observations: observations, Attempts: attempts}, fault(err)
+	return telemetry.Purged{Dedup: dedup, Observations: observations}, fault(err)
 }
 
 func (s *Store) expiryCandidates(ctx context.Context, collection string, now time.Time) ([]docstore.ScanRow, error) {
-	// Attempts also need the owner to fence their deletion.
-	fields := []string{"expires_at"}
-	if collection == attemptCollection {
-		fields = append(fields, "owner")
-	}
-	if collection != dedupCollection && collection != observationCollection && collection != attemptCollection {
+	// Maintenance can scan expiry timestamps only. The underlying records
+	// contain owner data and are deliberately unavailable through ScanGlobal.
+	if collection != dedupCollection && collection != observationCollection {
 		return nil, docstore.ErrPath
 	}
 	if s.docs == nil {
@@ -435,7 +428,7 @@ func (s *Store) expiryCandidates(ctx context.Context, collection string, now tim
 	// cutoff second in the index scan, then compare the exact instants in the transaction.
 	upper := now.UTC().Truncate(time.Second).Add(time.Second).Format("2006-01-02T15:04:05")
 	return s.docs.ScanCollection(ctx, docstore.GroupScan{
-		Collection: collection, Fields: fields,
+		Collection: collection, Fields: []string{"expires_at"},
 		Filters: []docstore.Filter{{Field: "expires_at", Operator: "<", Value: upper}},
 		Orders:  []docstore.ScanOrder{{Field: "expires_at"}}, Limit: 300,
 	})

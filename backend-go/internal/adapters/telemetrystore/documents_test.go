@@ -307,15 +307,8 @@ func TestGlobalMaintenanceCommitsTheSealPurgeAndEnrollment(t *testing.T) {
 	const dedup = "client_telemetry_dedup/"
 	b.seed(t, dedup+"expired", map[string]any{"expires_at": rules.IsoZ(now)})
 	b.seed(t, dedup+"fresh", map[string]any{"expires_at": rules.IsoZ(now.Add(time.Microsecond))})
-	const attempts = "client_telemetry_attempts/"
-	b.seed(t, attempts+"expired", map[string]any{"owner": owner, "expires_at": rules.IsoZ(now)})
-	b.seed(t, attempts+"fresh", map[string]any{"owner": owner, "expires_at": rules.IsoZ(now.Add(time.Hour))})
-	b.seed(t, attempts+"legacy", map[string]any{"attempt": true})
 	purged, err := b.store.PurgeExpired(ctx, admin, now)
-	if purged.Attempts != 1 || b.Exists(t, attempts+"expired") || !b.Exists(t, attempts+"fresh") || !b.Exists(t, attempts+"legacy") {
-		t.Fatalf("attempt purge: %+v, %v", purged, err)
-	}
-	if err != nil || purged.Dedup != 1 || b.Exists(t, dedup+"expired") || !b.Exists(t, dedup+"fresh") {
+	if err != nil || purged.Dedup != 1 || purged.Attempts != 0 || b.Exists(t, dedup+"expired") || !b.Exists(t, dedup+"fresh") {
 		t.Fatalf("purge: %+v, %v", purged, err)
 	}
 

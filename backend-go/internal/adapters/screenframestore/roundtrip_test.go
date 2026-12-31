@@ -383,3 +383,20 @@ func TestStatusUsesDocumentIDWhenFieldMissing(t *testing.T) {
 	}
 	r.want(t, "POST", "/v1/frame-requests/legacy/state", testOwner, `{"device_id":"local","state":"claimed"}`, 200)
 }
+
+func TestDeleteFramesWithoutConfiguredBucketDeletesAndStagesCleanup(t *testing.T) {
+	t.Parallel()
+	r := makeRig(t)
+	r.seed(t, "users/"+testOwner+"/conversations/note", map[string]any{"id": "note"})
+	r.seed(t, "users/"+testOwner+"/conversations/note/screen_frames/f1", map[string]any{
+		"storage_bucket": "legacy-bucket", "captured_at": r.store.Clock.Now(),
+	})
+	objects, set, err := r.store.DeleteFrames(t.Context(), apitest.CallForTest(t, testOwner), "note", "", "")
+	if err != nil || len(objects) != 0 || set.Revision != 0 || len(set.Frames) != 0 {
+		t.Fatalf("empty-bucket delete: objects=%+v set=%+v err=%v", objects, set, err)
+	}
+	snap, getErr := r.bench.Raw.Doc("users/" + testOwner + "/conversations/note/screen_frames/f1").Get(t.Context())
+	if getErr == nil && snap.Exists() {
+		t.Fatal("frame document should be deleted")
+	}
+}

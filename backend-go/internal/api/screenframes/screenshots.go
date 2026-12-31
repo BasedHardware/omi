@@ -1,10 +1,14 @@
 package screenframes
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"maps"
+	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -43,45 +47,104 @@ type frameSet struct {
 
 // Both PATCH models forbid extra fields and use Pydantic's non-strict bool.
 func decodeFlag(in apix.Input, name string) (bool, *apix.Error) {
-	fields, err := decodeJSON[map[string]any](in, false)
+	fields, err := decodeRawObject(in)
 	if err != nil {
 		return false, err
 	}
 	var issues []apix.Issue
 	var enabled bool
-	value, exists := fields[name]
+	raw, exists := fields[name]
 	loc := []any{"body", name}
-	switch v := value.(type) {
-	case bool:
-		enabled = v
-	case string:
-		switch strings.ToLower(v) {
-		case "1", "true", "t", "on", "yes", "y":
-			enabled = true
-		case "0", "false", "f", "off", "no", "n":
+	if !exists {
+		issues = append(issues, apix.Issue{Loc: loc, Type: "missing", Msg: "Field required", Input: rawMap(fields)})
+	} else {
+		var ok bool
+		enabled, ok = parseLaxBool(raw, loc, &issues)
+		if !ok {
 			enabled = false
-		default:
-			issues = append(issues, apix.Issue{Loc: loc, Type: "bool_parsing", Msg: "Input should be a valid boolean, unable to interpret input", Input: value})
-		}
-	default:
-		switch {
-		case !exists:
-			issues = append(issues, apix.Issue{Loc: loc, Type: "missing", Msg: "Field required", Input: fields})
-		case v == float64(0) || v == float64(1):
-			enabled = v == float64(1)
-		default:
-			issues = append(issues, apix.Issue{Loc: loc, Type: "bool_type", Msg: "Input should be a valid boolean", Input: value})
 		}
 	}
 	for _, key := range slices.Sorted(maps.Keys(fields)) {
 		if key != name {
-			issues = append(issues, apix.Issue{Loc: []any{"body", key}, Type: "extra_forbidden", Msg: "Extra inputs are not permitted", Input: fields[key]})
+			issues = append(issues, apix.Issue{Loc: []any{"body", key}, Type: "extra_forbidden", Msg: "Extra inputs are not permitted", Input: rawScalar(fields[key])})
 		}
 	}
 	if len(issues) > 0 {
 		return false, apix.Invalid(issues...)
 	}
 	return enabled, nil
+}
+
+func decodeRawObject(in apix.Input) (map[string]json.RawMessage, *apix.Error) {
+	d := json.NewDecoder(bytes.NewReader(in.Body))
+	d.UseNumber()
+	var fields map[string]json.RawMessage
+	if err := d.Decode(&fields); err != nil || fields == nil {
+		return nil, issue("body", "", "model_attributes_type", "Input should be a valid dictionary or object")
+	}
+	return fields, nil
+}
+
+func parseLaxBool(raw json.RawMessage, loc []any, issues *[]apix.Issue) (bool, bool) {
+	value := rawScalar(raw)
+	kind := "bool_type"
+	switch v := value.(type) {
+	case bool:
+		return v, true
+	case string:
+		switch strings.ToLower(v) {
+		case "1", "true", "t", "on", "yes", "y":
+			return true, true
+		case "0", "false", "f", "off", "no", "n":
+			return false, true
+		}
+		kind = "bool_parsing"
+	case json.Number:
+		if parsed, ok, whole := parseBoolNumber(v); ok {
+			return parsed, true
+		} else if whole {
+			kind = "bool_parsing"
+		}
+	}
+	msg := "Input should be a valid boolean"
+	if kind == "bool_parsing" {
+		msg += ", unable to interpret input"
+	}
+	*issues = append(*issues, apix.Issue{Loc: loc, Type: kind, Msg: msg, Input: raw})
+	return false, false
+}
+
+func parseBoolNumber(v json.Number) (val, ok, whole bool) {
+	f, err := v.Float64()
+	if err == nil && f == 0 {
+		return false, true, true
+	}
+	if err == nil && f == 1 {
+		return true, true, true
+	}
+	if strings.ContainsAny(v.String(), ".eE") {
+		return false, false, err == nil && f == math.Trunc(f)
+	}
+	_, intErr := strconv.ParseInt(v.String(), 10, 64)
+	return false, false, intErr == nil
+}
+
+func rawScalar(raw json.RawMessage) any {
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	var value any
+	if err := d.Decode(&value); err != nil {
+		return nil
+	}
+	return value
+}
+
+func rawMap(fields map[string]json.RawMessage) map[string]any {
+	out := make(map[string]any, len(fields))
+	for k, v := range fields {
+		out[k] = rawScalar(v)
+	}
+	return out
 }
 
 func decodeSettings(in apix.Input) (bool, *apix.Error) {

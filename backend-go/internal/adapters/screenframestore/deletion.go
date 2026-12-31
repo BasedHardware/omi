@@ -62,8 +62,8 @@ func (s Store) deleteFrames(tx *docstore.Tx, req deletion) ([]screenframes.Objec
 	if err != nil {
 		return nil, screenframes.StoredSet{}, err
 	}
-	// With no configured bucket, Python returns its empty set without
-	// a revision bump for an empty conversation. Never retire unbound objects.
+	// With no configured bucket, Python still deletes frame metadata and stages
+	// cleanup under each row's storage bucket without bumping a bucket-scoped revision.
 	if req.bucket == "" {
 		if req.frame != "" {
 			return nil, screenframes.StoredSet{}, screenframes.ErrFrameMissing
@@ -71,7 +71,8 @@ func (s Store) deleteFrames(tx *docstore.Tx, req deletion) ([]screenframes.Objec
 		if len(docs) == 0 {
 			return nil, screenframes.StoredSet{}, nil
 		}
-		return nil, screenframes.StoredSet{}, screenframes.ErrConflict
+		objects, stageErr := req.stageDeletions(tx, docs)
+		return objects, screenframes.StoredSet{}, stageErr
 	}
 	removed, survivors := req.partition(docs)
 	if req.frame != "" && len(removed) == 0 {

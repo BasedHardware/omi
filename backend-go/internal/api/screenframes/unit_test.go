@@ -2,6 +2,7 @@ package screenframes
 
 import (
 	"bytes"
+	"encoding/json"
 	"image"
 	"image/jpeg"
 	"image/png"
@@ -113,6 +114,23 @@ func TestScreenshotFlags(t *testing.T) {
 	for _, raw := range []string{`{}`, `{"Enabled":true}`, `{"enabled":null}`, `{"enabled":false,"extra":1}`, `{"enabled":2}`, `{"enabled":[]}`} {
 		if _, err := decodeFlag(apix.Input{Body: []byte(raw)}, "enabled"); err == nil || err.Status != 422 {
 			t.Errorf("accepted %s", raw)
+		}
+	}
+	for raw, wantType := range map[string]string{
+		`{"enabled":2}`:    "bool_parsing",
+		`{"enabled":-1}`:   "bool_parsing",
+		`{"enabled":2.0}`:  "bool_parsing",
+		`{"enabled":1.5}`:  "bool_type",
+		`{"enabled":null}`: "bool_type",
+	} {
+		_, err := decodeFlag(apix.Input{Body: []byte(raw)}, "enabled")
+		if err == nil {
+			t.Errorf("%s: expected 422 error", raw)
+			continue
+		}
+		encoded, marshalErr := json.Marshal(err.Detail)
+		if marshalErr != nil || !strings.Contains(string(encoded), `"type":"`+wantType+`"`) {
+			t.Errorf("%s: got %s (%v), want issue type %q", raw, encoded, marshalErr, wantType)
 		}
 	}
 }
