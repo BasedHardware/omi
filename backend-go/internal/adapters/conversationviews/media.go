@@ -137,7 +137,7 @@ func (s *Store) Recording(ctx context.Context, call apix.Call, id string) (bool,
 		return false, err
 	}
 	if s.recordings == nil {
-		return false, nil
+		return false, ErrUnsupported
 	}
 	exists, err := s.recordings.Exists(ctx, call.Tenant(), id)
 	if err != nil || !exists {
