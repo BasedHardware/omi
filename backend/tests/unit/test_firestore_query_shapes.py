@@ -837,7 +837,17 @@ def test_conversation_caller_profiles_are_complete(conversation_caller_inventory
         names = {profile.name for profile in PROFILES[witness.target]}
         assert witness.profiles and set(witness.profiles) <= names
         bound.update(witness.profiles)
-    assert bound == {profile.name for profiles in PROFILES.values() for profile in profiles}
+    # The retired list/count routes no longer call Python. Keep their full query matrix as
+    # direct database coverage for the shared indexes exercised below.
+    database_only = {
+        'main-count-all-statuses',
+        'main-count-single-status',
+        'main-count-multi-status',
+        'main-list-single-status',
+        'main-list-default-or-multi-status',
+    }
+    assert bound.isdisjoint(database_only)
+    assert bound | database_only == {profile.name for profiles in PROFILES.values() for profile in profiles}
 
 
 @pytest.mark.parametrize('change', ['new-caller', 'wrapper-reference', 'assigned-alias'])

@@ -48,9 +48,14 @@ def _scan_profile(name: str, **domains) -> CallerProfile:
     return CallerProfile(name, {**domains})
 
 
+_SELECTORS = {'include_discarded': [False, True], 'folder_id': [None, 'folder-1'], 'starred': [None, False, True]}
 _MULTI_STATUS = [['processing', 'completed']]
+_ROUTE_SOURCES = [[], ['omi'], ['friend', 'omi']]
 
 COUNT_PROFILES = (
+    _profile('main-count-all-statuses', statuses=[[]], sources=_ROUTE_SOURCES, **_DATES, **_SELECTORS),
+    _profile('main-count-single-status', statuses=[['completed']], sources=_ROUTE_SOURCES, **_DATES, **_SELECTORS),
+    _profile('main-count-multi-status', statuses=_MULTI_STATUS, sources=[[], ['omi']], **_DATES, **_SELECTORS),
     _profile('search-overview-starred', statuses=[None], starred=[True]),
     _profile('search-overview-folder', statuses=[None], folder_id=['folder-1']),
 )
@@ -68,6 +73,10 @@ WITHOUT_PHOTOS_PROFILES = (
         folder_id=[None, 'folder-1'],
         starred=[None, False, True],
         **_DATES,
+    ),
+    _list_profile('main-list-single-status', statuses=[['completed']], sources=_ROUTE_SOURCES, **_DATES, **_SELECTORS),
+    _list_profile(
+        'main-list-default-or-multi-status', statuses=_MULTI_STATUS, sources=[[], ['omi']], **_DATES, **_SELECTORS
     ),
     # SCA-4102 hybrid default v3 Home: the indexed slice above the owner's cutoff, then the legacy tail.
     _list_profile(
