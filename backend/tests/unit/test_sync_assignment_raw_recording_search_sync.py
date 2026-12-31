@@ -65,6 +65,8 @@ def test_create_and_append_skip_only_search(effects, deferred):
         {'recording': False},
         {'recording': 1},
         {'data_protection_level': 'private'},
+        {'data_protection_level': 'e2ee'},
+        {'home_hidden_reason': 'pre_account_untrusted_capture'},
         {'deleted': True},
         {'pre_pairing_quarantined': True},
         {'dream_duplicate_of': 'other'},
@@ -188,7 +190,15 @@ def test_aborted_raw_append_does_not_skip_retry(monkeypatch, effects):
     effects.sync.assert_called_once_with('u', 'a')
 
 
-@pytest.mark.parametrize('marker', [{'backfill_superseded': True}, {'data_protection_level': 'private'}])
+@pytest.mark.parametrize(
+    'marker',
+    [
+        {'backfill_superseded': True},
+        {'data_protection_level': 'private'},
+        {'data_protection_level': 'e2ee'},
+        {'home_hidden_reason': 'pre_account_untrusted_capture'},
+    ],
+)
 def test_append_to_stored_excluded_row(effects, marker):
     store = StrictFirestore()
     assign(store, raw())

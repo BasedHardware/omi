@@ -11,6 +11,7 @@ from config.record_wal_duplicate import has_device_original, has_retained_custod
 from config.recorded_time import late_audio_intake_enabled
 from config.conversations_v3 import SPEECH_LANDED_FIELD
 from models.conversation_continuity import DEFAULT_GAP_SECONDS
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 import time
 
 import logging
@@ -246,9 +247,9 @@ def _is_provably_raw_recording(row: dict[str, Any] | None) -> bool:
         isinstance(row, dict)
         and row.get('recording') is True
         and row.get('terminal_no_derived_effects') is True
-        and row.get('data_protection_level') != 'private'
+        and row.get('data_protection_level') not in {'private', 'e2ee'}
         and not (row.get('backfill_superseded') or row.get('v3_backfill_run') or row.get('v3_derived'))
-        and not (row.get('pre_pairing_quarantined') or row.get('dream_duplicate_of'))
+        and not (is_pre_pairing_quarantined(row) or row.get('dream_duplicate_of'))
         and not (row.get('deleted') or row.get(OWNER_DELETED))
     )
 
