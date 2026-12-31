@@ -8175,7 +8175,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String nConversationsCreated(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '已创建 $count 个对话', one: '已创建 1 个对话');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '已创建 $count 个对话',
+      one: '已创建 1 个对话',
+    );
     return '$_temp0';
   }
 
@@ -8978,7 +8983,11 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String syncCardReadyCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count 条录音可同步');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 条录音可同步',
+    );
     return '$_temp0';
   }
 
@@ -8990,7 +8999,11 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String syncCardNeedsAttention(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count 条录音需要关注');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 条录音需要关注',
+    );
     return '$_temp0';
   }
 
@@ -9075,13 +9088,16 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String subscriptionCodeResult(String result) {
-    String _temp0 = intl.Intl.selectLogic(result, {
-      'applied': '代码已应用于您当前的套餐。',
-      'refused': '无法应用此代码。请检查代码及其适用套餐。',
-      'conflict': '代码已使用，或您的套餐已有折扣。',
-      'rateLimited': '尝试次数过多。请稍后重试。',
-      'other': '无法应用此代码。请重试。',
-    });
+    String _temp0 = intl.Intl.selectLogic(
+      result,
+      {
+        'applied': '代码已应用于您当前的套餐。',
+        'refused': '无法应用此代码。请检查代码及其适用套餐。',
+        'conflict': '代码已使用，或您的套餐已有折扣。',
+        'rateLimited': '尝试次数过多。请稍后重试。',
+        'other': '无法应用此代码。请重试。',
+      },
+    );
     return '$_temp0';
   }
 
@@ -9589,7 +9605,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String monthsFreeBadge(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '免费 $count 个月', one: '免费 1 个月');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '免费 $count 个月',
+      one: '免费 1 个月',
+    );
     return '$_temp0';
   }
 
@@ -9789,12 +9810,15 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String voiceRecognitionStatus(String status) {
-    String _temp0 = intl.Intl.selectLogic(status, {
-      'ready': '声音已就绪，可用于识别',
-      'saved_sample_awaiting_embedding': '样本已保存，仍需处理声音',
-      'not_learned': '尚未学习声音',
-      'other': '声音状态未知',
-    });
+    String _temp0 = intl.Intl.selectLogic(
+      status,
+      {
+        'ready': '声音已就绪，可用于识别',
+        'saved_sample_awaiting_embedding': '样本已保存，仍需处理声音',
+        'not_learned': '尚未学习声音',
+        'other': '声音状态未知',
+      },
+    );
     return '$_temp0';
   }
 
@@ -9809,13 +9833,16 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String chatStarterPrompt(String kind) {
-    String _temp0 = intl.Intl.selectLogic(kind, {
-      'capabilities': '你能为我做些什么？',
-      'goal': '帮我设定一个目标',
-      'activity': '总结我最近的活动',
-      'improve': '我该如何改进？',
-      'other': '',
-    });
+    String _temp0 = intl.Intl.selectLogic(
+      kind,
+      {
+        'capabilities': '你能为我做些什么？',
+        'goal': '帮我设定一个目标',
+        'activity': '总结我最近的活动',
+        'improve': '我该如何改进？',
+        'other': '',
+      },
+    );
     return '$_temp0';
   }
 
@@ -9848,7 +9875,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String deleteConversationsTitle(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '删除 $count 个对话？', one: '删除 1 个对话？');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '删除 $count 个对话？',
+      one: '删除 1 个对话？',
+    );
     return '$_temp0';
   }
 
@@ -9857,13 +9889,23 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String conversationsDeletedCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '已删除 $count 个对话', one: '已删除 1 个对话');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '已删除 $count 个对话',
+      one: '已删除 1 个对话',
+    );
     return '$_temp0';
   }
 
   @override
   String conversationsMovedCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '已移动 $count 个对话', one: '已移动 1 个对话');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '已移动 $count 个对话',
+      one: '已移动 1 个对话',
+    );
     return '$_temp0';
   }
 
@@ -9883,13 +9925,23 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String conversationCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count 个对话', one: '1 个对话');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 个对话',
+      one: '1 个对话',
+    );
     return '$_temp0';
   }
 
   @override
   String taskCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count 个任务', one: '1 个任务');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 个任务',
+      one: '1 个任务',
+    );
     return '$_temp0';
   }
 
@@ -9981,19 +10033,34 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String deleteTasksTitle(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '删除 $count 个任务？', one: '删除 1 个任务？');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '删除 $count 个任务？',
+      one: '删除 1 个任务？',
+    );
     return '$_temp0';
   }
 
   @override
   String tasksCountLabel(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count 个任务', one: '1 个任务');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 个任务',
+      one: '1 个任务',
+    );
     return '$_temp0';
   }
 
   @override
   String homeUnresolvedTasks(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '你有 $count 项未完成的任务', one: '你有 1 项未完成的任务');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '你有 $count 项未完成的任务',
+      one: '你有 1 项未完成的任务',
+    );
     return '$_temp0';
   }
 
@@ -10010,13 +10077,23 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String sharedTasksAddButton(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '添加 $count 个任务', one: '添加 1 个任务');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '添加 $count 个任务',
+      one: '添加 1 个任务',
+    );
     return '$_temp0';
   }
 
   @override
   String sharedTasksTitle(String name, int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count 个任务', one: '1 个任务');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 个任务',
+      one: '1 个任务',
+    );
     return '$name 分享了$_temp0';
   }
 
@@ -10199,7 +10276,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String vocabularyWordCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count 个词', one: '1 个词');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 个词',
+      one: '1 个词',
+    );
     return '$_temp0';
   }
 
@@ -10440,7 +10522,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String appRatingCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count 条评分', one: '1 条评分');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 条评分',
+      one: '1 条评分',
+    );
     return '$_temp0';
   }
 
@@ -10610,7 +10697,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String categoryAppCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count 个应用', one: '1 个应用');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 个应用',
+      one: '1 个应用',
+    );
     return '$_temp0';
   }
 
@@ -10671,7 +10763,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String captureRecordingsCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count 段录音', one: '1 段录音');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 段录音',
+      one: '1 段录音',
+    );
     return '$_temp0';
   }
 
@@ -11155,7 +11252,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String deletePeopleTitle(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '删除 $count 个人？', one: '删除 1 个人？');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '删除 $count 个人？',
+      one: '删除 1 个人？',
+    );
     return '$_temp0';
   }
 
@@ -11164,7 +11266,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String peopleCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count 人', one: '1 人');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 人',
+      one: '1 人',
+    );
     return '$_temp0';
   }
 
@@ -11276,7 +11383,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String peoplePinnedCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count 个已置顶', one: '1 个已置顶');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 个已置顶',
+      one: '1 个已置顶',
+    );
     return '$_temp0';
   }
 
@@ -11296,19 +11408,34 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String confidenceReasonLabeled(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '你标记过 $count 次', one: '你标记过 1 次');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '你标记过 $count 次',
+      one: '你标记过 1 次',
+    );
     return '$_temp0';
   }
 
   @override
   String confidenceReasonPicked(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '在 $count 条建议中被选中', one: '在 1 条建议中被选中');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '在 $count 条建议中被选中',
+      one: '在 1 条建议中被选中',
+    );
     return '$_temp0';
   }
 
   @override
   String confidenceReasonAutoConfirmed(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '你确认了 $count 个自动标签', one: '你确认了 1 个自动标签');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '你确认了 $count 个自动标签',
+      one: '你确认了 1 个自动标签',
+    );
     return '$_temp0';
   }
 
@@ -11353,25 +11480,45 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String evidenceManualLabels(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '你在 $count 段对话中标记过', one: '你在 1 段对话中标记过');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '你在 $count 段对话中标记过',
+      one: '你在 1 段对话中标记过',
+    );
     return '$_temp0';
   }
 
   @override
   String evidenceCardConfirms(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '对 $count 条建议回答了“是”', one: '对 1 条建议回答了“是”');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '对 $count 条建议回答了“是”',
+      one: '对 1 条建议回答了“是”',
+    );
     return '$_temp0';
   }
 
   @override
   String evidenceCardPicks(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '在 $count 条建议中被选中', one: '在 1 条建议中被选中');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '在 $count 条建议中被选中',
+      one: '在 1 条建议中被选中',
+    );
     return '$_temp0';
   }
 
   @override
   String evidenceAutoConfirmed(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '你确认了 $count 个自动标签', one: '你确认了 1 个自动标签');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '你确认了 $count 个自动标签',
+      one: '你确认了 1 个自动标签',
+    );
     return '$_temp0';
   }
 
@@ -11388,7 +11535,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String evidenceAutoUnconfirmed(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count 个自动标签尚未确认', one: '1 个自动标签尚未确认');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 个自动标签尚未确认',
+      one: '1 个自动标签尚未确认',
+    );
     return '$_temp0';
   }
 
@@ -11484,7 +11636,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String cleanUpUnsureCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count 位 Omi 不确定的人', one: '1 位 Omi 不确定的人');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 位 Omi 不确定的人',
+      one: '1 位 Omi 不确定的人',
+    );
     return '$_temp0';
   }
 
@@ -11513,13 +11670,23 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String deletePeopleCountAction(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '删除 $count 人', one: '删除 1 人');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '删除 $count 人',
+      one: '删除 1 人',
+    );
     return '$_temp0';
   }
 
   @override
   String peopleDeletedToast(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '已删除 $count 人', one: '已删除 1 人');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '已删除 $count 人',
+      one: '已删除 1 人',
+    );
     return '$_temp0';
   }
 
@@ -11692,7 +11859,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String transcriptSpeakerCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count 位发言人', one: '1 位发言人');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 位发言人',
+      one: '1 位发言人',
+    );
     return '$_temp0';
   }
 
@@ -11711,49 +11883,68 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String speakerLabelLinesLabeled(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '已标记 $count 行', one: '已标记 1 行');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '已标记 $count 行',
+      one: '已标记 1 行',
+    );
     return '$_temp0';
   }
 
   @override
   String speakerLabelVoiceStatus(String state) {
-    String _temp0 = intl.Intl.selectLogic(state, {
-      'learned': '已学会声音',
-      'pending': '正在学习声音…',
-      'disabled': '声音保存已关闭',
-      'other': '尚未学会声音',
-    });
+    String _temp0 = intl.Intl.selectLogic(
+      state,
+      {
+        'learned': '已学会声音',
+        'pending': '正在学习声音…',
+        'disabled': '声音保存已关闭',
+        'other': '尚未学会声音',
+      },
+    );
     return '$_temp0';
   }
 
   @override
   String speakerLabelVoiceDetail(String state, String name) {
-    String _temp0 = intl.Intl.selectLogic(state, {
-      'learned': '下次 Omi 就能认出 $name。',
-      'pending': '这需要几秒钟。',
-      'disabled': '请在设置中开启声音保存，以便 Omi 能认出 $name。',
-      'other': 'Omi 需要 $name 更清晰的语音，并会继续尝试。',
-    });
+    String _temp0 = intl.Intl.selectLogic(
+      state,
+      {
+        'learned': '下次 Omi 就能认出 $name。',
+        'pending': '这需要几秒钟。',
+        'disabled': '请在设置中开启声音保存，以便 Omi 能认出 $name。',
+        'other': 'Omi 需要 $name 更清晰的语音，并会继续尝试。',
+      },
+    );
     return '$_temp0';
   }
 
   @override
   String speakerLabelEarlierMatches(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '在 $count 段过往对话中找到', one: '在 1 段过往对话中找到');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '在 $count 段过往对话中找到',
+      one: '在 1 段过往对话中找到',
+    );
     return '$_temp0';
   }
 
   @override
   String speakerLabelText(String part, String name) {
-    String _temp0 = intl.Intl.selectLogic(part, {
-      'likely': '可能',
-      'soundsLike': '听起来像 $name',
-      'notPerson': '不是 $name',
-      'alsoTitle': '这也是 $name 吗？',
-      'alsoBody': 'Omi 在之前的对话中发现了相同的声音。',
-      'confirmed': '你已确认此标签',
-      'other': '查看',
-    });
+    String _temp0 = intl.Intl.selectLogic(
+      part,
+      {
+        'likely': '可能',
+        'soundsLike': '听起来像 $name',
+        'notPerson': '不是 $name',
+        'alsoTitle': '这也是 $name 吗？',
+        'alsoBody': 'Omi 在之前的对话中发现了相同的声音。',
+        'confirmed': '你已确认此标签',
+        'other': '查看',
+      },
+    );
     return '$_temp0';
   }
 
@@ -12277,14 +12468,29 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String dreamReportRunsLeft(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '今天还可手动运行 $count 次', one: '今天还可手动运行 1 次');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '今天还可手动运行 $count 次',
+      one: '今天还可手动运行 1 次',
+    );
     return '$_temp0';
   }
 
   @override
   String dreamReportFound(int fixes, int asks) {
-    String _temp0 = intl.Intl.pluralLogic(fixes, locale: localeName, other: '$fixes 项修复', one: '1 项修复');
-    String _temp1 = intl.Intl.pluralLogic(asks, locale: localeName, other: '$asks 条建议', one: '1 条建议');
+    String _temp0 = intl.Intl.pluralLogic(
+      fixes,
+      locale: localeName,
+      other: '$fixes 项修复',
+      one: '1 项修复',
+    );
+    String _temp1 = intl.Intl.pluralLogic(
+      asks,
+      locale: localeName,
+      other: '$asks 条建议',
+      one: '1 条建议',
+    );
     return '$_temp0 · $_temp1';
   }
 
@@ -12687,7 +12893,13 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String itemLinkListTitle(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count 个项目', one: '1 个项目', zero: '无项目');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 个项目',
+      one: '1 个项目',
+      zero: '无项目',
+    );
     return '$_temp0';
   }
 
@@ -12858,13 +13070,25 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String billingRecurringPrice(String price, String interval) {
-    String _temp0 = intl.Intl.selectLogic(interval, {'year': '/年', 'other': '/月'});
+    String _temp0 = intl.Intl.selectLogic(
+      interval,
+      {
+        'year': '/年',
+        'other': '/月',
+      },
+    );
     return '$price$_temp0';
   }
 
   @override
   String billingTrialPrice(int days, String price, String interval) {
-    String _temp0 = intl.Intl.selectLogic(interval, {'year': '/年', 'other': '/月'});
+    String _temp0 = intl.Intl.selectLogic(
+      interval,
+      {
+        'year': '/年',
+        'other': '/月',
+      },
+    );
     return '免费$days天，之后$price$_temp0';
   }
 
@@ -13191,7 +13415,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String onTheWayRecordingCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count 条录音', one: '1 条录音');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 条录音',
+      one: '1 条录音',
+    );
     return '$_temp0';
   }
 
@@ -13224,7 +13453,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String activityAttentionUploadRecordings(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count 条录音等待中', one: '1 条录音等待中');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 条录音等待中',
+      one: '1 条录音等待中',
+    );
     return '$_temp0';
   }
 
@@ -13744,7 +13978,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String heldAudioAndMore(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '另有 $count 条', one: '另有 1 条');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '另有 $count 条',
+      one: '另有 1 条',
+    );
     return '$_temp0';
   }
 
@@ -13776,7 +14015,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String processingCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count段对话等待中', one: '1段对话等待中');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count段对话等待中',
+      one: '1段对话等待中',
+    );
     return '$_temp0';
   }
 
@@ -13798,7 +14042,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String episodeMomentsCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count 个片段', one: '1 个片段');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 个片段',
+      one: '1 个片段',
+    );
     return '$_temp0';
   }
 
@@ -14077,7 +14326,12 @@ class AppLocalizationsZh extends AppLocalizations {
       other: '$count 条录音仍在处理中。它们会在您的账户中再保留 ',
       one: '1 条录音仍在处理中。它会在您的账户中再保留 ',
     );
-    String _temp1 = intl.Intl.pluralLogic(days, locale: localeName, other: '$days 天。', one: '1 天。');
+    String _temp1 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '$days 天。',
+      one: '1 天。',
+    );
     return '$_temp0$_temp1';
   }
 
@@ -14279,13 +14533,23 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String reviewChangeConversationCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count 段对话', one: '1 段对话');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 段对话',
+      one: '1 段对话',
+    );
     return '$_temp0';
   }
 
   @override
   String reviewChangePlaceCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count 处', one: '1 处');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 处',
+      one: '1 处',
+    );
     return '$_temp0';
   }
 
@@ -14330,7 +14594,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String dreamReportDropped(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '已跳过 $count 项较早的更改', one: '已跳过 1 项较早的更改');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '已跳过 $count 项较早的更改',
+      one: '已跳过 1 项较早的更改',
+    );
     return '$_temp0';
   }
 
@@ -14371,7 +14640,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String homeNoiseFoldHidden(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '已隐藏 $count 段短录音', one: '已隐藏 1 段短录音');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '已隐藏 $count 段短录音',
+      one: '已隐藏 1 段短录音',
+    );
     return '$_temp0';
   }
 
@@ -14380,7 +14654,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String homeNoiseFoldHide(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '隐藏 $count 段短录音', one: '隐藏 1 段短录音');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '隐藏 $count 段短录音',
+      one: '隐藏 1 段短录音',
+    );
     return '$_temp0';
   }
 
@@ -14392,11 +14671,14 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String speakerRenameIssue(String reason) {
-    String _temp0 = intl.Intl.selectLogic(reason, {
-      'limit': '录音太大。请在一个对话中选择更少的行。',
-      'partial': '部分行已保存。请选择其余行并重试。',
-      'other': '部分行已保存。请选择其余行并重试。',
-    });
+    String _temp0 = intl.Intl.selectLogic(
+      reason,
+      {
+        'limit': '录音太大。请在一个对话中选择更少的行。',
+        'partial': '部分行已保存。请选择其余行并重试。',
+        'other': '部分行已保存。请选择其余行并重试。',
+      },
+    );
     return '$_temp0';
   }
 
@@ -14408,7 +14690,13 @@ class AppLocalizationsZh extends AppLocalizations {
       other: '仅重命名了可用对话中的 $count 行。',
       one: '仅重命名了可用对话中的 1 行。',
     );
-    String _temp1 = intl.Intl.selectLogic(state, {'scope': '此声音的其他行（录音覆盖范围未确认）', 'other': '$_temp0'});
+    String _temp1 = intl.Intl.selectLogic(
+      state,
+      {
+        'scope': '此声音的其他行（录音覆盖范围未确认）',
+        'other': '$_temp0',
+      },
+    );
     return '$_temp1';
   }
 
@@ -15175,16 +15463,19 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String prepaidCodeResult(String reason) {
-    String _temp0 = intl.Intl.selectLogic(reason, {
-      'invalid': '此兑换码无效。请检查后重试。',
-      'used': '此兑换码已被使用。',
-      'expired': '此兑换码已过期。',
-      'hasPlan': '你已有套餐。你的兑换码未被使用。请在套餐结束后再兑换。',
-      'notPrepaid': '此兑换码无法在这里使用。请在选择套餐时使用。',
-      'notEligible': '此兑换码无法用于此账户。',
-      'rateLimited': '尝试次数过多。请稍后再试。',
-      'other': '出了点问题。请重试。',
-    });
+    String _temp0 = intl.Intl.selectLogic(
+      reason,
+      {
+        'invalid': '此兑换码无效。请检查后重试。',
+        'used': '此兑换码已被使用。',
+        'expired': '此兑换码已过期。',
+        'hasPlan': '你已有套餐。你的兑换码未被使用。请在套餐结束后再兑换。',
+        'notPrepaid': '此兑换码无法在这里使用。请在选择套餐时使用。',
+        'notEligible': '此兑换码无法用于此账户。',
+        'rateLimited': '尝试次数过多。请稍后再试。',
+        'other': '出了点问题。请重试。',
+      },
+    );
     return '$_temp0';
   }
 
@@ -15546,7 +15837,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String homeLockedTitle(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count 条录音等待中', one: '1 条录音等待中');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 条录音等待中',
+      one: '1 条录音等待中',
+    );
     return '$_temp0';
   }
 
@@ -15558,7 +15854,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String homeOlderNotesTitle(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count 条较早的笔记', one: '1 条较早的笔记');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 条较早的笔记',
+      one: '1 条较早的笔记',
+    );
     return '$_temp0';
   }
 
@@ -16335,7 +16636,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String yourDaysDayCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count 天', one: '1 天');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 天',
+      one: '1 天',
+    );
     return '$_temp0';
   }
 
@@ -16370,37 +16676,67 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String activityLogTidiedPeople(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '整理了 $count 位人物', one: '整理了 1 位人物');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '整理了 $count 位人物',
+      one: '整理了 1 位人物',
+    );
     return '$_temp0';
   }
 
   @override
   String activityLogChangedMemories(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '更新了 $count 条记忆', one: '更新了 1 条记忆');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '更新了 $count 条记忆',
+      one: '更新了 1 条记忆',
+    );
     return '$_temp0';
   }
 
   @override
   String activityLogChangedTasks(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '更新了 $count 个任务', one: '更新了 1 个任务');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '更新了 $count 个任务',
+      one: '更新了 1 个任务',
+    );
     return '$_temp0';
   }
 
   @override
   String activityLogFixedTerms(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '修正了 $count 处拼写', one: '修正了 1 处拼写');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '修正了 $count 处拼写',
+      one: '修正了 1 处拼写',
+    );
     return '$_temp0';
   }
 
   @override
   String activityLogChangedConversations(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '更新了 $count 个对话', one: '更新了 1 个对话');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '更新了 $count 个对话',
+      one: '更新了 1 个对话',
+    );
     return '$_temp0';
   }
 
   @override
   String activityLogMadeChanges(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '做出了 $count 项更改', one: '做出了 1 项更改');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '做出了 $count 项更改',
+      one: '做出了 1 项更改',
+    );
     return '$_temp0';
   }
 
@@ -16433,7 +16769,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String phoneOnlyCardTitle(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count 条录音仅保存在此手机上', one: '1 条录音仅保存在此手机上');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 条录音仅保存在此手机上',
+      one: '1 条录音仅保存在此手机上',
+    );
     return '$_temp0';
   }
 
@@ -16456,7 +16797,13 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String phoneOnlyDaysLeft(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '剩 $count 天', one: '剩 1 天', zero: '最后一天');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '剩 $count 天',
+      one: '剩 1 天',
+      zero: '最后一天',
+    );
     return '$_temp0';
   }
 
@@ -16489,7 +16836,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String activityLogMoreChanges(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '+$count 项', one: '+1 项');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '+$count 项',
+      one: '+1 项',
+    );
     return '$_temp0';
   }
 
@@ -16976,7 +17328,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String chatSourcesCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count 个来源', one: '1 个来源');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 个来源',
+      one: '1 个来源',
+    );
     return '$_temp0';
   }
 
@@ -17096,7 +17453,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String phoneRecordingsSelected(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '已选择 $count 条录音', one: '已选择 1 条录音');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '已选择 $count 条录音',
+      one: '已选择 1 条录音',
+    );
     return '$_temp0';
   }
 
@@ -17107,7 +17469,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String phoneRecordingsSendTitle(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '将 $count 条录音发送到云端？', one: '将 1 条录音发送到云端？');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '将 $count 条录音发送到云端？',
+      one: '将 1 条录音发送到云端？',
+    );
     return '$_temp0';
   }
 
@@ -17779,13 +18146,23 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String processingAboutMinutes(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '约 $count 分钟', one: '约 $count 分钟');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '约 $count 分钟',
+      one: '约 $count 分钟',
+    );
     return '$_temp0';
   }
 
   @override
   String processingAboutHours(num count, String hours) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '约 $hours 小时', one: '约 $hours 小时');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '约 $hours 小时',
+      one: '约 $hours 小时',
+    );
     return '$_temp0';
   }
 

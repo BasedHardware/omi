@@ -1722,7 +1722,12 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String devicesFoundNearby(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: 'DEVICES', one: 'DEVICE');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'DEVICES',
+      one: 'DEVICE',
+    );
     return '$count $_temp0 FOUND NEARBY';
   }
 
@@ -8301,7 +8306,12 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String nConversationsCreated(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: 's', one: '');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 's',
+      one: '',
+    );
     return '$count conversation$_temp0 created';
   }
 
@@ -9229,13 +9239,16 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String subscriptionCodeResult(String result) {
-    String _temp0 = intl.Intl.selectLogic(result, {
-      'applied': 'کد روی طرح فعلی شما اعمال شد.',
-      'refused': 'این کد قابل اعمال نیست. کد و طرح مورد نیاز را بررسی کنید.',
-      'conflict': 'کد قبلاً استفاده شده یا طرح شما از قبل تخفیف دارد.',
-      'rateLimited': 'تلاش‌های بیش از حد. صبر کنید و بعداً دوباره امتحان کنید.',
-      'other': 'کد اعمال نشد. دوباره امتحان کنید.',
-    });
+    String _temp0 = intl.Intl.selectLogic(
+      result,
+      {
+        'applied': 'کد روی طرح فعلی شما اعمال شد.',
+        'refused': 'این کد قابل اعمال نیست. کد و طرح مورد نیاز را بررسی کنید.',
+        'conflict': 'کد قبلاً استفاده شده یا طرح شما از قبل تخفیف دارد.',
+        'rateLimited': 'تلاش‌های بیش از حد. صبر کنید و بعداً دوباره امتحان کنید.',
+        'other': 'کد اعمال نشد. دوباره امتحان کنید.',
+      },
+    );
     return '$_temp0';
   }
 
@@ -9760,7 +9773,12 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String monthsFreeBadge(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count ماه رایگان', one: '۱ ماه رایگان');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count ماه رایگان',
+      one: '۱ ماه رایگان',
+    );
     return '$_temp0';
   }
 
@@ -9968,12 +9986,15 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String voiceRecognitionStatus(String status) {
-    String _temp0 = intl.Intl.selectLogic(status, {
-      'ready': 'صدا آمادهٔ شناسایی است',
-      'saved_sample_awaiting_embedding': 'نمونه ذخیره شد؛ پردازش صدا هنوز لازم است',
-      'not_learned': 'صدا یاد گرفته نشده است',
-      'other': 'وضعیت صدا نامشخص است',
-    });
+    String _temp0 = intl.Intl.selectLogic(
+      status,
+      {
+        'ready': 'صدا آمادهٔ شناسایی است',
+        'saved_sample_awaiting_embedding': 'نمونه ذخیره شد؛ پردازش صدا هنوز لازم است',
+        'not_learned': 'صدا یاد گرفته نشده است',
+        'other': 'وضعیت صدا نامشخص است',
+      },
+    );
     return '$_temp0';
   }
 
@@ -9988,13 +10009,16 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String chatStarterPrompt(String kind) {
-    String _temp0 = intl.Intl.selectLogic(kind, {
-      'capabilities': 'چه کاری می‌توانی برایم انجام دهی؟',
-      'goal': 'کمکم کن هدفی تعیین کنم',
-      'activity': 'فعالیت‌های اخیرم را خلاصه کن',
-      'improve': 'چطور می‌توانم بهتر شوم؟',
-      'other': '',
-    });
+    String _temp0 = intl.Intl.selectLogic(
+      kind,
+      {
+        'capabilities': 'چه کاری می‌توانی برایم انجام دهی؟',
+        'goal': 'کمکم کن هدفی تعیین کنم',
+        'activity': 'فعالیت‌های اخیرم را خلاصه کن',
+        'improve': 'چطور می‌توانم بهتر شوم؟',
+        'other': '',
+      },
+    );
     return '$_temp0';
   }
 
@@ -10079,13 +10103,23 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String conversationCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count گفتگو', one: '۱ گفتگو');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count گفتگو',
+      one: '۱ گفتگو',
+    );
     return '$_temp0';
   }
 
   @override
   String taskCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count وظیفه', one: '۱ وظیفه');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count وظیفه',
+      one: '۱ وظیفه',
+    );
     return '$_temp0';
   }
 
@@ -10188,7 +10222,12 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String tasksCountLabel(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count کار', one: '۱ کار');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count کار',
+      one: '۱ کار',
+    );
     return '$_temp0';
   }
 
@@ -10216,7 +10255,12 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String sharedTasksAddButton(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: 'افزودن $count کار', one: 'افزودن ۱ کار');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'افزودن $count کار',
+      one: 'افزودن ۱ کار',
+    );
     return '$_temp0';
   }
 
@@ -10410,7 +10454,12 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String vocabularyWordCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count واژه', one: '۱ واژه');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count واژه',
+      one: '۱ واژه',
+    );
     return '$_temp0';
   }
 
@@ -10659,7 +10708,12 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String appRatingCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count امتیاز', one: '۱ امتیاز');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count امتیاز',
+      one: '۱ امتیاز',
+    );
     return '$_temp0';
   }
 
@@ -10829,7 +10883,12 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String categoryAppCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count اپلیکیشن', one: '۱ اپلیکیشن');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count اپلیکیشن',
+      one: '۱ اپلیکیشن',
+    );
     return '$_temp0';
   }
 
@@ -10890,7 +10949,12 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String captureRecordingsCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count ضبط', one: '۱ ضبط');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count ضبط',
+      one: '۱ ضبط',
+    );
     return '$_temp0';
   }
 
@@ -11383,7 +11447,12 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String deletePeopleTitle(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: 'حذف $count نفر؟', one: 'حذف ۱ نفر؟');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'حذف $count نفر؟',
+      one: 'حذف ۱ نفر؟',
+    );
     return '$_temp0';
   }
 
@@ -11392,7 +11461,12 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String peopleCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count نفر', one: '۱ نفر');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count نفر',
+      one: '۱ نفر',
+    );
     return '$_temp0';
   }
 
@@ -11505,7 +11579,12 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String peoplePinnedCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count سنجاق‌شده', one: '1 سنجاق‌شده');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count سنجاق‌شده',
+      one: '1 سنجاق‌شده',
+    );
     return '$_temp0';
   }
 
@@ -11790,13 +11869,23 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String deletePeopleCountAction(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: 'حذف $count فرد', one: 'حذف 1 فرد');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'حذف $count فرد',
+      one: 'حذف 1 فرد',
+    );
     return '$_temp0';
   }
 
   @override
   String peopleDeletedToast(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count فرد حذف شد', one: '1 فرد حذف شد');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count فرد حذف شد',
+      one: '1 فرد حذف شد',
+    );
     return '$_temp0';
   }
 
@@ -11972,7 +12061,12 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String transcriptSpeakerCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count گوینده', one: '۱ گوینده');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count گوینده',
+      one: '۱ گوینده',
+    );
     return '$_temp0';
   }
 
@@ -12002,23 +12096,29 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String speakerLabelVoiceStatus(String state) {
-    String _temp0 = intl.Intl.selectLogic(state, {
-      'learned': 'صدا یاد گرفته شد',
-      'pending': 'در حال یادگیری صدا…',
-      'disabled': 'ذخیره صدا خاموش است',
-      'other': 'صدا هنوز یاد گرفته نشده',
-    });
+    String _temp0 = intl.Intl.selectLogic(
+      state,
+      {
+        'learned': 'صدا یاد گرفته شد',
+        'pending': 'در حال یادگیری صدا…',
+        'disabled': 'ذخیره صدا خاموش است',
+        'other': 'صدا هنوز یاد گرفته نشده',
+      },
+    );
     return '$_temp0';
   }
 
   @override
   String speakerLabelVoiceDetail(String state, String name) {
-    String _temp0 = intl.Intl.selectLogic(state, {
-      'learned': 'Omi دفعه بعد $name را تشخیص می‌دهد.',
-      'pending': 'این کار چند ثانیه طول می‌کشد.',
-      'disabled': 'ذخیره صداها را در تنظیمات روشن کنید تا Omi بتواند $name را تشخیص دهد.',
-      'other': 'Omi به گفتار واضح‌تری از $name نیاز دارد و به تلاش ادامه می‌دهد.',
-    });
+    String _temp0 = intl.Intl.selectLogic(
+      state,
+      {
+        'learned': 'Omi دفعه بعد $name را تشخیص می‌دهد.',
+        'pending': 'این کار چند ثانیه طول می‌کشد.',
+        'disabled': 'ذخیره صداها را در تنظیمات روشن کنید تا Omi بتواند $name را تشخیص دهد.',
+        'other': 'Omi به گفتار واضح‌تری از $name نیاز دارد و به تلاش ادامه می‌دهد.',
+      },
+    );
     return '$_temp0';
   }
 
@@ -12035,15 +12135,18 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String speakerLabelText(String part, String name) {
-    String _temp0 = intl.Intl.selectLogic(part, {
-      'likely': 'احتمالاً',
-      'soundsLike': 'شبیه $name است',
-      'notPerson': '$name نیست',
-      'alsoTitle': 'آیا این هم $name است؟',
-      'alsoBody': 'Omi همین صدا را در گفتگوهای قبلی پیدا کرد.',
-      'confirmed': 'شما این برچسب را تأیید کردید',
-      'other': 'بررسی',
-    });
+    String _temp0 = intl.Intl.selectLogic(
+      part,
+      {
+        'likely': 'احتمالاً',
+        'soundsLike': 'شبیه $name است',
+        'notPerson': '$name نیست',
+        'alsoTitle': 'آیا این هم $name است؟',
+        'alsoBody': 'Omi همین صدا را در گفتگوهای قبلی پیدا کرد.',
+        'confirmed': 'شما این برچسب را تأیید کردید',
+        'other': 'بررسی',
+      },
+    );
     return '$_temp0';
   }
 
@@ -12583,8 +12686,18 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String dreamReportFound(int fixes, int asks) {
-    String _temp0 = intl.Intl.pluralLogic(fixes, locale: localeName, other: '$fixes اصلاح', one: '۱ اصلاح');
-    String _temp1 = intl.Intl.pluralLogic(asks, locale: localeName, other: '$asks پیشنهاد', one: '۱ پیشنهاد');
+    String _temp0 = intl.Intl.pluralLogic(
+      fixes,
+      locale: localeName,
+      other: '$fixes اصلاح',
+      one: '۱ اصلاح',
+    );
+    String _temp1 = intl.Intl.pluralLogic(
+      asks,
+      locale: localeName,
+      other: '$asks پیشنهاد',
+      one: '۱ پیشنهاد',
+    );
     return '$_temp0 · $_temp1';
   }
 
@@ -13169,13 +13282,25 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String billingRecurringPrice(String price, String interval) {
-    String _temp0 = intl.Intl.selectLogic(interval, {'year': '/سال', 'other': '/ماه'});
+    String _temp0 = intl.Intl.selectLogic(
+      interval,
+      {
+        'year': '/سال',
+        'other': '/ماه',
+      },
+    );
     return '$price$_temp0';
   }
 
   @override
   String billingTrialPrice(int days, String price, String interval) {
-    String _temp0 = intl.Intl.selectLogic(interval, {'year': '/سال', 'other': '/ماه'});
+    String _temp0 = intl.Intl.selectLogic(
+      interval,
+      {
+        'year': '/سال',
+        'other': '/ماه',
+      },
+    );
     return '$days روز رایگان، سپس $price$_temp0';
   }
 
@@ -13506,7 +13631,12 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String onTheWayRecordingCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count ضبط', one: '۱ ضبط');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count ضبط',
+      one: '۱ ضبط',
+    );
     return '$_temp0';
   }
 
@@ -14074,7 +14204,12 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String heldAudioAndMore(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: 'و $count مورد دیگر', one: 'و 1 مورد دیگر');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'و $count مورد دیگر',
+      one: 'و 1 مورد دیگر',
+    );
     return '$_temp0';
   }
 
@@ -14134,7 +14269,12 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String episodeMomentsCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count لحظه', one: '۱ لحظه');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count لحظه',
+      one: '۱ لحظه',
+    );
     return '$_temp0';
   }
 
@@ -14417,7 +14557,12 @@ class AppLocalizationsFa extends AppLocalizations {
       other: '$count ضبط هنوز در حال پردازش هستند. این ضبط‌ها به مدت ',
       one: '۱ ضبط هنوز در حال پردازش است. این ضبط به مدت ',
     );
-    String _temp1 = intl.Intl.pluralLogic(days, locale: localeName, other: '$days روز.', one: '۱ روز.');
+    String _temp1 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '$days روز.',
+      one: '۱ روز.',
+    );
     return '$_temp0$_temp1';
   }
 
@@ -14621,13 +14766,23 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String reviewChangeConversationCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count گفتگو', one: '۱ گفتگو');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count گفتگو',
+      one: '۱ گفتگو',
+    );
     return '$_temp0';
   }
 
   @override
   String reviewChangePlaceCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count مورد', one: '۱ مورد');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count مورد',
+      one: '۱ مورد',
+    );
     return '$_temp0';
   }
 
@@ -14751,11 +14906,14 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String speakerRenameIssue(String reason) {
-    String _temp0 = intl.Intl.selectLogic(reason, {
-      'limit': 'ضبط خیلی بزرگ است. خط‌های کمتری از یک گفتگو انتخاب کنید.',
-      'partial': 'بعضی خط‌ها ذخیره شدند. خط‌های باقی‌مانده را انتخاب و دوباره تلاش کنید.',
-      'other': 'بعضی خط‌ها ذخیره شدند. خط‌های باقی‌مانده را انتخاب و دوباره تلاش کنید.',
-    });
+    String _temp0 = intl.Intl.selectLogic(
+      reason,
+      {
+        'limit': 'ضبط خیلی بزرگ است. خط‌های کمتری از یک گفتگو انتخاب کنید.',
+        'partial': 'بعضی خط‌ها ذخیره شدند. خط‌های باقی‌مانده را انتخاب و دوباره تلاش کنید.',
+        'other': 'بعضی خط‌ها ذخیره شدند. خط‌های باقی‌مانده را انتخاب و دوباره تلاش کنید.',
+      },
+    );
     return '$_temp0';
   }
 
@@ -14767,10 +14925,13 @@ class AppLocalizationsFa extends AppLocalizations {
       other: 'نام $count خط فقط در گفتگوهای موجود تغییر کرد.',
       one: 'نام 1 خط فقط در گفتگوهای موجود تغییر کرد.',
     );
-    String _temp1 = intl.Intl.selectLogic(state, {
-      'scope': 'خطوط دیگر این صدا (پوشش ضبط تأیید نشده)',
-      'other': '$_temp0',
-    });
+    String _temp1 = intl.Intl.selectLogic(
+      state,
+      {
+        'scope': 'خطوط دیگر این صدا (پوشش ضبط تأیید نشده)',
+        'other': '$_temp0',
+      },
+    );
     return '$_temp1';
   }
 
@@ -15558,16 +15719,19 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String prepaidCodeResult(String reason) {
-    String _temp0 = intl.Intl.selectLogic(reason, {
-      'invalid': 'این کد معتبر نیست. آن را بررسی کنید و دوباره امتحان کنید.',
-      'used': 'این کد قبلاً استفاده شده است.',
-      'expired': 'این کد منقضی شده است.',
-      'hasPlan': 'شما از قبل یک طرح دارید. کد شما استفاده نشد. پس از پایان طرحتان از آن استفاده کنید.',
-      'notPrepaid': 'این کد اینجا قابل استفاده نیست. هنگام انتخاب طرح از آن استفاده کنید.',
-      'notEligible': 'این کد در این حساب قابل استفاده نیست.',
-      'rateLimited': 'تلاش‌های زیادی انجام شد. بعداً دوباره امتحان کنید.',
-      'other': 'مشکلی پیش آمد. لطفاً دوباره امتحان کنید.',
-    });
+    String _temp0 = intl.Intl.selectLogic(
+      reason,
+      {
+        'invalid': 'این کد معتبر نیست. آن را بررسی کنید و دوباره امتحان کنید.',
+        'used': 'این کد قبلاً استفاده شده است.',
+        'expired': 'این کد منقضی شده است.',
+        'hasPlan': 'شما از قبل یک طرح دارید. کد شما استفاده نشد. پس از پایان طرحتان از آن استفاده کنید.',
+        'notPrepaid': 'این کد اینجا قابل استفاده نیست. هنگام انتخاب طرح از آن استفاده کنید.',
+        'notEligible': 'این کد در این حساب قابل استفاده نیست.',
+        'rateLimited': 'تلاش‌های زیادی انجام شد. بعداً دوباره امتحان کنید.',
+        'other': 'مشکلی پیش آمد. لطفاً دوباره امتحان کنید.',
+      },
+    );
     return '$_temp0';
   }
 
@@ -16756,7 +16920,12 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String yourDaysDayCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count روز', one: '۱ روز');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count روز',
+      one: '۱ روز',
+    );
     return '$_temp0';
   }
 
@@ -16951,7 +17120,12 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String activityLogMoreChanges(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '+$count مورد دیگر', one: '+۱ مورد دیگر');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '+$count مورد دیگر',
+      one: '+۱ مورد دیگر',
+    );
     return '$_temp0';
   }
 
@@ -17444,7 +17618,12 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String chatSourcesCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count منبع', one: '1 منبع');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count منبع',
+      one: '1 منبع',
+    );
     return '$_temp0';
   }
 
