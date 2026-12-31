@@ -149,6 +149,9 @@ func DeletionGates() []DeletionGate { return []DeletionGate{GateEnforced, GateOp
 // RateLimit names the shared counter a route spends from and states its limit. Two routes
 // that name one policy share one counter, so Mount refuses them when their numbers differ.
 type RateLimit struct {
+	// InHandler preserves the UID subject when the handler must charge the
+	// limiter itself, after a dependency or with a route-specific refusal.
+	InHandler bool
 	// Name is the Python policy_name, the middle part of the Redis key rl:{name}:{key}.
 	Name string
 	// Subject says what the counter is keyed by.

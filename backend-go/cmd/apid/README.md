@@ -132,6 +132,7 @@ allowlist before any client opens.
 | candidate-create | 2 | 0 | 0 | 0 | 0 |
 | chat-data | 10 | 6 | 2 | 6 | 2 |
 | chat-sessions | 9 | 5 | 5 | 5 | 5 |
+| compat | 10 | 5 | 5 | 1 | 1 |
 | conversation-entities | 1 | 1 | 1 | 1 | 1 |
 | conversations | 8 | 4 | 4 | 4 | 4 |
 | convwrite | 8 | 1 | 1 | 1 | 1 |
@@ -164,6 +165,7 @@ allowlist before any client opens.
 | memories | 1 | 1 | 1 | 1 | 1 |
 | memory-history | 1 | 1 | 1 | 0 | 0 |
 | memory-list | 1 | 1 | 1 | 0 | 0 |
+| memory-review-writes | 1 | 0 | 0 | 0 | 0 |
 | memory-search | 1 | 1 | 1 | 0 | 0 |
 | messaging-links | 2 | 0 | 0 | 0 | 0 |
 | messaging-proofs | 1 | 0 | 0 | 0 | 0 |

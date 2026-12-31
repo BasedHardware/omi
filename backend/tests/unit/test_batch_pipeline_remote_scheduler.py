@@ -61,7 +61,7 @@ def claim():
 
 
 @contextmanager
-def go_server(respond, *, advertise_recheck: bool = True):
+def go_server(respond, *, advertise_recheck: bool = True, route: str = 'parakeet'):
     calls = []
 
     class GoHandler(BaseHTTPRequestHandler):
@@ -94,7 +94,11 @@ def go_server(respond, *, advertise_recheck: bool = True):
                     )
 
                 yield RemoteScheduler(
-                    'https://go.invalid', 'synthetic-go', token_source=lambda: 'local-jwt', send=loopback
+                    'https://go.invalid',
+                    'synthetic-go',
+                    route=route,
+                    token_source=lambda: 'local-jwt',
+                    send=loopback,
                 ), calls
         finally:
             server.shutdown()
@@ -125,6 +129,47 @@ def test_remote_pull_uses_fresh_capacity_and_preserves_pinned_lease_identity():
         decoded = json.loads(leased.token)
         assert {key: decoded[key] for key in IDENTITY} == IDENTITY
         assert decoded['operation'] == 'stable-operation'
+
+
+def pull_one(client):
+    now = time.time()
+    return client.pull(now, 1, capacity=PoolCapacity(now, 4, max_item_seconds=60))
+
+
+def test_cohere_worker_asks_for_its_own_lane_and_refuses_any_other_work():
+    def lease(**item):
+        value = claim()
+        value['item'].update(item)
+        return lambda action, body: (200, {'leases': [value]})
+
+    with go_server(lease(route='cohere', language='ja'), route='cohere') as (client, calls):
+        assert [leased.item.segment_id for leased in pull_one(client)] == [IDENTITY['segment_id']]
+        assert calls[0][1]['route'] == 'cohere'
+    refused = [{'route': 'parakeet', 'language': 'ja'}]
+    refused += [{'route': 'cohere', 'language': code} for code in ('he', 'en', 'multi', 'zh-HK', '')]
+    for item in refused:
+        with go_server(lease(**item), route='cohere') as (client, _), pytest.raises(InvalidReceipt):
+            pull_one(client)
+    with go_server(lease(route='cohere', language='ja')) as (client, _), pytest.raises(InvalidReceipt):
+        pull_one(client)
+
+
+@pytest.mark.parametrize('value, route', [(None, 'parakeet'), (' ', 'parakeet'), ('cohere', 'cohere')])
+def test_compute_route_env_selects_the_lane(monkeypatch, value, route):
+    if value is None:
+        monkeypatch.delenv('BATCH_PIPELINE_GO_COMPUTE_ROUTE', raising=False)
+    else:
+        monkeypatch.setenv('BATCH_PIPELINE_GO_COMPUTE_ROUTE', value)
+    built = []
+    monkeypatch.setattr(scheduler_module, 'RemoteScheduler', lambda *args, **kwargs: built.append((args, kwargs)))
+    scheduler_module.mixed_pump_factory(None, 'https://go.invalid', 'synthetic-go')
+    assert built == [(('https://go.invalid', 'synthetic-go'), {'route': route})]
+
+
+def test_unknown_compute_route_stops_the_worker(monkeypatch):
+    monkeypatch.setenv('BATCH_PIPELINE_GO_COMPUTE_ROUTE', 'soniox')
+    with pytest.raises(ValueError, match='parakeet or cohere'):
+        scheduler_module.mixed_pump_factory(None, 'https://go.invalid', 'synthetic-go')
 
 
 @pytest.mark.parametrize('funding', ['platform', 'already_paid', 'byok'])
@@ -340,7 +385,7 @@ def test_runtime_enabled_uses_go_transport_and_retains_local_scheduler(monkeypat
 
     monkeypatch.setattr(runtime, 'supervise', supervise)
     with go_server(lambda action, body: (200, {'leases': []})) as (client, calls):
-        monkeypatch.setattr(scheduler_module, 'RemoteScheduler', lambda url, audience: client)
+        monkeypatch.setattr(scheduler_module, 'RemoteScheduler', lambda url, audience, **kwargs: client)
         asyncio.run(runtime.run_process(store, object(), CollectorRegistry(), runtime.RuntimeState()))
     assert [action for action, *_ in calls] == ['pull']
 
@@ -447,7 +492,7 @@ def test_go_only_worker_runs_remote_and_idle_flights_without_firestore(monkeypat
 
     monkeypatch.setattr(runtime, 'supervise', exercise)
     with go_server(respond) as (client, calls):
-        monkeypatch.setattr(scheduler_module, 'RemoteScheduler', lambda url, audience: client)
+        monkeypatch.setattr(scheduler_module, 'RemoteScheduler', lambda url, audience, **kwargs: client)
         runtime.main()
     scope = {'namespace': 'dev', 'worker_release': 'batch'}
     assert registry.get_sample_value('omi_batch_pipeline_worker_present', scope) == 1

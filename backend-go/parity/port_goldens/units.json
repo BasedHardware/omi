@@ -118,6 +118,18 @@
         "GET /v3/memories"
       ]
     },
+    "memory-review-writes": {
+      "python_sources": [
+        "backend/routers/memories.py",
+        "backend/database/review_queue.py",
+        "backend/database/conversation_sources.py",
+        "backend/database/conversation_markers.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": [
+        "GET /v3/memories/review-queue"
+      ]
+    },
     "memory-search": {
       "python_sources": [
         "backend/routers/memory_product.py",
@@ -2206,14 +2218,31 @@
         "POST /v1/spaces/{sid}/cursors"
       ]
     },
-    "wave11c-users": {
+    "compat": {
       "python_sources": [
-        "backend/routers/users.py"
+        "backend/routers/episodes.py",
+        "backend/routers/pendant_journal.py",
+        "backend/routers/legacy_referral_links.py",
+        "backend/models/episode.py",
+        "backend/models/recording_speakers.py",
+        "backend/utils/conversations/beta_client_marker.py",
+        "backend/database/episodes_client_seen.py",
+        "backend/config/conversations_v3.py",
+        "backend/config/app_channel.py",
+        "backend/database/redis_db.py"
       ],
       "routes": [
-        "GET /v1/users/me/usage-quota"
-      ],
-      "rules": []
+        "GET /v1/episodes",
+        "GET /v1/episodes/live",
+        "GET /v1/episodes/by-conversation/{conversation_id}",
+        "GET /v1/episodes/{episode_id}",
+        "POST /v1/episodes/{episode_id}/wrap-up",
+        "POST /v1/episodes/{episode_id}/items/{item_id}/dismiss",
+        "PATCH /v1/episodes/{episode_id}/assign-speaker",
+        "GET /v1/pendant-journal/capabilities",
+        "POST /v1/pendant-journal/epochs",
+        "GET /r/{code}"
+      ]
     },
     "wave11c-account": {
       "python_sources": [
@@ -2226,31 +2255,12 @@
       ],
       "rules": []
     },
-    "wave11c-folders": {
+    "wave11c-advice": {
       "python_sources": [
-        "backend/routers/folders.py"
+        "backend/routers/advice.py"
       ],
       "routes": [
-        "GET /v1/folders"
-      ],
-      "rules": []
-    },
-    "wave11c-tasks": {
-      "python_sources": [
-        "backend/routers/task_integrations.py"
-      ],
-      "routes": [
-        "GET /v1/task-integrations",
-        "GET /v1/task-integrations/default"
-      ],
-      "rules": []
-    },
-    "wave11c-speech": {
-      "python_sources": [
-        "backend/routers/speech_profile.py"
-      ],
-      "routes": [
-        "GET /v3/speech-profile/stt-availability"
+        "GET /v1/advice"
       ],
       "rules": []
     },
@@ -2265,6 +2275,38 @@
         "GET /v1/users/me/paywall",
         "GET /v1/users/me/trial",
         "GET /v1/users/me/usage"
+      ],
+      "rules": []
+    },
+    "wave11c-folder": {
+      "python_sources": [
+        "backend/routers/folders.py"
+      ],
+      "routes": [
+        "GET /v1/folders/{folder_id}"
+      ],
+      "rules": []
+    },
+    "wave11c-folders": {
+      "python_sources": [
+        "backend/routers/folders.py"
+      ],
+      "routes": [
+        "GET /v1/folders"
+      ],
+      "rules": []
+    },
+    "wave11c-goals": {
+      "python_sources": [
+        "backend/routers/goals.py",
+        "backend/routers/scores.py"
+      ],
+      "routes": [
+        "GET /v1/daily-score",
+        "GET /v1/goals",
+        "GET /v1/goals/all",
+        "GET /v1/goals/{goal_id}/progress-events",
+        "GET /v1/scores"
       ],
       "rules": []
     },
@@ -2284,35 +2326,31 @@
       ],
       "rules": []
     },
-    "wave11c-folder": {
+    "wave11c-speech": {
       "python_sources": [
-        "backend/routers/folders.py"
+        "backend/routers/speech_profile.py"
       ],
       "routes": [
-        "GET /v1/folders/{folder_id}"
+        "GET /v3/speech-profile/stt-availability"
       ],
       "rules": []
     },
-    "wave11c-goals": {
+    "wave11c-tasks": {
       "python_sources": [
-        "backend/routers/goals.py",
-        "backend/routers/scores.py"
+        "backend/routers/task_integrations.py"
       ],
       "routes": [
-        "GET /v1/daily-score",
-        "GET /v1/goals",
-        "GET /v1/goals/all",
-        "GET /v1/goals/{goal_id}/progress-events",
-        "GET /v1/scores"
+        "GET /v1/task-integrations",
+        "GET /v1/task-integrations/default"
       ],
       "rules": []
     },
-    "wave11c-advice": {
+    "wave11c-users": {
       "python_sources": [
-        "backend/routers/advice.py"
+        "backend/routers/users.py"
       ],
       "routes": [
-        "GET /v1/advice"
+        "GET /v1/users/me/usage-quota"
       ],
       "rules": []
     }

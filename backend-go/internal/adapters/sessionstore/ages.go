@@ -105,10 +105,13 @@ func (s *Store) unpublishedAge(ctx context.Context, now time.Time) (float64, err
 // readyAge is the oldest chunk a claim could take, across routes and freshness classes.
 func (s *Store) readyAge(ctx context.Context, now time.Time, gpuAttempts int) (float64, error) {
 	var oldest float64
-	for _, route := range []session.Route{session.GPU, session.Modulate, session.Soniox} {
+	for _, route := range []session.Route{session.GPU, session.Modulate, session.Soniox, session.Cohere} {
 		attempts := DefaultMaxAttempts
 		if route == session.GPU {
 			attempts = gpuAttempts
+		}
+		if route == session.Cohere {
+			attempts = cohereAttempts
 		}
 		for _, freshClass := range []bool{true, false} {
 			age, found, err := s.firstAge(ctx, readyAgeSQL, route, freshClass, vendorClaimSeconds, 0, 0, attempts, now)

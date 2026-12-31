@@ -16,7 +16,7 @@ var ErrReviewNotFound = errors.New("review item not found")
 
 // Reasons lists the unit's custom request outcomes.
 func Reasons() []apix.Reason {
-	return []apix.Reason{reasonMissing, HistoryFailure}
+	return []apix.Reason{reasonMissing, HistoryFailure, ReviewUnavailable}
 }
 
 // ReviewReader reads the caller's review item and checks canonical source authority.
