@@ -28,7 +28,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/workstreams"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
-	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
 func TestWave11H(t *testing.T) {
@@ -91,19 +91,16 @@ func TestWave11H(t *testing.T) {
 	}
 }
 
-// These fixtures observe HTTP, Firestore and Redis. Leave the Postgres effects
-// queue and the external association index offline.
-type wave11HJobs struct{}
-
-func (wave11HJobs) Tenant(context.Context, string, func(*queue.Scope) error) error { return nil }
-
+// The external association index stays offline during replay.
 type wave11HIndex struct{}
 
 func (wave11HIndex) Refresh(context.Context, apix.Call, string) {}
 
 func wave11HItems(t *testing.T, e env) apix.Unit {
 	t.Helper()
-	s := actionitemstore.New(e.Docs, e.Redis, wave11HJobs{}, e.Clock, actionitemstore.Config{
+	// Exercise durable admission and activation without running delivery workers.
+	jobs := queuetest.Open(t, queuetest.Policy(), actionitemstore.EffectsDeclaration())
+	s := actionitemstore.New(e.Docs, e.Redis, jobs.Store, e.Clock, actionitemstore.Config{
 		SourceLinks: true,
 		NewID:       func() (string, error) { return wave11HDocumentID(e), nil },
 	})
