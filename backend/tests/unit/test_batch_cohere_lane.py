@@ -26,7 +26,7 @@ def helm(*arguments, environment='prod'):
     values = CHART / f'{environment}_omi_batch-pipeline-worker_cohere_values.yaml'
     return subprocess.run(
         [binary, 'template', NAME.replace('prod', environment), str(CHART), '--namespace', f'{environment}-omi-backend']
-        + ['-f', str(values), '--set-string', DIGEST, *arguments],
+        + ['-f', str(values), '--set', DIGEST, *arguments],
         capture_output=True,
         text=True,
     )
@@ -134,9 +134,9 @@ def test_hpa_inputs_have_a_scrape_and_an_adapter_rule():
     assert names == {'omi_batch_cohere_queue_age_seconds', 'omi_batch_cohere_gpu_busy_seconds'} <= rules.keys()
     text = (MONITORING / 'kube-prometheus-stack/prod_omi_monitoring_values.yaml').read_text()
     jobs = {job['job_name']: job for job in find_scrape_jobs(yaml.safe_load(text))}
-    kept = [r for r in jobs['workerd-cohere-queue-metrics']['metric_relabel_configs'] if r.get('action') == 'keep']
+    kept = [r for r in jobs['cohere-queue-metrics']['metric_relabel_configs'] if r.get('action') == 'keep']
     assert [r['regex'] for r in kept] == ['omi_go_batch_route_oldest_runnable_age_seconds;cohere']
-    worker = jobs['batch-pipeline-worker-cohere-metrics']
+    worker = jobs['cohere-worker-metrics']
     assert worker['relabel_configs'][0]['regex'] == 'batch-pipeline-worker-cohere'
     # Renamed at the scrape, so the Parakeet fleet's queries cannot see these pods.
     renamed = worker['metric_relabel_configs'][-1]

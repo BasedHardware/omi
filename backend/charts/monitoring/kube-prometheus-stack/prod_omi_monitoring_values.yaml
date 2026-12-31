@@ -414,7 +414,7 @@ prometheus:
             target_label: pod
       # SCA-11819: the Cohere worker HPA's two inputs, and nothing else from these pods. workerd's leader
       # samples the queue; GMP alone reads the rest of its metrics.
-      - job_name: workerd-cohere-queue-metrics
+      - job_name: cohere-queue-metrics
         scrape_interval: 15s
         metrics_path: /metrics
         kubernetes_sd_configs:
@@ -440,7 +440,7 @@ prometheus:
             regex: omi_go_batch_route_oldest_runnable_age_seconds;cohere
             action: keep
       # The stage timer gets a name of its own, so no query over the Parakeet fleet can add these pods.
-      - job_name: batch-pipeline-worker-cohere-metrics
+      - job_name: cohere-worker-metrics
         scrape_interval: 15s
         metrics_path: /metrics
         kubernetes_sd_configs:
