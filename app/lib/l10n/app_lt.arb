@@ -4859,7 +4859,7 @@
     "localAudioKeepDays": "{days} dienų",
     "permissionPrimingNotificationsSample": "Jūsų pokalbis su Samu: 3 tolesni veiksmai, kuriuos reikia išsiųsti",
     "pairingConnectFailed": "Nepavyko prisijungti. Patikrinkite, ar lemputė raudona ir įrenginys yra šalia telefono, arba pasirinkite kitą įrenginį.",
-    "permissionPrimingLocationBody": "Omi pažymi, kur vyko kiekvienas pokalbis, kad vėliau galėtumėte jį rasti pagal vietą. Tai bet kada galite pakeisti nustatymuose.",
+    "permissionPrimingLocationBody": "Omi naudoja jūsų vietovę, kad užfiksuotų, kur vyko pokalbiai, ir kad naudodama AI bei paiešką internete pateiktų vietinius atsakymus pokalbiuose (pavyzdžiui, apie orus ir netoliese esančias vietas). Tai bet kada galite pakeisti Nustatymuose.",
     "firstMemoryListeningDevice": "Klausomasi per jūsų Omi",
     "deviceOnboardingEndConversationSaved": "Išsaugota. Pradėtas naujas pokalbis.",
     "permissionPrimingNotificationsCta": "Leisti pranešimus",
@@ -5552,5 +5552,7 @@
     "batteryFirstChargeReliableValue": "Apie 20–30 minučių įkroviklyje",
     "batteryFirstChargeFullLabel": "Visiškas įkrovimas",
     "batteryFirstChargeFullValue": "Apie 45–60 minutes",
-    "batteryFirstChargeUnplugTip": "Kol įkraunama, rodmenys gali likti paslėpti, kol trumpam išimsite Omi iš įkroviklio."
+    "batteryFirstChargeUnplugTip": "Kol įkraunama, rodmenys gali likti paslėpti, kol trumpam išimsite Omi iš įkroviklio.",
+    "useLocationInChat": "Naudoti vietovę pokalbiuose",
+    "useLocationInChatDesc": "Bendrinkite savo vietovę su Omi pokalbiais ir paieška internete, kad gautumėte vietinius atsakymus, pavyzdžiui, apie orus ir netoliese esančias vietas."
 }

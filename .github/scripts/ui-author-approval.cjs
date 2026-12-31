@@ -1130,7 +1130,11 @@ const createLockTag = async (github, context, sha) => (await github.rest.git.cre
   ...context.repo,
   tag:`ui-author-approval-lock-${sha}`,
   message:`UI author approval lock for ${sha}`,
-  object:context.sha,
+  // A queue commit can contain unmerged workflow edits that GITHUB_TOKEN
+  // cannot tag. Only the ref name keys the lock, so anchor its tag on main.
+  object:context.eventName === 'merge_group'
+    ? (await github.rest.git.getRef({...context.repo,ref:'heads/main'})).data.object.sha
+    : context.sha,
   type:'commit',
   tagger:{...LOCK_TAGGER,date:new Date().toISOString()},
 })).data.sha;

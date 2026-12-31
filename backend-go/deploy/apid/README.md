@@ -194,6 +194,15 @@ marks update-policy. A route graduates in the PR that deletes its handler, after
   exceeding the 2 h Tier-1 window) with zero `5xx` responses (`p99 = 100 ms` on
   `/v1/candidates/control`, `p99 = 900 ms` on `/v1/static-map`, well within Wave 2B's
   `20000 ms` SLO) and zero matching `GET` requests on Cloud Run `backend`.
+- On 2026-12-31 (SCA-10339), four more GETs graduated. The live URL map sent them
+  directly to apid at priorities 110 and 190. Its last recorded change was 2026-12-26.
+  All six ready pods reported `sha256:901d1c5dfefcc605aeaf5fb85742fd8c21d1b9cbfb2155f55cb5ae4ccfd67414`
+  at 06:29 UTC. Cloud Run `backend` logged no matching GETs from 02:00 to 06:25 UTC.
+  For the 72 hours ending at 06:25 UTC, apid had no observed 5xx on these routes.
+  Wave 2B p99 was 49.75 ms for `/v1/goals/canonical/list` and 472.5 ms for
+  `/v1/daily-summaries/{summary_id}/shared` (20,000 ms cap). Wave 2E p99 was
+  92.5 ms for `/v1/goals/{goal_id}` and 49.65 ms for `/v2/chat-sessions/{session_id}`
+  (1,000 ms cap). Only the shared recap had a sample in the final four hours (p99 99.5 ms).
 
 ## Domain-unit waves
 

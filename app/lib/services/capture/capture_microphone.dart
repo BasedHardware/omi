@@ -93,9 +93,9 @@ extension _MicrophoneCapture on CaptureController {
         uid != _capture.stagedReadModel.state.active?.accountId) {
       throw StateError('Capture unavailable');
     }
-    await _sessionOwner?.setForegroundRequired(true, microphone: true);
+    await _sessionOwner?.setForegroundRequired(true);
     if (_captureControllerDisposed || intent != _micIntent || uid != _preferences.uid || _omiCallActive) {
-      await _setCaptureForegroundRequired(false);
+      await _sessionOwner?.setForegroundRequired(false);
       throw StateError('Capture superseded');
     }
     _microphone = input;
@@ -138,7 +138,7 @@ extension _MicrophoneCapture on CaptureController {
       await input.stop();
     } finally {
       if (identical(_microphone, input)) _microphone = null;
-      await _setCaptureForegroundRequired(false);
+      await _sessionOwner?.setForegroundRequired(false);
     }
   }
 

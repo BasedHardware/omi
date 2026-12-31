@@ -1,0 +1,145 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "announcements/first": {
+        "fields": {
+          "active": {
+            "booleanValue": true
+          },
+          "content": {
+            "mapValue": {
+              "fields": {
+                "body": {
+                  "stringValue": "Fixture"
+                },
+                "title": {
+                  "stringValue": "first"
+                }
+              }
+            }
+          },
+          "created_at": {
+            "timestampValue": "2025-12-01T08:30:00Z"
+          },
+          "id": {
+            "stringValue": "first"
+          },
+          "type": {
+            "stringValue": "changelog"
+          }
+        }
+      },
+      "announcements/middle": {
+        "fields": {
+          "active": {
+            "booleanValue": true
+          },
+          "content": {
+            "mapValue": {
+              "fields": {
+                "body": {
+                  "stringValue": "Fixture"
+                },
+                "title": {
+                  "stringValue": "middle"
+                }
+              }
+            }
+          },
+          "created_at": {
+            "timestampValue": "2025-12-01T08:30:00Z"
+          },
+          "id": {
+            "stringValue": "middle"
+          },
+          "type": {
+            "stringValue": "announcement"
+          }
+        }
+      },
+      "announcements/third": {
+        "fields": {
+          "active": {
+            "booleanValue": true
+          },
+          "content": {
+            "mapValue": {
+              "fields": {
+                "body": {
+                  "stringValue": "Fixture"
+                },
+                "title": {
+                  "stringValue": "third"
+                }
+              }
+            }
+          },
+          "created_at": {
+            "timestampValue": "2025-12-01T08:30:00Z"
+          },
+          "id": {
+            "stringValue": "third"
+          },
+          "type": {
+            "stringValue": "feature"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave9-tsp-announcements-delete",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "f283ba5727b925d123619deb07111d80207d0a7f",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave9-tsp-announcements.delete"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "message": "Announcement permanently deleted",
+      "success": true
+    },
+    "cost": {
+      "firestore_deletes": 1,
+      "firestore_reads": 2,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "announcements/middle": null
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "wave9-tsp-announcements",
+  "when": {
+    "headers": [
+      [
+        "secret-key",
+        "apitest-admin-key-0123456789abcdef"
+      ]
+    ],
+    "method": "DELETE",
+    "path": "/v1/announcements/middle",
+    "query": [
+      [
+        "soft_delete",
+        "false"
+      ]
+    ]
+  }
+}
