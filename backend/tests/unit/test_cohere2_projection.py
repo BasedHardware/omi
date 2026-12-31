@@ -46,7 +46,12 @@ def test_projection_preserves_clocks_and_speaker_boundaries(provider, expected):
 CASES = Path(__file__).resolve().parents[3] / 'backend-go/internal/batch/rules/testdata/assign_join.tsv'
 
 
-@pytest.mark.parametrize('case', CASES.read_text().splitlines())
+def _load_shared_cases():
+    with open(CASES, encoding='utf-8') as stream:
+        return stream.read().splitlines()
+
+
+@pytest.mark.parametrize('case', _load_shared_cases())
 def test_shared_assignment_cases(case):
     tokens, expected = case.split('\t')
     words = [{'word': word, 'timestamp': [i * 0.1, i * 0.1 + 0.1]} for i, word in enumerate(tokens.split('|'))]
