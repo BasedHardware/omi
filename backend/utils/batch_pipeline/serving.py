@@ -929,9 +929,10 @@ async def _supervise_staging_reap(stop):
             service = await run_blocking(sync_executor, serving_for_stage, current_stage())
             if leader is None:
                 leader = LeaderLease(service.store, STAGING_REAP, ttl_seconds=60)
-            if await run_blocking(db_executor, leader.acquire):
+            reap = service.reap_staging
+            if reap is not None and await run_blocking(db_executor, leader.acquire):
                 with batch_privacy_attempt():
-                    await run_blocking(sync_executor, service.reap_staging, service.store, datetime.now(timezone.utc))
+                    await run_blocking(sync_executor, reap, service.store, datetime.now(timezone.utc))
         except Exception as error:
             logging.getLogger(__name__).error(
                 'event=batch_staging_reap outcome=retry exception_type=%s', type(error).__name__
