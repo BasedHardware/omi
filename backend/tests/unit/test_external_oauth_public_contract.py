@@ -31,7 +31,7 @@ def test_task_integration_listing_uses_typed_nonsecret_projection():
     assert fields == {'app_key', 'connected'} | destination_ids
     source = (BACKEND / 'routers' / 'task_integrations.py').read_text(encoding='utf-8')
     response_class = source[
-        source.index('class TaskIntegrationsResponse') : source.index('class DefaultTaskIntegrationRequest')
+        source.index('class TaskIntegrationsResponse') : source.index('class DefaultTaskIntegrationResponse')
     ]
     assert 'access_token' not in response_class
     assert 'refresh_token' not in response_class

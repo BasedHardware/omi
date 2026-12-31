@@ -89,6 +89,7 @@ def test_date_only_reminder_stages_accepts_and_survives_rollback(
 def test_accepted_date_only_reminder_reaches_provider_with_its_day(
     client, fake_firestore, auth_headers, live_user, monkeypatch, app_key
 ):
+    import database.users as users_db
     import utils.task_sync as task_sync
     from utils.task_intelligence import candidate_service
 
@@ -100,10 +101,8 @@ def test_accepted_date_only_reminder_reaches_provider_with_its_day(
     integration = {'connected': True, 'access_token': 'dummy-token'}
     if app_key == 'clickup':
         integration['list_id'] = 'demo'
-    connected = client.put(f'/v1/task-integrations/{app_key}', json=integration, headers=auth_headers)
-    assert connected.status_code == 200, connected.text
-    default = client.put('/v1/task-integrations/default', json={'app_key': app_key}, headers=auth_headers)
-    assert default.status_code == 200, default.text
+    assert users_db.set_task_integration(live_user.id, app_key, integration)
+    users_db.set_default_task_integration(live_user.id, app_key)
 
     bodies = []
 

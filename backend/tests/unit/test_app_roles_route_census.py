@@ -276,6 +276,17 @@ def _deployed_operations():
     }
 
 
+def test_task_integration_reads_remain_in_python():
+    operations = _deployed_operations()
+    assert {(method, path) for method, path in operations if path.startswith('/v1/task-integrations')} == {
+        ('GET', '/v1/task-integrations'),
+        ('GET', '/v1/task-integrations/default'),
+    }
+    for provider in ('todoist', 'asana', 'google-tasks', 'clickup'):
+        assert ('GET', f'/v2/integrations/{provider}/callback') not in operations
+    assert ('GET', '/v2/integrations/{app_key}/callback') in operations
+
+
 def test_read_and_hosted_mcp_deletion_holds():
     """SCA-10339: release each operation explicitly, independent of the Go traffic percentage."""
     held = {

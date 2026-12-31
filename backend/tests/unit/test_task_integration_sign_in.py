@@ -6,17 +6,14 @@ from pathlib import Path
 
 import httpx
 import pytest
-from fastapi import FastAPI, HTTPException
-from fastapi.testclient import TestClient
+from fastapi import HTTPException
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'testing' / 'e2e'))
 pytest.importorskip('fake_firestore')
 
 import database.users as users_db  # noqa: E402
 from fakes.firestore import setup_fake_firestore, teardown_fake_firestore  # noqa: E402
-from routers import task_integrations as routes  # noqa: E402
 from utils import task_integrations_ops as ops  # noqa: E402
-from utils.other import endpoints as auth  # noqa: E402
 
 UID = 'person'
 SIGN_IN = {'connected': True, 'access_token': 'old-access', 'refresh_token': 'old-refresh', 'expires_at': '2020-01-01'}
@@ -185,20 +182,13 @@ def test_an_expired_sign_in_without_a_refresh_token_leaves_the_next_one_alone():
     assert users_db.get_task_integration(UID, 'asana')['connected'] is True
 
 
-def _put(app_key, body):
-    app = FastAPI()
-    app.include_router(routes.router)
-    app.dependency_overrides[auth.get_current_user_uid] = lambda: UID
-    return TestClient(app).put(f'/v1/task-integrations/{app_key}', json=body).status_code
-
-
 # What every released phone sends for a list choice: what it last heard from the server, always connected.
 LIST_CHOICE = {'app_key': 'clickup', 'connected': True, 'space_id': 's-2', 'list_id': 'l-2', 'list_name': None}
 
 
 def test_a_list_choice_is_saved_on_the_connection():
     users_db.set_task_integration(UID, 'clickup', dict(CURRENT))
-    assert _put('clickup', LIST_CHOICE) == 200
+    assert users_db.set_task_integration(UID, 'clickup', dict(LIST_CHOICE))
     stored = users_db.get_task_integration(UID, 'clickup')
     assert (stored['connected'], stored['access_token'], stored['list_id']) == (True, 'old-access', 'l-2')
 
@@ -206,21 +196,25 @@ def test_a_list_choice_is_saved_on_the_connection():
 def test_a_late_list_choice_does_not_bring_a_removed_app_back():
     users_db.set_task_integration(UID, 'clickup', dict(CURRENT))
     _disconnect('clickup')
-    assert _put('clickup', LIST_CHOICE) == 404
+    assert not users_db.set_task_integration(UID, 'clickup', dict(LIST_CHOICE))
     assert users_db.get_task_integrations(UID) == {}
 
 
 def test_a_late_list_choice_does_not_connect_a_refused_app():
     users_db.set_task_integration(UID, 'clickup', dict(CURRENT))
     _create('clickup', lambda request: httpx.Response(401))
-    assert _put('clickup', LIST_CHOICE) == 200
+    assert users_db.set_task_integration(UID, 'clickup', dict(LIST_CHOICE))
     assert users_db.get_task_integration(UID, 'clickup')['connected'] is False
 
 
 def test_apple_reminders_connects_without_a_token():
-    for before in (lambda app: None, _disconnect, lambda app: _put(app, {'connected': False})):
+    for before in (
+        lambda app: None,
+        _disconnect,
+        lambda app: users_db.set_task_integration(UID, app, {'connected': False}),
+    ):
         before('apple_reminders')
-        assert _put('apple_reminders', {'connected': True}) == 200
+        assert users_db.set_task_integration(UID, 'apple_reminders', {'connected': True})
         assert users_db.get_task_integration(UID, 'apple_reminders')['connected'] is True
 
 
@@ -256,7 +250,8 @@ def test_what_the_person_picked_survives_a_new_sign_in():
 def test_a_part_of_the_credentials_is_refused(part):
     users_db.set_task_integration(UID, 'asana', dict(SIGN_IN))
     before = users_db.get_task_integration(UID, 'asana')
-    assert _put('asana', part) == 400
+    with pytest.raises(ValueError, match='access token'):
+        users_db.set_task_integration(UID, 'asana', dict(part))
     assert users_db.get_task_integration(UID, 'asana') == before
 
 

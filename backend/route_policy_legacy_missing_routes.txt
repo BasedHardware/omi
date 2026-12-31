@@ -39,7 +39,6 @@ backend-main:http:DELETE:/v1/phone/numbers/{phone_number_id}
 backend-main:http:DELETE:/v1/staged-tasks
 backend-main:http:DELETE:/v1/staged-tasks/{task_id}
 backend-main:http:DELETE:/v1/summary-app-ids/{app_id}
-backend-main:http:DELETE:/v1/task-integrations/{app_key}
 backend-main:http:DELETE:/v1/users/daily-summaries/{summary_id}
 backend-main:http:DELETE:/v1/users/me/byok-active
 backend-main:http:DELETE:/v1/users/store-recording-permission
@@ -167,13 +166,7 @@ backend-main:http:GET:/v1/summary-app-ids
 backend-main:http:GET:/v1/sync/audio/{conversation_id}/urls
 backend-main:http:GET:/v1/sync/audio/{conversation_id}/{audio_file_id}
 backend-main:http:GET:/v1/task-integrations
-backend-main:http:GET:/v1/task-integrations/asana/projects/{workspace_gid}
-backend-main:http:GET:/v1/task-integrations/asana/workspaces
-backend-main:http:GET:/v1/task-integrations/clickup/lists/{space_id}
-backend-main:http:GET:/v1/task-integrations/clickup/spaces/{team_id}
-backend-main:http:GET:/v1/task-integrations/clickup/teams
 backend-main:http:GET:/v1/task-integrations/default
-backend-main:http:GET:/v1/task-integrations/{app_key}/oauth-url
 backend-main:http:GET:/v1/tools/action-items
 backend-main:http:GET:/v1/tools/conversations
 backend-main:http:GET:/v1/tools/memories
@@ -205,10 +198,6 @@ backend-main:http:GET:/v2/apps/search
 backend-main:http:GET:/v2/chat-sessions
 backend-main:http:GET:/v2/chat-sessions/{session_id}
 backend-main:http:GET:/v2/desktop/messages
-backend-main:http:GET:/v2/integrations/asana/callback
-backend-main:http:GET:/v2/integrations/clickup/callback
-backend-main:http:GET:/v2/integrations/google-tasks/callback
-backend-main:http:GET:/v2/integrations/todoist/callback
 backend-main:http:GET:/v2/integrations/{app_id}/conversations
 backend-main:http:GET:/v2/integrations/{app_id}/memories
 backend-main:http:GET:/v2/integrations/{app_id}/tasks
@@ -372,7 +361,6 @@ backend-main:http:POST:/v1/stripe/webhook
 backend-main:http:POST:/v1/summary-app-ids/{app_id}
 backend-main:http:POST:/v1/sync-local-files
 backend-main:http:POST:/v1/sync/audio/{conversation_id}/precache
-backend-main:http:POST:/v1/task-integrations/{app_key}/tasks
 backend-main:http:POST:/v1/tools/action-items
 backend-main:http:POST:/v1/tools/calendar-events
 backend-main:http:POST:/v1/tools/conversations/search
@@ -428,8 +416,6 @@ backend-main:http:POST:/v3/upload-audio
 backend-main:http:PUT:/v1/announcements/{announcement_id}
 backend-main:http:PUT:/v1/integrations/apple-health/sync
 backend-main:http:PUT:/v1/integrations/{app_key}
-backend-main:http:PUT:/v1/task-integrations/default
-backend-main:http:PUT:/v1/task-integrations/{app_key}
 backend-main:http:PUT:/v1/users/preferences/app
 backend-main:websocket:WEBSOCKET:/v1/omni/relay
 backend-main:websocket:WEBSOCKET:/v2/voice-message/transcribe-stream

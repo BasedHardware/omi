@@ -66,7 +66,6 @@ tests/unit/test_conversations_v3_stage_queues.py	29.2
 tests/unit/test_main_startup_set.py	29.0
 tests/unit/test_conversation_delete_accept.py	28.8
 tests/unit/test_owner_identity_retry_telemetry.py	28.7
-tests/unit/test_task_integration_clear_selection.py	28.3
 tests/unit/test_backend_import_graph.py	28.3
 tests/unit/test_pipeline_lab_compare.py	28.2
 tests/unit/test_generated_compute_inventory_guardrails.py	28.2
@@ -327,7 +326,6 @@ tests/unit/test_directory_router.py	6.9
 tests/unit/test_batch_pipeline_live.py	6.9
 tests/unit/utils/test_listen_pusher_session.py	6.9
 tests/unit/test_chat_citation_surface_contract.py	6.9
-tests/unit/test_asana_project_pagination_http.py	6.8
 tests/unit/test_listen_helm_env_overrides.py	6.8
 tests/unit/test_candidates_router.py	6.8
 tests/unit/test_firestore_document_probe.py	6.8
@@ -464,7 +462,6 @@ tests/unit/test_cloud_run_rightsizing_pins.py	4.9
 tests/unit/test_verify_pusher_promotion_evidence.py	4.9
 tests/unit/test_record_seal_worker_deploy.py	4.9
 tests/unit/test_dream_report.py	4.9
-tests/unit/test_task_integration_due_date_validation.py	4.9
 tests/unit/test_stt_router.py	4.9
 tests/unit/test_batch_pipeline_worker_io.py	4.9
 tests/unit/test_listen_preview_batch_custody.py	4.9
@@ -1442,7 +1439,6 @@ tests/unit/test_space_keys.py	2.0
 tests/unit/test_sync_file_paths_filename_none.py	2.0
 tests/unit/test_sync_opus_decode.py	2.0
 tests/unit/test_sync_pcm_decode.py	2.0
-tests/unit/test_task_integrations_oauth_atomic.py	2.0
 tests/unit/test_tools_agent_route_response_shape.py	2.0
 tests/unit/test_transcription_capability_probe.py	2.0
 tests/unit/test_vector_filters.py	2.0
