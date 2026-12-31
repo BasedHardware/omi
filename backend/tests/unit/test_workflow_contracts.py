@@ -3891,7 +3891,7 @@ def test_every_checkout_recovery_clears_stale_index_and_shallow_fetch_locks():
     assert gaps == [], "\n".join(gaps)
 
     web_checks = (BACKEND_DIR.parent / ".github/workflows/web-checks.yml").read_text(encoding="utf-8")
-    tampered = yaml.load(web_checks.replace(" .git/shallow.lock", ""), Loader=loader)
+    tampered = yaml.load(web_checks.replace(' "$git_dir/shallow.lock"', ""), Loader=loader)
     assert _checkout_recovery_lock_cleanup_gaps(tampered), "dropping shallow.lock cleanup must fail the sweep"
 
 
