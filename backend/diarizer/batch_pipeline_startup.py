@@ -27,6 +27,7 @@ except ImportError:
 
 from config.batch_pipeline_providers import provider_config
 from diarizer.batch_pipeline_models import create_local_worker
+from diarizer.cohere2_vllm import CohereVLLMWords
 from diarizer.cohere2_words import Cohere2Words
 from diarizer.worker_image import producing_image_digest
 from utils.batch_pipeline.session_objects import fetch_session_audio
@@ -125,7 +126,9 @@ def load_local_worker(artifacts, *, device='cpu', dtype='float32', model_batch_s
             raise ValueError('Cohere requires Parakeet phrase boosting disabled')
         if (device, dtype) != ('cuda:0', 'bfloat16') or torch is None:
             raise RuntimeError('Cohere requires BF16 CUDA')
-        words = Cohere2Words.load(torch, device)
+        words = (
+            CohereVLLMWords() if 'BATCH_PIPELINE_COHERE2_VLLM_URL' in os.environ else Cohere2Words.load(torch, device)
+        )
         diarizer, vad = load_pyannote_pair(model_batch_size, device=device)
         return create_local_worker(
             fetch_audio=partial(fetch_session_audio, artifacts),

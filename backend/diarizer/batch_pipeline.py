@@ -47,7 +47,7 @@ from utils.batch_pipeline import leaf_timings
 from diarizer.batch_dispatch_vad import MAX_LOOKAHEAD_AUDIO_SECONDS, DispatchVad
 from diarizer import asr_spend
 from diarizer.batch_pipeline_phrase_boost import biasing_for
-from diarizer.cohere2_words import LANGUAGES as COHERE2_LANGUAGES
+from config.stt_provider_policy import cohere_batch_serves
 from utils.batch_pipeline.capacity import within_unit_ceiling
 from utils.batch_pipeline.contracts import (
     WorkItem,
@@ -1056,7 +1056,7 @@ class PipelineWorker:
                             # Keep encrypted audio for independent recovery; this
                             # is not evidence of an empty recognizer response.
                             raise BatchValidationError(ValidationReason.UNSUPPORTED_LANGUAGE)
-                    elif self.config.words == 'cohere2' and clips and state['stt_language'] not in COHERE2_LANGUAGES:
+                    elif self.config.words == 'cohere2' and clips and not cohere_batch_serves(state['stt_language']):
                         raise BatchValidationError(ValidationReason.UNSUPPORTED_LANGUAGE)
                     if not clips:
                         self.counts['silence'] += 1
