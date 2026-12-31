@@ -62,6 +62,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 
+	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
@@ -180,7 +181,10 @@ func (b *batch) chats() (apix.Unit, error) {
 		}
 		thumbs.Refused = refused.Inc
 	}
-	s := chatsessionstore.New(b.docs, clock.System{}, rand.Text, &codec).WithThumbnails(thumbs)
+	s := chatsessionstore.New(b.docs, clock.System{}, uuid.NewString, &codec).WithThumbnails(thumbs)
+	s.SessionCohort = integrationsstore.SessionCohort(os.LookupEnv)
+	// The managed gateway has no file-delete operation. Leave DeleteProviderFile
+	// unset so account wipe retains the provider IDs after text is scrubbed.
 	return chatsessions.Unit(s, s), nil
 }
 
