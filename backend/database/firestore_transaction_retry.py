@@ -53,6 +53,9 @@ T = TypeVar("T")
 DEFAULT_MAX_ATTEMPTS = 5
 _INITIAL_MAX_DELAY_SECONDS = 0.2
 _MAX_DELAY_SECONDS = 1.0
+# 0.2 * 2**3 already exceeds the one-second cap. Bound the exponent before
+# converting the power to float, which overflows at attempt 1025.
+_MAX_DELAY_EXPONENT = 3
 # Firestore retires any transaction chain after 270 seconds (the documented
 # transaction lifetime quota — the same retirement that surfaces as
 # "transaction has expired"), so an attempt that already started cannot run
@@ -175,7 +178,8 @@ def equal_jitter_delay(attempt: int, random_value: Callable[[], float] = random.
     """
     if attempt < 1:
         raise ValueError("attempt must be positive")
-    high_delay = min(_INITIAL_MAX_DELAY_SECONDS * (2 ** (attempt - 1)), _MAX_DELAY_SECONDS)
+    exponent = min(attempt - 1, _MAX_DELAY_EXPONENT)
+    high_delay = min(_INITIAL_MAX_DELAY_SECONDS * (2**exponent), _MAX_DELAY_SECONDS)
     low_delay = high_delay / 2
     jitter = min(max(random_value(), 0.0), 1.0)
     return low_delay + ((high_delay - low_delay) * jitter)
