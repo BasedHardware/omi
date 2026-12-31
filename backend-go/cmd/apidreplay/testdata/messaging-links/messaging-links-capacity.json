@@ -3,7 +3,7 @@
   "given": {
     "clock": "2026-01-02T03:04:05Z",
     "env": {
-      "OMI_MESSAGING_CHANNEL_POLICY": "{\"telegram\":{\"enabled\":true,\"seat_cap\":5}}"
+      "OMI_MESSAGING_CHANNEL_POLICY": "{\"telegram\":{\"enabled\":false,\"seat_cap\":5}}"
     },
     "firestore": {
       "channel_capacity/b": {

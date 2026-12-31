@@ -286,8 +286,9 @@ func (s Spaces) mutate(ctx context.Context, c apix.Call, m Mutation) (apix.Outpu
 func SpacesUnit(s Spaces) apix.Unit {
 	routes := s.routes()
 	routes[0].Policy.Effect = apix.EffectPureRead
-	if s.Enabled {
-		for i := range routes {
+	// Snapshot uses apid's read-only activity switch, as the changes feed does.
+	for i := range routes {
+		if s.Enabled && routes[i].Policy.Effect == apix.EffectMutation {
 			routes[i].Policy.AuthActivity = apix.AuthWithActivityHooks
 		}
 	}

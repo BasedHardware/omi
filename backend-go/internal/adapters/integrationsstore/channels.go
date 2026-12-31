@@ -44,10 +44,12 @@ func channelConfig(clk clock.Clock, lookup func(string) (string, bool)) (channel
 func channelPolicy(name string, raw json.RawMessage) integrations.ChannelPolicy {
 	var row map[string]json.RawMessage
 	var off integrations.ChannelPolicy
-	if json.Unmarshal(raw, &row) != nil || string(row["enabled"]) != "true" {
+	// Disabled channels can still have occupied seats to release on unlink.
+	var enabled *bool
+	if json.Unmarshal(raw, &row) != nil || json.Unmarshal(row["enabled"], &enabled) != nil || enabled == nil {
 		return off
 	}
-	p := integrations.ChannelPolicy{Enabled: true}
+	p := integrations.ChannelPolicy{Enabled: *enabled}
 	cohort, exists := row["cohort"]
 	p.AllOwners = string(cohort) == `"*"`
 	if exists && !p.AllOwners && !stringList(cohort, &p.Owners) {
