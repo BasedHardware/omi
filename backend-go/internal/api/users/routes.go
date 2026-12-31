@@ -28,9 +28,8 @@ func (p Ports) routes() []apix.Route {
 	// background and onboarding-only clients have no other activity path (SCA-9189).
 	activity := body
 	activity.AuthActivity = apix.AuthWithActivityHooks
-	firebaseGet, firebaseBody := get, body
+	firebaseGet := get
 	firebaseGet.Auth = []apix.AuthClass{apix.AuthFirebaseUser}
-	firebaseBody.Auth = firebaseGet.Auth
 	feedbackPolicy := body
 	feedbackPolicy.RateLimit = apix.RateLimit{
 		Name: "memories:modify", Subject: apix.SubjectUID, Max: 120, Window: time.Hour, Outage: apix.OutageAllow,
