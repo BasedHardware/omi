@@ -703,7 +703,7 @@ jobs:
       # The ASR base and final worker share a GPU in one container. Build both from this checkout.
       - name: Publish pinned Cohere graph server base
         id: cohere
-        if: env.SERVICE == 'batch-pipeline-worker-cohere'
+        if: env.SERVICE == 'batch-pipeline-worker-cohere' && inputs.mode != 'worker-depth-only' && inputs.mode != 'worker-env-primary' && inputs.mode != 'worker-t4-repin' && github.event.inputs.image_digest == '' && inputs.worker_rollback_receipt == '' && needs.batch-worker-provenance.result == 'skipped' && inputs.worker_dry_run != true
         env:
           REPOSITORY: ${{ steps.target.outputs.image_repository }}-vllm
           DEV_WORKERD: ${{ vars.COHERE_DEV_WORKERD_URL }}
