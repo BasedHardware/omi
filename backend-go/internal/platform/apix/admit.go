@@ -184,6 +184,14 @@ func (x *exchange) limit(ctx context.Context) *reply {
 		return nil
 	}
 	key := x.limitKey(limit.Subject)
+	if subject := x.m.route.APIKeySubject; limit.Subject == SubjectAPIKey && subject != nil {
+		var refusal *Error
+		key, refusal = subject(ctx, x.requestCall(ctx), x.authInput())
+		if refusal != nil {
+			denied := fromError(refusal, x.m.reasons)
+			return &denied
+		}
+	}
 	if key == "" {
 		missing := fromRules(rules.SubjectMissing(string(limit.Subject)))
 		return &missing
