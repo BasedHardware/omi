@@ -327,7 +327,8 @@ func BuildApp(fields map[string]any) (app App, ok bool) {
 		Disabled: r.optFlag("disabled"), DisabledReason: r.optText("disabled_reason"),
 		DisabledAt: r.optText("disabled_at"), DisabledError: r.optText("disabled_error"),
 		Detail: Detail{
-			Email: r.optText("email"), MemoryPrompt: r.optText("memory_prompt"), ChatPrompt: r.optText("chat_prompt"),
+			generated: generatedPrompt(fields),
+			Email:     r.optText("email"), MemoryPrompt: r.optText("memory_prompt"), ChatPrompt: r.optText("chat_prompt"),
 			PersonaPrompt: r.optText("persona_prompt"), PaymentProductID: r.optText("payment_product_id"),
 			PaymentPriceID: r.optText("payment_price_id"), PaymentLinkID: r.optText("payment_link_id"),
 		},
