@@ -384,6 +384,17 @@ jobs:
         with:
           path: *go_cache_paths
           key: backend-go-check-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('backend-go/go.sum') }}-${{ github.run_id }}
+      # Only these build tags compile the libopus and silero tests, so make check
+      # passes without running them. Nightly only: the image downloads two
+      # third-party archives, which a required pull-request check should not need.
+      - name: Test listend against its pinned native libraries
+        if: inputs.nightly_main_sha != ''
+        timeout-minutes: 15
+        working-directory: .
+        run: |
+          docker build --target build --tag listend-native-tests --file backend-go/Dockerfile.listend .
+          docker run --rm --volume "$GITHUB_WORKSPACE:/repo:ro" --workdir /repo/backend-go \
+            --env LD_LIBRARY_PATH=/ort/lib:/opus/lib listend-native-tests make test-listend-native
 
   # The one context a ruleset requires (see the triggers above). It reports on
   # every non-draft pull request and every merge group, and it never runs the

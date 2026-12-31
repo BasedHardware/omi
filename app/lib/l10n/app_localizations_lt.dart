@@ -18661,6 +18661,35 @@ class AppLocalizationsLt extends AppLocalizations {
   }
 
   @override
+  String get batteryAfterFirstCharge => 'Baterija rodoma po pirmo įkrovimo (~20–30 min)';
+
+  @override
+  String get batteryChargingFirstReading => 'Baterija įkraunama · rodmenys po ~20–30 min';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Baterijos rodmenys';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'Omi baterijos įkrovos lygio rodmuo tampa patikimas po pirmo įkrovimo. Iki tol jį slepiame, kad nematytumėte netikslaus skaičiaus.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'Patikimi rodmenys';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Apie 20–30 minučių įkroviklyje';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'Visiškas įkrovimas';
+
+  @override
+  String get batteryFirstChargeFullValue => 'Apie 45–60 minutes';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'Kol įkraunama, rodmenys gali likti paslėpti, kol trumpam išimsite Omi iš įkroviklio.';
+
+  @override
   String get pairingTurnBluetoothOn => 'Turn Bluetooth On';
 
   @override

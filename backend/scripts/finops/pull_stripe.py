@@ -974,9 +974,11 @@ def compute_trial_conversion_daily(
             credit_day = expected_mrr_usd / TRIAL_DAYS_PER_MONTH
             org_total = sum(org_cohort.values())
             org_blended = (sum(org_conv.values()) / org_total) if org_total else None
+            org_rate_month = (org_conv["month"] / org_cohort["month"]) if org_cohort["month"] else None
+            org_rate_year = (org_conv["year"] / org_cohort["year"]) if org_cohort["year"] else None
             if org_blended is not None:
-                org_month = (org_conv["month"] / org_cohort["month"]) if org_cohort["month"] else org_blended
-                org_year = (org_conv["year"] / org_cohort["year"]) if org_cohort["year"] else org_blended
+                org_month = org_rate_month if org_rate_month is not None else org_blended
+                org_year = org_rate_year if org_rate_year is not None else org_blended
                 org_std = sum(org_counts.values())
                 org_rate = (
                     ((org_counts["month"] * org_month + org_counts["year"] * org_year) / org_std)
@@ -1008,6 +1010,8 @@ def compute_trial_conversion_daily(
                         round(org_credit - credit_day, 4) if org_blended is not None else None
                     ),
                     "trial_conversion_rate_organic": round(org_rate, 6) if org_blended is not None else None,
+                    "conversion_rate_month_organic": (round(org_rate_month, 6) if org_rate_month is not None else None),
+                    "conversion_rate_year_organic": (round(org_rate_year, 6) if org_rate_year is not None else None),
                 }
             )
         day += dt.timedelta(days=1)

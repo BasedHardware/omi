@@ -18693,6 +18693,35 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
+  String get batteryAfterFirstCharge => 'Batterij wordt na de eerste lading weergegeven (~20–30 min)';
+
+  @override
+  String get batteryChargingFirstReading => 'Batterij wordt opgeladen · meting over ~20–30 min';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Batterijmeting';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'Het batterijpercentage van je Omi wordt betrouwbaar na de eerste lading. Tot die tijd verbergen we het, zodat je geen onnauwkeurig getal ziet.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'Betrouwbare meting';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Ongeveer 20–30 minuten op de lader';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'Volledig opladen';
+
+  @override
+  String get batteryFirstChargeFullValue => 'Ongeveer 45–60 minuten';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'Tijdens het opladen kan de meting verborgen blijven totdat je Omi kort van de lader haalt.';
+
+  @override
   String get pairingTurnBluetoothOn => 'Turn Bluetooth On';
 
   @override

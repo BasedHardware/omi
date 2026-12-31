@@ -49,6 +49,7 @@ def dispatched(monkeypatch):
     }
     members = {f'users:{uid}:enabled_plugins': {APP.encode()} for uid in (OWNER, OTHER)}
     monkeypatch.setattr(redis_db, 'r', SimpleNamespace(smembers=lambda key: members.get(key, set())))
+    monkeypatch.setattr(redis_db, 'get_app_grants', lambda uid, ids: {})
     monkeypatch.setattr(apps_utils, 'get_api_key_by_hash_db', lambda *_args: {'id': 'key'})
     monkeypatch.setattr(apps_utils, 'get_app_cache_by_id', lambda _app: app)
     monkeypatch.setattr(integration, 'check_rate_limit_inline', lambda *_args: None)

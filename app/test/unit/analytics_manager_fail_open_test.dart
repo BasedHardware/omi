@@ -283,6 +283,23 @@ void main() {
     expect(adapter.events.map((event) => event.eventName), ['current-a']);
   });
 
+  test('sign-in batches new person properties and subsequent calls send only changed fields', () async {
+    final adapter = _IdentityAdapter();
+    AnalyticsManager.configure(adapter);
+    await AnalyticsManager.init();
+    SharedPreferencesUtil().uid = 'account-a';
+    AnalyticsManager().bindIdentity('account-a');
+    adapter.transitions.single.result.complete('account-a');
+    await Future<void>.delayed(Duration.zero);
+    AnalyticsManager().identify(authMethod: 'email');
+    AnalyticsManager().identify(authMethod: 'email');
+    expect(adapter.profiles.single, containsPair('auth_method', 'email'));
+    expect(adapter.profiles.single, contains('Notifications Enabled'));
+    AnalyticsManager().identify(authMethod: 'google');
+    expect(adapter.profiles.last, {'auth_method': 'google'});
+    expect(adapter.profiles, hasLength(2));
+  });
+
   test('stale preference identity and withdrawn consent cannot enqueue identify', () async {
     final adapter = _IdentityAdapter();
     AnalyticsManager.configure(adapter);
@@ -720,6 +737,7 @@ class _IdentityTransition {
 class _IdentityAdapter extends _FakeAnalyticsAdapter implements AnalyticsIdentityAdapter {
   final transitions = <_IdentityTransition>[];
   final identifies = <String>[];
+  final profiles = <Map<String, Object>>[];
   @override
   Future<String> settleIdentity(String? identity, {required bool reset}) {
     final transition = _IdentityTransition(identity, reset);
@@ -730,5 +748,6 @@ class _IdentityAdapter extends _FakeAnalyticsAdapter implements AnalyticsIdentit
   @override
   void identify({required String userId, Map<String, Object>? userProperties}) {
     identifies.add(userId);
+    if (userProperties != null) profiles.add(userProperties);
   }
 }

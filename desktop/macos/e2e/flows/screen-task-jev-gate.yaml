@@ -5,6 +5,7 @@ description: Synthetic screen fixtures verify default-on Jev admission, canonica
 app: non-prod
 covers:
   - desktop/macos/Desktop/Sources/PostHogManager.swift
+  - desktop/macos/Desktop/Sources/Telemetry/PostHogEmissionPolicy.swift
   - desktop/macos/Desktop/Sources/OmiFlagStore.swift
   - desktop/macos/Desktop/Sources/Telemetry/PostHogFlagRequestBlocker.swift
   - desktop/macos/Desktop/Sources/APIClient+Flags.swift
@@ -43,6 +44,10 @@ steps:
   - id: S1c
     name: SDK identity changes cannot fetch flags and analytics still captures
     do: "Run the hermetic PostHogFlagRequestBlockerTests with its SDK-scoped URLProtocol fixture (posthog.invalid, no production host or account). Verify both /flags and /decide path forms are answered locally with empty flags. Drive SDK identify, reset and reload; assert the downstream fixture records zero flag paths and receives the analytics /batch request. The same fixture must pass capture, replay and remote-config paths through. Record this unit evidence separately from live named-bundle acceptance; no production analytics request is permitted for this probe."
+
+  - id: S1d
+    name: Analytics budgets follow the SDK identity
+    do: "Run PostHogEmissionPolicyTests offline. Confirm that a second account sends its first profile and silent-mic transition even when both match the prior account. Verify exhausted outcomes and voice terminals remain uncapped."
 
   - id: S2
     name: Content admission avoids duplicate requests and rejected pixel uploads

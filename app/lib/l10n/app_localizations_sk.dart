@@ -18624,6 +18624,35 @@ class AppLocalizationsSk extends AppLocalizations {
   }
 
   @override
+  String get batteryAfterFirstCharge => 'Batéria sa zobrazí po prvom nabití (~20–30 min)';
+
+  @override
+  String get batteryChargingFirstReading => 'Batéria sa nabíja · odčítanie za ~20–30 min';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Odčítanie batérie';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'Percento batérie vášho Omi sa po prvom nabití stane spoľahlivým. Dovtedy ho skrývame, aby ste nevideli nepresné číslo.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'Spoľahlivé odčítanie';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Asi 20–30 minút na nabíjačke';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'Plné nabitie';
+
+  @override
+  String get batteryFirstChargeFullValue => 'Asi 45–60 minút';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'Počas nabíjania môže odčítanie zostať skryté, kým Omi na chvíľu neodoberiete z nabíjačky.';
+
+  @override
   String get pairingTurnBluetoothOn => 'Turn Bluetooth On';
 
   @override

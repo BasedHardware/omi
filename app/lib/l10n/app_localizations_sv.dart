@@ -18653,6 +18653,35 @@ class AppLocalizationsSv extends AppLocalizations {
   }
 
   @override
+  String get batteryAfterFirstCharge => 'Batteriet visas efter första laddningen (~20–30 min)';
+
+  @override
+  String get batteryChargingFirstReading => 'Batteriet laddas · avläsning om ~20–30 min';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Batteriavläsning';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'Din Omis batteriprocent blir tillförlitlig efter första laddningen. Fram till dess gömmer vi den så att du inte ser en felaktig siffra.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'Tillförlitlig avläsning';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Cirka 20–30 minuter på laddaren';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'Full laddning';
+
+  @override
+  String get batteryFirstChargeFullValue => 'Cirka 45–60 minuter';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'Under laddningen kan avläsningen förbli dold tills du kort tar bort Omi från laddaren.';
+
+  @override
   String get pairingTurnBluetoothOn => 'Turn Bluetooth On';
 
   @override
