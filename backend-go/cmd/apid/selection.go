@@ -89,7 +89,7 @@ func registeredUnits() registry {
 		readUnit(adminopstail.PromptsDeclaration(), (*batch).desktopPrompts),
 		full((*batch).desktopRealtime),
 		full((*batch).developerCards), full((*batch).developerGoals),
-		reads((*batch).developerKeys),
+		full((*batch).developerKeyWrites), reads((*batch).developerKeys),
 		full((*batch).deviceDiagnostics),
 		full((*batch).dreamCohort),
 		readUnit(edge.Unit(edge.Ports{}), (*batch).edge, "/v1/static-map", "/v1/flags"),
