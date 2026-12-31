@@ -39,7 +39,9 @@ after an upgrade on older clients.
   limits when its period end is missing or less than 24 hours past.
   The exclusive cutoff applies once an end is known. `paid_renewal_grace`
   uses the paid cap, including Plus usage, before Free pairing checks.
-  Percentage sync accepts this answer directly. A failed stored-plan
+  Percentage sync accepts this answer directly. At Basic exhaustion, Python
+  batch checks the same percentage cohort without an upload header and reuses
+  the stored plan and usage before credit or pairing checks. A failed stored-plan
   lookup is transient.
 - A verified first trial charge decline can fund exactly one 48-hour window.
   The webhook transaction creates `users/{uid}.cloud_admission_grace` once.
