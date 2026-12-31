@@ -4416,7 +4416,10 @@ def transfer_claims(uid, sources, target, *, resumed=False, firestore_client=Non
                 row = snapshot.to_dict() or {}
                 if (
                     row.get('recording') is not True
-                    or any(row.get(k) for k in ('deleted', 'is_locked', 'v3_audio_erased', 'v3_audio_purge_pending'))
+                    or any(
+                        row.get(k)
+                        for k in ('deleted', 'is_locked', 'v3_pending', 'v3_audio_erased', 'v3_audio_purge_pending')
+                    )
                     or recording_cuts.shows_deletion(row)
                     or markers.document(rid).get(transaction=tx).exists
                 ):

@@ -109,6 +109,7 @@ def recordings_intact(owner, transaction, rows, expected_claims=None):
                         for k in (
                             'deleted',
                             'is_locked',
+                            'v3_pending',
                             'v3_audio_erased',
                             'v3_audio_purge_pending',
                             'v3_claims_transferred_to',

@@ -110,6 +110,7 @@ _SOURCE_FIELDS = [
     'recording',
     'owner_uid',
     'deleted',
+    'v3_pending',
     'v3_audio_erased',
     'v3_audio_purge_pending',
     'v3_claims_transferred_to',
@@ -1217,7 +1218,11 @@ def read_card(
             windows.uncertain
             or windows.withheld
             or any(
-                not source or mark or has_ranges(source) or source.get('recording') is not True
+                not source
+                or mark
+                or has_ranges(source)
+                or source.get('recording') is not True
+                or source.get('v3_pending')
                 for source, mark in sources.values()
             )
         ):

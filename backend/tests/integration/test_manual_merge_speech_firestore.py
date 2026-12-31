@@ -496,3 +496,50 @@ def test_changed_claim_after_projection_rolls_back(world, monkeypatch, ids):
     assert not world.documents.document(job.merged_conversation_id).get().exists
     assert all(world.documents.document(cid).get().get('status') == 'completed' for cid in ids)
     assert world.stored('rec') and world.stored('plain')
+
+
+@pytest.mark.parametrize('ids', ORDERS)
+def test_refuse_admission_when_backing_recording_is_v3_pending(world, ids):
+    seed(world)
+    world.documents.document('rec').update({'v3_pending': True})
+    with pytest.raises(HTTPException) as err:
+        submit(world, ids)
+    assert err.value.status_code == 409
+    assert jobs.admit(world.uid, ids, False) is None
+    assert all(world.documents.document(cid).get().get('status') == 'completed' for cid in ids)
+
+
+@pytest.mark.parametrize('ids', ORDERS)
+def test_late_v3_pending_on_backing_recording_rolls_back_before_transfer(world, monkeypatch, ids):
+    from database import review_overlay_merge
+
+    seed(world)
+    job, tasks = submit(world, ids)
+    transfer = review_overlay_merge.transfer
+
+    def mark_pending(*args, **kwargs):
+        world.documents.document('rec').update({'v3_pending': True})
+        return transfer(*args, **kwargs)
+
+    hook = Mock(side_effect=mark_pending)
+    monkeypatch.setattr(review_overlay_merge, 'transfer', hook)
+    asyncio.run(tasks())
+    assert hook.called
+    assert not world.documents.document(job.merged_conversation_id).get().exists
+    assert all(world.documents.document(cid).get().get('status') == 'completed' for cid in ids)
+    assert world.stored('rec') and world.stored('plain')
+
+
+def test_transfer_claims_refuses_v3_pending_recording(world):
+    from database import conversations_v3
+
+    seed(world)
+    card = world.documents.document('card').get().to_dict()
+    assert card is not None
+    world.documents.document('target').set(
+        {'id': 'target', 'v3_derived': True, 'v3_recording_ids': ['rec'], 'merge_target_job_id': 'job-1'}
+    )
+    world.documents.document('rec').update({'v3_pending': True})
+    with pytest.raises(conversations_v3.Conflict, match='merge_recording_unavailable'):
+        conversations_v3.transfer_claims(world.uid, [card], {'id': 'target'})
+    assert world.documents.document('rec').get().get('claims')[0]['conversation_id'] == 'card'
