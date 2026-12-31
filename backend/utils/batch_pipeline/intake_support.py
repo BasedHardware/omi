@@ -52,10 +52,6 @@ def completed_disposition(result: dict, jobs: list[dict]) -> str | None:
     return 'unproved'
 
 
-def empty_upload_response():
-    return JSONResponse(content={'new_memories': [], 'updated_memories': [], 'audio_disposition': SILENCE_PROVED})
-
-
 def status_receipt(status, jobs=None):
     """Legacy and Go completion paths may have no per-unit audio evidence."""
     if (

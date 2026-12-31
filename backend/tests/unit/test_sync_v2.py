@@ -74,8 +74,6 @@ def _collect_previous_case_mocks():
     gc.collect()
 
 
-from pydantic import BaseModel
-
 # ---------------------------------------------------------------------------
 # 1. Structural tests — verify v2 code exists with correct patterns
 # ---------------------------------------------------------------------------
@@ -693,8 +691,6 @@ class TestAsyncCoordinatorBehavioral:
             'models.conversation',
             'models.conversation_enums',
             'models.geolocation',
-            'models.sync_contract',
-            'models.sync_audio',
             'models.transcript_segment',
             'utils',
             'utils.account_cutover',
@@ -728,7 +724,6 @@ class TestAsyncCoordinatorBehavioral:
             'utils.journey_metrics_contract',
             'utils.sync.rate_limit',
             'utils.sync.lanes',
-            'utils.sync.provenance',
             'utils.sync.capture_manifest',
             'utils.log_sanitizer',
             'utils.http_client',
@@ -957,7 +952,6 @@ class TestAsyncCoordinatorBehavioral:
         sys.modules['utils.fair_use'].FAIR_USE_ENABLED = False
         sys.modules['utils.fair_use'].FAIR_USE_RESTRICT_DAILY_DG_MS = 0
         sys.modules['utils.fair_use'].is_hard_restricted = MagicMock(return_value=False)
-        sys.modules['utils.fair_use'].get_hard_restriction_status = MagicMock(return_value=(False, None))
         sys.modules['utils.fair_use'].is_dg_budget_exhausted = MagicMock(return_value=False)
         sys.modules['utils.fair_use'].get_enforcement_stage = MagicMock(return_value='off')
         sys.modules['utils.fair_use'].record_speech_ms = MagicMock()
@@ -978,16 +972,7 @@ class TestAsyncCoordinatorBehavioral:
         sys.modules['utils.sync.playback'].build_playback_artifact = MagicMock(return_value=b'')
         sys.modules['utils.sync.playback'].PlaybackBuildError = type('PlaybackBuildError', (Exception,), {})
         sys.modules['models.conversation_enums'].ConversationSource = MagicMock()
-        sys.modules['models.sync_contract'].SYNC_LOCAL_FILES_V2_RESPONSES = {}
 
-        class _AudioPrecacheResponse(BaseModel):
-            pass
-
-        class _AudioUrlsResponse(BaseModel):
-            pass
-
-        sys.modules['models.sync_audio'].AudioPrecacheResponse = _AudioPrecacheResponse
-        sys.modules['models.sync_audio'].AudioUrlsResponse = _AudioUrlsResponse
         sys.modules['utils.other.endpoints'].get_current_user_uid = MagicMock(return_value='test-uid')
         sys.modules['utils.subscription'].resolve_transcription_allowance = MagicMock(
             return_value=types.SimpleNamespace(managed=True, reason='plan_within_allowance')
@@ -1278,8 +1263,6 @@ class TestV2EndpointExecution:
             'models.conversation',
             'models.conversation_enums',
             'models.geolocation',
-            'models.sync_contract',
-            'models.sync_audio',
             'models.transcript_segment',
             'utils',
             'utils.account_cutover',
@@ -1313,7 +1296,6 @@ class TestV2EndpointExecution:
             'utils.journey_metrics_contract',
             'utils.sync.rate_limit',
             'utils.sync.lanes',
-            'utils.sync.provenance',
             'utils.sync.capture_manifest',
             'utils.log_sanitizer',
             'utils.http_client',
@@ -1512,7 +1494,6 @@ class TestV2EndpointExecution:
 
         # Set up fair_use defaults
         sys.modules['utils.fair_use'].is_hard_restricted = MagicMock(return_value=False)
-        sys.modules['utils.fair_use'].get_hard_restriction_status = MagicMock(return_value=(False, None))
         sys.modules['utils.fair_use'].is_daily_audio_ceiling_exceeded = MagicMock(return_value=False)
         sys.modules['utils.fair_use'].is_dg_budget_exhausted = MagicMock(return_value=False)
         sys.modules['utils.fair_use'].get_enforcement_stage = MagicMock(return_value='off')
@@ -1538,16 +1519,6 @@ class TestV2EndpointExecution:
         sys.modules['utils.sync'].playback = sys.modules['utils.sync.playback']
         sys.modules['utils.sync.playback'].build_playback_artifact = MagicMock(return_value=b'')
         sys.modules['utils.sync.playback'].PlaybackBuildError = type('PlaybackBuildError', (Exception,), {})
-
-        class _AudioPrecacheResponse(BaseModel):
-            pass
-
-        class _AudioUrlsResponse(BaseModel):
-            pass
-
-        sys.modules['models.sync_audio'].AudioPrecacheResponse = _AudioPrecacheResponse
-        sys.modules['models.sync_audio'].AudioUrlsResponse = _AudioUrlsResponse
-        sys.modules['models.sync_contract'].SYNC_LOCAL_FILES_V2_RESPONSES = {}
 
         # Mock auth to return test uid
         sys.modules['utils.sync.files'].get_timestamp_from_path = MagicMock(return_value=1760000000.0)

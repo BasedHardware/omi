@@ -20,7 +20,6 @@ import time
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from fastapi import HTTPException
 
 from utils.observability.reasons import SyncCaptureTimeReason
 
@@ -156,14 +155,3 @@ class CaptureTimeWindowError(ValueError):
     def __init__(self, reason: SyncCaptureTimeReason):
         super().__init__('invalid timestamp')
         self.capture_time_reason = reason
-
-
-class SyncCaptureTimeRejected(HTTPException):
-    """Typed v2 400 for an inadmissible capture-time filename.
-
-    Subclasses ``HTTPException`` with the legacy detail so an uncaught raise
-    degrades to today's wire body; the v2 route catches it to add ``code``.
-    """
-
-    def __init__(self):
-        super().__init__(status_code=400, detail=INVALID_CAPTURE_TIME_DETAIL)

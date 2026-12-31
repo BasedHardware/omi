@@ -1,8 +1,5 @@
 """Measure server-observed upload admission without reading bodies or changing sync."""
 
-import asyncio
-import traceback
-
 from prometheus_client import Counter, Histogram
 from starlette.datastructures import Headers
 
@@ -49,23 +46,6 @@ for _state in _JOURNAL_STATES:
     RECOVERY_COMPARISONS.labels(_state)
 
 
-def compare_recovery_label(journal_state: str | None, reported_recovery: str | None, hold_state: str | None) -> None:
-    if journal_state is None and bounded_hold_state(hold_state) in ('none', 'unknown'):
-        # Legacy and flag-off uploads may omit the fresh label.
-        return
-    if journal_state not in _JOURNAL_STATES:
-        RECOVERY_LABEL_MISMATCH.labels('missing').inc()
-        return
-
-    RECOVERY_COMPARISONS.labels(journal_state).inc()
-    if reported_recovery not in ('0', '1'):
-        RECOVERY_LABEL_MISMATCH.labels('missing').inc()
-    elif reported_recovery == '1' and journal_state != 'recovered':
-        RECOVERY_LABEL_MISMATCH.labels('fresh_labelled_recovered').inc()
-    elif reported_recovery == '0' and journal_state != 'fresh':
-        RECOVERY_LABEL_MISMATCH.labels('recovered_labelled_fresh').inc()
-
-
 def observe_hold_age(
     age_ms, hold_state, recovered, *, upload_trace, received_at, hold_duration_ms=None, post_release_wait_ms=None
 ):
@@ -109,22 +89,3 @@ class SyncUploadMetricsMiddleware:
             await self.app(scope, receive, measured_send)
         finally:
             record_upload(outcome, platform, channel)
-
-
-def log_ingest_failure(logger, error: Exception, intake_started: float) -> None:
-    """Identify the deepest backend call site without rendering arguments, source or exception text."""
-    operation = 'sync_local_files_v2'
-    started = intake_started
-    for frame, line in traceback.walk_tb(error.__traceback__):
-        module = frame.f_globals.get('__name__', '')
-        if module == 'utils.executors' and frame.f_code.co_name == 'run_blocking':
-            # Includes executor queue time. Outside an offload, report elapsed intake time.
-            started = frame.f_locals.get('blocking_started', started)
-        elif module.startswith(('database.', 'utils.', 'routers.')):
-            operation = f'{module}.{frame.f_code.co_name}:{line}'
-    logger.error(
-        'event=sync_ingest outcome=failed exception_type=%s operation=%s elapsed_ms=%d',
-        type(error).__name__,
-        operation,
-        int((asyncio.get_running_loop().time() - started) * 1000),
-    )

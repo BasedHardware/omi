@@ -19,7 +19,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
-from pydantic import BaseModel
 
 from models import conversation_continuity  # noqa: F401 - retain pure policy across the legacy models package stub
 from models.transcript_segment import SpeakerIdentityStatus
@@ -676,11 +675,11 @@ class TestMergeSurvivorAudio:
 # ---------------------------------------------------------------------------
 
 _STUB_MODULES = [
+    'utils.audio_index',
     'models',
     'models.conversation',
     'models.conversation_enums',
     'models.geolocation',
-    'models.sync_audio',
     'models.transcript_segment',
     'database.redis_db',
     'database.auth',
@@ -946,15 +945,8 @@ class TestProcessSegmentReal:
             return ({**incoming, 'sync_relevance': 'review'}, True, [])
 
         _lifecycle.ingest_sync_conversation = _ingest_sync_conversation
-
-        class _AudioPrecacheResponse(BaseModel):
-            pass
-
-        class _AudioUrlsResponse(BaseModel):
-            pass
-
-        fakes['models.sync_audio'].AudioPrecacheResponse = _AudioPrecacheResponse
-        fakes['models.sync_audio'].AudioUrlsResponse = _AudioUrlsResponse
+        fakes['utils.audio_index'].check_open = MagicMock()
+        fakes['utils.audio_index'].warm_or_rebuild_sync = MagicMock(return_value=[])
 
         sync_pkg = ModuleType('utils.sync')
         sync_pkg.__path__ = [os.path.join(os.path.dirname(__file__), '..', '..', 'utils', 'sync')]

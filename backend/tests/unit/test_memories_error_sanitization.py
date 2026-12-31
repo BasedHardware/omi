@@ -1,26 +1,19 @@
-import unittest
-from pathlib import Path
+from unittest.mock import Mock
 
-BACKEND_DIR = Path(__file__).resolve().parents[2]
-MEMORIES_ROUTER_FILE = BACKEND_DIR / "routers" / "memories.py"
+import pytest
+from fastapi import HTTPException
 
-
-class MemoriesErrorSanitizationTests(unittest.TestCase):
-    def test_no_raw_str_exc_in_memories_router(self):
-        target_path = MEMORIES_ROUTER_FILE
-        if not target_path.exists():
-            target_path = Path(__file__).resolve().parents[1] / "routers" / "memories.py"
-        if not target_path.exists():
-            target_path = Path(__file__).resolve().parents[0] / "memories.py"
-        if not target_path.exists():
-            target_path = Path.cwd() / "backend" / "routers" / "memories.py"
-        if not target_path.exists():
-            target_path = Path.cwd() / "memories.py"
-        source = target_path.read_text(encoding="utf-8")
-
-        self.assertNotIn("detail=str(exc)", source)
-        self.assertNotIn("detail=str(e)", source)
+from routers import memories
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_delete_memory_hides_storage_error_details(monkeypatch):
+    service = Mock()
+    service.delete.side_effect = ValueError("private storage details")
+    monkeypatch.setattr(memories, "MemoryService", lambda **kwargs: service)
+
+    with pytest.raises(HTTPException) as error:
+        memories.delete_memory("missing", uid="owner")
+
+    service.delete.assert_called_once_with("owner", "missing")
+    assert error.value.status_code == 404
+    assert error.value.detail == "Memory not found"

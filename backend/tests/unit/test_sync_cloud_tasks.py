@@ -7,8 +7,6 @@ utils/cloud_tasks.py, and the structural contract of the /v2/sync-jobs/run
 handler in routers/sync.py.
 """
 
-from types import SimpleNamespace
-
 from utils.batch_pipeline import upload_entitlement as real_upload_entitlement  # noqa: F401 - CPU boundary dependency
 
 from utils.sync import size_telemetry  # noqa: F401 - retain real scoped telemetry across legacy package stubs
@@ -1060,7 +1058,6 @@ def _load_sync_router_for_fast_path():
     from io import BytesIO
     from fastapi.routing import APIRoute
     from models.geolocation import geolocation_from_private_header as actual_geolocation_from_private_header
-    from pydantic import BaseModel
     from database.sync_jobs import SyncLedgerFenceMode
     from database.legal_holds import DestructiveOperationInProgress as actual_destructive_operation_in_progress
     from utils.stt import outcomes as actual_outcomes
@@ -1099,9 +1096,7 @@ def _load_sync_router_for_fast_path():
         'models',
         'models.conversation',
         'models.conversation_enums',
-        'models.sync_contract',
         'models.geolocation',
-        'models.sync_audio',
         'models.transcript_segment',
         'utils',
         'utils.account_cutover',
@@ -1131,7 +1126,6 @@ def _load_sync_router_for_fast_path():
         'utils.journey_metrics_contract',
         'utils.sync.rate_limit',
         'utils.sync.lanes',
-        'utils.sync.provenance',
         'utils.sync.capture_manifest',
         'utils.log_sanitizer',
         'utils.http_client',
@@ -1232,7 +1226,6 @@ def _load_sync_router_for_fast_path():
     sys.modules['database.sync_jobs'] = mock_sync_jobs
 
     sys.modules['utils.fair_use'].is_hard_restricted = MagicMock(return_value=False)
-    sys.modules['utils.fair_use'].get_hard_restriction_status = MagicMock(return_value=(False, None))
     sys.modules['utils.fair_use'].is_daily_audio_ceiling_exceeded = MagicMock(return_value=False)
     sys.modules['utils.fair_use'].is_dg_budget_exhausted = MagicMock(return_value=False)
     sys.modules['utils.fair_use'].get_enforcement_stage = MagicMock(return_value='off')
@@ -1375,14 +1368,6 @@ def _load_sync_router_for_fast_path():
     sys.modules['utils.sync.lanes'] = actual_sync_lanes
     sys.modules['utils.metrics'] = MagicMock(OMI_SYNC_DISPATCH_ATTEMPTS_TOTAL=mock_counter)
 
-    class _AudioPrecacheResponse(BaseModel):
-        pass
-
-    class _AudioUrlsResponse(BaseModel):
-        pass
-
-    sys.modules['models.sync_audio'].AudioPrecacheResponse = _AudioPrecacheResponse
-    sys.modules['models.sync_audio'].AudioUrlsResponse = _AudioUrlsResponse
     sys.modules['models.geolocation'].geolocation_from_private_header = actual_geolocation_from_private_header
 
     sys.modules.pop('routers.sync', None)
@@ -1394,17 +1379,7 @@ def _load_sync_router_for_fast_path():
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    module.upload_entitlement = SimpleNamespace(classify=lambda _uid: 'unknown')
-
     module.run_blocking = _passthrough_run_blocking
-    module._retrieve_file_paths_v2 = MagicMock(return_value=['syncing/test-uid/job-1/file.bin'])
-    # This route harness uses synthetic paths without source bytes or metadata.
-    # Real retained-anchor classification is covered by recovery admission tests.
-    module.retained_source_offsets = MagicMock(return_value={})
-    module._capture_matches_server_conversation = MagicMock(return_value=True)
-    module._stage_files_to_gcs = MagicMock()
-    module._cleanup_files = MagicMock()
-    module._finalize_sync_job_failure = AsyncMock()
 
     return module, saved_modules, mock_sync_jobs, BytesIO, sync_dispatch_fallback_calls, sync_dispatch_attempt_modes
 

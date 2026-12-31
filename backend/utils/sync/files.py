@@ -301,11 +301,6 @@ def _is_pcm_codec(filename: str) -> bool:
     return '_pcm16_' in filename or '_pcm8_' in filename
 
 
-def observed_upload_names(files: list[UploadFile]) -> list[str]:
-    names = [file.filename or '' for file in files]
-    return names
-
-
 def detect_source_from_filenames(filenames: List[Optional[str]]) -> ConversationSource:
     """Detect the conversation source for a /v2/sync-local-files batch from uploaded filenames.
 
