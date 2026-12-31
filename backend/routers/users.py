@@ -39,7 +39,6 @@ from database import (
 )
 import database.device_pairing_state as device_pairing_state_db
 from utils.other.firestore_transient import is_firestore_transient
-from database.account_deletion_marker import account_deletion_blocks_user_work
 from omi_logging import trace_context
 from database._client import get_customer_firestore_client
 from database.firestore_read_origin import read_origin
@@ -72,7 +71,6 @@ from database.redis_db import (
     get_generic_cache,
     release_generic_cache,
     set_generic_cache,
-    get_daily_summary_uid,
     store_daily_summary_to_uid,
     remove_daily_summary_to_uid,
 )
@@ -2540,47 +2538,6 @@ def regenerate_daily_summary(
         return require_daily_summary(refreshed, uid=uid, operation='regenerate_readback').model_dump(exclude_unset=True)
     except DailySummaryUnavailable:
         raise HTTPException(status_code=503, detail='Daily recap data is temporarily unavailable') from None
-
-
-@router.get('/v1/daily-summaries/{summary_id}/shared', tags=['v1'], response_model=DailySummaryResponse)
-def get_shared_daily_summary(summary_id: str):
-    """
-    Public endpoint to retrieve a daily summary for sharing. No auth required.
-    """
-    uid = get_daily_summary_uid(summary_id)
-    if not uid:
-        raise HTTPException(status_code=404, detail='Daily summary not found')
-
-    try:
-        if account_deletion_blocks_user_work(uid):
-            raise HTTPException(status_code=404, detail='Daily summary not found')
-        summary = daily_summaries_db.get_daily_summary(uid, summary_id, public=True)
-    except HTTPException:
-        raise
-    except Exception as exc:
-        raise HTTPException(status_code=503, detail='Daily summary unavailable') from exc
-
-    if not summary or summary.get('visibility') != 'shared':
-        raise HTTPException(status_code=404, detail='Daily summary not found')
-
-    _PUBLIC_FIELDS = {
-        'id',
-        'date',
-        'headline',
-        'overview',
-        'day_emoji',
-        'stats',
-        'highlights',
-        'action_items',
-        'decisions_made',
-        'knowledge_nuggets',
-    }
-    try:
-        return require_daily_summary(
-            recap_window.public_projection(summary, _PUBLIC_FIELDS), uid=uid, operation='shared'
-        )
-    except DailySummaryUnavailable:
-        raise HTTPException(status_code=404, detail='Daily summary not found') from None
 
 
 # ***********************************
