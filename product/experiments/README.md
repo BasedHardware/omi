@@ -71,16 +71,16 @@ total. Experiments that started before Dec 21 2026 stay where the table says.
 
 | Test | Key | Surface | Audience | Arms | Assigned in | Exclusions | Owner | Primary; guardrails | n per arm; flow | Start; read | PostHog | Status |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| EXP-005 | `pendant-reconnect-nudge` | Home row under Today | paired pendant offline 72 h, free visible slot | holdout / treatment | existing mobile uid hash, 50/50 | same-day survey or sync alert, 30-day local cap | Goal: Churn | reconnect in 168 h, cancellation in 30 days | 552, flow unknown | pending | events only | Off. [Preregistration](pendant-reconnect-nudge.md). Screen approval and cap scope pending. |
+| EXP-005 | `pendant-reconnect-nudge` | Home row under Today | paired pendant offline 72 h, free visible slot | holdout / treatment | existing mobile uid hash, 50/50 | same-day survey or sync alert, 30-day local cap | Goal: Churn | reconnect in 168 h, cancellation in 30 days | 552, flow unknown | 2026-12-29 | events only | Active 50/50 (SCA-11577). [Preregistration](pendant-reconnect-nudge.md). |
 | Paused pendant | `paused-pendant-reminder` | one phone notification, "Omi is still paused", and Resume on Home's paused row | owners on a paying plan first, whose connected pendant has been paused for 12 hours or more | `control` today's app / `test` the notification and the button | Omi flag store, server, 50/50 | double tap set to pause; a pause that began less than 12 hours ago | Goal: Churn | accounts with no pendant audio in the 3 days after enrolment; resumed, notifications turned off | 220; flow unknown | after the screens are approved; two weeks, then 4 days | results only | Not started, no rule. [Pre-registration](paused-pendant-reminder.md) |
-| 7 | `onboarding-paywall-hard-position` | onboarding paywall: with or without a close, after sign-up or after the last step | eligible onboarding entrants on iOS (including Superwall's share) and Stripe Android | `control` soft at the start (today) / `hard_start`, 50/50. `soft_end` and `hard_end` take no new readers since 2026-12-24 14:29 UTC; weights in the rule payload | Omi flag store, server | uniform over the agency's Superwall designs; never a version above the payload's `max_version` for its platform (a build under App Review) | Goal: Conversion | accounts starting a trial or paid subscription per exposed entrant, day 7; paid invoice day 21, yearly starts, revenue; onboarding completed, connected hours, 48 h cancellations, refunds and disputes | 600 in each start arm, about Dec 31 | 2026-12-22 05:37 UTC, first store build (1.0.619) the same evening; paid read Jan 8, 2027 | 715894 (results only) | Active, Omi rule v327 at 100%, iOS up to 1.0.619. [Changes since launch](onboarding-paywall-hard-position.md#changes-since-launch) |
+| 7 | `onboarding-paywall-hard-position` | Hard onboarding paywall before Connect or after pairing | New signups on eligible iOS and Stripe Android builds, including those who never pair | `hard_start` / `hard_after_connect`, 50/50 | Omi flag store, server | Both capability signals and released-version limits required | Goal: Conversion | D14 net paid revenue per signup plus hardware margin, guardrail `Device Paired` | See [protocol](onboarding-paywall-hard-position.md#2026-12-30-addendum--hard-paywall-after-pairing) | Jan 2, 2027 or later, D14 from each new assignment | 715894 (results only) | As of Dec 31, 2026, v448 `active=false`. #31693 merged, backend live, awaiting iOS build >2046 and Android build ≥2047 in stores. |
 | EXP-006 | `cancel-trial-extension` | app cancel flow: one more screen after Cancel Subscription | Stripe trial cancellers in USD on a 7 or 30-day trial, any reason, once per customer | `control` cancels at once (today) / `offer` a longer trial, 7 to 30 days or 30 to 45, counted from its start; 10/90 | Omi flag store rule read by the backend, arm by a separate uid hash | replaces `cancel-flow-offer` for whoever it enrolls | Omi's experiments consultant | paid subscription after the first invoice per exposed account; refunds, disputes | not computed | waits for Nik's yes; read 45 days after enrolment | expected | Off, no rule. [Preregistration](cancel-trial-extension.md). |
 | #31568 | `cancel-paid-renewal` | Cancel Subscription, after consequences | Eligible paid USD Stripe Pro subscriptions | 10% current flow, 90% one month at $1 or one year at half price | Backend enrollment and stable account assignment | One offer at a time, shared redemption history | Experiments | Paid renewal, net revenue per account, refunds and disputes | See protocol | Review by 2027-01-28 | expected | [Preregistration](cancel-paid-renewal.md) |
 | 6 | `yearly-decline-step-down` | declined yearly charge: Home payment row, two pushes, one automatic monthly charge | Stripe yearly subscribers in USD whose cycle charge (renewal or first charge after a trial) was declined | `control` today's retries / `auto_monthly` notice after Stripe's 5th failed attempt, then one automatic charge of the plan's monthly price after the 7th (payload `{"after_attempt": 7, "notice_after_attempt": 5}`) | Omi flag store, server, 50/50 | not an account with a non-control arm of test 1 or 4, or a test 5 offer taken; a moved subscription gets no test 4 or test 5 offer | Subscription | Stripe revenue per exposed account, day 30; disputes, refunds, churn | 100 | 2026-12-14 00:20 UTC | 711934 | Active, Omi rule v266 at 100% |
 | #27897 | `paywall-decline-offer` | sheet after a reader leaves the yearly trial checkout | eligible Android readers at a USD Stripe checkout | `control` monthly 7-day trial / `long_trial` yearly 30-day trial / `first_year_199` | Omi flag store, server, thirds | not in #27899; starts only after test 1 reads, because test 1's `yearly_only` removes its control | Goal: Conversion | revenue per exposed account, day 45; trial starts, churn | 300 | after test 1 reads and Nik approves; Jan 31 start would put end at May 23, read Jul 7 | 708246 (draft) | merged Dec 10 (#27897), no rule |
 | #27899 | `superwall-paywalls` | every free-reader paywall (after sign-up, chat quota, held audio, usage page and the other openers), drawn by Superwall | the rule's share of accounts on its platforms, size Nik's call; only free, trial-eligible Stripe buyers reading English see a Superwall paywall | the enrolled share gets Superwall / the rest keeps today's paywalls (the control) | Omi flag store rule, same hash on phone and server; no split inside the app | its accounts leave tests 1, 3 and #27897 | Goal: Conversion | revenue per exposed account, day 14; trial starts, Superwall fallback | 780 | on for iOS before 2026-12-23; iOS and Android since 2026-12-23 04:28 UTC | none (draft 708247 is obsolete) | On for 100% of iOS and Android, Omi rule v323, so there is no control share |
 | agency | inside the `superwall-paywalls` share | Superwall paywall screens | accounts `superwall-paywalls` enrolls | challenger screens vs the current Superwall screen, set up in the Superwall dashboard | Superwall campaigns 124046 (`omi_onboarding_paywall`), 124075 (`omi_paywall`), 124047 (`omi_checkout_abandoned`) | never a second arm of #27899; prices and trial terms stay today's | Superwall agency | trial starts and purchases in Superwall | 780; flow is the enrolled share | after #27899 starts | none (read in Superwall) | slot reserved |
-| 8 | `pro-moments` | the Omi Pro paywall when a free account uses one of ten features; the feature then does what it did before | free accounts of the app, any platform; the app shows it only while they are trial-eligible | `control` today's app / `test` the paywall, 10/90 | Omi flag store, server | accounts stored in test 7 until 2027-01-08; its own Superwall placement `omi_pro_moment`, so the agency's test on `omi_paywall` keeps its readers | Goal: Conversion | paid people per person who reached a moment, 21 days; second, trial starts plus purchases per assigned account, 14 days; stop signs on refunds, silent accounts and fewer recordings | see the pre-registration | after the app patch and the backend deploy | not created | Off, no rule yet. [Pre-registration](pro-moments.md) |
+| 8 | `pro-moments` | the Omi Pro paywall when a free account uses one of ten features; the feature then does what it did before | free accounts of the app, any platform; the app shows it only while they are trial-eligible | `control` today's app / `test` the paywall, 10/90 | Omi flag store, server | exclude Test 7 (`hard_position`) and unfinished onboarding through the last #31693 enrollee’s D14 paid read; its own Superwall placement `omi_pro_moment`, so the agency's test on `omi_paywall` keeps its readers | Goal: Conversion | paid people per person who reached a moment, 21 days; second, trial starts plus purchases per assigned account, 14 days; stop signs on refunds, silent accounts and fewer recordings | see the pre-registration | after the app patch and the backend deploy | not created | Off, no rule yet. [Pre-registration](pro-moments.md) |
 
 Superwall (`superwall-paywalls`, v323) reserves 100% of iOS and Android accounts that use Stripe.
 Tests 1 and 3 ended on Dec 23, 2026, so #27897 now waits for their paid readout and Nik's approval.
@@ -130,7 +130,7 @@ Tests 1 and 3 ended on Dec 23, 2026, so #27897 now waits for their paid readout 
   trial starts); test 3, 2,100 for paid subscribers per entrant; #27897, 300 for the first decision
   (300–350 planning range); test 5, 780 detects a 7-point change in plans kept.
 - Test 4: live Stripe subscriptions on the monthly price that can switch.
-- Test 7: accounts that first opened the onboarding paywall (`Paywall Opened`, `source = onboarding`)
+- Original Test 7 (before #31693): accounts that first opened the onboarding paywall (`Paywall Opened`, `source = onboarding`)
   per UTC day. The baseline is first-time entrants at consent with `Billing Subscription Started`
   within 3 days. iOS Dec 19 to 21 is left out: versions 1.0.615 to 1.0.617 showed no
   paywall until the App Review hide was cleared on Dec 21 21:08 UTC.
@@ -151,21 +151,33 @@ Assignment stays where the table says. PostHog holds only the results view:
   serve.
 - Launching the experiment in PostHog only starts the results clock. Enrolment is the store rule.
 
-All six experiments (708394-708396, 708673, 708246 and the obsolete 708247) use Stripe revenue per
-exposed account as the primary metric: the synced `stripestripe_invoice` table joined to the person by email (`amount_paid`, cents).
-Secondary metrics and guardrails are PostHog events.
+### Stripe revenue per exposed account
+
+For experiments 708394–708396, 708673, 708246 and the obsolete 708247, start with one row per
+exposed account. Sum paid `stripestripe_invoice.amount_paid` in cents inside the protocol’s
+window, counting each invoice ID once. Keep exposed accounts with no invoice in the denominator.
+
+1. Match Stripe `metadata.uid` to the signed-in exposure’s `distinct_id` (Omi UID). For subscription
+   invoices, resolve the linked subscription’s metadata if the invoice has no UID.
+2. Only when Stripe has no UID, match the invoice’s nonblank customer email to
+   `coalesce(nullIf(person.properties.email, ''), person.properties['$email'])`. Trim and lowercase
+   both sides. Skip ambiguous email matches. A different UID always rules out an email match.
+
+The mobile adapter sends both email keys going forward. Historical profiles may have only
+`$email`. The [comparison export](../../contracts/product-telemetry/posthog/experiment-comparison.hogql)
+contains events only. Apply the join in the warehouse readout and check its coverage before
+interpreting zero revenue.
 
 ## Sampling
 
-PostHog keeps a 2% sample of any event that is not exempt (`contracts/analytics/posthog.json`,
-keep-list function). An experiment's exposure and outcome events must be kept in full:
+The [sampling contract](../../contracts/analytics/posthog.json) defaults to 2% for unlisted events.
+The keep-list stage passes `$identify`, `$set` and `$feature_flag_called` and drops `$autocapture`,
+`$pageview`, `$pageleave` and `$rageclick`. Neither a `$` prefix nor words like “paywall” or
+“trial” grant an exemption.
 
-- `$feature_flag_called` and every other `$` event pass.
-- Names containing onboard, paywall, subscri, purchase, checkout, trial, plan, pricing, upgrade,
-  signup, sign up, sign in, login or experiment pass.
-- Anything else must be listed in the keep-list `events` with a reader, an estimate and
-  `purpose: product`. `Retention Offer Shown` and `Retention Offer Accepted` are listed for the cancel
-  flow.
+List exposure and outcome events by exact name with a reader, estimate and `purpose: product`.
+Verify the effective rate across all stages, since another sampler or drop rule can still apply.
+For example, `Retention Offer Shown` and `Retention Offer Accepted` are kept in full.
 
 Check a new event before enrolment:
 `python3 -c "import sys,json; sys.path.insert(0,'scripts'); import check_posthog_config as c; print(c.effective(json.load(open('contracts/analytics/posthog.json')), '<Event Name>')[0])"`

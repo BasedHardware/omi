@@ -576,6 +576,12 @@ def test_audience_options(flag_cli, options, audience):
     assert stored_experiment(flag_cli).get('audience', {}) == audience
 
 
+def test_expired_paywall_exclusion_warns_without_blocking_start(flag_cli, capsys):
+    assert start('--outside-paywall-test', 'hard_position=2020-01-01T00:00:00Z') == 0
+    assert 'hard_position has expired' in capsys.readouterr().err
+    assert flag_cli['rule']['active']
+
+
 def test_a_start_under_150_people_a_day_is_refused_unless_a_reason_is_given(flag_cli, capsys):
     flag_cli['per_day'] = 149
     assert start('--audience', 'new-owners') == 2
