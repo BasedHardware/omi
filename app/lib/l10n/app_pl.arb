@@ -5578,5 +5578,14 @@
     "connectDotSetUp": "Skonfiguruj w aplikacji Dot",
     "homeOfflineUpdated": "Offline · Zaktualizowano {time}",
     "homeCouldNotRefreshUpdated": "Nie można odświeżyć · Zaktualizowano {time}",
-    "homeLastUpdated": "Ostatnia aktualizacja {time}"
+    "homeLastUpdated": "Ostatnia aktualizacja {time}",
+    "batteryAfterFirstCharge": "Poziom baterii pojawi się po pierwszym ładowaniu (~20–30 min)",
+    "batteryChargingFirstReading": "Bateria się ładuje · odczyt za ~20–30 min",
+    "batteryFirstChargeSheetTitle": "Odczyt baterii",
+    "batteryFirstChargeSheetBody": "Poziom naładowania baterii Twojego Omi staje się wiarygodny po pierwszym ładowaniu. Do tego czasu ukrywamy go, aby nie wyświetlać niedokładnej wartości.",
+    "batteryFirstChargeReliableLabel": "Wiarygodny odczyt",
+    "batteryFirstChargeReliableValue": "Około 20–30 minut na ładowarce",
+    "batteryFirstChargeFullLabel": "Pełne naładowanie",
+    "batteryFirstChargeFullValue": "Około 45–60 minut",
+    "batteryFirstChargeUnplugTip": "Podczas ładowania odczyt może pozostać ukryty, dopóki na chwilę nie zdejmiesz Omi z ładowarki."
 }

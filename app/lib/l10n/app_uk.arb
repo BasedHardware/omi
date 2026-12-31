@@ -5543,5 +5543,14 @@
     "connectDotSetUp": "Налаштувати в Dot",
     "homeOfflineUpdated": "Офлайн · Оновлено {time}",
     "homeCouldNotRefreshUpdated": "Не вдалося оновити · Оновлено {time}",
-    "homeLastUpdated": "Останнє оновлення {time}"
+    "homeLastUpdated": "Останнє оновлення {time}",
+    "batteryAfterFirstCharge": "Батарея з'явиться після першого зарядження (~20–30 хв)",
+    "batteryChargingFirstReading": "Батарея заряджається · показники за ~20–30 хв",
+    "batteryFirstChargeSheetTitle": "Показники батареї",
+    "batteryFirstChargeSheetBody": "Відсоток заряду батареї вашого Omi стає надійним після першого зарядження. До того часу ми приховуємо його, щоб ви не бачили неточного числа.",
+    "batteryFirstChargeReliableLabel": "Надійні показники",
+    "batteryFirstChargeReliableValue": "Приблизно 20–30 хвилин на зарядному пристрої",
+    "batteryFirstChargeFullLabel": "Повне зарядження",
+    "batteryFirstChargeFullValue": "Приблизно 45–60 хвилин",
+    "batteryFirstChargeUnplugTip": "Під час заряджання показники можуть залишатися прихованими, доки ви ненадовго не знімете Omi із зарядного пристрою."
 }

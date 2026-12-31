@@ -18349,4 +18349,31 @@ class AppLocalizationsKo extends AppLocalizations {
   String homeLastUpdated(String time) {
     return '마지막 업데이트 $time';
   }
+
+  @override
+  String get batteryAfterFirstCharge => '첫 충전 후 배터리가 표시됩니다 (약 20–30분)';
+
+  @override
+  String get batteryChargingFirstReading => '배터리 충전 중 · 약 20–30분 후 표시';
+
+  @override
+  String get batteryFirstChargeSheetTitle => '배터리 측정값';
+
+  @override
+  String get batteryFirstChargeSheetBody => 'Omi의 배터리 백분율은 첫 충전 후에 신뢰할 수 있게 됩니다. 그 전까지는 부정확한 숫자가 보이지 않도록 숨겨 드립니다.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => '신뢰할 수 있는 측정값';
+
+  @override
+  String get batteryFirstChargeReliableValue => '충전기에서 약 20–30분';
+
+  @override
+  String get batteryFirstChargeFullLabel => '완충';
+
+  @override
+  String get batteryFirstChargeFullValue => '약 45–60분';
+
+  @override
+  String get batteryFirstChargeUnplugTip => '충전 중에는 Omi를 충전기에서 잠시 분리하기 전까지 측정값이 숨겨진 상태로 유지될 수 있습니다.';
 }

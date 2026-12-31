@@ -5578,5 +5578,14 @@
     "connectDotSetUp": "Dot'ta Kurulum Yap",
     "homeOfflineUpdated": "Çevrimdışı · {time} güncellendi",
     "homeCouldNotRefreshUpdated": "Yenilenemedi · {time} güncellendi",
-    "homeLastUpdated": "Son güncelleme {time}"
+    "homeLastUpdated": "Son güncelleme {time}",
+    "batteryAfterFirstCharge": "İlk şarjdan sonra pil gösterilir (~20–30 dk)",
+    "batteryChargingFirstReading": "Pil şarj oluyor · okuma ~20–30 dk içinde",
+    "batteryFirstChargeSheetTitle": "Pil okuması",
+    "batteryFirstChargeSheetBody": "Omi'nizin pil yüzdesi ilk şarjından sonra güvenilir hale gelir. O zamana kadar, hatalı bir sayı görmemeniz için onu gizliyoruz.",
+    "batteryFirstChargeReliableLabel": "Güvenilir okuma",
+    "batteryFirstChargeReliableValue": "Şarjda yaklaşık 20–30 dakika",
+    "batteryFirstChargeFullLabel": "Tam şarj",
+    "batteryFirstChargeFullValue": "Yaklaşık 45–60 dakika",
+    "batteryFirstChargeUnplugTip": "Şarj sırasında, Omi'yi kısa bir süre şarj cihazından çıkarana kadar okuma gizli kalabilir."
 }

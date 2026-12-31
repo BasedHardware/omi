@@ -18711,4 +18711,33 @@ class AppLocalizationsMk extends AppLocalizations {
   String homeLastUpdated(String time) {
     return 'Последно ажурирано $time';
   }
+
+  @override
+  String get batteryAfterFirstCharge => 'Батеријата се прикажува по првото полнење (~20–30 мин)';
+
+  @override
+  String get batteryChargingFirstReading => 'Батеријата се полни · исчитување за ~20–30 мин';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Исчитување на батеријата';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'Процентот на батеријата на вашиот Omi станува доверлив по првото полнење. До тогаш го криеме за да не видите неточен број.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'Доверливо исчитување';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Околу 20–30 минути на полначот';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'Целосно полнење';
+
+  @override
+  String get batteryFirstChargeFullValue => 'Околу 45–60 минути';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'За време на полнење, исчитувањето може да остане скриено сѐ додека накратко не го тргнете Omi од полначот.';
 }

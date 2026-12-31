@@ -5543,5 +5543,14 @@
     "connectDotSetUp": "In Dot einrichten",
     "homeOfflineUpdated": "Offline · Aktualisiert: {time}",
     "homeCouldNotRefreshUpdated": "Aktualisierung fehlgeschlagen · Aktualisiert: {time}",
-    "homeLastUpdated": "Zuletzt aktualisiert: {time}"
+    "homeLastUpdated": "Zuletzt aktualisiert: {time}",
+    "batteryAfterFirstCharge": "Akku wird nach dem ersten Laden angezeigt (~20–30 Min.)",
+    "batteryChargingFirstReading": "Akku wird geladen · Anzeige in ~20–30 Min.",
+    "batteryFirstChargeSheetTitle": "Akku-Anzeige",
+    "batteryFirstChargeSheetBody": "Der Akkustand Ihres Omi wird nach dem ersten Laden zuverlässig. Bis dahin blenden wir ihn aus, damit Sie keinen ungenauen Wert sehen.",
+    "batteryFirstChargeReliableLabel": "Zuverlässige Anzeige",
+    "batteryFirstChargeReliableValue": "Etwa 20–30 Minuten am Ladegerät",
+    "batteryFirstChargeFullLabel": "Volle Ladung",
+    "batteryFirstChargeFullValue": "Etwa 45–60 Minuten",
+    "batteryFirstChargeUnplugTip": "Während des Ladens kann die Anzeige ausgeblendet bleiben, bis Sie Omi kurz vom Ladegerät nehmen."
 }

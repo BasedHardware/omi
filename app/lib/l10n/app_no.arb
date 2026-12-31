@@ -5543,5 +5543,14 @@
     "connectDotSetUp": "Konfigurer i Dot",
     "homeOfflineUpdated": "Offline · Oppdatert {time}",
     "homeCouldNotRefreshUpdated": "Kunne ikke oppdatere · Oppdatert {time}",
-    "homeLastUpdated": "Sist oppdatert {time}"
+    "homeLastUpdated": "Sist oppdatert {time}",
+    "batteryAfterFirstCharge": "Batteriet vises etter første lading (~20–30 min)",
+    "batteryChargingFirstReading": "Batteriet lades · avlesning om ~20–30 min",
+    "batteryFirstChargeSheetTitle": "Batteriavlesning",
+    "batteryFirstChargeSheetBody": "Batteriprosenten på Omi-en din blir pålitelig etter første lading. Frem til da skjuler vi den slik at du ikke ser et unøyaktig tall.",
+    "batteryFirstChargeReliableLabel": "Pålitelig avlesning",
+    "batteryFirstChargeReliableValue": "Rundt 20–30 minutter på laderen",
+    "batteryFirstChargeFullLabel": "Full lading",
+    "batteryFirstChargeFullValue": "Rundt 45–60 minutter",
+    "batteryFirstChargeUnplugTip": "Under lading kan avlesningen forbli skjult til du tar Omi kort av laderen."
 }

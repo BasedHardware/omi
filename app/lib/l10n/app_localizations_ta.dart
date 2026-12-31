@@ -18788,4 +18788,33 @@ class AppLocalizationsTa extends AppLocalizations {
   String homeLastUpdated(String time) {
     return 'கடைசியாகப் புதுப்பிக்கப்பட்டது $time';
   }
+
+  @override
+  String get batteryAfterFirstCharge => 'முதல் சார்ஜிற்குப் பிறகு பேட்டரி காட்டப்படும் (~20–30 நிமிடங்கள்)';
+
+  @override
+  String get batteryChargingFirstReading => 'பேட்டரி சார்ஜாகிறது · அளவீடு ~20–30 நிமிடங்களில்';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'பேட்டரி அளவீடு';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'முதல் சார்ஜிற்குப் பிறகுதான் உங்கள் Omi இன் பேட்டரி சதவீதம் நம்பகமானதாக மாறும். அதற்கு முன்பு, தவறான எண்ணைக் காட்டுவதைத் தவிர்க்க நாங்கள் அதை மறைத்து வைக்கிறோம்.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'நம்பகமான அளவீடு';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'சார்ஜரில் சுமார் 20–30 நிமிடங்கள்';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'முழு சார்ஜ்';
+
+  @override
+  String get batteryFirstChargeFullValue => 'சுமார் 45–60 நிமிடங்கள்';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'சார்ஜ் செய்யும் போது, நீங்கள் சிறிது நேரம் Omi ஐ சார்ஜரிலிருந்து எடுக்கும் வரை அளவீடு மறைக்கப்பட்டிருக்கலாம்.';
 }

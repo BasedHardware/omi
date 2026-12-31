@@ -18478,4 +18478,32 @@ class AppLocalizationsHe extends AppLocalizations {
   String homeLastUpdated(String time) {
     return 'עודכן לאחרונה $time';
   }
+
+  @override
+  String get batteryAfterFirstCharge => 'הסוללה מוצגת לאחר הטעינה הראשונה (כ־20–30 דקות)';
+
+  @override
+  String get batteryChargingFirstReading => 'סוללה בטעינה · קריאה בעוד כ־20–30 דקות';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'קריאת סוללה';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'אחוז הסוללה של ה־Omi שלך הופך אמין לאחר הטעינה הראשונה. עד אז נסתיר אותו כדי שלא תראה מספר לא מדויק.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'קריאה אמינה';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'כ־20–30 דקות על המטען';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'טעינה מלאה';
+
+  @override
+  String get batteryFirstChargeFullValue => 'כ־45–60 דקות';
+
+  @override
+  String get batteryFirstChargeUnplugTip => 'בזמן טעינה, ייתכן שהקריאה תישאר מוסתרת עד שתוציא לרגע את ה־Omi מהמטען.';
 }

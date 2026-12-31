@@ -5578,5 +5578,14 @@
     "connectDotSetUp": "Configurer dans Dot",
     "homeOfflineUpdated": "Hors ligne · Mis à jour {time}",
     "homeCouldNotRefreshUpdated": "Impossible d'actualiser · Mis à jour {time}",
-    "homeLastUpdated": "Dernière mise à jour : {time}"
+    "homeLastUpdated": "Dernière mise à jour : {time}",
+    "batteryAfterFirstCharge": "La batterie s'affiche après la première charge (~20–30 min)",
+    "batteryChargingFirstReading": "Batterie en charge · lecture dans ~20–30 min",
+    "batteryFirstChargeSheetTitle": "Lecture de la batterie",
+    "batteryFirstChargeSheetBody": "Le pourcentage de batterie de votre Omi devient fiable après sa première charge. D'ici là, nous le masquons pour que vous ne voyiez pas un chiffre imprécis.",
+    "batteryFirstChargeReliableLabel": "Lecture fiable",
+    "batteryFirstChargeReliableValue": "Environ 20 à 30 minutes sur le chargeur",
+    "batteryFirstChargeFullLabel": "Charge complète",
+    "batteryFirstChargeFullValue": "Environ 45 à 60 minutes",
+    "batteryFirstChargeUnplugTip": "Pendant la charge, la lecture peut rester masquée jusqu'à ce que vous retiriez brièvement Omi du chargeur."
 }

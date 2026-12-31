@@ -185,6 +185,8 @@ class AuditDeviceProvider extends ChangeNotifier implements DeviceProvider {
   @override
   bool get batteryReadingStuck => false;
   @override
+  bool get awaitingFirstBatteryReading => false;
+  @override
   BatteryHideReason? get batteryHideReason => null;
   @override
   int get settingsBatteryLevel => batteryLevel;

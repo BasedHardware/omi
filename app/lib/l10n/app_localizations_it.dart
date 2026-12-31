@@ -18731,4 +18731,33 @@ class AppLocalizationsIt extends AppLocalizations {
   String homeLastUpdated(String time) {
     return 'Ultimo aggiornamento $time';
   }
+
+  @override
+  String get batteryAfterFirstCharge => 'La batteria viene mostrata dopo la prima carica (~20–30 min)';
+
+  @override
+  String get batteryChargingFirstReading => 'Batteria in carica · lettura tra ~20–30 min';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Lettura della batteria';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'La percentuale della batteria del tuo Omi diventa affidabile dopo la prima carica. Prima di allora, la nascondiamo per evitare che tu veda un numero impreciso.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'Lettura affidabile';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Circa 20–30 minuti sul caricatore';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'Carica completa';
+
+  @override
+  String get batteryFirstChargeFullValue => 'Circa 45–60 minuti';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'Durante la carica, la lettura potrebbe restare nascosta finché non togli brevemente Omi dal caricatore.';
 }

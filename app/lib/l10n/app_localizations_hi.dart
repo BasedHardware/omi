@@ -18609,4 +18609,33 @@ class AppLocalizationsHi extends AppLocalizations {
   String homeLastUpdated(String time) {
     return 'आखिरी बार $time को अपडेट किया गया';
   }
+
+  @override
+  String get batteryAfterFirstCharge => 'पहले चार्ज के बाद बैटरी दिखती है (~20–30 मिनट)';
+
+  @override
+  String get batteryChargingFirstReading => 'बैटरी चार्ज हो रही है · रीडिंग ~20–30 मिनट में';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'बैटरी रीडिंग';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'आपके Omi की बैटरी का प्रतिशत पहले चार्ज के बाद भरोसेमंद हो जाता है। उससे पहले हम इसे छिपा देते हैं ताकि आपको गलत संख्या न दिखे।';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'भरोसेमंद रीडिंग';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'चार्जर पर लगभग 20–30 मिनट';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'पूरा चार्ज';
+
+  @override
+  String get batteryFirstChargeFullValue => 'लगभग 45–60 मिनट';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'चार्ज करते समय, जब तक आप Omi को थोड़ी देर के लिए चार्जर से नहीं निकालते, रीडिंग छिपी रह सकती है।';
 }

@@ -18624,4 +18624,33 @@ class AppLocalizationsNo extends AppLocalizations {
   String homeLastUpdated(String time) {
     return 'Sist oppdatert $time';
   }
+
+  @override
+  String get batteryAfterFirstCharge => 'Batteriet vises etter første lading (~20–30 min)';
+
+  @override
+  String get batteryChargingFirstReading => 'Batteriet lades · avlesning om ~20–30 min';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Batteriavlesning';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'Batteriprosenten på Omi-en din blir pålitelig etter første lading. Frem til da skjuler vi den slik at du ikke ser et unøyaktig tall.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'Pålitelig avlesning';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Rundt 20–30 minutter på laderen';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'Full lading';
+
+  @override
+  String get batteryFirstChargeFullValue => 'Rundt 45–60 minutter';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'Under lading kan avlesningen forbli skjult til du tar Omi kort av laderen.';
 }
