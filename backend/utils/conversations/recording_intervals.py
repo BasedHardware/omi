@@ -292,13 +292,19 @@ def evidence(uid, rows, *, client=None, budget=None, cards=False, versions=None,
             return None
         if not overflow and (versions is not None or not cards):
             windows = [(windows[0][0], windows[-1][1])]
-        pages = recheck['pages'] if recheck and overflow else _PAGES
+        pages = cap = _PAGES
         window_ids = set()
         covered = 0
         if overflow:
-            # Merge again after allowing for long recordings. Adjacent targets
-            # can share a scan, but distant targets must not pay for the gap.
+            # Coalesce the smallest gaps first. The ordered windows and tie
+            # break are identical when the transaction repeats the selection.
             scans = _merge_windows((a - timedelta(days=1), b) for a, b in windows)
+            while len(scans) > _PAGES:
+                at = min(range(1, len(scans)), key=lambda i: scans[i][0] - scans[i - 1][1])
+                scans[at - 1 : at + 1] = [(scans[at - 1][0], scans[at][1])]
+            # Each split can cost one extra partial page, even for an empty scan.
+            cap = _PAGES + len(scans) - 1
+            pages = recheck['pages'] if recheck else cap
             used = 0
             for left, right in scans:
                 query = coll.where(filter=FieldFilter('started_at', '>=', left))
@@ -354,7 +360,7 @@ def evidence(uid, rows, *, client=None, budget=None, cards=False, versions=None,
             return None
         if versions is not None:
             # The bounded window alone usually covers every hit, including after paging.
-            if overflow and near.keys() <= window_ids and pages == _PAGES:
+            if overflow and near.keys() <= window_ids and pages == cap:
                 probes = []
             versions.update(windows=windows, bounded=overflow, probes=probes, pages=pages, covered=covered, near=states)
             if transaction is None:

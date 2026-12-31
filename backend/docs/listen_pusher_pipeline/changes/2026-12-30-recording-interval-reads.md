@@ -11,7 +11,8 @@ speech. A non-live target always requires checking. Older writers that advance t
 invalidate the hint automatically. Both internal fields stay out of the API and data export.
 
 The builder retains the 65-document probes. On overflow it merges overlapping recording windows after
-allowing for the one-day lookback and spends at most eight pages across all windows. The commit transaction
+allowing for the one-day lookback, then joins the nearest pairs until at most eight scans remain.
+The scans share eight pages plus one per additional scan, up to fifteen pages total. The commit transaction
 checks the same windows, even for an empty selection, and rejects changed coverage. Identical recording
 windows share one retry within a pass.
 

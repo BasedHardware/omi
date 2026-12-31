@@ -77,7 +77,7 @@ def test_unread_source_retries_once_for_equal_windows_and_holds_both(monkeypatch
     assert client.reads == 4
 
 
-def test_overflow_shares_one_page_budget_and_fences_loss_of_coverage(monkeypatch):
+def test_overflow_coalesces_scans_and_fences_loss_of_coverage(monkeypatch):
     old = AT - timedelta(days=7)
     client = Client([Doc(str(i), dict(started_at=old)) for i in range(65)])
     stream = client.stream
@@ -93,12 +93,11 @@ def test_overflow_shares_one_page_budget_and_fences_loss_of_coverage(monkeypatch
     ]
     probe = {}
     sources = intervals.evidence('owner', rows, client=client, versions=probe)
-    assert sources is not None and sources.incomplete and client.reads == 10
+    # Two probes and eight scans cover nine disjoint windows, even on a sparse page.
+    assert sources is not None and not sources.incomplete and client.reads == 10
     assert len(probe['windows']) == 9 and probe['covered'] == 8
-    # A new page of unrelated documents can push the last window beyond the cap.
-    probe = {}
-    sources = intervals.evidence('owner', rows[:8], client=client, versions=probe)
-    assert sources is not None and not sources.incomplete and not probe['near']
+    assert probe['pages'] == 15 and not probe['probes'] and not probe['near']
+    # One extra page for every scan exceeds the shared allowance during commit.
     client.window = [Doc(str(i), dict(started_at=AT)) for i in range(129)]
     with pytest.raises(Conflict, match='source_changed'):
         intervals.check_builder_evidence('owner', {'card': {'_v3_evidence': probe}}, client, Mock())

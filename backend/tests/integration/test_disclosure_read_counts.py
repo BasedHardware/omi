@@ -156,6 +156,112 @@ def test_overflow_fences_each_window_without_reading_the_gap(pair, field, gap_da
         ref.update({field: []})
 
 
+def _seed_overflow(arm):
+    # These sort before the final window's cut so the probes alone cannot see it.
+    old = DAY - timedelta(days=200)
+    cut = dict(start=old, end=old + timedelta(seconds=1), conversation_id='earlier')
+    batch = arm.client.batch()
+    for i in range(65):
+        batch.set(arm.coll.document(f'old-{i}'), {'started_at': old, 'deleted_spans': [cut]})
+    batch.commit()
+
+
+@pytest.mark.parametrize('count,extra', [(12, 0), (2, 903)], ids=['sparse', 'dense-first'])
+@pytest.mark.parametrize('during_plan', [True, False], ids=['deleted-copy', 'concurrent-cut'])
+def test_overflow_reaches_last_recording(pair, count, extra, during_plan):
+    arm = pair.old
+    uid = arm.user.id
+    _seed_overflow(arm)
+    for first in range(0, extra, 400):
+        batch = arm.client.batch()
+        for i in range(first, min(first + 400, extra)):
+            batch.set(arm.coll.document(f'filler-{i}'), {'started_at': DAY})
+        batch.commit()
+
+    rows: dict[str, dict] = {}
+    batch = arm.client.batch()
+    for i in range(count):
+        rid = f'pending-{i}'
+        row: dict = recording(rid, DAY + timedelta(days=2 * i), 1)
+        row['transcript_segments'][0]['speaker_id_scope'] = 'sync:unit'
+        rows[rid] = row
+        batch.set(arm.coll.document(rid), row)
+    last = rows[f'pending-{count - 1}']
+    start = last['started_at']
+    origin: dict = recording('origin', start, 1, v3_pending=False)
+    origin['transcript_segments'][0]['text'] = last['transcript_segments'][0]['text']
+    cut = dict(start=start, end=origin['finished_at'], conversation_id='removed')
+    ref = arm.coll.document('origin')
+    batch.set(ref, origin)
+    batch.commit()
+
+    def delete():
+        batch = arm.client.batch()
+        batch.update(ref, {'deleted_spans': [cut]})
+        batch.set(arm.user.collection('deleted_conversations').document('removed'), {'erases_voice_samples': True})
+        batch.commit()
+
+    @firestore.transactional
+    def check(tx):
+        intervals.check_builder_evidence(uid, rows, arm.client, tx)
+
+    if during_plan:
+        delete()
+    before = snapshot_reads()
+    sources, held = intervals.builder_evidence(uid, list(rows.values()), {}, rows, derive=False)
+    assert not held
+    check(arm.client.transaction())
+    reads = delta_reads(before).reads
+    kept = len(last['transcript_segments'])
+    print(f'last window count={count} extra={extra} deleted={during_plan} kept={kept} reads={reads}')
+    if during_plan:
+        assert kept == 0
+        assert all(row['transcript_segments'] for row in rows.values() if row is not last)
+    else:
+        assert kept == 1
+        delete()
+        with pytest.raises(Conflict, match='source_changed'):
+            check(arm.client.transaction())
+    assert all(not intervals.unavailable(source) for source in sources.values())
+    assert last['_v3_evidence']['probes'] == []
+
+
+@pytest.mark.parametrize('count', [12, 50])
+def test_sparse_overflow_home_avoids_full_transcript_reload(pair, count):
+    arm = pair.old
+    _seed_overflow(arm)
+    batch = arm.client.batch()
+    rows = []
+    for i in range(count):
+        cid, rid = f'card-{i}', f'source-{i}'
+        start = DAY + timedelta(days=2 * i)
+        end = start + timedelta(seconds=6)
+        claim = dict(start=start, end=end, conversation_id=cid)
+        batch.set(arm.coll.document(rid), recording(rid, start, 1, claims=[claim]))
+        row: dict = recording(
+            cid,
+            start,
+            1,
+            recording=False,
+            v3_pending=False,
+            v3_derived=True,
+            v3_recording_ids=[rid],
+            sync_content_revision=1,
+            deleted=False,
+            discarded=False,
+        )
+        row['transcript_segments'][0]['speaker_id_scope'] = 'sync:unit'
+        batch.set(arm.coll.document(cid), row)
+        rows.append({key: value for key, value in row.items() if key != 'transcript_segments'})
+    batch.commit()
+    load = Mock(side_effect=lambda ids: conversations.get_conversations_by_id_without_photos(arm.user.id, ids))
+    before = snapshot_reads()
+    views = media.page_views(arm.user.id, rows, None, load)
+    print(f'sparse Home count={count} reloads={load.call_count} reads={delta_reads(before).reads}')
+    load.assert_not_called()
+    assert views == {}
+
+
 def test_revision_only_writer_invalidates_compact_classification(pair):
     arm = pair.old
     doc = arm.coll.document('card')
