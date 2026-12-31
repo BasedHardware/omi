@@ -9,6 +9,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/services/experiments/on_device_runner_gate.dart';
+import 'package:omi/services/live_preview/live_preview_setup.dart';
 import 'package:omi/services/on_device/on_device_engine.dart';
 import 'package:omi/services/on_device/on_device_model.dart';
 import 'package:omi/services/on_device/on_device_runner.dart';
@@ -142,7 +143,98 @@ void main() {
     controller.dispose();
   });
 
+  test('a failed native engine call backs off that recording and the next one still transcribes', () async {
+    recording('broken.bin');
+    recording('good.bin');
+    // Newest first: the broken one is tried before the good one.
+    final broken = phoneWal('broken.bin', start: 1700000100, kept: true);
+    final good = phoneWal('good.bin', start: 1700000000, kept: true);
+    final sync = LocalWalSyncImpl(_Listener(), persistWals: (_) async {})..testWals = [broken, good];
+    final controller = OnDeviceTranscriptionController(model: FakeOnDeviceModel(), power: FakePhonePowerSource());
+    controller.debugActivate(
+        settings: const OnDeviceSettings(enabled: false, keepEverythingOnDevice: true),
+        storefront: false,
+        phoneFirst: true);
+    var calls = 0;
+    var clock = DateTime.utc(2027, 1, 1, 12);
+    final runner = OnDeviceRunner(
+        sync: sync,
+        controller: controller,
+        publish: (_) {},
+        transcribeChunk: (bytes, language) async {
+          if (++calls == 1) throw PlatformException(code: 'ON_DEVICE_FAILED');
+          return const OnDeviceBatchResult(
+              engine: 'synthetic', text: 'Kept on the phone.', words: [OnDeviceWord('Kept on the phone.', 0, 1)]);
+        })
+      ..now = () => clock;
+
+    await runner.run(transcribeNow: true);
+
+    expect(calls, 2);
+    expect(broken.onDeviceConversation, isNull);
+    expect(good.onDeviceConversation, isNotNull);
+    expect(runner.lastError, 'PlatformException');
+
+    await runner.run(transcribeNow: true);
+    expect(calls, 2, reason: 'the failed recording waits out its backoff');
+
+    clock = clock.add(const Duration(minutes: 31));
+    await runner.run(transcribeNow: true);
+    expect(broken.onDeviceConversation, isNotNull, reason: 'it was released and is retried');
+    runner.dispose();
+    controller.dispose();
+  });
+
   group('capability', () {
+    Future<OnDeviceTranscriptionController> speech(String engine, LivePreviewPermission Function() permission) async {
+      final controller = OnDeviceTranscriptionController(
+        model: FakeOnDeviceModel(null, engine),
+        power: FakePhonePowerSource(),
+        store: OnDeviceSettingsStore(),
+        readGate: () async => true,
+        readStorefrontGate: () async => false,
+        readPhoneFirstGate: () async => true,
+        speechPermission: () async => permission(),
+      );
+      await controller.ensureLoaded();
+      return controller;
+    }
+
+    test('denied speech permission stops the header on the engine that needs it, until allowed again', () async {
+      var permission = LivePreviewPermission.blocked;
+      final controller = await speech('sfspeech', () => permission);
+      expect(controller.phoneFirstActive, isTrue);
+      expect(controller.phoneFirstCapable, isFalse);
+      expect(PhoneFirst.headers(), isEmpty);
+
+      permission = LivePreviewPermission.authorized;
+      await controller.refreshPhoneFirst();
+      expect(controller.phoneFirstCapable, isTrue);
+      expect(PhoneFirst.headers(), {'X-Omi-Phone-First': '1'});
+
+      permission = LivePreviewPermission.blocked;
+      await controller.refreshPhoneFirst();
+      expect(PhoneFirst.headers(), isEmpty);
+      controller.dispose();
+    });
+
+    test('a granted or not yet asked permission keeps the header', () async {
+      for (final permission in [LivePreviewPermission.authorized, LivePreviewPermission.notDetermined]) {
+        final controller = await speech('sfspeech', () => permission);
+        expect(controller.phoneFirstCapable, isTrue, reason: permission.name);
+        controller.dispose();
+      }
+    });
+
+    test('engines that do not use Apple speech recognition ignore its permission', () async {
+      for (final engine in ['speech_analyzer', 'parakeet_v2', 'whisper_tiny']) {
+        final controller = await speech(engine, () => LivePreviewPermission.blocked);
+        expect(controller.phoneFirstCapable, isTrue, reason: engine);
+        expect(PhoneFirst.headers(), {'X-Omi-Phone-First': '1'});
+        controller.dispose();
+      }
+    });
+
     Future<OnDeviceTranscriptionController> loaded(
         {required bool phoneFirst, bool runner = true, OnDeviceModelPhase phase = OnDeviceModelPhase.installed}) async {
       final controller = OnDeviceTranscriptionController(

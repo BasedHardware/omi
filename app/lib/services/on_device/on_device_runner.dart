@@ -375,13 +375,15 @@ class OnDeviceRunner with WidgetsBindingObserver {
           // [_process] already gave the refused recording its own wait.
           groupError = error.runtimeType.toString();
         } on Exception catch (error) {
-          // A group whose own audio cannot be transcribed (no speech, unreadable or missing bytes)
-          // never blocks the rest: it waits 30 min, doubling to a day, with its audio untouched.
+          // A group whose own audio cannot be transcribed (no speech, unreadable or missing bytes,
+          // or a failed native engine call, such as iOS without the offline speech pack) never
+          // blocks the rest: it waits 30 min, doubling to a day, with its audio untouched.
           // Anything else (network, server, cancellation) ends the run as before.
           final quarantinedChunk = error is SherpaDecodeQuarantined && error.scope == SherpaQuarantineScope.chunk;
           if (error is! OnDeviceNoSpeech &&
               error is! FormatException &&
               error is! FileSystemException &&
+              !(error is PlatformException && error.code == 'ON_DEVICE_FAILED') &&
               !quarantinedChunk) {
             rethrow;
           }
