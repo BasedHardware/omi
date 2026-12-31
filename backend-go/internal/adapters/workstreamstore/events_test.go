@@ -91,7 +91,7 @@ func TestEventVisibilityAfterLimit(t *testing.T) {
 	call := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Class: apix.AuthFirebaseUser, Tenant: "owner"}})
 	now := time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC)
 	for path, data := range map[string]map[string]any{
-		"workstreams/s":                {"workstream_id": "s", "title": "S", "objective": "Obj", "status": "active", "latest_event_sequence": 0, "created_at": now, "updated_at": now},
+		"workstreams/s":                {"workstream_id": "s", "title": "S", "objective": "Obj", "status": "open", "latest_event_sequence": 0, "created_at": now, "updated_at": now},
 		"deleted_conversations/gone":   {"deleted": true},
 		"deleted_conversations/merged": {"sync_merged_into": "live"},
 	} {
