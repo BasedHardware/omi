@@ -2017,6 +2017,24 @@
       "pull_request_smoke": false
     },
     {
+      "name": "batch-pipeline-worker-cohere-vllm",
+      "dockerfile": "backend/diarizer/Dockerfile.batch-pipeline-cohere-vllm",
+      "deployment_workflows": [
+        ".github/workflows/gcp_diarizer.yml"
+      ],
+      "build_context": ".",
+      "source_root": "backend",
+      "entrypoint_source_root": "backend",
+      "workdir": "/app",
+      "entrypoints": [
+        "diarizer.cohere2_vllm_server"
+      ],
+      "image_import_smoke": false,
+      "dependency_probe_smoke": false,
+      "pull_request_smoke": false,
+      "outside_role_split": "Pinned offline vLLM ASR base image consumed by Dockerfile.batch-pipeline-cohere; not deployed directly."
+    },
+    {
       "name": "batch-pipeline-worker-cohere",
       "dockerfile": "backend/diarizer/Dockerfile.batch-pipeline-cohere",
       "deployment_workflows": [

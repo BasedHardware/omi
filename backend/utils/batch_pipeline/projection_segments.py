@@ -63,7 +63,6 @@ def projection_segments(item, binding, payload, *, batch_segment_id=None, policy
     # first-word normalization to keep absolute speech/playback clocks intact.
     offset = float(words[0]['timestamp'][0])
     for index, segment in enumerate(segments):
-        segment.text = segment_text(segment.text)
         segment.start += offset
         segment.end += offset
         if segment.end - segment.start > MAX_CAPTURE_DURATION_SECONDS:
@@ -71,6 +70,7 @@ def projection_segments(item, binding, payload, *, batch_segment_id=None, policy
         # Allow roundoff from undoing the grouper's subtraction at EOF.
         if not (math.isfinite(segment.start) and 0 <= segment.start <= segment.end <= duration + 1e-9):
             raise BatchValidationError(ValidationReason.WORD_CLOCK)
+        segment.text = segment_text(segment.text)
         segment.id = str(uuid5(NAMESPACE_URL, f'batch:{item.segment_id}:{index}'))
         stamp_speaker(segment, item, payload, authoritative, batch_segment_id)
         if authoritative:
