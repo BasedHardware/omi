@@ -9,7 +9,6 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from firebase_admin.auth import CertificateFetchError, InvalidIdTokenError
 
 from database import apps as apps_db
 from database import apps_catalog_cache, redis_db
@@ -88,10 +87,9 @@ def marketplace(monkeypatch, app_doc):
     monkeypatch.setattr(apps_utils, 'get_public_unapproved_apps', lambda uid: [])
     monkeypatch.setattr(apps_utils, 'is_tester', lambda uid: False)
     monkeypatch.setattr(apps_utils, 'account_deletion_blocks_user_work', lambda uid, **_kw: False)
-    for module in (apps_utils, apps_router):
-        monkeypatch.setattr(module, 'get_enabled_apps', lambda uid: {'app-1'})
-        monkeypatch.setattr(module, 'get_apps_installs_count', lambda ids: {})
-        monkeypatch.setattr(module, 'get_apps_reviews', lambda ids: {})
+    monkeypatch.setattr(apps_utils, 'get_enabled_apps', lambda uid: {'app-1'})
+    monkeypatch.setattr(apps_utils, 'get_apps_installs_count', lambda ids: {})
+    monkeypatch.setattr(apps_utils, 'get_apps_reviews', lambda ids: {})
     monkeypatch.setattr(apps_utils, 'get_app_reviews', lambda app_id: {})
     monkeypatch.setattr(apps_router, 'get_is_user_paid_app', lambda app_id, uid: False)
     api = FastAPI()
@@ -108,15 +106,11 @@ def test_app_response_models_exclude_credentials(app_doc, model):
 def test_marketplace_responses_and_cache_entries_exclude_credentials(marketplace, monkeypatch):
     client, memory, redis = marketplace
     monkeypatch.setattr(apps_router.auth, 'verify_token', lambda token, request=None: token)
-    # Search can populate the public Redis cache independently of the list.
-    for url in ('/v2/apps/search', '/v1/apps', '/v1/approved-apps', '/v1/apps/popular', '/v1/apps/app-1'):
-        response = client.get(url, headers={'Authorization': 'Bearer owner'})
-        assert response.status_code == 200
-        data = response.json()
-        if url == '/v2/apps/search':
-            data = data['data']
-        _assert_projected(data[0] if isinstance(data, list) else data)
+    _assert_projected(client.get('/v1/apps/app-1').json())
+    apps_utils.get_available_apps('owner')
+    apps_utils.get_popular_apps()
     _assert_projected(apps_utils.get_available_app_by_id('app-1', 'owner'))
+    apps_utils.get_approved_available_apps()
     assert len(redis) == 2
     for payload in map(apps_catalog_cache.decode_zlib_json, redis.values()):
         _assert_projected(payload[0] if isinstance(payload, list) else payload)
@@ -133,9 +127,7 @@ def test_private_owner_slice_excludes_credentials(marketplace, app_doc, monkeypa
     monkeypatch.setattr(apps_db, 'get_public_approved_apps_db', lambda: [])
     monkeypatch.setattr(apps_utils, 'get_private_apps', lambda uid: [copy.deepcopy(app_doc)])
     app_doc.update(private=True, approved=False)
-    response = client.get('/v1/apps')
-    assert response.status_code == 200
-    _assert_projected(response.json()[0])
+    apps_utils.get_available_apps('owner')
     _assert_projected(memory['user_apps_slice:owner:0']['private_data'][0])
 
 
@@ -153,11 +145,9 @@ def test_marketplace_bypasses_legacy_redis_app_projections(marketplace, app_doc,
 
     monkeypatch.setattr(redis_db.r, 'get', read)
     monkeypatch.setattr(apps_router.auth, 'verify_token', lambda token, request=None: token)
-    for url in ('/v2/apps/search', '/v1/apps', '/v1/approved-apps', '/v1/apps/popular'):
-        response = client.get(url, headers={'Authorization': 'Bearer owner'})
-        assert response.status_code == 200
-        data = response.json()
-        _assert_projected((data['data'] if url == '/v2/apps/search' else data)[0])
+    _assert_projected(client.get('/v1/apps/app-1').json())
+    apps_utils.get_available_apps('owner')
+    apps_utils.get_popular_apps()
     _assert_projected(apps_utils.get_available_app_by_id('app-1', 'owner'))
 
     assert legacy_keys.isdisjoint(reads)
@@ -183,7 +173,7 @@ def test_owner_visibility_change_submits_mcp_app_for_review(marketplace, app_doc
     assert app_doc['private'] is False
     assert app_doc['approved'] is False
     assert app_doc['status'] == 'under-review'
-    assert client.get('/v1/approved-apps').json() == []
+    assert apps_utils.get_approved_available_apps() == []
 
 
 def test_owner_app_edit_preserves_the_mcp_connection(marketplace, app_doc, monkeypatch):
@@ -575,17 +565,6 @@ _REVIEWS = [
     {'uid': 'other', 'rated_at': '2026-12-03T00:00:00Z', 'score': 4, 'review': 'Mine', 'username': 'Bob'},
 ]
 _DETAIL, _SUGGESTED = '/v1/apps/app-1', '/v1/conversations/c1/suggested-apps'
-_LISTS = [
-    '/v1/apps',
-    '/v1/apps?include_reviews=true',
-    '/v2/apps',
-    '/v2/apps?capability=chat',
-    '/v2/apps?category=utilities-and-tools',
-    '/v2/apps/capability/chat/grouped',
-    '/v2/apps/search',
-    '/v1/approved-apps',
-    '/v1/apps/popular',
-]
 
 
 @pytest.fixture
@@ -605,10 +584,9 @@ def app_routes(marketplace, app_doc, monkeypatch):
         twitter={'username': 'calendar'},
     )
     monkeypatch.setattr(apps_router, 'get_app_by_id_db', lambda app_id: copy.deepcopy(app_doc))
-    monkeypatch.setattr(apps_router, '_resolve_optional_viewer_uid', lambda request: state.viewer)
+    monkeypatch.setattr(apps_utils, 'get_app_reviews', lambda app_id: reviews)
+    monkeypatch.setattr(apps_utils, 'get_apps_reviews', lambda ids: {'app-1': reviews})
     for module in (apps_utils, apps_router):
-        monkeypatch.setattr(module, 'get_app_reviews', lambda app_id: reviews)
-        monkeypatch.setattr(module, 'get_apps_reviews', lambda ids: {'app-1': reviews})
         monkeypatch.setattr(module, 'get_is_user_paid_app', lambda app_id, uid: uid in state.paid)
     monkeypatch.setattr(conversations_router, '_get_valid_conversation_by_id', lambda uid, cid: {'id': cid})
     monkeypatch.setattr(
@@ -636,11 +614,11 @@ def _one_app(response):
     return app
 
 
-@pytest.mark.parametrize('url', [_DETAIL, _SUGGESTED, _DETAIL + '/reviews', *_LISTS])
+@pytest.mark.parametrize('url', [_DETAIL, _SUGGESTED])
 def test_other_people_never_get_the_owners_fields_from_any_app_route(app_routes, url):
     for _ in range(2):  # The second read comes from the shared caches.
         text = app_routes.read(url).text
-        assert ('Great' if url.endswith('/reviews') else 'Calendar Tools') in text
+        assert 'Calendar Tools' in text
         for value in _NOT_FOR_VIEWERS.values():
             assert json.dumps(value) not in text
         assert 'reviewer-1' not in text and 'reviewer-2' not in text
@@ -814,15 +792,12 @@ def test_popular_apps_skip_private_and_disabled_apps(app_doc, monkeypatch, flags
 
 
 @pytest.mark.parametrize('flags', [{'private': True}, {'disabled': True}], ids=['private', 'disabled'])
-def test_popular_endpoint_rechecks_cached_entries(marketplace, app_doc, monkeypatch, flags):
+def test_popular_apps_recheck_cached_entries(marketplace, app_doc, monkeypatch, flags):
     client, _, _ = marketplace
     cached = {**app_doc, 'is_popular': True, **flags}
     monkeypatch.setattr(apps_utils, 'get_generic_cache', lambda key: [copy.deepcopy(cached)])
 
-    response = client.get('/v1/apps/popular')
-
-    assert response.status_code == 200
-    assert response.json() == []
+    assert apps_utils.get_popular_apps() == []
 
 
 def test_making_a_popular_app_private_removes_it_from_the_popular_list(marketplace, app_doc, monkeypatch):
@@ -894,25 +869,6 @@ def test_twitter_verification_only_links_the_callers_persona(monkeypatch, person
         add.assert_not_awaited()
 
 
-def test_delete_popular_app_invalidates_popular_cache(marketplace, app_doc, monkeypatch):
-    client, _, _ = marketplace
-    app_doc.update(is_popular=True, approved=True)
-    deleted, approved, popular, detail = Mock(), Mock(), Mock(), Mock()
-    monkeypatch.setattr(apps_router, 'get_available_app_by_id', lambda *a: copy.deepcopy(app_doc))
-    monkeypatch.setattr(apps_router, 'delete_app_from_db', deleted)
-    monkeypatch.setattr(apps_router, 'invalidate_approved_apps_cache', approved)
-    monkeypatch.setattr(apps_router, 'invalidate_popular_apps_cache', popular)
-    monkeypatch.setattr(apps_router, 'delete_app_cache_by_id', detail)
-
-    response = client.delete('/v1/apps/app-1')
-
-    assert response.status_code == 200
-    deleted.assert_called_once_with('app-1')
-    approved.assert_called_once_with()
-    popular.assert_called_once_with()
-    detail.assert_called_once_with('app-1')
-
-
 def test_webhook_auto_disable_invalidates_catalog_caches(monkeypatch):
     from database import webhook_health
 
@@ -982,48 +938,23 @@ def test_other_prompts_are_kept(app_doc, fields):
 
 _WEBHOOK, _LAST_ERROR = 'https://hooks.example.test/in', 'HTTP 500 from the fixture server'
 _MANIFEST = 'https://app.example.test/tools.json'
-_PUBLIC_LISTS = [url for url in _LISTS if url.startswith(('/v2/apps', '/v1/approved')) and 'search' not in url]
-
-
-def _first_app(body):
-    """The first app anywhere in a response, whatever the list calls its groups."""
-    if isinstance(body, dict) and body.get('id') == 'app-1':
-        return body
-    parts = body.values() if isinstance(body, dict) else body if isinstance(body, list) else []
-    return next((app for app in map(_first_app, parts) if app), None)
 
 
 @pytest.fixture
-def connected_app(app_routes, app_doc, monkeypatch):
-    """Read a route as one person. The app has a server, and its last delivery failed."""
+def connected_app(app_routes, app_doc):
+    """Read an app with a server and a failed delivery as a specific viewer."""
     app_doc['external_integration'].update(webhook_url=_WEBHOOK, chat_tools_manifest_url=_MANIFEST)
     app_doc.update(disabled_reason='webhook_failures', disabled_error=_LAST_ERROR)
 
-    def verify_token(token, request=None):
-        assert request is not None  # The audit log of an admin key names its caller.
-        if not token:
-            raise ValueError('no token')
-        if token == 'crafted':
-            raise TypeError('unhashable type')
-        if token == 'no-keys':
-            raise CertificateFetchError('no keys', None)
-        if token not in ('owner', 'other'):
-            raise InvalidIdTokenError('refused')
-        return token
-
-    monkeypatch.setattr(apps_router.auth, 'verify_token', verify_token)
-
-    def read(url, viewer, token=None):
-        response = app_routes.read(url, viewer, Authorization=f'Bearer {viewer if token is None else token}')
-        return _first_app(response.json())
+    def read(url, viewer):
+        return _one_app(app_routes.read(url, viewer))
 
     return read
 
 
-@pytest.mark.parametrize('url', [_DETAIL, _SUGGESTED, *_LISTS])
+@pytest.mark.parametrize('url', [_DETAIL, _SUGGESTED])
 def test_only_the_author_reads_the_apps_server_address_and_last_error(connected_app, url):
     # Another person fills the shared caches first and reads them again after the author.
-    # The author gets the address from the lists too, because the phone fills its edit form from them.
     for viewer in ('other', 'owner', 'other'):
         app = connected_app(url, viewer)
         is_author = viewer == 'owner'
@@ -1092,35 +1023,17 @@ def test_another_person_reads_exactly_these_fields(connected_app, app_doc, url):
     assert set(ChatTool.model_fields) == _ANYONE_READS_OF_TOOL | {'endpoint'}
 
 
-@pytest.mark.parametrize('token', ['', 'expired', 'no-keys', 'crafted'])
-@pytest.mark.parametrize('url', _PUBLIC_LISTS)
-def test_a_public_list_answers_whatever_token_comes_with_it(connected_app, url, token):
-    app = connected_app(url, 'owner', token)
-    assert app['external_integration']['webhook_url'] == '' and app['external_integration']['mcp_server_url'] is None
-
-
-@pytest.mark.parametrize('url', _PUBLIC_LISTS)
-def test_a_public_list_without_a_token_shows_no_server_even_for_an_app_with_no_author(
-    connected_app, app_routes, app_doc, url
-):
-    app_doc['uid'] = None
-    app = _first_app(app_routes.read(url).json())
-    assert app['external_integration']['webhook_url'] == '' and app.get('disabled_error') is None
-
-
-@pytest.mark.parametrize('url', [_DETAIL, '/v1/apps'])
 @pytest.mark.parametrize('integration', [None, {'app_home_url': 'https://home.example.test'}])
-def test_an_app_without_a_server_reads_as_before(connected_app, app_doc, url, integration):
+def test_an_app_without_a_server_reads_as_before(connected_app, app_doc, integration):
     app_doc['external_integration'] = integration
-    others, authors = connected_app(url, 'other')['external_integration'], connected_app(url, 'owner')
+    others, authors = connected_app(_DETAIL, 'other')['external_integration'], connected_app(_DETAIL, 'owner')
     assert others == authors['external_integration']
     assert (others or {}).get('webhook_url') is None
 
 
 def test_deliveries_still_know_the_server_after_other_people_read_the_app(connected_app, app_doc):
     stored = copy.deepcopy(app_doc)
-    for url in (_DETAIL, *_LISTS):
-        connected_app(url, 'other')
+    connected_app(_DETAIL, 'other')
     [app] = apps_utils.get_available_apps('other')
     assert app.external_integration.webhook_url == _WEBHOOK and app.disabled_error == _LAST_ERROR
     assert app.chat_tools[0].endpoint == app.external_integration.mcp_server_url == _SERVER

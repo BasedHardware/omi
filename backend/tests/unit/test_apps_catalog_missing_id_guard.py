@@ -1,17 +1,4 @@
-"""The shared marketplace catalogs must drop a record with no id, not 500 every listing.
-
-`get_approved_available_apps` and `get_available_apps` both read `app['id']` unguarded — once to
-batch the installs and reviews lookups, and again per app inside the loop. One legacy document
-without that field therefore raises KeyError out of a shared builder. Both builders are Redis- and
-process-cached off the same key and serve `/v1/apps` and the browse endpoints, so a single bad
-document takes out the app list for everyone rather than one person's search page.
-
-`search_apps` was already hardened against exactly this (test_apps_search_poison_guard.py), and
-`_safe_build_app` skips a record the App model rejects. Neither helps here: the KeyError is raised
-before any model is built, on the reduced dicts the cache hands back. These tests therefore drive
-both the DB branch and the Redis-cached branch, since the reported failure is a poisoned cache
-entry and a guard applied to only one branch would leave it live.
-"""
+"""Shared catalog builders must skip malformed records in both the database and cache paths."""
 
 import os
 
@@ -22,7 +9,6 @@ import pytest  # noqa: E402
 
 from database import apps as apps_db  # noqa: E402
 from utils import apps as apps_utils  # noqa: E402
-from routers import apps as apps_router  # noqa: E402
 
 
 class _PassThroughCache:
@@ -234,28 +220,3 @@ def test_fresh_app_lookup_uses_current_record(monkeypatch):
     assert apps_utils.get_available_app_by_id('app-1', 'viewer', fresh=True) is None
     records['app-1'] = app
     assert apps_utils.get_available_app_by_id('app-1', 'viewer', fresh=True) == app
-
-
-def test_public_catalog_does_not_return_a_stale_route_cache_entry(monkeypatch):
-    monkeypatch.setattr(apps_router, 'get_generic_cache', lambda _key: pytest.fail('route cache must not bypass fence'))
-    monkeypatch.setattr(apps_router, 'get_approved_available_apps', lambda **_kwargs: [])
-    monkeypatch.setattr(apps_router, 'get_capabilities_list', lambda: [])
-    monkeypatch.setattr(apps_router, 'filter_apps_by_capability', lambda apps, _capability: apps)
-    monkeypatch.setattr(apps_router, 'sort_apps_by_installs', lambda apps: apps)
-    monkeypatch.setattr(apps_router, 'paginate_apps', lambda apps, _offset, _limit: apps)
-    monkeypatch.setattr(
-        apps_router,
-        'build_pagination_metadata',
-        lambda total, offset, limit, _category=None: {
-            'total': total,
-            'count': 0,
-            'offset': offset,
-            'limit': limit,
-            'hasNext': False,
-            'hasPrevious': False,
-        },
-    )
-
-    result = apps_router.get_apps_v2(capability='chat', offset=0, limit=20, include_reviews=False)
-
-    assert result['data'] == []

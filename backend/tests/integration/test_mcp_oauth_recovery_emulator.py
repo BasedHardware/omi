@@ -31,7 +31,7 @@ from google.cloud import firestore
 
 from database import apps as apps_db, redis_db
 from routers import apps as apps_router
-from utils import http_client
+from utils import http_client, mcp_client
 from utils.retrieval.tools import app_tools
 
 pytestmark = pytest.mark.integration
@@ -68,7 +68,7 @@ def local_redis():
 
 
 @pytest.fixture
-def oauth_provider():
+def oauth_provider(monkeypatch):
     state: dict[str, Any] = {
         'codes': {},
         'tokens': set(),
@@ -182,6 +182,18 @@ def oauth_provider():
 
     server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
     state['origin'] = f'http://127.0.0.1:{server.server_port}'
+
+    # Allow only the local synthetic test provider origin through pinned_request.
+    real_safe_targets = http_client.safe_request_targets
+
+    def _allow_local_provider(url: str):
+        if url.startswith(state['origin'] + '/'):
+            parsed = urlsplit(url)
+            return [(url, {'headers': {'Host': parsed.netloc}, 'extensions': {}})]
+        return real_safe_targets(url)
+
+    monkeypatch.setattr(http_client, 'safe_request_targets', _allow_local_provider)
+
     worker = threading.Thread(target=server.serve_forever, daemon=True)
     worker.start()
     try:
@@ -266,9 +278,6 @@ def test_retry_callback_pkce_replay_and_supersession_on_local_services(local_red
     monkeypatch.setattr(redis_db, 'r', local_redis)
     monkeypatch.setattr(apps_router, 'get_app_by_id_db', lambda _app_id: ref.get().to_dict())
     monkeypatch.setattr(
-        apps_router, 'set_mcp_code_verifier', partial(apps_db.set_mcp_code_verifier, firestore_client=database)
-    )
-    monkeypatch.setattr(
         apps_router,
         'complete_mcp_oauth_authorization',
         partial(apps_db.complete_mcp_oauth_authorization, firestore_client=database),
@@ -281,10 +290,19 @@ def test_retry_callback_pkce_replay_and_supersession_on_local_services(local_red
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=api), base_url='http://omi.test') as client:
 
             async def begin():
-                response = await client.post(f'/v1/apps/{app_id}/mcp/authorize')
-                assert response.status_code == 200
+                # Seed the pending authorization that the Go handler hands to the Python callback.
+                state = mcp_client.create_mcp_oauth_state(app_id, uid)
+                verifier, challenge = mcp_client.generate_pkce_pair()
+                assert apps_db.set_mcp_code_verifier(app_id, verifier, firestore_client=database)
+                url = mcp_client.build_authorization_url(
+                    provider['origin'] + '/authorize',
+                    'synthetic-client',
+                    SYNTHETIC_CALLBACK,
+                    state,
+                    code_challenge=challenge,
+                )
                 async with httpx.AsyncClient() as browser:
-                    redirect = await browser.get(response.json()['auth_url'], follow_redirects=False)
+                    redirect = await browser.get(url, follow_redirects=False)
                 assert redirect.status_code == 302
                 return redirect.headers['Location']
 
@@ -306,8 +324,10 @@ def test_retry_callback_pkce_replay_and_supersession_on_local_services(local_red
             tokens = saved['external_integration']['mcp_oauth_tokens']
             assert tokens['code_verifier'] == verifier
             assert tokens['access_token'].endswith(parse_qs(urlsplit(latest_url).query)['code'][0])
-            assert saved['external_integration']['setup_completed_url'] == 'https://example.test/unchanged'
-            assert len(saved['chat_tools']) == 1
+            draft = database.collection('marketplace_drafts').document(app_id).get().to_dict()['fields']
+            assert draft['external_integration']['setup_completed_url'] == 'https://example.test/unchanged'
+            assert len(draft['chat_tools']) == 1
+            assert 'mcp_oauth_tokens' not in draft['external_integration']
             assert redis_db.get_enabled_apps(uid) == [app_id]
             assert (await client.get(latest_url)).status_code == 400
 
@@ -325,8 +345,6 @@ def test_retry_callback_pkce_replay_and_supersession_on_local_services(local_red
             local_redis.delete('mcp_oauth_state:' + pending_state)
             assert (await client.get(pending_url)).status_code == 400
             assert ref.get().to_dict() == pending
-            api.dependency_overrides[apps_router.auth.get_current_user_uid] = lambda: 'not-the-owner'
-            assert (await client.post(f'/v1/apps/{app_id}/mcp/authorize')).status_code == 403
 
     try:
         asyncio.run(scenario())
@@ -381,16 +399,6 @@ def test_refresh_cas_persistence_and_concurrent_conflict_on_local_services(local
         }
     )
 
-    # Allow only the local synthetic test provider origin through pinned_request.
-    real_safe_targets = http_client.safe_request_targets
-
-    def _allow_local_provider(url: str):
-        if url.startswith(provider['origin'] + '/'):
-            parsed = urlsplit(url)
-            return [(url, {'headers': {'Host': parsed.netloc}, 'extensions': {}})]
-        return real_safe_targets(url)
-
-    monkeypatch.setattr(http_client, 'safe_request_targets', _allow_local_provider)
     monkeypatch.setattr(redis_db, 'r', local_redis)
     monkeypatch.setattr(apps_router, 'get_app_by_id_db', lambda _app_id: ref.get().to_dict())
     monkeypatch.setattr(

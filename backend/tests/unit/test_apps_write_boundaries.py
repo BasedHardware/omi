@@ -35,13 +35,3 @@ def test_moderation_notifies_the_owner_from_the_write_and_handles_missing_rows(c
     assert change.call_count == 2
     notices.assert_called_once()
     assert notices.call_args.args[0] == 'app-owner'
-
-
-def test_disable_does_not_recheck_admission(client, monkeypatch):
-    monkeypatch.setattr(apps, 'disable_app', Mock(side_effect=[True, False]))
-    lookup = Mock(side_effect=AssertionError('membership removal needs no lookup'))
-    monkeypatch.setattr(apps, 'get_available_app_by_id', lookup)
-    monkeypatch.setattr(apps, 'record_product_event', Mock())
-    for status in (200, 404):
-        assert client.post('/v1/apps/disable', params={'app_id': 'synthetic-app'}).status_code == status
-    lookup.assert_not_called()

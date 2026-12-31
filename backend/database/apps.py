@@ -574,14 +574,6 @@ def update_app_in_db(app_data: Dict[str, Any]) -> None:
     marketplace_drafts.save(get_firestore_client(), sent_app_fields(app_data))
 
 
-def delete_app_from_db(app_id: str) -> None:
-    client = get_firestore_client()
-    batch = client.batch()
-    batch.delete(client.collection(apps_collection).document(app_id))
-    batch.delete(client.collection('marketplace_drafts').document(app_id))
-    batch.commit()
-
-
 def update_app_visibility_in_db(app_id: str, private: bool) -> None:
     update_app_in_db({'id': app_id, 'private': private})
 
@@ -969,13 +961,6 @@ def migrate_app_owner_id_db(new_id: str, old_id: str) -> None:
     for app in apps_ref:
         app_ref = db.collection(apps_collection).document(app.id)
         app_ref.update({'uid': new_id})
-
-
-def create_api_key_db(app_id: str, api_key_data: Dict[str, Any]) -> Dict[str, Any]:
-    """Create a new API key for an app in the database"""
-    api_key_ref = db.collection(apps_collection).document(app_id).collection('api_keys').document(api_key_data['id'])
-    api_key_ref.set(api_key_data)
-    return api_key_data
 
 
 def get_api_key_by_hash_db(app_id: str, hashed_key: str) -> Optional[Dict[str, Any]]:

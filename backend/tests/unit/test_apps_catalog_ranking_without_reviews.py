@@ -1,16 +1,4 @@
-"""Marketplace catalog sections must rank apps by installs when review scores are 0 or not loaded.
-
-`GET /v2/apps` defaults to `include_reviews=False` and calls
-`get_approved_available_apps(include_reviews=False)`, which hydrates `installs` on every `App`
-while leaving `rating_avg=0`, `rating_count=0`, and `score=None`. Every section and filtered
-listing in `/v2/apps` (except `popular`) then orders its apps with `sort_apps_by_installs`.
-
-Previously, `sort_apps_by_installs` computed `app.score = compute_app_score(app)` (which is `0.0`
-whenever `rating_avg` or `rating_count` is `0`) and sorted solely by `a.score or 0`. Because
-Python's `sorted` is stable and every app had key `0.0`, `sort_apps_by_installs` was a no-op when
-`include_reviews=False` — and for all unreviewed apps when `include_reviews=True` — returning
-catalog sections in Firestore document-ID order (oldest ULID first) instead of ranking by installs.
-"""
+"""Shared catalog ranking falls back to install counts when review scores are zero or missing."""
 
 import os
 
@@ -20,7 +8,6 @@ os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7
 import pytest  # noqa: E402
 
 from models.app import App  # noqa: E402
-from routers import apps as apps_router  # noqa: E402
 from database import apps as apps_db  # noqa: E402
 from utils import apps as apps_utils  # noqa: E402
 
@@ -84,46 +71,6 @@ def test_approved_available_apps_without_reviews_ranks_by_installs_in_sort_apps_
 
     assert [app.score for app in ranked] == [0.0, 0.0, 0.0]
     assert [app.id for app in ranked] == ['02MID_HIGH', '03NEW_MED', '01OLD_LOW']
-
-
-def test_v2_apps_default_without_reviews_orders_groups_and_filters_by_installs(monkeypatch):
-    records = [
-        _valid_app('01OLD_LOW', capabilities=('chat',)),
-        _valid_app('02MID_HIGH', capabilities=('chat',)),
-        _valid_app('03NEW_MED', capabilities=('chat',)),
-    ]
-    installs = {'01OLD_LOW': 1, '02MID_HIGH': 250, '03NEW_MED': 25}
-    _patch_public_set(monkeypatch, records, installs, from_cache=False)
-    monkeypatch.setattr(apps_router, 'get_generic_cache', lambda _key: None)
-    monkeypatch.setattr(apps_router, 'set_generic_cache', lambda *a, **kw: None)
-
-    grouped_res = apps_router.get_apps_v2(
-        capability=None,
-        category=None,
-        offset=0,
-        limit=20,
-        include_reviews=False,
-    )
-    chat_group = next(g for g in grouped_res['groups'] if g['capability']['id'] == 'chat')
-    assert [a['id'] for a in chat_group['data']] == ['02MID_HIGH', '03NEW_MED', '01OLD_LOW']
-
-    cap_res = apps_router.get_apps_v2(
-        capability='chat',
-        category=None,
-        offset=0,
-        limit=20,
-        include_reviews=False,
-    )
-    assert [a['id'] for a in cap_res['data']] == ['02MID_HIGH', '03NEW_MED', '01OLD_LOW']
-
-    cat_res = apps_router.get_apps_v2(
-        capability=None,
-        category='productivity-and-organization',
-        offset=0,
-        limit=20,
-        include_reviews=False,
-    )
-    assert [a['id'] for a in cat_res['data']] == ['02MID_HIGH', '03NEW_MED', '01OLD_LOW']
 
 
 def test_sort_apps_by_installs_keeps_positive_score_priority_and_breaks_ties_by_installs():

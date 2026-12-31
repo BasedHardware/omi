@@ -1236,9 +1236,6 @@ PAID_APP = {
     'payment_link': 'https://buy.stripe.com/x',
 }
 LINK_ROUTES = [
-    ('backend/routers/apps.py::get_apps', '/v1/apps'),
-    ('backend/routers/apps.py::get_approved_apps', '/v1/approved-apps'),
-    ('backend/routers/apps.py::get_popular_apps_endpoint', '/v1/apps/popular'),
     ('backend/routers/apps.py::get_app_details', '/v1/apps/paid-app'),
     ('backend/routers/conversations.py::get_conversation_suggested_apps', '/v1/conversations/c1/suggested-apps'),
 ]
@@ -1254,9 +1251,6 @@ def link_routes(monkeypatch):
         if name.startswith(('ANDROID_', 'PLAY_')):
             monkeypatch.delenv(name)
     monkeypatch.setattr(config.rollout_cohorts, 'in_rollout_cohort', lambda uid, name: False)
-    monkeypatch.setattr(apps, 'get_available_apps', lambda uid, include_reviews=True: [App(**PAID_APP)])
-    monkeypatch.setattr(apps, 'get_approved_available_apps', lambda include_reviews=False: [App(**PAID_APP)])
-    monkeypatch.setattr(apps, 'get_popular_apps', lambda: [App(**PAID_APP)])
     monkeypatch.setattr(apps, 'get_available_app_by_id_with_reviews', lambda app_id, uid: dict(PAID_APP))
     monkeypatch.setattr(apps, 'get_is_user_paid_app', lambda app_id, uid: False)
     monkeypatch.setattr(apps, 'authorize_app_setup', lambda app, uid: app)

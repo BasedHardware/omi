@@ -1,21 +1,4 @@
-"""An auto-disabled app must be recoverable, and a redirect must not disable one.
-
-`POST /v1/apps/enable` refuses any app carrying a stored `disabled` flag. Nothing
-about that check is live: it makes no outbound call, so an app disabled months
-earlier still fails instantly with copy claiming a current connectivity problem.
-
-Two defects met there. Webhook delivery pins the destination IP and therefore
-cannot follow redirects, and every non-2xx — a 3xx included — advanced the 72h
-auto-disable clock, so an endpoint that merely redirected was switched off as if
-its host were down. And the only branch that clears the flag
-(`routers/apps.py`, `disabled is False` on an unset-exclusive payload) is
-unreachable from every shipped client, so nothing that landed in that state ever
-left it: 202 apps auto-disabled in production, 0 ever recovered, 122 of them
-with a host that answered.
-
-Covers the redirect path, the notify-don't-disable response, the re-enable
-health check agreeing with delivery, and the install refusal telling the truth.
-"""
+"""Redirects notify the app owner without disabling delivery. Re-enable checks use the same transport."""
 
 from unittest.mock import MagicMock, patch
 
@@ -33,7 +16,6 @@ from database.webhook_health import (
     record_app_webhook_failure,
 )
 from models.app import App
-from routers.apps import _disabled_app_install_detail
 from utils.apps import validate_app_endpoints_for_reenable
 
 
@@ -239,38 +221,3 @@ class TestReEnableHealthCheckMatchesDelivery:
 
         assert exc.value.status_code == 400
         assert 'redirect' in exc.value.detail.lower()
-
-
-class TestBlockedInstallExplainsItself:
-    def test_owner_is_told_what_to_fix_and_how_to_recover(self):
-        app = _app(disabled=True, disabled_reason='webhook_failures', disabled_at='2026-05-30T16:06:32+00:00')
-        detail = _disabled_app_install_detail(app, 'owner-uid')
-
-        assert 'Re-enable' in detail, 'the owner must be pointed at the control that actually clears the flag'
-        assert '2026-05-30' in detail, 'a months-old disable must not read as a live outage'
-
-    def test_owner_sees_the_recorded_error(self):
-        app = _app(disabled=True, disabled_error='HTTP 307', disabled_at='2026-05-30T16:06:32+00:00')
-        assert 'HTTP 307' in _disabled_app_install_detail(app, 'owner-uid')
-
-    def test_no_longer_claims_a_live_connectivity_check(self):
-        app = _app(disabled=True, disabled_reason='webhook_failures', disabled_at='2026-05-30T16:06:32+00:00')
-        for uid in ('owner-uid', 'someone-else'):
-            detail = _disabled_app_install_detail(app, uid)
-            assert 'connectivity issues' not in detail.lower(), (
-                'no connectivity check runs here — the flag is read from the app document, which '
-                'sent developers hunting through their own healthy server logs'
-            )
-
-    def test_non_owner_is_not_told_to_press_a_control_they_do_not_have(self):
-        app = _app(disabled=True, disabled_reason='webhook_failures')
-        detail = _disabled_app_install_detail(app, 'someone-else')
-        assert 'Re-enable' not in detail
-        assert 'developer' in detail.lower()
-
-    def test_app_disabled_before_these_fields_existed_still_reads_sensibly(self):
-        # Documents written by the original auto-disable carry no disabled_at/_error.
-        app = _app(disabled=True, disabled_reason='webhook_failures')
-        detail = _disabled_app_install_detail(app, 'owner-uid')
-        assert 'None' not in detail
-        assert detail.strip().endswith('.')

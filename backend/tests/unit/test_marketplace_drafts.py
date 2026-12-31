@@ -42,8 +42,7 @@ def db(monkeypatch):
     monkeypatch.setattr(service, 'get_app_by_id_db', lambda key: deepcopy(db.rows.get(('plugins_data', key))))
     monkeypatch.setattr(service, 'account_deletion_blocks_user_work', lambda uid, *, fresh=False: False)
     monkeypatch.setattr(redis_db, 'r', fakeredis.FakeRedis())
-    for module in (service, routes):
-        monkeypatch.setattr(module, 'is_tester', lambda uid: uid == 'tester')
+    monkeypatch.setattr(service, 'is_tester', lambda uid: uid == 'tester')
     return db
 
 
@@ -131,13 +130,12 @@ def test_first_publication_and_tester_execution(db, monkeypatch):
     assert not db.rows[PARENT]['approved'] and db.rows[DRAFT]['status'] == 'under-review'
     api = FastAPI()
     api.include_router(routes.router)
-    monkeypatch.setattr(routes, 'record_product_event', Mock())
     monkeypatch.setattr(routes, 'get_specific_user_review', Mock(return_value=None))
     monkeypatch.setattr(routes, 'set_app_review', Mock())
     with TestClient(api) as client:
-        for uid, install, review in [('other', 404, 404), ('owner', 200, 403), ('tester', 200, 200)]:
+        redis_db.enable_app('tester', 'one')
+        for uid, review in [('other', 404), ('owner', 403), ('tester', 200)]:
             api.dependency_overrides[routes.auth.get_current_user_uid] = lambda: uid
-            assert client.post('/v1/apps/enable?app_id=one').status_code == install
             assert client.post('/v1/apps/review?app_id=one', json={'score': 4}).status_code == review
     assert redis_db.get_enabled_apps('tester') == ['one']
     assert service.get_available_app_model_by_id('one', 'tester').chat_prompt == 'published'
@@ -190,18 +188,12 @@ def test_mixed_queue_and_stale_review(db):
     assert db.rows[PARENT]['name'] == 'Live' and view('tester')['name'] == 'Replacement'
 
 
-def test_replaced_server_waits_for_promotion(db, monkeypatch):
+def test_replaced_server_waits_for_promotion(db):
     db.rows[PARENT]['external_integration'] = {
         'mcp_server_url': 'https://a.invalid',
         'mcp_oauth_tokens': {'client_id': 'id', 'redirect_uri': 'https://a.invalid/return'},
     }
     apps.update_app_in_db({'id': 'one', 'external_integration': {'mcp_server_url': 'https://b.invalid'}})
-    monkeypatch.setattr(routes, 'get_app_by_id_db', service.get_app_by_id_db)
-    api = FastAPI()
-    api.include_router(routes.router)
-    api.dependency_overrides[routes.auth.get_current_user_uid] = lambda: 'owner'
-    with TestClient(api) as client:
-        assert client.post('/v1/apps/one/mcp/authorize').status_code == 409
     assert view('other')['external_integration']['mcp_server_url'] == 'https://a.invalid'
     assert apps.apply_versioned_app_review('one', 'owner', True, version(db))
     assert db.rows[PARENT]['external_integration'] == {'mcp_server_url': 'https://b.invalid'}

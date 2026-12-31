@@ -403,7 +403,7 @@ def test_prompt_lock_matches_prompt_edits(world, answer, fields, locked):
     else:
         _run_jobs(world)
 
-    [sources] = apps.get_persona_sources(uid='owner')
+    sources = apps._persona_sources_view(row)
     assert sources.prompt_locked is locked
     if locked:
         _refuse_prompt(_app_edit, 'I teach algebra.')
@@ -419,7 +419,7 @@ def test_prompt_lock_if_public_matches_publishing_an_edit(world, choice, prompt)
     if choice:
         row['private_sources'] = choice
 
-    [sources] = apps.get_persona_sources(uid='owner')
+    sources = apps._persona_sources_view(row)
     if sources.prompt_locked_if_public:
         _refuse_prompt(_app_edit, 'I teach algebra.', private=False)
         assert row['private'] is True
@@ -435,24 +435,6 @@ def test_only_the_owner_can_answer(world):
     with pytest.raises(HTTPException) as error:
         _answer('public_only')
     assert error.value.status_code == 404
-
-
-def test_the_owner_sees_which_personas_are_answered(world):
-    asked = _seed(world)
-    answered = {**asked, 'id': 'answered', 'private_sources': 'allowed', 'private_sources_answered_at': 'then'}
-    defaulted = {**asked, 'id': 'defaulted', 'private_sources': 'public_only'}
-    private = {**asked, 'id': 'private', 'private': True}
-    typed = {**asked, 'id': 'typed', 'connected_accounts': ['twitter'], 'persona_prompt': 'Be Ada.'}
-    typed['safe_description'] = persona_sources.text_key(typed['description'])
-    for row in (answered, defaulted, private, typed):
-        world.rows[('plugins_data', row['id'])] = row
-    listed = {row.id: (row.private, row.answered) for row in apps.get_persona_sources(uid='owner')}
-    assert listed == {
-        'p': (False, False),
-        'answered': (False, True),
-        'defaulted': (False, False),
-        'private': (True, False),
-    }
 
 
 # ---------- Publishing a private persona ----------
@@ -828,12 +810,6 @@ def test_prompt_edits_respect_public_only_during_a_rebuild(world):
     _assert_public_only(row)
 
 
-def test_a_persona_waiting_for_a_rebuild_stays_in_settings(world):
-    _seed(world, connected_accounts=['twitter'])
-    _answer('public_only')
-    assert [(p.id, p.rebuilding) for p in apps.get_persona_sources(uid='owner')] == [('p', True)]
-
-
 def test_no_also_covers_a_persona_whose_prompt_is_missing(world):
     row = _seed(world, persona_prompt=None)
     _answer('public_only')
@@ -891,7 +867,8 @@ def _renamed_earlier(row):
 
 
 def _in_settings():
-    return [persona.id for persona in apps.get_persona_sources(uid='owner')] == ['p']
+    personas = apps_db.get_omi_persona_apps_by_uid_db('owner') + apps_db.get_personas_by_uid_db('owner')
+    return any(row['id'] == 'p' and persona_sources.built_from_omi(row) for row in personas)
 
 
 @pytest.mark.parametrize('answer', [None, 'public_only'])
@@ -1132,9 +1109,7 @@ def test_an_edit_that_leaves_out_the_persona_capability_keeps_it(world, save, se
 
 def test_the_phone_app_can_save_a_persona(world):
     row = _seed(world, capabilities=['chat', 'persona'], chat_prompt='Hi.')
-    offered = [option['id'] for option in apps.get_app_capabilities() if option['id'] in row['capabilities']]
-    assert offered == ['chat']  # The phone app sends back only what this list offers.
-    _app_edit(name='New', description=row['description'], capabilities=offered, chat_prompt='Hi.')
+    _app_edit(name='New', description=row['description'], capabilities=['chat'], chat_prompt='Hi.')
     assert row['name'] == 'New' and set(row['capabilities']) == {'chat', 'persona'}
 
 
@@ -1460,9 +1435,8 @@ def test_an_ordinary_app_also_reads_the_current_parent(world):
 # ---------- The settings list ----------
 
 
-def test_a_persona_in_any_category_stays_in_settings(world):
+def test_daily_refresh_skips_personas_in_other_categories(world):
     _seed(world, connected_accounts=['twitter'], category='other')
-    assert [persona.id for persona in apps.get_persona_sources(uid='owner')] == ['p']
     assert apps_db.get_omi_personas_by_uid_db('owner') == []  # The daily refresh still passes it by.
 
 

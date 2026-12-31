@@ -371,49 +371,6 @@ class TestConversationsCountRouteSource:
         assert "{'count': count, 'sources': source_list}" in source
 
 
-class TestAppsV2LimitBoundary:
-    """Test the /v2/apps limit parameter boundary (le=100) against real source."""
-
-    def test_source_has_le_100(self):
-        """Verify the real route source has le=100 (not le=50 or other)."""
-        source_path = os.path.join(os.path.dirname(__file__), '..', '..', 'routers', 'apps.py')
-        with open(source_path, encoding='utf-8') as f:
-            source = f.read()
-        assert 'le=100' in source
-
-    def test_source_has_ge_1(self):
-        """Verify the real route source has ge=1."""
-        source_path = os.path.join(os.path.dirname(__file__), '..', '..', 'routers', 'apps.py')
-        with open(source_path, encoding='utf-8') as f:
-            source = f.read()
-        assert 'ge=1' in source
-
-    def test_limit_at_maximum_is_valid(self):
-        """limit=100 should be accepted (le=100)."""
-        limit = 100
-        assert 1 <= limit <= 100
-
-    def test_limit_above_maximum_is_invalid(self):
-        """limit=101 should fail validation (le=100)."""
-        limit = 101
-        assert not (1 <= limit <= 100)
-
-    def test_limit_zero_is_invalid(self):
-        """limit=0 should fail validation (ge=1)."""
-        limit = 0
-        assert not (1 <= limit <= 100)
-
-    def test_limit_negative_is_invalid(self):
-        """limit=-1 should fail validation (ge=1)."""
-        limit = -1
-        assert not (1 <= limit <= 100)
-
-    def test_limit_at_minimum_is_valid(self):
-        """limit=1 should be accepted (ge=1)."""
-        limit = 1
-        assert 1 <= limit <= 100
-
-
 class _CountDoc:
     def __init__(self, data, projection=None):
         self.id = data.get('id')

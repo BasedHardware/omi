@@ -1,5 +1,4 @@
-"""App marketplace surface: catalog/search, personas, reviews, per-app usage
-and developer payouts (Stripe Connect), plus AI app generation.
+"""Marketplace app details, authoring, personas, reviews, moderation and MCP connections.
 
 App definitions, tool names and URLs are external, untrusted content rendered
 back to clients, so HTML escaping and URL validation happen at this boundary
@@ -18,7 +17,7 @@ from functools import partial
 
 import httpx
 import jwt
-from typing import Annotated, Any, List, Literal, Mapping, Optional
+from typing import Annotated, List, Literal, Optional
 from urllib.parse import urlparse
 from redis.exceptions import RedisError
 from pydantic import BaseModel as PydanticBaseModel, ConfigDict, Field, TypeAdapter, ValidationError
@@ -33,7 +32,7 @@ from config.refactor_modes import default_off
 
 from langchain_core.messages import SystemMessage, HumanMessage
 from utils.admin_key import has_valid_admin_key
-from utils.apps import _clamp_review_score, fetch_app_chat_tools_from_manifest
+from utils.apps import fetch_app_chat_tools_from_manifest
 from utils.executors import (
     critical_executor,
     db_executor,
@@ -44,20 +43,14 @@ from utils.executors import (
     start_background_task,
     submit_with_context,
 )
-from utils.webhook_delivery import DeliveryBlocked, DeliveryCheckUnavailable, check_delivery
-from utils.http_client import (
-    UnsafeWebhookURLError,
-    get_pinned_delivery_client,
-    get_webhook_semaphore,
-    safe_request_targets,
-)
+from utils.webhook_delivery import DeliveryBlocked, DeliveryCheckUnavailable
+from utils.http_client import UnsafeWebhookURLError
 from utils.multipart import APP_IMAGE_MAX_PART_SIZE, MultipartMaxPartSizeRoute, max_part_size
 from utils.plugin_transport import (
     ZAPIER_CONNECTION,
     authorize_app_setup,
     opaque_connection_token,
     plugin_transport,
-    replace_query_params,
     strip_launch_credentials,
 )
 from utils.plugin_transport_wire import nonce_key, nonce_ttl, single_header
@@ -88,9 +81,7 @@ from database.apps import (
     add_app_to_db,
     add_persona_to_db,
     update_app_in_db,
-    set_mcp_code_verifier,
     complete_mcp_oauth_authorization,
-    delete_app_from_db,
     update_app_visibility_in_db,
     get_personas_by_username_db,
     claim_username,
@@ -100,17 +91,11 @@ from database.apps import (
     migrate_app_owner_id_db,
     get_user_persona_by_uid,
     get_omi_persona_apps_by_uid_db,
-    get_personas_by_uid_db,
-    create_api_key_db,
-    list_api_keys_db,
-    delete_api_key_db,
     set_app_popular_if_active_db,
-    search_apps_db,
 )
 from database.persona_sources import save_persona_edit
 from models.persona_sources import (
     EditRefused,
-    built_from_omi,
     edit_sources,
     keep_kind,
     prompt_locked,
@@ -122,58 +107,29 @@ from database.auth import get_user_from_uid
 from database.redis_claims import claim_key
 from database.redis_db import (
     request_deadline_redis_client,
-    get_generic_cache,
-    set_generic_cache,
     enable_app,
-    disable_app,
     delete_app_cache_by_id,
-    get_enabled_apps,
-    get_conversation_summary_app_ids,
-    add_conversation_summary_app_id,
-    remove_conversation_summary_app_id,
-    get_apps_installs_count,
 )
 from utils.apps import (
-    get_apps_reviews,
     get_specific_user_review,
     active_app_creator_records,
-    current_public_apps,
     app_for_viewer,
     get_persona_for_viewer,
     is_app_creator_deletion_blocked,
-    get_available_apps,
     get_available_app_by_id,
-    get_approved_available_apps,
     invalidate_approved_apps_cache,
     invalidate_popular_apps_cache,
     get_available_app_by_id_with_reviews,
     set_app_review,
-    get_app_reviews,
-    reviews_for_viewer,
     add_tester,
-    is_tester,
     add_app_access_for_tester,
     remove_app_access_for_tester,
     upsert_app_payment_link,
     get_is_user_paid_app,
-    is_permit_payment_plan_get,
     generate_persona_prompt,
     generate_persona_desc,
     rebuild_persona,
-    get_persona_by_uid,
     increment_username,
-    generate_api_key,
-    get_popular_apps,
-    paginate_apps,
-    build_pagination_metadata,
-    get_capabilities_list,
-    app_list_item,
-    filter_apps_by_capability,
-    sort_apps_by_installs,
-    group_apps_by_capability,
-    build_capability_groups_response,
-    group_capability_apps_by_category,
-    build_capability_category_groups_response,
     validate_app_endpoints_for_reenable,
 )
 
@@ -186,7 +142,6 @@ from utils.subscription import enforce_chat_quota
 from utils.llm.usage_tracker import track_usage, Features
 from utils.notifications import send_notification, send_app_review_reply_notification, send_new_app_review_notification
 from utils.other import endpoints as auth
-from utils.product_metrics import record_product_event
 from utils.request_validation import (
     backfill_app_home_url_from_auth_steps,
     normalize_required_webhook_url,
@@ -198,9 +153,6 @@ from models.app import (
     ActionType,
     AppCreate,
     AppUpdate,
-    AppBaseModel,
-    AppReview,
-    AppCatalogItem,
     ChatTool,
     has_mcp_integration,
     is_persona,
@@ -347,22 +299,6 @@ async def _apply_discovered_tools(app_data: dict, update_dict: dict) -> None:
         await run_blocking(db_executor, invalidate_popular_apps_cache)
 
 
-class AppSelectOption(PydanticBaseModel):
-    title: str
-    id: str
-
-
-class AppCapabilityAction(AppSelectOption):
-    doc_url: Optional[str] = None
-    description: Optional[str] = None
-
-
-class AppCapabilityResponse(AppSelectOption):
-    triggers: List[AppSelectOption] = Field(default_factory=list)
-    actions: List[AppCapabilityAction] = Field(default_factory=list)
-    scopes: List[AppSelectOption] = Field(default_factory=list)
-
-
 class AppThumbnailUploadResponse(PydanticBaseModel):
     thumbnail_url: str
     thumbnail_id: str
@@ -370,10 +306,6 @@ class AppThumbnailUploadResponse(PydanticBaseModel):
 
 class AppMutationResponse(PydanticBaseModel):
     status: str
-
-
-class AppStatusMessageResponse(AppMutationResponse):
-    message: str
 
 
 class AppManifestRefreshResponse(AppMutationResponse):
@@ -396,17 +328,9 @@ class McpAddServerResponse(PydanticBaseModel):
     tool_names: List[str] = Field(default_factory=list)
 
 
-class McpAuthorizeResponse(PydanticBaseModel):
-    auth_url: str
-
-
 class McpRefreshToolsResponse(PydanticBaseModel):
     tools_count: int
     tool_names: List[str] = Field(default_factory=list)
-
-
-class AppTesterCheckResponse(PydanticBaseModel):
-    is_tester: bool
 
 
 class UnapprovedPublicAppResponse(PydanticBaseModel):
@@ -458,69 +382,6 @@ class AppIconGenerationResponse(PydanticBaseModel):
     mime_type: str
 
 
-class AppPaginationLinks(PydanticBaseModel):
-    next: Optional[str] = None
-    previous: Optional[str] = None
-
-
-class AppPagination(PydanticBaseModel):
-    total: int
-    count: int
-    offset: int
-    limit: int
-    hasNext: bool
-    hasPrevious: bool
-    links: Optional[AppPaginationLinks] = None
-
-
-class AppCatalogGroup(PydanticBaseModel):
-    capability: Optional[AppSelectOption] = None
-    category: Optional[AppSelectOption] = None
-    data: List[AppCatalogItem] = Field(default_factory=list)
-    pagination: Optional[AppPagination] = None
-    count: Optional[int] = None
-
-
-class AppCatalogMeta(PydanticBaseModel):
-    capabilities: List[AppSelectOption] = Field(default_factory=list)
-    groupCount: int = 0
-    limit: Optional[int] = None
-    offset: Optional[int] = None
-    totalApps: Optional[int] = None
-
-
-class AppCatalogResponse(PydanticBaseModel):
-    data: List[AppCatalogItem] = Field(default_factory=list)
-    pagination: Optional[AppPagination] = None
-    capability: Optional[AppSelectOption] = None
-    category: Optional[AppSelectOption] = None
-    groups: List[AppCatalogGroup] = Field(default_factory=list)
-    meta: Optional[AppCatalogMeta] = None
-
-
-class AppSearchFilters(PydanticBaseModel):
-    query: Optional[str] = None
-    category: Optional[str] = None
-    rating: Optional[float] = None
-    capability: Optional[str] = None
-    sort: str
-    my_apps: Optional[bool] = None
-    installed_apps: Optional[bool] = None
-
-
-class AppSearchResponse(PydanticBaseModel):
-    data: List[AppCatalogItem] = Field(default_factory=list)
-    pagination: AppPagination
-    filters: AppSearchFilters
-
-
-class AppApiKeyResponse(PydanticBaseModel):
-    id: str
-    label: str
-    created_at: Optional[datetime] = None
-    secret: Optional[str] = None
-
-
 class PersonaMutationResponse(AppMutationResponse):
     app_id: str
     username: str
@@ -548,10 +409,6 @@ class TwitterOwnershipVerificationResponse(PydanticBaseModel):
 
 class TwitterInitialMessageResponse(PydanticBaseModel):
     message: str
-
-
-class ConversationSummaryAppIdsResponse(PydanticBaseModel):
-    app_ids: List[str] = Field(default_factory=list)
 
 
 class PersonaRecordResponse(App):
@@ -701,40 +558,9 @@ def _manifest_message_settings(manifest_result: dict) -> dict:
     }
 
 
-def _get_categories():
-    return [
-        {'title': 'Popular', 'id': 'popular'},
-        {'title': 'Conversation Analysis', 'id': 'conversation-analysis'},
-        {'title': 'Personality Clone', 'id': 'personality-emulation'},
-        {'title': 'Health', 'id': 'health-and-wellness'},
-        {'title': 'Education', 'id': 'education-and-learning'},
-        {'title': 'Communication', 'id': 'communication-improvement'},
-        {'title': 'Emotional Support', 'id': 'emotional-and-mental-support'},
-        {'title': 'Productivity', 'id': 'productivity-and-organization'},
-        {'title': 'Entertainment', 'id': 'entertainment-and-fun'},
-        {'title': 'Financial', 'id': 'financial'},
-        {'title': 'Travel', 'id': 'travel-and-exploration'},
-        {'title': 'Safety', 'id': 'safety-and-security'},
-        {'title': 'Shopping', 'id': 'shopping-and-commerce'},
-        {'title': 'Social', 'id': 'social-and-relationships'},
-        {'title': 'News', 'id': 'news-and-information'},
-        {'title': 'Utilities', 'id': 'utilities-and-tools'},
-        {'title': 'Other', 'id': 'other'},
-    ]
-
-
 # ******************************************************
 # ********************* APPS CRUD **********************
 # ******************************************************
-
-
-def _project_payment_links(items: list[dict], http_request: Optional[Request], uid: Optional[str]) -> list[dict]:
-    """A Google Play build gets no Stripe payment link for any app; every other client gets today's bytes."""
-    if http_request and play_billing_config.hide_payment_links(http_request.headers, uid):
-        for item in items:
-            if item.get('payment_link'):
-                item['payment_link'] = None
-    return items
 
 
 def _keep_server_address(app: dict, integration: dict) -> None:
@@ -745,360 +571,6 @@ def _keep_server_address(app: dict, integration: dict) -> None:
         integration['chat_tools_manifest_url'] = integration.get('chat_tools_manifest_url') or stored.get(
             'chat_tools_manifest_url'
         )
-
-
-def _public_list_viewer_uid(http_request: Optional[Request]) -> Optional[str]:
-    """Who asks for a list that needs no sign-in, so that authors get their own apps complete.
-
-    Anyone may read these lists, so a missing, expired or unverifiable token means nobody and is never an error.
-    """
-    authorization = http_request.headers.get('authorization') if http_request else None
-    if not authorization:
-        return None
-    try:
-        return auth.verify_token(authorization.removeprefix('Bearer '), request=http_request)
-    except Exception:  # A crafted token can also break the parser itself.
-        return None
-
-
-@router.get('/v1/apps', tags=['v1'], response_model=List[AppBaseModel])
-def get_apps(
-    uid: str = Depends(auth.get_current_user_uid),
-    include_reviews: bool = True,
-    http_request: Request = None,  # pyright: ignore[reportArgumentType]  # FastAPI injects Request; direct callers omit it
-):
-    apps = get_available_apps(uid, include_reviews=include_reviews)
-    return _project_payment_links([app_list_item(app, uid) for app in apps], http_request, uid)
-
-
-@router.get('/v1/apps/enabled', tags=['v1'], response_model=List[str])
-def get_user_enabled_apps(uid: str = Depends(auth.get_current_user_uid)):
-    """Returns the list of app IDs the user has enabled/installed."""
-    return get_enabled_apps(uid)
-
-
-@router.get('/v2/apps', tags=['v2'], response_model=AppCatalogResponse)
-def get_apps_v2(
-    capability: str | None = Query(default=None, description='Filter by capability id'),
-    category: str | None = Query(default=None, description='Filter by category id'),
-    offset: int = Query(default=0, ge=0),
-    limit: int = Query(default=20, ge=1, le=100),
-    include_reviews: bool = Query(default=False),
-    http_request: Request = None,  # pyright: ignore[reportArgumentType]  # FastAPI injects Request; direct callers omit it
-):
-    """Public omi apps, paginated by capability groups.
-
-    Notes:
-    - Uses approved public apps only (no private/tester apps).
-    - Groups: Popular, Integrations, Chat Assistants, Summary Apps, Realtime Notifications.
-    - Popular section is shown first.
-    - Always excludes persona type apps.
-    """
-
-    viewer_uid = _public_list_viewer_uid(http_request)
-    capabilities = get_capabilities_list()
-
-    # Fetch and filter approved public apps
-    apps = get_approved_available_apps(include_reviews=include_reviews)
-    approved_apps = [a for a in apps if a.approved and (a.private is None or not a.private)]
-    # Always exclude persona type apps
-    approved_apps = [a for a in approved_apps if not a.is_a_persona()]
-
-    # Capability-specific response
-    if capability:
-        filtered_apps = filter_apps_by_capability(approved_apps, capability)
-        sorted_apps = sort_apps_by_installs(filtered_apps)
-        page = paginate_apps(sorted_apps, offset, limit)
-
-        res = {
-            'data': [app_list_item(app, viewer_uid) for app in page],
-            'pagination': build_pagination_metadata(len(sorted_apps), offset, limit, capability),
-            'capability': {
-                'id': capability,
-                'title': next(
-                    (c['title'] for c in capabilities if c['id'] == capability), capability.title().replace('_', ' ')
-                ),
-            },
-        }
-        return res
-
-    if category:
-        filtered_apps = [app for app in approved_apps if app.category == category]
-        sorted_apps = sort_apps_by_installs(filtered_apps)
-        page = paginate_apps(sorted_apps, offset, limit)
-        categories = _get_categories()
-
-        res = {
-            'data': [app_list_item(app, viewer_uid) for app in page],
-            'pagination': build_pagination_metadata(len(sorted_apps), offset, limit, category),
-            'category': {
-                'id': category,
-                'title': next(
-                    (c['title'] for c in categories if c['id'] == category), category.title().replace('-', ' ')
-                ),
-            },
-        }
-        return res
-
-    # Grouped response by capability
-    grouped_apps = group_apps_by_capability(approved_apps, capabilities)
-    groups = build_capability_groups_response(grouped_apps, capabilities, offset, limit, viewer_uid)
-
-    res = {
-        'groups': groups,
-        'meta': {
-            'capabilities': capabilities,
-            'groupCount': len(groups),
-            'limit': limit,
-            'offset': offset,
-        },
-    }
-    return res
-
-
-@router.get('/v2/apps/capability/{capability_id}/grouped', tags=['v2'], response_model=AppCatalogResponse)
-def get_capability_apps_grouped_by_category(
-    capability_id: str,
-    include_reviews: bool = Query(default=True),
-    http_request: Request = None,  # pyright: ignore[reportArgumentType]  # FastAPI injects Request; direct callers omit it
-):
-    """Get all apps for a specific capability, grouped by master category.
-
-    Returns apps grouped into master categories like:
-    - For chat: Personality Clones, Productivity & Lifestyle, Social & Entertainment
-    - For others: Productivity & Tools, Personal & Lifestyle, Social & Entertainment
-    """
-
-    viewer_uid = _public_list_viewer_uid(http_request)
-    capabilities = get_capabilities_list()
-
-    # Fetch and filter approved public apps
-    apps = get_approved_available_apps(include_reviews=include_reviews)
-    approved_apps = [a for a in apps if a.approved and (a.private is None or not a.private)]
-    # Always exclude persona type apps
-    approved_apps = [a for a in approved_apps if not a.is_a_persona()]
-
-    # Filter apps by capability
-    filtered_apps = filter_apps_by_capability(approved_apps, capability_id)
-
-    # Group filtered apps by master category
-    grouped_apps = group_capability_apps_by_category(filtered_apps, capability_id)
-    groups = build_capability_category_groups_response(grouped_apps, capability_id, viewer_uid)
-
-    res = {
-        'groups': groups,
-        'capability': {
-            'id': capability_id,
-            'title': next(
-                (c['title'] for c in capabilities if c['id'] == capability_id),
-                capability_id.title().replace('_', ' '),
-            ),
-        },
-        'meta': {
-            'totalApps': len(filtered_apps),
-            'groupCount': len(groups),
-        },
-    }
-    return res
-
-
-def _raw_app_matches_search_text(app: Mapping[str, object], query: str) -> bool:
-    """Whether an unhydrated app record matches a lowercased search query.
-
-    Name *or* description — the contract the `q` parameter documents, and the same fields the
-    clients' offline fallback ranks over (desktop `appRanking.ts`). Matching the name alone made
-    the remote endpoint strictly narrower than that fallback: an app found offline by a word in
-    its description returned "No apps found" once the endpoint answered.
-
-    This runs before install/review enrichment and Pydantic construction so a selective query pays
-    those costs only for its matches. Type guards preserve the poison-record contract: malformed
-    legacy fields cannot crash search and will still be rejected by `App` if another field matches.
-    """
-    name = app.get('name')
-    description = app.get('description')
-    return (isinstance(name, str) and query in name.lower()) or (
-        isinstance(description, str) and query in description.lower()
-    )
-
-
-def _name_match_tier(app: App, query: str) -> int:
-    """Relevance tier for a search hit: 0 exact name, 1 name prefix, 2 matched elsewhere.
-
-    Mirrors `nameMatchTier` in the desktop client so both orderings agree.
-    """
-    name = app.name.lower()
-    if name == query:
-        return 0
-    if name.startswith(query):
-        return 1
-    return 2
-
-
-@router.get('/v2/apps/search', tags=['v2'], response_model=AppSearchResponse)
-def search_apps(
-    q: str | None = Query(default=None, description='Search query for app name or description'),
-    category: str | None = Query(default=None, description='Filter by category id'),
-    rating: float | None = Query(default=None, ge=0, le=5, description='Minimum rating filter'),
-    capability: str | None = Query(default=None, description='Filter by capability id'),
-    sort: str | None = Query(
-        default=None, description='Sort order: installs, rating_asc, rating_desc, name_asc, name_desc'
-    ),
-    my_apps: bool | None = Query(default=None, description='Filter to show only user\'s apps'),
-    installed_apps: bool | None = Query(default=None, description='Filter to show only installed/enabled apps'),
-    offset: int = Query(default=0, ge=0),
-    limit: int = Query(default=20, ge=1, le=100),
-    uid: str = Depends(auth.get_current_user_uid),
-):
-    """Search and filter apps with pagination.
-
-    Returns a flat list of apps matching the search and filter criteria.
-    """
-
-    search_query = q.strip().lower() if q and q.strip() else None
-
-    enabled_app_ids = None
-    if installed_apps:
-        enabled_app_ids = list(get_enabled_apps(uid))
-
-    apps_data = search_apps_db(
-        uid=uid,
-        category=category,
-        capability=capability,
-        my_apps=my_apps or False,
-        installed_apps=installed_apps or False,
-        enabled_app_ids=enabled_app_ids,
-    )
-    if installed_apps or my_apps:
-        apps_data = active_app_creator_records(apps_data)
-    user_enabled = set(get_enabled_apps(uid))
-
-    # Drop any malformed record missing an id before enrichment: id drives the installs/reviews/
-    # enabled lookups below and the pre-loop app_ids list, so a missing id would KeyError before the
-    # per-record ValidationError guard can catch it.
-    valid_apps_data = [a for a in apps_data if a.get('id')]
-    skipped_no_id = len(apps_data) - len(valid_apps_data)
-    if skipped_no_id:
-        logger.warning("Skipping %d malformed app record(s) without an id in search results", skipped_no_id)
-    apps_data = valid_apps_data
-
-    # The catalog read is shared and cached, but installs/reviews are separate Redis MGETs and
-    # App construction validates every record. Apply the query to the cheap cached projection
-    # first so each keystroke enriches only records it can return, without changing substring
-    # matching or ranking semantics.
-    if search_query:
-        apps_data = [app for app in apps_data if _raw_app_matches_search_text(app, search_query)]
-
-    app_ids = [app['id'] for app in apps_data]
-    apps_installs = get_apps_installs_count(app_ids)
-    apps_reviews = get_apps_reviews(app_ids)
-
-    apps = []
-
-    for app_dict in apps_data:
-        app_dict['enabled'] = app_dict['id'] in user_enabled
-        app_dict['rejected'] = app_dict.get('approved') is False
-        app_dict['installs'] = apps_installs.get(app_dict['id'], 0)
-
-        # Calculate average from reviews
-        reviews = apps_reviews.get(app_dict['id'], {})
-        scores = [_clamp_review_score(x['score']) for x in reviews.values()]
-        app_dict['rating_avg'] = sum(scores) / len(scores) if scores else None
-        app_dict['rating_count'] = len(scores)
-
-        # Skip a malformed/legacy app document rather than 500 the whole search page.
-        try:
-            apps.append(App(**app_dict))
-        except ValidationError as e:
-            logger.warning(
-                "Skipping malformed app %s in search results: %s",
-                app_dict.get('id'),
-                [err['loc'][0] for err in e.errors() if err.get('loc')],
-            )
-
-    if not installed_apps and not my_apps:
-        # Recheck before counting or paginating so stale matches cannot affect totals.
-        apps = current_public_apps(apps, uid)
-        if search_query:
-            apps = [app for app in apps if _raw_app_matches_search_text(app.to_reduced_dict(), search_query)]
-        if category:
-            apps = [app for app in apps if app.category == category]
-        if capability:
-            apps = [app for app in apps if capability in (app.capabilities or [])]
-
-    # Persona apps are hidden from browse/search — they are private chat identities, not catalog
-    # listings. The one exception is the installed-apps read: the mobile chat picker loads the
-    # user's installed apps from this endpoint, and a persona the user already enabled must
-    # reappear there after restart/refresh or the picker silently loses it.
-    if installed_apps:
-        filtered_apps = apps
-    else:
-        filtered_apps = [app for app in apps if not app.is_a_persona()]
-
-    # Apply rating filter
-    if rating is not None:
-        filtered_apps = [app for app in filtered_apps if (app.rating_avg or 0) >= rating]
-
-    # Apply sorting
-    if sort == 'rating_desc':
-        filtered_apps = sorted(filtered_apps, key=lambda a: (a.rating_avg or 0), reverse=True)
-    elif sort == 'rating_asc':
-        filtered_apps = sorted(filtered_apps, key=lambda a: (a.rating_avg or 0))
-    elif sort == 'name_asc':
-        filtered_apps = sorted(filtered_apps, key=lambda a: a.name.lower())
-    elif sort == 'name_desc':
-        filtered_apps = sorted(filtered_apps, key=lambda a: a.name.lower(), reverse=True)
-    elif sort == 'installs_desc':
-        filtered_apps = sorted(filtered_apps, key=lambda a: (a.installs or 0), reverse=True)
-    else:
-        # sort by installs when searching, otherwise by name
-        if search_query:
-            # Name matches rank above description-only matches before popularity: results are
-            # paginated, so an exact-name app must not be pushed off page 1 by a more-installed
-            # app that only mentions the query in its description.
-            filtered_apps = sorted(filtered_apps, key=lambda a: (_name_match_tier(a, search_query), -(a.installs or 0)))
-        else:
-            filtered_apps = sorted(filtered_apps, key=lambda a: a.name.lower())
-
-    # Paginate results
-    total = len(filtered_apps)
-    page = paginate_apps(filtered_apps, offset, limit)
-
-    return {
-        'data': [app_list_item(app, uid) for app in page],
-        'pagination': build_pagination_metadata(total, offset, limit),
-        'filters': {
-            'query': q,
-            'category': category,
-            'rating': rating,
-            'capability': capability,
-            'sort': sort or 'name',
-            'my_apps': my_apps,
-            'installed_apps': installed_apps,
-        },
-    }
-
-
-@router.get('/v1/approved-apps', tags=['v1'], response_model=List[AppBaseModel])
-def get_approved_apps(
-    include_reviews: bool = False,
-    http_request: Request = None,  # pyright: ignore[reportArgumentType]  # FastAPI injects Request; direct callers omit it
-):
-    viewer_uid = _public_list_viewer_uid(http_request)
-    apps = get_approved_available_apps(include_reviews=include_reviews)
-    # Always exclude persona type apps
-    filtered_apps = [app for app in apps if not app.is_a_persona()]
-    return _project_payment_links([app_list_item(app, viewer_uid) for app in filtered_apps], http_request, None)
-
-
-@router.get('/v1/apps/popular', tags=['v1'], response_model=List[AppBaseModel])
-def get_popular_apps_endpoint(
-    uid: str = Depends(auth.get_current_user_uid),
-    http_request: Request = None,  # pyright: ignore[reportArgumentType]  # FastAPI injects Request; direct callers omit it
-):
-    apps = get_popular_apps()
-    # Always exclude persona type apps
-    filtered_apps = [app for app in apps if not app.is_a_persona()]
-    return _project_payment_links([app_list_item(app, uid) for app in filtered_apps], http_request, uid)
 
 
 def _author_name(user: dict) -> str:
@@ -1369,13 +841,6 @@ def _persona_sources_view(persona: dict) -> PersonaSources:
     )
 
 
-@router.get('/v1/apps/persona-sources', tags=['v1'], response_model=List[PersonaSources])
-def get_persona_sources(uid: str = Depends(auth.get_current_user_uid)):
-    """The owner's personas that Omi builds from their data, and what each may use."""
-    personas = {p['id']: p for p in [*get_omi_persona_apps_by_uid_db(uid), *get_personas_by_uid_db(uid)]}
-    return [_persona_sources_view(persona) for persona in personas.values() if built_from_omi(persona)]
-
-
 @router.put('/v1/apps/{app_id}/persona-sources', tags=['v1'], response_model=PersonaSources)
 def set_persona_sources(
     app_id: str,
@@ -1395,19 +860,6 @@ def set_persona_sources(
     # This route is already limited, and answering again here is how an owner retries.
     _start_rebuild(persona, {})
     return _persona_sources_view(persona)
-
-
-@router.get('/v1/personas', tags=['v1'], response_model=App)
-def get_persona_details(uid: str = Depends(auth.get_current_user_uid)):
-    app = get_persona_by_uid(uid)
-    # print(app)
-    app = _safe_app_from_dict(app)
-    if not app:
-        raise HTTPException(status_code=404, detail='Persona not found')
-    if app.uid != uid:
-        raise HTTPException(status_code=404, detail='Persona not found')
-
-    return app
 
 
 @router.post('/v1/user/persona', tags=['v1'], response_model=App)
@@ -1591,22 +1043,6 @@ def refresh_app_manifest(app_id: str, uid: str = Depends(auth.get_current_user_u
     return {'status': 'ok', 'tools_count': len(update_dict.get('chat_tools', []))}
 
 
-@router.delete('/v1/apps/{app_id}', tags=['v1'], response_model=AppMutationResponse)
-def delete_app(app_id: str, uid: str = Depends(auth.get_current_user_uid)):
-    app = get_available_app_by_id(app_id, uid)
-    if not app:
-        raise HTTPException(status_code=404, detail='App not found')
-    if app['uid'] != uid:
-        raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
-    delete_app_from_db(app_id)
-    if app['approved']:
-        invalidate_approved_apps_cache()
-    if app.get('is_popular'):
-        invalidate_popular_apps_cache()
-    delete_app_cache_by_id(app_id)
-    return {'status': 'ok'}
-
-
 @router.get('/v1/apps/{app_id}', tags=['v1'], response_model=App)
 def get_app_details(
     app_id: str,
@@ -1702,28 +1138,6 @@ def issue_zapier_connection(app_id: str, request: Request):
     if not consumed:
         raise HTTPException(status_code=401, detail='Zapier setup credential was already used')
     return JSONResponse({'token': opaque_connection_token(uid)}, headers={'Cache-Control': 'no-store'})
-
-
-@router.get('/v1/app-categories', tags=['v1'], response_model=List[AppSelectOption])
-def get_app_categories():
-    return [
-        {'title': 'Conversation Analysis', 'id': 'conversation-analysis'},
-        {'title': 'Personality Clone', 'id': 'personality-emulation'},
-        {'title': 'Health', 'id': 'health-and-wellness'},
-        {'title': 'Education', 'id': 'education-and-learning'},
-        {'title': 'Communication', 'id': 'communication-improvement'},
-        {'title': 'Emotional Support', 'id': 'emotional-and-mental-support'},
-        {'title': 'Productivity', 'id': 'productivity-and-organization'},
-        {'title': 'Entertainment', 'id': 'entertainment-and-fun'},
-        {'title': 'Financial', 'id': 'financial'},
-        {'title': 'Travel', 'id': 'travel-and-exploration'},
-        {'title': 'Safety', 'id': 'safety-and-security'},
-        {'title': 'Shopping', 'id': 'shopping-and-commerce'},
-        {'title': 'Social', 'id': 'social-and-relationships'},
-        {'title': 'News', 'id': 'news-and-information'},
-        {'title': 'Utilities', 'id': 'utilities-and-tools'},
-        {'title': 'Other', 'id': 'other'},
-    ]
 
 
 @router.post('/v1/apps/review', tags=['v1'], response_model=AppMutationResponse)
@@ -1842,32 +1256,6 @@ def reply_to_review(app_id: str, data: ReplyToReviewRequest, uid: str = Depends(
     return {'status': 'ok'}
 
 
-def _resolve_optional_viewer_uid(http_request: Optional[Request]) -> Optional[str]:
-    if http_request is None:
-        return None
-    authorization = http_request.headers.get('authorization')
-    if not authorization:
-        return None
-    return auth.get_current_user_uid_readonly(authorization=authorization, request=http_request)
-
-
-@router.get('/v1/apps/{app_id}/reviews', tags=['v1'], response_model=List[AppReview])
-def app_reviews(
-    app_id: str,
-    http_request: Request = None,  # pyright: ignore[reportArgumentType]  # FastAPI injects Request; direct callers omit it
-):
-    viewer_uid = _resolve_optional_viewer_uid(http_request)
-    app = get_app_by_id_db(app_id)
-    if not app or is_app_creator_deletion_blocked(app):
-        return []
-    is_owner = viewer_uid is not None and app.get('uid') == viewer_uid
-    if not is_owner and (app.get('private') or not app.get('approved')):
-        return []
-    reviews = get_app_reviews(app_id)
-    reviews = [details for details in reviews.values() if details.get('review')]
-    return reviews_for_viewer(reviews, app_id=app_id, app_owner_uid=app.get('uid'), viewer_uid=viewer_uid)
-
-
 @router.patch('/v1/apps/{app_id}/change-visibility', tags=['v1'], response_model=AppMutationResponse)
 def change_app_visibility(
     app_id: str,
@@ -1908,92 +1296,6 @@ def change_app_visibility(
         invalidate_popular_apps_cache()
     delete_app_cache_by_id(app_id)
     return {'status': 'ok'}
-
-
-@router.get('/v1/app/proactive-notification-scopes', tags=['v1'], response_model=List[AppSelectOption])
-def get_notification_scopes():
-    return [
-        {'title': 'User Name', 'id': 'user_name'},
-        {'title': 'User Memories', 'id': 'user_facts'},
-        {'title': 'User Conversations', 'id': 'user_context'},
-        {'title': 'User Chat', 'id': 'user_chat'},
-    ]
-
-
-@router.get('/v1/app-capabilities', tags=['v1'], response_model=List[AppCapabilityResponse])
-def get_app_capabilities():
-    return [
-        {'title': 'Chat', 'id': 'chat'},
-        {'title': 'Conversations', 'id': 'memories'},
-        {
-            'title': 'External Integration',
-            'id': 'external_integration',
-            'triggers': [
-                {'title': 'Audio Bytes', 'id': 'audio_bytes'},
-                {'title': 'Conversation Creation', 'id': 'memory_creation'},
-                {'title': 'Transcript Processed', 'id': 'transcript_processed'},
-            ],
-            'actions': [
-                {
-                    'title': 'Create conversations',
-                    'id': 'create_conversation',
-                    'doc_url': 'https://docs.omi.me/doc/developer/apps/Import',
-                    'description': 'Extend user conversations by making a POST request to the OMI System.',
-                },
-                {
-                    'title': 'Create memories',
-                    'id': 'create_facts',
-                    'doc_url': 'https://docs.omi.me/doc/developer/apps/Import',
-                    'description': 'Create new memories for the user through the OMI System.',
-                },
-                {
-                    'title': 'Read conversations',
-                    'id': 'read_conversations',
-                    'doc_url': 'https://docs.omi.me/doc/developer/apps/Import',
-                    'description': 'Access and read all user conversations through the OMI System. This gives the app access to all conversation history.',
-                },
-                {
-                    'title': 'Read memories',
-                    'id': 'read_memories',
-                    'doc_url': 'https://docs.omi.me/doc/developer/apps/Import',
-                    'description': 'Access and read all user memories through the OMI System. This gives the app access to all stored memories.',
-                },
-                {
-                    'title': 'Read tasks',
-                    'id': 'read_tasks',
-                    'doc_url': 'https://docs.omi.me/doc/developer/apps/Import',
-                    'description': 'Access and read all user tasks (to-dos) through the OMI System. This gives the app access to all stored tasks.',
-                },
-            ],
-        },
-        {
-            'title': 'Notification',
-            'id': 'proactive_notification',
-            'scopes': [
-                {'title': 'User Name', 'id': 'user_name'},
-                {'title': 'User Facts', 'id': 'user_facts'},
-                {'title': 'User Conversations', 'id': 'user_context'},
-                {'title': 'User Chat', 'id': 'user_chat'},
-            ],
-        },
-    ]
-
-
-# @deprecated
-@router.get('/v1/app/payment-plans', tags=['v1'], response_model=List[AppSelectOption])
-def get_payment_plans_v1():
-    return [
-        {'title': 'Monthly Recurring', 'id': 'monthly_recurring'},
-    ]
-
-
-@router.get('/v1/app/plans', tags=['v1'], response_model=List[AppSelectOption])
-def get_payment_plans(uid: str = Depends(auth.get_current_user_uid)):
-    if not uid or len(uid) == 0 or not is_permit_payment_plan_get(uid):
-        return []
-    return [
-        {'title': 'Monthly Recurring', 'id': 'monthly_recurring'},
-    ]
 
 
 _MAX_GENERATION_NAME_CHARS = 512
@@ -2721,58 +2023,6 @@ async def mcp_oauth_callback(code: str, state: str):
     """)
 
 
-@router.post('/v1/apps/{app_id}/mcp/authorize', tags=['v1'], response_model=McpAuthorizeResponse)
-async def authorize_mcp_server(app_id: str, uid: str = Depends(auth.get_current_user_uid)):
-    """Issue fresh OAuth authorization for an existing MCP server registration.
-
-    Authorization state is single-use and expires, so retrying a connection needs a new
-    state and PKCE pair for the same registration rather than the original URL. Only the
-    stored code verifier changes; an earlier URL then fails its token exchange.
-    """
-    app_data = await run_blocking(db_executor, get_app_by_id_db, app_id)
-    if not app_data or await run_blocking(db_executor, is_app_creator_deletion_blocked, app_data):
-        raise HTTPException(status_code=404, detail='App not found')
-    if app_data.get('uid') != uid:
-        raise HTTPException(status_code=403, detail='Not authorized')
-    ext = app_data.get('external_integration') or {}
-    tokens = ext.get('mcp_oauth_tokens') or {}
-    server_url = ext.get('mcp_server_url') or tokens.get('registered_server_url')
-    if app_data.get('has_draft'):
-        candidate = await run_blocking(db_executor, resolve_marketplace_app, app_data, True)
-        if not candidate or (candidate.get('external_integration') or {}).get('mcp_server_url') != server_url:
-            raise HTTPException(status_code=409, detail='Approve the server change before signing in')
-    if not server_url or not tokens.get('client_id') or not tokens.get('redirect_uri'):
-        raise HTTPException(status_code=422, detail='App is not an OAuth MCP server app')
-
-    try:
-        oauth_meta = await discover_oauth_metadata(server_url, uid=uid)
-    except (DeliveryBlocked, DeliveryCheckUnavailable):
-        raise HTTPException(status_code=503, detail=_MCP_UNAVAILABLE) from None
-    if not oauth_meta or not oauth_meta.get('authorization_endpoint'):
-        raise HTTPException(status_code=502, detail='MCP server authorization is unavailable')
-    try:
-        state = await run_blocking(db_executor, create_mcp_oauth_state, app_id, uid)
-    except Exception as e:
-        logger.error(f'[MCP OAuth] Failed to store state in Redis: {type(e).__name__}')
-        raise HTTPException(status_code=500, detail='Failed to initialize OAuth flow')
-    code_verifier, code_challenge = generate_pkce_pair()
-    # Only the verifier changes: the app record read above may be stale by now (a callback
-    # can save tokens while discovery runs), so never write the token map back from it.
-    saved_verifier = await run_blocking(db_executor, set_mcp_code_verifier, app_id, code_verifier)
-    if saved_verifier is False:
-        raise HTTPException(status_code=404, detail='App not found')
-    await run_blocking(db_executor, delete_app_cache_by_id, app_id)
-    auth_url = build_authorization_url(
-        oauth_meta['authorization_endpoint'],
-        tokens['client_id'],
-        tokens['redirect_uri'],
-        state,
-        scopes=oauth_meta.get('scopes_supported'),
-        code_challenge=code_challenge,
-    )
-    return {'auth_url': auth_url}
-
-
 @router.post('/v1/apps/{app_id}/mcp/refresh', tags=['v1'], response_model=McpRefreshToolsResponse)
 async def refresh_mcp_tools(app_id: str, uid: str = Depends(auth.get_current_user_uid)):
     """Re-discover tools from an MCP server and update the app."""
@@ -2904,189 +2154,6 @@ async def refresh_mcp_tools(app_id: str, uid: str = Depends(auth.get_current_use
     return {'tools_count': len(tools), 'tool_names': [t.name for t in tools]}
 
 
-# ******************************************************
-# **************** ENABLE/DISABLE APPS *****************
-# ******************************************************
-
-
-def _setup_completed_from_response(res: httpx.Response) -> bool:
-    """Read `is_setup_completed` from a third-party setup_completed_url response.
-
-    The body is developer-controlled, so it may be non-JSON or a JSON scalar/array
-    rather than the documented object. Anything that is not an object carrying a
-    truthy `is_setup_completed` means setup is not completed.
-    """
-    try:
-        payload: object = res.json()
-    except ValueError:
-        return False
-    return isinstance(payload, dict) and bool(payload.get('is_setup_completed', False))
-
-
-def _disabled_app_install_detail(app: App, uid: str) -> str:
-    """Explain a blocked install truthfully.
-
-    The previous copy claimed a live connectivity problem and that the developer
-    had been notified. Neither is checked here: `disabled` is a stored flag set
-    up to months earlier, and the notification went out then. Owners chased
-    their own healthy servers looking for a request that is never sent.
-    """
-    when = f' on {app.disabled_at[:10]}' if app.disabled_at else ''
-    if app.uid == uid:
-        cause = f' Last error: {app.disabled_error}.' if app.disabled_error else ''
-        return (
-            f'This app was automatically disabled{when} after its webhook endpoint failed for 72 hours.'
-            f'{cause} Fix the endpoint, then press Re-enable on the app page.'
-        )
-    return f'This app was disabled{when} because its endpoint stopped responding. Its developer has to re-enable it.'
-
-
-@router.post('/v1/apps/enable', response_model=AppMutationResponse)
-async def enable_app_endpoint(app_id: str, request: Request, uid: str = Depends(auth.get_current_user_uid)):
-    app = await run_blocking(db_executor, get_available_app_by_id, app_id, uid, fresh=True)
-    app = _safe_app_from_dict(app)
-    if not app:
-        logger.warning('app_install_failure class=missing_app')
-        raise HTTPException(status_code=404, detail='App not found')
-    if app.disabled:
-        logger.warning('app_install_failure class=disabled')
-        raise HTTPException(status_code=400, detail=_disabled_app_install_detail(app, uid))
-    if app.private is not None:
-        if app.private and app.uid != uid and not await run_blocking(db_executor, is_tester, uid):
-            logger.warning('app_install_failure class=private_access')
-            raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
-    # Check payment status
-    if app.is_paid and not await run_blocking(db_executor, get_is_user_paid_app, app.id, uid):
-        logger.warning('app_install_failure class=payment_required')
-        raise HTTPException(
-            status_code=403,
-            detail='This app requires a paid subscription. Complete the purchase on the app page, then try again.',
-        )
-    if app.works_externally():
-        if app.external_integration is None:
-            logger.warning('app_install_failure class=setup_configuration')
-            raise HTTPException(
-                status_code=422,
-                detail='This app is missing its integration setup configuration. Contact its developer.',
-            )
-        if app.external_integration.setup_completed_url:
-            client = get_pinned_delivery_client()
-            setup_url = app.external_integration.setup_completed_url
-            try:
-                transport = plugin_transport(app.id)
-                setup_url = (
-                    transport.setup_url(setup_url, uid, 'status')
-                    if transport
-                    else replace_query_params(setup_url, uid=uid)
-                )
-            except ValueError:
-                raise HTTPException(
-                    status_code=503, detail='This app connection is not configured correctly. Please try later.'
-                )
-            # Developer-controlled URL: validate and pin it exactly like the OAuth setup check.
-            # Resolve once, reject private/loopback/reserved targets, then connect to the resolved
-            # IP while presenting the original Host/SNI, so a DNS record swapped between check and
-            # connect (SSRF / DNS rebinding) cannot redirect this probe at an internal service.
-            # Pinned URLs run on the non-pooling client: a pooled keep-alive connection keyed by
-            # the resolved IP could be reused for another setup hostname resolving to the same IP
-            # and skip that hostname's TLS certificate verification.
-            try:
-                pinned_targets = await run_blocking(db_executor, safe_request_targets, setup_url)
-            except UnsafeWebhookURLError:
-                logger.warning('app_install_failure class=setup_configuration')
-                raise HTTPException(
-                    status_code=422,
-                    detail='This app has an invalid setup endpoint. Contact its developer.',
-                )
-            res = None
-            for pinned_url, pin_kwargs in pinned_targets:
-                try:
-                    async with get_webhook_semaphore():
-                        await check_delivery(uid, event_type='app_setup')
-                        res = await client.get(
-                            pinned_url,
-                            headers=pin_kwargs['headers'],
-                            extensions=pin_kwargs['extensions'],
-                            follow_redirects=False,
-                        )
-                    break
-                except (DeliveryBlocked, DeliveryCheckUnavailable):
-                    raise HTTPException(
-                        status_code=503, detail='App setup is temporarily unavailable. Please try again shortly.'
-                    ) from None
-                except (UnsafeWebhookURLError, httpx.InvalidURL):
-                    # InvalidURL: a malformed developer URL that survived pinning (e.g. illegal
-                    # characters in the path) must not 500 — it is an app misconfiguration,
-                    # and no resolved address can fix the path. UnsafeWebhookURLError from the
-                    # request stack keeps the same invalid-configuration mapping.
-                    logger.warning('app_install_failure class=setup_configuration')
-                    raise HTTPException(
-                        status_code=422,
-                        detail='This app has an invalid setup endpoint. Contact its developer.',
-                    )
-                except httpx.RequestError as exc:
-                    # Multi-A / dual-stack hostnames: try every safe resolved address
-                    # before reporting the setup service unavailable, matching
-                    # HTTPX's normal address fallback that pinning replaced.
-                    logger.info(
-                        f'app setup probe: pinned address unreachable reason={type(exc).__name__}; '
-                        'trying next resolved address'
-                    )
-                    res = None
-                    continue
-            if res is None:
-                logger.warning('app_install_failure class=setup_unavailable')
-                raise HTTPException(
-                    status_code=503,
-                    detail='Unable to verify app setup. Try again, or contact the app developer if this continues.',
-                )
-            if res.status_code != 200:
-                logger.warning(f'app_install_failure class=setup_unavailable status={res.status_code}')
-                raise HTTPException(
-                    status_code=503,
-                    detail='Unable to verify app setup. Try again, or contact the app developer if this continues.',
-                )
-            if not _setup_completed_from_response(res):
-                logger.warning('app_install_failure class=setup_incomplete')
-                integration = app.external_integration
-                has_setup_ui = bool(
-                    integration and (integration.auth_steps or integration.setup_instructions_file_path)
-                )
-                raise HTTPException(
-                    status_code=400,
-                    detail=(
-                        'App setup is not completed. Open the app setup instructions and connect the '
-                        'required account, then try again.'
-                        if has_setup_ui
-                        else 'App setup is not completed. Finish the setup on the developer side, then try again.'
-                    ),
-                )
-
-    counted = bool(
-        app.approved and not app.private and app.uid != uid and not await run_blocking(db_executor, is_tester, uid)
-    )
-    access = requested_access(app.model_dump(mode='json'))
-    review = request.headers.get('X-App-Access-Review')
-    if review is not None and review != json.dumps(sorted(access)):
-        raise HTTPException(status_code=409, detail='App access changed. Reopen the app and try again.')
-    saved = await run_blocking(db_executor, enable_app, uid, app_id, counted, access, review is not None)
-    if review is not None and not saved:
-        raise HTTPException(status_code=409, detail='App is no longer installed.')
-    record_product_event('app_enabled', request=request, op='enable')
-    return {'status': 'ok'}
-
-
-@router.post('/v1/apps/disable', response_model=AppMutationResponse)
-def disable_app_endpoint(app_id: str, request: Request, uid: str = Depends(auth.get_current_user_uid)):
-    # Allow users to always disable apps they have installed, even if the app
-    # was made private after installation (see issue #4886).
-    if disable_app(uid, app_id):
-        record_product_event('app_enabled', request=request, op='disable')
-        return {'status': 'ok'}
-
-    raise HTTPException(status_code=404, detail='App not found')
-
-
 # Team endpoints.
 
 
@@ -3126,13 +2193,6 @@ def remove_app_access_tester(data: TesterAccessRequest, secret_key: str = Header
         raise HTTPException(status_code=422, detail='app_id is required')
     remove_app_access_for_tester(data.app_id, data.uid)
     return {'status': 'ok'}
-
-
-@router.get('/v1/apps/tester/check', tags=['v1'], response_model=AppTesterCheckResponse)
-def check_is_tester(uid: str = Depends(auth.get_current_user_uid)):
-    if is_tester(uid):
-        return {'is_tester': True}
-    return {'is_tester': False}
 
 
 @router.get('/v1/apps/public/unapproved', tags=['v1'], response_model=List[UnapprovedPublicAppResponse])
@@ -3294,93 +2354,3 @@ def get_personas(persona_id: str, secret_key: str = Header(...)):
     if not personas:
         raise HTTPException(status_code=404, detail='Persona not found')
     return [redact_app_credentials(persona) for persona in personas]
-
-
-@router.post('/v1/apps/{app_id}/keys', tags=['v1'], response_model=AppApiKeyResponse)
-def create_api_key_for_app(app_id: str, uid: str = Depends(auth.get_current_user_uid)):
-    app = get_available_app_by_id(app_id, uid)
-    if not app:
-        raise HTTPException(status_code=404, detail='App not found')
-
-    if app.get('uid') != uid:
-        raise HTTPException(status_code=403, detail='You are not authorized to create API keys for this app')
-
-    key, hashed_key, label = generate_api_key()
-
-    data = {'id': str(ULID()), 'hashed': hashed_key, 'label': label, 'created_at': datetime.now(timezone.utc)}
-    create_api_key_db(app_id, data)
-
-    # Return both the raw key (for one-time display to user) and the stored data
-    return {'id': data['id'], 'secret': key, 'label': label, 'created_at': data['created_at']}  # with sk_
-
-
-@router.get('/v1/apps/{app_id}/keys', tags=['v1'], response_model=List[AppApiKeyResponse])
-def list_api_keys(app_id: str, uid: str = Depends(auth.get_current_user_uid)):
-    app = get_available_app_by_id(app_id, uid)
-    if not app:
-        raise HTTPException(status_code=404, detail='App not found')
-
-    if app.get('uid') != uid:
-        raise HTTPException(status_code=403, detail='You are not authorized to view API keys for this app')
-
-    keys = list_api_keys_db(app_id)
-    return keys
-
-
-@router.delete('/v1/apps/{app_id}/keys/{key_id}', tags=['v1'], response_model=AppStatusMessageResponse)
-def delete_api_key(app_id: str, key_id: str, uid: str = Depends(auth.get_current_user_uid)):
-    app = get_available_app_by_id(app_id, uid)
-    if not app:
-        raise HTTPException(status_code=404, detail='App not found')
-
-    if app.get('uid') != uid:
-        raise HTTPException(status_code=403, detail='You are not authorized to delete API keys for this app')
-
-    if not delete_api_key_db(app_id, key_id):
-        # The client shows "API key revoked successfully" for any 2xx, so a delete that
-        # removed nothing must not be reported as a confirmed revocation.
-        raise HTTPException(status_code=404, detail='API key not found')
-
-    return {'status': 'ok', 'message': 'API key deleted'}
-
-
-# ******************************************************
-# ******** CONVERSATION SUMMARY APP IDS ****************
-# ******************************************************
-
-
-@router.get('/v1/summary-app-ids', tags=['v1'], response_model=ConversationSummaryAppIdsResponse)
-def get_summary_app_ids(secret_key: str = Header(...)):
-    """Get all conversation summary app IDs from Redis"""
-    if not has_valid_admin_key(secret_key):
-        raise HTTPException(status_code=403, detail='Forbidden')
-
-    app_ids = get_conversation_summary_app_ids()
-    logger.info(app_ids)
-    return {'app_ids': app_ids or []}
-
-
-@router.post('/v1/summary-app-ids/{app_id}', tags=['v1'], response_model=AppStatusMessageResponse)
-def add_summary_app_id(app_id: str, secret_key: str = Header(...)):
-    """Add an app ID to the conversation summary apps list"""
-    if not has_valid_admin_key(secret_key):
-        raise HTTPException(status_code=403, detail='Forbidden')
-
-    success = add_conversation_summary_app_id(app_id)
-    if success:
-        return {'status': 'ok', 'message': f'App {app_id} added to conversation summary apps'}
-    else:
-        return {'status': 'ok', 'message': f'App {app_id} already exists in conversation summary apps'}
-
-
-@router.delete('/v1/summary-app-ids/{app_id}', tags=['v1'], response_model=AppStatusMessageResponse)
-def delete_summary_app_id(app_id: str, secret_key: str = Header(...)):
-    """Remove an app ID from the conversation summary apps list"""
-    if not has_valid_admin_key(secret_key):
-        raise HTTPException(status_code=403, detail='Forbidden')
-
-    success = remove_conversation_summary_app_id(app_id)
-    if success:
-        return {'status': 'ok', 'message': f'App {app_id} removed from conversation summary apps'}
-    else:
-        raise HTTPException(status_code=404, detail=f'App {app_id} not found in conversation summary apps')

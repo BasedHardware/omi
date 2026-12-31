@@ -2,10 +2,7 @@ import ast
 from pathlib import Path
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 
-from routers import apps
 from utils.admin_key import has_valid_admin_key
 
 
@@ -36,23 +33,6 @@ def test_missing_or_empty_admin_key_rejects_all_headers(monkeypatch, admin_key):
 
     for secret_key in (None, '', 'test-key'):
         assert has_valid_admin_key(secret_key) is False
-
-
-def test_admin_route_preserves_header_responses(monkeypatch):
-    monkeypatch.setenv('ADMIN_KEY', 'test-key')
-    monkeypatch.setattr(apps, 'get_conversation_summary_app_ids', lambda: ['test-app'])
-    app = FastAPI()
-    app.include_router(apps.router)
-
-    with TestClient(app) as client:
-        assert client.get('/v1/summary-app-ids').status_code == 422
-        rejected = client.get('/v1/summary-app-ids', headers={'secret-key': 'wrong-key'})
-        accepted = client.get('/v1/summary-app-ids', headers={'secret-key': 'test-key'})
-
-    assert rejected.status_code == 403
-    assert rejected.json() == {'detail': 'Forbidden'}
-    assert accepted.status_code == 200
-    assert accepted.json() == {'app_ids': ['test-app']}
 
 
 def test_router_admin_key_checks_use_shared_helper():
