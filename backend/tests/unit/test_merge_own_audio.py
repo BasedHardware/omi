@@ -193,12 +193,22 @@ def world(monkeypatch, tmp_path):
         deleted.add(cid)
 
     monkeypatch.setattr(conversation_tombstones, 'is_deleted', lambda uid, cid, **kw: cid in deleted)
-    monkeypatch.setattr(merge.media_disclosure, 'get_firestore_client', lambda: MagicMock())
-    monkeypatch.setattr(
-        merge.media_disclosure,
-        '_load',
-        lambda client, user, ids: {rid: (dict(rows[rid], updated_at=AT), rid in deleted) for rid in ids},
-    )
+    run_merge = world.merge
+
+    def scoped_merge(target, *sources):
+        fake_client = MagicMock()
+        with monkeypatch.context() as patch:
+            patch.setattr(merge.media_disclosure, 'get_firestore_client', lambda: fake_client)
+            patch.setattr(
+                merge.media_disclosure,
+                '_load',
+                lambda client, user, ids, **limits: {
+                    rid: (dict(rows[rid], updated_at=AT), rid in deleted) for rid in ids
+                },
+            )
+            return run_merge(target, *sources)
+
+    world.merge = scoped_merge
 
     monkeypatch.setattr(merge, '_delete_conversation_and_related_data', delete_source)
     monkeypatch.setattr(
