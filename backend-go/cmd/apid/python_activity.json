@@ -239,6 +239,7 @@
 {"method": "GET", "path": "/v3/memories/review-queue/{review_id}", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v3/memories/ledger-history", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v3/memories", "python": "served", "records": "get_current_user_uid"}
+{"method": "GET", "path": "/v3/memories/review-queue", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/memory/search", "python": "served", "records": "get_current_user_uid"}
 {"method": "DELETE", "path": "/v1/messaging/links/{link_id}", "python": "served", "records": "get_current_user_uid"}
 {"method": "PATCH", "path": "/v1/messaging/links/{link_id}", "python": "served", "records": "get_current_user_uid"}

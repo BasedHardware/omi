@@ -165,6 +165,7 @@ allowlist before any client opens.
 | memories | 1 | 1 | 1 | 1 | 1 |
 | memory-history | 1 | 1 | 1 | 0 | 0 |
 | memory-list | 1 | 1 | 1 | 0 | 0 |
+| memory-review-writes | 1 | 0 | 0 | 0 | 0 |
 | memory-search | 1 | 1 | 1 | 0 | 0 |
 | messaging-links | 2 | 0 | 0 | 0 | 0 |
 | messaging-proofs | 1 | 0 | 0 | 0 | 0 |
