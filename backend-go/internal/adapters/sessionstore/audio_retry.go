@@ -68,18 +68,12 @@ const retryStatusSQL = `SELECT s.uid,s.session_id,s.audio_retry_at
 	JOIN sessions s USING (uid,session_id)
 	WHERE s.deleted_at IS NULL AND s.audio_retry_at IS NOT NULL AND ` + storesAudio
 
-func (p *audioPlace) claimDueRetries(ctx context.Context, tx pgx.Tx, now time.Time, limit int) ([]AudioTarget, error) {
-	if len(p.retries) == 0 || limit <= 0 {
-		return nil, nil
-	}
+func (p *audioPlace) dueRetries(now time.Time) []audioRetry {
 	var due []audioRetry
 	for _, r := range p.retries {
 		if !r.at.After(now) {
 			due = append(due, r)
 		}
-	}
-	if len(due) == 0 {
-		return nil, nil
 	}
 	slices.SortFunc(due, func(a, b audioRetry) int {
 		if c := a.written.Compare(b.written); c != 0 {
@@ -90,17 +84,11 @@ func (p *audioPlace) claimDueRetries(ctx context.Context, tx pgx.Tx, now time.Ti
 		}
 		return cmp.Compare(a.id, b.id)
 	})
-	owners := make([]string, len(due))
-	ids := make([]string, len(due))
-	for i, r := range due {
-		owners[i], ids[i] = r.uid, r.id
-	}
-	leased, err := leaseAudio(ctx, tx, now, limit, claimAudioSQL, owners, ids)
-	if err != nil {
-		return nil, err
-	}
+	return due
+}
+
+func (p *audioPlace) markLeasedRetries(leased []AudioTarget, nextAt time.Time) map[audioKey]struct{} {
 	leasedKeys := make(map[audioKey]struct{}, len(leased))
-	nextAt := now.Add(AudioRetry)
 	for _, target := range leased {
 		k := audioKey{uid: target.UID, id: target.ID}
 		leasedKeys[k] = struct{}{}
@@ -112,23 +100,23 @@ func (p *audioPlace) claimDueRetries(ctx context.Context, tx pgx.Tx, now time.Ti
 			delete(p.retries, k)
 		}
 	}
-	if len(leased) == limit {
-		return leased, nil
-	}
+	return leasedKeys
+}
+
+func (p *audioPlace) reconcileUnleasedRetries(ctx context.Context, tx pgx.Tx, now time.Time, due []audioRetry, leasedKeys map[audioKey]struct{}) error {
 	var remOwners, remIDs []string
 	for _, r := range due {
-		k := audioKey{uid: r.uid, id: r.id}
-		if _, ok := leasedKeys[k]; !ok {
+		if _, ok := leasedKeys[audioKey{uid: r.uid, id: r.id}]; !ok {
 			remOwners = append(remOwners, r.uid)
 			remIDs = append(remIDs, r.id)
 		}
 	}
 	if len(remOwners) == 0 {
-		return leased, nil
+		return nil
 	}
 	rows, err := tx.Query(ctx, retryStatusSQL, remOwners, remIDs)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer rows.Close()
 	stillPending := make(map[audioKey]time.Time, len(remOwners))
@@ -136,12 +124,12 @@ func (p *audioPlace) claimDueRetries(ctx context.Context, tx pgx.Tx, now time.Ti
 		var uid, id string
 		var retryAt time.Time
 		if scanErr := rows.Scan(&uid, &id, &retryAt); scanErr != nil {
-			return nil, scanErr
+			return scanErr
 		}
 		stillPending[audioKey{uid: uid, id: id}] = retryAt
 	}
 	if rowsErr := rows.Err(); rowsErr != nil {
-		return nil, rowsErr
+		return rowsErr
 	}
 	for i := range remOwners {
 		k := audioKey{uid: remOwners[i], id: remIDs[i]}
@@ -155,6 +143,33 @@ func (p *audioPlace) claimDueRetries(ctx context.Context, tx pgx.Tx, now time.Ti
 			entry.at = retryAt
 			p.retries[k] = entry
 		}
+	}
+	return nil
+}
+
+func (p *audioPlace) claimDueRetries(ctx context.Context, tx pgx.Tx, now time.Time, limit int) ([]AudioTarget, error) {
+	if len(p.retries) == 0 || limit <= 0 {
+		return nil, nil
+	}
+	due := p.dueRetries(now)
+	if len(due) == 0 {
+		return nil, nil
+	}
+	owners := make([]string, len(due))
+	ids := make([]string, len(due))
+	for i, r := range due {
+		owners[i], ids[i] = r.uid, r.id
+	}
+	leased, err := leaseAudio(ctx, tx, now, limit, claimAudioSQL, owners, ids)
+	if err != nil {
+		return nil, err
+	}
+	leasedKeys := p.markLeasedRetries(leased, now.Add(AudioRetry))
+	if len(leased) == limit {
+		return leased, nil
+	}
+	if err = p.reconcileUnleasedRetries(ctx, tx, now, due, leasedKeys); err != nil {
+		return nil, err
 	}
 	return leased, nil
 }

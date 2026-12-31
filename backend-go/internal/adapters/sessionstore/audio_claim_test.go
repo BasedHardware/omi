@@ -240,7 +240,7 @@ func TestAudioClaimDirectRetryTracksReleaseAndEviction(t *testing.T) {
 		t.Fatalf("retry claim = %+v, err=%v", claims, err)
 	}
 	// SettleAudio on retry-1 immediately evicts it from p.retries.
-	if err := q.Tenant(ctx, "owner", func(sc *queue.Scope) error {
+	if err = q.Tenant(ctx, "owner", func(sc *queue.Scope) error {
 		return s.SettleAudio(ctx, sc.Admitting(), "retry-1", map[string][]string{"saved": {"c1"}}, true, t1)
 	}); err != nil {
 		t.Fatal(err)
@@ -253,7 +253,7 @@ func TestAudioClaimDirectRetryTracksReleaseAndEviction(t *testing.T) {
 		t.Fatalf("expected retry-1 evicted and retry-2 retained, got has1=%t has2=%t", stillHas1, stillHas2)
 	}
 	// Simulate another pod settling due-now directly in Postgres before now+15m; retry-2 stays unsettled.
-	if _, err := s.pool.Exec(ctx, `UPDATE sessions SET audio_retry_at=NULL WHERE uid='owner' AND session_id='due-now'`); err != nil {
+	if _, err = s.pool.Exec(ctx, `UPDATE sessions SET audio_retry_at=NULL WHERE uid='owner' AND session_id='due-now'`); err != nil {
 		t.Fatal(err)
 	}
 	// At t1+AudioRetry, retry-2 is leased again without rewinding p.from, and settled due-now is evicted.

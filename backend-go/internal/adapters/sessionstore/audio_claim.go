@@ -2,6 +2,7 @@ package sessionstore
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -105,17 +106,14 @@ func (w *audioWalk) start(ctx context.Context, now, floor time.Time) (audioPlace
 	}
 }
 
-func (p audioPlace) clone() audioPlace {
+func (p *audioPlace) clone() audioPlace {
+	out := *p
 	if len(p.retries) == 0 {
-		p.retries = nil
-		return p
+		out.retries = nil
+		return out
 	}
-	copied := make(map[audioKey]audioRetry, len(p.retries))
-	for k, v := range p.retries {
-		copied[k] = v
-	}
-	p.retries = copied
-	return p
+	out.retries = maps.Clone(p.retries)
+	return out
 }
 
 func (p *audioPlace) rewind(now time.Time) {
@@ -256,52 +254,66 @@ func (p *audioPlace) advance(page audioPage) {
 	}
 }
 
+func (p *audioPlace) readPage(ctx context.Context, tx pgx.Tx, from time.Time, size int, now time.Time) (audioPage, error) {
+	var page audioPage
+	err := tx.QueryRow(ctx, audioPageSQL, from, size, now, p.expires).Scan(
+		&page.last, &page.done, &page.retryFrom, &page.retryAt,
+		&page.owners, &page.ids, &page.first,
+		&page.retryOwners, &page.retryIDs, &page.retryAts, &page.retryWrittens,
+	)
+	return page, err
+}
+
+func stopped(stop <-chan struct{}) bool {
+	select {
+	case <-stop:
+		return true
+	default:
+		return false
+	}
+}
+
+func (page audioPage) claimFromPage(ctx context.Context, tx pgx.Tx, now, floor time.Time, need int, reserve bool) ([]AudioTarget, int, bool, error) {
+	if page.first == nil {
+		return nil, audioSkipPageSize, reserve, nil
+	}
+	reserve = reserve && page.first.After(audioHorizon(now))
+	batch, err := page.take(ctx, tx, now, floor, need, reserve)
+	if err != nil {
+		return nil, 256, reserve, err
+	}
+	return batch, 256, reserve && !hasRecentAudio(batch, now), nil
+}
+
 // Between pages, check the soft budget independently of the route's hard
 // deadline. A short call commits the leases it already took.
 func (p *audioPlace) claim(ctx context.Context, tx pgx.Tx, now, floor time.Time, limit int, stop <-chan struct{}) ([]AudioTarget, bool, error) {
 	claims, err := p.claimDueRetries(ctx, tx, now, limit)
-	if err != nil {
-		return nil, false, err
-	}
-	if len(claims) == limit {
-		return claims, false, nil
+	if err != nil || len(claims) == limit {
+		return claims, false, err
 	}
 	start, from, pinned := p.from, p.from, false
-	size := 256
-	reserve := limit > 1
+	size, reserve := 256, limit > 1
 	for {
-		var page audioPage
-		err := tx.QueryRow(ctx, audioPageSQL, from, size, now, p.expires).Scan(
-			&page.last, &page.done, &page.retryFrom, &page.retryAt,
-			&page.owners, &page.ids, &page.first,
-			&page.retryOwners, &page.retryIDs, &page.retryAts, &page.retryWrittens,
-		)
-		if err != nil {
-			return nil, false, err
+		page, pageErr := p.readPage(ctx, tx, from, size, now)
+		if pageErr != nil {
+			return nil, false, pageErr
 		}
 		if !pinned {
 			p.advance(page)
 			pinned = page.first != nil
 		}
-		size = audioSkipPageSize
-		if page.first != nil {
-			size = 256
-			reserve = reserve && page.first.After(audioHorizon(now))
-			batch, takeErr := page.take(ctx, tx, now, floor, limit-len(claims), reserve)
-			if takeErr != nil {
-				return nil, false, takeErr
-			}
-			claims = append(claims, batch...)
-			reserve = reserve && !hasRecentAudio(batch, now)
+		batch, nextSize, nextReserve, takeErr := page.claimFromPage(ctx, tx, now, floor, limit-len(claims), reserve)
+		if takeErr != nil {
+			return nil, false, takeErr
 		}
+		claims, size, reserve = append(claims, batch...), nextSize, nextReserve
 		if len(claims) == limit {
 			return claims, false, nil
 		}
-		select {
-		case <-stop:
+		if stopped(stop) {
 			// A locked row can pin the same page across calls.
 			return claims, len(claims) > 0 || p.from.After(start), nil
-		default:
 		}
 		if page.done {
 			listing, listingErr := leaseAudio(ctx, tx, now, limit-len(claims), listingAudioSQL, floor)
