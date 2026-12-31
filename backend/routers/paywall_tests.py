@@ -70,10 +70,13 @@ def _capture_assignment(uid: str, record: dict, platform, version, build) -> Non
     """Run after the response. The experiment capture client sends synchronously."""
     key = paywall_tests.HARD_POSITION_FLAG_KEY
     assigned_at = record['assigned_at'].astimezone(timezone.utc)
+    # Match the app's OnboardingPaywallHardPosition.exposureVariant.
+    variant = 'control' if record['arm'] == paywall_tests.SOFT_START else record['arm']
     properties = {
         '$feature_flag': key,
-        '$feature_flag_response': record['arm'],
-        f'$feature/{key}': record['arm'],
+        '$feature_flag_response': variant,
+        f'$feature/{key}': variant,
+        'arm': record['arm'],
         '$insert_id': str(uuid5(NAMESPACE_URL, f'{key}/{uid}')),
         '$is_identified': True,
         'assigned_at': assigned_at.isoformat(),

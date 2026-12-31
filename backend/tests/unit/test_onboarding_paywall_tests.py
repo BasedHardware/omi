@@ -648,28 +648,34 @@ def _endpoint(
     return response, writes
 
 
-def test_new_hard_position_captures_stored_timestamp_once_after_response(monkeypatch):
-    doc = {'active': True, 'rollout_percentage': 100, 'payload': FOUR_ARMS}
+@pytest.mark.parametrize(('arm', 'variant'), [('soft_start', 'control'), ('hard_after_connect', 'hard_after_connect')])
+def test_new_hard_position_captures_stored_timestamp_once_after_response(monkeypatch, arm, variant):
+    payload = '{"arms": {"soft_start": 50, "hard_after_connect": 50}}'
+    doc = {'active': True, 'rollout_percentage': 100, 'payload': payload}
+    uid = _uid_in_paywall_arm(arm, payload)
+    request_args = dict(platform='ios', uid=uid, paywall_after_connect=True, monkeypatch=monkeypatch)
     tasks = BackgroundTasks()
     records = {}
     with patch('utils.product_telemetry.get_server_posthog_client') as client:
-        response, _ = _endpoint(doc, platform='ios', tasks=tasks, records=records, monkeypatch=monkeypatch)
+        response, _ = _endpoint(doc, tasks=tasks, records=records, **request_args)
         client.assert_not_called()
         for assign in (True, False):
-            _endpoint(doc, platform='ios', stored=records, assign=assign, tasks=tasks, monkeypatch=monkeypatch)
-        _endpoint(doc, platform='ios', assign=False, tasks=tasks, monkeypatch=monkeypatch)
+            _endpoint(doc, stored=records, assign=assign, tasks=tasks, **request_args)
+        _endpoint(doc, assign=False, tasks=tasks, **request_args)
         asyncio.run(tasks())
     client.assert_called_once_with('$feature_flag_called', server_assigned=True)
     capture = client.return_value.capture
     capture.assert_called_once()
     args = capture.call_args.kwargs
     record = records['hard_position']
-    assert args['event'] == '$feature_flag_called' and args['distinct_id'] == 'uid_3'
+    assert args['event'] == '$feature_flag_called' and args['distinct_id'] == uid
     assert args['timestamp'] == record['assigned_at']
     props = args['properties']
     assert props['assigned_at'] == record['assigned_at'].astimezone(timezone.utc).isoformat()
     assert props['$feature_flag'] == 'onboarding-paywall-hard-position'
-    assert props['$feature_flag_response'] == record['arm'] == response.hard_position
+    assert props['$feature_flag_response'] == variant
+    assert props['$feature/onboarding-paywall-hard-position'] == variant
+    assert props['arm'] == record['arm'] == response.hard_position == arm
     assert props['assignment_source'] == 'server' and props['$is_identified'] is True
     assert (props['platform'], props['app_version'], props['app_build']) == ('ios', '1.0.700', '1000')
 
