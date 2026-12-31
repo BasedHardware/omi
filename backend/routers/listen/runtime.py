@@ -1631,6 +1631,7 @@ class ListenSessionRuntime:
         if not owner_persistence_blocked and hasattr(getattr(self, 'conversations', None), 'drain_rotations'):
             await self.conversations.drain_rotations()  # per-row errors are contained; leftovers keep their quiet check
         conversation_id = self.state.current_conversation_id
+        teardown_row = None
         if conversation_id and not owner_persistence_blocked:
             archive = getattr(getattr(self, 'receiver', None), 'raw_archive', None)
             if archive is not None and getattr(archive, 'hold', False) is True:
@@ -1669,6 +1670,8 @@ class ListenSessionRuntime:
                         batch_disconnect = await self.conversations.disconnect_batch_producer(
                             conversation_id, reason=finalization_reason
                         )
+                    if batch_disconnect != 'fenced':
+                        teardown_row = conversation
                     if conversation and finalization_reason and batch_disconnect != 'fenced':
                         await self.persistence.call(
                             conversations_db.update_conversation,
@@ -1733,7 +1736,7 @@ class ListenSessionRuntime:
             # cleanup failed): the ordinal ledger needs both the final segments and final naming.
             record_live_speaker_ordinals(getattr(self, 'speaker_ordinal_tracker', None), self.speakers)
         self.receiver.clear()
-        self.transcripts.clear()
+        self.transcripts.clear(teardown_row=teardown_row)
         self.speakers.clear()
 
 

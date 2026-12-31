@@ -53,6 +53,7 @@ from models.transcript_segment import (
 )
 from routers.listen.persistence import ConversationCache
 from routers.listen.contracts import persisted_started_seconds
+from routers.listen.teardown_gaps import loss_details
 from utils.app_integrations import trigger_realtime_integrations
 from utils.enrichment import outbox as enrichment, tail_repair
 from utils.audio_timeline import UNPLACED_SEGMENT_OFFSET
@@ -1029,8 +1030,8 @@ class TranscriptProcessor:
         if lost > 0:
             self._report_lost_segments(lost, 'capacity_full')
 
-    def _report_lost_segments(self, count: int, reason: str) -> None:
-        logger.error('Live transcript lost %d unsaved segment(s) reason=%s', count, reason)
+    def _report_lost_segments(self, count: int, reason: str, details: str = '') -> None:
+        logger.error('Live transcript lost %d unsaved segment(s) reason=%s%s', count, reason, details)
         record_fallback(
             component='other',
             from_mode='live_transcript_buffer',
@@ -1891,10 +1892,10 @@ class TranscriptProcessor:
         if self.translation_coordinator:
             await self.translation_coordinator.flush()
 
-    def clear(self) -> None:
+    def clear(self, *, teardown_row: Optional[Dict[str, Any]] = None) -> None:
         if unsaved := len(self.unsaved_segments) + len(self.segment_buffer) + len(self._v2_legacy_fallback):
             telemetry_call(self.host, 'recording_stt', 'unsaved')
-            self._report_lost_segments(unsaved, 'other')
+            self._report_lost_segments(unsaved, 'other', loss_details(self, teardown_row, unsaved))
         self.unsaved_segments = self.unsaved_photos = ()
         self.segment_buffer.clear()
         self.photo_buffer.clear()

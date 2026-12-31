@@ -384,3 +384,19 @@ under owner and deletion fences and returns only `recorded`. This adds no pollin
 A crash or failed callback can leave an accepted dispatch unobserved. Track recorded, unmatched and error
 counts by serving revision in `omi_go_summary_callback_total`. Keep identifiers out of logs and metrics.
 Set `intake.summaryCohort=false` to stop new markers and receipt writes. Marked work can still report once while draining.
+
+### Unsaved transcript gaps
+
+Only the teardown loss line appends JSON. `unknown` counts unplaceable segments
+and `omitted` counts unexamined segments after 64 inspections or 8 windows.
+When at least one window is known, `recording_correlation_id` is the first 16 hex
+digits of SHA-256 of the fresh server UUID and `gaps_s` lists half-open
+[start, end) pairs in seconds from the row's stored start, one per placed
+segment in queue order. Windows can overlap. No identifier is a metric label.
+
+The observer uses the existing teardown snapshot and local consent and deletion
+fences. It accepts only receiver-projected windows in the current generation's
+last continuous capture interval. Resumes, client IDs, older owners, offsets
+beyond 24 hours and unverified v2 origins stay unknown. The unkeyed digest
+allows linking a known UUID and can collide. Verify stored audio and current
+final transcript coverage independently for the same recording and interval.
