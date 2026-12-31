@@ -15814,6 +15814,15 @@ class AppLocalizationsHe extends AppLocalizations {
   String get pairingConnected => 'מחובר';
 
   @override
+  String get pairingEmptyWake => 'אין אור? לחץ פעם אחת על הכפתור של Omi. עדיין כבוי? טען אותו.';
+
+  @override
+  String get pairingEmptyBlue => 'אור כחול? נתק את Omi מהטלפון השני שלך.';
+
+  @override
+  String get pairingEmptyRed => 'אור אדום קבוע או מהבהב? החזק את Omi קרוב לאייפון שלך.';
+
+  @override
   String get pairingClosedCheckLight => 'אין אור? לחצו פעם אחת על הכפתור כדי להדליק אותו.';
 
   @override

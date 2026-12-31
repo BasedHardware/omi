@@ -28071,6 +28071,24 @@ abstract class AppLocalizations {
   /// **'Connected'**
   String get pairingConnected;
 
+  /// First check after the iPhone pairing sheet showed no devices. Omi is the pendant.
+  ///
+  /// In en, this message translates to:
+  /// **'No light? Press Omi\'s button once. Still off? Charge it.'**
+  String get pairingEmptyWake;
+
+  /// A blue light means the Omi pendant is already connected.
+  ///
+  /// In en, this message translates to:
+  /// **'Blue light? Disconnect Omi from your other phone.'**
+  String get pairingEmptyBlue;
+
+  /// Both red light patterns mean the Omi pendant is ready to pair.
+  ///
+  /// In en, this message translates to:
+  /// **'Steady or blinking red? Hold Omi close to your iPhone.'**
+  String get pairingEmptyRed;
+
   /// Checklist line 1 under 'The pairing window was closed.' Only for a pendant showing no light (off): one short press turns it on. Never tell people to hold the button: a 3-second hold powers Omi off.
   ///
   /// In en, this message translates to:

@@ -15947,6 +15947,15 @@ class AppLocalizationsTr extends AppLocalizations {
   String get pairingConnected => 'Bağlandı';
 
   @override
+  String get pairingEmptyWake => 'Işık yok mu? Omi\'nin düğmesine bir kez basın. Hâlâ kapalı mı? Şarj edin.';
+
+  @override
+  String get pairingEmptyBlue => 'Mavi ışık mı? Omi\'yi diğer telefonunuzdan ayırın.';
+
+  @override
+  String get pairingEmptyRed => 'Sabit veya yanıp sönen kırmızı ışık mı? Omi\'yi iPhone\'unuza yakın tutun.';
+
+  @override
   String get pairingClosedCheckLight => 'Işık yok mu? Açmak için düğmeye bir kez basın.';
 
   @override
