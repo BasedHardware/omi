@@ -3052,9 +3052,9 @@ def commit_projection(
                 retirement_updates[cid].stage(tx)
                 prepared_row.pop(transcript_part_retirement.PLANNED_FIELD, None)
             guard_staged(row, f'users/{uid}/conversations/{cid}')
-            stage_conversation_flow(tx, observed.get(cid) or {}, row)
+            stage_conversation_flow(tx, (prior := observed.get(cid)) or {}, row)
             tx.set(coll.document(cid), row)
-            recording_facts.project(tx, coll.document(cid), row, key, len(batch_rows), BATCH_MAX_WRITES)
+            recording_facts.project(tx, coll.document(cid), row, key, len(batch_rows), BATCH_MAX_WRITES, previous=prior)
             written.add(cid)
         for cid, survivor in absorbed.items():
             stage_conversation_flow(tx, observed.get(cid) or {}, {'summary_due_at': None})
