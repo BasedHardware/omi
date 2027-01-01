@@ -29,10 +29,15 @@ def dependencies(client, tx, uid, rid):
     for collection, field, op in (
         (client.collection('conversation_finalization_jobs'), 'conversation_ids', 'array_contains'),
         (owner.collection('raw_live_routes'), 'conversation_id', '=='),
-        (client.collection('batch_pipeline_prod_intakes'), 'conversation_id', '=='),
-        (client.collection('batch_pipeline_dev_intakes'), 'conversation_id', '=='),
     ):
         query = collection.where(filter=FieldFilter(field, op, rid))
         if list(query.limit(1).stream(transaction=tx)):
             return True
+    for table in (client.collection('batch_pipeline_prod_intakes'), client.collection('batch_pipeline_dev_intakes')):
+        query = table.where(filter=FieldFilter('conversation_id', '==', rid))
+        for i, doc in enumerate(query.limit(6).stream(transaction=tx)):
+            row = doc.to_dict()
+            states = [row[k] for k in ('state', 'status') if k in row]
+            if i == 5 or not states or any(state != 'completed' for state in states):
+                return True
     return False

@@ -773,5 +773,10 @@ def delete_controlled_generation(client, uid, token, blob, item, fence):
     except BaseException:
         holds.mark_remote_erasure(uid, **owner, inflight=False)
         raise
-    _delete(blob, generation, meta)
+    try:
+        _delete(blob, generation, meta)
+    except GoogleAPICallError as error:
+        if isinstance(error.code, int) and 400 <= error.code < 500:
+            holds.mark_remote_erasure(uid, **owner, inflight=False)
+        raise
     holds.mark_remote_erasure(uid, **owner, inflight=False)

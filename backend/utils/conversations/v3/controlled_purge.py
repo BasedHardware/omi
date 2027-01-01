@@ -3,11 +3,17 @@
 import asyncio
 import os
 from threading import Event
+from time import monotonic
 
 from google.api_core.exceptions import ServiceUnavailable
 
 from config.conversations_v3 import controlled_recording_purge, released_audio_purge_paused
-from database import conversations_v3 as store, recording_purge_control as control
+from database import (
+    batch_go_privacy,
+    go_conversation_purge as go,
+    conversations_v3 as store,
+    recording_purge_control as control,
+)
 from database.recording_purge_proof import Refused, precheck, require
 from utils.conversations.v3 import metrics, purge_manifest
 from utils.executors import db_executor, run_blocking, storage_executor
@@ -21,7 +27,10 @@ def revision():
 
 
 def prove_batch(client, row, cancelled):
-    for index, slot in enumerate(row['slots']):
+    for index in range(row['proved'], len(row['slots'])):
+        if monotonic() >= row.get('soft_deadline', float('inf')):
+            return False
+        slot = row['slots'][index]
         require(not cancelled.is_set() and control.now() < row['expires'])
         ref = control.receipt(client, slot)
         data = control.read_entry(ref, None, row, index)
@@ -29,15 +38,21 @@ def prove_batch(client, row, cancelled):
         require(data['state'] == 'approved' and data['epoch'] == row['epoch'])
         require(precheck(client, entry['uid'], entry['rid']) == entry['proof'])
         purge_manifest.check(client, entry)
+        if not control.record_proof(client, row, revision(), index + 1):
+            return False
+        row['proved'] = index + 1
+    return True
 
 
 def execute(client, row, cancelled):
     epoch = row['epoch']
     try:
-        if row['cursor'] == 0 and not row.get('checked'):
-            prove_batch(client, row, cancelled)
+        if not prove_batch(client, row, cancelled):
+            return False
         ref = control.receipt(client, row['slots'][row['cursor']])
         require(not cancelled.is_set())
+        if monotonic() >= row.get('soft_deadline', float('inf')):
+            return False
         reservation = control.reserve(client, row, ref, revision())
         if reservation is None:
             return False
@@ -60,9 +75,19 @@ def execute(client, row, cancelled):
                 control.progress(client, ref, token, revision(), gate, removed)
 
             purge_manifest.check(client, entry)
-            # The transactional proof excludes Go even for an unbound root where
-            # a worker is configured. No external close or unfenced jobs can run.
-            claim = store.claim_audio_purge(uid, rid, firestore_client=client, controlled=guard)
+            closed = set()
+            if go.workerd_url():
+                from google.cloud import firestore
+
+                firestore.transactional(guard)(client.transaction(read_only=True))
+                if not batch_go_privacy.close_conversation(uid, rid):
+                    control.finish(client, ref, token, revision(), gate, defer=True)
+                    return False
+                closed.add(rid)
+                purge_manifest.check(client, entry)
+            claim = store.claim_audio_purge(
+                uid, rid, firestore_client=client, controlled=guard, go_closed=frozenset(closed)
+            )
             require(claim and not (claim.blocked or claim.donor_ids or claim.go_source_ids) and claim.intakes == 'none')
             fence()
             purge_manifest.erase(client, entry, gate, fence, fence)
@@ -77,6 +102,9 @@ def execute(client, row, cancelled):
 
 
 async def sweep(client):
+    if not controlled_recording_purge():
+        return 0
+    deadline = monotonic() + 35
     cancelled = Event()
     row = None
     try:
@@ -85,7 +113,9 @@ async def sweep(client):
             metrics.safe_metric(lambda: metrics.purge_status(row))
             if row['stopped'] or row['lease'] or not row['remaining']:
                 return 0
-            if not await run_blocking(storage_executor, execute, client, row, cancelled):
+            if monotonic() >= deadline:
+                return 0
+            if not await run_blocking(storage_executor, execute, client, dict(row, soft_deadline=deadline), cancelled):
                 return 0
     except asyncio.CancelledError:
         cancelled.set()

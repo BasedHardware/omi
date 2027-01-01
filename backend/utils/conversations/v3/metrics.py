@@ -957,6 +957,8 @@ def purge_status(row):
         remaining=row['remaining'],
         stopped=int(row['stopped']),
         heartbeat=row['heartbeat'].timestamp(),
+        armed_at=row['armed_at'].timestamp(),
+        stopped_at=row['stopped_at'].timestamp() if row.get('stopped_at') else 0,
         safety=int(row['reason'] in ('unknown', 'mismatch', 'fence', 'timeout')),
         failures=int(row['reason'] in ('failure_rate', 'execution')),
         lease_until=row['lease']['until'].timestamp() if row['lease'] else 0,

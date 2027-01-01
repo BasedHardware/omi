@@ -7,7 +7,7 @@ from typing import Any
 from google.cloud import firestore
 from google.api_core.exceptions import Aborted
 
-from database import legal_holds, recording_purge_queries as queries
+from database import go_conversation_purge as go, legal_holds, recording_purge_queries as queries
 from database.recording_purge_proof import digest, inspect, owner_active, require
 
 CONTROL = 'rollout_controls/recording_purge'
@@ -50,7 +50,10 @@ def allowance(row, at):
 def binding(row):
     # Every receipt authenticates the same ordered scope and runtime limits.
     return digest(
-        [row[k] for k in ('approval', 'mode', 'revision', 'armed_at', 'expires', 'daily', 'half_hour', 'slots')]
+        [
+            row[k]
+            for k in ('approval', 'mode', 'revision', 'armed_at', 'expires', 'daily', 'half_hour', 'slots', 'owners')
+        ]
     )
 
 
@@ -90,14 +93,20 @@ def stop(client, reason='operator', *, expected=None, failure=None):
     commit(client.transaction())
 
 
+def approval_digest(plan):
+    return digest({k: v for k, v in plan.items() if k not in ('counts', 'oldest')})
+
+
 def arm(client, plan, approval):
     """Publish the entire batch atomically. The reviewed digest includes the next epoch."""
-    require(digest(plan) == approval)
+    require(approval_digest(plan) == approval)
     entries, mode = plan['entries'], plan['mode']
     require(mode in ('pilot', 'daily') and 0 < len(entries) <= (PILOT if mode == 'pilot' else MAX_BATCH))
     require(len({e['uid'] for e in entries}) == len(entries))
     require(plan['revision'] and 0 < plan['seconds'] <= (3600 if mode == 'pilot' else 86400))
-    require(all(e['manifest']['objects'] and len(str(e).encode()) <= 64000 for e in entries))
+    require(all(e['manifest']['objects'] and len(str(e).encode()) <= 700000 for e in entries))
+
+    require(sum(len(str(e).encode()) for e in entries) <= 7500000)
 
     @firestore.transactional
     def commit(tx):
@@ -116,7 +125,9 @@ def arm(client, plan, approval):
             slots=slots,
             cursor=0,
             stopped=False,
-            checked=False,
+            proved=0,
+            owners=[digest([plan['epoch'], e['uid']]) for e in entries],
+            batch_epoch=plan['epoch'],
             readback=None,
             reason='',
             armed_at=at,
@@ -176,6 +187,19 @@ def read_entry(ref, tx, row, index):
     return data
 
 
+def record_proof(client, previous, revision, proved):
+    @firestore.transactional
+    def commit(tx):
+        row = state(client, tx)
+        if row['epoch'] != previous['epoch'] or row['proved'] != previous['proved'] or row['lease']:
+            return False
+        require(live(row, revision, now()) and row['proved'] < proved <= len(row['slots']))
+        tx.update(client.document(CONTROL), {'proved': proved, 'heartbeat': now()})
+        return True
+
+    return commit(client.transaction())
+
+
 def reserve(client, previous, ref, revision):
     token = uuid4().hex
 
@@ -185,13 +209,13 @@ def reserve(client, previous, ref, revision):
         if row['lease'] or row['epoch'] != previous['epoch'] or row['cursor'] != previous['cursor']:
             return None
         require(live(row, revision, at))
+        require(row['proved'] == len(row['slots']))
         if allowance(row, at) <= 0:
             return None
         data = read_entry(ref, tx, row, row['cursor'])
         require(data['epoch'] == row['epoch'] and data['state'] in ('approved', 'retry'))
         entry = data['entry']
         require(inspect(client, tx, entry['uid'], entry['rid']) == entry['proof'])
-        row['checked'] = True
         row['lease'] = {'token': token, 'until': min(at + LEASE, row['expires']), 'slot': data['slot']}
         row['heartbeat'] = at
         row['day_used'] += 1
@@ -248,22 +272,24 @@ def outcome(row, failed):
         latch(row, 'failure_rate')
 
 
-def finish(client, ref, token, revision, gate, *, retry=False):
+def finish(client, ref, token, revision, gate, *, retry=False, defer=False):
     """A retry is permitted only for a known error before the claim."""
 
     @firestore.transactional
     def commit(tx):
-        row, data = verify(client, tx, ref, token, revision, gate, claimed=not retry)
+        row, data = verify(client, tx, ref, token, revision, gate, claimed=not (retry or defer))
         entry = data['entry']
         row.update(lease=None, heartbeat=now())
-        outcome(row, retry)
-        if retry:
+        if not defer:
+            outcome(row, retry)
+        if retry or defer:
             require(data['removed'] == 0)
-            count(row, 'failed')
+            count(row, 'deferred' if defer else 'failed')
             tx.update(ref, {'state': 'retry'})
         else:
             require(gate and data['removed'] == len(entry['manifest']['objects']))
             root = client.collection('users').document(entry['uid']).collection('conversations').document(entry['rid'])
+            go.arm(tx, client, entry['uid'], entry['rid'], {}, owner_deleted=True)
             tx.update(root, {'v3_audio_purge_pending': False, 'audio_files': []})
             tx.update(ref, {'state': 'settled', 'settled_at': now()})
             row['cursor'] += 1
@@ -279,6 +305,10 @@ def progress(client, ref, token, revision, gate, removed=None):
     @firestore.transactional
     def commit(tx):
         row, data = verify(client, tx, ref, token, revision, gate, claimed=True)
+        if not data.get('gate'):
+            tx.update(ref, {'gate': gate})
+        else:
+            require(data['gate'] == gate)
         if removed is not None:
             require(removed == data['removed'] + 1)
             item = data['entry']['manifest']['objects'][removed - 1]

@@ -140,7 +140,7 @@ def released_audio_purge_paused() -> bool:
 
 
 def controlled_recording_purge() -> bool:
-    return default_off('CONVERSATIONS_V3_AUDIO_PURGE_CONTROLLED_RESUME')
+    return default_on('CONVERSATIONS_V3_AUDIO_PURGE_CONTROLLED_RESUME')
 
 
 def size_quarantine_enabled() -> bool:

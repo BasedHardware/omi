@@ -12,7 +12,7 @@ import pytest
 from database import conversation_tombstones as marks, recording_purge_control as control
 from database import batch_pipeline_purge, user_data_deletion
 from database._client import delete_collection_recursive
-from database.recording_purge_proof import Refused, digest
+from database.recording_purge_proof import Refused
 from tests.integration import test_session_audio_purge_emulator as fixtures
 from utils.conversations.v3 import controlled_purge as runner, purge_plan, purge_reconcile
 from utils.other.local_storage import LocalBlob
@@ -30,6 +30,10 @@ def _store(w, bucket, cid):
     blob = bucket.blob(f'chunks/{w.uid}/{cid}/clip')
     blob.upload_from_string(b'synthetic')
     return blob
+
+
+row_for = _row
+store_chunk = _store
 
 
 @pytest.fixture
@@ -86,7 +90,7 @@ def release(plane, bucket, monkeypatch, tmp_path):
 def arm(w):
     plan = purge_plan.plan(w.client, **w.options)
     assert not w.client.document(control.CONTROL).get().exists
-    control.arm(w.client, plan, digest(plan))
+    control.arm(w.client, plan, control.approval_digest(plan))
     return control.state(w.client)
 
 
@@ -108,6 +112,7 @@ def test_success_and_restart(release):
 def test_competing_reservations_and_lost_ack(release):
     w = release
     row = arm(w)
+    runner.prove_batch(w.client, row, Event())
     ref = control.receipt(w.client, row['slots'][0])
     with ThreadPoolExecutor(max_workers=2) as pool:
         attempts = list(pool.map(lambda _: control.reserve(w.client, row, ref, 'tested'), range(2)))
@@ -201,6 +206,7 @@ def test_reconcile_unclaimed_reservation_cannot_reopen_epoch(release, monkeypatc
     w = release
     row = arm(w)
     ref = control.receipt(w.client, row['slots'][0])
+    runner.prove_batch(w.client, row, Event())
     assert control.reserve(w.client, row, ref, 'tested')
     control.stop(w.client)
     at = control.now() + timedelta(minutes=2)
@@ -216,6 +222,7 @@ def test_daily_retry_uses_another_slot_and_persists_failure_window(release, monk
     w.options.update(mode='daily', half_hour=2)
     row = arm(w)
     ref = control.receipt(w.client, row['slots'][0])
+    runner.prove_batch(w.client, row, Event())
     for _ in range(2):
         reserved = control.reserve(w.client, row, ref, 'tested')
         assert reserved

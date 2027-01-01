@@ -18,6 +18,8 @@ from database.conversation_sources import names_a_document
 class Refused(RuntimeError):
     """Only bounded reasons may be counted or displayed."""
 
+    counts: dict[str, int] | None = None
+
 
 def require(condition, reason='mismatch'):
     if not condition:
@@ -52,7 +54,6 @@ def simple_release(row, rid, now):
                 'v3_memory_pending',
                 'send_blocked_spans',
                 'record_wal_handoff_present',
-                'record_upload_revision',
                 'is_locked',
                 'discarded',
                 'sync_live_target',
@@ -75,14 +76,11 @@ def simple_release(row, rid, now):
                 'merge_target_job_id',
                 'v3_recording_ids',
                 go.UNRESOLVED_SOURCES,
-                'audio_files',
             )
         )
         and not (row.get('external_data') or {}).get('merge_metadata'),
         'fanout',
     )
-    # Even an unbound root would arm a notice consumed outside this epoch.
-    require(not go.workerd_url(), 'go')
     spans = row.get('deleted_spans')
     require(isinstance(spans, list) and 0 < len(spans) <= 8, 'interval')
     for span in spans:
@@ -97,11 +95,13 @@ def simple_release(row, rid, now):
     return sorted({s['conversation_id'] for s in spans})
 
 
-def _check_history(client, tx, user, uid, cid):
+def _check_history(client, tx, user, uid, cid, exclude):
     # The deleted interval is independent evidence of a former claimant even
     # when the current claims array is empty. No missing branch proves release.
     card = user.collection('conversations').document(cid).get(transaction=tx).to_dict()
     mark = user.collection(marks.COLLECTION).document(cid).get(transaction=tx).to_dict()
+    if exclude:
+        exclude(uid, [*references(cid, card or {}), *references(cid, mark or {})])
     require(mark and mark.get('recording_claimants') == [] and marks.ERASES_VOICE_SAMPLES in mark, 'history')
     require(
         not card or (card.get('deleted') is True and not card.get('claims') and not card.get('sync_merged_into')),
@@ -121,7 +121,27 @@ def _check_history(client, tx, user, uid, cid):
     return digest([card, mark])
 
 
-def inspect(client, tx, uid, rid, *, claimed=False, settled=False):
+def references(rid, row):
+    """Include stale links as well as the live custody fields in private exclusions."""
+    yield rid
+    for field in ('deleted_spans', 'claims'):
+        for span in row.get(field) or ():
+            yield span.get('conversation_id')
+    for field in (
+        *merged_sources.LISTS,
+        store.AUDIO_PURGE_DONORS_FIELD,
+        store.AUDIO_PURGE_GO_SOURCES_FIELD,
+        'recording_claimants',
+    ):
+        data = row
+        for part in field.split('.'):
+            data = (data or {}).get(part)
+        yield from data or ()
+    for field in ('sync_merged_into', marks.ERASED_WITH, 'sync_live_target'):
+        yield row.get(field)
+
+
+def inspect(client, tx, uid, rid, *, claimed=False, settled=False, exclude=None):
     require(valid_uid(uid) and names_a_document(rid) and uid not in ('.', '..'), 'owner')
     user = owner_active(client, tx, uid)
     root = user.collection('conversations').document(rid).get(transaction=tx)
@@ -129,6 +149,8 @@ def inspect(client, tx, uid, rid, *, claimed=False, settled=False):
     require(row.get('uid', uid) == uid and row.get('id', rid) == rid, 'owner')
     intent = user.collection(marks.COLLECTION).document(rid).get(transaction=tx)
     mark = intent.to_dict() or {}
+    if exclude:
+        exclude(uid, references(rid, row))
     if claimed:
         deleted_at = mark.get('deleted_at')
         if not isinstance(deleted_at, datetime):
@@ -157,11 +179,14 @@ def inspect(client, tx, uid, rid, *, claimed=False, settled=False):
                 batch.job_ref(client, uid, rid),
                 batch.erasure_job_ref(client, uid, rid),
                 jobs.originals_ref(client, uid, rid),
-                go.notice(client, uid, rid)[0],
             )
         ),
         'intake',
     )
+    notice = go.notice(client, uid, rid)[0].get(transaction=tx)
+    if notice.exists:
+        data = notice.to_dict()
+        require(settled and data.get('go_owner') == uid and data.get('conversation_id') == rid, 'go')
     require(not jobs.delayed_delete_exists(tx, client, uid, rid), 'delayed')
     require(archive_links.open_paths(uid, firestore_client=client, empty_only=True, tx=tx) == set(), 'intake')
     require(
@@ -171,11 +196,11 @@ def inspect(client, tx, uid, rid, *, claimed=False, settled=False):
     require(
         not audio_purge.recording_needed(client, uid, rid, mark, current=root, tx=tx, check_listings=False), 'claim'
     )
-    history = [_check_history(client, tx, user, uid, cid) for cid in cards]
+    history = [_check_history(client, tx, user, uid, cid, exclude) for cid in cards]
     # Claim and settlement rotate the generated Home feed version.
     for key in ('deleted', 'v3_audio_erased', 'audio_files', 'home_source_version'):
         row.pop(key, None)
-    return digest([row, history])
+    return digest([row, history, bool(go.workerd_url())])
 
 
 def precheck(client, uid, rid, **options):

@@ -5,43 +5,39 @@ from typing import Any
 
 from database import archive_links, audio_purge
 from database.recording_purge_proof import digest, require
-from utils.other import audio_packs, storage
+from utils.other import storage
 
 DIRECT = ('chunks', 'audio', 'merged', 'playback', 'raw-live', 'audio-outbox', 'record-wal')
 UPLOADS = ('raw-sync', 'raw-mobile-batch')
-MAX_SCOPE = 256
-MAX_OBJECTS = 32
+MAX_UPLOADS = 4096
+MAX_OBJECTS = 512
 
 
 def inventory(client, uid, rid) -> dict[str, Any]:
-    """Freeze neighboring playback too. A truncated negative proof is unusable."""
+    """Freeze direct prefixes and linked uploads. A truncated negative proof is unusable."""
     private = storage.private_cloud_sync_bucket
     require(private and not os.getenv('OMI_LOCAL_STORAGE_ROOT'), 'storage')
     buckets = {private, os.getenv('BUCKET_AUDIO_DERIVED', '').strip(), storage.canonical_regional_bucket()} - {'', None}
-    if os.getenv('BUCKET_CANONICAL_AUDIO'):
-        # Even an empty legacy archive needs a new deletion marker. There is
-        # no version-only primitive for this or a surviving-pack rewrite.
-        canonical = storage.get_canonical_audio_bucket()
-        for prefix in (audio_packs.INDEX_PREFIX, audio_packs.PACK_PREFIX, audio_packs.SOURCE_PREFIX):
-            found = canonical.list_blobs(prefix=audio_packs.owner_prefix(prefix, uid), versions=True, max_results=1)
-            require(next(iter(found), None) is None, 'canonical')
-        require(False, 'canonical')
-    objects, neighbors = [], []
-    remaining = MAX_SCOPE
+    require(not os.getenv('BUCKET_CANONICAL_AUDIO'), 'canonical')
+    objects = []
+    uploads = MAX_UPLOADS
     for name in sorted(buckets):
         bucket = storage.recording_purge_bucket(name)
         for family in DIRECT + UPLOADS:
-            prefix = f'{family}/{uid}/'
+            direct = family in DIRECT
+            prefix = f'{family}/{uid}/{rid}/' if direct else f'{family}/{uid}/'
+            remaining = MAX_OBJECTS - len(objects) if direct else uploads
             for blob in bucket.list_blobs(
                 prefix=prefix, versions=True, max_results=remaining + 1, timeout=5, retry=None
             ):
                 remaining -= 1
+                if not direct:
+                    uploads -= 1
                 require(remaining >= 0 and blob.name.startswith(prefix), 'coverage')
                 meta = blob.metadata or {}
                 links = audio_purge.original_names(meta)
                 require(links is not None and not meta.get(archive_links.UNCERTAIN), 'shared')
-                direct = family in DIRECT
-                belongs = blob.name.startswith(f'{prefix}{rid}/') if direct else rid in links
+                belongs = direct or rid in links
                 if not direct:
                     require(links and meta.get('conversation_id') not in (None, '', 'unknown', 'multiple'), 'shared')
                 version: dict[str, Any] = {
@@ -60,7 +56,6 @@ def inventory(client, uid, rid) -> dict[str, Any]:
                 )
                 if not belongs:
                     require(rid not in links, 'shared')
-                    neighbors.append(digest(version))
                     continue
                 require(
                     links is not None
@@ -76,7 +71,7 @@ def inventory(client, uid, rid) -> dict[str, Any]:
                 require(len(objects) < MAX_OBJECTS, 'coverage')
                 objects.append(version)
     require(archive_links.open_paths(uid, firestore_client=client, empty_only=True) == set(), 'intake')
-    return {'objects': sorted(objects, key=digest), 'neighbors': digest(sorted(neighbors)), 'buckets': sorted(buckets)}
+    return {'objects': sorted(objects, key=digest), 'buckets': sorted(buckets)}
 
 
 def check(client, entry, removed=0):

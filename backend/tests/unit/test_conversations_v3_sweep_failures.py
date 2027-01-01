@@ -280,6 +280,7 @@ async def test_a_sweep_without_failures_still_answers_with_its_counts(sweep):
 @pytest.mark.asyncio
 @pytest.mark.parametrize('value', [None, 'true', 'nonsense'])
 async def test_paused_audio_purges_stay_owed_and_every_other_phase_runs(sweep, monkeypatch, value):
+    monkeypatch.setenv('CONVERSATIONS_V3_AUDIO_PURGE_CONTROLLED_RESUME', 'false')
     if value is None:
         monkeypatch.delenv('CONVERSATIONS_V3_AUDIO_PURGE_PAUSED')
     else:
@@ -749,7 +750,7 @@ async def test_controlled_tick_never_falls_through_to_ordinary_paging(sweep, mon
 @pytest.mark.asyncio
 async def test_disabled_control_makes_zero_control_reads(sweep, monkeypatch):
     monkeypatch.setenv('CONVERSATIONS_V3_AUDIO_PURGE_PAUSED', 'true')
-    monkeypatch.delenv('CONVERSATIONS_V3_AUDIO_PURGE_CONTROLLED_RESUME', raising=False)
+    monkeypatch.setenv('CONVERSATIONS_V3_AUDIO_PURGE_CONTROLLED_RESUME', 'false')
     tick = Mock(side_effect=AssertionError)
     monkeypatch.setattr(service.controlled_purge.control, 'tick', tick)
     assert (await post_sweep()).status_code == 200

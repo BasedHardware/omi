@@ -49,7 +49,7 @@ def exclusions(filename):
         raise Refused('exclusions') from None
 
 
-def candidates(client, cutoff, budget, denied, counts, tx=None):
+def candidates(client, cutoff, budget, denied, counts, tx=None, matched=None):
     cursor = None
     due = []
     oldest = None
@@ -75,6 +75,8 @@ def candidates(client, cutoff, budget, denied, counts, tx=None):
                 continue
             counts['due'] += 1
             if path in denied:
+                if matched is not None:
+                    matched.add(path)
                 counts['excluded_private'] += 1
                 continue
             due.append((digest(['recording-release-v1', path]), parts[1], parts[3]))
@@ -83,8 +85,42 @@ def candidates(client, cutoff, budget, denied, counts, tx=None):
     raise Refused('scan_budget')
 
 
-def plan(client, *, filename, cutoff, revision, mode, limit, scan_budget, proof_budget, daily, half_hour, seconds):
+def plan(client, *, filename, **options):
+    counts = Counter(scanned=0, due=0, deferred=0, excluded_private=0, approved=0)
+    matched = set()
     denied = exclusions(filename)
+    try:
+        return _plan(client, denied, counts, matched, **options)
+    except Refused as error:
+        totals(counts, denied, matched)
+        error.counts = dict(counts)
+        raise
+
+
+def totals(counts, denied, matched):
+    counts['private_total'] = len(denied)
+    counts['private_matched'] = len(matched)
+    counts['private_unmatched'] = len(denied - matched)
+    counts['excluded'] = sum(v for k, v in counts.items() if k.startswith('excluded_'))
+    counts['deferred'] += counts['excluded']
+
+
+def _plan(
+    client,
+    denied,
+    counts,
+    matched,
+    *,
+    cutoff,
+    revision,
+    mode,
+    limit,
+    scan_budget,
+    proof_budget,
+    daily,
+    half_hour,
+    seconds,
+):
     require(released_audio_purge_paused() and mode in ('pilot', 'daily') and revision)
     require(0 < limit <= (control.PILOT if mode == 'pilot' else control.MAX_BATCH))
     require(0 < scan_budget <= 100000 and limit <= proof_budget <= 200)
@@ -93,11 +129,18 @@ def plan(client, *, filename, cutoff, revision, mode, limit, scan_budget, proof_
     require(cutoff <= control.now() <= cutoff + timedelta(hours=1))
     row = control.state(client)
     require(row['stopped'] and not row.get('lease'))
-    counts = Counter(scanned=0, due=0, deferred=0, excluded_private=0)
+
+    def reject(paths):
+        hits = denied.intersection(paths)
+        matched.update(hits)
+        require(not hits, 'private')
+
+    def exclude(owner, names):
+        reject(f'users/{owner}/conversations/{name}' for name in names if name)
 
     @firestore.transactional
     def scan(tx):
-        return candidates(client, cutoff, scan_budget, denied, counts, tx)
+        return candidates(client, cutoff, scan_budget, denied, counts, tx, matched)
 
     due, oldest = scan(client.transaction(read_only=True, max_attempts=1))
     selected = []
@@ -110,10 +153,10 @@ def plan(client, *, filename, cutoff, revision, mode, limit, scan_budget, proof_
             raise Refused('proof_budget')
         counts['screened'] += 1
         try:
-            proof = precheck(client, uid, rid)
+            proof = precheck(client, uid, rid, exclude=exclude)
             manifest = purge_manifest.inventory(client, uid, rid)
             require(manifest['objects'], 'empty')
-            require(not any(f"gs://{o['bucket']}/{o['path']}" in denied for o in manifest['objects']), 'private')
+            reject(f"gs://{o['bucket']}/{o['path']}" for o in manifest['objects'])
         except Refused as error:
             counts['excluded_' + str(error)] += 1
             continue
@@ -121,11 +164,9 @@ def plan(client, *, filename, cutoff, revision, mode, limit, scan_budget, proof_
         selected.append(dict(uid=uid, rid=rid, proof=proof, manifest=manifest))
         if len(selected) == limit:
             break
-    counts['private_total'] = len(denied)
-    counts['approved'] = len(selected)
-    counts['excluded'] = sum(v for k, v in counts.items() if k.startswith('excluded_'))
-    counts['deferred'] += counts['excluded']
     require(len(selected) == limit, 'coverage')
+    totals(counts, denied, matched)
+    counts['approved'] = len(selected)
     return dict(
         epoch=row['epoch'] + 1,
         cutoff=cutoff,

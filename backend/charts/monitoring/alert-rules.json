@@ -46555,7 +46555,7 @@
             "type": "prometheus",
             "uid": "gmp-cloud-run"
           },
-          "expr": "max((max(last_over_time(omi_recording_purge_control{measure=\"safety\"}[90m])) > 0) or (time() > max(last_over_time(omi_recording_purge_control{measure=\"readback_due\"}[90m])) > 0)) or vector(0)",
+          "expr": "max((max(last_over_time(omi_recording_purge_control{measure=\"safety\"}[90m])) > 0) or (time() > max(last_over_time(omi_recording_purge_control{measure=\"readback_due\"}[90m])) > 0))",
           "instant": true,
           "refId": "A"
         }
@@ -46639,7 +46639,7 @@
             "type": "prometheus",
             "uid": "gmp-cloud-run"
           },
-          "expr": "max((max(last_over_time(omi_recording_purge_control{measure=\"failures\"}[90m])) > 0) or ((time() - max(last_over_time(omi_recording_purge_control{measure=\"heartbeat\"}[90m])) > 2700) and (max(last_over_time(omi_recording_purge_control{measure=\"stopped\"}[90m])) == 0)) or (time() > max(last_over_time(omi_recording_purge_control{measure=\"lease_until\"}[90m])) > 0) or (max(last_over_time(omi_recording_purge_control{measure=\"growth\"}[90m])) > 0)) or vector(0)",
+          "expr": "max((max(last_over_time(omi_recording_purge_control{measure=\"failures\"}[90m])) > 0) or ((time() - max(last_over_time(omi_recording_purge_control{measure=\"heartbeat\"}[90m])) > 2700) and (max(last_over_time(omi_recording_purge_control{measure=\"stopped\"}[90m])) == 0)) or (time() > max(last_over_time(omi_recording_purge_control{measure=\"lease_until\"}[90m])) > 0) or (max(last_over_time(omi_recording_purge_control{measure=\"growth\"}[90m])) >= 10))",
           "instant": true,
           "refId": "A"
         }
@@ -46683,6 +46683,90 @@
     },
     "labels": {
       "alert_identity": "omi-recording-purge-debt",
+      "component": "conversations-v3",
+      "impact": "product",
+      "severity": "warning",
+      "instatus_component": "speech-processing",
+      "tier": "page",
+      "audience": "human",
+      "owner": "omi-pipeline"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": []
+    }
+  },
+  {
+    "uid": "omi-recording-purge-absent",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Recording erasure",
+    "title": "Armed recording purge lacks a fresh heartbeat",
+    "condition": "B",
+    "data": [
+      {
+        "refId": "A",
+        "relativeTimeRange": {
+          "from": 93600,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "(max(last_over_time(omi_recording_purge_control{measure=\"armed_at\"}[26h])) > max(last_over_time(omi_recording_purge_control{measure=\"stopped_at\"}[26h]))) unless (max(last_over_time(omi_recording_purge_control{measure=\"heartbeat\"}[45m])) > time() - 2700)",
+          "instant": true,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "B",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "refId": "B",
+          "type": "threshold",
+          "expression": "A",
+          "conditions": [
+            {
+              "evaluator": {
+                "type": "gt",
+                "params": [
+                  0
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "0s",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "dashboard_url": "https://monitor.omi.me/d/omi-batch-stuck-census",
+      "summary": "An armed recording purge has no heartbeat in the last 45 minutes.",
+      "user_impact": "Recording erasure may be incomplete or outside the approved scope.",
+      "scope": "Controlled recording sweeps only. Missing observations cannot certify settlement.",
+      "verification": "Inspect the aggregate control status and compare it with the frozen approval and private receipts.",
+      "safe_next_action": "Page Release and privacy. Stop the epoch and verify the scheduler and the durable control directly.",
+      "runbook": "backend/docs/runbooks/recording-purge-control.md"
+    },
+    "labels": {
+      "alert_identity": "omi-recording-purge-absent",
       "component": "conversations-v3",
       "impact": "product",
       "severity": "warning",

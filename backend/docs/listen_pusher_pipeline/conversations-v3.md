@@ -7,7 +7,7 @@
 Reconcile tasks inherit optional `origin: "sweep"` for summary and created delivery age checks.
 [Late first notes](changes/2026-12-29-v3-late-first-notes.md) stay quiet on retry.
 
-[CONVERSATIONS_V3_AUDIO_PURGE_CONTROLLED_RESUME](changes/2026-12-31-controlled-recording-purge.md) defaults off.
+[CONVERSATIONS_V3_AUDIO_PURGE_CONTROLLED_RESUME](changes/2026-12-31-controlled-recording-purge.md) defaults on.
 
 ## Transcript cleanup
 

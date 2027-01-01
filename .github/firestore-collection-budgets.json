@@ -35,6 +35,50 @@
   },
   "budgets": [
     {
+      "collection": "recording_purge_receipts",
+      "owner": "Goal: Margin",
+      "unit": "one controlled recording attempt including proof and delayed checks",
+      "reads_per_unit_budget": 1200,
+      "reads_per_day_budget": 168000,
+      "basis": "planning-bound",
+      "source": "Recording purge runbook. One attempt with up to 512 versions, two transactional fences per version, plus selection, batch proof, reservation, claim, settlement and two readbacks. Allow 100 attempts per day plus planning, retries and idle ticks.",
+      "retention": "Retained under the owner for reconciliation until recursive account wipe.",
+      "reviewed": "2027-01-01"
+    },
+    {
+      "collection": "rollout_controls",
+      "owner": "Goal: Margin",
+      "unit": "one controlled recording attempt including proof and delayed checks",
+      "reads_per_unit_budget": 1200,
+      "reads_per_day_budget": 168000,
+      "basis": "planning-bound",
+      "source": "Recording purge runbook. One attempt with up to 512 versions, two transactional fences per version, plus selection, batch proof, reservation, claim, settlement and two readbacks. Allow 100 attempts per day plus planning, retries and idle ticks.",
+      "retention": "Single overwritten aggregate control with persistent ceilings and failure history.",
+      "reviewed": "2027-01-01"
+    },
+    {
+      "collection": "batch_pipeline_prod_intakes",
+      "owner": "Goal: Margin",
+      "unit": "one controlled recording attempt including proof and delayed checks",
+      "reads_per_unit_budget": 60000,
+      "reads_per_day_budget": 6048000,
+      "basis": "planning-bound",
+      "source": "Recording purge runbook. Up to 9 subjects per proof, 6 intake reads each, two fences per object for 512 objects plus 80 extra proofs for selection, retries, claim, settlement and readbacks. Plan for 100 attempts per day.",
+      "retention": "Existing intake lifecycle and account wipe. This proof creates no intake.",
+      "reviewed": "2027-01-01"
+    },
+    {
+      "collection": "batch_pipeline_dev_intakes",
+      "owner": "Goal: Margin",
+      "unit": "one controlled recording attempt including proof and delayed checks",
+      "reads_per_unit_budget": 60000,
+      "reads_per_day_budget": 6048000,
+      "basis": "planning-bound",
+      "source": "Recording purge runbook. Up to 9 subjects per proof, 6 intake reads each, two fences per object for 512 objects plus 80 extra proofs for selection, retries, claim, settlement and readbacks. Plan for 100 attempts per day.",
+      "retention": "Existing intake lifecycle and account wipe. This proof creates no intake.",
+      "reviewed": "2027-01-01"
+    },
+    {
       "collection": "memory_search_attempts",
       "owner": "Memory",
       "unit": "one keyword refresh pass",

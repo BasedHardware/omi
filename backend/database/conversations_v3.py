@@ -4301,7 +4301,7 @@ def claim_audio_purge(
                 deleted_cards = [span.get('conversation_id') for span in row.get('deleted_spans') or []]
                 cards = session_audio_purge_jobs.replaceable_cards(tx, client, uid, deleted_cards, rid)
         if controlled is not None and (
-            defer_intake_purge or owed or donors or waiting or unsettled or go_audio or unowned
+            defer_intake_purge or owed or donors or waiting or set(unsettled) - {rid} or go_audio or unowned
         ):
             raise Conflict('controlled_scope_changed')
         # A donor goes with the recording, so its record says the same.
@@ -4338,7 +4338,7 @@ def claim_audio_purge(
         for source in batch:
             if source in waiting or source in blocked_go:
                 continue
-            if source in go_sources:
+            if source in go_sources and controlled is None:
                 # Go Batch keeps its own copy of the words it published to each of these.
                 go_conversation_purge.arm(tx, client, uid, source, go_sources[source], owner_deleted=True)
             if source in go_audio and not proven[source].get('v3_audio_erased'):

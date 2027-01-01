@@ -13,14 +13,14 @@ from database.recording_purge_proof import Refused
 from utils.conversations.v3 import purge_plan
 
 
-def test_separate_default_off(monkeypatch):
+def test_separate_emergency_kill(monkeypatch):
     monkeypatch.delenv('CONVERSATIONS_V3_AUDIO_PURGE_PAUSED', raising=False)
     key = 'CONVERSATIONS_V3_AUDIO_PURGE_CONTROLLED_RESUME'
     monkeypatch.delenv(key, raising=False)
     assert flags.released_audio_purge_paused()
-    assert not flags.controlled_recording_purge()
-    monkeypatch.setenv(key, 'true')
-    assert flags.controlled_recording_purge() and flags.released_audio_purge_paused()
+    assert flags.controlled_recording_purge()
+    monkeypatch.setenv(key, 'false')
+    assert not flags.controlled_recording_purge() and flags.released_audio_purge_paused()
 
 
 @pytest.mark.parametrize(
