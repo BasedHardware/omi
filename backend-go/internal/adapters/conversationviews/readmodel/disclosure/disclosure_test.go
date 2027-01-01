@@ -277,3 +277,31 @@ func TestStandaloneClaims(t *testing.T) {
 		}
 	}
 }
+
+func TestStandaloneRetainedContent(t *testing.T) {
+	at := time.Unix(1000, 0).UTC()
+	end := at.Add(time.Second)
+	row := readmodel.Row{"id": "plain", "started_at": at, "user_title": "renamed",
+		"deleted_spans":       []any{map[string]any{"start": at, "end": end}},
+		"photos":              []any{map[string]any{"created_at": at}, map[string]any{}, map[string]any{"created_at": end}},
+		"transcript_segments": []any{map[string]any{"start": 1., "end": 2., "text": "kept"}}}
+	cards := New(&memory{}, owner).WithClaimedSources()
+	view, reduced, err := cards.Project(row)
+	photos := as[[]any](view["photos"])
+	if err != nil || !reduced || view["user_title"] != "renamed" || len(photos) != 1 || as[map[string]any](photos[0])["created_at"] != end {
+		t.Fatalf("owner retained content %v %v", view, err)
+	}
+	shared, err := cards.Shared(row)
+	if err != nil || shared["photos"] != nil || shared["user_title"] != nil {
+		t.Fatalf("shared retained content %v %v", shared, err)
+	}
+	row["is_locked"] = true
+	row["transcript_segments"] = []any{map[string]any{"start": 0., "end": 1., "text": "removed"}}
+	if _, _, err := cards.Project(row); !errors.Is(err, ErrHidden) {
+		t.Fatalf("fully removed locked speech: %v", err)
+	}
+	delete(row, "transcript_segments")
+	if view, _, err := cards.Project(row); err != nil || view["is_locked"] != true || view["user_title"] != nil {
+		t.Fatalf("unavailable locked lines %v %v", view, err)
+	}
+}

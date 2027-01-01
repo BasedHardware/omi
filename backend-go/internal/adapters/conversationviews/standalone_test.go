@@ -105,3 +105,53 @@ func TestStandaloneStub(t *testing.T) {
 		t.Fatalf("MCP stub %v %v", result, err)
 	}
 }
+
+func TestStandaloneOwnerMetadata(t *testing.T) {
+	f := newListFixture(t, clock.Fixed{T: listNow}, nil)
+	at := listNow.Add(-time.Hour)
+	row := mcpDoc{
+		"status": "completed", "source": "omi", "user_title": "Renamed", "has_photos": true,
+		"send_blocked_spans":  []any{mcpDoc{"start": at, "end": at.Add(time.Second)}},
+		"transcript_segments": []any{mcpDoc{"id": "b", "text": "kept", "start": 1., "end": 2., "speaker": "SPEAKER_00", "is_user": true}},
+	}
+	f.capture("note", at, row)
+	for i, name := range []string{"blocked", "kept"} {
+		f.seed("conversations/note/photos/"+name, mcpDoc{"created_at": at.Add(time.Duration(i) * time.Second), "base64": name})
+	}
+	detail, err := f.store.ReadDetail(t.Context(), apitest.CallForTest(t, ownerID), "note", false)
+	if err != nil || detail.Title != "Renamed" || len(detail.Photos) != 1 || detail.Photos[0].Base64 != "kept" {
+		t.Fatalf("owner title %q photos %+v: %v", detail.Title, detail.Photos, err)
+	}
+	delete(row, "transcript_segments")
+	f.seed("conversations/note", row)
+	q := listQuery(listNow)
+	q.ID, q.Format = "note", "segments"
+	result, err := f.store.MCPDetail(t.Context(), apitest.CallForTest(t, ownerID), q)
+	if err != nil || !strings.Contains(fmt.Sprint(result), "status:completed") || !strings.Contains(fmt.Sprint(result), "source:omi") || strings.Contains(fmt.Sprint(result), "Renamed") {
+		t.Fatalf("MCP unread metadata %v %v", result, err)
+	}
+}
+
+func TestLockedStandaloneLists(t *testing.T) {
+	f := newListFixture(t, clock.Fixed{T: listNow}, nil)
+	at := listNow.Add(-time.Hour)
+	for _, key := range []string{"send_blocked_spans", "deleted_spans"} {
+		f.capture("note", at, mcpDoc{
+			"status": "completed", "is_locked": true, "folder_id": "work",
+			"structured":          mcpDoc{"title": "private title", "overview": "private notes"},
+			"transcript_segments": []any{mcpDoc{"text": "private speech", "start": 0., "end": 1.}, mcpDoc{"text": "other speech", "start": 2., "end": 3.}},
+			key:                   []any{mcpDoc{"start": at, "end": at.Add(time.Second)}},
+		})
+		home := f.poll("statuses=completed&limit=10")
+		leaks := func(body string) bool {
+			return strings.Contains(body, "private ") || strings.Contains(body, "other speech")
+		}
+		if home.Code != 200 || !strings.Contains(home.Body.String(), `"is_locked":true`) || leaks(home.Body.String()) {
+			t.Fatalf("%s Home %d %s", key, home.Code, home.Body)
+		}
+		page, err := f.store.InFolder(t.Context(), apitest.CallForTest(t, ownerID), "work", folders.Page{Limit: 10})
+		if err != nil || len(page) != 1 || leaks(fmt.Sprint(folderObject(t, page[0]))) {
+			t.Fatalf("%s folder %v %v", key, page, err)
+		}
+	}
+}

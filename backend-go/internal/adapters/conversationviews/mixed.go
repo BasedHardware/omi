@@ -52,7 +52,7 @@ func (h *homeDisclosure) project(rows []readmodel.Row, b *readmodel.Budget) (boo
 }
 
 func mixedView(cards *disclosure.Cards, row readmodel.Row) (readmodel.Row, error) {
-	if !disclosure.NeedsProjection(row) || truthy(row["is_locked"]) {
+	if !disclosure.NeedsProjection(row) || truthy(row["is_locked"]) && !disclosure.StandaloneRanges(row) {
 		return row, nil
 	}
 	allowed, err := cards.Allowed(row)
@@ -72,19 +72,22 @@ func mixedView(cards *disclosure.Cards, row readmodel.Row) (readmodel.Row, error
 // The older detail and collection readers decode into a struct. Rebuild it
 // from the reduced projection so no full-card fields are restored afterwards.
 func (s *Store) mixedStored(cards *disclosure.Cards, uid string, fields readmodel.Row, row storedDetail) (storedDetail, readmodel.Row, error) {
-	if !disclosure.NeedsProjection(fields) || row.Locked {
+	if !disclosure.NeedsProjection(fields) || row.Locked && !disclosure.StandaloneRanges(fields) {
 		return row, fields, nil
 	}
-	segments, err := s.mcpSegments(uid, row)
-	if err != nil {
-		return storedDetail{}, nil, err
-	}
-	lines := make([]any, len(segments))
-	for i, line := range segments {
-		lines[i] = line
-	}
 	prepared := maps.Clone(fields)
-	prepared["id"], prepared["transcript_segments"] = row.ID, lines
+	prepared["id"] = row.ID
+	if !row.Locked {
+		segments, err := s.mcpSegments(uid, row)
+		if err != nil {
+			return storedDetail{}, nil, err
+		}
+		lines := make([]any, len(segments))
+		for i, line := range segments {
+			lines[i] = line
+		}
+		prepared["transcript_segments"] = lines
+	}
 	view, err := mixedView(cards, prepared)
 	if err != nil {
 		return storedDetail{}, nil, err

@@ -60,6 +60,7 @@ type Reader interface {
 
 // Cards answers for one owner within one snapshot.
 type Cards struct {
+	photoCuts           map[string][]window
 	copyCuts            map[string]readmodel.Row
 	holdRead, held      bool
 	origins             map[string]source

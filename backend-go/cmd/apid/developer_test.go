@@ -338,7 +338,10 @@ func TestDeveloperCardStandaloneRanges(t *testing.T) {
 		row["started_at"] = at
 		row["structured"] = map[string]any{"title": "withheld"}
 		lines := []any{map[string]any{"start": 0., "end": 1., "text": "withheld"}}
-		if id == "v" {
+		if id == "u" {
+			row["dream_duplicate_of"] = "original"
+		}
+		if id == "v" || id == "u" {
 			lines = append(lines, map[string]any{"start": 1., "end": 2., "text": "kept line"})
 		}
 		row["transcript_segments"] = lines

@@ -225,7 +225,8 @@ func (s *Store) projectMCPSpeech(tx docstore.TenantReadTx, uid string, q mcpoaut
 	// without a transcript field. Never reuse a stored summary in that case.
 	_, hasLines := r.Fields["transcript_segments"]
 	if disclosure.StandaloneRanges(r.Fields) && !hasLines {
-		r.Fields = mcpDoc{"id": q.ID, "created_at": r.Fields["created_at"], "started_at": r.Fields["started_at"]}
+		r.Fields = disclosure.Blank(r.Fields)
+		r.Fields["id"] = q.ID
 		row.Structured, row.UserTitle = nil, ""
 	} else if truthy(r.Fields["v3_recording_ids"]) || disclosure.StandaloneRanges(r.Fields) {
 		segments, decodeErr := s.mcpSegments(uid, row)

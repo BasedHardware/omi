@@ -21,6 +21,11 @@ func (s *Store) DeveloperCards(tx docstore.TenantReadTx, uid string, now time.Ti
 	list := s.newMCPList(tx, uid, &viewBudget{MaxDocuments: 500, ReadDeadline: now.Add(24 * time.Second), clk: clock.System{}})
 	return func(r docstore.ScanRow) (map[string]any, bool, error) {
 		if disclosure.StandaloneRanges(r.Fields) {
+			// The reduced view deliberately omits relevance, merge and
+			// protection fields. Check the original before reading speech.
+			if body, visible := s.list.cfg.developerCard(r, now); !visible || body == nil {
+				return nil, visible, nil
+			}
 			id := r.Path[strings.LastIndexByte(r.Path, '/')+1:]
 			view, err := list.project(r, id)
 			if errors.Is(err, disclosure.ErrHidden) || errors.Is(err, ErrMissing) || errors.Is(err, disclosure.ErrPairingUnknown) {
