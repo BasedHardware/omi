@@ -436,7 +436,7 @@ def test_phone_retries_only_the_submitted_group_after_a_day(held, monkeypatch):
     with TestClient(app) as client:
 
         def listed():
-            return [unit['segment_id'] for unit in client.get(url).json()['units']]
+            return [unit['segment_id'] for unit in replay.list_held_units(uid, store=store)['units']]
 
         assert listed() == ['one', 'two', 'three']
         for key in ('one', 'two'):

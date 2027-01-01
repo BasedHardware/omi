@@ -445,7 +445,7 @@ Each wave lists its whole cumulative `canary.allowlist`, and has its own URL-map
 | user-migration | `user-migration` | 1 | route rules only, [POST over backend-sync](#user-migration) |
 | sync-upload | `synchttp-upload` | 1 | route rules only, [POST over backend-sync](#sync-upload), weight zero |
 | mcp-hosted | `mcp-hosted` | 7 | GET chat/wait without explicit wait_seconds, GET/HEAD/DELETE on /v1/mcp and /v1/mcp/sse over backend-integration, weight zero |
-| held-manifest | `synchttp-held-manifest` | 1 | [Exact GET only](#held-replay-manifest), weight zero |
+| held-manifest | `synchttp-held-manifest` | 1 | [Exact GET only](#held-replay-manifest), graduated |
 | mcp-read-post | no new unit | 2 | Exact POST on /v1/mcp and /v1/mcp/sse, weight zero |
 | developer-cards | `developer-cards` | 1 | GET /v1/dev/user/conversations, card pages only, blocked at zero pending read budget |
 
@@ -731,13 +731,14 @@ marker, a get.
 
 ### Held replay manifest
 
-The cumulative release includes the `held-manifest` wave at weight zero.
-Only GET on the exact `/v2/sync-local-files/held-audio` path is eligible. The status
-poll regex matches a different set of handles. Return this wave to zero independently
-to restore Python. WAV downloads, commit, preflight and all other methods stay there.
+The exact `GET /v2/sync-local-files/held-audio` graduated on 2027-01-01 (SCA-10339).
+At 21:03 UTC, rule 230 sent 100% to apid with 6/6 pods ready. The preceding 24 hours
+had zero Go 5xx responses and p95/p99 of 90/170 ms. Cloud Run recorded no matching
+GETs for over 27 hours. Roll back to the previous apid image. WAV downloads, commit,
+preflight and other methods remain on Python.
 
 Check the prod batch namespace and index, shared Redis UID counter and boost, deletion
-marker cache, CORS and activity coverage before shifting traffic. The read-only snapshot
+marker cache, CORS and activity coverage when changing the manifest. The read-only snapshot
 projects N matching jobs and checks the deletion marker once for nonempty pages,
 versus Python's N query hits and N job rereads. Both incur the same empty-query minimum
 and share admission. The manifest writes no documents and never opens audio objects.
