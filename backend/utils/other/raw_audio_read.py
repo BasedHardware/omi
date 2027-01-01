@@ -116,10 +116,12 @@ def list_packs(
     refusals: list | None = None,
     skipped: list | None = None,
     regional_map: Callable = map,
+    covered: Callable[[float, float], bool] | None = None,
 ):
     """``refusals``: a pack ``strict`` would raise on is appended (span or None) and skipped instead,
     so the caller can raise only when that pack is needed for uncovered coverage.
-    ``skipped``: every pack left out, whatever the reason, for a caller about to delete the originals."""
+    ``skipped``: every pack left out, whatever the reason, for a caller about to delete the originals.
+    ``covered``: leaves out a pack whose whole capture interval it accepts, before reading its manifest."""
     key = (getattr(bucket, 'name', ''), uid, conversation_id)
     strict_cache = strict or refusals is not None
     with _index_lock:
@@ -185,6 +187,8 @@ def list_packs(
                 return []
             if not span_valid(start, end):
                 skip('bounds')
+                return []
+            if covered is not None and covered(start, end):
                 return []
             if int(metadata['channels']) != 1:
                 skip('channels')
@@ -309,7 +313,7 @@ def list_packs(
         io_timeout(deadline)
         extend(items)
     result = sorted(packs, key=lambda item: item['timestamp'])
-    if source_metadata or skipped is not None:
+    if source_metadata or skipped is not None or covered is not None:
         return result
     with _index_lock:
         if len(_indexes) >= _MAX_INDEXES:
@@ -657,8 +661,8 @@ def pcm_for_projection(bucket, uid: str, metadata: dict, sample_rate: int, *, me
     return pcm
 
 
-def uncovered_raw_packs(packs: list[dict], chunks: list[dict]) -> list[dict]:
-    """Project only uncovered raw intervals; never infer coverage from blob size."""
+def _measured_union(chunks: list[dict]) -> tuple[list[tuple[int, int]], list[float]]:
+    """Merged 16 kHz sample intervals of the measured chunks, and the starts of the spanless ones."""
     covered: list[tuple[int, int]] = []
     unknown = []
     for item in chunks:
@@ -675,6 +679,26 @@ def uncovered_raw_packs(packs: list[dict], chunks: list[dict]) -> list[dict]:
             union[-1] = (union[-1][0], max(union[-1][1], end))
         else:
             union.append((start, end))
+    return union, unknown
+
+
+def covers_interval(chunks: list[dict]) -> Callable[[float, float], bool]:
+    """Whether measured chunks hold every sample of an interval. Spanless chunks prove nothing."""
+    union, _ = _measured_union(chunks)
+    ends = [end for _, end in union]
+
+    def covered(start: float, end: float) -> bool:
+        first = round(start * 16000)
+        last = max(round(end * 16000), first + round((end - start) * 16000))
+        index = bisect_right(ends, first)
+        return index < len(union) and union[index][0] <= first and last <= union[index][1]
+
+    return covered
+
+
+def uncovered_raw_packs(packs: list[dict], chunks: list[dict]) -> list[dict]:
+    """Project only uncovered raw intervals; never infer coverage from blob size."""
+    union, unknown = _measured_union(chunks)
     ends = [end for _, end in union]
     result = []
     # A reconnect can commit a second raw receipt before projection detects a

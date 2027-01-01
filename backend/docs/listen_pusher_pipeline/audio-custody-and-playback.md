@@ -321,3 +321,4 @@ read-time discovery (`playback_index_demand.py`). `shadow` observes asynchronous
 `serve` warms on unguarded writes without markers and skips `record-seal-repair`'s prepass; `off` restores markers
 ([2026-12-30 note](changes/2026-12-30-playback-index-read-derive.md)).
 See the [shadow readback](changes/2026-12-31-playback-index-shadow.md) for discovery limits and metric scopes.
+Only [uncovered raw packs](changes/2027-01-01-playback-covered-raw-packs.md) are validated.
