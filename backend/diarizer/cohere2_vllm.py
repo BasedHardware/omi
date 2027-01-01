@@ -2,7 +2,10 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
+import logging
 import os
+from typing import NoReturn
+import unicodedata
 import wave
 
 import httpx
@@ -12,26 +15,84 @@ from utils.batch_pipeline.cohere_text import alignment_text
 from utils.batch_pipeline.word_validation import BatchValidationError, ValidationReason, validate_words
 
 ENDPOINT = 'http://127.0.0.1:8000/v1/audio/transcriptions'
+logger = logging.getLogger(__name__)
+
+
+def _letters(text: str) -> str:
+    return ''.join(c for c in unicodedata.normalize('NFKC', text) if c.isalnum())
+
+
+def _reject(reason: ValidationReason, check: str, **fields: object) -> NoReturn:
+    detail = ' '.join(f'{key}={value}' for key, value in fields.items())
+    logger.warning('event=cohere2_timed_words_rejected reason=%s check=%s %s', reason.value, check, detail)
+    raise BatchValidationError(reason)
 
 
 def timed_words(response, duration):
     text = response['text']
     rows = response['words']
     if not isinstance(text, str) or not isinstance(rows, list):
-        raise BatchValidationError(ValidationReason.WORD_SHAPE)
+        _reject(
+            ValidationReason.WORD_SHAPE,
+            'response_shape',
+            text_type=type(text).__name__,
+            rows_type=type(rows).__name__,
+        )
     if not text.strip() or not rows:
-        raise BatchValidationError(ValidationReason.EMPTY_ASR)
-    words = validate_words([{'word': row['word'], 'timestamp': [row['start'], row['end']]} for row in rows], duration)
+        _reject(ValidationReason.EMPTY_ASR, 'empty_asr', text_chars=len(text.strip()), word_count=len(rows))
+    try:
+        words = validate_words(
+            [{'word': row['word'], 'timestamp': [row['start'], row['end']]} for row in rows], duration
+        )
+    except BatchValidationError as error:
+        logger.warning(
+            'event=cohere2_timed_words_rejected reason=%s check=validate_words word_count=%d duration=%.3f',
+            error.reason,
+            len(rows),
+            duration,
+        )
+        raise
     previous_end = 0.0
-    for word in words:
+    for index, word in enumerate(words):
         start, end = word['timestamp']
+        if start < previous_end:
+            _reject(
+                ValidationReason.WORD_CLOCK,
+                'overlap',
+                index=index,
+                start=f'{start:.3f}',
+                previous_end=f'{previous_end:.3f}',
+            )
+        if end <= start:
+            _reject(
+                ValidationReason.WORD_CLOCK,
+                'nonpositive_duration',
+                index=index,
+                start=f'{start:.3f}',
+                end=f'{end:.3f}',
+            )
         # Reject coarse CJK blocks even when the server returns the full transcript.
-        if start < previous_end or end <= start or len(alignment_text(word['word']).split()) != 1:
-            raise BatchValidationError(ValidationReason.WORD_CLOCK)
+        split_count = len(alignment_text(word['word']).split())
+        if split_count != 1:
+            _reject(
+                ValidationReason.WORD_CLOCK,
+                'coarse_token',
+                index=index,
+                split_count=split_count,
+                char_len=len(word['word'].strip()),
+            )
         previous_end = end
         word['word'] = word['word'].strip()
-    if ''.join(text.split()) != ''.join(w['word'] for w in words):
-        raise BatchValidationError(ValidationReason.WORD_CLOCK)
+    expected_letters = _letters(text)
+    aligned_letters = _letters(''.join(w['word'] for w in words))
+    if expected_letters != aligned_letters:
+        _reject(
+            ValidationReason.WORD_CLOCK,
+            'transcript_mismatch',
+            text_letters=len(expected_letters),
+            word_letters=len(aligned_letters),
+            word_count=len(words),
+        )
     return words
 
 
