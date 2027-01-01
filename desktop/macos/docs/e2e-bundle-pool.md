@@ -43,6 +43,8 @@ For each slot:
    [`local-code-signing.md`](local-code-signing.md)). Set
    `OMI_E2E_POOL_SIGN_IDENTITY` *before* the first acquire to pin an Apple
    identity instead; changing it later resets every grant the slot holds.
+   `run.sh` always signs a slot with its pinned identity, whatever
+   `OMI_SIGN_IDENTITY` says, and unlocks the local signing keychain first.
    ```bash
    ./scripts/omi-e2e-pool run --slot 1 -- ./run.sh --yolo --full --no-wait
    ```
