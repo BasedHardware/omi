@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 import 'package:omi/backend/http/api/flags.dart';
 import 'package:omi/backend/http/api_result.dart';
@@ -112,6 +113,7 @@ abstract final class LockedUplinkParkGate {
       a != null && b != null && a.ownerUid == b.ownerUid && a.generation == b.generation;
 
   static AuthSessionSnapshot? _authSession() {
+    if (Firebase.apps.isEmpty) return null;
     try {
       return AuthService.instance.captureSessionSnapshot();
     } catch (_) {
@@ -120,6 +122,7 @@ abstract final class LockedUplinkParkGate {
   }
 
   static bool _authSessionCurrent(AuthSessionSnapshot session) {
+    if (Firebase.apps.isEmpty) return false;
     try {
       return AuthService.instance.isSessionSnapshotCurrent(session);
     } catch (_) {
@@ -130,6 +133,7 @@ abstract final class LockedUplinkParkGate {
   static Future<ApiResult<List<GeneratedClientFlag>>> _fetchFlags() => const OmiFlagsApi().getClientFlags();
 
   static Stream<int> _authSessionChanges() {
+    if (Firebase.apps.isEmpty) return const Stream.empty();
     try {
       return AuthService.instance.sessionGenerationEvents;
     } catch (_) {

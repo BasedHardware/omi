@@ -277,7 +277,6 @@ extension _CaptureUplinkPolicy on CaptureController {
   // ---- locked_uplink_park (locked_uplink_park.dart) ---------------------------------------------------
 
   LockedUplinkPark _newLockedUplinkPark() {
-    LockedUplinkParkGate.refreshIfDue();
     final custody = PendantRingCustody.shared;
     final onProgress = _queueRingCustodyCheck;
     void onLiveChanged(String deviceId) {
