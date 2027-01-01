@@ -1,0 +1,27 @@
+{
+  "cases": [
+    {
+      "id": "candidate-wave11h-candidates-expire",
+      "sha256": "efca5fd1a5118dcff0d61b0d34ab08524f725fb956d98d13a50575df107aa23e"
+    },
+    {
+      "id": "candidate-wave11h-candidates-reject",
+      "sha256": "2e375faf303ee80738f196155131d82bc950022f8e39befb1c49d1321668ea7d"
+    }
+  ],
+  "python": {
+    "commit": "8dc6aef62922bbee6664562939c2d135ab629496",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/candidates.py": "f7269c7ec8d7022f8fc51b13a2c205299b89cd1687f273dba2b158c10761b986",
+    "backend/database/staged_tasks.py": "b765a504f73fc95adaaf0c5607322d5ade527c7bda8327ed5126a3f1c06c15c2",
+    "backend/models/action_item.py": "c0c9c7ee2e79982af9094012b9afc56b67b1a0b33c767283f6cac1e015d2001a",
+    "backend/models/candidate.py": "5a564ad554c3ecd2de787f314338d0e0105cc4a3dd10c9e4aa810417f1d9f833",
+    "backend/models/staged_task.py": "bf1803fa8c757e6895e5d976d7917e3e68585210a3721d2b744a5a7ff274f53e",
+    "backend/routers/candidates.py": "c426b68a068cfb70dbb2047ccfed51c399938cb5e61dbdfb34679d8910e801a8",
+    "backend/routers/staged_tasks.py": "56c1fecfd6a0ad5741b089ed9883d040cbd23fe8f03692725d975141226f39c3"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "candidate-wave11h-candidates"
+}

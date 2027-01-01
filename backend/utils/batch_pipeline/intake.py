@@ -87,9 +87,11 @@ from utils.batch_pipeline.erased_receipt import batch_receipt_response
 from utils.batch_pipeline.intake_outcome import IntakeRouteEvidence
 from utils.batch_pipeline.go_session_intake import admit_session_upload
 from utils.batch_pipeline.intake_support import (
+    UnavailableBranch,
     next_unit,
     select_intake_route,
     source_decode_context,
+    status_receipt,
     sync_unavailable_response,
     start_response as start_response,
     upload_capture_trust,
@@ -504,10 +506,8 @@ def durable_status(store, uid: str, job_id: str, *, poll: bool = False) -> dict 
             )
         )
         if status == 'completed' and experiment('batch_frame_outcomes', uid):
-            # Experiment batch_frame_outcomes: the completed result also names which source
-            # frames became text and which were evaluated and are empty. Computed from the
-            # intake and unit rows this read already holds; a held, failed or unattributable
-            # unit gets no verdict, and a copy keeps the ledger's own result untouched.
+            # Use the already-read units to mark text or empty frames on a copy.
+            # Held, failed or unattributable units get no verdict.
             result = frame_outcomes.attach(result, intake, jobs)
         answer = {
             'job_id': job_id,
@@ -527,7 +527,7 @@ def durable_status(store, uid: str, job_id: str, *, poll: bool = False) -> dict 
             # A new month restores allowance, but held work still needs an explicit release.
             answer.update(reason_code=ALLOWANCE_HELD_REASON_CODE, poll_after_ms=300000)
         waits_for_release = status == 'processing' and not recovering and _waiting_on_backlog_release(jobs)
-        return answer
+        return status_receipt(answer, jobs)
 
     status = store.run(read)
     if status is not None and '_coalescing_intake' in status:
@@ -2225,9 +2225,8 @@ def _expired_go_receipt(previous, repair_job_id) -> bool:
     return repair_job_id is None and previous.get('engine') == 'go' and previous.get('status') == 'go_session_receipt'
 
 
-def _python_intake_refused_code(previous, decode, conversation_id, target, routed) -> str | None:
-    # Go never adopts content a prior owner holds; held audio stays server-side.
-    # A helper keeps accept_upload under Pyright's code-flow complexity limit.
+def _python_intake_refused_code(previous, decode, conversation_id, target, routed) -> UnavailableBranch | None:
+    # Go never adopts prior content. Keep this decision outside accept_upload for Pyright's flow limit.
     if not (previous or decode is not None) or not python_intake_refused():
         return None
     if decode is not None:
@@ -2241,7 +2240,7 @@ def _python_intake_refused_code(previous, decode, conversation_id, target, route
     return 'python_intake_refused'
 
 
-def _python_intake_refusal(code: str = 'python_intake_refused') -> JSONResponse:
+def _python_intake_refusal(code: UnavailableBranch = 'python_intake_refused') -> JSONResponse:
     # Intentional (BATCH_PIPELINE_PYTHON_INTAKE_REFUSE): the rollout guard must not count it as an error.
     designed_refusal.mark_designed_refusal(code)
     return sync_unavailable_response(code)

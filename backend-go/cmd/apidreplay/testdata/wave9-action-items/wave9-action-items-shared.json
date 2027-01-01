@@ -1,0 +1,111 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-w1/action_items/a": {
+        "fields": {
+          "deleted": {
+            "booleanValue": false
+          },
+          "description": {
+            "stringValue": "Task a"
+          },
+          "is_locked": {
+            "booleanValue": false
+          }
+        }
+      },
+      "users/uid-test-w1/action_items/b": {
+        "fields": {
+          "deleted": {
+            "booleanValue": true
+          },
+          "description": {
+            "stringValue": "Task b"
+          },
+          "is_locked": {
+            "booleanValue": false
+          }
+        }
+      },
+      "users/uid-test-w1/action_items/c": {
+        "fields": {
+          "deleted": {
+            "booleanValue": false
+          },
+          "description": {
+            "stringValue": "Task c"
+          },
+          "is_locked": {
+            "booleanValue": true
+          }
+        }
+      },
+      "users/uid-test-w1/action_items/d": {
+        "fields": {
+          "deleted": {
+            "booleanValue": false
+          },
+          "description": {
+            "stringValue": "Task d"
+          },
+          "is_locked": {
+            "booleanValue": false
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {
+      "task_share:uid-test-w1": "{\"uid\": \"uid-test-w1\", \"display_name\": \"Test sender\", \"task_ids\": [\"d\", \"c\", \"b\", \"a\"]}"
+    }
+  },
+  "id": "wave9-action-items-shared",
+  "normalize": [],
+  "python": {
+    "commit": "483c30ee4c3f919e8d36f4c632aa348c1e11b6ab",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave9-action-items.shared"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "count": 2,
+      "sender_name": "Test sender",
+      "tasks": [
+        {
+          "description": "Task d",
+          "due_at": null
+        },
+        {
+          "description": "Task a",
+          "due_at": null
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 5,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "wave9-action-items",
+  "when": {
+    "headers": [],
+    "method": "GET",
+    "path": "/v1/action-items/shared/uid-test-w1",
+    "query": []
+  }
+}

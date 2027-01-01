@@ -142,9 +142,13 @@ def test_a_named_settled_recording_keeps_the_seed_rule():
 
 def _commit(strict, stored, row, *, held=True):
     strict.rows[R] = dict(stored)
+    prior_card = {**row, '_v3_revision': 1}
+    strict.rows[R[:-1] + (row['id'],)] = dict(prior_card)
     token = leases.acquire('synthetic', 'builder', firestore_client=strict)
     source_row = {'id': 'r', **stored, '_v3_revision': 1, **({store.SIZE_HELD: True} if held else {})}
-    return store.commit_projection('synthetic', token, {'r': source_row}, {}, [row], [], firestore_client=strict)
+    return store.commit_projection(
+        'synthetic', token, {'r': source_row}, {row['id']: prior_card}, [row], [], firestore_client=strict
+    )
 
 
 def _window(cid='c', seconds=60):

@@ -144,23 +144,27 @@ _Decoded _decodeSqlite(String file, String kind, {bool streamRows = false, _Cens
           }
           return _Decoded(rows, null);
         }
+        // Keep only the reference projection on either path. A failed scan
+        // discards the entire result, including partial rows.
+        final references = <RecordingInventoryRow>[];
+        var invalid = 0;
+        void collect(Map<String, dynamic> row) {
+          references.add(_row(row));
+          if (!_validWalReferenceRow(row)) invalid++;
+          if (references.length % 100 == 0) pace?.checkpoint();
+        }
+
         if (streamRows) {
-          // Retain only the reference projection needed for correlation across
-          // sources. A failed scan discards the whole result, including partial rows.
-          final references = <RecordingInventoryRow>[];
-          var invalid = 0;
+          store.visitRows((row, _) => collect(row), inventory: true);
+        } else {
+          // Roll back to the original Dart decoder, one payload at a time.
           store.withPayloads((rows) {
             for (final (_, row) in rows) {
-              references.add(_row(row));
-              if (!_validWalReferenceRow(row)) invalid++;
-              if (references.length % 100 == 0) pace?.checkpoint();
+              collect(row);
             }
           });
-          return _Decoded(references, null, authoritative: store.authoritative, invalidRows: invalid);
         }
-        final rows = store.allRows();
-        return _Decoded([for (final row in rows) _row(row)], null,
-            authoritative: store.authoritative, invalidRows: rows.where((row) => !_validWalReferenceRow(row)).length);
+        return _Decoded(references, null, authoritative: store.authoritative, invalidRows: invalid);
       });
     } finally {
       store.dispose();

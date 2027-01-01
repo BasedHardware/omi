@@ -2,7 +2,9 @@
 
 Checked-in lifecycle configuration for `omi-private-cloud-sync` (prod) and
 `omi-dev-private-cloud-sync` (dev). Applied only by
-`.github/workflows/gcp_storage_lifecycle.yml` — never by hand.
+`.github/workflows/gcp_storage_lifecycle.yml` — never by hand. The workflow runs only
+on manual dispatch. A development dispatch fails until `omi-ci-deployer-dev` has
+`storage.buckets.get` and `storage.buckets.update` on the dev bucket (SCA-11909).
 
 `gcloud storage buckets update --lifecycle-file` **replaces the whole lifecycle
 config**, so the declarations include the full rule set. For prod, the

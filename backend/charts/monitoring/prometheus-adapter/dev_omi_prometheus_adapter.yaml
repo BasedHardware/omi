@@ -3,6 +3,23 @@ prometheus:
 rules:
   default: false
   external:
+    # SCA-11819. No sample means workerd has no sampling leader: the HPA then holds its count.
+    - seriesQuery: 'omi_go_batch_route_oldest_runnable_age_seconds{namespace!="",route="cohere"}'
+      resources:
+        overrides:
+          namespace: {resource: namespace}
+      name:
+        matches: '^omi_go_batch_route_oldest_runnable_age_seconds$'
+        as: omi_batch_cohere_queue_age_seconds
+      metricsQuery: 'max by (namespace) (omi_go_batch_route_oldest_runnable_age_seconds{<<.LabelMatchers>>,route="cohere"})'
+    - seriesQuery: 'omi_batch_cohere_stage_seconds_sum{namespace!="",stage="worker_flight"}'
+      resources:
+        overrides:
+          namespace: {resource: namespace}
+      name:
+        matches: '^omi_batch_cohere_stage_seconds_sum$'
+        as: omi_batch_cohere_gpu_busy_seconds
+      metricsQuery: 'sum by (namespace) (max by (namespace, pod) (rate(omi_batch_cohere_stage_seconds_sum{<<.LabelMatchers>>,stage="worker_flight"}[5m])))'
     - name:
         as: "backend_listen_active_ws_connections_per_pod"
       seriesQuery: 'backend_listen_active_ws_connections'

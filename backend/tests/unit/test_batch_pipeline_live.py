@@ -1030,7 +1030,11 @@ async def test_native_admission_stages_references_and_drains_after_rollback(
 
 
 @pytest.mark.parametrize('language', ['en', 'ja'])
-async def test_finish_default_admission_without_socket_or_stream(monkeypatch, language):
+@pytest.mark.parametrize('native_direct', [False, True])
+async def test_finish_default_admission_without_socket_or_stream(monkeypatch, language, native_direct):
+    from utils.batch_pipeline import live
+
+    monkeypatch.setattr(live.go_native_record, 'declared_server_batch_native_record_enabled', lambda: native_direct)
     for name in ('OMI_PRIORITY_FINISH_ENABLED', 'OMI_FINISH_SOCKET', 'OMI_FINISH_STREAM'):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv('CONVERSATIONS_V3_FAST_FINISH', 'on')
@@ -1067,7 +1071,7 @@ async def _native_admission(monkeypatch, server_only, barrier_change, language, 
             record_upload_revision=2,
             record_sealed_at=1,
         )
-        monkeypatch.setattr(live.go_native_record, 'native_record_cohort_contains', lambda uid: True)
+        monkeypatch.setattr(live, '_native_record_cohort_contains', AsyncMock(return_value=True))
         monkeypatch.setattr(live.go_native_record, 'route', AsyncMock(side_effect=AssertionError('new Go owner')))
     monkeypatch.setenv('BATCH_MULTILINGUAL_PROFILE_ROUTING_ENABLED', 'true')
     monkeypatch.setenv('BATCH_ADMISSION_LANGUAGE_EXCLUSION_ENABLED', 'true')

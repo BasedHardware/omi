@@ -51,7 +51,7 @@ def test_sync_cloud_tasks_stack_gauntlet_has_a_deterministic_hermetic_ci_job() -
     # listen gauntlet test pins the same ceiling for its twin job.
     assert 'timeout-minutes: 30' in job
     assert 'needs: [scope, listen-pusher-stack-gauntlet]' in job
-    assert "github.event_name != 'merge_group' && (needs.scope.outputs.applies == 'true'" in job
+    assert "(needs.scope.outputs.applies == 'true' && needs.scope.outputs.full_ci == 'true'" in job
     assert 'uses: actions/setup-python@v6' in job
     assert 'uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a' in job
     assert 'uv venv .venv' in job

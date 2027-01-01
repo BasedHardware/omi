@@ -21,6 +21,18 @@
       "keepTime": false,
       "tags": [],
       "targetBlank": false,
+      "title": "Weekly reliability",
+      "tooltip": "7-day stuck people, backlog age, fallback dependence, live STT mix, fleet health and GPU efficiency.",
+      "type": "link",
+      "url": "/d/omi-weekly-reliability"
+    },
+    {
+      "asDropdown": false,
+      "icon": "dashboard",
+      "includeVars": false,
+      "keepTime": false,
+      "tags": [],
+      "targetBlank": false,
       "title": "Pipeline queues",
       "tooltip": "Per-stage p50/p90/p99, 7-day speed and backlog trends, stuck and parked items.",
       "type": "link",

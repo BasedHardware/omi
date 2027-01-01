@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { removeRows, mergeApplied, shouldCommit } from './optimistic'
+import { removeRows, shouldCommit } from './optimistic'
 import type { ConversationRow } from '../pageCache'
 
 function row(id: string, sortAt: number, source: 'cloud' | 'local' = 'cloud'): ConversationRow {
@@ -20,21 +20,6 @@ describe('removeRows (delete undo window)', () => {
 
   it('is a no-op for an empty id set (returns same reference)', () => {
     expect(removeRows(rows, [])).toBe(rows)
-  })
-})
-
-describe('mergeApplied (merge poll early-stop)', () => {
-  it('is false while any original still exists server-side', () => {
-    expect(mergeApplied(['a', 'b'], new Set(['a', 'x', 'y']))).toBe(false)
-  })
-
-  it('is true once all originals are gone (merge landed)', () => {
-    expect(mergeApplied(['a', 'b'], new Set(['merged', 'x']))).toBe(true)
-  })
-
-  it('the un-merged 0s fetch (originals still present) does NOT count as applied', () => {
-    // M2: the immediate refetch returns the originals — the poll must keep going.
-    expect(mergeApplied(['a', 'b'], new Set(['a', 'b']))).toBe(false)
   })
 })
 

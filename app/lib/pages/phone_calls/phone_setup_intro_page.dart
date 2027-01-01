@@ -67,8 +67,8 @@ class PhoneSetupIntroPage extends StatelessWidget {
               OmiButton(
                 label: context.l10n.phoneGetStarted,
                 expand: true,
+                haptic: OmiHaptic.medium,
                 onPressed: () async {
-                  OmiHaptics.medium();
                   // Without a call on the plan the server refuses to verify a number too.
                   if (context.read<UsageProvider?>()?.canAccessPhoneCalls == false &&
                       !await ValueMomentPaywall.proMoment(context, ProMoment.phoneCalls)) {

@@ -1107,6 +1107,7 @@ class GeneratedConversation {
   final List<GeneratedAppResult> appsResults;
   final DateTime? arrivalAt;
   final List<GeneratedAudioFile> audioFiles;
+  final String? audioStatus;
   final GeneratedAudioTimelineProvenance? audioTimeline;
   final GeneratedCalendarEventLink? calendarEvent;
   final String? calendarEventId;
@@ -1189,6 +1190,7 @@ class GeneratedConversation {
     this.appsResults = const [],
     this.arrivalAt,
     this.audioFiles = const [],
+    this.audioStatus,
     this.audioTimeline,
     this.calendarEvent,
     this.calendarEventId,
@@ -1273,6 +1275,7 @@ class GeneratedConversation {
       appsResults: _required(_readFieldValue<List<GeneratedAppResult>>(_readField(json, const ["apps_results"]), "apps_results", (value) => _readObjectList(value, GeneratedAppResult.fromJson), requiredField: false, nullable: false, defaultValue: const []), "apps_results"),
       arrivalAt: _readFieldValue<DateTime>(_readField(json, const ["arrival_at"]), "arrival_at", _readDateTime, requiredField: false, nullable: true),
       audioFiles: _required(_readFieldValue<List<GeneratedAudioFile>>(_readField(json, const ["audio_files"]), "audio_files", (value) => _readObjectList(value, GeneratedAudioFile.fromJson), requiredField: false, nullable: false, defaultValue: const []), "audio_files"),
+      audioStatus: _readFieldValue<String>(_readField(json, const ["audio_status"]), "audio_status", _readString, requiredField: false, nullable: true),
       audioTimeline: _readFieldValue<GeneratedAudioTimelineProvenance>(_readField(json, const ["audio_timeline"]), "audio_timeline", (value) => _readObject(value, GeneratedAudioTimelineProvenance.fromJson), requiredField: false, nullable: true),
       calendarEvent: _readFieldValue<GeneratedCalendarEventLink>(_readField(json, const ["calendar_event"]), "calendar_event", (value) => _readObject(value, GeneratedCalendarEventLink.fromJson), requiredField: false, nullable: true),
       calendarEventId: _readFieldValue<String>(_readField(json, const ["calendar_event_id"]), "calendar_event_id", _readString, requiredField: false, nullable: true),
@@ -1358,6 +1361,7 @@ class GeneratedConversation {
       'apps_results': appsResults.map((value) => value.toJson()).toList(),
       'arrival_at': arrivalAt?.toUtc().toIso8601String(),
       'audio_files': audioFiles.map((value) => value.toJson()).toList(),
+      'audio_status': audioStatus,
       'audio_timeline': audioTimeline?.toJson(),
       'calendar_event': calendarEvent?.toJson(),
       'calendar_event_id': calendarEventId,
@@ -1787,6 +1791,7 @@ class GeneratedConversationSearchItem {
   final List<GeneratedAppResult> appsResults;
   final DateTime? arrivalAt;
   final List<GeneratedAudioFile> audioFiles;
+  final String? audioStatus;
   final GeneratedAudioTimelineProvenance? audioTimeline;
   final GeneratedCalendarEventLink? calendarEvent;
   final String? calendarEventId;
@@ -1870,6 +1875,7 @@ class GeneratedConversationSearchItem {
     this.appsResults = const [],
     this.arrivalAt,
     this.audioFiles = const [],
+    this.audioStatus,
     this.audioTimeline,
     this.calendarEvent,
     this.calendarEventId,
@@ -1955,6 +1961,7 @@ class GeneratedConversationSearchItem {
       appsResults: _required(_readFieldValue<List<GeneratedAppResult>>(_readField(json, const ["apps_results"]), "apps_results", (value) => _readObjectList(value, GeneratedAppResult.fromJson), requiredField: false, nullable: false, defaultValue: const []), "apps_results"),
       arrivalAt: _readFieldValue<DateTime>(_readField(json, const ["arrival_at"]), "arrival_at", _readDateTime, requiredField: false, nullable: true),
       audioFiles: _required(_readFieldValue<List<GeneratedAudioFile>>(_readField(json, const ["audio_files"]), "audio_files", (value) => _readObjectList(value, GeneratedAudioFile.fromJson), requiredField: false, nullable: false, defaultValue: const []), "audio_files"),
+      audioStatus: _readFieldValue<String>(_readField(json, const ["audio_status"]), "audio_status", _readString, requiredField: false, nullable: true),
       audioTimeline: _readFieldValue<GeneratedAudioTimelineProvenance>(_readField(json, const ["audio_timeline"]), "audio_timeline", (value) => _readObject(value, GeneratedAudioTimelineProvenance.fromJson), requiredField: false, nullable: true),
       calendarEvent: _readFieldValue<GeneratedCalendarEventLink>(_readField(json, const ["calendar_event"]), "calendar_event", (value) => _readObject(value, GeneratedCalendarEventLink.fromJson), requiredField: false, nullable: true),
       calendarEventId: _readFieldValue<String>(_readField(json, const ["calendar_event_id"]), "calendar_event_id", _readString, requiredField: false, nullable: true),
@@ -2041,6 +2048,7 @@ class GeneratedConversationSearchItem {
       'apps_results': appsResults.map((value) => value.toJson()).toList(),
       'arrival_at': arrivalAt?.toUtc().toIso8601String(),
       'audio_files': audioFiles.map((value) => value.toJson()).toList(),
+      'audio_status': audioStatus,
       'audio_timeline': audioTimeline?.toJson(),
       'calendar_event': calendarEvent?.toJson(),
       'calendar_event_id': calendarEventId,
@@ -2144,6 +2152,7 @@ class GeneratedConversationTestPromptResponse {
 
 class GeneratedMergeConversationsResponse {
   final List<String> conversationIds;
+  final String? jobId;
   final String? mergedConversationId;
   final String message;
   final String status;
@@ -2151,6 +2160,7 @@ class GeneratedMergeConversationsResponse {
 
   const GeneratedMergeConversationsResponse({
     required this.conversationIds,
+    this.jobId,
     this.mergedConversationId,
     this.message = "Merge started",
     this.status = "merging",
@@ -2160,6 +2170,7 @@ class GeneratedMergeConversationsResponse {
   factory GeneratedMergeConversationsResponse.fromJson(Map<String, dynamic> json) {
     return GeneratedMergeConversationsResponse(
       conversationIds: _required(_readFieldValue<List<String>>(_readField(json, const ["conversation_ids"]), "conversation_ids", _readStringList, requiredField: true, nullable: false), "conversation_ids"),
+      jobId: _readFieldValue<String>(_readField(json, const ["job_id"]), "job_id", _readString, requiredField: false, nullable: true),
       mergedConversationId: _readFieldValue<String>(_readField(json, const ["merged_conversation_id"]), "merged_conversation_id", _readString, requiredField: false, nullable: true),
       message: _required(_readFieldValue<String>(_readField(json, const ["message"]), "message", _readString, requiredField: false, nullable: false, defaultValue: "Merge started"), "message"),
       status: _required(_readFieldValue<String>(_readField(json, const ["status"]), "status", _readString, requiredField: false, nullable: false, defaultValue: "merging"), "status"),
@@ -2170,6 +2181,7 @@ class GeneratedMergeConversationsResponse {
   Map<String, dynamic> toJson() {
     return {
       'conversation_ids': conversationIds,
+      'job_id': jobId,
       'merged_conversation_id': mergedConversationId,
       'message': message,
       'status': status,
@@ -2247,21 +2259,25 @@ class GeneratedFrameProcessingRange {
 }
 
 class GeneratedSyncLocalFilesResultResponse {
+  final String? audioDisposition;
   final List<String>? errors;
   final int failedSegments;
   final List<GeneratedFrameProcessingRange>? frameOutcomesV1;
   final bool? heldAudio;
   final List<String>? newMemories;
+  final String? reasonCode;
   final bool? speechDetectedNoText;
   final int totalSegments;
   final List<String>? updatedMemories;
 
   const GeneratedSyncLocalFilesResultResponse({
+    this.audioDisposition,
     this.errors,
     this.failedSegments = 0,
     this.frameOutcomesV1,
     this.heldAudio,
     this.newMemories,
+    this.reasonCode,
     this.speechDetectedNoText,
     this.totalSegments = 0,
     this.updatedMemories,
@@ -2269,11 +2285,13 @@ class GeneratedSyncLocalFilesResultResponse {
 
   factory GeneratedSyncLocalFilesResultResponse.fromJson(Map<String, dynamic> json) {
     return GeneratedSyncLocalFilesResultResponse(
+      audioDisposition: _readFieldValue<String>(_readField(json, const ["audio_disposition"]), "audio_disposition", _readString, requiredField: false, nullable: true),
       errors: _readFieldValue<List<String>>(_readField(json, const ["errors"]), "errors", _readStringList, requiredField: false, nullable: true),
       failedSegments: _required(_readFieldValue<int>(_readField(json, const ["failed_segments"]), "failed_segments", _readInt, requiredField: false, nullable: false, defaultValue: 0), "failed_segments"),
       frameOutcomesV1: _readFieldValue<List<GeneratedFrameProcessingRange>>(_readField(json, const ["frame_outcomes_v1"]), "frame_outcomes_v1", (value) => _readObjectList(value, GeneratedFrameProcessingRange.fromJson), requiredField: false, nullable: true),
       heldAudio: _readFieldValue<bool>(_readField(json, const ["held_audio"]), "held_audio", _readBool, requiredField: false, nullable: true),
       newMemories: _readFieldValue<List<String>>(_readField(json, const ["new_memories"]), "new_memories", _readStringList, requiredField: false, nullable: true),
+      reasonCode: _readFieldValue<String>(_readField(json, const ["reason_code"]), "reason_code", _readString, requiredField: false, nullable: true),
       speechDetectedNoText: _readFieldValue<bool>(_readField(json, const ["speech_detected_no_text"]), "speech_detected_no_text", _readBool, requiredField: false, nullable: true),
       totalSegments: _required(_readFieldValue<int>(_readField(json, const ["total_segments"]), "total_segments", _readInt, requiredField: false, nullable: false, defaultValue: 0), "total_segments"),
       updatedMemories: _readFieldValue<List<String>>(_readField(json, const ["updated_memories"]), "updated_memories", _readStringList, requiredField: false, nullable: true),
@@ -2282,11 +2300,13 @@ class GeneratedSyncLocalFilesResultResponse {
 
   Map<String, dynamic> toJson() {
     return {
+      'audio_disposition': audioDisposition,
       'errors': errors,
       'failed_segments': failedSegments,
       'frame_outcomes_v1': frameOutcomesV1?.map((value) => value.toJson()).toList(),
       'held_audio': heldAudio,
       'new_memories': newMemories,
+      'reason_code': reasonCode,
       'speech_detected_no_text': speechDetectedNoText,
       'total_segments': totalSegments,
       'updated_memories': updatedMemories,
@@ -2395,10 +2415,12 @@ class GeneratedSyncContentInProgressResponse {
 }
 
 class GeneratedSyncJobStatusResponse {
+  final String? audioDisposition;
   final String? error;
   final int failedSegments;
   final String jobId;
   final String lane;
+  final List<String>? parts;
   final int? pollAfterMs;
   final int processedSegments;
   final String? reasonCode;
@@ -2411,10 +2433,12 @@ class GeneratedSyncJobStatusResponse {
   final int totalSegments;
 
   const GeneratedSyncJobStatusResponse({
+    this.audioDisposition,
     this.error,
     this.failedSegments = 0,
     required this.jobId,
     this.lane = "fresh",
+    this.parts,
     this.pollAfterMs,
     this.processedSegments = 0,
     this.reasonCode,
@@ -2429,10 +2453,12 @@ class GeneratedSyncJobStatusResponse {
 
   factory GeneratedSyncJobStatusResponse.fromJson(Map<String, dynamic> json) {
     return GeneratedSyncJobStatusResponse(
+      audioDisposition: _readFieldValue<String>(_readField(json, const ["audio_disposition"]), "audio_disposition", _readString, requiredField: false, nullable: true),
       error: _readFieldValue<String>(_readField(json, const ["error"]), "error", _readString, requiredField: false, nullable: true),
       failedSegments: _required(_readFieldValue<int>(_readField(json, const ["failed_segments"]), "failed_segments", _readInt, requiredField: false, nullable: false, defaultValue: 0), "failed_segments"),
       jobId: _required(_readFieldValue<String>(_readField(json, const ["job_id"]), "job_id", _readString, requiredField: true, nullable: false), "job_id"),
       lane: _required(_readFieldValue<String>(_readField(json, const ["lane"]), "lane", _readString, requiredField: false, nullable: false, defaultValue: "fresh"), "lane"),
+      parts: _readFieldValue<List<String>>(_readField(json, const ["parts"]), "parts", _readStringList, requiredField: false, nullable: true),
       pollAfterMs: _readFieldValue<int>(_readField(json, const ["poll_after_ms"]), "poll_after_ms", _readInt, requiredField: false, nullable: true),
       processedSegments: _required(_readFieldValue<int>(_readField(json, const ["processed_segments"]), "processed_segments", _readInt, requiredField: false, nullable: false, defaultValue: 0), "processed_segments"),
       reasonCode: _readFieldValue<String>(_readField(json, const ["reason_code"]), "reason_code", _readString, requiredField: false, nullable: true),
@@ -2448,10 +2474,12 @@ class GeneratedSyncJobStatusResponse {
 
   Map<String, dynamic> toJson() {
     return {
+      'audio_disposition': audioDisposition,
       'error': error,
       'failed_segments': failedSegments,
       'job_id': jobId,
       'lane': lane,
+      'parts': parts,
       'poll_after_ms': pollAfterMs,
       'processed_segments': processedSegments,
       'reason_code': reasonCode,

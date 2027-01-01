@@ -68,7 +68,11 @@ def sdk(monkeypatch):
     api = MagicMock()
     api.batch_get_documents.side_effect = batch_get
     monkeypatch.setattr(client, '_firestore_api_internal', api)
-    monkeypatch.setattr(snapshots.encryption, 'decrypt', lambda *args: json.dumps({'summary': 'Stored continuity'}))
+    monkeypatch.setattr(
+        snapshots.encryption,
+        'decrypt',
+        lambda *args: json.dumps({'summary': 'Stored continuity', 'excludes_linked_answers': True}),
+    )
     messaging = SimpleNamespace(db=client, user=lambda uid: client.collection('users').document(uid))
     yield SimpleNamespace(
         client=client, store=ChatContextStore(messaging=messaging), rows=rows, created=created, epoch=epoch, calls=calls

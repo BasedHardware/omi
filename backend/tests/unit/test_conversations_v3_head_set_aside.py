@@ -1194,10 +1194,10 @@ def test_a_deleted_target_names_its_head_only_when_one_pending_recording_alone_f
     assert store._deleted_head(gone, planned, existing, recordings) == head
 
 
-def test_the_commit_pins_a_deleted_target_on_the_recording_that_alone_feeds_it(strict):
+def test_the_commit_still_parks_a_redirect_marker(strict):
     recording = {'recording': True, 'v3_pending': True}
     strict.rows[R] = dict(recording)
-    strict.rows[('users', 'synthetic', 'deleted_conversations', 'c')] = {'conversation_id': 'c'}
+    strict.rows[('users', 'synthetic', 'deleted_conversations', 'c')] = {'sync_merged_into': 'moved'}
     token = store.leases.acquire('synthetic', 'builder', firestore_client=strict)
     row = {
         'id': 'c',
@@ -1546,7 +1546,7 @@ async def test_extended_budget_group_admits_only_an_independent_live_card(
     def commit(uid, token, recordings, existing, planned, cache, **kw):
         if deleted:
             cid = planned[0]['id']
-            rows['/users/u/deleted_conversations/' + cid] = {'conversation_id': cid}
+            rows['/users/u/deleted_conversations/' + cid] = {'sync_merged_into': 'moved'}
         return store.commit_projection(
             uid, token, recordings, existing, planned, cache, firestore_client=frozen.strict, **kw
         )

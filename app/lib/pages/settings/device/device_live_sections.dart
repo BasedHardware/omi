@@ -23,6 +23,8 @@ class DeviceStatsRow extends StatelessWidget {
     this.uploadsPausedTitle,
     this.showUnknownBattery = false,
     this.batteryStuck = false,
+    this.awaitingFirstBatteryReading = false,
+    this.onOpenFirstChargeBatteryInfo,
   });
 
   /// Battery percent, or -1 while the reading is unavailable.
@@ -31,6 +33,12 @@ class DeviceStatsRow extends StatelessWidget {
 
   /// The pendant's near-empty reading looks stuck; the tile suggests a restart.
   final bool batteryStuck;
+
+  /// True while a newly paired Omi pendant awaits its first reliable reading.
+  final bool awaitingFirstBatteryReading;
+
+  /// Opens the first-charge battery explanation sheet when the tile is tapped.
+  final VoidCallback? onOpenFirstChargeBatteryInfo;
   final bool isCharging;
   final int heardTodaySeconds;
   final int onDeviceSeconds;
@@ -54,19 +62,29 @@ class DeviceStatsRow extends StatelessWidget {
     // The light secondary label blends into the page at only 3.3:1.
     final pauseColor =
         uploadsPausedTitle != null && Theme.of(context).brightness == Brightness.light ? OmiColors.textTertiary : null;
+    final firstChargeHint = batteryLevel < 0 && awaitingFirstBatteryReading;
+    final batteryTile = (batteryLevel >= 0 || showUnknownBattery)
+        ? firstChargeHint
+            ? _StatTile(
+                key: const Key('device_stat_battery'),
+                label: isCharging ? l10n.batteryChargingFirstReading : l10n.batteryAfterFirstCharge,
+                value: '',
+                onTap: onOpenFirstChargeBatteryInfo,
+              )
+            : _StatTile(
+                key: const Key('device_stat_battery'),
+                label: l10n.battery,
+                value: batteryLevel >= 0 ? '$batteryLevel%' : '—',
+                semanticValue: batteryLevel < 0 ? l10n.unknown : null,
+                caption: isCharging
+                    ? l10n.charging
+                    : batteryStuck
+                        ? l10n.batteryRestartToRefresh
+                        : null,
+              )
+        : null;
     final tiles = <Widget>[
-      if (batteryLevel >= 0 || showUnknownBattery)
-        _StatTile(
-          key: const Key('device_stat_battery'),
-          label: l10n.battery,
-          value: batteryLevel >= 0 ? '$batteryLevel%' : '—',
-          semanticValue: batteryLevel < 0 ? l10n.unknown : null,
-          caption: isCharging
-              ? l10n.charging
-              : batteryStuck
-                  ? l10n.batteryRestartToRefresh
-                  : null,
-        ),
+      if (batteryTile != null && !firstChargeHint) batteryTile,
       _StatTile(
         key: const Key('device_stat_heard_today'),
         label: l10n.deviceHeardToday,
@@ -133,7 +151,9 @@ class DeviceStatsRow extends StatelessWidget {
       },
     ];
     // One plain line, battery · on device: no boxes, so the numbers read as text.
-    return Wrap(
+    // When the first-charge battery hint is active it takes its own full line above
+    // the remaining stats so no separator dot is stranded after the chevron.
+    final statWrap = Wrap(
       spacing: OmiSpacing.xs,
       runSpacing: OmiSpacing.xxs,
       crossAxisAlignment: WrapCrossAlignment.center,
@@ -142,6 +162,15 @@ class DeviceStatsRow extends StatelessWidget {
           if (i > 0) Text('·', style: OmiType.subhead.copyWith(color: OmiColors.textTertiary)),
           tiles[i],
         ],
+      ],
+    );
+    if (!firstChargeHint || batteryTile == null) return statWrap;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        batteryTile,
+        statWrap,
       ],
     );
   }
@@ -188,7 +217,7 @@ class _StatTile extends StatelessWidget {
       spacing: OmiSpacing.xxs,
       children: [
         Text(label, style: captionStyle),
-        Text(value, style: OmiType.subhead.copyWith(fontWeight: FontWeight.w600)),
+        if (value.isNotEmpty) Text(value, style: OmiType.subhead.copyWith(fontWeight: FontWeight.w600)),
         if (caption != null) Text(caption!, style: captionStyle),
         if (secondCaption != null) Text(secondCaption!, style: captionStyle.copyWith(color: secondCaptionColor)),
         if (onTap != null)
@@ -202,7 +231,7 @@ class _StatTile extends StatelessWidget {
     return Semantics(
       label: [
         label,
-        semanticValue ?? value,
+        if ((semanticValue ?? value).isNotEmpty) semanticValue ?? value,
         if (caption != null) caption!,
         if (secondCaption != null) secondCaptionSemantics ?? secondCaption!
       ].join(', '),

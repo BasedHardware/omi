@@ -41,6 +41,7 @@ def delivery(monkeypatch):
     monkeypatch.setattr(apps.redis_db, 'is_app_delivery_settled', Mock(return_value=False))
     monkeypatch.setattr(apps.redis_db, 'mark_app_delivery_settled', settled)
     monkeypatch.setattr(webhook_delivery, 'account_deletion_blocks_user_work', check)
+    monkeypatch.setattr(webhook_delivery, 'CHECK_AGAIN_SECONDS', 0)
 
     async def send(event, **options):
         if event == 'app_audio':
@@ -108,14 +109,16 @@ async def test_app_delivery_at_send(delivery, event, result, monkeypatch):
     d.cb.record_failure.assert_not_called()
     d.failure.assert_not_called()
     assert d.refused.called == (outcome == 'blocked' and event == 'app_conversation')
-    d.check.assert_called_once_with('uid', fresh=event == 'app_conversation')
+    # A conversation has no quick retry of its own, so a failed read is made once more.
+    reads = 2 if result == 'unavailable' and event == 'app_conversation' else 1
+    assert d.check.call_args_list == [call('uid', fresh=event == 'app_conversation')] * reads
     assert _sample(event, outcome) == before + 1
 
 
 @pytest.mark.asyncio
 async def test_durable_app_delivery_rechecks_on_replay(delivery):
     d = delivery
-    d.check.side_effect = [OSError(), False]
+    d.check.side_effect = [OSError(), OSError(), False]
     with pytest.raises(apps.ExternalIntegrationFanoutError):
         await d.send('app_conversation', require_delivery=True)
     d.post.assert_not_awaited()

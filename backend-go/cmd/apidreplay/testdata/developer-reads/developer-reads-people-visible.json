@@ -1,0 +1,134 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-w1/people/a": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-01-01T00:00:00Z"
+          },
+          "id": {
+            "stringValue": "a"
+          },
+          "name": {
+            "stringValue": "Zoë"
+          },
+          "speech_sample_transcripts": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "a"
+                },
+                {
+                  "stringValue": "b"
+                },
+                {
+                  "stringValue": "c"
+                },
+                {
+                  "stringValue": "d"
+                },
+                {
+                  "stringValue": "e"
+                },
+                {
+                  "stringValue": "f"
+                }
+              ]
+            }
+          },
+          "speech_samples": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "private"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "users/uid-test-w1/people/b": {
+        "fields": {
+          "id": {
+            "stringValue": "b"
+          },
+          "is_dismissed": {
+            "booleanValue": true
+          },
+          "name": {
+            "stringValue": "hidden"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {
+      "dev_api_key:a9fe14ad7bac89eeae34c60bb2b7c587c13a8dd92c39d209787c90b23fc11de6": "{\"user_id\": \"uid-test-w1\", \"app_id\": \"developer_api\", \"scopes\": [\"people:read\"], \"key_id\": \"key-uid-test-w1\", \"auth_context_version\": 1}"
+    }
+  },
+  "id": "developer-reads-people-visible",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "a7a07b91de1719f62397f3393d2630a1aa1728d9",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "developer.people.visible"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "people": [
+        {
+          "created_at": "2026-01-01T00:00:00Z",
+          "id": "a",
+          "name": "Zoë",
+          "speech_sample_transcripts": [
+            "a",
+            "b",
+            "c",
+            "d",
+            "e"
+          ]
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "redis_changed": {
+      "rl:dev:conversations_read:dev:uid-test-w1:developer_api:key-uid-test-w1": {
+        "ttl": 3600,
+        "type": "string",
+        "value": "1"
+      }
+    },
+    "status": 200
+  },
+  "unit": "developer-reads",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer omi_dev_a801ae96d46d97e3ed05d0f80f0b0968"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/dev/user/people",
+    "query": []
+  }
+}

@@ -1,20 +1,22 @@
 """Check explicit conversation references on bounded pages of derived records."""
 
 import json
+from importlib import import_module
 import re
 from collections.abc import Mapping
 from typing import TypeVar
 
+from database import _client
 from database.conversation_markers import BATCH_READ_SECONDS, ConversationMarkersUnavailable, deleted_ids
 from database.firestore_retry import FIRESTORE_NO_RETRY
-from models.pre_pairing_quarantine import QUARANTINE_FIELD, is_pre_pairing_quarantined
+from utils.other.list_budget import budgeted_get_all
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 
 T = TypeVar('T')
 
 # A stored tool call keeps its input and output as text that can be cut anywhere, so it cannot be parsed.
-_TOOL_IDS = re.compile(
-    r'(?:source|conversation)_?ids?[\\"\s:\[]+([^\\"/\s,\]}]+)|\b([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\b', re.I
-)
+_UUID = r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}'
+_TOOL_IDS = re.compile(rf'(source|conversation)_?ids?[\\"\s:\[]+([^\\"/\s,\]}}]+)|\b({_UUID})\b', re.I)
 
 
 def _field(row, name):
@@ -25,6 +27,13 @@ def _evidence_sources(row):
     yield _field(row, 'conversation_id')
     if _field(row, 'source_type') == 'conversation':
         yield _field(row, 'source_id')
+
+
+def _citation(block):
+    if _field(block, 'type') == 'citation' and _field(block, 'kind') == 'conversation':
+        key = _field(block, 'sourceId')
+        return key if isinstance(key, str) else None
+    return None
 
 
 def _block_source(block):
@@ -55,26 +64,51 @@ def _block_containers(row):
         yield metadata
 
 
-def _public_sources(row):
-    """More references to a conversation. The owner keeps these cards, so only a public read checks them."""
+def _preview_sources(item):
+    # Mac links and resources and Windows evidence use different ID spellings.
+    yield _field(item, 'conversationId')
+    yield _citation(item)
+    if _field(item, 'referenceKind') == 'conversation':
+        yield _field(item, 'sourceID')
+
+
+def _cached_sources(row):
     for container in _block_containers(row):
         for block in container['content_blocks']:
-            # Stored by the Mac app, which leaves memories_id empty.
-            yield _field(block, 'conversationId')
-            if _field(block, 'type') == 'citation' and _field(block, 'kind') == 'conversation':
-                yield _field(block, 'sourceId')
+            yield from _preview_sources(block)
+    metadata = _metadata(row)
+    for entries in (metadata.get('resources'), _field(metadata.get('evidence'), 'references')):
+        for entry in entries if isinstance(entries, list) else ():
+            yield from _preview_sources(entry)
+
+
+def _public_sources(row):
+    yield from _cached_sources(row)
+    for container in _block_containers(row):
+        for block in container['content_blocks']:
             if _field(_field(block, 'subject'), 'kind') == 'capture':
                 yield _field(_field(block, 'subject'), 'id')
             # An answer that edited a conversation stores no memories_id either, only this receipt.
             if _field(block, 'targetKind') == 'conversation':
                 yield _field(block, 'targetId')
-    # A conversation attached to the question (Mac), or evidence for the answer (Windows).
-    metadata = _metadata(row)
-    for entries in (metadata.get('resources'), _field(metadata.get('evidence'), 'references')):
-        for entry in entries if isinstance(entries, list) else ():
-            yield _field(entry, 'conversationId')
-            if _field(entry, 'referenceKind') == 'conversation':
-                yield _field(entry, 'sourceID')
+
+
+def _strip_previews(msg, stale):
+    def keep(item):
+        return not any(isinstance(key, str) and key in stale for key in (_block_source(item), *_preview_sources(item)))
+
+    if isinstance(msg.get('content_blocks'), list):
+        msg['content_blocks'] = [block for block in msg['content_blocks'] if keep(block)]
+    metadata = _metadata(msg)
+    updated = dict(metadata)
+    for field in ('content_blocks', 'resources'):
+        if isinstance(entries := metadata.get(field), list):
+            updated[field] = [item for item in entries if keep(item)]
+    evidence = metadata.get('evidence')
+    if isinstance(evidence, Mapping) and isinstance(refs := evidence.get('references'), list):
+        updated['evidence'] = {**evidence, 'references': [ref for ref in refs if keep(ref)]}
+    if updated != metadata:
+        msg['metadata'] = json.dumps(updated) if isinstance(msg['metadata'], str) else updated
 
 
 def names_a_document(key: str) -> bool:
@@ -132,14 +166,19 @@ def deletions_carried_out(uid: str, ids: set[str], *, client=None) -> set[str]:
     return deleted
 
 
-def _tool_call_ids(row):
+def _tool_call_ids(row, *, explicit_only=False):
     """Ids a Mac tool call mentions. Some belong to a memory or a task."""
     for container in _block_containers(row):
         for block in container['content_blocks']:
             if _field(block, 'type') == 'toolCall':
                 for text in (_field(block, 'inputDetails'), _field(block, 'output')):
                     if isinstance(text, str):
-                        yield from (named or bare for named, bare in _TOOL_IDS.findall(text))
+                        # SQL column names and graph source IDs are not explicit conversation links.
+                        for kind, named, bare in _TOOL_IDS.findall(text):
+                            found = re.search(_UUID, named or '', re.I)
+                            key = found[0] if found else named or bare
+                            if not explicit_only or (kind.lower() == 'conversation' and found):
+                                yield key
 
 
 def memory_conversation_ids(row):
@@ -256,31 +295,134 @@ def _source_removed(uid: str, named: set[str], mentioned: set[str], *, client) -
         refs = [conversations.document(key) for key in ids]
         rows = client.get_all(
             refs,
-            field_paths=['deleted', 'sync_merged_into', QUARANTINE_FIELD, 'home_hidden_reason'],
             timeout=BATCH_READ_SECONDS,
             retry=FIRESTORE_NO_RETRY,
         )
+        snapshots = []
         for doc in rows:
             row = (doc.to_dict() if doc.exists else None) or {}
             if row.get('sync_merged_into'):
                 merged_into.add(row['sync_merged_into'])
             elif row.get('deleted') or is_pre_pairing_quarantined(row) or (not doc.exists and doc.id in required):
                 return True
+            elif doc.exists:
+                snapshots.append(doc)
+        if snapshots:
+            views, reduced = _project_snapshots(uid, snapshots, client, None, public=True)
+            if reduced or len(views) != len(snapshots):
+                return True
         required |= merged_into
         ids = merged_into - seen
     return False
 
 
-def shared_summary_source_gone(uid: str, row: dict, *, client) -> bool:
-    """A recap mixes every source in its text, so one that is gone closes the public link."""
-    named = {key for key in _summary_sources(row) if isinstance(key, str) and names_a_document(key)}
-    return _source_removed(uid, named, set(), client=client)
+def _chat_views(uid, ids, client, budget, *, absent=None, owner_history=False):
+    if not ids:
+        return {}, set()
+    refs = client.collection('users').document(uid).collection('conversations')
+    references = [refs.document(key) for key in ids]
+    docs = (
+        budgeted_get_all(client, references, budget)
+        if budget
+        else client.get_all(references, retry=FIRESTORE_NO_RETRY, timeout=BATCH_READ_SECONDS)
+    )
+    return _project_snapshots(uid, docs, client, budget, absent=absent, owner_history=owner_history)
 
 
-def filter_chat_sources(uid: str, messages: list[dict], *, client, public: bool = False, budget=None) -> set[str]:
+def _project_snapshots(uid, docs, client, budget, *, absent=None, owner_history=False, public=False):
+    search_disclosure = import_module('utils.conversations.search_disclosure')
+    rows = []
+    placeholders = {}
+    anchors = {}
+    for doc in docs:
+        if not doc.exists:
+            if absent is not None:
+                absent.add(doc.id)
+            continue
+        raw = search_disclosure.conversations.document_data_with_revision(doc)
+        if not raw:
+            continue
+        if raw.get('is_locked') or raw.get('recording'):
+            if owner_history and search_disclosure.media_disclosure.is_visible(
+                uid, doc.id, raw, marked=False, anchors=anchors
+            ):
+                placeholders[doc.id] = dict(
+                    id=doc.id,
+                    is_locked=bool(raw.get('is_locked')),
+                    recording=bool(raw.get('recording')),
+                    created_at=raw.get('created_at'),
+                    structured={'title': '', 'emoji': '', 'overview': ''},
+                    transcript_segments=[],
+                )
+            continue
+        raw['id'] = doc.id
+        row = search_disclosure.conversations.prepare_conversation_for_read(
+            raw, uid, firestore_client=client, read_budget=budget
+        )
+        if row:
+            rows.append(row)
+    if public:
+        projected = search_disclosure.media_disclosure.visible_cards(
+            uid, rows, owner=False, for_search=True, firestore_client=client, unreadable=set()
+        )
+    else:
+        # A message page can survive even when none of its linked cards can be verified.
+        projected = search_disclosure.cards(
+            uid, rows, budget=budget, firestore_client=client, unreadable=set(), allow_all_unreadable=True
+        )
+    views = {row['id']: row for row in projected}
+    return {**views, **placeholders}, set(placeholders) | {
+        key for key, view in views.items() if isinstance(view, search_disclosure.media_disclosure.IntervalView)
+    }
+
+
+def linked_conversations(row, *, explicit_only=False):
+    return {
+        key
+        for key in (
+            *memory_conversation_ids(row),
+            *_public_sources(row),
+            *_tool_call_ids(row, explicit_only=explicit_only),
+        )
+        if isinstance(key, str) and key
+    }
+
+
+def model_messages(uid, messages, *, client=None, budget=None, attach=False):
+    """Do not reuse an earlier answer as model evidence after its source changed visibility."""
+    links = [linked_conversations(msg) for msg in messages]
+    ids = set().union(*links)
+    if not ids:
+        return messages
+    if client is None:
+        client = _client.get_firestore_client()
+    valid = {key for key in ids if names_a_document(key)}
+    removed = deleted_ids(uid, valid, client=client, budget=budget)
+    absent: set[str] = set()
+    views, reduced = _chat_views(uid, valid - removed, client, budget, absent=absent)
+    whole = views.keys() - reduced
+    # Only an explicit missing snapshot with no marker clears a bare tool UUID.
+    # An omitted response or a withheld conversation must still block reuse.
+    visible = [
+        msg
+        for msg, refs in zip(messages, links)
+        if refs <= whole or (refs <= whole | absent and linked_conversations(msg, explicit_only=True) <= whole)
+    ]
+    for msg in visible:
+        if attach:
+            msg['memories'] = [views[key] for key in msg.get('memories_id') or () if key in views]
+        elif 'memories' in msg:
+            msg['memories'] = [views[key] for item in msg['memories'] or () if (key := _field(item, 'id')) in views]
+    return visible
+
+
+def filter_chat_sources(
+    uid: str, messages: list[dict], *, client, public: bool = False, budget=None, attach=False
+) -> set[str]:
     """Preserve the answer while removing unavailable supplemental references."""
     ids = {key for msg in messages for key in memory_conversation_ids(msg) if isinstance(key, str) and key}
     removed: set[str] = set()
+    verify: set[str] = set()
     if public:
         ids.update(key for msg in messages for key in _public_sources(msg) if isinstance(key, str))
         named = {key for key in ids if names_a_document(key)}
@@ -288,28 +430,34 @@ def filter_chat_sources(uid: str, messages: list[dict], *, client, public: bool 
         if _source_removed(uid, named, mentioned, client=client):
             # The text can quote the source, so removing the reference is not enough for a stranger.
             raise SourceRemoved()
-    elif ids:
-        removed = deleted_ids(uid, ids, client=client, budget=budget)
+    else:
+        cached = {
+            key for msg in messages for key in _cached_sources(msg) if isinstance(key, str) and names_a_document(key)
+        }
+        ids.update(cached)
+        if ids:
+            removed = deleted_ids(uid, ids, client=client, budget=budget)
+        embedded = attach or any(
+            msg.get('memories') or msg.get('evidence') or any(_block_containers(msg)) for msg in messages
+        )
+        verify = (ids if embedded else cached) - removed
+    views, reduced = _chat_views(uid, verify, client, budget, owner_history=True)
+    # Cached quotations have no line provenance. A reduced card can supply a
+    # fresh attachment but never validate an old excerpt.
+    removed.update(verify - views.keys())
+    stale = removed | reduced
     hydrate = set()
     for msg in messages:
         if 'memories_id' in msg:
             msg['memories_id'] = [key for key in msg['memories_id'] or () if key not in removed]
             hydrate.update(msg['memories_id'])
-        if 'memories' in msg and removed:
-            msg['memories'] = [item for item in msg['memories'] if _field(item, 'id') not in removed]
-        if removed:
-            for container in _block_containers(msg):
-                blocks = container['content_blocks']
-                kept = [block for block in blocks if _block_source(block) not in removed]
-                if len(kept) == len(blocks):
-                    continue
-                if container is msg:
-                    msg['content_blocks'] = kept
-                else:
-                    updated = {**container, 'content_blocks': kept}
-                    msg['metadata'] = json.dumps(updated) if isinstance(msg['metadata'], str) else updated
+        if not public and (attach or 'memories' in msg):
+            keys = msg.get('memories_id', []) if attach else [_field(item, 'id') for item in msg['memories'] or ()]
+            msg['memories'] = [views[key] for key in keys if key in views]
+        if stale:
+            _strip_previews(msg, stale)
         envelope = msg.get('evidence')
-        if isinstance(envelope, dict) and isinstance(envelope.get('references'), list) and removed:
-            refs = [ref for ref in envelope['references'] if _field(ref, 'conversation_id') not in removed]
+        if isinstance(envelope, dict) and isinstance(envelope.get('references'), list) and stale:
+            refs = [ref for ref in envelope['references'] if not stale.intersection(_evidence_sources(ref))]
             msg['evidence'] = {**envelope, 'references': refs}
     return hydrate

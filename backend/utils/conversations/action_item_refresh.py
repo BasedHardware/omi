@@ -97,24 +97,34 @@ def preserve(uid: str, conversation: Any, items: list[dict], trigger: Any, vecto
             conversation.id,
             deliverable,
             ended_at,
-            None if merged else conversation,
+            conversation,
+            not merged,
         )
     return True
 
 
-def _deliver(uid: str, conversation_id: str, rows: list[dict], ended_at: Any, conversation: Any) -> None:
-    """Only automatic refreshes pass a conversation for spoken dates."""
-    if not may_send_tasks(uid, conversation_id):  # This may have waited long in the pool.
+def _deliver(
+    uid: str, conversation_id: str, rows: list[dict], ended_at: Any, conversation: Any, ask_dates: bool = True
+) -> None:
+    """Recheck the survivor for all deliveries. Only automatic refreshes ask for spoken dates."""
+    from utils.conversations import generation_disclosure
+
+    if conversation is None or not generation_disclosure.conversation_allowed(uid, conversation):
         return
     rows = task_dates.undelivered(refresh_db.pending_rows(uid, conversation_id, [item['id'] for item in rows]))
-    if conversation is None or not task_dates.undated(conversation, rows):
-        return _send(uid, conversation_id, ended_at, rows)
 
     def after_question(current, _dated):
-        if may_send_tasks(uid, conversation_id):
+        if (
+            may_send_tasks(uid, conversation_id)
+            and generation_disclosure.conversation_allowed(uid, conversation)
+            and generation_disclosure.current(uid, conversation, check_marker=False)
+        ):
             _send(uid, conversation_id, ended_at, current)
 
-    task_dates.ask_then(uid, conversation, rows, after_question)
+    if not ask_dates or not task_dates.undated(conversation, rows):
+        return after_question(rows, {})
+    if may_send_tasks(uid, conversation_id):
+        task_dates.ask_then(uid, conversation, rows, after_question)
 
 
 def _send(uid: str, conversation_id: str, ended_at: Any, rows: Any) -> None:

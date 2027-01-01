@@ -782,6 +782,9 @@ def catchup(strict, monkeypatch):
     monkeypatch.setattr(summary.store, 'get_firestore_client', lambda: strict)
     monkeypatch.setattr(summary.store, 'decode_row', lambda uid, snapshot: snapshot.to_dict())
     monkeypatch.setattr(routes, '_get_valid_conversation_by_id', exact_row)
+    monkeypatch.setattr(
+        summary.media_disclosure, 'read_card', lambda uid, cid, row, **kwargs: summary.media_disclosure.CardRead(row)
+    )
     monkeypatch.setattr(routes, 'require_generated_compute', lambda *a: None)
     monkeypatch.setattr(service, 'reconcile', lambda *a, **kw: pytest.fail('catch-up ran the paid outline path'))
     monkeypatch.setattr(summary, '_wake_created', lambda *a: pytest.fail('live catch-up woke the background builder'))

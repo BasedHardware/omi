@@ -8,17 +8,43 @@ import hmac
 import json
 import os
 import time
+from datetime import timedelta
 from typing import Any, Callable
 
 from config.translation import resolve_ondemand_config, resolve_translation_profile, viewed_translation_profile
-from database import conversations as conversations_db
+from database import conversation_disclosure, conversations as conversations_db
 from database import users as users_db
 from database.translation_admission import release_translation, reservation_is_current, reserve_translation
+from utils.conversations import generation_disclosure, media_disclosure
 from utils.translation import VIEWED_REST_CAPACITY, TranslationService, TranslationStatus
 from utils.translation_cache import should_persist_translation
 from utils.translation_core.planner import TranslationMode
 from utils.translation_language import TranslationNeed, classify_translation_need
 from utils.transcribe_decisions import is_translation_target
+
+
+def _translatable(uid, row):
+    if not media_disclosure.has_ranges(row):
+        return generation_disclosure.whole(uid, row)
+    try:
+        start = conversation_disclosure.instant(row.get('started_at'))
+        end = conversation_disclosure.instant(row.get('finished_at'))
+        if end < start:
+            return False
+        # Older untimed lines share the card bounds. Timed speech can extend past the stored finish.
+        for line in row.get('transcript_segments') or []:
+            if 'start' in line or 'end' in line:
+                if not 0 <= line['start'] <= line['end']:
+                    return False
+                end = max(end, start + timedelta(seconds=line['end']))
+        if any((a < end or a == start) and b > start for a, b in conversation_disclosure.cut_windows(row)):
+            return False
+    except (TypeError, ValueError, KeyError, OverflowError):
+        return False
+    from database.conversation_revisions import SnapshotRow
+
+    clean = SnapshotRow.projected(row, dict(row, deleted_spans=[], send_blocked_spans=[]))
+    return generation_disclosure.whole(uid, clean)
 
 
 def _revision(segments: list[dict[str, Any]]) -> str:
@@ -74,7 +100,7 @@ def translate_open_page(
     config = resolve_ondemand_config()
     if not config.onopen_enabled:
         return conversation, 'unavailable', None
-    if conversation.get('deleted') or conversation.get('is_locked'):
+    if not _translatable(uid, conversation):
         return conversation, 'unavailable', None
     target = users_db.get_user_language_preference(uid)
     if not target or not is_translation_target(target):

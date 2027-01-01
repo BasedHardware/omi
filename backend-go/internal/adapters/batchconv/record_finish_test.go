@@ -59,3 +59,22 @@ func TestFinishMatchesPython(t *testing.T) {
 		})
 	}
 }
+
+func TestLandedSealTracksDrainedRevision(t *testing.T) {
+	for _, revision := range []int64{0, 6, 7} {
+		row := map[string]any{"record_audio_closed": true, "record_sealed_at": 42.0, "record_upload_revision": int64(7)}
+		c := recordCompletion{revision: revision, recordingSession: "session"}
+		c.publishLanded(row)
+		if (row["record_units_landed_seal_at"] == 42.0) != (revision == 7) || (row["go_recording_state"] == "words_saved") != (revision == 7) {
+			t.Fatal(revision, row)
+		}
+	}
+}
+
+func TestLandedSealWithoutRecordingReads(t *testing.T) {
+	row := map[string]any{"record_audio_closed": true, "record_sealed_at": 42.0, "record_upload_revision": int64(7)}
+	recordCompletion{revision: 7}.publishLanded(row)
+	if row["record_units_landed_seal_at"] != nil || row["go_recording_state"] != nil {
+		t.Fatal(row)
+	}
+}

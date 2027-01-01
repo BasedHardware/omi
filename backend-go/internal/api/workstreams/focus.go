@@ -3,6 +3,7 @@ package workstreams
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"math"
 	"regexp"
@@ -266,4 +267,79 @@ func summarizeFocus(day time.Time, sessions []FocusSession) focusStats {
 	stats.FocusedMinutes = focused / 60
 	stats.DistractedMinutes = distracted / 60
 	return stats
+}
+
+// Pydantic prints six fractional digits when the timestamp has microseconds.
+// Apply this only to wire fields, leaving native Firestore timestamps intact.
+func wireTime(t time.Time) string {
+	layout := "2006-01-02T15:04:05"
+	if t.Nanosecond()/1000 != 0 {
+		layout += ".000000"
+	}
+	return t.Format(layout + "Z07:00")
+}
+func optionalTime(t *time.Time) *string {
+	if t == nil {
+		return nil
+	}
+	value := wireTime(*t)
+	return &value
+}
+
+// MarshalJSON formats FocusSession timestamps like the response model.
+func (v FocusSession) MarshalJSON() ([]byte, error) {
+	type plain FocusSession
+	return json.Marshal(struct {
+		plain
+		CreatedAt string `json:"created_at"`
+	}{plain(v), wireTime(v.CreatedAt)})
+}
+
+// MarshalJSON formats AttentionItem timestamps like the response model.
+func (v AttentionItem) MarshalJSON() ([]byte, error) {
+	type plain AttentionItem
+	return json.Marshal(struct {
+		plain
+		CreatedAt string  `json:"created_at"`
+		StartedAt *string `json:"started_at"`
+	}{plain(v), wireTime(v.CreatedAt), optionalTime(v.StartedAt)})
+}
+
+// MarshalJSON formats Event timestamps like the response model.
+func (v Event) MarshalJSON() ([]byte, error) {
+	type plain Event
+	return json.Marshal(struct {
+		plain
+		CreatedAt string `json:"created_at"`
+	}{plain(v), wireTime(v.CreatedAt)})
+}
+
+// MarshalJSON formats Artifact timestamps like the response model.
+func (v Artifact) MarshalJSON() ([]byte, error) {
+	type plain Artifact
+	return json.Marshal(struct {
+		plain
+		CreatedAt string `json:"created_at"`
+	}{plain(v), wireTime(v.CreatedAt)})
+}
+
+// MarshalJSON formats Checkpoint timestamps like the response model.
+func (v Checkpoint) MarshalJSON() ([]byte, error) {
+	type plain Checkpoint
+	return json.Marshal(struct {
+		plain
+		UpdatedAt string `json:"updated_at"`
+	}{plain(v), wireTime(v.UpdatedAt)})
+}
+
+// MarshalJSON formats Workstream timestamps like the response model.
+func (v Workstream) MarshalJSON() ([]byte, error) {
+	type plain Workstream
+	return json.Marshal(struct {
+		plain
+		CreatedAt    string  `json:"created_at"`
+		UpdatedAt    string  `json:"updated_at"`
+		NextReview   *string `json:"next_review_at"`
+		LastProgress *string `json:"last_meaningful_progress_at"`
+	}{plain(v), wireTime(v.CreatedAt), wireTime(v.UpdatedAt), optionalTime(v.NextReview), optionalTime(v.LastProgress)})
 }

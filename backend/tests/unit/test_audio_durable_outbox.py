@@ -137,6 +137,7 @@ class Bucket:
 
 @pytest.fixture
 def remote(monkeypatch):
+    monkeypatch.setattr(pusher, 'PusherMergeWriter', lambda uid: AsyncMock())
     monkeypatch.setenv('PUSHER_AUDIO_FILE_INCREMENTAL_ENABLED', '0')
     monkeypatch.setattr(pusher_audio_projection.record_projection_rebuild, 'mark_many', MagicMock())
     monkeypatch.setattr(live_audio_archive.record_projection_rebuild, 'mark_due', MagicMock())

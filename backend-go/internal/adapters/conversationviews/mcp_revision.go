@@ -75,3 +75,12 @@ func overlayJSON(v any) any {
 	}
 	return v
 }
+
+// A continuation of the original lines cannot address a reduced transcript.
+func cutRevision(lines any) (string, error) {
+	raw, err := mcpoauth.CursorJSON(overlayJSON(lines))
+	if err != nil {
+		return "", err
+	}
+	return "cut:" + spacedDigest(raw)[:32], nil
+}

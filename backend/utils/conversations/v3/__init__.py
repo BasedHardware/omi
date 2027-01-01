@@ -77,6 +77,13 @@ class UnlockedPage:
     fenced: frozenset[str] = frozenset()
     # The held set-aside heads' times, read once per load ladder (database.conversations_v3._held_head_spans).
     head_spans: dict[str, Any] | None = None
+    interval_loaded: bool = False
+    interval_retries: dict[str, datetime] = field(default_factory=dict)
+    interval_cards: set[str] = field(default_factory=set)
+
+    def for_commit(self, loaded):
+        # An unpaged load still needs to persist new retries and prune expired ones.
+        return self if self.interval_loaded or self.interval_retries else loaded
 
 
 # One builder pass reads at most SIBLING_READS pending capture-index documents to find the off-page siblings of every

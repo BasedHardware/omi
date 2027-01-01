@@ -90,9 +90,9 @@ func (s *Store) Change(ctx context.Context, c apix.Call, w devtail.Change) (devt
 	switch w.Resource {
 	case "keys":
 		if w.Method == remove {
-			return s.revoke(ctx, c, w.ID)
+			return s.revoke(ctx, c, w.ID, w.MCP)
 		}
-		return s.issue(ctx, c, w.Rows[0])
+		return s.issue(ctx, c, w.Rows[0], w.MCP)
 	case "goals":
 		return s.goal(ctx, c, w)
 	case "conversations":

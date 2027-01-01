@@ -11,7 +11,7 @@ cd backend
 python -m testing.pipeline_sim list
 python -m testing.pipeline_sim run mixed_fleet_steady --seed 1
 python -m testing.pipeline_sim run provider_exhaustion_window --json            # full gate sample
-python -m testing.pipeline_sim run burst_owner_serial_sequencer --param per_owner_concurrency=32
+python -m testing.pipeline_sim run mixed_fleet_steady --param owners=80
 python -m pytest tests/unit/test_pipeline_sim*.py
 ```
 
@@ -68,14 +68,12 @@ fixture is absent here, so this is a minimal virtual-time equivalent.
 
 | Name | Phenomenon asserted by `tests/unit/test_pipeline_sim_scenarios.py` / `_revision.py` |
 |---|---|
-| `burst_owner_serial_sequencer` | 365-upload burst drains one job at a time per UID and fails the 15-min obligation; `per_owner_concurrency=32` clears it |
 | `mixed_fleet_steady` | Healthy baseline passes every gate |
 | `provider_exhaustion_window` | Empty ASR at HPA max causes `empty_asr` quarantines and one paid recovery each; shipping bounded dispatch clears the 300 s tail, while a labeled former-rate counterfactual reproduces it. Unrecovered audio still fails the gate |
 | `revision_replacement_mid_run` | Background first summaries are lost; request-scoped (`summary_dispatch='task'`) and lease-durable work survive |
 | `stale_finalize_targets` | Merged targets complete, deleted targets are excluded, and no paid call lands after the fence; duplicates never double-spend |
 | `privacy_blocked_users` | 409 at admission or purge mid-flight; no paid calls after the fence; reported under `sim.upload_status`/`excluded_uploads` |
-| `summary_behind_transcription` | Shared `sync_executor` breaches the first-summary deadline; an isolated summary pool passes |
-| `backlog_flood_fresh_latency` | A 22x-hourly settled flood leaves held fresh p50/p90 within 10% of baseline; unmetered FIFO release delays p90 by more than 2x |
+| `backlog_flood_fresh_latency` | A 22x-hourly settled flood leaves held fresh p50/p90 within 10% of baseline |
 
 `backlog_flood.py` owns the flood fixture and its named projection model. Sixty steady owners
 produce 360 fresh units/hour; thirty owners inject 7,920 old, already-transcribed units at the same
@@ -87,8 +85,9 @@ without a flood, and its verdict replaces the whole-fleet gate because held prov
 remain incomplete. It reports fresh capture-to-projection p50/p90, baseline ratios, backlog rows/min,
 and the peak fresh share unprojected in the real closed 10–20-minute commit window (sampled each
 virtual minute). The named `release='gated'` input is
-reserved for step 4; it must not be implemented by relabeling the unmetered rollback. Run the two
-projection queue shapes with `owner_drain_first_turn_seconds=15` and `0`. The deterministic fixture is
+reserved for step 4; it must not be implemented by relabeling the unmetered rollback. CI runs the
+shipped defaults; `release='unmetered'` and `owner_drain_first_turn_seconds=0` are manual counterfactuals.
+The deterministic fixture is
 `tests/unit/fixtures/pipeline_sim_goldens/backlog_flood/fresh_latency.json`; update it through
 `PIPELINE_GOLDEN_UPDATE=1 python -m pytest tests/unit/test_pipeline_sim_backlog_flood.py`.
 
@@ -138,7 +137,7 @@ modelled. Firestore hot-document contention and retries are not. Modes:
 reports rows/min per owner, pre-check transactions and result loads. The
 assignment calls (candidate hints and new donors included) and the final index
 must match `sweep_walk` exactly. `tests/unit/test_pipeline_sim_projection_drain.py`
-pins this; its 1.2k-row and many-owner cases are marked `slow`.
+pins this on a short backlog; use the commands above for large ones.
 
 ## Characterization goldens
 
@@ -281,7 +280,3 @@ privacy/deletion and stale-target fences, recorded-policy equality, and listen
 arm stability across reconnect. It also seeds a double vendor charge and
 asserts the invariant rejects it. The E1 `policy_window` golden is replayed
 from its recorded policy ID and stage inputs.
-
-Run all pairwise rows with `python scripts/policy_pairwise_sweep.py --seed 1`.
-The script prints array size, feasible and covered pair counts, simulated rows,
-and elapsed time. Nightly scheduling is pending David; no workflow is added.

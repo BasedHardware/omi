@@ -52,6 +52,7 @@ import 'package:omi/utils/enums.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/experiments/capture_end_marker.dart';
+import 'package:omi/services/experiments/locked_uplink_park_gate.dart';
 import 'package:omi/services/experiments/mobile_batch_file_cap_gate.dart';
 import 'package:omi/services/experiments/mobile_batch_upload_hold_gate.dart';
 import 'package:omi/services/capture/capture_end.dart';
@@ -172,10 +173,8 @@ CaptureProvider composeProductionCaptureProvider({
   if (Platform.environment.containsKey('FLUTTER_TEST') || const bool.fromEnvironment('FLUTTER_TEST')) {
     throw UnsupportedError('composeProductionCaptureProvider refuses FLUTTER_TEST');
   }
-  if (Platform.isAndroid && ForegroundUtil.lazyAndroidLocationEnabled) {
-    // Retire a surviving legacy task even if location permission was revoked
-    // and Home never requests its old foreground hold.
-    unawaited(ForegroundUtil.startForegroundTask());
+  if (Platform.isAndroid) {
+    unawaited(ForegroundUtil.stopForegroundTask(onlyIfUnowned: true));
   }
   final provider = CaptureProvider(
     calendarGapMonitor: CalendarCaptureGapMonitor(
@@ -192,13 +191,7 @@ CaptureProvider composeProductionCaptureProvider({
     ),
     sessionOwner: CaptureSessionOwner(
       coordinator: RecordingTransferCoordinator.instance,
-      startForeground: () async {
-        if (!Platform.isAndroid) {
-          return;
-        }
-        await ForegroundUtil.startForegroundTask();
-      },
-      startMicrophoneForeground: ForegroundUtil.startMicrophoneTask,
+      startForeground: ForegroundUtil.startMicrophoneTask,
       stopForeground: ForegroundUtil.stopForegroundTask,
     ),
     localSegmentStore: localSegmentStore ?? LocalSegmentStore.appSupport(),
@@ -226,6 +219,8 @@ CaptureProvider composeProductionCaptureProvider({
   foregroundTime.start(initialLifecycle);
   if (initialLifecycle != null && initialLifecycle != AppLifecycleState.resumed) {
     provider.onAppLifecycleChanged(initialLifecycle);
+  } else {
+    LockedUplinkParkGate.refreshIfDue();
   }
   if (Platform.isIOS) {
     // Presentation failure must never stop capture.

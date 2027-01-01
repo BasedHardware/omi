@@ -39,7 +39,6 @@ COHORT_ENVS = {
     'v3-fast-finish': lambda: '',
     NO_SERVER_TEXT_COHORT: lambda: '',
     NO_UPLOAD_AGE_LIMIT_COHORT: lambda: '',
-    'batch-pipeline-shadow': lambda: '',
     # The composition root injects scoped policy env readers with the runtime.
     'batch-pipeline': lambda: '',
     'batch-pipeline-recovery': lambda: '',

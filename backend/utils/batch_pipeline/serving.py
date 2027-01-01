@@ -45,6 +45,7 @@ from utils.batch_pipeline.artifact_policy import artifacts_for
 from utils.batch_pipeline.live import drain_recordings
 from utils.batch_pipeline.projection import HELD_PARTIAL_PAGE, Projector, Walk, error_type
 from utils.batch_pipeline.projection_outbox import ProjectionOutbox
+from utils.async_tasks import wait_for_event
 from utils.executors import db_executor, run_blocking, start_background_task, sync_executor
 from utils.batch_pipeline.contracts import PoolCapacity, WorkResult
 from config.batch_pipeline_leader import UPLOAD_COALESCING_SCAN, UPLOAD_COALESCING_SCAN_TTL
@@ -55,6 +56,7 @@ from utils.batch_pipeline.leader import (
     SERVING_LEGACY_METRICS,
     SERVING_MAINTENANCE,
     SERVING_SWEEP,
+    STAGING_REAP,
     LeaderLease,
 )
 from utils.batch_pipeline.held_dead_letter import HeldDeadLetter, ProjectionHeldDeadLetter
@@ -918,6 +920,26 @@ async def _supervise_allowance_holds(stop):
                 pass
 
 
+async def _supervise_staging_reap(stop):
+    # Serving-on maintenance already runs this pass. Keep it alive without
+    # projection, admission or the artifact cleanup pace in residual mode.
+    leader = None
+    while not stop.is_set():
+        try:
+            service = await run_blocking(sync_executor, serving_for_stage, current_stage())
+            if leader is None:
+                leader = LeaderLease(service.store, STAGING_REAP, ttl_seconds=60)
+            reap = service.reap_staging
+            if reap is not None and await run_blocking(db_executor, leader.acquire):
+                with batch_privacy_attempt():
+                    await run_blocking(sync_executor, reap, service.store, datetime.now(timezone.utc))
+        except Exception as error:
+            logging.getLogger(__name__).error(
+                'event=batch_staging_reap outcome=retry exception_type=%s', type(error).__name__
+            )
+        await wait_for_event(stop, 20)
+
+
 async def _supervise_artifact_cleanup(stop):
     # SCA-8001: a cleanup pass every CLEANUP_TICK_SECONDS. Inside maintenance alone it ran once per 200-460 s
     # cycle with a budget of one tick, so it delivered about 2 rows/s whatever batch_cleanup_pace said. Each
@@ -1159,7 +1181,9 @@ def start_serving_from_env():
             set_recurring_sweep(None)
 
     async def serving_off_loops():
-        await asyncio.gather(drain(), _supervise_artifact_cleanup(stop), _supervise_archive_followup(stop))
+        await asyncio.gather(
+            drain(), _supervise_artifact_cleanup(stop), _supervise_archive_followup(stop), _supervise_staging_reap(stop)
+        )
 
     main = run() if serving_enabled else serving_off_loops()
     return stop, start_background_task(main, name='batch_pipeline_serving')

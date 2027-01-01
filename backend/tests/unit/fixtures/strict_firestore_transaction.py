@@ -147,6 +147,77 @@ class StrictFirestoreSnapshot:
         return deepcopy(self._data)
 
 
+_MERGE_PART_FIELDS = [
+    'deleted_spans',
+    'send_blocked_spans',
+    'v3_audio_erased',
+    'v3_audio_purge_pending',
+    'v3_recording_text_erased',
+    'is_deleted',
+    'v3_text_erased',
+    'processing_deferred',
+    'v3_owner_deleted',
+    'v3_claims_transferred_to',
+    'v3_recording_ids',
+    'claims',
+    'is_locked',
+]
+_OUTLINE_EVIDENCE = [
+    'processing_tier',
+    'deleted',
+    'is_deleted',
+    'v3_text_erased',
+    'pre_pairing_quarantined',
+    'home_hidden_reason',
+    'is_locked',
+    'v3_audio_erased',
+    'v3_audio_purge_pending',
+    'v3_recording_text_erased',
+    'v3_owner_deleted',
+    'deleted_spans',
+    'send_blocked_spans',
+]
+_RECORDING_DISCLOSURE = [
+    'id',
+    'recording',
+    'owner_uid',
+    'deleted',
+    'v3_pending',
+    'v3_audio_erased',
+    'v3_audio_purge_pending',
+    'v3_claims_transferred_to',
+    'v3_recording_ids',
+    'sync_merged_into',
+    'sync_merged_from',
+    'is_locked',
+    'claims',
+    'deleted_spans',
+    'sync_content_revision',
+    'has_sync_speech',
+    'record_lane_owner',
+    'sync_live_target',
+    'send_blocked_spans',
+    'pre_pairing_quarantined',
+    'home_hidden_reason',
+    'capture_time_trust',
+    'v3_derived',
+    'manual_end',
+    'client_device_id',
+    'device_key',
+    'capture_device_key',
+    'started_at',
+    'finished_at',
+    'early_recording_opened',
+]
+
+_GENERATION_DISCLOSURE = [
+    *_RECORDING_DISCLOSURE,
+    'is_deleted',
+    'v3_owner_deleted',
+    'v3_recording_text_erased',
+    'v3_text_erased',
+]
+
 _VISIBILITY_MASKS = (
     ['pre_pairing_quarantined', 'home_hidden_reason', 'id'],
     ['pre_pairing_quarantined', 'home_hidden_reason', 'conversation_id', 'provenance'],
@@ -234,6 +305,9 @@ class StrictFirestoreDocument:
             # semantics as the already supported projection below.
             supported_field_paths = [field for field in field_paths if field != 'recording']
             if supported_field_paths not in (
+                ['paywall_tests'],
+                [field for field in _RECORDING_DISCLOSURE if field != 'recording'],
+                [field for field in _GENERATION_DISCLOSURE if field != 'recording'],
                 *_VISIBILITY_MASKS,
                 [
                     'deleted',
@@ -249,6 +323,10 @@ class StrictFirestoreDocument:
                     'home_content_invalidated',
                     'v3_audio_erased',
                     'v3_recording_text_erased',
+                    'v3_text_erased',
+                    'v3_audio_purge_pending',
+                    'deleted_spans',
+                    'send_blocked_spans',
                     'v3_silent_recovery',
                     'processing_tier',
                     'pre_pairing_quarantined',
@@ -283,6 +361,25 @@ class StrictFirestoreDocument:
                     'record_audio_partial',
                 ],
                 ['processing_tier'],
+                [
+                    'deleted',
+                    'is_deleted',
+                    'v3_owner_deleted',
+                    'v3_audio_erased',
+                    'v3_recording_text_erased',
+                    'v3_text_erased',
+                    'v3_audio_purge_pending',
+                    'pre_pairing_quarantined',
+                    'sync_merged_into',
+                    'v3_claims_transferred_to',
+                    'v3_recording_ids',
+                    'sync_content_revision',
+                    'deleted_spans',
+                    'send_blocked_spans',
+                ],
+                _OUTLINE_EVIDENCE,
+                ['deleted_spans', 'send_blocked_spans'],
+                _MERGE_PART_FIELDS,
                 ['cloud_admission_grace', 'first_device_paired_at'],
                 ['cloud_admission_grace', 'first_device_paired_at', 'pendant_use_by_v1'],
                 ['deleted'],
@@ -511,6 +608,7 @@ class StrictFirestoreDocument:
                 ],
                 # speech_profile_deletion: whether a merge has taken its source over.
                 ['deleted', 'transcript_corrections_moved_to'],
+                ['audio_files', 'deleted', 'v3_audio_erased'],
                 *_EARLY_RECORDING_FIELDS,
             ):
                 raise UnsupportedFirestoreOperationError(
@@ -562,7 +660,7 @@ class StrictFirestoreCollection:
             raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
         if isinstance(filter, Or):
             return StrictFirestoreIdQuery(self._database, self._path).where_any(filter)
-        if isinstance(filter, FieldFilter) and filter.op_string == 'array_contains':
+        if isinstance(filter, FieldFilter) and filter.op_string in ('array_contains', 'array_contains_any'):
             return StrictSourceQuery(self, filter)
         if filter.field_path == '__name__':
             return StrictFirestoreKeyRangeProbe(self._database, self._path).where(filter=filter)
@@ -606,7 +704,12 @@ class StrictSourceQuery:
             and path[-1] == 'conversations'
             and predicate.field_path in self.fields
         )
-        if not (self.jobs or listing) or not isinstance(predicate.value, str):
+        self.names = predicate.value if predicate.op_string == 'array_contains_any' else [predicate.value]
+        if (
+            not (self.jobs or listing)
+            or not 1 <= len(self.names) <= 30
+            or not all(isinstance(x, str) for x in self.names)
+        ):
             raise UnsupportedFirestoreOperationError('unsupported array query')
 
     def where(self, *, filter):
@@ -667,7 +770,7 @@ class StrictSourceQuery:
             values = data
             for part in self.predicate.field_path.split('.'):
                 values = values.get(part) if isinstance(values, dict) else None
-            if not isinstance(values, list) or self.predicate.value not in values:
+            if not isinstance(values, list) or not any(name in values for name in self.names):
                 continue
             if any(data.get(field) != expected for field, expected in self.guards):
                 continue
@@ -1086,9 +1189,14 @@ class StrictFirestore:
         if field_paths is not None and field_paths not in (
             *_VISIBILITY_MASKS,
             [*_VISIBILITY_MASKS[3], 'recording'],
+            _RECORDING_DISCLOSURE,
+            _GENERATION_DISCLOSURE,
             _MOBILE_LATE_FIELDS,
             _STT_DISPATCH_FIELDS,
             ['processing_tier'],
+            _OUTLINE_EVIDENCE,
+            ['deleted_spans', 'send_blocked_spans'],
+            _MERGE_PART_FIELDS,
             ['folder_id'],
             ['v3_pending'],
             ['v3_pending', 'v3_pending_since'],

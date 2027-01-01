@@ -75,6 +75,7 @@ API_KEY_ENV = {'SONIOX_API_KEY': 'test-key'}
 def _connect_transport():
     """Patch the streaming transport, returning the captured provider socket."""
     ws = AsyncMock()
+    ws.response_headers = {}
     connect = patch.object(stt_streaming.websockets, 'connect', new=AsyncMock(return_value=ws))
     socket_ctor = patch.object(stt_streaming, 'SafeSonioxSocket', MagicMock())
     return ws, connect, socket_ctor
@@ -240,8 +241,12 @@ async def test_out_of_scope_multi_session_keeps_the_previous_frame():
 
 
 @pytest.mark.asyncio
-async def test_unknown_and_english_multilingual_profiles_remain_unhinted():
-    for primary in ('en', 'multi', ''):
+async def test_multilingual_default_uses_soft_primary_hint_but_unknown_stays_unhinted():
+    english = LiveLanguageProfile.create('en', multi=True, uid='test-user')
+    config = await _sent_config('multi', english)
+    assert config['language_hints'] == ['en']
+    assert config['enable_language_identification'] and not config.get('language_hints_strict')
+    for primary in ('multi', ''):
         profile = LiveLanguageProfile.create(primary, multi=True, uid='test-user')
         config = await _sent_config('multi', profile)
         assert 'language_hints' not in config

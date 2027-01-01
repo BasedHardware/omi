@@ -93,6 +93,9 @@ def _joinable(row: Optional[Mapping[str, Any]]) -> bool:
         and _live(row)
         and not row.get('discarded')
         and not row.get('deferred')
+        and not any(
+            row.get(k) for k in ('v3_audio_erased', 'v3_audio_purge_pending', 'deleted_spans', 'send_blocked_spans')
+        )
         and row.get('status') == 'completed'
     )
 
@@ -222,8 +225,6 @@ def join_capture_group(
             # Keep already-written call groups readable and isolated from new
             # shared-speech membership decisions.
             return None
-        if join_guard and not join_guard(rows, transaction, client):
-            return None
         live: dict[str, Mapping[str, Any]] = {
             cid: row
             for cid, row in rows.items()
@@ -231,6 +232,18 @@ def join_capture_group(
             and _live(row)
             and (cid in (first_id, second_id) or (row.get(CAPTURE_GROUP_FIELD) or {}).get('id') == existing_id)
         }
+        if expected_fingerprints or join_guard:
+            from database.conversation_markers import deleted_in
+            from utils.conversations import generation_disclosure
+
+            user = client.collection('users').document(uid)
+            for cid, current in live.items():
+                if not current or deleted_in(transaction, user, cid):
+                    return None
+                if not generation_disclosure.capture_joinable(uid, cid, current, client, transaction):
+                    return None
+        if join_guard and not join_guard(live, transaction, client):
+            return None
         all_ids = set(live)
         if any(_excludes(row, all_ids - {cid}) for cid, row in live.items()):
             return None

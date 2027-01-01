@@ -1,0 +1,199 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "announcements/first": {
+        "fields": {
+          "active": {
+            "booleanValue": true
+          },
+          "content": {
+            "mapValue": {
+              "fields": {
+                "body": {
+                  "stringValue": "Fixture"
+                },
+                "title": {
+                  "stringValue": "first"
+                }
+              }
+            }
+          },
+          "created_at": {
+            "timestampValue": "2025-12-01T08:30:00Z"
+          },
+          "id": {
+            "stringValue": "first"
+          },
+          "type": {
+            "stringValue": "changelog"
+          }
+        }
+      },
+      "announcements/middle": {
+        "fields": {
+          "active": {
+            "booleanValue": true
+          },
+          "content": {
+            "mapValue": {
+              "fields": {
+                "body": {
+                  "stringValue": "Fixture"
+                },
+                "title": {
+                  "stringValue": "middle"
+                }
+              }
+            }
+          },
+          "created_at": {
+            "timestampValue": "2025-12-01T08:30:00Z"
+          },
+          "id": {
+            "stringValue": "middle"
+          },
+          "type": {
+            "stringValue": "announcement"
+          }
+        }
+      },
+      "announcements/third": {
+        "fields": {
+          "active": {
+            "booleanValue": true
+          },
+          "content": {
+            "mapValue": {
+              "fields": {
+                "body": {
+                  "stringValue": "Fixture"
+                },
+                "title": {
+                  "stringValue": "third"
+                }
+              }
+            }
+          },
+          "created_at": {
+            "timestampValue": "2025-12-01T08:30:00Z"
+          },
+          "id": {
+            "stringValue": "third"
+          },
+          "type": {
+            "stringValue": "feature"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave9-tsp-announcements-create",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "f283ba5727b925d123619deb07111d80207d0a7f",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave9-tsp-announcements.create"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "active": true,
+      "app_version": null,
+      "content": {
+        "body": "Test message",
+        "title": "Update"
+      },
+      "created_at": "2026-01-02T03:04:05Z",
+      "device_models": null,
+      "display": null,
+      "expires_at": null,
+      "firmware_version": null,
+      "id": "new",
+      "targeting": null,
+      "type": "announcement"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 0,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "announcements/new": {
+        "fields": {
+          "active": {
+            "booleanValue": true
+          },
+          "app_version": {
+            "nullValue": null
+          },
+          "content": {
+            "mapValue": {
+              "fields": {
+                "body": {
+                  "stringValue": "Test message"
+                },
+                "title": {
+                  "stringValue": "Update"
+                }
+              }
+            }
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "device_models": {
+            "nullValue": null
+          },
+          "expires_at": {
+            "nullValue": null
+          },
+          "firmware_version": {
+            "nullValue": null
+          },
+          "id": {
+            "stringValue": "new"
+          },
+          "type": {
+            "stringValue": "announcement"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "wave9-tsp-announcements",
+  "when": {
+    "headers": [
+      [
+        "secret-key",
+        "apitest-admin-key-0123456789abcdef"
+      ]
+    ],
+    "json": {
+      "content": {
+        "body": "Test message",
+        "title": "Update"
+      },
+      "id": "new",
+      "type": "announcement"
+    },
+    "method": "POST",
+    "path": "/v1/announcements",
+    "query": []
+  }
+}

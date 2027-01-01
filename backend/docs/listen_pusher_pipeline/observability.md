@@ -109,7 +109,7 @@ budget and 8 seconds (8 when absent); a malformed, non-finite, or non-positive b
 cancel or expiry; owned uploads are unlinked only while still pending. Expiry answers a bounded 503 with `error: 'queue_timeout'` and an
 `X-Omi-STT-Error: queue_timeout` header. Listen classifies only that exact signal as a `capacity_full` window death with the `queue_timeout`
 subtype, without a serve circuit strike; an unmarked 503 keeps the `provider_5xx` behavior. Deploy listen before the Parakeet image
-(`gcp_parakeet.yml`). `testing/bench_live_leg_send.py` benchmarks the send path (`--ring-memory` for retained ring objects).
+(`gcp_parakeet.yml`).
 
 In `stt_live_session` logs, a failed replacement hop emits `degraded` when another candidate is being tried; `outcome=exhausted` is reserved
 for no remaining replacement path. Budget/auth deaths map to `quota`/`auth`; other typed deaths (and untyped closes) map to `other`, with a

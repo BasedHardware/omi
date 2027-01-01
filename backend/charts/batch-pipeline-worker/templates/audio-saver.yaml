@@ -83,6 +83,12 @@ spec:
           readinessProbe:
             httpGet: {path: /metrics, port: metrics}
           env:
+            - {name: GO_RECORDING_STATE_READS, value: {{ .Values.GO_RECORDING_STATE_READS | quote }}}
+            - {name: GO_OWNER_RETRY, value: {{ .Values.GO_OWNER_RETRY | quote }}}
+            - {name: GO_RECORD_SEAL, value: {{ .Values.GO_RECORD_SEAL | quote }}}
+            - {name: GO_RECORDING_SHADOW, value: {{ .Values.GO_RECORDING_SHADOW | quote }}}
+            - {name: SYNC_PART_CUSTODY, value: {{ .Values.SYNC_PART_CUSTODY | quote }}}
+            - {name: SYNC_PART_TRANSCRIBE, value: {{ .Values.SYNC_PART_TRANSCRIBE | quote }}}
             - {name: NVIDIA_VISIBLE_DEVICES, value: "void"}
             - {name: HOME, value: /tmp}
             - {name: PYTHONDONTWRITEBYTECODE, value: "1"}
@@ -144,6 +150,6 @@ spec:
       metricRelabeling:
         - action: keep
           sourceLabels: [__name__]
-          regex: 'omi_go_(audio_saver|session_audio)_.*'
+          regex: 'omi_go_(audio_saver|session_audio)_.*|omi_playback_span_roundtrip_failures_total|omi_go_batch_session_audio_damaged_total'
 {{- end }}
 {{- end }}

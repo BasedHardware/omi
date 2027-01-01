@@ -45,6 +45,13 @@ func tenantConversation(tx docstore.TenantReadTx, id string) (map[string]any, er
 	if missingConversation(row) {
 		return nil, screenframes.ErrMissing
 	}
+	gone, err := tx.Get([]string{docstore.ConversationTombstones, id}, &struct{}{})
+	if err != nil {
+		return nil, screenframes.ErrMarkers
+	}
+	if gone {
+		return nil, screenframes.ErrMissing
+	}
 	return row, nil
 }
 
@@ -147,6 +154,17 @@ func conversation(tx *docstore.Tx, owner, id string) (docstore.Ref, map[string]a
 		return ref, nil, err
 	}
 	if missingConversation(row) {
+		return ref, nil, screenframes.ErrMissing
+	}
+	marker, err := ownerRef(owner, docstore.ConversationTombstones, id)
+	if err != nil {
+		return ref, nil, err
+	}
+	gone, err := tx.Get(marker, &struct{}{})
+	if err != nil {
+		return ref, nil, screenframes.ErrMarkers
+	}
+	if gone {
 		return ref, nil, screenframes.ErrMissing
 	}
 	return ref, row, nil

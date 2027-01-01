@@ -7,8 +7,10 @@ from time import monotonic
 from google.api_core.exceptions import NotFound
 
 from database import conversations_v3_fence as fence, conversations_v3_leases as leases
+from database.conversation_revisions import SyncConversationPersistenceFenced
 from database.conversations_v3_fence import ProcessingPersistenceFenced
 from database import conversations_v3_processing as writers
+from database import recording_writes
 from models.finalization_owner import FinalizationOwnedElsewhere
 from utils.conversations.media_disclosure import PIECE_DELETED
 from utils.conversations.processing_retry import ProcessingNotCompleted
@@ -112,7 +114,7 @@ def run_external(fn, uid, language, conversation, *args, **kwargs):
                 if backfill_prior is not None:
                     writers.park_backfill_processing(uid, conversation.id, token, backfill_prior)
                 raise
-            except FinalizationOwnedElsewhere:
+            except (FinalizationOwnedElsewhere, recording_writes.SourceChanged, SyncConversationPersistenceFenced):
                 raise
             except Exception as error:
                 if isinstance(error, RequestDeadlineExceeded) and persisted and persisted[-1]:

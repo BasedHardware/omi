@@ -35,6 +35,7 @@ import database._client as db_client_module
 import database.action_items as action_items_db
 import database.redis_db as redis_db
 from database import processing_attention as attention_db
+from database import recording_writes
 from database.account_deletion_marker import account_deletion_blocks_user_work
 import database.users as users_db
 from utils.unsourced_reminders import cancel_unsourced_reminders, unsourced
@@ -62,6 +63,7 @@ from utils.client_device import delete_was_tapped
 from utils.conversations import end_checkpoint, speaker_budget
 from config import historical_tier
 from config.firestore_read_levers import lever_enabled
+from config.refactor_modes import default_on
 from config import reliability_experiments
 from config import play_billing as play_billing_config
 from utils.conversations import historical_projection, home_step, transcribing_hold, transcript_preview, wider_delete
@@ -73,6 +75,8 @@ from database.vector_db import (
     delete_transcript_chunk_vectors,
 )
 import database.vector_db as vector_db
+from config.playback_index import read_mode as playback_index_read_mode
+from utils.sync.playback_index_demand import derive_on_open
 from utils.other.storage import (
     delete_privacy_conversation_audio,
     delete_owner_prompt_embedding_cache,
@@ -97,6 +101,7 @@ from models.conversation import (
     DeleteActionItemRequest,
     MergeConversationsRequest,
     MergeConversationsResponse,
+    MergeJobStatusResponse,
     SearchRequest,
     SetConversationActionItemsStateRequest,
     SetConversationEventsStateRequest,
@@ -113,6 +118,7 @@ from utils.client_device import resolve_client_device_from_request
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.processing_retry import ProcessingNotCompleted
+from routers import conversation_retry
 from utils.conversations.reprocess_contract import DERIVED_EFFECTS_TRANSCRIPT_FIELD, FIRST_PARTY_SUMMARY_SOURCE
 from utils.conversations.analytics import build_conversation_analytics
 from utils.conversations.render import (
@@ -128,7 +134,7 @@ from utils.conversations.mcp_transcript_search import (
     search_transcript_conversation_ids,
 )
 from models.conversation_enums import ConversationStatus, ConversationVisibility
-from utils.conversations import media_disclosure
+from utils.conversations import media_disclosure, search_disclosure
 from utils.conversations.outgoing import ask_again_if_unread
 from utils.conversations.retry_unreadable import retry_if_unreadable
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
@@ -374,6 +380,7 @@ def _get_valid_conversation_by_id(
     conversation_id: str,
     *,
     follow_sync_bridge: bool = False,
+    summary_wait: bool = False,
     allow_recording: bool = False,
     allow_hidden_history: bool = False,
 ) -> dict:
@@ -388,9 +395,8 @@ def _get_valid_conversation_by_id(
         allow_recording=allow_recording,
         allow_hidden_history=allow_hidden_history,
     )
-
     if follow_sync_bridge:
-        card = read_card(uid, conversation['id'], conversation).view
+        card = read_card(uid, conversation['id'], conversation, detail=not summary_wait).view
         if card is None:
             raise HTTPException(status_code=404, detail="Conversation not found")
         if card is not conversation:
@@ -448,15 +454,16 @@ def _validate_conversation_access(
     return conversation
 
 
-def read_card(uid: str, cid: str, conversation: dict, *, owner: bool = True) -> media_disclosure.CardRead:
-    """What its owner may see of a card. When that cannot be read now: the retryable 503, never the text."""
+def read_card(
+    uid: str, cid: str, row: dict, *, owner: bool = True, detail: bool = False, for_notes: bool = False
+) -> media_disclosure.CardRead:
+    """An unreadable card returns a retryable 503. Only detail, the public link and owner notes opt in."""
     with retry_if_unreadable('card_sources'):
-        return media_disclosure.read_card(uid, cid, conversation, owner=owner)
+        return media_disclosure.read_card(uid, cid, row, owner=owner, allow_claimed_sources=detail, for_notes=for_notes)
 
 
-def cut_view(uid: str, conversation_id: str, conversation: dict) -> dict | None:
+def cut_view(card: media_disclosure.CardRead) -> dict | None:
     """What the owner still sees of a card they deleted a piece of, else None. 404 where a detail read is one."""
-    card = read_card(uid, conversation_id, conversation)
     if card.view is None:
         raise HTTPException(status_code=404, detail="Conversation not found")
     return card.view if card.cut else None
@@ -1465,24 +1472,21 @@ def _prepare_reprocess(
     # on the raw doc because the Conversation model does not carry `deleted`.
     if conversations_db.is_soft_deleted(conversation):
         raise HTTPException(status_code=404, detail="Conversation not found")
+    retry = conversation_retry.retry_recording(
+        uid, conversation_id, conversation, lambda: _release_reprocess_slot(uid, rate_limit_expiry)
+    )
+    if retry is not None:
+        return retry
     if not python_owns_finalization(conversation):
         raise HTTPException(status_code=409, detail='Conversation finalization is in progress')
     if app_id and historical_tier.is_historical(conversation):
         raise HTTPException(status_code=400, detail='Historical conversations can only be reprocessed with Omi notes')
-    awaiting_end_transcript = v3_policy.awaiting_end_transcript(conversation)
-    if awaiting_end_transcript or transcribing_hold.retry_pending(conversation):
-        pending = None if awaiting_end_transcript else transcribing_hold.retry_wire(conversation)
-        if pending is None:
-            raise HTTPException(
-                status_code=409,
-                detail={
-                    'code': 'transcription_pending',
-                    'message': 'Audio is awaiting transcription; summary retry cannot transcribe it',
-                },
-            )
+    pending = conversation_retry.pending_transcript(conversation)
+    if pending is not None:
         return pending
     try:
-        cut = cut_view(uid, conversation_id, conversation)
+        card = read_card(uid, conversation_id, conversation, for_notes=True)
+        cut = cut_view(card)
     except HTTPException:
         _release_reprocess_slot(uid, rate_limit_expiry)
         raise
@@ -1511,7 +1515,7 @@ def _prepare_reprocess(
     user_kept = was_discarded or bool(conversation.get('sync_relevance_user_kept'))
     # A hidden conversation's derived effects are not trusted to be current.
     effects_transcript = None if was_discarded else conversation.get(DERIVED_EFFECTS_TRANSCRIPT_FIELD)
-    before_persist = media_disclosure.refuse_deleted_text(uid, conversation_id, conversation)
+    before_persist = media_disclosure.refuse_deleted_text(uid, conversation_id, conversation, admitted=card)
     conversation = deserialize_conversation(conversation)
     if not language_code:
         language_code = conversation.language or 'en'
@@ -1554,6 +1558,8 @@ def _prepare_reprocess(
                                 emit_title=None if preserve_title else lambda text: emit('title', text),
                             )
                         )
+                token = recording_writes.admission.set((uid, conversation_id))
+                stack.callback(recording_writes.admission.reset, token)
                 result = execute_reprocess(
                     uid,
                     conversation_id,
@@ -1576,6 +1582,8 @@ def _prepare_reprocess(
             raise _restore_retry_http_exception() from error
         except Exception as error:
             attention_db.finish(uid, operation, 'failed')
+            if isinstance(error, recording_writes.SourceChanged):
+                raise HTTPException(status_code=404, detail='Conversation not found') from error
             retry_response = error
             if isinstance(error, (ProcessingNotCompleted, ProcessingPersistenceFenced)):
                 retry_response = reprocess_not_completed_http_exception(error)
@@ -1979,7 +1987,7 @@ def get_conversations(
 
     trace = list_telemetry.HomeReads(budget) if default_home and not cursor and not offset else None
 
-    def record_unavailable():
+    def record_unavailable(reason):
         if trace is not None:
             list_telemetry.record_slow_home_owner(
                 uid,
@@ -1990,10 +1998,12 @@ def get_conversations(
                 hidden=page.get('hidden_rows'),
                 trace=trace,
                 status=503,
+                limit=limit,
+                reason=reason,
             )
 
-    def unavailable():
-        record_unavailable()
+    def unavailable(reason):
+        record_unavailable(reason)
         return _list_unavailable()
 
     run_read = trace.worker(read_page, 'read') if trace is not None else read_page
@@ -2022,7 +2032,7 @@ def get_conversations(
         if isinstance(error, ConversationMarkersUnavailable):
             if not scanned or not error.budget_or_timeout:
                 logger.info('conversation_list_marker_unavailable limit=%d error=%s', limit, type(error).__name__)
-                raise unavailable() from error
+                raise unavailable('markers') from error
             budget.mark_partial()
             compact_marker_prefix = (
                 limit == 50
@@ -2032,7 +2042,7 @@ def get_conversations(
                 and list_transcript.owner_certified(uid)
             )
         elif budget.visibility_pending and not scanned:
-            raise unavailable() from error
+            raise unavailable('visibility_pending') from error
         else:
             budget.mark_exhausted(error.reason)
         record_fallback(
@@ -2098,8 +2108,53 @@ def get_conversations(
         check_finish_deadline()
         admissions = transcribing_hold.read_admissions(uid, rows, budget=budget)
         history = history_gate.HistoryGate(uid)
-        for row in rows:
+        # Take deletion evidence at disclosure time, never from an earlier account snapshot.
+        prefetched = {}
+        needs_sources, needs_evidence = (
+            media_disclosure.disclosure_probes_needed(rows)
+            if rows
+            and budget is not None
+            and not budget.truncated
+            and budget.remaining_seconds > 2.0
+            and budget.remaining_documents >= 131
+            and not include_discarded
+            and status_filter != ['in_progress']
+            else (False, False)
+        )
+        if needs_sources or needs_evidence:
+            assert budget is not None
+            timeout = min(2.0, budget.rpc_timeout())
+            pending = {}
+            try:
+                for field in media_disclosure.copies.PROBE_FIELDS:
+                    pending[field] = db_executor.submit(media_disclosure.copies.probe, uid, field, timeout)
+                if needs_sources:
+                    with suppress(ConversationMarkersUnavailable):
+                        prefetched['markers'] = media_disclosure.has_markers(uid, timeout_limit=timeout)
+                for key, future in pending.items():
+                    # Never wait on queued pool work; the ordinary reader handles missing probes.
+                    if not future.cancel():
+                        wait((future,), timeout=min(timeout, budget.remaining_seconds))
+                        if future.done() and future.exception() is None:
+                            prefetched[key] = future.result()
+            finally:
+                for future in pending.values():
+                    future.cancel()
+        views = media_disclosure.page_views(
+            uid,
+            rows,
+            budget,
+            lambda ids: conversations_db.get_conversations_by_id_without_photos(
+                uid, ids, include_discarded, read_budget=budget
+            ),
+            capture=status_filter == ['in_progress'],
+            prefetched=prefetched,
+        )
+        for stored in rows:
             check_finish_deadline()
+            row = views.get(stored.get('id'), stored)
+            if row is None:
+                continue
             projected = history.row(
                 historical_projection.project(
                     transcribing_hold.project(
@@ -2112,7 +2167,7 @@ def get_conversations(
             if wall_budget:
                 redact_conversations_for_list([projected])
                 check_finish_deadline()
-            finished.append((projected, checkpoints.get(id(row))))
+            finished.append((projected, checkpoints.get(id(stored))))
         if not wall_budget:
             redact_conversations_for_list([row for row, _ in finished])
 
@@ -2124,7 +2179,7 @@ def get_conversations(
             run_finish()
         conversations = [row for row, _ in finished]
     except _PaidLockRecoveryUnavailable:
-        record_unavailable()
+        record_unavailable('lock_recovery')
         raise
     except ListReadBudgetExhausted as error:
         if trace is not None:
@@ -2153,7 +2208,7 @@ def get_conversations(
     if limit > 50 and budget.exhaustion_reason is not None:
         raise large_page_retry()
     if budget is not None and budget.truncated and budget.used_deadline_queries and not compact_marker_prefix:
-        raise unavailable()
+        raise unavailable('deadline_queries')
     # Clients unaware of truncation take an interrupted empty page for an empty account.
     if (
         budget is not None
@@ -2161,7 +2216,7 @@ def get_conversations(
         and not conversations
         and not (resume_large or _reads_truncation(request))
     ):
-        raise unavailable()
+        raise unavailable('empty_truncated')
 
     if default_home and not offset and cursor is None and not budget.truncated and _pending_audio_served(uid, request):
         # Experiment pending_audio_card: audio on the server that is not a conversation yet. The row is
@@ -2226,6 +2281,7 @@ def get_conversations(
         budget=budget,
         hidden=page_result.get('hidden_rows'),
         trace=trace,
+        limit=limit,
     )
     if preserve_unknown:
         # The generated SDK's default list response remains Conversation.
@@ -2436,6 +2492,14 @@ def get_conversation_by_id(
         return conversation
     polling = request is not None and request.query_params.get('status_poll') == '1'
     explicit_open = request is not None and request.headers.get('X-Omi-Recording-Detail') == '1'
+    if not polling and conversation.get('id') and playback_index_read_mode() != 'off':
+        derive_on_open(uid, conversation['id'], conversation, 'detail', polling=polling)
+        if playback_index_read_mode() == 'serve' and not conversation.get('audio_files'):
+            refreshed = conversations_db.get_conversation_raw_snapshot(
+                uid, conversation['id'], field_paths=['audio_files', 'deleted']
+            )
+            if refreshed and not refreshed.get('deleted') and refreshed.get('audio_files'):
+                conversation = {**conversation, 'audio_files': refreshed['audio_files']}
     may_enrich = not polling and (explicit_open or not conversation.get('idle_backlog'))
     if explicit_open and not polling:
         v3_first_open.note(uid, conversation)
@@ -2776,14 +2840,14 @@ def delete_conversation(
     uid: str = Depends(auth.get_current_user_uid),
 ):
     # Only the authenticated owner's collection and marker confer delete authority.
-    # A public/shared read or a redirect lookup cannot supply it.
     headers = http_request.headers if http_request is not None else Headers()
     conditional = 'X-Omi-Expected-Updated-At' in headers
     try:
         deleted = not conditional and conversation_tombstones.is_deleted(uid, conversation_id)
-        observed_row = conversations_db.get_conversation_raw_snapshot(
-            uid, conversation_id, field_paths=['id', 'status', 'sync_merged_into', 'transcript_corrections_moved_to']
-        )
+        fields = ['id', 'status', 'sync_merged_into', 'transcript_corrections_moved_to']
+        if deleted and cascade:
+            fields.append('deleted')
+        observed_row = conversations_db.get_conversation_raw_snapshot(uid, conversation_id, field_paths=fields)
         if conditional:
             # A concurrent DELETE may have removed the row since a previous negative marker read.
             deleted = conversation_tombstones.is_deleted(uid, conversation_id, live_only=True)
@@ -2810,23 +2874,29 @@ def delete_conversation(
             if taken_over:
                 voice_samples_too = None  # the voices live on in the merged conversation
             # An app removed it by itself and left the voice samples. Now a person asks.
-            if deleted and observed_row is None and voice_samples_too:
+            gone = deleted and observed_row is None
+            if gone and voice_samples_too:
                 asked_again = conversation_tombstones.left_voice_samples(uid, conversation_id)
-            # The delete on record covered less than this one does.
             wider = deleted and cascade and wider_delete.adds(uid, conversation_id, everything)
             asked_again = asked_again or (wider and observed_row is None)
+            if gone and not asked_again and not _legal_hold_defers_delete(uid):
+                conversations_db.delete_pipeline_ledger_row(uid, conversation_id)
         except Exception as error:
-            raise HTTPException(
-                status_code=503, detail='Conversation storage deletion is busy, please retry'
-            ) from error
-        if (deleted and observed_row is None and not asked_again) or (
-            observed_row and observed_row.get('sync_merged_into')
-        ):
+            raise HTTPException(503, 'Conversation storage deletion is busy, please retry') from error
+        if observed_row and observed_row.get('sync_merged_into'):
             return Response(status_code=204, headers={'X-Omi-Delete-Outcome': 'already_deleted'})
 
     try:
         if deleted and condition is not None:
             conversation_tombstones.check_delete_replay(uid, conversation_id, condition)
+        elif deleted and not asked_again:
+            if observed_row is None or (
+                cascade
+                and not wider
+                and observed_row.get('deleted')
+                and wider_delete.scheduled(uid, conversation_id, everything, voice_samples_too)
+            ):
+                raise conversation_tombstones.DeleteAlreadyAccepted
         response = _delete_observed_conversation(
             uid,
             conversation_id,
@@ -2843,6 +2913,8 @@ def delete_conversation(
             wider_delete.accept_sources(uid, conversation_id, everything)
         return response
     except conversation_tombstones.DeleteAlreadyAccepted:
+        if cascade and observed_row is None:
+            wider_delete.finish_history(uid, conversation_id, everything)
         return Response(status_code=204, headers={'X-Omi-Delete-Outcome': 'already_deleted'})
     except conversation_tombstones.RecordingInUse:
         # As for a merged source: the words and audio belong to conversations that are still here.
@@ -2853,9 +2925,7 @@ def delete_conversation(
     except conversation_tombstones.ConversationRevisionChanged as error:
         raise HTTPException(status_code=412, detail='conversation_revision_changed') from error
     except conversation_tombstones.ConversationDeleteTargetChanged as error:
-        raise HTTPException(
-            status_code=409, detail='Conversation changed during deletion; refresh and retry'
-        ) from error
+        raise HTTPException(409, 'Conversation changed during deletion; refresh and retry') from error
     except (LegalHoldActive, LegalHoldAuthorityUnavailable) as error:
         if not wider:
             raise
@@ -3139,12 +3209,7 @@ class _DeferredCleanup:
 
 
 def erase_accepted_conversation(uid: str, conversation_id: str, audio_source_ids: List[str]) -> None:
-    """The obligation runner's cascade erasure of an accepted delete; raises while the gate is busy.
-
-    It is the request's own cascade, serialized behind same-account erasures and
-    re-run whole on retry (every step is idempotent). Merge donors recorded at
-    acceptance keep their canonical audio owed even after the row is gone.
-    """
+    """Retry the accepted cascade under the account gate, including donor audio recorded at acceptance."""
     db_client = getattr(db_client_module, 'db', None)
     memory_service = MemoryService(db_client=db_client)
     cleanup = _DeferredCleanup()
@@ -3235,7 +3300,7 @@ def _delete_privacy_audio_after_response(
             conversation_tombstones.defer_audio_erasure(uid, conversation_id, source_ids=source_ids)
         logger.info('event=conversation_audio_purge outcome=gate_busy')
         return
-    if owed_revision is not None:
+    if wider_delete.history_complete(uid, conversation_id) and owed_revision is not None:
         conversation_tombstones.settle_audio_purge(uid, conversation_id, revision=owed_revision, source_ids=source_ids)
 
 
@@ -3311,9 +3376,7 @@ def _delete_conversation_under_gate(
                 sync_action_item_reminder(
                     user_id=uid, action_item_id=item['id'], description='', completed=True, due_at=None
                 )
-        # The rows are gone from Firestore but their Pinecone vectors would survive as ghosts:
-        # find_similar_action_items feeds the extraction prompt so the LLM can suppress duplicate
-        # tasks, and a deleted task's vector makes a real new task look like a duplicate.
+        # Remove task vectors so extraction can recognize a new task with the same wording.
         if armed:
             try:
                 delete_action_item_vectors_batch(uid, [item['id'] for item in armed])
@@ -3424,8 +3487,11 @@ def _delete_conversation_under_gate(
             ):
                 memory_service.retract_inactive_conversation_memories(uid, conversation_id, cascade_sources)
                 delete_conversation_and_frame_evidence(uid, conversation_id)
+                wider_delete.run_history(uid, conversation_id, conversation_tombstones.DeleteScope.WITH_MEMORIES)
         else:
             delete_conversation_and_frame_evidence(uid, conversation_id)
+            if cascade and not record_event:
+                wider_delete.run_history(uid, conversation_id, conversation_tombstones.DeleteScope.EVERYTHING)
     except object_lake.LakeFetchError as error:
         raise HTTPException(503, 'Conversation storage deletion is busy, please retry') from error
 
@@ -3442,11 +3508,7 @@ def _delete_conversation_under_gate(
 def erase_interrupted_delete(
     uid: str, conversation_id: str, audio_source_ids: List[str], *, retract_memories: bool = False
 ) -> None:
-    """The obligation runner's erasure of a delete that keeps the tasks; raises while a gate is busy.
-
-    The same steps as the request that did not finish, each of them idempotent. Memories go only
-    where that request asked for it.
-    """
+    """Retry a delete that keeps tasks. Retract memories only when the original request included them."""
     db_client = getattr(db_client_module, 'db', None)
     with deferred_batch_purges(uid):
         memory_service = None
@@ -3880,9 +3942,8 @@ def _get_conversation_to_share(uid: str, conversation_id: str, *, allow_hidden_h
     Stored note text can still hold transcript ids in parentheses. They are taken out for a shared
     page, its Markdown and JSON copies and the summary email.
     """
-    return present_shared_note(
-        _get_valid_conversation_by_id(uid, conversation_id, allow_hidden_history=allow_hidden_history)
-    )
+    raw = _get_valid_conversation_by_id(uid, conversation_id, allow_hidden_history=allow_hidden_history)
+    return conversations_db.SnapshotRow.projected(raw, present_shared_note(raw))
 
 
 def _require_shareable_conversation(uid: str, conversation_id: str) -> None:
@@ -4107,7 +4168,7 @@ def get_shared_conversation_by_id(conversation_id: str, response: Response):
         with retry_if_unreadable('conversation', (Exception,)):
             # The free-history rule is for the owner's own reads; a link they gave out keeps working.
             conversation = _get_conversation_to_share(uid, conversation_id, allow_hidden_history=True)
-            conversation = read_card(uid, conversation_id, conversation, owner=False).view
+            conversation = read_card(uid, conversation_id, conversation, owner=False, detail=True).view
         if not conversation:
             raise HTTPException(status_code=404, detail="Conversation is private")
     except HTTPException as exc:
@@ -4275,6 +4336,7 @@ async def _browse_speaker_conversations(
                 end_date=end_dt,
                 budget=budget,
                 matches=lambda row: conversation_matches_speaker(row, search_request.speaker_id),
+                can_recover_locked=recovery.can_recover,
             )
         except (ConversationMarkersUnavailable, ListReadBudgetExhausted, TimeoutError) as error:
             if isinstance(error, ConversationMarkersUnavailable):
@@ -4426,12 +4488,16 @@ async def _hydrate_search_hits(
                 uid, conversation_ids, include_discarded=bool(search_request.include_discarded), **read_options
             ),
         )
-    if candidates_only:
-        return conversations
-
-    return await _recover_search_hits(
-        conversations, budget, read, lambda rows: _heal_locked_conversations_if_eligible(uid, rows)
-    )
+    if not candidates_only:
+        conversations = await _recover_search_hits(
+            conversations, budget, read, lambda rows: _heal_locked_conversations_if_eligible(uid, rows)
+        )
+    unreadable: set[str] = set()
+    project = search_disclosure.recovery_candidates if candidates_only else search_disclosure.cards
+    cards = await run_blocking(db_executor, project, uid, conversations, budget=budget, unreadable=unreadable)
+    if unreadable and budget is not None:
+        budget.mark_partial()
+    return cards
 
 
 async def _recover_search_hits(
@@ -4721,7 +4787,7 @@ def test_prompt(
     uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "test:prompt")),
 ):
     conversation_data = _get_valid_conversation_by_id(uid, conversation_id)
-    cut = cut_view(uid, conversation_id, conversation_data)
+    cut = cut_view(read_card(uid, conversation_id, conversation_data))
     if cut is not None:
         conversation_data = {**conversation_data, 'transcript_segments': cut['transcript_segments']}
     conversation = deserialize_conversation(conversation_data)
@@ -4754,7 +4820,18 @@ def test_prompt(
 # *********************************************
 
 
-@router.post('/v1/conversations/merge', response_model=MergeConversationsResponse, tags=['conversations'])
+async def _require_manual_merge_enabled(_uid: str = Depends(auth.get_current_user_uid)) -> None:
+    # Authenticate first, then refuse new requests before charging the merge quota.
+    if not default_on('MANUAL_CONVERSATION_MERGE_ENABLED'):
+        raise HTTPException(status_code=409, detail='manual_merge_unavailable')
+
+
+@router.post(
+    '/v1/conversations/merge',
+    response_model=MergeConversationsResponse,
+    tags=['conversations'],
+    dependencies=[Depends(_require_manual_merge_enabled)],
+)
 def merge_conversations(
     request: MergeConversationsRequest,
     background_tasks: BackgroundTasks,
@@ -4779,6 +4856,12 @@ def merge_conversations(
     if not is_valid:
         raise HTTPException(status_code=400, detail=error_message)
 
+    if any(
+        row.get('id') != cid or not media_disclosure.mergeable(uid, row)
+        for cid, row in zip(request.conversation_ids, conversations)
+    ):
+        raise HTTPException(status_code=409, detail='Conversation unavailable for merge')
+
     # Every manual merge needs durable admission/recovery. The broader lifecycle
     # canary still controls capture/finalization; it cannot disable this safety
     # contract or send a subset of users through non-recoverable source cleanup.
@@ -4787,12 +4870,22 @@ def merge_conversations(
         raise HTTPException(status_code=409, detail='Conversation changed during merge admission')
     background_tasks.add_task(lifecycle_service.merge_jobs.run, job['job_id'], job['dispatch_generation'])
     return MergeConversationsResponse(
+        job_id=job['job_id'],
         status='merging',
         message='Merge started',
         warning=warning_message,
         conversation_ids=request.conversation_ids,
         merged_conversation_id=job['merge_target_id'],
     )
+
+
+@router.get('/v1/conversations/merge/{job_id}', response_model=MergeJobStatusResponse, tags=['conversations'])
+def get_merge_job_status(job_id: str, uid: str = Depends(auth.get_current_user_uid)):
+    """Poll a manual merge independently of the visibility of its sources or target."""
+    status = lifecycle_service.merge_jobs.get_status(uid, job_id)
+    if status is None:
+        raise HTTPException(status_code=404, detail='Merge job not found')
+    return status
 
 
 @router.post(
@@ -4946,7 +5039,7 @@ async def wait_for_conversation_summary(
         raise HTTPException(status_code=404, detail='Not Found')
 
     def read_visible():
-        row = _get_valid_conversation_by_id(uid, conversation_id, follow_sync_bridge=True)
+        row = _get_valid_conversation_by_id(uid, conversation_id, follow_sync_bridge=True, summary_wait=True)
         _assert_detail_visible(row, None)
         return row
 

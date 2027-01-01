@@ -1,4 +1,20 @@
 {
+  "backend/database/recording_purge_control.py:collection": {
+    "policy": "storage",
+    "reason": "Clear the pending recording obligation only after verifying the exact owner receipt."
+  },
+  "backend/database/recording_purge_proof.py:collection": {
+    "policy": "storage",
+    "reason": "Prove the owner recording and former claimants are released. Returns only a proof digest."
+  },
+  "backend/database/recording_purge_queries.py:collection_group": {
+    "policy": "operator",
+    "reason": "Bounded read-only selection of pending recording paths and scheduling timestamps for private approval."
+  },
+  "backend/utils/conversations/v3/purge_reconcile.py:collection": {
+    "policy": "operator",
+    "reason": "Settle a stopped reservation after confirming all approved versions are gone. No content leaves the owner scope."
+  },
   "backend/scripts/repair_live_archive.py:user_conversations": {
     "policy": "operator",
     "reason": "Private job list scoped to the source recording and its claimed cards."
@@ -6,6 +22,10 @@
   "backend/database/audio_purge.py:collection": {
     "policy": "storage",
     "reason": "Owner-scoped recording and claim fields determine whether an original is still needed. Returns no content."
+  },
+  "backend/database/conversations_v3_leases.py:collection": {
+    "policy": "storage",
+    "reason": "Owner-scoped recording chase guard checks only go_record_chase and deleted metadata before queuing V3 recovery. Returns no content."
   },
   "backend/database/archive_links.py:collection": {
     "policy": "storage",
@@ -207,6 +227,10 @@
     "policy": "conversations",
     "reason": "Asks only whether an account has a note older than a date before it is told that older notes will be hidden. Skips recordings, deleted, discarded, locked and hidden rows, and returns no content."
   },
+  "backend/database/generation_sources.py:collection": {
+    "policy": "both",
+    "reason": "An owner-scoped existence probe requests no content and selects when released facts require individual checks."
+  },
   "backend/database/hidden_noise_counts.py:collection": {
     "policy": "storage",
     "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
@@ -247,6 +271,14 @@
     "policy": "storage",
     "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
   },
+  "backend/database/kept_originals.py:collection": {
+    "policy": "storage",
+    "reason": "Read owner-scoped source claims and destinations in the merge cleanup transaction. No conversation content is returned."
+  },
+  "backend/database/merge_cleanup.py:collection": {
+    "policy": "storage",
+    "reason": "Classify owner-scoped destinations for merge job review. Read only within the transaction."
+  },
   "backend/database/merged_sources.py:collection": {
     "policy": "storage",
     "reason": "Deletion custody: decides whether a listed source still belongs to the conversation being erased, and marks it in the same transaction. Reads only deletion and merge fields, scoped to the owner; returns no content."
@@ -274,6 +306,10 @@
   "backend/database/pipeline_ledger_census.py:get_conversation_raw_snapshot": {
     "policy": "storage",
     "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
+  },
+  "backend/database/playback_list.py:get_conversation_raw_snapshot": {
+    "policy": "storage",
+    "reason": "Playback-list CAS rebuild fence: reads only audio_files, deleted, and v3_audio_erased for the owner-scoped conversation before a fenced save or repair mark; returns no transcript or content to callers."
   },
   "backend/database/processing_attention.py:collection": {
     "policy": "storage",
@@ -827,17 +863,21 @@
     "policy": "storage",
     "reason": "Marks a single owner-scoped recording in the same transaction that verifies the source sessions and reserves its private original."
   },
-  "backend/utils/batch_pipeline/retention.py:collection": {
+  "backend/utils/batch_pipeline/recording_parts.py:collection": {
     "policy": "both",
-    "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
+    "reason": "Owner-scoped catch-up reads the recording by ID to exclude already transcribed word spans. It returns no conversation content."
   },
-  "backend/utils/batch_pipeline/shadow_projection.py:collection": {
+  "backend/utils/batch_pipeline/retention.py:collection": {
     "policy": "both",
     "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
   },
   "backend/utils/batch_pipeline/zero_span_sample.py:collection": {
     "policy": "both",
     "reason": "Owner-scoped sync measurement checks recording-layer live intervals and deletion markers. Only aggregate counts and durations leave the observer."
+  },
+  "backend/utils/conversations/recording_intervals.py:collection": {
+    "policy": "both",
+    "reason": "Owner-scoped range evidence for the current page. Nearby recording lines are used only to compare sync copies."
   },
   "backend/utils/conversations/media_disclosure.py:collection": {
     "policy": "both",
@@ -866,6 +906,18 @@
   "backend/utils/conversations/finalizer.py:get_conversation": {
     "policy": "both",
     "reason": "Explicit capture, audio, recording, sync or finalization metadata exception; recording processing has a no-model exit."
+  },
+  "backend/utils/conversations/generation_context.py:collection": {
+    "policy": "both",
+    "reason": "Read masked source evidence for released facts and tasks. Only eligible conversation references survive."
+  },
+  "backend/utils/conversations/generation_disclosure.py:collection": {
+    "policy": "both",
+    "reason": "Read only masked donor and marker evidence to verify task provenance against an eligible surviving conversation."
+  },
+  "backend/utils/conversations/generation_disclosure.py:get_conversation_raw_snapshot": {
+    "policy": "conversations",
+    "reason": "Recheck withdrawal and revision fields before owner generation without reading the transcript."
   },
   "backend/utils/conversations/historical_summary.py:get_conversation": {
     "policy": "conversations",
@@ -926,6 +978,10 @@
   "backend/utils/conversations/process_conversation.py:get_conversation": {
     "policy": "both",
     "reason": "Mixed boundary: capture/finalize/audio opt in; product operations reject recordings. The processor has a no-model recording guard."
+  },
+  "backend/utils/conversations/process_conversation.py:get_conversation_raw_snapshot": {
+    "policy": "conversations",
+    "reason": "Reprocess checks the current recording marker before generating notes. The projection returns no content."
   },
   "backend/utils/conversations/process_conversation.py:get_in_progress_conversation": {
     "policy": "both",
@@ -1215,9 +1271,17 @@
     "policy": "both",
     "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
   },
+  "backend/utils/sync/playback.py:get_conversation_raw_snapshot": {
+    "policy": "both",
+    "reason": "Playback-index read-time derivation during precache: reads only owner-scoped audio_files, recording_pieces, and deleted fields; returns no transcript or content."
+  },
   "backend/utils/sync/playback_build.py:get_conversation_raw_snapshot": {
     "policy": "both",
     "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
+  },
+  "backend/utils/sync/playback_index_demand.py:get_conversation_raw_snapshot": {
+    "policy": "both",
+    "reason": "Playback-index bounded read-time derivation in serve mode: reads only owner-scoped audio_files and deleted fields after bounded discovery completes; returns no transcript or content."
   },
   "backend/utils/sync/playback_metadata.py:get_conversation_raw_snapshot": {
     "policy": "both",

@@ -1,5 +1,6 @@
-"""``leave`` erases nothing, never raises, and counts what it could not record."""
+"""``leave`` counts linked files and records custody before cleanup."""
 
+from contextlib import nullcontext
 import json
 from unittest.mock import Mock
 
@@ -40,34 +41,36 @@ def counts():
 
 def test_what_names_the_source_is_counted_and_recorded_once(world):
     kept_originals.leave(world.bucket, 'u', 'a', 'm')
-    world.record.assert_called_once_with('u', 'a', 'm')
+    world.record.assert_called_once_with('u', 'a', 'm', True)
     assert world.grown() == {'written': 4, 'failed': 0, 'unlisted': 0}
     assert all(call.kwargs['versions'] is True for call in world.bucket.list_blobs.call_args_list)
 
 
 def test_nothing_that_names_it(world):
     kept_originals.leave(world.bucket, 'u', 'b', 'm')
-    world.record.assert_not_called()
+    world.record.assert_called_once_with('u', 'b', 'm', False)
     assert not any(world.grown().values())
 
 
 def test_a_failed_record(world, caplog):
     world.record.side_effect = RuntimeError('unavailable')
-    kept_originals.leave(world.bucket, 'u', 'a', 'm')
+    with pytest.raises(RuntimeError, match='unavailable'):
+        kept_originals.leave(world.bucket, 'u', 'a', 'm')
     assert world.grown() == {'written': 0, 'failed': 4, 'unlisted': 0}
     assert 'record=failed uid=u conversation_id=a error_type=RuntimeError' in caplog.text
 
 
 def test_a_failed_listing(world):
     world.bucket.list_blobs.side_effect = RuntimeError('unavailable')
-    kept_originals.leave(world.bucket, 'u', 'a', 'm')
+    with pytest.raises(RuntimeError, match='unavailable'):
+        kept_originals.leave(world.bucket, 'u', 'a', 'm')
     world.record.assert_not_called()
     assert world.grown() == {'written': 0, 'failed': 0, 'unlisted': 1}
 
 
 @pytest.mark.parametrize('merged_into', [None, 'm'])
 @pytest.mark.parametrize('paused', [True, False])
-def test_only_the_cleanup_of_a_merge_during_the_pause(monkeypatch, merged_into, paused):
+def test_only_the_cleanup_of_a_merge_records_the_destination(monkeypatch, merged_into, paused):
     monkeypatch.delenv('BUCKET_CANONICAL_AUDIO', raising=False)
     monkeypatch.delenv('BUCKET_AUDIO_DERIVED', raising=False)
     monkeypatch.setattr(storage, 'private_cloud_sync_bucket', 'private')
@@ -76,15 +79,19 @@ def test_only_the_cleanup_of_a_merge_during_the_pause(monkeypatch, merged_into, 
     for name in ('_delete_owner_bucket_prefix', 'delete_owner_bucket_prefix', 'invalidate_pack_index'):
         monkeypatch.setattr(storage, name, Mock())
     monkeypatch.setattr(storage, 'canonical_regional_bucket', lambda: None)
-    leave, erase = Mock(), Mock()
+    leave, check, erase = Mock(), Mock(), Mock()
+    monkeypatch.setattr(storage, 'audio_purge_gate', lambda *_: nullcontext())
     monkeypatch.setattr(storage.kept_originals, 'leave', leave)
+    monkeypatch.setattr(storage.kept_originals, 'check_cleanup', check)
     monkeypatch.setattr(storage.audio_purge, 'delete_linked_originals', erase)
 
     storage.delete_conversation_audio_files('u', 'a', merged_into=merged_into, keep_shared_originals=paused)
 
-    if merged_into and paused:
+    if merged_into:
         leave.assert_called_once_with(bucket, 'u', 'a', 'm')
+        check.assert_called_once_with('u', 'a', 'm', None, None)
         erase.assert_not_called()
     else:
         leave.assert_not_called()
+        check.assert_not_called()
         assert erase.call_args.kwargs['keep_shared'] is paused

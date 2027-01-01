@@ -5,6 +5,7 @@ from typing import cast
 
 from prometheus_client import REGISTRY, Counter
 
+from database.conversation_revisions import SyncConversationPersistenceFenced
 from models.conversation import Conversation
 from utils.conversations.processing_trigger import held_summary_active
 
@@ -27,10 +28,6 @@ def require_transcript_decoded(row: dict) -> None:
         raise TranscriptUnreadable('transcript_decode_failed')
 
 
-class SyncConversationPersistenceFenced(RuntimeError):
-    """Conversation lifecycle rejected this worker's stale processing result."""
-
-
 def require_current_persistence(persisted: bool) -> None:
     """Turn a lifecycle fence into the worker's terminal supersession signal."""
     if not persisted:
@@ -44,9 +41,12 @@ def run_created_webhook(uid: str, conversation: Conversation) -> None:
     """
     if held_summary_active() or getattr(conversation, 'processing_tier', None) == 'historical':
         return
-    from utils.webhooks import conversation_created_webhook
+    from utils.webhooks import announce_conversation_ready, conversation_created_webhook
 
-    asyncio.run(conversation_created_webhook(uid, conversation))
+    try:
+        asyncio.run(conversation_created_webhook(uid, conversation))
+    finally:
+        announce_conversation_ready(uid, conversation)
 
 
 class ConversationAbsorbed(RuntimeError):

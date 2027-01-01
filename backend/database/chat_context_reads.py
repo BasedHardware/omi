@@ -2,6 +2,7 @@
 
 from typing import Optional, List, Dict, Any
 from google.cloud.firestore_v1 import FieldFilter
+from database.conversation_sources import model_messages
 from database.chat_history_window import cache_aligned_history_limit
 from database.chat_context_prefetch import no_retry
 
@@ -43,6 +44,7 @@ def get_cache_aligned_messages(
     return chat_db.get_messages(
         uid,
         limit=visible_limit,
+        for_model=True,
         app_id=app_id,
         chat_session_id=chat_session_id,
     )
@@ -72,4 +74,4 @@ def get_recent_activity(uid, since="", exclude_session=None):
         if since and row['created_at'].isoformat() <= since:
             continue
         rows.append(chat_db.decrypt_message_payload(row, uid))
-    return sorted(rows, key=lambda r: (r['created_at'], r['id']))
+    return sorted(model_messages(uid, rows, client=chat_db.db), key=lambda r: (r['created_at'], r['id']))
