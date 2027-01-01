@@ -7,7 +7,7 @@ from typing import Any, TypedDict, TypeGuard
 
 from google.api_core.exceptions import DeadlineExceeded, GoogleAPICallError, RetryError
 
-from database import conversation_tombstones, legal_holds
+from database import conversation_tombstones, legal_holds, memory_source_diagnostics as diagnostics
 from database.conversation_merge_policy import unsafe_speech
 from utils.conversations import disclosure_probes, merge_speech
 from database._client import get_firestore_client
@@ -514,7 +514,13 @@ def _load(
     if checked_markers is not None:
         for ref, marker in pairs:
             rows[marker.path] = {} if ref.id in checked_markers else None
-    found = [(ref.id, rows[ref.path], rows[marker.path]) for ref, marker in pairs]
+    found: list[tuple[str, dict[str, Any] | None, dict[str, Any] | None]] = []
+    for ref, marker in pairs:
+        try:
+            found.append((ref.id, rows[ref.path], rows[marker.path]))
+        except KeyError:
+            diagnostics.note('short_read', ref.id)
+            raise
     return {
         rid: (
             row,
@@ -591,6 +597,7 @@ def _load_page(
                 break
             except READ_ERRORS as exc:
                 if attempt:
+                    diagnostics.note_read(exc, batch[0] if len(batch) == 1 else None)
                     raise
                 if (
                     isinstance(exc, DeadlineExceeded)
@@ -1660,6 +1667,7 @@ def visible_cards(
                 cut.add(cid)
         except CardUnreadable as error:
             if require_sources:
+                diagnostics.note_read(error, cid)
                 incomplete.add(cid)
                 return None
             if isinstance(error.__cause__, (*READ_ERRORS, KeyError)):

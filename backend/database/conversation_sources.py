@@ -10,7 +10,7 @@ from typing import TypeGuard, TypeVar
 
 from google.api_core.exceptions import DeadlineExceeded, GoogleAPICallError, RetryError
 
-from database import _client, rpc_deadline
+from database import _client, memory_source_diagnostics as diagnostics, rpc_deadline
 from database.conversation_markers import BATCH_READ_SECONDS, ConversationMarkersUnavailable, deleted_ids
 from database.firestore_retry import FIRESTORE_NO_RETRY
 from utils.observability.fallback import record_fallback
@@ -266,13 +266,14 @@ def visible_records(uid: str, rows: list[T], *, client, budget=None, summaries: 
     ids = set().union(*refs)
     if not ids:
         return rows
-    if not summaries:
-        ids = sources_to_check(uid, ids, client=client, budget=budget)
-    if not ids:
-        return rows
-    removed = deleted_ids(uid, ids, client=client, budget=budget, compact=len(ids) >= 10)
-    remaining = ids & set().union(*(group for group in refs if removed.isdisjoint(group)))
-    removed = removed | withheld_sources(uid, remaining, client=client, budget=budget)
+    with diagnostics.observe(budget):
+        if not summaries:
+            ids = sources_to_check(uid, ids, client=client, budget=budget)
+        if not ids:
+            return rows
+        removed = deleted_ids(uid, ids, client=client, budget=budget, compact=len(ids) >= 10)
+        remaining = ids & set().union(*(group for group in refs if removed.isdisjoint(group)))
+        removed = removed | withheld_sources(uid, remaining, client=client, budget=budget)
     return [row for row, linked in zip(rows, refs) if linked.isdisjoint(removed)]
 
 
@@ -301,7 +302,7 @@ def _source_budget(budget):
         yield
 
 
-def _list_sources(client, references, budget):
+def _list_sources(client, references, budget, ids: set[str]):
     """Read only disclosure inputs. Retry one slow or incomplete batch under the original deadline."""
     disclosure = import_module('utils.conversations.media_disclosure')
     fields = [
@@ -329,10 +330,13 @@ def _list_sources(client, references, budget):
             docs = list(client.get_all(references, field_paths=fields, retry=FIRESTORE_NO_RETRY, timeout=timeout))
         except (DeadlineExceeded, TimeoutError):
             if attempt:
+                diagnostics.note('timeout', next(iter(ids)) if len(ids) == 1 else None)
                 raise
             continue
         if len(docs) == len(references):
             return docs
+        if attempt:
+            diagnostics.note('short_read', min(set(ids) - {doc.id for doc in docs}, default=None))
     raise ConversationMarkersUnavailable('Incomplete conversation batch')
 
 
@@ -349,6 +353,7 @@ def withheld_sources(uid, ids, *, client=None, budget=None, locked=None):
     if budget is not None and (budget.exhaustion_reason or not budget.remaining_documents):
         # A marker read can spend the last document before we verify the source itself.
         if _owner_list(budget) and budget.route != 'action-items':
+            diagnostics.note('budget_exhausted')
             raise ConversationMarkersUnavailable('Referenced conversations unavailable')
         budget.mark_partial()
         return set(ids)
@@ -457,7 +462,7 @@ def _chat_views(
     refs = client.collection('users').document(uid).collection('conversations')
     references = [refs.document(key) for key in ids]
     if derivatives and _owner_list(budget):
-        docs = _list_sources(client, references, budget)
+        docs = _list_sources(client, references, budget, ids)
     elif budget:
         docs = budgeted_get_all(client, references, budget)
     else:
@@ -469,6 +474,9 @@ def _chat_views(
             or {doc.id for doc in docs} != set(ids)
             or any(type(doc.exists) is not bool for doc in docs)
         ):
+            diagnostics.note(
+                'short_read', min(set(ids) - {doc.id for doc in docs if type(doc.exists) is bool}, default=None)
+            )
             raise ConversationMarkersUnavailable('Incomplete conversation batch')
     if not derivatives:
         return _project_snapshots(uid, _snapshot_rows(docs), client, budget, absent=absent, owner_history=owner_history)
@@ -556,6 +564,7 @@ def _project_snapshots(
                 continue
             # On a plain page cards() uses single(), which raises before reporting the affected ID.
             if _owner_list(budget) and raw.get('_recovery_transcript_decoded') is False:
+                diagnostics.note('undecodable_transcript', doc.id)
                 unreadable.add(doc.id)
                 continue
             stored = raw.get('id')
@@ -568,7 +577,11 @@ def _project_snapshots(
                     uid, raw.get('transcript_segments', []), bool(raw.get('transcript_segments_compressed'))
                 )
             except (ValueError, TypeError):
+                # A malformed inline value is already withheld without failing the page.
                 continue
+            except Exception as error:
+                diagnostics.note_read(error, doc.id)
+                raise
             raw['id'] = doc.id
             rows.append(raw)
             continue

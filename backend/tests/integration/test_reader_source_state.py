@@ -6,7 +6,7 @@ from unittest.mock import Mock
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from google.api_core.exceptions import ServiceUnavailable
+from google.api_core.exceptions import DeadlineExceeded, ServiceUnavailable
 import pytest
 
 from database import conversation_sources
@@ -617,7 +617,8 @@ def test_owner_list_checks_recordings_across_batches(world, api):
     assert {row['id'] for row in page.json()['action_items']} == expected
 
 
-def test_unreadable_deletion_evidence_only_permits_partial_task_display(world):
+@pytest.mark.parametrize('failure', ['damaged_deletion_evidence', 'short_read', 'timeout'])
+def test_unreadable_deletion_evidence_only_permits_partial_task_display(world, caplog, monkeypatch, failure):
     user = world.documents.parent
     user.collection('deleted_conversations').document('part').set({'deleted_at': DAY})
     synced = store(world, 'phone')
@@ -627,8 +628,9 @@ def test_unreadable_deletion_evidence_only_permits_partial_task_display(world):
         segment['speaker_id_scope'] = 'sync:wal-1'
     world.documents.document('phone').set(synced)
     store(world, 'other')
+    rid = '11223344-0000-4000-8000-000000000000'
     damaged = recording(
-        'damaged',
+        rid,
         DAY,
         3,
         v3_pending=False,
@@ -637,13 +639,27 @@ def test_unreadable_deletion_evidence_only_permits_partial_task_display(world):
         transcript_segments=b'synthetic',
         transcript_segments_compressed=True,
     )
-    world.documents.document('damaged').set(damaged)
+    world.documents.document(rid).set(damaged)
     safe = {'conversation_id': 'other'}
     rows = [safe, {'conversation_id': 'phone'}, dict(safe, evidence=[{'conversation_id': 'phone'}])]
     client = get_firestore_client()
+    get_all = client.get_all
+
+    def read(refs, **kwargs):
+        if [ref.id for ref in refs] == [rid] and 'transcript_segments' in (kwargs.get('field_paths') or ()):
+            if failure == 'timeout':
+                raise DeadlineExceeded('private provider message')
+            if failure == 'short_read':
+                return []
+        return get_all(refs, **kwargs)
+
+    monkeypatch.setattr(client, 'get_all', read)
     for budget in (None, ListReadBudget.for_request(None, route='memories')):
         with pytest.raises(ConversationMarkersUnavailable, match='Conversation sources unavailable'):
             conversation_sources.visible_records(world.uid, rows, client=client, budget=budget)
     budget = ListReadBudget.for_request(None, route='action-items')
     assert visible_action_items(world.uid, [safe, rows[1]], client=client, budget=budget, owner=True) == [safe]
+    assert [r.getMessage() for r in caplog.records if r.name == 'database.memory_source_diagnostics'] == [
+        f'memory source verification failure={failure} conversation_id={rid}'
+    ]
     assert budget.truncated

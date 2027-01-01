@@ -9,7 +9,7 @@ from math import isfinite
 from google.api_core.exceptions import GoogleAPICallError, RetryError
 from google.cloud.firestore_v1 import FieldFilter
 
-from database import conversation_tombstones as tombstones, disclosure_memo
+from database import conversation_tombstones as tombstones, disclosure_memo, memory_source_diagnostics as diagnostics
 from database.conversation_merge_policy import source_has_merge_receipt
 from database._client import get_firestore_client
 from database.conversation_disclosure import DECISIONS, cut_windows, own_windows, instant
@@ -60,7 +60,8 @@ class Sources(dict):
                 timeout = min(2.0, self.budget.rpc_timeout()) if self.budget else 2.0
                 doc = self.markers.document(cid).get(field_paths=_MARK, timeout=timeout, retry=None)
                 self.records[cid] = dict(doc.to_dict() or {}, accepted=doc.create_time)
-            except _READ_ERRORS:
+            except _READ_ERRORS as error:
+                diagnostics.note_read(error, cid)
                 self.records[cid] = None
         if self.records[cid] is None:
             self.incomplete = self.retryable = True
@@ -227,7 +228,8 @@ def _filter_markers(client, loaded, near, intersecting):
         for doc in docs:
             if doc.exists:
                 loaded.records[doc.id] = dict(doc.to_dict(), accepted=doc.create_time)
-    except _READ_ERRORS:
+    except _READ_ERRORS as error:
+        diagnostics.note_read(error)
         loaded.incomplete = loaded.retryable = True
     # Missing or unread markers cannot clear a cut. Keep the normal selection path.
     for rid, spans in intersecting.items():
@@ -305,6 +307,7 @@ def evidence(
         return docs
 
     loaded = None
+    pending: set[str] = set()
     try:
         client = client if client is not None else get_firestore_client()
         coll = client.collection('users').document(uid).collection('conversations')
@@ -337,7 +340,8 @@ def evidence(
                     docs = prefetched[field]
                 else:
                     docs = read(coll.where(filter=FieldFilter(field, '!=', [])), 65, field)
-            except _READ_ERRORS:
+            except _READ_ERRORS as error:
+                diagnostics.note_read(error)
                 if transaction is not None:
                     raise
                 loaded.incomplete = loaded.retryable = True
@@ -376,7 +380,8 @@ def evidence(
                 while used < pages:
                     try:
                         docs = read(query, _LIMIT)
-                    except _READ_ERRORS:
+                    except _READ_ERRORS as error:
+                        diagnostics.note_read(error)
                         if transaction is not None:
                             raise
                         loaded.retryable = True
@@ -410,14 +415,17 @@ def evidence(
                     left, right = instant(raw.get('started_at')), instant(raw.get('finished_at'))
                     if left < right:
                         if any(left < end and right > start for start, end in windows):
+                            diagnostics.note('damaged_deletion_evidence', rid)
                             if isolate_windows:
                                 loaded.unreadable_windows.append((left, right))
                             else:
                                 loaded.incomplete = True
                         continue
+                diagnostics.note('damaged_deletion_evidence', rid)
                 loaded.incomplete = True
                 continue
             if raw.get('owner_uid', uid) != uid or raw.get('data_protection_level') == 'private':
+                diagnostics.note('evidence_restricted')
                 if isolate_windows:
                     loaded.unreadable_windows.extend(cuts)
                 else:
@@ -450,6 +458,8 @@ def evidence(
         ids = list(near)
         for at in range(0, len(ids), _BATCH):
             batch = [near[rid] for rid in ids[at : at + _BATCH]]
+            if diagnostics.active():
+                pending = set(ids[at : at + _BATCH])
             docs = (
                 batch
                 if transaction is not None
@@ -461,7 +471,10 @@ def evidence(
                 )
             )
             for doc in docs:
+                if pending:
+                    pending.discard(doc.id)
                 if not doc.exists or doc.update_time != near[doc.id].update_time:
+                    diagnostics.note('evidence_changed', doc.id)
                     continue
                 raw = doc.to_dict()
                 if recheck and doc.id in recheck.get('unread', ()):
@@ -491,7 +504,12 @@ def evidence(
                         states[doc.id]['lines'] = hashlib.sha256(json.dumps(inputs).encode()).digest()
                     else:
                         list(_timed(source))
-                except TranscriptPointerFetchError:
+                except _READ_ERRORS as error:
+                    # A timeout decoding this recording is distinct from a timeout fetching the remaining batch.
+                    diagnostics.note_read(error, doc.id)
+                    raise
+                except TranscriptPointerFetchError as error:
+                    diagnostics.note_read(error, doc.id)
                     continue
                 except (
                     TranscriptPointerError,
@@ -500,7 +518,13 @@ def evidence(
                     TypeError,
                     ValueError,
                     OverflowError,
-                ):
+                ) as error:
+                    reason = (
+                        'transcript_unavailable'
+                        if isinstance(error, TranscriptPointerError)
+                        else 'damaged_deletion_evidence'
+                    )
+                    diagnostics.note(reason, doc.id)
                     if isolate_windows and versions is None and transaction is None:
                         loaded.unreadable_windows.extend(cut_windows(near[doc.id].to_dict()))
                     else:
@@ -509,12 +533,16 @@ def evidence(
                     if lines:
                         loaded[doc.id] = source
                 del near[doc.id]
+            if pending:
+                diagnostics.note('short_read', min(pending))
+                pending.clear()
         if transaction is None and near:
             loaded.incomplete = loaded.retryable = True
         if memo is not None:
             memo.finish(found, not overflow and not unavailable(loaded))
         return loaded
-    except _READ_ERRORS:
+    except _READ_ERRORS as error:
+        diagnostics.note_read(error, next(iter(pending)) if len(pending) == 1 else None)
         if transaction is not None:
             raise
         if loaded is None:
