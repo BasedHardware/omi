@@ -793,7 +793,7 @@ WORKERD_HELM_FRAGMENTS = (
     '.metadata.uid == $r.uid and .metadata.generation == $r.generation',
     'jq -e --arg sha "$manifest_sha" \'.manifest_sha256 | test("^[0-9a-f]{64}$") and . == $sha\' <<< "$RECEIPT"',
     '--set migration.enabled=false --no-hooks',
-    '[[ "$RELEASE" != prod-omi-workerd ]] || values+=(--wait --timeout 5m)',
+    '[[ "$RELEASE" != prod-omi-workerd ]] || values+=(--wait --timeout 5m --server-side=false)',
     "id: install\n        if: env.ACTION == 'install'",
     'kubectl -n "$NAMESPACE" wait --for=condition=complete "job/$job" --timeout=150s',
     "$RELEASE migration did not complete; the Deployment is unchanged.",

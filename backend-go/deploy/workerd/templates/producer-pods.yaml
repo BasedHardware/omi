@@ -1,8 +1,10 @@
-{{- if eq (toString .Values.GO_RECORD_SEAL) "true" }}
+{{- if or (eq (toString .Values.GO_RECORD_SEAL) "true") (eq (toString .Values.keepProducerPodsRole) "true") }}
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: {{ .Release.Name }}-producer-pods
+  annotations:
+    "helm.sh/resource-policy": keep
 rules:
   - apiGroups: [""]
     resources: ["pods"]
@@ -12,6 +14,8 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: {{ .Release.Name }}-producer-pods
+  annotations:
+    "helm.sh/resource-policy": keep
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role

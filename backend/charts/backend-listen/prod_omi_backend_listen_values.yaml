@@ -119,11 +119,11 @@ env:
   - name: SYNC_PART_TRANSCRIBE
     value: "false"
   - name: GO_RECORDING_STATE_READS
-    value: "false"
+    value: "true"
   - name: GO_OWNER_RETRY
-    value: "false"
+    value: "true"
   - name: GO_RECORD_SEAL
-    value: "false"
+    value: "true"
   - name: GO_RECORDING_SHADOW
     value: "true"
   - name: LISTEN_DRAIN_JITTER_SECONDS
