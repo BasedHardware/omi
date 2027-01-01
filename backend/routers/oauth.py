@@ -18,7 +18,7 @@ from utils.http_client import safe_request_target, get_auth_client, get_pinned_d
 from utils.plugin_transport import plugin_transport, replace_query_params
 from utils.request_validation import is_web_url
 from database.redis_db import enable_app
-from utils.apps import is_user_app_enabled, get_is_user_paid_app, is_tester
+from utils.apps import is_user_app_enabled, get_is_user_paid_app, is_tester, can_tester_access_app
 from models.app import App as AppModel, ActionType
 from models.app_access import requested_access
 
@@ -62,8 +62,17 @@ def oauth_authorize(
     state: Optional[str] = None,
 ):
     # A malformed stored app cannot be authorized; treat it as missing rather than a 500.
-    app = AppModel.deserialize_safe(get_available_app_by_id(app_id, None, fresh=True))
-    if not app:
+    raw_app = get_available_app_by_id(app_id, None, fresh=True)
+    app = AppModel.deserialize_safe(raw_app)
+    if not raw_app or not app:
+        raise HTTPException(status_code=404, detail="App not found")
+    # Deliberate second gate enforcing public+approved visibility even if lookup is mocked or bypassed.
+    if (
+        raw_app.get('private') is not False
+        or app.private is not False
+        or not bool(raw_app.get('approved', False))
+        or not app.approved
+    ):
         raise HTTPException(status_code=404, detail="App not found")
 
     if not app.external_integration:
@@ -195,9 +204,17 @@ async def oauth_token(
 
     await run_blocking(db_executor, enforce_account_deletion_http_access, uid)
 
-    app = AppModel.deserialize_safe(await run_blocking(db_executor, get_available_app_by_id, app_id, uid, fresh=True))
+    raw_app = await run_blocking(db_executor, get_available_app_by_id, app_id, uid, fresh=True)
+    app = AppModel.deserialize_safe(raw_app)
     if not app:
         raise HTTPException(status_code=404, detail="App not found")
+
+    is_owner = bool(uid and app.uid == uid)
+    is_private = not isinstance(raw_app, dict) or raw_app.get('private') is not False or app.private is not False
+    is_approved = isinstance(raw_app, dict) and bool(raw_app.get('approved', False)) and bool(app.approved)
+    if not is_owner and (is_private or not is_approved):
+        if not await run_blocking(db_executor, can_tester_access_app, uid, app_id):
+            raise HTTPException(status_code=403, detail="This app is private and you are not authorized to enable it.")
 
     if not app.external_integration or not is_web_url(app.external_integration.app_home_url):
         raise HTTPException(status_code=400, detail="App not configured for OAuth or app home URL not set")
@@ -211,11 +228,6 @@ async def oauth_token(
 
     # Validate if the user has enabled this app, if not, try to enable it automatically
     if not await run_blocking(db_executor, is_user_app_enabled, uid, app_id):
-        if app.private is not None:
-            if app.private and app.uid != uid and not await run_blocking(db_executor, is_tester, uid):
-                raise HTTPException(
-                    status_code=403, detail="This app is private and you are not authorized to enable it."
-                )
 
         # Check Setup completes
         if app.works_externally() and app.external_integration.setup_completed_url:
@@ -270,10 +282,7 @@ async def oauth_token(
 
         try:
             counted = bool(
-                app.approved
-                and not app.private
-                and app.uid != uid
-                and not await run_blocking(db_executor, is_tester, uid)
+                is_approved and not is_private and not is_owner and not await run_blocking(db_executor, is_tester, uid)
             )
             access = requested_access(app.model_dump(mode='json'))
             await run_blocking(db_executor, enable_app, uid, app_id, counted, access)

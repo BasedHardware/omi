@@ -276,6 +276,7 @@ def test_installed_and_public_reads_recheck_warm_catalog(catalog, redis, monkeyp
     redis.sadd('users:tester:enabled_plugins', 'a1')
     monkeypatch.setattr(apps_utils, 'account_deletion_blocks_user_work', lambda uid, *, fresh: not fresh)
     monkeypatch.setattr(apps_utils, 'is_tester', testers.__contains__)
+    monkeypatch.setattr(apps_utils, '_tester_allowed_app_ids_db', lambda uid: {'a1'} if uid in testers else set())
     monkeypatch.setattr(apps_utils, 'get_private_apps', lambda uid: [])
     monkeypatch.setattr(apps_utils, 'get_public_unapproved_apps', lambda uid: [])
     monkeypatch.setattr(apps_utils, 'get_apps_for_tester_db', lambda uid: [])

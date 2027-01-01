@@ -63,7 +63,10 @@ def _loaded_oauth_router() -> Iterator[tuple[ModuleType, ModuleType, ModuleType]
     )
     firebase_admin = _module('firebase_admin', auth=firebase_auth)
     firebase_admin.__path__ = []  # type: ignore[attr-defined]
-    apps_db = _module('database.apps', get_app_by_id_db=lambda _app_id: {'id': 'app-1'})
+    apps_db = _module(
+        'database.apps',
+        get_app_by_id_db=lambda _app_id: {'id': 'app-1', 'private': False, 'approved': True},
+    )
     redis_db = _module(
         'database.redis_db',
         enable_app=Mock(),
@@ -74,6 +77,7 @@ def _loaded_oauth_router() -> Iterator[tuple[ModuleType, ModuleType, ModuleType]
         is_user_app_enabled=lambda _uid, _app_id: True,
         get_is_user_paid_app=lambda _app_id, _uid: True,
         is_tester=lambda _uid: False,
+        can_tester_access_app=lambda _uid, _app_id: False,
         is_app_creator_deletion_blocked=lambda _app: False,
     )
     app_model = _module(

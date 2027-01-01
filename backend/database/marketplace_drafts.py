@@ -101,7 +101,7 @@ def _matches(app, draft):
 
 def resolve(client, app: dict, *, preview: bool, draft=None) -> dict | None:
     """Return a fresh projection. Only an authorized viewer may request preview."""
-    if not preview and (app.get('approved') is not True or app.get('private')):
+    if not preview and (app.get('approved') is not True or app.get('private') is not False):
         return None
     result = redact_app_credentials(app)
     if preview and app.get('has_draft'):

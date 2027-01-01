@@ -44,6 +44,7 @@ def db(monkeypatch):
     monkeypatch.setattr(redis_db, 'r', fakeredis.FakeRedis())
     for module in (service, routes):
         monkeypatch.setattr(module, 'is_tester', lambda uid: uid == 'tester')
+    monkeypatch.setattr(service, 'can_tester_access_app', lambda uid, app_id: uid == 'tester')
     return db
 
 
@@ -228,6 +229,7 @@ def test_default_and_model_reads_ignore_stale_parent_and_marker(db, monkeypatch)
     assert service.get_available_app_model_by_id('one', 'other') is None
     assert view('tester')['name'] == 'Live'
     monkeypatch.setattr(service, 'is_tester', lambda uid: False)
+    monkeypatch.setattr(service, 'can_tester_access_app', lambda uid, app_id: False)
     assert view('tester') is None
     db.rows[PARENT]['private'] = False
     db.rows[PARENT]['approved'] = False
