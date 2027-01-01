@@ -107,7 +107,7 @@ void main() {
       expect(find.byType(ConnectionGuideSheet), findsOneWidget);
     });
 
-    testWidgets('a sheet that listed nothing is titled No Omi Found; a plain close keeps the title', (tester) async {
+    testWidgets('only an empty sheet shows the no-device title on close', (tester) async {
       final picks = <AccessoryPick>[
         const AccessoryPick(AccessoryPickOutcome.cancelled, discovery: AccessoryDiscovery(filtered: true)),
         const AccessoryPick(AccessoryPickOutcome.cancelled, discovery: AccessoryDiscovery(filtered: true, rows: 1)),
@@ -149,7 +149,7 @@ void main() {
       await tester.pump();
       await tester.pump();
 
-      final announcement = ['The pairing window was closed.', ..._closedChecklistLines].join('\n');
+      final announcement = ['No device selected.', ..._closedChecklistLines].join('\n');
       final liveRegion = find.bySemanticsLabel(announcement);
       expect(liveRegion, findsOneWidget);
       final closedRegion = tester.getSemantics(liveRegion);
@@ -157,7 +157,7 @@ void main() {
       expect(closedRegion.getSemanticsData().hasFlag(SemanticsFlag.isLiveRegion), isTrue);
     });
 
-    testWidgets('a sheet that listed nothing announces No Omi Found in the live region', (tester) async {
+    testWidgets('a sheet that listed nothing announces the no-device title in the live region', (tester) async {
       final handle = tester.ensureSemantics();
       await tester.pumpWidget(_host(AccessoryPairingStep(
         onConnected: () {},
@@ -346,8 +346,7 @@ void main() {
     expect(find.byKey(const Key('pairing_accessory_new_hint')), findsOneWidget);
   });
 
-  testWidgets('onboarding with devices set up: an empty sheet closed under the list is not No Omi Found',
-      (tester) async {
+  testWidgets('onboarding with devices set up: closing an empty sheet below the list keeps the title', (tester) async {
     const id = 'A1B2C3D4-0000-4000-8000-00000000BEEF';
     final previous = AccessorySetup.instance;
     AccessorySetup.instance = AccessorySetup(

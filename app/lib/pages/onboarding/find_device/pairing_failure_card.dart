@@ -25,7 +25,7 @@ String pairingFailureCopy(AppLocalizations l10n, DeviceConnectFailureShownFailur
       needsSettings ? l10n.pairingLocationSettings : l10n.pairingLocationReason,
     DeviceConnectFailureShownFailureReason.notFoundOrDropped => l10n.pairingNotFoundOrDropped,
     DeviceConnectFailureShownFailureReason.staleBond => l10n.pairingBondRecovery,
-    DeviceConnectFailureShownFailureReason.unknown => l10n.anErrorOccurredTryAgain,
+    DeviceConnectFailureShownFailureReason.unknown => l10n.pairingErrorTryAgain,
   };
 }
 

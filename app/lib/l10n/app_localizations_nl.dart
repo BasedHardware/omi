@@ -1728,14 +1728,14 @@ class AppLocalizationsNl extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'APPARATEN',
-      one: 'APPARAAT',
+      other: 'devices',
+      one: 'device',
     );
-    return '$count $_temp0 GEVONDEN IN DE BUURT';
+    return '$count $_temp0 nearby';
   }
 
   @override
-  String get pairingSuccessful => 'KOPPELEN SUCCESVOL';
+  String get pairingSuccessful => 'You\'re connected!';
 
   @override
   String errorConnectingAppleWatch(String error) {
@@ -1768,7 +1768,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get backgroundActivity => 'Achtergrondactiviteit';
 
   @override
-  String get backgroundActivityDesc => 'Zodat Omi blijft opnemen als het scherm uit is of je van app wisselt.';
+  String get backgroundActivityDesc => 'Omi can keep recording when your screen is off or you use another app.';
 
   @override
   String get locationAccess => 'Locatietoegang';
@@ -1878,7 +1878,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get whatsYourName => 'Wat is je naam?';
 
   @override
-  String get speakTranscribeSummarize => 'Spreek. Transcribeer. Vat samen.';
+  String get speakTranscribeSummarize => 'You talk. Omi takes notes.';
 
   @override
   String get signInWithApple => 'Inloggen met Apple';
@@ -1902,51 +1902,46 @@ class AppLocalizationsNl extends AppLocalizations {
   String get appleWatchSetup => 'Apple Watch instellen';
 
   @override
-  String get permissionRequestedExclaim => 'Toestemming gevraagd!';
+  String get permissionRequestedExclaim => 'Back to your Apple Watch';
 
   @override
-  String get microphonePermission => 'Microfoontoestemming';
+  String get microphonePermission => 'Let Omi hear you';
 
   @override
-  String get permissionGrantedNow =>
-      'Toestemming verleend! Nu:\n\nOpen de Omi-app op je horloge en tik hieronder op \"Doorgaan\"';
+  String get permissionGrantedNow => 'Open Omi on your Apple Watch, then tap Continue here.';
 
   @override
   String get needMicrophonePermission =>
-      'We hebben microfoontoestemming nodig.\n\n1. Tik op \"Toestemming verlenen\"\n2. Sta toe op je iPhone\n3. Horloge-app sluit\n4. Heropen en tik op \"Doorgaan\"';
+      'Omi needs microphone access to record conversations. Tap Continue, then choose whether to allow access on your iPhone. If Omi closes on your watch, open it again.';
 
   @override
-  String get grantPermissionButton => 'Toestemming verlenen';
+  String get grantPermissionButton => 'Continue';
 
   @override
   String get needHelp => 'Hulp nodig?';
 
   @override
   String get troubleshootingSteps =>
-      'Probleemoplossing:\n\n1. Zorg dat Omi op je horloge is geïnstalleerd\n2. Open de Omi-app op je horloge\n3. Zoek naar de toestemmingspopup\n4. Tik op \"Toestaan\" wanneer gevraagd\n5. App op je horloge sluit - heropen deze\n6. Kom terug en tik op \"Doorgaan\" op je iPhone';
+      'Install and open Omi on your watch. Allow microphone access if you want to record. If the app closes, reopen it. Then tap Continue on your iPhone.';
 
   @override
   String get recordingStartedSuccessfully => 'Opname succesvol gestart!';
 
   @override
   String get permissionNotGrantedYet =>
-      'Toestemming nog niet verleend. Zorg dat je microfoontoestemming hebt gegeven en de app op je horloge hebt heropend.';
+      'Omi still needs microphone access. Check your settings, then reopen Omi on your watch.';
 
   @override
-  String errorRequestingPermission(String error) {
-    return 'Fout bij het vragen van toestemming: $error';
-  }
+  String get errorRequestingPermission => 'We couldn\'t ask for microphone access. Try again.';
 
   @override
-  String errorStartingRecording(String error) {
-    return 'Fout bij het starten van opname: $error';
-  }
+  String get errorStartingRecording => 'We couldn\'t check your Apple Watch connection. Try again.';
 
   @override
   String get selectPrimaryLanguage => 'Selecteer je primaire taal';
 
   @override
-  String get languageBenefits => 'Omi gebruikt deze taal voor transcripties, samenvattingen en herinneringen.';
+  String get languageBenefits => 'Omi will write down what you say and create summaries and memories in this language.';
 
   @override
   String get whatsYourPrimaryLanguage => 'Wat is je primaire taal?';
@@ -5038,14 +5033,14 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get unableToOpenWatchApp =>
-      'Kan Apple Watch-app niet openen. Open handmatig de Watch-app op je Apple Watch en installeer Omi vanuit het gedeelte \"Beschikbare apps\".';
+      'Open the Watch app on your iPhone. Find Omi under Available Apps and tap Install.';
 
   @override
   String get appleWatchConnectedSuccessfully => 'Apple Watch succesvol verbonden!';
 
   @override
   String get appleWatchNotReachable =>
-      'Apple Watch nog steeds niet bereikbaar. Zorg ervoor dat de Omi-app geopend is op je horloge.';
+      'We couldn\'t connect to your Apple Watch. Open Omi on your watch and try again.';
 
   @override
   String errorCheckingConnection(String error) {
@@ -9379,7 +9374,7 @@ class AppLocalizationsNl extends AppLocalizations {
       'Druk eenmaal op de knop, stel je vraag en druk nogmaals als je klaar bent';
 
   @override
-  String get deviceOnboardingProcessingQuestion => 'Je vraag wordt verwerkt…';
+  String get deviceOnboardingProcessingQuestion => 'Thinking…';
 
   @override
   String get deviceOnboardingListening => 'Aan het luisteren…';
@@ -9422,7 +9417,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get deviceRecordingChoiceFailed =>
-      'Kan de opnamestatus niet bevestigen. Controleer de verbinding en probeer het opnieuw.';
+      'We couldn\'t confirm whether Omi is recording. Check your connection and try again.';
 
   @override
   String get deviceRecordingChoiceTitle => 'Wanneer moet Omi opnemen?';
@@ -12193,7 +12188,7 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
-  String get findDeviceNoneTitle => 'Geen Omi gevonden';
+  String get findDeviceNoneTitle => 'We couldn\'t find your Omi';
 
   @override
   String get findDeviceNoneMessage => 'Zet hem aan en houd hem bij je telefoon.';
@@ -13269,7 +13264,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get pairingNotFoundOrDropped =>
-      'Couldn\'t reach your Omi. Make sure it\'s charged, close to your phone, and its light is blinking, then try again.';
+      'Check that your Omi is charged and its light is red. Hold it near your phone and try again.';
 
   @override
   String get pairingBondRecovery => 'Forget Omi in your phone’s Bluetooth settings, then try pairing again.';
@@ -14461,7 +14456,7 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
-  String get pairingPowerOnTitle => 'Zet je Omi aan';
+  String get pairingPowerOnTitle => 'Turn on your Omi';
 
   @override
   String get pairingPowerOnSubtitle => 'Druk één keer op de knop en houd hem bij je telefoon.';
@@ -15997,7 +15992,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get pairingClosedCheckNear => 'Houd je apparaat naast je telefoon en probeer het opnieuw.';
 
   @override
-  String get pairingPickerClosed => 'Het koppelvenster is gesloten.';
+  String get pairingPickerClosed => 'No device selected.';
 
   @override
   String get pairingReadyTitle => 'Je Omi is klaar';
@@ -16047,7 +16042,7 @@ class AppLocalizationsNl extends AppLocalizations {
       'Kan geen verbinding maken. Controleer of het lampje rood is en het apparaat naast je telefoon ligt, of kies een ander apparaat.';
 
   @override
-  String get pairingPickerUnavailable => 'Het koppelvenster kon niet worden geopend. Probeer het zo weer.';
+  String get pairingPickerUnavailable => 'We couldn\'t start connecting. Try again in a moment.';
 
   @override
   String get pairingSetupFailed =>
@@ -16309,7 +16304,7 @@ class AppLocalizationsNl extends AppLocalizations {
       'Nog steeds bezig met verbinden… Controleer of het lampje rood is en het apparaat direct naast je telefoon ligt.';
 
   @override
-  String get pairingSwitchingDevice => 'Verbinding met dit apparaat verbreken…';
+  String get pairingSwitchingDevice => 'Ending this connection…';
 
   @override
   String get pairingHelpTitle => 'Hulp bij koppelen';
@@ -16480,7 +16475,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Apparaten die al op deze telefoon zijn ingesteld, staan in de lijst hierboven en verschijnen niet wanneer je een nieuw apparaat koppelt. Staat het niet in de lijst? Zet het aan, houd het dicht bij je telefoon en koppel het vervolgens.';
+      'Already connected before? Choose it above. For a new device, turn it on and hold it near your phone.';
 
   @override
   String get voiceSetupTitle => 'Leer Omi stemmen herkennen';
@@ -18312,7 +18307,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get freshNotificationsOffTitle => 'Meldingen staan uit';
 
   @override
-  String get freshNotificationsOffBody => 'Je ziet niet wanneer een samenvatting of taak klaar is.';
+  String get freshNotificationsOffBody => 'You won\'t get alerts when summaries or tasks are ready.';
 
   @override
   String get freshLocationOffTitle => 'Locatie staat uit';
@@ -18324,7 +18319,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get freshTurnOnInSettings => 'Aanzetten in Instellingen';
 
   @override
-  String get freshContinueWithout => 'Doorgaan zonder';
+  String get freshContinueWithout => 'Continue Anyway';
 
   @override
   String get freshMoreLanguages => 'Meer talen';
@@ -18366,13 +18361,13 @@ class AppLocalizationsNl extends AppLocalizations {
   String get freshKickerPower => 'Aan en uit';
 
   @override
-  String get freshTurnOffTitle => 'Zo zet je je Omi uit';
+  String get freshTurnOffTitle => 'Turn off your Omi';
 
   @override
   String get freshTurnOffDetail => 'Het lampje gaat uit en Omi schakelt uit';
 
   @override
-  String get freshTurnOnTitle => 'Zo zet je je Omi aan';
+  String get freshTurnOnTitle => 'Turn your Omi back on';
 
   @override
   String get freshTurnOnPress => 'Druk één keer op de knop';
@@ -18775,4 +18770,10 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get pairingBluetoothUnavailableTitle => 'Bluetooth niet beschikbaar';
+
+  @override
+  String get setupGetOmiDevice => 'Get an Omi';
+
+  @override
+  String get pairingErrorTryAgain => 'We couldn\'t connect. Let\'s try again.';
 }

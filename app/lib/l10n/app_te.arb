@@ -1543,7 +1543,7 @@
     "@searchingForDevices": {
         "description": "Status text while scanning for Bluetooth devices"
     },
-    "devicesFoundNearby": "{count} {count, plural, =1{DEVICE} other{DEVICES}} FOUND NEARBY",
+    "devicesFoundNearby": "{count} {count, plural, =1{device} other{devices}} nearby",
     "@devicesFoundNearby": {
         "placeholders": {
             "count": {
@@ -1551,7 +1551,7 @@
             }
         }
     },
-    "pairingSuccessful": "పేరింగ్ విజయవంతం",
+    "pairingSuccessful": "You're connected!",
     "errorConnectingAppleWatch": "Apple Watch కు కనెక్ట్ చేయడంలో ఎర్రర్: {error}",
     "@errorConnectingAppleWatch": {
         "placeholders": {
@@ -1592,7 +1592,7 @@
     "@backgroundActivity": {
         "description": "Title for background activity permission"
     },
-    "backgroundActivityDesc": "స్క్రీన్ ఆఫ్‌లో ఉన్నా లేదా యాప్ మార్చినా Omi రికార్డింగ్ కొనసాగించడానికి.",
+    "backgroundActivityDesc": "Omi can keep recording when your screen is off or you use another app.",
     "@backgroundActivityDesc": {
         "description": "Description for background activity permission"
     },
@@ -1731,7 +1731,7 @@
     "@enterYourName": {
         "description": "Hint text for name input field"
     },
-    "speakTranscribeSummarize": "మాట్లాడండి. ట్రాన్‌స్క్రిప్ట్ చేయండి. సారాంశం చేయండి.",
+    "speakTranscribeSummarize": "You talk. Omi takes notes.",
     "@speakTranscribeSummarize": {
         "description": "Tagline or slogan on the welcome/auth screen"
     },
@@ -1763,23 +1763,23 @@
     "@appleWatchSetup": {
         "description": "Title for Apple Watch setup page"
     },
-    "permissionRequestedExclaim": "అనుమతి అభ్యర్థించారు!",
+    "permissionRequestedExclaim": "Back to your Apple Watch",
     "@permissionRequestedExclaim": {
         "description": "Title when permission has been requested"
     },
-    "microphonePermission": "మైక్రోఫోన్ అనుమతి",
+    "microphonePermission": "Let Omi hear you",
     "@microphonePermission": {
         "description": "Title for microphone permission section"
     },
-    "permissionGrantedNow": "అనుమతి ఇవ్వబడింది! ఇప్పుడు:\n\nమీ గడియారంపై Omi అనువర్తనాన్ని తెరిచి దిగువ \"కొనసాగించండి\" ని నొక్కండి",
+    "permissionGrantedNow": "Open Omi on your Apple Watch, then tap Continue here.",
     "@permissionGrantedNow": {
         "description": "Instructions after permission is granted"
     },
-    "needMicrophonePermission": "మాకు మైక్రోఫోన్ అనుమతి అవసరం.\n\n1. \"అనుమతి ఇవ్వండి\" నొక్కండి\n2. మీ iPhone లో అనుమతించండి\n3. గడియారం అనువర్తనం మూసిపోతుంది\n4. మళ్లీ తెరిచి \"కొనసాగించండి\" నొక్కండి",
+    "needMicrophonePermission": "Omi needs microphone access to record conversations. Tap Continue, then choose whether to allow access on your iPhone. If Omi closes on your watch, open it again.",
     "@needMicrophonePermission": {
         "description": "Instructions for granting microphone permission"
     },
-    "grantPermissionButton": "అనుమతి ఇవ్వండి",
+    "grantPermissionButton": "Continue",
     "@grantPermissionButton": {
         "description": "Button to request permission"
     },
@@ -1787,7 +1787,7 @@
     "@needHelp": {
         "description": "Link to help dialog"
     },
-    "troubleshootingSteps": "సమస్య పరిష్కారం:\n\n1. Omi మీ గడియారంపై ఇన్‌స్టాల్ చేయబడిందని నిర్ధారించుకోండి\n2. మీ గడియారంపై Omi అనువర్తనాన్ని తెరిచి\n3. అనుమతి పాపప్ కోసం చూడండి\n4. అడిగినప్పుడు \"అనుమతించు\" నొక్కండి\n5. మీ గడియారంపై అనువర్తనం మూసిపోతుంది - దీన్ని తిరిగి తెరిచండి\n6. మీ iPhone లో ఫిరి కమ్మండి మరియు \"కొనసాగించండి\" నొక్కండి",
+    "troubleshootingSteps": "Install and open Omi on your watch. Allow microphone access if you want to record. If the app closes, reopen it. Then tap Continue on your iPhone.",
     "@troubleshootingSteps": {
         "description": "Troubleshooting instructions for watch setup"
     },
@@ -1798,11 +1798,11 @@
     "@recordingStartedSuccessfully": {
         "description": "Success message"
     },
-    "permissionNotGrantedYet": "ఇంకా అనుమతి ఇవ్వలేదు. దయచేసి మీరు మీ గడియారంపై మైక్రోఫోన్ ప్రాప్యతను అనుమతించారని మరియు అనువర్తనాన్ని తిరిగి తెరిచారని నిర్ధారించుకోండి.",
+    "permissionNotGrantedYet": "Omi still needs microphone access. Check your settings, then reopen Omi on your watch.",
     "@permissionNotGrantedYet": {
         "description": "Error message when permission is missing"
     },
-    "errorRequestingPermission": "అనుమతిని అభ్యర్థించడంలో ఎర్రర్: {error}",
+    "errorRequestingPermission": "We couldn't ask for microphone access. Try again.",
     "@errorRequestingPermission": {
         "description": "Error message for permission request failure",
         "placeholders": {
@@ -1811,7 +1811,7 @@
             }
         }
     },
-    "errorStartingRecording": "రికార్డింగ్ ప్రారంభించడంలో ఎర్రర్: {error}",
+    "errorStartingRecording": "We couldn't check your Apple Watch connection. Try again.",
     "@errorStartingRecording": {
         "description": "Error message for recording start failure",
         "placeholders": {
@@ -1824,7 +1824,7 @@
     "@selectPrimaryLanguage": {
         "description": "Title for language selection dialog"
     },
-    "languageBenefits": "ట్రాన్స్‌క్రిప్షన్‌లు, సారాంశాలు మరియు జ్ఞాపకాల కోసం Omi ఈ భాషను ఉపయోగిస్తుంది.",
+    "languageBenefits": "Omi will write down what you say and create summaries and memories in this language.",
     "@languageBenefits": {
         "description": "Explanation of why language selection matters"
     },
@@ -5829,7 +5829,7 @@
     "@iveInstalledAndOpenedTheApp": {
         "description": "Button text confirming user has installed and opened the app"
     },
-    "unableToOpenWatchApp": "Apple Watch అనువర్తనాన్ని తెరవలేకపోయాను. దయచేసి మీ Apple Watch పై గడియార అనువర్తనాన్ని నిర్ణయం చేసి \"అందుబాటులో ఉన్న అనువర్తనాలు\" విభాగం నుండి Omi ని ఇన్‌స్టాల్ చేయండి.",
+    "unableToOpenWatchApp": "Open the Watch app on your iPhone. Find Omi under Available Apps and tap Install.",
     "@unableToOpenWatchApp": {
         "description": "Error message when Watch app cannot be opened automatically"
     },
@@ -5837,7 +5837,7 @@
     "@appleWatchConnectedSuccessfully": {
         "description": "Success message when Apple Watch connects"
     },
-    "appleWatchNotReachable": "Apple Watch ఇప్పటికీ నిరన్తరం కనబడటం లేదు. దయచేసి Omi అనువర్తనం మీ గడియారం మీద తెరిచి ఉందని నిర్ధారించుకోండి.",
+    "appleWatchNotReachable": "We couldn't connect to your Apple Watch. Open Omi on your watch and try again.",
     "@appleWatchNotReachable": {
         "description": "Error message when Apple Watch is not reachable"
     },
@@ -10325,7 +10325,7 @@
     "deviceTutorial": "Omi ని ఎలా ఉపయోగించాలి",
     "deviceOnboardingAskQuestionTitle": "Omiని ఒక ప్రశ్న అడగండి",
     "deviceOnboardingAskQuestionSubtitle": "బటన్‌ను ఒకసారి నొక్కి, మీ ప్రశ్న అడిగి, పూర్తయ్యాక మళ్లీ నొక్కండి",
-    "deviceOnboardingProcessingQuestion": "మీ ప్రశ్నను ప్రాసెస్ చేస్తోంది…",
+    "deviceOnboardingProcessingQuestion": "Thinking…",
     "deviceOnboardingListening": "వింటోంది…",
     "deviceOnboardingTurnOffTitle": "ఆఫ్ చేయండి",
     "deviceOnboardingTurnOnTitle": "ఆన్ చేయండి",
@@ -10339,7 +10339,7 @@
     "deviceRecordingAfterSetup": "సెటప్ తర్వాత రికార్డింగ్ ప్రారంభించడానికి Omi బటన్‌ను రెండుసార్లు నొక్కండి.",
     "deviceRecordingAutomatic": "ఎల్లప్పుడూ ఆన్‌లో",
     "deviceRecordingAutomaticHint": "Omi ఆటోమేటిక్‌గా రికార్డ్ చేస్తుంది.",
-    "deviceRecordingChoiceFailed": "రికార్డింగ్ స్థితిని నిర్ధారించలేకపోయాం. కనెక్షన్ తనిఖీ చేసి మళ్లీ ప్రయత్నించండి.",
+    "deviceRecordingChoiceFailed": "We couldn't confirm whether Omi is recording. Check your connection and try again.",
     "deviceRecordingChoiceTitle": "Omi ఎప్పుడు రికార్డ్ చేయాలి?",
     "deviceRecordingOnDemand": "అవసరమైనప్పుడు",
     "deviceRecordingOnDemandHint": "ఫోన్ కనెక్ట్ అయి ఉన్నప్పుడు, రికార్డింగ్ ప్రారంభించడానికి లేదా పాజ్ చేయడానికి Omi బటన్‌ను రెండుసార్లు నొక్కండి.",
@@ -11091,7 +11091,7 @@
     "speakerLabelEarlierMatches": "{count, plural, =1{మునుపటి 1 సంభాషణలో కనిపించింది} other{మునుపటి {count} సంభాషణల్లో కనిపించింది}}",
     "speakerLabelText": "{part, select, likely{అవకాశం} soundsLike{{name} లాగా వినిపిస్తోంది} notPerson{{name} కాదు} alsoTitle{ఇది కూడా {name} యేనా?} alsoBody{Omi మునుపటి సంభాషణల్లో ఇదే వాయిస్‌ను కనుగొంది.} confirmed{మీరు ఈ లేబుల్‌ను నిర్ధారించారు} other{సమీక్షించండి}}",
     "speakerLabelTalkTime": "ఈ వాయిస్ యొక్క {duration}",
-    "findDeviceNoneTitle": "Omi ఏదీ కనుగొనబడలేదు",
+    "findDeviceNoneTitle": "We couldn't find your Omi",
     "findDeviceNoneMessage": "దాన్ని ఆన్ చేసి, మీ ఫోన్ దగ్గర పట్టుకోండి.",
     "startupFailedDetails": "వివరాలు",
     "couldNotLoadApiKeys": "API కీలను లోడ్ చేయడం సాధ్యం కాలేదు.",
@@ -11409,7 +11409,7 @@
     "pairingBluetoothPermission": "Allow Bluetooth access for Omi in Settings, then try again.",
     "pairingNearbyPermission": "Allow Nearby devices access for Omi in Settings, then try again.",
     "pairingLocationPermission": "Allow location access for Omi in Settings so this phone can find your device, then try again.",
-    "pairingNotFoundOrDropped": "Couldn't reach your Omi. Make sure it's charged, close to your phone, and its light is blinking, then try again.",
+    "pairingNotFoundOrDropped": "Check that your Omi is charged and its light is red. Hold it near your phone and try again.",
     "pairingBondRecovery": "Forget Omi in your phone’s Bluetooth settings, then try pairing again.",
     "pairingHowTo": "How to pair",
     "firstCaptureWatchInstructions": "Open Omi on your Apple Watch and tap Record. Allow microphone access if asked. Your capture will sync to Omi on this phone.",
@@ -11743,7 +11743,7 @@
     "trialUpsellRenewalTerms": "{days} రోజుల తర్వాత, ముందే రద్దు చేయకపోతే కింది ధరకు చెల్లింపు ప్లాన్ మొదలవుతుంది. సెట్టింగ్‌లు > ప్లాన్ & ఉపయోగం లో రద్దు చేయండి.",
     "trialUpsellClaim": "{days} రోజుల ట్రయల్ పొందండి",
     "settingsUpgradeTrialSubtitle": "మీ {days} రోజుల ఉచిత ట్రయల్ ప్రారంభించండి",
-    "pairingPowerOnTitle": "మీ Omi ఆన్ చేయండి",
+    "pairingPowerOnTitle": "Turn on your Omi",
     "pairingPowerOnSubtitle": "బటన్‌ను ఒకసారి నొక్కి ఫోన్ దగ్గర ఉంచండి.",
     "walkthroughBackgroundRecordingNote": "అంతే. Omi బ్యాక్‌గ్రౌండ్‌లో మీ సంభాషణలను రికార్డ్ చేస్తూనే ఉంటుంది.",
     "noThanks": "వద్దు, ధన్యవాదాలు",
@@ -12301,7 +12301,7 @@
     "pairingClosedCheckLight": "లైట్ లేదా? ఆన్ చేయడానికి బటన్‌ను ఒకసారి నొక్కండి.",
     "pairingClosedCheckCharge": "ఇంకా లైట్ లేదా? కొన్ని నిమిషాలు ఛార్జ్ చేయండి.",
     "pairingClosedCheckNear": "మీ పరికరాన్ని ఫోన్ పక్కన ఉంచి మళ్లీ ప్రయత్నించండి.",
-    "pairingPickerClosed": "పెయిరింగ్ విండో మూసివేయబడింది.",
+    "pairingPickerClosed": "No device selected.",
     "syncCardNoNewRecordings": "సింక్ చేయడానికి కొత్త రికార్డింగ్‌లు లేవు",
     "localAudioKeepRecentConfirmTitle": "గత 7 రోజులు మాత్రమే ఉంచాలా?",
     "pairingSetupFailed": "సెటప్ పూర్తి కాలేదు. మీ పరికరాన్ని ఫోన్‌కు దగ్గరగా ఉంచి మళ్లీ ప్రయత్నించండి.",
@@ -12334,7 +12334,7 @@
     "speakerClipStop": "క్లిప్‌ను ఆపండి",
     "localAudioKeepAlwaysSubtitle": "ప్రతి రికార్డింగ్ ఈ ఫోన్‌లోనే ఉంటుంది.",
     "firstMemoryTranscriptPlaceholder": "మీరు మాట్లాడుతుండగా మీ మాటలు ఇక్కడ కనిపిస్తాయి.",
-    "pairingPickerUnavailable": "పెయిరింగ్ విండోను తెరవలేకపోయాం. కాసేపట్లో మళ్లీ ప్రయత్నించండి.",
+    "pairingPickerUnavailable": "We couldn't start connecting. Try again in a moment.",
     "pairingLookingForDevice": "మీ పరికరం కోసం వెతుకుతోంది…",
     "localAudioKeepRecentConfirmAction": "పాత ఆడియోను తీసివేయండి",
     "firstMemoryMicrophoneNeeded": "మీ మాటలు వినడానికి Omiకి మైక్రోఫోన్ అవసరం.",
@@ -12362,7 +12362,7 @@
     "pairingWakeStepClose": "దాన్ని మీ ఫోన్ పక్కనే ఉంచి, ఆపై కొనసాగించు నొక్కండి.",
     "pairingChooseDifferentDevice": "వేరే పరికరాన్ని ఎంచుకోండి",
     "pairingStillConnecting": "ఇంకా కనెక్ట్ అవుతోంది… దాని లైట్ ఎరుపు రంగులో ఉందని, అది మీ ఫోన్ పక్కనే ఉందని చూసుకోండి.",
-    "pairingSwitchingDevice": "ఈ పరికరాన్ని ఆపుతోంది…",
+    "pairingSwitchingDevice": "Ending this connection…",
     "pairingHelpTitle": "జత చేయడంలో సహాయం",
     "pairingHelpLightTitle": "లైట్ అర్థం ఏమిటి",
     "pairingHelpLightRed": "ఎరుపు: ఆన్‌లో ఉంది, జత చేయడానికి సిద్ధంగా ఉంది",
@@ -12415,7 +12415,7 @@
     "pairingRemoveDevice": "Omi నుంచి తీసివేయండి",
     "pairingRemoveDeviceFailed": "ఈ పరికరాన్ని తీసివేయడం సాధ్యం కాలేదు. మళ్లీ ప్రయత్నించండి లేదా సెట్టింగ్‌లు > Omi > యాక్సెసరీస్‌లో తీసివేయండి.",
     "pairingPairNewDevice": "కొత్త పరికరాన్ని జత చేయండి",
-    "pairingNewDeviceHint": "ఈ ఫోన్‌లో ఇప్పటికే సెటప్ చేసిన పరికరాలు పైన జాబితాలో ఉంటాయి మరియు మీరు కొత్త పరికరాన్ని పెయిర్ చేసినప్పుడు కనిపించవు. జాబితాలో లేదా? దాన్ని ఆన్ చేసి, మీ ఫోన్‌కు దగ్గరగా పట్టుకుని, ఆపై పెయిర్ చేయండి.",
+    "pairingNewDeviceHint": "Already connected before? Choose it above. For a new device, turn it on and hold it near your phone.",
     "voiceSetupTitle": "Omiకి స్వరాలను గుర్తించడం నేర్పండి",
     "voiceSetupProgress": "{done}/{total} పూర్తయ్యాయి",
     "voiceSetupReadyTitle": "స్వర గుర్తింపు ఆన్‌లో ఉంది",
@@ -12912,11 +12912,11 @@
     "freshSamplePlace": "Samతో కాఫీ",
     "freshSamplePlaceDetail": "సిటీ సెంటర్ · ఉదయం 10:30",
     "freshNotificationsOffTitle": "నోటిఫికేషన్‌లు ఆఫ్‌లో ఉన్నాయి",
-    "freshNotificationsOffBody": "సారాంశం లేదా పని సిద్ధమైనప్పుడు మీకు తెలియదు.",
+    "freshNotificationsOffBody": "You won't get alerts when summaries or tasks are ready.",
     "freshLocationOffTitle": "లొకేషన్ ఆఫ్‌లో ఉంది",
     "freshLocationOffBody": "మీ సంభాషణలు ఎక్కడ జరిగాయో కనిపించదు.",
     "freshTurnOnInSettings": "సెట్టింగ్‌లలో ఆన్ చేయండి",
-    "freshContinueWithout": "ఇది లేకుండా కొనసాగించండి",
+    "freshContinueWithout": "Continue Anyway",
     "freshMoreLanguages": "మరిన్ని భాషలు",
     "freshRedLightReady": "ఎరుపు లైట్ అంటే కనెక్ట్ చేయడానికి సిద్ధంగా ఉందని అర్థం.",
     "freshKickerTour": "పరిచయం",
@@ -12930,9 +12930,9 @@
     "freshVoiceHeadphonesDetail": "ప్రైవేట్‌గా, మీ చెవులకు మాత్రమే",
     "freshVoiceAlwaysDetail": "హెడ్‌ఫోన్‌లు లేనప్పుడు ఫోన్ స్పీకర్",
     "freshKickerPower": "ఆన్ / ఆఫ్",
-    "freshTurnOffTitle": "మీ Omiని ఎలా ఆఫ్ చేయాలో చూద్దాం",
+    "freshTurnOffTitle": "Turn off your Omi",
     "freshTurnOffDetail": "లైట్ ఆరిపోయి Omi ఆఫ్ అవుతుంది",
-    "freshTurnOnTitle": "మీ Omiని ఎలా ఆన్ చేయాలో చూద్దాం",
+    "freshTurnOnTitle": "Turn your Omi back on",
     "freshTurnOnPress": "బటన్‌ను ఒకసారి నొక్కండి",
     "freshTurnOnDetail": "Omi కంపించి మళ్లీ రికార్డింగ్ ప్రారంభిస్తుంది",
     "freshLightBlue": "నీలం",
@@ -13043,5 +13043,7 @@
     "pairingLocationSettings": "సెట్టింగ్‌లలో అనుమతులపై ట్యాప్ చేసి, అనువర్తనాన్ని ఉపయోగించేటప్పుడు Omi కోసం లొకేషన్‌ను అనుమతించండి.",
     "pairingBluetoothOffTitle": "బ్లూటూత్‌ను ఆన్ చేయండి",
     "pairingBluetoothWaitingTitle": "బ్లూటూత్ కోసం వేచి ఉంది",
-    "pairingBluetoothUnavailableTitle": "బ్లూటూత్ అందుబాటులో లేదు"
+    "pairingBluetoothUnavailableTitle": "బ్లూటూత్ అందుబాటులో లేదు",
+    "setupGetOmiDevice": "Get an Omi",
+    "pairingErrorTryAgain": "We couldn't connect. Let's try again."
 }
