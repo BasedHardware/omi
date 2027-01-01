@@ -14,6 +14,10 @@ be and narrow only where the evidence allows:
   module (2026-11-17 measurement: 3,054 of 3,075 tests). Instead, modules
   that lazily import the changed module are added as one extra starting
   point, and the module-level closure is taken from there.
+* Test-tree modules other than ``conftest.py`` are the exception: running the
+  test runs its function bodies, so an import there loads its whole closure
+  and counts as module-level. Without it a test that imports ``b`` inside a
+  test function was not selected when a module that ``b`` imports changed.
 * ``import a.b.c`` and ``from a.b import c`` also depend on the packages
   ``a`` and ``a.b``, whose ``__init__`` runs first. Relative imports are
   resolved against the importing module's package.
@@ -40,6 +44,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, Iterable, Optional, Set
 
+RUN_BY_PYTEST_PREFIXES = ('tests/', 'scripts/jobstore_operator/tests/')
 TEST_TREE_PREFIXES = ('tests/', 'testing/', 'scripts/jobstore_operator/tests/')
 # Python source scans: ratchets and inventories that read whole source trees
 # instead of importing what they check (``UTILS_DIR.rglob('*.py')``, an
@@ -313,6 +318,8 @@ def build_import_graph(
         if module_level is None or lazy is None:
             graph.unparseable.add(relative)
             continue
+        if relative.startswith(RUN_BY_PYTEST_PREFIXES) and not relative.endswith('conftest.py'):
+            module_level, lazy = module_level | lazy, set()
         for target in module_level:
             if target in graph.modules and target != module:
                 graph.importers.setdefault(target, set()).add(module)

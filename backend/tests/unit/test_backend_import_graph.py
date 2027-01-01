@@ -96,10 +96,44 @@ def test_decorators_and_defaults_are_import_time(graph):
 def test_lazy_import_counts_one_hop_only(graph):
     # api.handler lazily imports lazy_target: api's importers are selected.
     assert graph.dependent_tests("core/lazy_target.py", TESTS) == {"tests/unit/test_api.py"}
-    # helpers.later lazily imports deep_lazy; helpers is imported by api at
-    # module level, so test_api is selected, and test_helpers_lazy imports
-    # helpers only inside a test function (one lazy hop from helpers, not two).
-    assert graph.dependent_tests("core/deep_lazy.py", TESTS) == {"tests/unit/test_api.py"}
+    # helpers.later lazily imports deep_lazy. test_api reaches helpers through api,
+    # and test_helpers_lazy imports helpers inside a test function, which runs.
+    assert graph.dependent_tests("core/deep_lazy.py", TESTS) == {
+        "tests/unit/test_api.py",
+        "tests/other/test_helpers_lazy.py",
+    }
+
+
+def test_imports_inside_test_functions_reach_the_shared_modules_below_them(tmp_path):
+    root = _tree(
+        tmp_path,
+        {
+            "shared.py": "LIMIT = 1\n",
+            "middle.py": "import shared\n",
+            "service.py": "import middle\n",
+            "caller.py": "def run():\n    import service\n",
+            "other.py": "",
+            "tests/conftest.py": "def helper():\n    import service\n",
+            "tests/helpers.py": "def build():\n    import service\n",
+            "tests/unit/test_in_function.py": "def test_x():\n    from service import middle\n",
+            "tests/unit/test_helper.py": "from tests import helpers\n",
+            "tests/unit/test_production_lazy.py": "import caller\n",
+            "tests/unit/test_unrelated.py": "def test_x():\n    import other\n",
+        },
+    )
+    tests = [f"tests/unit/test_{name}.py" for name in ("in_function", "helper", "production_lazy", "unrelated")]
+    graph = graph_module.build_import_graph(root, workers=1)
+    # Production function bodies and conftest.py stay one lazy hop: following them selects nearly every test.
+    assert graph.dependent_tests("shared.py", tests) == {"tests/unit/test_in_function.py", "tests/unit/test_helper.py"}
+    # The pull-request hop limit still bounds the walk.
+    assert graph.dependent_tests("shared.py", tests, max_hops=2) == set()
+    assert graph.dependent_tests("middle.py", tests, max_hops=2) == {"tests/unit/test_in_function.py"}
+
+
+def test_a_shared_config_change_selects_the_test_that_reaches_it_from_a_function(selector_and_all_tests):
+    selector, all_tests = selector_and_all_tests
+    selected, _ = selector.tests_for_changed_paths(["backend/config/sync_audio_coverage.py"], all_tests)
+    assert "tests/unit/test_sync_lineage_flags_off_parity.py" in selected
 
 
 def test_package_init_and_conftest_dependencies(graph):

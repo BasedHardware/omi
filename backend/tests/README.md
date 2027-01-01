@@ -56,7 +56,8 @@ How changed-file selection decides (in order): explicit full-run inputs (lockfil
 `test.sh`, `main.py`, the selector itself) run everything; workflow contracts and area mappings add their
 tests; any other present, parseable Python module, including `database/`, `models/` and `tests/support/`
 helpers, selects the tests that can import it (`scripts/backend_import_graph.py`: module-level import
-closure, one lazy-import hop, `conftest.py` ancestors, literal `importlib` names); an unmapped data file
+closure, one lazy-import hop, imports inside test functions and test helpers, `conftest.py` ancestors,
+literal `importlib` names); an unmapped data file
 selects tests reaching a module that names it. Deleted or unparseable modules, data files nothing names,
 and modules with no dependents still run the full suite. Every selection writes its reason.
 
