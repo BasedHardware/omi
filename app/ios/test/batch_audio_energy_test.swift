@@ -795,6 +795,8 @@ struct BatchAudioEnergyTests {
         let files = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
         var records = Set<Data>()
         for file in files where file.pathExtension == "bin" {
+            let fields = file.deletingPathExtension().lastPathComponent.split(separator: "_")
+            check(fields[fields.count - 3] == fields.last && Int(fields.last!) != nil)
             let record = try Data(contentsOf: file)
             let sidecar = try Data(contentsOf: file.appendingPathExtension("geolocation.json"))
             let location = try JSONSerialization.jsonObject(with: sidecar) as? [String: Int]

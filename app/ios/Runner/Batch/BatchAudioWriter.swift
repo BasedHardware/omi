@@ -6,7 +6,7 @@ import Foundation
 ///
 /// On-disk format (what `POST /v2/sync-local-files` decodes):
 ///   [4-byte little-endian uint32 frame_length][frame bytes] ... repeated
-/// File name: audio_omibatch_{codec}_{sampleRate}_{channel}_fs{frameSize}_{cutID}_{startSec}.bin
+/// File name: audio_omibatch_{codec}_{sampleRate}_{channel}_fs{frameSize}_{startSec}_{cutID}_{startSec}.bin
 /// (the `omibatch` device marker distinguishes these from offline-sync WAL files,
 /// which share this directory; the backend treats the device segment as a label.)
 ///
@@ -375,8 +375,9 @@ final class OmiBatchAudioWriter: BaseBatchAudioWriter {
             // in sync with Dart's `batchRecordingDevice`.
             var marker = preferences.value.overflow ? "omibatchoverflow" : "omibatch"
             if park != nil { marker = "omibatchpark" + UUID().uuidString.replacingOccurrences(of: "-", with: "") }
-            // Park already has a unique marker. Keep the capture time last for all readers.
-            let cut = park == nil ? "_" + UUID().uuidString.replacingOccurrences(of: "-", with: "") : ""
+            // Older readers take the timestamp after the frame size, others take
+            // the last token. Keep both positions. Park has its own unique marker.
+            let cut = park == nil ? "_\(startSec)_" + UUID().uuidString.replacingOccurrences(of: "-", with: "") : ""
             let name = "audio_\(marker)_\(config.codec)_\(config.sampleRate)_1_fs\(frameSize)\(cut)_\(startSec).bin.\(partSuffix)"
             if upload != nil {
                 let file = URL(fileURLWithPath: config.dir).appendingPathComponent(name).deletingPathExtension()

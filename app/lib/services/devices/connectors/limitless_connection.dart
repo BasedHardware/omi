@@ -1289,7 +1289,7 @@ class LimitlessDeviceConnection extends DeviceConnection {
   }
 
   Future<void> acknowledgeProcessedData(int upToIndex) async {
-    if (!_isInitialized) return;
+    if (!_isInitialized) throw StateError('Limitless connection is not ready');
 
     try {
       final ackCmd = _encodeAcknowledgeProcessedData(upToIndex);
@@ -1303,6 +1303,7 @@ class LimitlessDeviceConnection extends DeviceConnection {
     } catch (e) {
       Logger.debug('Limitless: Error sending acknowledgment: $e');
       DebugLogManager.logError(e, null, 'Limitless ACK failed', {'upToIndex': upToIndex});
+      rethrow;
     }
   }
 

@@ -155,7 +155,7 @@ void _runBatchRecordingInfoFromFileNameTests() {
 
     test('keeps the format and capture time for a distinct batch cut', () {
       final info = BatchRecordingInfo.fromFileName(
-        'audio_omibatchoverflow_pcm8_8000_1_fs160_531effe710a64c7d875031b5391a0701_1735689600.bin',
+        'audio_omibatchoverflow_pcm8_8000_1_fs160_1735689600_531effe710a64c7d875031b5391a0701_1735689600.bin',
       )!;
       expect(info.isOverflow, isTrue);
       expect(info.sampleRate, 8000);

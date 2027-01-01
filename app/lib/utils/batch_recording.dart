@@ -45,7 +45,7 @@ PhoneMicSessionMode selectPhoneMicSessionMode({
 
 /// Metadata parsed from a batch recording filename written by the native layer:
 ///
-///   audio_{device}_{codec}_{sampleRate}_{channel}_fs{frameSize}_[{cutId}_]{timestamp}.bin
+///   audio_{device}_{codec}_{sampleRate}_{channel}_fs{frameSize}_[{timestamp}_{cutId}_]{timestamp}.bin
 ///
 /// Mirrors how the backend `custody upload` pipeline interprets the name:
 /// codec is detected from the `_pcm16_`/`_pcm8_` markers (otherwise opus), the
@@ -84,7 +84,7 @@ class BatchRecordingInfo {
     final fsMatch = RegExp(r'_fs(\d+)').firstMatch(name);
     final frameSize = fsMatch != null ? int.parse(fsMatch.group(1)!) : 160;
 
-    final srMatch = RegExp(r'_(\d+)_\d+_fs\d+_(?:[0-9a-fA-F]{32}_)?\d+\.bin$').firstMatch(name);
+    final srMatch = RegExp(r'_(\d+)_\d+_fs\d+_(?:\d+_[0-9a-fA-F]{32}_)?\d+\.bin$').firstMatch(name);
     final sampleRate = srMatch != null ? int.parse(srMatch.group(1)!) : 16000;
 
     final BleAudioCodec codec;

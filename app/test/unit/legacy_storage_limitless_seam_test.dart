@@ -222,6 +222,7 @@ class _FakeLimitless implements LimitlessDeviceConnection {
   final List<Map<String, Object?>?> pages;
   int _extractIdx = 0;
   final acks = <int>[];
+  bool failAck = false;
   bool batchMode = false;
   bool realTimeMode = false;
 
@@ -253,6 +254,7 @@ class _FakeLimitless implements LimitlessDeviceConnection {
 
   @override
   Future<void> acknowledgeProcessedData(int index) async {
+    if (failAck) throw StateError('write failed');
     acks.add(index);
   }
 
@@ -1119,8 +1121,9 @@ void main() {
     });
   }
 
-  for (final complete in [false, true]) {
-    test('Limitless keeps the saved prefix and resumes from the first outstanding page (complete=$complete)', () async {
+  for (final mode in ['complete', 'partial', 'retry', 'replay']) {
+    test('Limitless keeps the saved prefix and resumes from the first outstanding page ($mode)', () async {
+      final complete = mode == 'complete';
       final card = _FakeLimitless(pages: [
         for (final index in [10, if (complete) 11, 12])
           {
@@ -1149,6 +1152,7 @@ void main() {
         ..testWals = [wal]
         ..setLocalSync(local);
       addTearDown(sync.stop);
+      card.failAck = mode == 'retry';
       if (complete) {
         await sync.syncWal(wal: wal);
         expect(wal.status, WalStatus.synced);
@@ -1156,17 +1160,18 @@ void main() {
       } else {
         await expectLater(sync.syncWal(wal: wal), throwsException);
         expect(wal.status, WalStatus.miss);
-        expect(wal.storageOffset, 11);
-        expect(card.acks, isNotEmpty);
+        expect(wal.storageOffset, card.failAck ? 10 : 11);
+        expect(card.acks, card.failAck ? isEmpty : isNotEmpty);
         expect(card.acks, everyElement(10));
+        card.failAck = false;
         expect(local.added.single.totalFrames, 1);
         card.pages.addAll([
-          for (final index in [11, 12])
+          for (final index in [if (mode != 'partial') 10, 11, 12])
             {
               'max_index': index,
               'timestamp_ms': 1794740000000,
               'opus_frames': <List<int>>[
-                [index]
+                if (index != 11) [index]
               ],
             },
         ]);
@@ -1174,7 +1179,7 @@ void main() {
         expect(wal.status, WalStatus.synced);
         expect(card.acks.last, 12);
       }
-      expect(local.added.last.totalFrames, 2);
+      expect(local.added.last.totalFrames, mode == 'partial' ? 1 : 2);
     });
   }
 

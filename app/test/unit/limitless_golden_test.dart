@@ -872,6 +872,10 @@ void main() {
     };
     checkGolden(fixtures, 'encoders.json', encoderVectors);
 
+    transport.onWrite = (_) => throw StateError('write failed');
+    await expectLater(connection.acknowledgeProcessedData(12346), throwsStateError);
+    transport.onWrite = null;
+
     await pageSubscription.cancel();
     await connection.disconnect();
   }, timeout: const Timeout(Duration(minutes: 2)));

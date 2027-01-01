@@ -406,10 +406,12 @@ class FlashPageWalSyncImpl implements FlashPageWalSync {
         int? pendingMaxIndex;
 
         if (pageData != null) {
-          // The connector validates each range internally. Join it only to the
-          // previous range (or the advertised start), before any save or ACK.
-          final expected = lastProcessedIndex == null ? startPage : lastProcessedIndex + 1;
-          if (pageData['first_index'] != expected) break;
+          // The connector validates each range internally. A retry can replay
+          // earlier pages if the pendant did not receive the preceding ACK.
+          final first = pageData['first_index'] as int?;
+          if (first == null || (lastProcessedIndex == null ? first > startPage : first != lastProcessedIndex + 1)) {
+            break;
+          }
           if (pageData['page_gap'] == true) syncComplete = true;
           emptyExtractions = 0;
 
@@ -700,14 +702,10 @@ class FlashPageWalSyncImpl implements FlashPageWalSync {
         return true; // Fully drained — safe for the caller to mark this WAL synced
       }
 
-      // Stalled before the newest page. Advance the WAL to the first page we
-      // have NOT pulled and leave it 'miss' (mirrors the cancel path above), so
-      // the next sync resumes from here instead of marking the whole range
-      // synced after only a partial download. refreshWalsFromDevice() re-reads
-      // the device's advanced pointer on the next Sync.
-      if (lastDurablePageIndex != null) {
-        wal.storageOffset = lastDurablePageIndex + 1;
-        final remainingPages = endPage - lastDurablePageIndex;
+      // Keep the WAL resumable at the last successfully sent ACK.
+      if (lastAcknowledgedIndex != null) {
+        wal.storageOffset = lastAcknowledgedIndex + 1;
+        final remainingPages = endPage - lastAcknowledgedIndex;
         wal.seconds = (remainingPages * secondsPerFlashPage).round();
         Logger.debug(
           "FlashPageSync: Partial download — resume start page ${wal.storageOffset}, $remainingPages pages remaining",
