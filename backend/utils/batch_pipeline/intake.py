@@ -28,7 +28,6 @@ from config.batch_pipeline_language import (
     go_session_language,
     guarded_unit_provider_enabled,
     profile_inherited_language,
-    unsupported_declaration_kept,
 )
 from config.batch_pipeline_vendor_overflow import (
     legacy_capacity_fallback_enabled,
@@ -684,23 +683,19 @@ def _end_checkpoint_metadata(intake_context: dict | None) -> dict:
 async def _upload_languages(
     target: dict,
     user: dict,
-    uid: str,
     admission_language: str | None,
     sampled: bool,
     mode: LegacySyncMode,
     evidence: IntakeRouteEvidence | None,
 ) -> tuple[str, str, str | None] | None:
     """Resolve upload-level language and apply legacy eligibility before staging."""
-    # Experiment declared_unsupported_language_route: a multilingual-profile user's declared language that
-    # Parakeet cannot serve stays the declaration, so the route below is the vendor's from admission.
-    keep_unsupported = await unsupported_declaration_kept(target, user, uid)
-    language = declared_language(target, user, keep_unsupported)
+    language = declared_language(target, user)
     # Switch-off retains legacy sync's input; new custody inherits known
     # context. Previous batch receipts above always keep their original lane.
     prefs = user.get('transcription_preferences') or {}
     input_language = normalized_stt_language(user.get('language')) if prefs.get('single_language_mode') else 'multi'
     inherit = language_inheritance_enabled()
-    inherited = profile_inherited_language(target, user, inherit, keep_unsupported)
+    inherited = profile_inherited_language(target, user, inherit)
     if inherited:
         language = inherited
         if language_class(inherited) == 'supported':
@@ -1246,7 +1241,7 @@ async def accept_upload(
                     total_files=len(paths),
                     lane=lane,
                 )
-        upload_languages = await _upload_languages(target, user, uid, admission_language, sampled, mode, evidence)
+        upload_languages = await _upload_languages(target, user, admission_language, sampled, mode, evidence)
         if upload_languages is None:
             return None
         language, input_language, inherited = upload_languages

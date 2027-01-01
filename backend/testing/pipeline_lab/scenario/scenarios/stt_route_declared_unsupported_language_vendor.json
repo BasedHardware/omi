@@ -1,11 +1,10 @@
 {
   "name": "stt_route_declared_unsupported_language_vendor",
-  "description": "One batch-lane recording (the committed synthetic WAV of audio_single_recording_finish) of a multi-language user who declares Japanese, whose recent live sessions were mostly Japanese and whose legacy sync is dark (fixtures/stt_routing/declared_japanese_profile.json). STT routing is on, so the engine is the one batch intake's own decisions choose. The audio is synthetic English speech standing in for Japanese: the route follows the declaration and a committed synthetic language answer (fixtures/lid/), and the words come from the committed synthetic cassette whichever engine is chosen. Experiment declared_unsupported_language_route is on: the declaration is kept, the upload goes to the vendor when it is admitted, no language probe is spent and no GPU worker sees it (route_reason vendor:unsupported_language). Its words then pass through the batch lane's real PipelineWorker and projection and the Finish conversation is visible on Home.",
+  "description": "One batch-lane recording (the committed synthetic WAV of audio_single_recording_finish) of a multi-language user who declares Japanese, whose recent live sessions were mostly Japanese and whose legacy sync is dark (fixtures/stt_routing/declared_japanese_profile.json). STT routing is on, so the engine is the one batch intake's own decisions choose. The audio is synthetic English speech standing in for Japanese: the route follows the declaration and a committed synthetic language answer (fixtures/lid/), and the words come from the committed synthetic cassette whichever engine is chosen. The declaration is kept: the upload goes to the vendor when it is admitted, no language probe is spent and no GPU worker sees it (route_reason vendor:unsupported_language). Its words then pass through the batch lane's real PipelineWorker and projection and the Finish conversation is visible on Home.",
   "env": {
     "OMI_PIPELINE_LAB_STT_ROUTING": "product",
     "OMI_PIPELINE_LAB_STT_ROUTING_INPUTS": "testing/pipeline_lab/scenario/fixtures/stt_routing/declared_japanese_profile.json",
-    "OMI_PIPELINE_LAB_STT_ROUTE_CASSETTES": "{\"multilingual\":{\"provider\":\"synthetic\",\"model\":\"macos-say-script-v1\",\"language\":\"en\"},\"parakeet\":{\"provider\":\"synthetic\",\"model\":\"macos-say-script-v1\",\"language\":\"en\"}}",
-    "OMI_RELIABILITY_EXPERIMENTS": "declared_unsupported_language_route"
+    "OMI_PIPELINE_LAB_STT_ROUTE_CASSETTES": "{\"multilingual\":{\"provider\":\"synthetic\",\"model\":\"macos-say-script-v1\",\"language\":\"en\"},\"parakeet\":{\"provider\":\"synthetic\",\"model\":\"macos-say-script-v1\",\"language\":\"en\"}}"
   },
   "origins": [{"id": "O", "source": "omi"}],
   "recordings": [

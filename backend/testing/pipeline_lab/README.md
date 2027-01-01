@@ -566,7 +566,7 @@ checks evaluated (exit 1 otherwise), so a run that executed nothing cannot be gr
 | `speaker_owner_and_person_finish` | real voices (public LibriSpeech): the owner and an enrolled person, Finish while capturing; owner and person named, attribution high (`receipts: processed`) | speaker scenarios |
 | `speaker_owner_absent` | an enrolled person and a stranger, the owner silent: no word labelled as the owner, the person named, the stranger unnamed (`receipts: processed`) | speaker scenarios |
 | `speaker_partial_final_pass_keeps_voices` | three voices with short turns; the final pass ends partial (diarizer-gap words) and the conversation stays `resolved` on the resolver's voice ids | `BATCH_FINAL_PASS_KEEP_RESOLVED_ON_PARTIAL_ENABLED` |
-| `stt_route_declared_unsupported_language_vendor`, `stt_route_declared_unsupported_language_gpu_refused` | STT routing for an owner without legacy sync: a multilingual-profile user who declares Japanese. Rule on: the vendor has the upload from admission, no probe. Rule off: one probe, refused on the GPU (the lab pins the route, not the recovery wait). Synthetic audio, inputs and language answer | `declared_unsupported_language_route` |
+| `stt_route_declared_unsupported_language_vendor` | STT routing for an owner without legacy sync: a multilingual-profile user who declares Japanese. The vendor has the upload from admission, no probe. Synthetic audio, inputs and language answer | none |
 
 Turning a production incident into a scenario: [scenario/IMPORTER.md](scenario/IMPORTER.md).
 
@@ -590,11 +590,10 @@ table).
   else goes to the GPU; a `multi` upload there is probed once and, when the frozen verdict is not Parakeet's,
   the worker refuses it and a vendor transcribes it only after recovery (`gpu_refused:unsupported_language`).
   The refusal and the recovery are a label on the route: the lab does not model how long they take, so the
-  words still land at the scripted `transcript_at`. The experiment `declared_unsupported_language_route` is
-  read from the arm's `OMI_RELIABILITY_EXPERIMENTS`.
+  words still land at the scripted `transcript_at`.
 - A `recording` expectation can pin what routing decided: `route`, `route_reason`, `lid_probes`,
-  `gpu_refused` (see `scenario/spec.py`). Scenarios `stt_route_declared_unsupported_language_vendor` and
-  `stt_route_declared_unsupported_language_gpu_refused` are the experiment on and off for one upload.
+  `gpu_refused` (see `scenario/spec.py`). Scenario `stt_route_declared_unsupported_language_vendor`
+  pins them for one upload.
 - A committed synthetic LID answer for committed synthetic audio lives under `scenario/fixtures/lid/`
   (`<sha256 of the probe WAV>.json`); it is read when the lab root has no recorded answer for that probe.
 - `OMI_PIPELINE_LAB_STT_ROUTE_CASSETTES`: JSON mapping a route (`parakeet`, `multilingual`) to the cassette pin

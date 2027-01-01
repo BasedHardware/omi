@@ -446,7 +446,6 @@
   "client_telemetry_transport_shadow": "rollout",
   "commit_wake": "rollout",
   "custody_durable_audio_release": "rollout",
-  "declared_unsupported_language_route": "rollout",
   "desktop-contextual-upsells": "rollout",
   "desktop-plan-storefront": "rollout",
   "early_title_icon": "rollout",
