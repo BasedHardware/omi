@@ -129,7 +129,10 @@ def test_a_coupon_that_cannot_be_read_is_reminded_without_an_amount():
         raise ConnectionError('stripe down')
 
     sub = _discounted(coupon='omi-yearly-switch-first-year-199')
-    assert trial_reminder.trial_ending_reminder_body('user-trial', sub, NOW, retrieve_coupon=fail) == SHORT_NOTIFICATION_BODY
+    assert (
+        trial_reminder.trial_ending_reminder_body('user-trial', sub, NOW, retrieve_coupon=fail)
+        == SHORT_NOTIFICATION_BODY
+    )
     assert trial_reminder.trial_ending_reminder_body('user-trial', sub, NOW) == SHORT_NOTIFICATION_BODY
 
 
