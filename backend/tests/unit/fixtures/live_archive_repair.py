@@ -143,6 +143,9 @@ class DB:
 
 @pytest.fixture
 def setup(monkeypatch):
+    preflight, enqueue = Mock(), Mock(return_value=True)
+    monkeypatch.setattr(tool.quiet, 'check_summary_queues', preflight)
+    monkeypatch.setattr(tool.quiet.triggers, 'enqueue_summary', enqueue)
     db = DB()
     db.rows[ROW]['claims'] = [dict(conversation_id='card', start=START, end=COMMON['finished_at'])]
     db.rows[CARD] = failed_card('card')
@@ -165,6 +168,8 @@ def setup(monkeypatch):
 
     yield Obj(
         db=db,
+        preflight=preflight,
+        enqueue=enqueue,
         mod=mod,
         storage=storage,
         paid=paid,
