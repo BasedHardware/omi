@@ -14,6 +14,7 @@ from database.conversation_markers import ConversationMarkersUnavailable
 from database.firestore_retry import FIRESTORE_NO_RETRY
 from routers import action_items, memories, users
 from tests.unit.test_external_list_nested_budget import Snapshot, Store
+from utils.daily_summary_validation import DailySummaryUnavailable, read_daily_summary_page
 from utils.other.account_gate_app import register_account_gate_handlers
 from utils.other.list_budget import ListReadBudget
 
@@ -159,3 +160,49 @@ def test_retry_charged_and_bounded_by_the_same_clock(store, monkeypatch):
         conversation_sources.withheld_sources('owner', {f'c{i:03}' for i in range(100)}, client=store, budget=budget)
     assert timeouts == [2, 0.5]
     assert budget.docs_scanned == 100
+
+
+@pytest.mark.parametrize('path', [MEMORIES + '8', MEMORIES + '5000', TASKS, SUMMARIES, IDS])
+def test_owner_list_isolates_unreadable_source(store, api, path):
+    store.failure = None
+    store.rows['users/owner/conversations/c005'].update(
+        _recovery_transcript_decoded=False, claims=[{'conversation_id': 'c006'}]
+    )
+    response = api.get(path)
+    if path == IDS:
+        # Clients treat a missing ID as a deletion, so a partial census is unsafe.
+        assert response.status_code == 503 and 'ids' not in response.json()
+        return
+    assert response.status_code == 200
+    assert response.headers['X-Omi-List-Truncated'] == 'true'
+    body = response.json()
+    if path == TASKS:
+        assert body['truncated'] and body['has_more']
+        rows = body['action_items']
+    elif path == SUMMARIES:
+        rows = body['summaries']
+    else:
+        assert 'X-Omi-Memory-Next-Cursor' not in response.headers
+        rows = body
+    keys = {row['id'] for row in rows}
+    assert {'c004', 'c006', 'c007'} <= keys
+    assert keys.isdisjoint({'c000', 'c001', 'c002', 'c003', 'c005'})
+    if path == MEMORIES + '5000':
+        assert 'c499' in keys
+
+
+def test_unreadable_redirect_target_on_plain_memory_page(store, api):
+    store.failure = None
+    store.rows['users/owner/conversations/c005']['sync_merged_into'] = 'c006'
+    store.rows['users/owner/conversations/c006']['_recovery_transcript_decoded'] = False
+    response = api.get(MEMORIES + '8')
+    assert response.status_code == 200
+    assert response.headers['X-Omi-List-Truncated'] == 'true'
+    assert {row['id'] for row in response.json()} == {'c004', 'c007'}
+
+
+def test_recap_reader_without_truncation_support_stays_strict(store):
+    store.failure = None
+    store.rows['users/owner/conversations/c005']['_recovery_transcript_decoded'] = False
+    with pytest.raises(DailySummaryUnavailable):
+        read_daily_summary_page('owner', limit=30, offset=0)

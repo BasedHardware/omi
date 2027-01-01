@@ -10,7 +10,7 @@ import database.daily_summaries as summaries_db
 from database.read_boundary import MalformedDocError, parse_payload_strict
 from models.daily_summary import DailySummaryResponse
 from utils.observability.fallback import record_fallback
-from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted
+from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted, finish_list_budget
 
 logger = logging.getLogger(__name__)
 
@@ -78,6 +78,7 @@ def read_daily_summary_page(
     start_date: str | None = None,
     end_date: str | None = None,
     request: Any = None,
+    response: Any = None,
 ) -> list[DailySummaryResponse]:
     invalid = 0
 
@@ -107,7 +108,11 @@ def read_daily_summary_page(
         budget.observe('unavailable')
         # A partial page would make released clients stop loading, hiding valid older recaps.
         raise DailySummaryUnavailable('Daily recap read budget exhausted') from None
-    budget.observe('complete')
+    # The developer reader has no way to signal an incomplete page.
+    if budget.truncated and response is None:
+        budget.observe('unavailable')
+        raise DailySummaryUnavailable('Daily recap sources unavailable')
+    finish_list_budget(response, budget)
     valid = validate_daily_summaries(rows, uid=uid, operation='list')
     if invalid:
         _invalid_read(uid, 'list', invalid, partial=bool(valid) or offset > 0)
