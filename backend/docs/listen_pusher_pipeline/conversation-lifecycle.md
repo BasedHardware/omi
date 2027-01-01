@@ -4,16 +4,15 @@ Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 
 ## Manual merge and live audio
 
-`MANUAL_CONVERSATION_MERGE_ENABLED` defaults to true. False rejects new authenticated
-`POST /v1/conversations/merge` requests before quota or source lookup with HTTP 409
-`manual_merge_unavailable` and no `Retry-After`. Leave both cards in place. True reopens admission.
-Admitted jobs, recovery, automatic merges, privacy deletion and the audio purge pause are independent.
+`MANUAL_CONVERSATION_MERGE_ENABLED=false` rejects authenticated `POST /v1/conversations/merge`
+before quota or source lookup with 409 `manual_merge_unavailable` and no `Retry-After`.
+Keep both cards. True (default) reopens admission. Existing jobs, recovery, automatic merges,
+privacy deletion and the audio purge pause are independent.
 
-Manual merge [checks bridge audio receipts](changes/2027-01-01-bridge-audio-before-merge.md) at admission and transfer.
-For [a missing bridge destination](changes/2027-01-01-retry-bridge-audio.md), admission may replay a strict copy.
-When sync is off, only a job-scoped empty inventory can substitute. An unresolved donor still returns HTTP 409.
-Listen and Pusher register independent writers before buffering linked originals. Their separate wait starts once
-[Release verifies writer exits and settled uploads](changes/2026-12-23-listen-merge-writers.md).
+Admission and transfer check [bridge receipts](changes/2027-01-01-bridge-audio-before-merge.md)
+and [missing destinations](changes/2027-01-01-retry-bridge-audio.md).
+Listen and Pusher register writers before buffering linked originals. Merge waits for them only after
+[Release verifies the drain](changes/2026-12-23-listen-merge-writers.md).
 [Speech checks](changes/2026-12-31-manual-merge-speech.md) run at admission, fetch and correction transfer.
 Mixed cards extend recording claims only with verified ordinary windows.
 
