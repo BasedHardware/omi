@@ -1964,8 +1964,9 @@ def test_a_legacy_silent_intent_without_the_marker_also_settles_as_silence(world
     assert 'abandoned' not in [a.get('outcome') for a in row.get('provider_attempts') or []]
 
 
-def test_provider_stage_transaction_exhaustion_releases_lease_and_retries(monkeypatch):
-
+@pytest.mark.parametrize('service', ['backend-sync', 'backend-integration'])
+def test_provider_stage_transaction_exhaustion_releases_lease_and_retries(monkeypatch, service):
+    monkeypatch.setenv('K_SERVICE', service)
     outbox = PushOutbox(_claim())
     stage = ProviderSttStage(None, None)
     monkeypatch.setattr(stage, '_prepare', Mock(side_effect=FirestoreContentionExhausted('synthetic contention')))

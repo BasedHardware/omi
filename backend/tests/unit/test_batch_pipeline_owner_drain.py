@@ -373,7 +373,7 @@ def serial_owner_steps(monkeypatch):
     """
     monkeypatch.setenv('PROJECTION_DRAIN_CLAIM_AWARE', 'off')
     with ThreadPoolExecutor(max_workers=1) as executor:
-        monkeypatch.setattr(projection_drain, 'sync_executor', executor)
+        monkeypatch.setattr(projection_drain, 'batch_serving_executor', lambda: executor)
         yield
 
 

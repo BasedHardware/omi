@@ -21,7 +21,7 @@ from utils.batch_pipeline.provider_drain import OwnerDrainCoalescer
 from utils.batch_pipeline.provider_stt import ProviderSttConsumer
 from utils.batch_pipeline.serving import serving_for_stage
 from utils.db_preflight import DbPreflightExpired, db_preflight_budget
-from utils.executors import db_executor, run_blocking, sync_executor
+from utils.executors import batch_serving_executor, db_executor, provider_stt_executor, run_blocking
 from utils.observability.reasons import RetryReason
 from utils.sync.stage import current_stage
 from utils.workers.consumer import Result, http_response, run_push, run_push_async
@@ -70,11 +70,11 @@ def run_delivery(
 
 
 async def _run_sync(fn, *args, **kwargs):
-    return await run_blocking(sync_executor, fn, *args, **kwargs)
+    return await run_blocking(provider_stt_executor(), fn, *args, **kwargs)
 
 
 async def _drain_owner(owner_id: str) -> bool:
-    service = await _run_sync(serving_for_stage, current_stage())
+    service = await run_blocking(batch_serving_executor(), serving_for_stage, current_stage())
     await service.drain_settled_async(owner_id)
     due = service.merge.wait_due(owner_id)
     return due is not None and due <= time.time() + ambient.HEAD_WAIT_SECONDS
@@ -111,7 +111,7 @@ def pump_gpu_overflow(stage) -> None:
 async def run_delivery_async(
     row_id: str, wake_token: str, *, consumer: ProviderSttConsumer | None = None, outbox: Outbox | None = None
 ) -> Result:
-    """The serving delivery: store/GCS/VAD work on the sync executor, the vendor call awaited on the
+    """The serving delivery: store/GCS/VAD work on the provider executor, the vendor call awaited on the
     event loop (Velma batch is synchronous-only, so its open request must not hold a thread)."""
     if outbox is None:
         # The vendor privacy check needs a DB worker after protocol.start records
