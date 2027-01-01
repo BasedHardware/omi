@@ -52,13 +52,7 @@ from database.privacy_check_metrics import ACCOUNT_AUTHORITY_WRITES
 from utils.observability.queue_flow import record_queue_rows
 from utils.executors import db_executor, run_blocking
 from database.home_feed_writer import augment_home_writes, affects_home, bulk_erasure_scope, known_dirty_receipts
-from database.batch_privacy_attempt import (
-    CONVERSATION_AUTHORITY_FIELDS,
-    TOKEN_FIELD,
-    SCHEMA_FIELD,
-    TOKEN_SCHEMA,
-    forget_disclosure_token,
-)
+from database.batch_privacy_attempt import CONVERSATION_AUTHORITY_FIELDS, TOKEN_FIELD, SCHEMA_FIELD, TOKEN_SCHEMA
 
 # Protobuf builds this class dynamically; the installed module has no typed declaration.
 Status = cast(Any, status_pb2).Status
@@ -355,8 +349,6 @@ def _wrap_commit(original: Any) -> Any:
                 end_certificate_attempt(attempt, error)
                 raise
             end_certificate_attempt(attempt)
-            if invalidations:
-                forget_disclosure_token()
             if invalidations and getattr(result, "commit_time", None):
                 try:
                     await run_blocking(db_executor, _invalidate, invalidations, result.commit_time)
@@ -380,8 +372,6 @@ def _wrap_commit(original: Any) -> Any:
                 end_certificate_attempt(attempt, error)
                 raise
             end_certificate_attempt(attempt)
-            if invalidations:
-                forget_disclosure_token()
             if invalidations and getattr(result, "commit_time", None):
                 try:
                     _invalidate(invalidations, result.commit_time)

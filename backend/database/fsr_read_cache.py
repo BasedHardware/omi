@@ -26,7 +26,6 @@ import redis
 from config.firestore_read_levers import lever_enabled
 from config.subscription_promo import PROMO_FIELD
 from database import redis_db
-from database.batch_privacy_attempt import disclosure_token_scope
 from database.firestore_cache_metrics import record_request
 from database.fsr_cache_telemetry import record_fallback
 
@@ -50,8 +49,7 @@ async def request_read_scope():
     holder = RequestReads()
     token = _request.set(holder)
     try:
-        with disclosure_token_scope():
-            yield
+        yield
     finally:
         with holder.lock:
             holder.closed = True

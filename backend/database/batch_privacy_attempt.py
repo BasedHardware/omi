@@ -5,14 +5,10 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import wraps
 import inspect
-from dataclasses import dataclass, field
-from threading import Lock, RLock
+from threading import RLock
 from datetime import datetime
 import re
 from typing import Any
-
-from config.firestore_read_levers import lever_percent
-from database.batch_account_authority_schema import PRIVACY_COLLECTION
 
 TOKEN_FIELD = 'memo_token'
 SCHEMA_FIELD = 'memo_schema'
@@ -52,69 +48,6 @@ def token_version(snapshot):
     ):
         return None
     return (token, revision.isoformat(), getattr(revision, 'nanosecond', 0))
-
-
-@dataclass
-class _TokenRead:
-    lock: Lock = field(default_factory=Lock)
-    reference: Any = None
-    snapshot: Any = None
-    closed: bool = False
-
-    def clear(self, *, close=False):
-        with self.lock:
-            self.reference = self.snapshot = None
-            self.closed |= close
-
-
-_DISCLOSURE_TOKEN: ContextVar[_TokenRead | None] = ContextVar('disclosure_request_token', default=None)
-
-
-@contextmanager
-def disclosure_token_scope():
-    """Hand a nontransactional authority read to one disclosure in this request or attempt."""
-    if not (lever_percent('disclosure_memo') or lever_percent('disclosure_memo_shadow')):
-        yield
-        return
-    # Nested attempts start fresh. Do not resume a pre-attempt certificate on exit.
-    forget_disclosure_token()
-    holder = _TokenRead()
-    scope = _DISCLOSURE_TOKEN.set(holder)
-    try:
-        yield
-    finally:
-        holder.clear(close=True)
-        try:
-            _DISCLOSURE_TOKEN.reset(scope)
-        except ValueError:
-            # FastAPI can close a streaming dependency in another context.
-            pass
-
-
-def offer_disclosure_token(reference, snapshot):
-    holder = _DISCLOSURE_TOKEN.get()
-    if holder is None or getattr(getattr(reference, 'parent', None), 'id', None) != PRIVACY_COLLECTION:
-        return
-    with holder.lock:
-        if not holder.closed:
-            holder.reference, holder.snapshot = reference, snapshot
-
-
-def take_disclosure_token(reference):
-    holder = _DISCLOSURE_TOKEN.get()
-    if holder is not None:
-        with holder.lock:
-            if holder.reference == reference and holder.reference._client is reference._client:
-                snapshot = holder.snapshot
-                holder.reference = holder.snapshot = None
-                return snapshot
-    return None
-
-
-def forget_disclosure_token():
-    holder = _DISCLOSURE_TOKEN.get()
-    if holder is not None:
-        holder.clear()
 
 
 class PrivacyAttempt:
@@ -192,8 +125,7 @@ def batch_privacy_attempt():
     attempt = PrivacyAttempt()
     token = _ATTEMPT.set(attempt)
     try:
-        with disclosure_token_scope():
-            yield attempt
+        yield attempt
     finally:
         attempt.close()
         _ATTEMPT.reset(token)

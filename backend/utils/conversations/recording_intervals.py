@@ -187,16 +187,14 @@ def page_probes(uid, rows, budget, markers):
 
 def probe(uid, field, timeout, *, client=None, limit=65, live=False):
     client = client if client is not None else get_firestore_client()
-    lookup = None if live or field not in PROBE_FIELDS else disclosure_memo.lookup(uid, client)
-    result = lookup.candidate('cuts') if lookup is not None else None
-    if lookup is not None and not lookup.shadow and result == 'hit_clean':
+    probes = None if live or field not in PROBE_FIELDS else Probes(uid, client, None, None)
+    if probes is not None and probes.skipped:
         return []
     coll = client.collection('users').document(uid).collection('conversations')
     query = coll.where(filter=FieldFilter(field, '!=', []))
     docs = list(query.select(_MASK).limit(limit).stream(timeout=timeout, retry=None))
-    if lookup is not None:
-        # A nonempty union does not identify which of the two fields is set.
-        lookup.compare('cuts', result, not docs if result == 'hit_clean' else None)
+    if probes is not None:
+        probes.finish_presence(bool(docs))
     return docs
 
 
@@ -206,8 +204,7 @@ def has_cuts(uid, client):
         return False
     for field in PROBE_FIELDS:
         if probe(uid, field, 2.0, client=client, limit=1, live=True):
-            if probes.lookup is not None:
-                probes.lookup.compare('cuts', probes.result, False)
+            probes.finish_presence(True)
             return True
     probes.finish({}, True)
     return False

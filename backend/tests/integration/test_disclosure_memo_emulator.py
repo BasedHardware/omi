@@ -42,6 +42,14 @@ def world(pair, monkeypatch):
     uid = arm.user.id
     token = arm.client.collection(memo.PRIVACY_COLLECTION).document(memo.privacy_owner_key(uid))
     token.set({'generation': 4}, merge=True)
+    from database import batch_privacy_attempt as authority
+
+    # Exercise the reader with both writer fields present, independent of rollout order.
+    monkeypatch.setattr(
+        authority,
+        'CONVERSATION_AUTHORITY_FIELDS',
+        authority.CONVERSATION_AUTHORITY_FIELDS.union(intervals.PROBE_FIELDS),
+    )
     cache = fakeredis.FakeRedis()
     monkeypatch.setattr(disclosure_redis, 'client', lambda: cache)
     monkeypatch.setenv('REDIS_DB_HOST', '127.0.0.1')
@@ -58,7 +66,7 @@ def prefetch(uid, row):
     return probes, budget
 
 
-def test_home_shares_one_signed_cell_and_request_token(world):
+def test_home_shares_one_signed_cell_and_live_token(world):
     arm, token, cache, row = world
     uid = arm.user.id
     before = snapshot_reads()
@@ -75,7 +83,7 @@ def test_home_shares_one_signed_cell_and_request_token(world):
 
 
 @pytest.mark.asyncio
-async def test_existing_live_get_is_consumed_once_not_reused_for_reload(world):
+async def test_request_snapshot_never_replaces_a_fresh_authority_get(world):
     arm, token, cache, row = world
     uid = arm.user.id
     intervals.evidence(uid, [row])
@@ -83,9 +91,9 @@ async def test_existing_live_get_is_consumed_once_not_reused_for_reload(world):
         before = snapshot_reads()
         assert privacy_check_metrics.read_snapshot('tombstone', token, uid=uid).exists
         assert intervals.evidence(uid, [row]) == {}
-        assert delta_reads(before).reads == 1
-        assert intervals.evidence(uid, [row]) == {}
         assert delta_reads(before).reads == 2
+        assert intervals.evidence(uid, [row]) == {}
+        assert delta_reads(before).reads == 3
         assert privacy_check_metrics.read_snapshot('tombstone', token, uid=uid).exists
         token.set({'generation': 5}, merge=True)
         assert not cache.keys()
@@ -231,7 +239,7 @@ async def test_home_route_hits_then_observes_marker(world, monkeypatch, sibling)
             assert not response.json()
 
 
-def test_attempt_shares_one_authority_read_only_within_the_pass(world):
+def test_attempt_snapshot_never_replaces_a_fresh_authority_get(world):
     arm, token, _, row = world
     uid = arm.user.id
     intervals.evidence(uid, [row])
@@ -239,7 +247,112 @@ def test_attempt_shares_one_authority_read_only_within_the_pass(world):
     with batch_privacy_attempt():
         assert privacy_check_metrics.read_snapshot('batch', token, uid=uid).exists
         assert intervals.evidence(uid, [row]) == {}
-        assert delta_reads(before).reads == 1
+        assert delta_reads(before).reads == 2
         assert privacy_check_metrics.read_snapshot('batch', token, uid=uid).exists
     assert intervals.evidence(uid, [row]) == {}
-    assert delta_reads(before).reads == 3
+    assert delta_reads(before).reads == 4
+
+
+SHADOW = '{"disclosure_memo_shadow":100,"disclosure_memo":100}'
+
+
+def seed_clean(world):
+    arm, _, cache, row = world
+    uid = arm.user.id
+    source = arm.coll.document('live')
+    original: dict = recording('live', DAY, 1, owner_uid=uid)
+    original['transcript_segments'][0].update(text=LIVE_LINE, speaker_id_scope='socket:0')
+    source.set(original)
+    arm.user.collection('deleted_conversations').document('part').set({'erases_voice_samples': True})
+    assert intervals.evidence(uid, [row]) == {} and cache.keys()
+    return source, {**original, 'deleted_spans': [span(0, 6)]}
+
+
+@pytest.mark.parametrize('race', ['other_thread', 'late_read', 'lost_ack'])
+def test_disclosure_after_concurrent_commit(world, monkeypatch, race):
+    from concurrent.futures import ThreadPoolExecutor
+    from google.api_core.exceptions import DeadlineExceeded
+
+    arm, token, cache, row = world
+    uid = arm.user.id
+    source, changed = seed_clean(world)
+    (key,) = cache.keys()
+    signed = cache.get(key)
+    old = token.get()
+    monkeypatch.setattr(fence, 'invalidate_disclosure_memo', Mock(side_effect=TimeoutError))
+    with batch_privacy_attempt():
+        if race == 'late_read':
+
+            def read_then_commit(**kwargs):
+                source.set(changed)
+                return old
+
+            monkeypatch.setattr(token, 'get', read_then_commit)
+        assert privacy_check_metrics.read_snapshot('batch', token, uid=uid).exists
+        if race == 'other_thread':
+            with ThreadPoolExecutor(max_workers=1) as writer:
+                writer.submit(source.set, changed).result(timeout=5)
+        elif race == 'lost_ack':
+            transport = arm.client._firestore_api.transport
+            raw_commit = transport._wrapped_methods[transport.commit]
+
+            def lose_ack(*args, **kwargs):
+                raw_commit(*args, **kwargs)
+                raise DeadlineExceeded('ack lost')
+
+            with monkeypatch.context() as patch:
+                patch.setitem(transport._wrapped_methods, transport.commit, lose_ack)
+                with pytest.raises(DeadlineExceeded):
+                    source.set(changed, retry=None)
+        assert cache.get(key) == signed
+        assert token_version(type(token).get(token)) != token_version(old)
+        sources = intervals.evidence(uid, [row])
+        assert 'live' in sources and intervals.selection(row, sources, new_card=True)[1]
+
+
+@pytest.mark.parametrize('mode', [SHADOW, SERVE])
+def test_four_document_budget_preserves_live_evidence(world, monkeypatch, mode):
+    arm, _, _, row = world
+    source, changed = seed_clean(world)
+    source.set(changed)
+
+    def measure(flags):
+        monkeypatch.setenv('FIRESTORE_READ_LEVERS', flags)
+        budget = ListReadBudget(deadline_monotonic=time.monotonic() + 10, max_documents=4)
+        result = intervals.evidence(arm.user.id, [row], cards=True, budget=budget)
+        return sorted(result or {}), intervals.unavailable(result), budget.docs_scanned, budget.truncated
+
+    assert measure('{}') == (['live'], False, 4, False)
+    assert measure(mode) == (['live'], False, 4, False)
+
+
+@pytest.mark.parametrize('mode', [SHADOW, SERVE])
+def test_slow_token_never_starves_page_probes(world, monkeypatch, mode):
+    from google.api_core.exceptions import DeadlineExceeded
+
+    arm, token, _, row = world
+    uid = arm.user.id
+    seed_clean(world)
+    original = type(token).get
+    timeouts = []
+
+    def slow(self, *args, **kwargs):
+        if self.parent.id == memo.PRIVACY_COLLECTION:
+            timeout = kwargs.get('timeout') or 2.0
+            timeouts.append(timeout)
+            time.sleep(min(timeout, 2.0))
+            raise DeadlineExceeded('slow token')
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(type(token), 'get', slow)
+
+    def measure(flags):
+        monkeypatch.setenv('FIRESTORE_READ_LEVERS', flags)
+        budget = ListReadBudget(deadline_monotonic=time.monotonic() + 2.03)
+        probes = intervals.page_probes(uid, [row], budget, True)
+        probes.prefetch(Inline(), intervals.probe, media.has_markers, budget, True)
+        views = media.page_views(uid, [row], budget, Mock(), prefetched=probes)
+        return views, budget.truncated
+
+    assert measure('{}') == measure(mode) == ({}, False)
+    assert timeouts == ([0.25] if mode == SHADOW else [])

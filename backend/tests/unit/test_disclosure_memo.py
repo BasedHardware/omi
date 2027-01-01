@@ -40,6 +40,14 @@ class Authority(Client):
 
 @pytest.fixture
 def world(monkeypatch):
+    from database import batch_privacy_attempt as authority
+
+    # Exercise the reader with both writer fields present, independent of rollout order.
+    monkeypatch.setattr(
+        authority,
+        'CONVERSATION_AUTHORITY_FIELDS',
+        authority.CONVERSATION_AUTHORITY_FIELDS.union(intervals.PROBE_FIELDS),
+    )
     cache = fakeredis.FakeRedis()
     monkeypatch.setenv('REDIS_DB_HOST', 'localhost')
     monkeypatch.setenv('ENCRYPTION_SECRET', 's' * 32)
@@ -264,5 +272,70 @@ def test_marker_shadow_detects_missing_invalidation(world, monkeypatch):
         assert not probes.skipped
         probes.update(markers=present, deleted_spans=[], send_blocked_spans=[])
         probes.finish_markers()
-        parity.labels.assert_called_with('markers', expected)
         probes.finish_page()
+        parity.labels.assert_called_with('markers', expected)
+
+
+@pytest.mark.parametrize('missing', intervals.PROBE_FIELDS)
+@pytest.mark.parametrize('mode', [SERVE, SHADOW])
+def test_incomplete_writer_fence_never_uses_memo(world, monkeypatch, missing, mode):
+    from database import batch_privacy_attempt as authority
+
+    client, cache = world
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', mode)
+    read(client)
+    assert cache.keys()
+    monkeypatch.setattr(authority, 'CONVERSATION_AUTHORITY_FIELDS', set(intervals.PROBE_FIELDS) - {missing})
+    client.read_token.reset_mock()
+    client.probe = [cut()]
+    for method in ('get', 'set'):
+        monkeypatch.setattr(cache, method, Mock(wraps=getattr(cache, method)))
+    assert omitted(read(client))
+    client.read_token.assert_not_called()
+    cache.get.assert_not_called()
+    cache.set.assert_not_called()
+
+
+def test_shadow_post_read_race_cannot_seed_serve(world, monkeypatch):
+    client, cache = world
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', SHADOW)
+    observed = []
+
+    def concurrent_write(**kwargs):
+        observed.append(client.reads)
+        client.token.row['memo_token'] = 'b' * 32
+        client.probe = [cut()]
+        return client.token
+
+    client.read_token.side_effect = concurrent_write
+    assert read(client) == {} and cache.keys()
+    assert observed == [2]
+    client.read_token.assert_called_once_with(timeout=0.25, retry=None)
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', SERVE)
+    client.read_token.side_effect = lambda **kwargs: client.token
+    assert omitted(read(client)) and client.reads == 4
+    client.read_token.assert_called_with(timeout=0.5, retry=None)
+
+
+def test_shadow_failure_cannot_discard_live_evidence(world, monkeypatch):
+    from utils.other.list_budget import ListReadBudgetExhausted
+
+    client, _ = world
+    client.probe = [cut()]
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', SHADOW)
+    lookup = Mock(side_effect=ListReadBudgetExhausted('documents'))
+    monkeypatch.setattr(memo, 'lookup', lookup)
+    assert omitted(read(client))
+    lookup.assert_called_once()
+
+
+@pytest.mark.parametrize('mode', [SHADOW, SERVE])
+def test_low_deadline_skips_optional_lookup(world, monkeypatch, mode):
+    from utils.other.list_budget import ListReadBudget
+
+    client, _ = world
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', mode)
+    budget = ListReadBudget(deadline_monotonic=10.4, clock=lambda: 10)
+    assert read(client, budget=budget) == {}
+    assert budget.docs_scanned == 2 and not budget.truncated
+    client.read_token.assert_not_called()

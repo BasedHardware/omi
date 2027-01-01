@@ -1,4 +1,4 @@
-"""One certificate covers only the probes of this disclosure, before any live fetch."""
+"""Serve checks authority before probing. Shadow observes only completed live results."""
 
 from concurrent.futures import wait
 from contextlib import suppress
@@ -38,26 +38,39 @@ class Probes(dict):
     def __init__(self, uid, client, budget, windows, *, markers=False):
         super().__init__()
         self.uid = uid
-        self.lookup = memo.lookup(uid, client, budget)
+        self.client = client
+        self.budget = budget
+        self.markers = markers
+        self.defer_shadow = False
+        self.pending = None
+        mode = memo.mode(uid)
+        self.shadow = mode == 'shadow'
+        self.lookup = memo.lookup(uid, client, budget) if mode == 'serve' else None
         self.skipped = set()
         self.windows = windows
         self.markers_clean = None
         if self.lookup is None:
             return
         self.result = self.lookup.candidate('cuts', windows)
-        if not self.lookup.shadow:
-            if self.result == 'hit_clean':
-                self.update({field: [] for field in PROBE_FIELDS})
-                self.skipped.update(PROBE_FIELDS)
-            elif self.result == 'hit_disjoint':
-                self.skipped.update(PROBE_FIELDS)
-        if markers:
-            self.marker_result = self.lookup.candidate('markers')
-            if not self.lookup.shadow and self.marker_result == 'hit_clean':
-                self['markers'] = False
-                self.skipped.add('markers')
+        if self.result == 'hit_clean':
+            self.update({field: [] for field in PROBE_FIELDS})
+            self.skipped.update(PROBE_FIELDS)
+        elif self.result == 'hit_disjoint':
+            self.skipped.update(PROBE_FIELDS)
+        if markers and self.lookup.candidate('markers') == 'hit_clean':
+            self['markers'] = False
+            self.skipped.add('markers')
+
+    def finish_presence(self, present):
+        # A nonempty union does not identify which of the two fields is set.
+        if self.shadow:
+            with memo.shadow_comparison():
+                lookup = memo.lookup(self.uid, self.client, self.budget, shadow=True)
+                result = lookup.candidate('cuts')
+                lookup.compare('cuts', result, not present if result == 'hit_clean' else None)
 
     def prefetch(self, executor, probe, has_markers, budget, markers):
+        self.defer_shadow = self.shadow
         timeout = min(2.0, budget.rpc_timeout())
         pending = {}
         try:
@@ -80,16 +93,14 @@ class Probes(dict):
                 future.cancel()
 
     def finish_markers(self):
-        if self.lookup is not None:
-            self.markers_clean = not self['markers'] if 'markers' in self else None
-            self.lookup.compare('markers', self.marker_result, self.markers_clean)
+        self.markers_clean = not self['markers'] if 'markers' in self else None
 
     def finish_page(self):
-        if self.lookup is None:
+        if not self.shadow and self.lookup is None:
             return
         if self.skipped.intersection(PROBE_FIELDS):
             # Adding a freshly probed marker must not renew older cut evidence.
-            if 'markers' not in self.skipped and self.markers_clean is not None:
+            if self.lookup is not None and 'markers' not in self.skipped and self.markers_clean is not None:
                 self.lookup.add_markers(self.markers_clean)
             return
         complete = all(field in self and len(self[field]) < 65 for field in PROBE_FIELDS)
@@ -97,21 +108,42 @@ class Probes(dict):
         self.finish(found, complete)
 
     def finish(self, found, complete):
-        lookup = self.lookup
-        if lookup is None or self.skipped.intersection(PROBE_FIELDS):
-            return
-        try:
+        if self.shadow:
+            if self.defer_shadow:
+                self.pending = (found, complete)
+            else:
+                self.compare_shadow(found, complete)
+        elif self.lookup is not None and not self.skipped.intersection(PROBE_FIELDS):
+            try:
+                windows = _summary(self.uid, found) if complete else None
+            except (ValueError, TypeError, OverflowError, KeyError, AttributeError):
+                return
+            if windows is not None and 'markers' not in self.skipped:
+                self.lookup.store(windows, self.markers_clean)
+
+    def compare_shadow(self, found, complete):
+        with memo.shadow_comparison():
             windows = _summary(self.uid, found) if complete else None
-        except (ValueError, TypeError, OverflowError, KeyError, AttributeError):
-            windows = None
-        live = None
-        if windows is not None:
+            if windows is None:
+                memo.SHADOW.labels('cuts', 'unavailable').inc()
+                return
+            lookup = memo.lookup(self.uid, self.client, self.budget, shadow=True)
+            result = lookup.candidate('cuts', self.windows)
             live = not windows
-            if self.result in ('hit_disjoint', 'fallthrough_overlap'):
+            if result in ('hit_disjoint', 'fallthrough_overlap'):
                 live = memo.disjoint(self.windows, windows)
-            if 'markers' not in self.skipped:
-                lookup.store(windows, self.markers_clean)
-        lookup.compare('cuts', self.result, live)
+            lookup.compare('cuts', result, live)
+            if self.markers:
+                lookup.compare('markers', lookup.candidate('markers'), self.markers_clean)
+            lookup.store(windows, self.markers_clean)
+
+
+def finish_views(probes, views):
+    # Visibility and claimant reads must also finish before optional shadow work.
+    if isinstance(probes, Probes) and probes.pending is not None:
+        probes.compare_shadow(*probes.pending)
+        probes.pending = None
+    return views
 
 
 def charged_reads(probes):

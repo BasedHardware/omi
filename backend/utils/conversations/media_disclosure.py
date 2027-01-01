@@ -1947,7 +1947,7 @@ def page_views(uid, rows, budget, load, *, capture=False, prefetched=None):
         or affected_sources.intersection(_ids(row.get('v3_recording_ids')))
     ]
     if not affected:
-        return hidden
+        return disclosure_probes.finish_views(probes, hidden)
     views: dict[str, dict[str, Any] | None] = {**hidden, **{row['id']: None for row in affected}}
     for view in visible_cards(
         uid,
@@ -1974,7 +1974,7 @@ def page_views(uid, rows, budget, load, *, capture=False, prefetched=None):
                 view['structured'] = row['structured']
             else:
                 view.pop('structured', None)
-    return views
+    return disclosure_probes.finish_views(probes, views)
 
 
 def uncut(cards: list[dict[str, Any]]) -> list[dict[str, Any]]:

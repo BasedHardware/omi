@@ -1,5 +1,6 @@
 """A signed negative hint for one disclosure pass. Only Firestore can certify a hit."""
 
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import hmac
@@ -10,10 +11,9 @@ import time
 from prometheus_client import Counter
 
 from config.firestore_read_levers import lever_enabled
-from database import disclosure_redis
+from database import batch_privacy_attempt, disclosure_redis
 from database._client import get_firestore_client
 from database.batch_pipeline_privacy import PRIVACY_COLLECTION, privacy_owner_key
-from database.batch_privacy_attempt import take_disclosure_token, token_version
 from utils.observability.fallback import record_fallback
 
 OUTCOMES = Counter('omi_disclosure_memo_total', 'Disclosure memo lookups', ['probe', 'outcome'])
@@ -22,6 +22,30 @@ MAX_BYTES = 20 * 1024
 TTL = 60
 CLOCK_MARGIN = 5
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+
+
+def _fenced():
+    return {'deleted_spans', 'send_blocked_spans'}.issubset(batch_privacy_attempt.CONVERSATION_AUTHORITY_FIELDS)
+
+
+def mode(uid):
+    if lever_enabled('disclosure_memo_shadow', uid):
+        return 'shadow'
+    if lever_enabled('disclosure_memo', uid):
+        return 'serve'
+    return None
+
+
+@contextmanager
+def shadow_comparison():
+    try:
+        yield
+    except Exception as exc:
+        # Even failures in optional telemetry must leave the live decision intact.
+        with suppress(Exception):
+            OUTCOMES.labels('cuts', 'error').inc()
+            SHADOW.labels('cuts', 'unavailable').inc()
+            _error(exc)
 
 
 def _error(exc):
@@ -117,7 +141,7 @@ class Lookup:
             self.store(self.payload['cut_windows'], clean)
 
     def store(self, windows, markers_clean=None):
-        if not self.key or not _fresh(self.observed) or not disclosure_redis.available():
+        if not _fenced() or not self.key or not _fresh(self.observed) or not disclosure_redis.available():
             return
         payload = {'cuts_clean': not windows, 'cut_windows': windows}
         if markers_clean is not None:
@@ -134,12 +158,21 @@ class Lookup:
             _error(exc)
 
 
-def lookup(uid, client, budget=None):
-    shadow = lever_enabled('disclosure_memo_shadow', uid)
-    if not shadow and not lever_enabled('disclosure_memo', uid):
-        return None
+def lookup(uid, client, budget=None, *, shadow=False):
     lookup = Lookup(shadow)
     try:
+        if not _fenced() or mode(uid) != ('shadow' if shadow else 'serve'):
+            return lookup
+        if budget is not None:
+            if budget.truncated or not budget.remaining_documents or budget.remaining_seconds < 0.5:
+                return lookup
+            # Reserve a full two-second live probe plus token and Redis time on fallback.
+            if not shadow and (
+                budget.remaining_documents <= 4
+                or budget.remaining_seconds < 2.6
+                or (budget.available_scan_rows is not None and budget.available_scan_rows <= 4)
+            ):
+                return lookup
         secret = os.getenv('ENCRYPTION_SECRET', '').encode()
         if len(secret) < 32 or not disclosure_redis.available():
             return lookup
@@ -147,18 +180,19 @@ def lookup(uid, client, budget=None):
         database = client._database_string
         owner = privacy_owner_key(uid)
         ref = client.collection(PRIVACY_COLLECTION).document(owner)
-        snapshot = take_disclosure_token(ref)
-        if snapshot is None:
-            if budget:
-                budget.charge(1)
-            snapshot = ref.get(timeout=min(2.0, budget.rpc_timeout()) if budget else 2.0, retry=None)
-        version = token_version(snapshot)
+        if budget is not None and not shadow:
+            budget.charge(1)
+        # Never reuse a request or attempt snapshot, even for the same owner.
+        snapshot = ref.get(timeout=0.25 if shadow else 0.5, retry=None)
+        version = batch_privacy_attempt.token_version(snapshot)
         # A token-only authority starts at generation zero, as in privacy_negative_cache.
         generation = (snapshot.to_dict() or {}).get('generation', 0)
         if version is None or type(generation) is not int or generation < 0:
             return lookup
         key = disclosure_redis.key(database, owner)
-        certificate = (1, version, generation)
+        # A write can land between the live probes and a shadow GET. Authenticate
+        # shadow samples under a separate schema so they can never authorize a hit.
+        certificate = ('shadow-v2' if shadow else 'serve-v2', version, generation)
         raw = disclosure_redis.client().get(key)
         lookup = Lookup(shadow, key, secret, certificate, time.time(), outcome='miss')
         if raw is not None:
