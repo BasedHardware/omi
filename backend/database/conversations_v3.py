@@ -4453,7 +4453,17 @@ def transfer_claims(uid, sources, target, *, resumed=False, firestore_client=Non
     transfer(client.transaction())
 
 
-def outline_attempt(uid, token, fingerprint, source_ids=(), *, key='builder', preemptible=False, firestore_client=None):
+def outline_attempt(
+    uid,
+    token,
+    fingerprint,
+    source_ids=(),
+    *,
+    key='builder',
+    preemptible=False,
+    firestore_client=None,
+    expected_ranges=None,
+):
     if preemptible and key != 'builder':
         raise ValueError('only the live builder outline can be promoted on open')
     client = firestore_client or get_firestore_client()
@@ -4474,10 +4484,36 @@ def outline_attempt(uid, token, fingerprint, source_ids=(), *, key='builder', pr
         if source_ids:
             coll = user_conversations(client, uid)
             refs = [coll.document(rid) for rid in source_ids]
-            snapshots = list(client.get_all(refs, field_paths=['processing_tier'], transaction=tx))
-            if len(snapshots) != len(refs) or any(
-                not snap.exists or (snap.to_dict() or {}).get('processing_tier') == 'historical' for snap in snapshots
-            ):
+            # The same transaction that charges the call must still see the selected speech.
+            fields = [
+                'processing_tier',
+                'deleted',
+                'is_locked',
+                'v3_audio_erased',
+                'v3_audio_purge_pending',
+                'v3_recording_text_erased',
+                policy.OWNER_DELETED,
+                'deleted_spans',
+                'send_blocked_spans',
+            ]
+            sources = {s.id: s.to_dict() for s in client.get_all(refs, field_paths=fields, transaction=tx) if s.exists}
+            if set(sources) != set(source_ids):
+                raise Conflict('source_changed')
+            for rid, source in sources.items():
+                current = (source.get('deleted_spans', []), source.get('send_blocked_spans', []))
+                if (
+                    source.get('processing_tier') == 'historical'
+                    or policy.outline_withheld(source)
+                    or current != (expected_ranges or {}).get(rid, ([], []))
+                ):
+                    raise Conflict('source_changed')
+            markers = client.collection('users').document(uid).collection('deleted_conversations')
+            checked = {
+                s.id
+                for s in client.get_all([markers.document(rid) for rid in sources], field_paths=['id'], transaction=tx)
+                if not s.exists
+            }
+            if checked != set(sources):
                 raise Conflict('source_changed')
         attempts[fingerprint] = count + 1
         update: dict[str, Any] = {field: dict(list(attempts.items())[-128:])}
@@ -4556,6 +4592,10 @@ def update_early_name(
 
         if attempt is None:
             decoded = decode_row(uid, snapshot)
+            from utils.conversations import generation_disclosure
+
+            if not generation_disclosure.whole(uid, decoded, checked=False, client=client):
+                return {}
             transcript, words = policy.name_input((decoded or {}).get('transcript_segments') or [])
             if words < policy.MIN_TASK_WORDS:
                 return {}

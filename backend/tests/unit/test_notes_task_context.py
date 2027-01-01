@@ -163,6 +163,13 @@ def test_probe_error_retains_pinecone(flow, monkeypatch):
 
 
 def test_exclusions_reach_probe_and_hydrated_filter(flow, monkeypatch):
+    from database import conversations
+
+    monkeypatch.setattr(
+        conversations,
+        'get_conversations_by_id_without_photos',
+        lambda uid, ids, **kw: [{'id': key, 'transcript_segments': []} for key in ids],
+    )
     context, _, hydrate = flow
     check = Mock(return_value=['task'])
     monkeypatch.setattr(context, 'probe_recent_dedup_ids', check)

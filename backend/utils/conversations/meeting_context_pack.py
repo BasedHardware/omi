@@ -262,7 +262,9 @@ def _gather_prior_meetings(
 
     current_id = getattr(conversation, 'id', None)
     candidates: list[tuple[datetime, Mapping[str, Any]]] = []
-    for record in conversations or []:
+    from utils.conversations import generation_disclosure
+
+    for record in generation_disclosure.context(uid, conversations or []):
         if not isinstance(record, Mapping):
             continue
         record_id = record.get('id')
@@ -308,7 +310,7 @@ def _gather_prior_meetings(
                 items: Any = action_items_db.get_action_items(uid, conversation_id=record_id, completed=False, limit=3)
                 open_items = tuple(
                     item['description'].strip()
-                    for item in items or []
+                    for item in generation_disclosure.sourced(uid, items or [], tasks=True)
                     if isinstance(item, Mapping)
                     and isinstance(item.get('description'), str)
                     and item['description'].strip()
@@ -424,7 +426,11 @@ def _gather_memories(uid: str, roster: MeetingRoster) -> tuple[str, ...]:
     except Exception as exc:  # noqa: BLE001 - best effort
         _log_source_failure('memories', uid, exc)
         return ()
-    memories = [record.dict() for record in universal_memories if not record.is_locked]
+    from utils.conversations import generation_disclosure
+
+    memories = generation_disclosure.sourced(
+        uid, [record.dict() for record in universal_memories if not record.is_locked]
+    )
     lines: list[str] = []
     for memory in memories:
         content = memory.get('content')

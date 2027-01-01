@@ -134,7 +134,24 @@ def resumable_continuation(
         and not (owned(row) and row.get('server_batch_audio_closed'))
         and not listen_reconnect.grace_expired(row, arrival_at)
         and listen_reconnect.producer(row).get('phase') != 'ended'
-        and not any(row.get(key) for key in ('deleted', 'discarded', 'is_locked'))
+        and not any(
+            row.get(key)
+            for key in (
+                'deleted',
+                'discarded',
+                'is_locked',
+                'v3_audio_erased',
+                'v3_audio_purge_pending',
+                'v3_recording_ids',
+                'deleted_spans',
+                'send_blocked_spans',
+                'v3_claims_transferred_to',
+                'v3_recording_text_erased',
+                'claims',
+                'has_sync_speech',
+                'sync_merged_into',
+            )
+        )
         and row.get('source') == source
         and row.get('client_device_id') == device_id
         and isinstance(finish, datetime)

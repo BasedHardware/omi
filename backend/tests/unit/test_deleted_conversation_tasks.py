@@ -82,8 +82,12 @@ class TestProposals:
         propose(finalization_job_id=job)
         assert self.ran == ['model'] + (['settled'] if job else []) and not events
 
-    def test_an_unreadable_marker_does_not_lose_the_proposals(self, propose, marker, events):
+    def test_proposals_wait_for_a_readable_marker(self, propose, marker, events):
         marker.unreadable = 100
+        with pytest.raises(ConversationMarkersUnavailable):
+            propose(finalization_job_id='job')
+        assert not self.ran and not events
+        marker.unreadable = 1
         propose()
         assert self.ran == ['model', 'proposed'] and events == ['Task Extracted']
 

@@ -24,7 +24,6 @@ from tests.unit.test_process_conversation_free_tier_branch import (  # noqa: F40
 )
 from utils.conversations import export_marker
 from utils.conversations.processing_trigger import ProcessingTrigger
-from utils.observability.fallback import ALLOWED_REASONS
 
 CID = 'synthetic-conversation'
 DOWN = ConversationMarkersUnavailable('down')
@@ -176,9 +175,10 @@ def test_a_reprocess_of_a_conversation_deleted_after_its_memories_stores_no_task
 
 @pytest.mark.parametrize('deferred', [False, True], ids=['inline', 'finalizer'])
 @pytest.mark.parametrize('unreadable_after', ['persist', 'folder'])
-def test_an_unreadable_marker_costs_a_live_conversation_no_effect(harness, unreadable_after, deferred):
+def test_a_transient_marker_failure_costs_a_live_conversation_no_effect(harness, unreadable_after, deferred):
     """The finalizer never rebuilds these effects, so whatever is skipped here is lost for good."""
     harness.unreadable_after = unreadable_after
+    harness.unreadable_reads = 2
     if deferred:
         effects = []
         harness.process(
@@ -188,8 +188,14 @@ def test_an_unreadable_marker_costs_a_live_conversation_no_effect(harness, unrea
     else:
         harness.process(ProcessingTrigger.CLIENT_FINALIZE)
     assert harness.ran == ['summary', *FIRST_EFFECTS]
-    assert {c['to_mode'] for c in harness.counted} == {'write_time_check'}
-    assert all(c['reason'] in ALLOWED_REASONS and CID not in str(c) and 'uid' not in c for c in harness.counted)
+    assert harness.slept == [1, 5] and not harness.counted
+
+
+def test_no_new_prompt_when_the_marker_stays_unreadable(harness):
+    harness.unreadable_after = 'persist'
+    with pytest.raises(ConversationMarkersUnavailable):
+        harness.process(ProcessingTrigger.CLIENT_FINALIZE)
+    assert harness.ran == ['summary', 'persist']
 
 
 def test_effects_wait_for_a_marker_that_becomes_readable(harness):

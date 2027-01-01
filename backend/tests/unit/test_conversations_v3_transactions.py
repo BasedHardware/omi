@@ -2386,7 +2386,17 @@ async def test_historical_append_before_outline_attempt_stops_both_routes(strict
         )
     read.assert_called_once()
     assert [ref.path for ref in read.call_args.args[0]] == [R]
-    assert read.call_args.kwargs['field_paths'] == ['processing_tier']
+    assert set(read.call_args.kwargs['field_paths']) == {
+        'processing_tier',
+        'deleted',
+        'is_locked',
+        'v3_audio_erased',
+        'v3_audio_purge_pending',
+        'v3_recording_text_erased',
+        'v3_owner_deleted',
+        'deleted_spans',
+        'send_blocked_spans',
+    }
     assert read.call_args.kwargs['transaction'] is not None
     assert not strict.transactions[-1].has_written
     model.assert_not_called()

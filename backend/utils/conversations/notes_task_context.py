@@ -46,7 +46,9 @@ def _eligible(item: dict[str, Any], excluded: set[str], cutoff: datetime) -> boo
 
 def _sourced(uid: str, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     # A failed check raises: the callers then go on without related tasks.
-    return visible_action_items(uid, items, include_evidence=True)
+    from utils.conversations import generation_disclosure
+
+    return generation_disclosure.sourced(uid, visible_action_items(uid, items, include_evidence=True), tasks=True)
 
 
 def _mentioned_tasks(uid: str, ids: list[str], query: str, excluded: set[str]) -> list[dict[str, Any]]:

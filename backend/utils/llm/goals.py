@@ -3,6 +3,7 @@ LLM utilities for goal tracking.
 Handles AI-powered goal suggestions, advice generation, and progress extraction.
 """
 
+from utils.conversations import generation_disclosure
 from utils.generated_compute import generated_compute_allowed
 
 import json
@@ -45,7 +46,7 @@ def _get_goal_context(uid: str, goal_title: str) -> Dict[str, str]:
         relevant_ids = vector_search(query=goal_title, uid=uid, k=10)
         if relevant_ids:
             relevant_convs = conversations_db.get_conversations_by_id(uid, relevant_ids)
-            for conv in [c for c in relevant_convs if not c.get('is_locked')][:5]:
+            for conv in generation_disclosure.context(uid, relevant_convs)[:5]:
                 conv_id = conv.get('id')
                 if conv_id and conv_id not in seen_ids:
                     seen_ids.add(conv_id)
@@ -61,7 +62,7 @@ def _get_goal_context(uid: str, goal_title: str) -> Dict[str, str]:
         recent_convs = conversations_db.get_conversations(
             uid=uid, limit=20, statuses=['completed'], include_discarded=False
         )
-        for conv in [c for c in recent_convs if not c.get('is_locked')]:
+        for conv in generation_disclosure.context(uid, recent_convs):
             conv_id = conv.get('id')
             created = conv.get('created_at')
             if conv_id and conv_id not in seen_ids:
@@ -97,7 +98,9 @@ def _get_goal_context(uid: str, goal_title: str) -> Dict[str, str]:
     # 4. User memories/facts
     memory_context = ""
     try:
-        memories = [m.dict() for m in MemoryService(db_client=firestore_db).read(uid, limit=30, offset=0)]
+        memories = generation_disclosure.sourced(
+            uid, [m.dict() for m in MemoryService(db_client=firestore_db).read(uid, limit=30, offset=0)]
+        )
         memory_texts = [
             m.get('content', '')[:150] for m in memories[:15] if m.get('content') and not m.get('is_locked')
         ]
@@ -152,7 +155,9 @@ def suggest_goal(uid: str) -> Dict[str, Any]:
     """Generate an AI-suggested goal based on user's memories and conversations."""
     try:
         # Get user's memories for context
-        memories = [m.dict() for m in MemoryService(db_client=firestore_db).read(uid, limit=100, offset=0)]
+        memories = generation_disclosure.sourced(
+            uid, [m.dict() for m in MemoryService(db_client=firestore_db).read(uid, limit=100, offset=0)]
+        )
 
         # Prepare memory context for AI — exclude locked memories
         memory_texts = [

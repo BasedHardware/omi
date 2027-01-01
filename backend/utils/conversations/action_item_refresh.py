@@ -104,7 +104,9 @@ def preserve(uid: str, conversation: Any, items: list[dict], trigger: Any, vecto
 
 def _deliver(uid: str, conversation_id: str, rows: list[dict], ended_at: Any, conversation: Any) -> None:
     """Only automatic refreshes pass a conversation for spoken dates."""
-    if not may_send_tasks(uid, conversation_id):  # This may have waited long in the pool.
+    from utils.conversations import generation_disclosure
+
+    if not may_send_tasks(uid, conversation_id) or not generation_disclosure.conversation_allowed(uid, conversation):
         return
     rows = task_dates.undelivered(refresh_db.pending_rows(uid, conversation_id, [item['id'] for item in rows]))
     if conversation is None or not task_dates.undated(conversation, rows):

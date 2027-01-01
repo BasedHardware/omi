@@ -115,4 +115,10 @@ def get_shared_speech_snapshot(uid: str, conversation_id: str, *, firestore_clie
         except _DecodeRejected as error:
             row.update(transcript_segments=[], _shared_speech_rejection=str(error))
             return row, None
+    from database.conversation_revisions import SnapshotRow
+    from utils.conversations import generation_disclosure
+
+    row = SnapshotRow(dict(row, id=conversation_id), snapshot)
+    if not generation_disclosure.whole(uid, row, checked=False, client=client):
+        return None, None
     return row, transcript_fingerprint(raw)

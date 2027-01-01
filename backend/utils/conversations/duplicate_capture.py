@@ -207,6 +207,10 @@ def _group_confirmed_captures(uid: str, conversation: Any, candidate: CaptureRec
         return
     try:
         own_row, own_fingerprint = conversations_db.get_conversation_for_capture_check(uid, candidate.conversation_id)
+        from utils.conversations import generation_disclosure
+
+        if not generation_disclosure.whole(uid, own_row, checked=False, client=conversations_db.get_firestore_client()):
+            return
     except Exception:
         _record_degraded(to_mode='separate_captures')
         return
@@ -217,6 +221,10 @@ def _group_confirmed_captures(uid: str, conversation: Any, candidate: CaptureRec
             other_row, other_fingerprint = conversations_db.get_conversation_for_capture_check(
                 uid, other.conversation_id
             )
+            if not generation_disclosure.whole(
+                uid, other_row, checked=False, client=conversations_db.get_firestore_client()
+            ):
+                continue
             shared = measure_shared_speech(own_segments, _segments_of(other_row or {}))
             if not shared.confirms():
                 record_product_event('capture_group_joined', outcome='none')

@@ -378,7 +378,12 @@ def run(uid: str, conversation_id: str, membership: str, queued_at: Optional[int
         if skip is not None:
             outcome = 'skipped_' + skip
             return {'outcome': outcome}
+        from utils.conversations import generation_disclosure
+
         assert raw is not None
+        if not generation_disclosure.whole(uid, raw, checked=False):
+            outcome = 'skipped_ineligible'
+            return {'outcome': outcome}
         conversation = Conversation(**raw)
         began = time.monotonic()
         with speaker_budget.path(speaker_budget.LABELS_PATH):

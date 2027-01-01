@@ -190,6 +190,7 @@ class _Progress:
 def enrich_settled(
     uid: str, conversation_id: str, language: str, *, eager_revision: int | None = None, source_snapshot=None
 ) -> None:
+    from utils.conversations import generation_disclosure
     from utils.conversations.process_conversation import apply_settled_enrichment
 
     kwargs = {'source_snapshot': source_snapshot} if source_snapshot is not None else {}
@@ -201,6 +202,7 @@ def enrich_settled(
         or is_silent_redrive(row)
         or historical_tier.is_historical(row)
         or deleted_ids(uid, [conversation_id])
+        or not generation_disclosure.whole(uid, row)
     ):
         return
     if not python_owns_finalization(row):

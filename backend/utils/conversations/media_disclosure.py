@@ -1149,6 +1149,7 @@ def read_card(
     for_notes: bool = False,
     for_merge: bool = False,
     for_search: bool = False,
+    require_sources: bool = False,
     budget: ListReadBudget | None = None,
     ordinary_audio: list[_Window] | None = None,
     origins: _Origins | None = None,
@@ -1197,7 +1198,8 @@ def read_card(
                 sources.update(
                     _load(firestore_client, firestore_client.collection('users').document(uid), list(targets))
                 )
-            _owner_source_locks(sources, allow_claimed_sources=True)
+            if not require_sources:
+                _owner_source_locks(sources, allow_claimed_sources=True)
         copy_sources = _copy_sources(
             uid, row, ids, sources, copy_sources, firestore_client, for_notes=for_notes, owner_notes=owner_notes
         )
@@ -1242,6 +1244,8 @@ def read_card(
             owner_notes=owner_notes,
             allow_claimed_sources=allow_claimed_sources,
         )
+        if require_sources and (windows.uncertain or windows.withheld):
+            return CardRead(None, holds_deleted=True)
         if owner and for_search and windows.unclaimed:
             return CardRead(None, holds_deleted=True)
         if for_merge and (
@@ -1440,6 +1444,7 @@ def visible_cards(
     checked_markers: dict[str, bool] | None = None,
     unreadable: set[str] | None = None,
     for_search: bool = False,
+    require_sources: bool = False,
     firestore_client: Any = None,
 ) -> list[dict[str, Any]]:
     """What a reader may see of a page: ``is_visible``, then ``project_card``, with the reads of the page in batches.
@@ -1506,18 +1511,25 @@ def visible_cards(
                 owner=owner,
                 page=page,
                 for_search=for_search,
+                require_sources=require_sources,
+                for_notes=require_sources,
                 budget=budget,
                 copy_sources=copy_sources,
                 listed=cid in listed,
                 origins=origins,
                 allow_claimed_sources=allow_claimed_sources and not locked,
             )
+            if require_sources and (card.view is not row or card.cut or card.holds_deleted or card.releasing):
+                return None
             view = card.view
             if card.needs_lines:
                 needs_lines.add(cid)
             if card.cut and card.holds_deleted:
                 cut.add(cid)
         except CardUnreadable as error:
+            if require_sources:
+                incomplete.add(cid)
+                return None
             if isinstance(error.__cause__, (*READ_ERRORS, KeyError)):
                 raise error.__cause__
             raise
@@ -1563,7 +1575,7 @@ def visible_cards(
                     loaded.update({rid: (listed_sources[rid], False) for rid in reused})
             except (*READ_ERRORS, KeyError) as exc:
                 raise SourceBatchReadUnavailable('Conversation visibility unavailable') from exc
-            if owner:
+            if owner and not require_sources:
                 _owner_source_locks(loaded, allow_claimed_sources)
             if listed_sources is not None:
                 checked.update({rid: bool(mark) for rid, (_, mark) in loaded.items() if rid not in reused})

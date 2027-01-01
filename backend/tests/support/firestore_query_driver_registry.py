@@ -371,7 +371,7 @@ BODY_DIGEST = {
     # Re-reviewed 2026-11-06: C2 preload runner and deleted-blob refusals; serving query shapes unchanged.
     # Re-reviewed 2026-12-23: the saved-phone-audio refusal (SCA-9435) reads only the two rows already loaded.
     # Re-reviewed 2026-12-26: taking the quiet mark off reads only the survivor row already loaded.
-    'database.smart_merge.absorb_conversation': 'e76efb5c414706be56a137a4b769b643091d9d094da0fe002a315f28c9228589',
+    'database.smart_merge.absorb_conversation': '67aa67e6ac9c805260241374b7006f21cdb57c05e55d5af82a1d51292f248db7',
     'database.omi_flags.read_all': '58b65fc434cd3253a55aa54c6defc2a4cfc40dc33b565326b6c688eb8ed374d3',
     'database.omi_flags.read_audit': '12ee243338e5fc080b8e2f81223586837bb454f8d8e14d711f3805c74e258cfa',
     'database.client_telemetry.recent_owner_ids': '65fe8200d7ad9418b793ccb0fa53a172b2576a80bba644caa3b36cdb53b74510',
@@ -3831,6 +3831,7 @@ _add(
         covered_by=(
             'database.smart_merge.find_preceding_conversations',
             'database.smart_merge.has_intervening_discarded',
+            'utils.conversations.recording_intervals.evidence',
         ),
         reason='the discarded-barrier scan runs inside absorb_attempt through '
         'has_intervening_discarded/find_preceding_conversations, so the terminal '
@@ -3839,7 +3840,8 @@ _add(
         'passing the stored privacy state to the transcript codec adds no query. '
         'The WAL custody guard uses the donor, survivor and ancestor rows the transaction already read. '
         'The listen epoch bump around the commit (SCA-6366) is Redis only. '
-        'The deletion check reads two marker documents by id, with no query.',
+        'Pair and ancestor markers are read by document reference. '
+        'Sync copies reuse the bounded recording interval queries inside the transaction.',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.smart_merge.absorb_conversation'],
     )

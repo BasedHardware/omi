@@ -41,6 +41,7 @@ from database.speaker_profile_authority import (
     source_deleted,
 )
 from utils import speaker_sample
+from utils.conversations import generation_disclosure
 from utils.conversations.audio_placement import (
     TEXT_ANCHOR_MAX_WORDS,
     TEXT_SEARCH_MAX_SECONDS,
@@ -127,6 +128,8 @@ def require_same_source(uid: str, conversation_id: str, row: Mapping[str, Any]) 
         current = conversations.get_conversation(uid, conversation_id)
     if current is None or refuses_teaching(current) or not same_recording(current, recording_snapshot(row)):
         raise RuntimeError('Voice teaching source changed')
+    if not generation_disclosure.teachable(uid, row):
+        raise RuntimeError("Voice teaching source unavailable")
     if not versioned:
         return
     if source_deleted(get_firestore_client(), uid, conversation_id, current):
@@ -137,7 +140,7 @@ def teaching_source(uid: str, conversation_id: str, row: dict, segment_ids: list
     """Bind text selection and each subsequent send to the same recording cuts."""
     segments = row.get('transcript_segments') or []
     kept = present_segments(row, segments)
-    if kept is None:
+    if kept is None or refuses_teaching(row) or not generation_disclosure.teachable(uid, row):
         return None, [], None
     if kept is not segments:
         removed = {s.get('id') for s in segments} - {s.get('id') for s in kept}
