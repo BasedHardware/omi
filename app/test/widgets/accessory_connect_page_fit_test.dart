@@ -138,7 +138,7 @@ void main() {
         (tester) async {
       await _pumpClosedConnectPage(tester, phone: phone, textScale: 1, nothingFound: true);
       expect(find.text(_l10n.findDeviceNoneTitle), findsOneWidget);
-      expect(find.text(_l10n.getOmiDevice), findsOneWidget, reason: 'the real page, with its bottom bar');
+      expect(find.text(_l10n.setupGetOmiDevice), findsOneWidget, reason: 'the real page, with its bottom bar');
       final visible = _visibleList(tester);
       for (final key in [
         'connect_accessory_closed_checklist',
