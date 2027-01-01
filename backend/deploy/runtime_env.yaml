@@ -4922,7 +4922,7 @@ environments:
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
             MANUAL_CONVERSATION_MERGE_ENABLED:
-              value: 'false'
+              value: 'true'
               category: ops_kill
             LADDER_V1_MCP_DAILY_CAPS_ENABLED: {value: 'true', category: rollout}
             RECORD_REPAIR_HOLD_REVISION: {value: '', category: rollout}
@@ -5719,7 +5719,7 @@ environments:
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
             MANUAL_CONVERSATION_MERGE_ENABLED:
-              value: 'false'
+              value: 'true'
               category: ops_kill
             RECORD_REPAIR_HOLD_REVISION: {value: '', category: rollout}
             OMI_LEXICAL_RECALL_ENABLED:
@@ -7198,7 +7198,7 @@ environments:
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'on', category: rollout}
             MANUAL_CONVERSATION_MERGE_ENABLED:
-              value: 'false'
+              value: 'true'
               category: ops_kill
             OMI_CPU_SAMPLER: {value: '0', category: rollout}
             OMI_CPU_SAMPLER_FRACTION: {value: '1', category: rollout}
