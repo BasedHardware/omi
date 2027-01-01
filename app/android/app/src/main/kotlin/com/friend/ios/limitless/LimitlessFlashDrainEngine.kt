@@ -56,7 +56,7 @@ class LimitlessFlashDrainEngine(
         Log.w(TAG, "dropped fragment outside its message: seq=$seq numFrags=$numFrags")
     }
     private var endPage = 0
-    private var maxSeenPageIndex = -1
+    private var nextPageIndex = 0
     private var lastAppendedPageIndex = -1
     private var lastAckedPageIndex = -1
     private var pagesSinceAck = 0
@@ -159,7 +159,7 @@ class LimitlessFlashDrainEngine(
         val address = deviceAddress ?: run { phase = Phase.IDLE; return }
         fragments.clear()
         endPage = state.newestFlashPage
-        maxSeenPageIndex = -1
+        nextPageIndex = state.oldestFlashPage
         lastAppendedPageIndex = -1
         lastAckedPageIndex = -1
         pagesSinceAck = 0
@@ -179,7 +179,14 @@ class LimitlessFlashDrainEngine(
 
     private fun processFlashPage(page: LimitlessProtocol.FlashPage) {
         lastPageAtMs = System.currentTimeMillis()
-        val index = page.index ?: return
+        if (phase != Phase.DRAINING) return
+        // ACKs are cumulative. Leave the rest on flash for the next drain.
+        val index = page.index
+        if (index == null || index > nextPageIndex) {
+            finishDrain("page_gap")
+            return
+        }
+        if (index < nextPageIndex) return // already appended
 
         if (page.opusFrames.isNotEmpty()) {
             if (!writer.append(page.opusFrames, page.timestampMs)) {
@@ -188,8 +195,7 @@ class LimitlessFlashDrainEngine(
                 return
             }
         }
-        lastAppendedPageIndex = maxOf(lastAppendedPageIndex, index)
-        maxSeenPageIndex = maxOf(maxSeenPageIndex, index)
+        lastAppendedPageIndex = index
         pagesSinceAck++
 
         if (pagesSinceAck >= ACK_EVERY_PAGES) {
@@ -198,8 +204,10 @@ class LimitlessFlashDrainEngine(
                 return
             }
         }
-        if (maxSeenPageIndex >= endPage) {
+        if (index >= endPage) {
             finishDrain("caught_up")
+        } else {
+            nextPageIndex = index + 1
         }
     }
 
