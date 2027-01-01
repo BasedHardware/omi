@@ -2084,6 +2084,25 @@ def get_conversations(
         home_visibility_index.audit(rows, audit_cutoff_at)
     checkpoints = {id(row): checkpoint for row, checkpoint in scanned if row is not None}
     finished = []
+    compact_marker_prefix = (
+        (marker_timeout or wall_marker_deadline)
+        and bool(rows)
+        and limit == 50
+        and default_home
+        and accepts_compact
+        and indexed_list_reads_enabled()
+        and list_transcript.owner_certified(uid)
+    )
+    finish_budget = budget
+    if compact_marker_prefix and wall_marker_deadline and finish_deadline is not None:
+        # The timed-out reader may still hold its expired budget. Give disclosure
+        # only the remaining documents and the existing absolute finish window.
+        finish_budget = ListReadBudget(
+            deadline_monotonic=finish_deadline,
+            clock=time.monotonic,
+            max_documents=budget.remaining_documents,
+            strict_documents=True,
+        )
 
     def check_finish_deadline():
         if finish_deadline is not None and time.monotonic() >= finish_deadline:
@@ -2106,7 +2125,7 @@ def get_conversations(
                     log=logger,
                 )
         check_finish_deadline()
-        admissions = transcribing_hold.read_admissions(uid, rows, budget=budget)
+        admissions = transcribing_hold.read_admissions(uid, rows, budget=finish_budget)
         history = history_gate.HistoryGate(uid)
         # Take deletion evidence at disclosure time, never from an earlier account snapshot.
         prefetched = {}
@@ -2130,9 +2149,9 @@ def get_conversations(
         views = media_disclosure.page_views(
             uid,
             rows,
-            budget,
+            finish_budget,
             lambda ids: conversations_db.get_conversations_by_id_without_photos(
-                uid, ids, include_discarded, read_budget=budget
+                uid, ids, include_discarded, read_budget=finish_budget
             ),
             capture=status_filter == ['in_progress'],
             prefetched=prefetched,
@@ -2168,6 +2187,8 @@ def get_conversations(
     except _PaidLockRecoveryUnavailable:
         record_unavailable('lock_recovery')
         raise
+    except ConversationMarkersUnavailable as error:
+        raise unavailable('markers') from error
     except ListReadBudgetExhausted as error:
         if trace is not None:
             trace.stop_waiting('finish')
@@ -2188,6 +2209,9 @@ def get_conversations(
             'storage_rows': 0,
             'has_more': bool(scanned) or bool(page_result.get('has_more')),
         }
+    finally:
+        if finish_budget is not budget:
+            budget.docs_scanned += finish_budget.docs_scanned
 
     # Finishing can itself exhaust the budget. Keep the same-page retry in
     # that case even if the reader supplied a resumable prefix.
@@ -2196,16 +2220,7 @@ def get_conversations(
     if budget is not None and budget.truncated and budget.used_deadline_queries:
         # A finish timeout can shorten the verified prefix again. Only rows
         # appended after redaction, with their own checkpoints, may leave here.
-        compact_marker_prefix = (
-            (marker_timeout or wall_marker_deadline)
-            and bool(conversations)
-            and limit == 50
-            and default_home
-            and accepts_compact
-            and indexed_list_reads_enabled()
-            and list_transcript.owner_certified(uid)
-        )
-        if not compact_marker_prefix:
+        if not compact_marker_prefix or not conversations:
             raise unavailable('deadline_queries')
         if wall_marker_deadline:
             logger.warning('conversation_list_wall_marker_prefix rows=%d', len(conversations))
