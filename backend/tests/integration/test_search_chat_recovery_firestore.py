@@ -375,3 +375,41 @@ def test_literal_scan_reserves_sibling_markers(world, count, max_pages, max_read
         cursor = page.rows[-1].cursor
     assert exhausted and reads <= max_reads
     assert set(seen) == expected and len(seen) == len(expected)
+
+
+@pytest.mark.parametrize(
+    'form',
+    [
+        '(conversation_id: {})',
+        'conversation_id: {}.',
+        'conversation_id: {}; next',
+        "conversation_id: '{}'",
+        'conversation_id: `{}`',
+        'conversation_id: {}|x',
+        '(source_id: {})',
+    ],
+)
+@pytest.mark.parametrize('state', ['deleted', 'marker', 'cut', 'locked', 'public_marker'])
+def test_punctuated_tool_reference_cannot_restore_an_answer(world, form, state):
+    key = str(uuid4())
+    if state in ('marker', 'public_marker'):
+        world.documents.parent.collection('deleted_conversations').document(key).set({'id': key})
+    else:
+        row = recording(
+            key, DAY, 2, recording=False, v3_pending=False, is_locked=state == 'locked', deleted=state == 'deleted'
+        )
+        if state == 'cut':
+            row['deleted_spans'] = [span(0, 6)]
+        world.documents.document(key).set(row)
+
+    metadata = json.dumps({'content_blocks': [{'type': 'toolCall', 'output': form.format(key)}]})
+    if state == 'public_marker':
+        with pytest.raises(conversation_sources.SourceRemoved):
+            conversation_sources.filter_chat_sources(
+                world.uid, [{'metadata': metadata}], client=get_firestore_client(), public=True
+            )
+        return
+
+    messages = message(world, metadata=metadata)
+    messages.document('hu').set(dict(id='hu', text='Next', sender='human', created_at=DAY + timedelta(seconds=1)))
+    assert [row['id'] for row in chat_context_reads.get_recent_activity(world.uid)] == ['hu']

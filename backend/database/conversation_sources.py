@@ -149,10 +149,10 @@ def _tool_call_ids(row, *, explicit_only=False):
                     if isinstance(text, str):
                         # SQL column names and graph source IDs are not explicit conversation links.
                         for kind, named, bare in _TOOL_IDS.findall(text):
-                            if not explicit_only or (
-                                kind.lower() == 'conversation' and re.fullmatch(_UUID, named, re.I)
-                            ):
-                                yield named or bare
+                            found = re.search(_UUID, named or '', re.I)
+                            key = found[0] if found else named or bare
+                            if not explicit_only or (kind.lower() == 'conversation' and found):
+                                yield key
 
 
 def memory_conversation_ids(row):
