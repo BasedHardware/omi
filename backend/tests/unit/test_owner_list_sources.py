@@ -1,6 +1,7 @@
 """HTTP list reads over synthetic source documents, including the historical-deletion path."""
 
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -148,7 +149,12 @@ def test_retry_charged_and_bounded_by_the_same_clock(store, monkeypatch):
         now += timeout
         raise DeadlineExceeded('slow')
 
-    monkeypatch.setattr(store, 'get_all', slow)
+    # A prior request may have bound the shared SDK client to the RPC deadline.
+    monkeypatch.setattr(rpc_deadline, 'now', lambda: now)
+    monkeypatch.setattr(transcript_multipart, 'monotonic', lambda: now)
+    store._firestore_api = SimpleNamespace(batch_get_documents=slow)
+    rpc_deadline.bind_firestore_client(store)
+    monkeypatch.setattr(store, 'get_all', store._firestore_api.batch_get_documents)
     with pytest.raises(ConversationMarkersUnavailable):
         conversation_sources.withheld_sources('owner', {f'c{i:03}' for i in range(100)}, client=store, budget=budget)
     assert timeouts == [2, 0.5]

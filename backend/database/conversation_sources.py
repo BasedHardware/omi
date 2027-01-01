@@ -9,7 +9,7 @@ from typing import TypeGuard, TypeVar
 
 from google.api_core.exceptions import DeadlineExceeded, GoogleAPICallError, RetryError
 
-from database import _client, rpc_deadline, transcript_multipart
+from database import _client, rpc_deadline
 from database.conversation_markers import BATCH_READ_SECONDS, ConversationMarkersUnavailable, deleted_ids
 from database.firestore_retry import FIRESTORE_NO_RETRY
 from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted, budgeted_get_all
@@ -288,6 +288,7 @@ def _source_budget(budget):
     if not _owner_list(budget):
         yield
         return
+    transcript_multipart = import_module('database.transcript_multipart')
     deadline = transcript_multipart.ReadDeadline.start(budget.rpc_timeout())
     with (
         rpc_deadline.rpc_deadline(deadline.expires_at),
