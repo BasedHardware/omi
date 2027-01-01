@@ -3,6 +3,7 @@
 from utils.observability.stt_cap_dispatch import DispatchPath, DispatchReason, record_decision
 
 from dataclasses import fields
+from functools import partial
 import hashlib
 import math
 import os
@@ -63,9 +64,11 @@ from config.batch_language_recovery import (
     below_silence_threshold,
     below_speech_floor,
 )
-from database.batch_pipeline_recognizer_receipts import record_recognizer
+from database.batch_pipeline_recognizer_receipts import record_recognizer, record_sent
 from database.batch_pipeline_projection_protocol import ProjectionBlocked
 from database.batch_pipeline_quarantine_recovery import (
+    FIRST_ANSWER,
+    first_answer,
     RecoveryStore,
     recovery_candidates,
     checkpoint_recovery_walk,
@@ -101,6 +104,7 @@ from utils.batch_pipeline.recovery_recognizers import (
     independent_ready,
 )
 from utils.batch_pipeline.silence_gate_shadow import observe_silence_gate
+from utils.batch_pipeline.recovery_second_wait import SECOND_WAITS, saved_failure
 from utils.batch_pipeline.recovery_steps import ProviderStep, run_sync, run_async
 from utils.batch_pipeline.source_audio import InvalidRetainedManifest, RetainedPcmDigestChanged
 from utils.batch_pipeline.recovery_disposition import (
@@ -365,6 +369,13 @@ class QuarantineRecovery:
     def _second_eligible(self, job, empty):
         return second_provider_eligible(job, empty)
 
+    def _second_allowed(self, item, owner_id, provider, waiver):
+        """The allowance and consent are rechecked before spending the extra call."""
+        return (self.second_stt is not second_transcribe or independent_ready()) and (
+            waiver()
+            or sync_allowed(owner_id, item.duration_seconds, provider, lane='batch', path=DispatchPath.QUARANTINE)
+        )
+
     def _second_multilingual(
         self,
         item,
@@ -388,12 +399,7 @@ class QuarantineRecovery:
             return None
         measured = sum(span['end'] - span['start'] for span in empty.spans)
         try:
-            # The allowance and consent are rechecked before spending the extra call.
-            ready = self.second_stt is not second_transcribe or independent_ready()
-            if ready and (
-                waiver()
-                or sync_allowed(owner_id, item.duration_seconds, provider, lane='batch', path=DispatchPath.QUARANTINE)
-            ):
+            if self._second_allowed(item, owner_id, provider, waiver):
                 if not record_recognizer(
                     self.store, item.segment_id, token, 'recovery', provider, 'started', None, measured, claim=True
                 ):
@@ -413,7 +419,8 @@ class QuarantineRecovery:
                     may_send,
                 )
                 payload, outcome, word_count = recognizer_attempt(reply.result)
-                if may_send is not None and may_send.refusals:
+                if may_send is not None and may_send.refusals and not may_send.spent:
+                    # 'refused' says that nothing was sent, so this recognizer can still be asked.
                     payload, outcome, word_count = None, 'refused', None
         except (BatchPrivacyBlocked, ProjectionBlocked):
             raise
@@ -492,16 +499,21 @@ class QuarantineRecovery:
         settled = self.protocol.refuse_send(segment_id, token, self.clock(), refusal, started=started, spent=spent)
         return 'failed_held' if settled and refusal.outcome == DispatchRefusalReason.DELETED else 'held'
 
-    def _refused_attempt(self, segment_id, token, may_send):
+    def _refused_attempt(self, segment_id, token, may_send, *, answered=False):
         """How an attempt that the check stopped ends, or None. After a request that may cost money it fails like
-        any other, so nothing is paid twice: the unit is held with its audio, as after a denied allowance."""
+        any other, so nothing is paid twice: the unit is held with its audio, as after a denied allowance.
+        ``answered``: ``may_send`` is the second recognizer's, and the first answered or may have been paid. If the
+        second was not asked, the unit waits for it."""
         if not may_send.refusals:
             return None
         refusal = may_send.refusals[0]
         if may_send.spent and refusal.outcome != DispatchRefusalReason.DELETED:
             vendor_route_metrics.dispatch_blocked(refusal.outcome)
             return None
-        return self._refuse_send(segment_id, token, refusal, started=True, spent=may_send.spent)
+        ended = self._refuse_send(segment_id, token, refusal, started=True, spent=may_send.spent or answered)
+        if answered and ended == 'held':
+            SECOND_WAITS.labels('waiting').inc()
+        return ended
 
     def _refused_before_download(self, item, job):
         """``(refusal, decide_by_length)``. The declared time may be deleted while live audio follows the cut."""
@@ -619,6 +631,108 @@ class QuarantineRecovery:
             return b'', None, self._refuse_send(segment_id, token, refusal)
         return audio, may_send, None
 
+    def _resume_running(self, segment_id, token, job, item):
+        """What a pass does with an attempt that another one started: take its result, or wait. Never runs STT."""
+        recovered = self.artifacts.recover_result(item, token)
+        if recovered is not None:
+            uri, payload = recovered
+            outcome = result_outcome(payload)
+            measured = result_vad_evidence(payload)
+            floor_limit = speech_floor_limit_seconds(payload)
+            independent = payload.get('words_provider') == 'independent_empty_strict_vad'
+            if not held_result_allowed(
+                job, outcome, measured, independent=independent, floor_limit_seconds=floor_limit
+            ):
+                failure = {'stage': 'payload_validation', 'reason': 'invalid_payload'}
+                return (
+                    'failed_held'
+                    if self.protocol.settle(
+                        segment_id,
+                        token,
+                        self.clock(),
+                        failure=failure,
+                        measured_held_vad_speech_seconds=measured,
+                    )
+                    else 'held'
+                )
+            try:
+                return (
+                    'reconciled'
+                    if self.protocol.settle(
+                        segment_id,
+                        token,
+                        self.clock(),
+                        uri,
+                        outcome=outcome,
+                        measured_held_vad_speech_seconds=measured,
+                        independent_silence=independent,
+                        speech_floor_limit_seconds=floor_limit,
+                    )
+                    else 'held'
+                )
+            except ResultReservationUnavailable:
+                pass
+        # Receipts contain counts, not the transcript. Requeue once
+        # under a new token; the normal task path rechecks funding and
+        # privacy before another call. Never run STT in this scan.
+        if self.clock() - job['recovery']['started_at'] > MISSING_RESULT_DWELL_SECONDS:
+            if (
+                has_words_receipt(job['recovery'])
+                or has_speech_floor_intent(job['recovery'])
+                or first_answer(job['recovery'])
+            ):
+                retry = self.protocol.retry_missing_result(segment_id, token, self.clock())
+                if retry == 'awaits_second':
+                    SECOND_WAITS.labels('waiting').inc()
+                logger.warning('event=batch_recovery_missing_result outcome=%s', retry)
+                return 'held'
+            # No usable receipt: retain the existing bounded dwell.
+            failure = {'stage': 'provider', 'reason': 'abandoned_running'}
+            started_at = job['recovery']['started_at']
+            if self.protocol.settle(segment_id, token, self.clock(), failure=failure, started_at=started_at):
+                log_failure(failure)
+        return 'held'
+
+    def _keep_result(self, segment_id, token, item, payload, *, second_only):
+        """Store the words and settle the unit with them. ``second_only``: the first recognizer was asked earlier."""
+        # Storage/commit failures leave running intact: the deterministic
+        # encrypted object can be reconciled without repeating STT.
+        stage = 'persist'
+        try:
+            outcome = result_outcome(payload)
+            uri = self.artifacts.persist_recovery_result(item, payload, token)
+            stage = 'settle'
+            changed = self.protocol.settle(
+                segment_id,
+                token,
+                self.clock(),
+                uri,
+                outcome=outcome,
+                measured_held_vad_speech_seconds=result_vad_evidence(payload),
+                independent_silence=payload.get('words_provider') == 'independent_empty_strict_vad',
+                speech_floor_limit_seconds=speech_floor_limit_seconds(payload),
+            )
+            if changed and second_only:
+                SECOND_WAITS.labels('finished').inc()
+            if not changed:
+                log_result_held('quarantine', 'settle', reason='refused')
+            if changed and outcome == 'no_recoverable_speech':
+                log_terminal_empty()
+            if changed and outcome == 'silence':
+                record_fallback(
+                    component='stt_selection',
+                    from_mode='batch',
+                    to_mode='none',
+                    reason='other',
+                    outcome='recovered',
+                )
+            return 'recovered' if changed else 'result_held'
+        except BatchPrivacyBlocked:
+            raise
+        except Exception as error:
+            log_result_held('quarantine', stage, exception_type=type(error).__name__)
+            return 'result_held'
+
     def _recover_steps(self, segment_id, owner_id):
         try:
             job, policy = load_stage_policy(self.store, segment_id, 'recovery')
@@ -634,69 +748,19 @@ class QuarantineRecovery:
             item = WorkItem(**{field.name: job[field.name] for field in fields(WorkItem) if field.name in job})
             token = job['recovery']['token']
             if job['recovery_state'] == 'running':
-                recovered = self.artifacts.recover_result(item, token)
-                if recovered is not None:
-                    uri, payload = recovered
-                    outcome = result_outcome(payload)
-                    measured = result_vad_evidence(payload)
-                    floor_limit = speech_floor_limit_seconds(payload)
-                    independent = payload.get('words_provider') == 'independent_empty_strict_vad'
-                    if not held_result_allowed(
-                        job, outcome, measured, independent=independent, floor_limit_seconds=floor_limit
-                    ):
-                        failure = {'stage': 'payload_validation', 'reason': 'invalid_payload'}
-                        return (
-                            'failed_held'
-                            if self.protocol.settle(
-                                segment_id,
-                                token,
-                                self.clock(),
-                                failure=failure,
-                                measured_held_vad_speech_seconds=measured,
-                            )
-                            else 'held'
-                        )
-                    try:
-                        return (
-                            'reconciled'
-                            if self.protocol.settle(
-                                segment_id,
-                                token,
-                                self.clock(),
-                                uri,
-                                outcome=outcome,
-                                measured_held_vad_speech_seconds=measured,
-                                independent_silence=independent,
-                                speech_floor_limit_seconds=floor_limit,
-                            )
-                            else 'held'
-                        )
-                    except ResultReservationUnavailable:
-                        pass
-                # Receipts contain counts, not the transcript. Requeue once
-                # under a new token; the normal task path rechecks funding and
-                # privacy before another call. Never run STT in this scan.
-                if self.clock() - job['recovery']['started_at'] > MISSING_RESULT_DWELL_SECONDS:
-                    if has_words_receipt(job['recovery']) or has_speech_floor_intent(job['recovery']):
-                        retry = self.protocol.retry_missing_result(segment_id, token, self.clock())
-                        logger.warning('event=batch_recovery_missing_result outcome=%s', retry)
-                        return 'held'
-                    # No usable receipt: retain the existing bounded dwell.
-                    failure = {'stage': 'provider', 'reason': 'abandoned_running'}
-                    started_at = job['recovery']['started_at']
-                    if self.protocol.settle(segment_id, token, self.clock(), failure=failure, started_at=started_at):
-                        log_failure(failure)
-                return 'held'
+                return self._resume_running(segment_id, token, job, item)
             previous = self._previous_result(job, item, token)
             if previous is not None:
                 return previous
+            answer = job['recovery'].get(FIRST_ANSWER)  # Only the second recognizer is still to be asked.
             byok = admitted_as_byok(job)
             # One legacy waiver per pass: its decision counts once across every check below.
             waiver = LegacyWaiver(job, DispatchPath.QUARANTINE)
             if byok and not language_guarded(job):
                 record_decision(DispatchPath.QUARANTINE, True, DispatchReason.BYOK)
             disposition = (
-                language_guarded(job)
+                answer is not None
+                or language_guarded(job)
                 or empty_asr_disposition_enabled()
                 or (safety_net_enabled() and self.stt is transcribe)
             )
@@ -708,7 +772,7 @@ class QuarantineRecovery:
             ):
                 return 'held'
             audio, may_send, ended = self._fetch_wanted_audio(segment_id, token, item, job)
-            if ended is not None:
+            if may_send is None:
                 return ended
             duration = item.duration_seconds
             # The input-bound worker VAD is acoustic evidence for ordinary
@@ -721,7 +785,8 @@ class QuarantineRecovery:
                     _, duration, spans = inspect_audio(item, audio)
                     inspected_spans = spans
                     measured_vad = sum(span['end'] - span['start'] for span in spans)
-                    local_payload = local_close_payload(job, owner_id, duration, spans, measured_vad, worker)
+                    if answer is None:
+                        local_payload = local_close_payload(job, owner_id, duration, spans, measured_vad, worker)
                 except RecoveryFailure as error:
                     inspection_failure = error
             if (
@@ -755,7 +820,12 @@ class QuarantineRecovery:
             # new-admission guard is rolled back.
             # The worker's bound VAD receipt is the only evidence that may
             # locate recognized words when strict CPU VAD finds no speech.
-            multilingual = safety_net_enabled() or policy.speech_empty_multilingual or language_guarded(job)
+            multilingual = (
+                answer is not None or safety_net_enabled() or policy.speech_empty_multilingual or language_guarded(job)
+            )
+            second = 'soniox' if language_guarded(job) else SECOND_PROVIDER
+            if answer is not None and second and not self._second_allowed(item, owner_id, second, waiver):
+                return 'held'
             # Downloads/VAD/funding checks may have taken minutes. Recheck the
             # old upload immediately before minting the replacement's call.
             previous = self._previous_result(job, item, token)
@@ -775,7 +845,9 @@ class QuarantineRecovery:
                 return 'held'
             from database.batch_pipeline_projection_protocol import normalized_binding
 
-            if local_payload is None and inspection_failure is None:
+            if answer is not None:
+                SECOND_WAITS.labels('returned').inc()
+            elif local_payload is None and inspection_failure is None:
                 observe_silence_gate(job, measured_vad)  # Telemetry only.
                 record_fallback(
                     component='stt_selection',
@@ -788,6 +860,8 @@ class QuarantineRecovery:
             try:
                 if inspection_failure is not None:
                     raise inspection_failure
+                if answer is not None:
+                    raise saved_failure(answer, duration, inspected_spans)
                 with vendor_admission.attempt(None, dispatch_check=may_send):
                     payload = (
                         local_payload
@@ -857,6 +931,7 @@ class QuarantineRecovery:
             # Inspection failures and locally proven silence are not attempts.
             if (
                 multilingual
+                and answer is None
                 and self.stt is transcribe
                 and not language_guarded(job)
                 and inspection_failure is None
@@ -884,7 +959,7 @@ class QuarantineRecovery:
                 if provider_failure is not None:
                     duration, inspected_spans = provider_failure.duration, provider_failure.spans
                     measured_vad = sum(span['end'] - span['start'] for span in inspected_spans)
-                if language_guarded(job):
+                if language_guarded(job) and answer is None:
                     record_recognizer(
                         self.store,
                         segment_id,
@@ -899,11 +974,12 @@ class QuarantineRecovery:
             # Outside the handler: neither metering nor a second provider may chain the first.
             if empty is not None:
                 # A valid empty answer is still accepted, billed audio.
-                if first_empty or recognized_count:
+                if answer is None and (first_empty or recognized_count):
                     metered(record_accepted, owner_id, 'modulate', item.duration_seconds)
-                if first_empty and language_guarded(job):
+                if first_empty and answer is None and language_guarded(job):
                     record_recognizer(self.store, segment_id, token, 'recovery', 'modulate', 'empty', 0, measured_vad)
                 if failure and self._second_eligible(job, empty):
+                    ask_second = may_send.for_next(partial(record_sent, self.store, segment_id, token, second))
                     payload = yield from self._second_multilingual(
                         item,
                         owner_id,
@@ -915,9 +991,10 @@ class QuarantineRecovery:
                         first_empty=first_empty,
                         job=job,
                         waiver=waiver,
-                        may_send=may_send,
+                        may_send=ask_second,
                     )
-                    refused = self._refused_attempt(segment_id, token, may_send)
+                    answered = answer is not None or may_send.spent
+                    refused = self._refused_attempt(segment_id, token, ask_second, answered=answered)
                     if refused is not None:
                         return refused
                     if payload is not None:
@@ -933,44 +1010,12 @@ class QuarantineRecovery:
                 ):
                     return 'held'
                 log_failure(failure)
+                if answer is not None:
+                    SECOND_WAITS.labels('failed').inc()
                 return 'failed_held'
             if payload is None:
                 return 'held'
-            # Storage/commit failures leave running intact: the deterministic
-            # encrypted object can be reconciled without repeating STT.
-            stage = 'persist'
-            try:
-                outcome = result_outcome(payload)
-                uri = self.artifacts.persist_recovery_result(item, payload, token)
-                stage = 'settle'
-                changed = self.protocol.settle(
-                    segment_id,
-                    token,
-                    self.clock(),
-                    uri,
-                    outcome=outcome,
-                    measured_held_vad_speech_seconds=result_vad_evidence(payload),
-                    independent_silence=payload.get('words_provider') == 'independent_empty_strict_vad',
-                    speech_floor_limit_seconds=speech_floor_limit_seconds(payload),
-                )
-                if not changed:
-                    log_result_held('quarantine', 'settle', reason='refused')
-                if changed and outcome == 'no_recoverable_speech':
-                    log_terminal_empty()
-                if changed and outcome == 'silence':
-                    record_fallback(
-                        component='stt_selection',
-                        from_mode='batch',
-                        to_mode='none',
-                        reason='other',
-                        outcome='recovered',
-                    )
-                return 'recovered' if changed else 'result_held'
-            except BatchPrivacyBlocked:
-                raise
-            except Exception as error:
-                log_result_held('quarantine', stage, exception_type=type(error).__name__)
-                return 'result_held'
+            return self._keep_result(segment_id, token, item, payload, second_only=answer is not None)
         except BatchPrivacyBlocked as error:
             if error.reason in STRUCTURAL_REASONS:
                 vendor_route_metrics.dispatch_blocked(DispatchRefusalReason.UNAVAILABLE)

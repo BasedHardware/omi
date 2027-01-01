@@ -39,9 +39,30 @@ def record_recognizer(store, segment_id, token, intent, provider, outcome, words
             'outcome': outcome,
             'word_count': words,
             'vad_speech_seconds': measured,
+            **({'sent': False} if claim else {}),  # See record_sent.
         }
         job['measured_held_vad_speech_seconds'] = held_vad_census(job, measured)
         tx.put('jobs', segment_id, job)
         return True
 
     return store.run(commit)
+
+
+def record_sent(store, segment_id, token, provider):
+    """The billable request of a claimed recognizer leaves now. Without this mark it is certain that none left."""
+
+    def commit(tx):
+        job, _ = RecoveryStore(store).checked(tx, segment_id)
+        marker = job.get('recovery') or {}
+        receipt = (marker.get('recognizers') or {}).get(provider) or {}
+        if (
+            job.get('recovery_state') != 'running'
+            or marker.get('token') != token
+            or receipt.get('outcome') != 'started'
+        ):
+            raise ProjectionBlocked('recognizer intent lost')
+        if not receipt.get('sent'):
+            receipt['sent'] = True
+            tx.put('jobs', segment_id, job)
+
+    store.run(commit)

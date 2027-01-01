@@ -72,6 +72,32 @@ def has_words_receipt(marker):
     )
 
 
+# The first recognizer answered and the second has not been asked yet: kept on the marker while the unit waits.
+FIRST_ANSWER = 'first_answer'
+
+
+def first_answer(marker):
+    """The settled answer of the first recognizer, if it is certain that the second was never asked; else None.
+
+    A second that was refused, or claimed without its billable request leaving (``sent``), was not asked. Words of
+    the first alone are no such answer: its transcript may only be lost, see ``retry_missing_result``."""
+    receipts = marker.get('recognizers') or {}
+    first, second = receipts.get('modulate') or {}, receipts.get('soniox')
+    if marker.get('paid_state') or marker.get('paid_attempt'):
+        return None
+    if second is None:
+        return first if first.get('outcome') in {'empty', 'error'} else None
+    unasked = second.get('outcome') == 'refused' or (second.get('outcome') == 'started' and second.get('sent') is False)
+    return first if unasked and first.get('outcome') in {'empty', 'words', 'error'} else None
+
+
+def _await_second(job, answer):
+    """Give the running intent back with the first answer on it. Only the second recognizer is asked later."""
+    marker = {k: v for k, v in job['recovery'].items() if k not in {'provider', 'started_at', 'recognizers'}}
+    job['recovery'] = {**marker, FIRST_ANSWER: answer}
+    job['recovery_state'] = 'prepared'
+
+
 def has_speech_floor_intent(marker):
     """A token-bound no-vendor floor close, kept separate from paid words receipts."""
     intent = marker.get('no_vendor_call') if isinstance(marker, dict) else None
@@ -234,6 +260,7 @@ RECOVERY_ATTEMPT_KEYS = (
     'provider',
     'paid_attempt',
     'missing_result_history',
+    FIRST_ANSWER,
 )
 
 
@@ -676,6 +703,11 @@ class RecoveryStore(RecoveryFence):
                 }
             elif speech_floor_limit_seconds is not None:
                 raise ValueError('speech-floor limit requires its measured VAD evidence')
+            answer = job['recovery'].pop(FIRST_ANSWER, None)
+            if answer is not None:
+                if provider != 'modulate' or operator_paid_attempt or job['recovery'].get('no_vendor_call'):
+                    raise ValueError('an answered intent only asks the second recognizer')
+                job['recovery']['recognizers'] = {'modulate': answer}
             job['recovery']['provider'] = provider
             job['recovery']['started_at'] = now
             job.pop(CUT_FIELD, None)
@@ -689,7 +721,8 @@ class RecoveryStore(RecoveryFence):
 
     def refuse_send(self, segment_id, token, now, refusal, *, started, spent=False):
         """``started``: the caller won ``start``; else a running attempt is not its own. ``spent``: a request that may
-        cost money left, so the proof of it stays and only deleted audio can end here.
+        cost money left, so the proof of it stays. Such a unit is prepared again only with the first recognizer's
+        answer (``first_answer``), so that nobody is asked twice; else only deleted audio can end here.
 
         Deleted audio is held for good, so its recording goes on without it. (A card the store's own fence
         calls deleted never gets here: ``checked`` raises.) Any other piece is prepared again, unspent; one
@@ -705,7 +738,8 @@ class RecoveryStore(RecoveryFence):
                 or recovery.get('token') != token
             ):
                 return False
-            if spent and not deleted:
+            answer = first_answer(recovery) if spent else None
+            if spent and not deleted and answer is None:
                 raise ValueError('a spent intent is never prepared again')
             if not spent:
                 recovery = {k: v for k, v in recovery.items() if k not in {'provider', 'started_at', 'recognizers'}}
@@ -715,6 +749,8 @@ class RecoveryStore(RecoveryFence):
                 if batch_held_dead_letter_enabled():
                     job['held_deadline_at'] = now + HELD_DEAD_LETTER_SECONDS
                 recovery.update(settled_at=now, refusal={'reason': AUDIO_DELETED})
+            elif answer is not None:
+                _await_second(job, answer)
             else:
                 job['recovery_state'] = 'prepared'
             job.pop(CUT_FIELD, None)
@@ -746,7 +782,8 @@ class RecoveryStore(RecoveryFence):
         return self._run(commit)
 
     def retry_missing_result(self, segment_id, token, now):
-        """Requeue a paid words or no-vendor floor intent once; fence every old writer.
+        """Requeue a paid words or no-vendor floor intent once; fence every old writer. An intent whose second
+        recognizer was not asked yet waits for it again, as often as needed: the first answer stays (``first_answer``).
 
         Called only after an authorized artifact lookup found no result. This
         transaction rechecks custody, privacy, ownership, dwell and the receipt.
@@ -764,7 +801,7 @@ class RecoveryStore(RecoveryFence):
                 or job.get('recovery_state') != 'running'
                 or marker.get('token') != token
                 or now - marker.get('started_at', now) <= MISSING_RESULT_DWELL_SECONDS
-                or not (has_words_receipt(marker) or has_speech_floor_intent(marker))
+                or not (has_words_receipt(marker) or has_speech_floor_intent(marker) or first_answer(marker))
                 or job.get('result')
                 or existing
                 or job.get('token')
@@ -775,6 +812,12 @@ class RecoveryStore(RecoveryFence):
                 or job.get('terminal_disposition')
             ):
                 return 'held'
+            answer = first_answer(marker)
+            if answer is not None:
+                marker.update(token=next_token, prepared_at=now)
+                _await_second(job, answer)
+                tx.put('jobs', segment_id, job)
+                return 'awaits_second'
             retries = marker.get('missing_result_retries', 0)
             if type(retries) is not int or not 0 <= retries < MAX_MISSING_RESULT_RETRIES or marker.get('paid_state'):
                 # Preserve custody and the words evidence, but stop spending.
@@ -1044,8 +1087,10 @@ class RecoveryStore(RecoveryFence):
             ):
                 return False, 0
             # A receipt may arrive after the caller's artifact/read snapshot.
-            # Never let a stale abandon decision erase newly recorded words.
-            if failure == {'stage': 'provider', 'reason': 'abandoned_running'} and has_words_receipt(job['recovery']):
+            # Never let a stale abandon decision erase newly recorded words, or an answer the second is still owed for.
+            if failure == {'stage': 'provider', 'reason': 'abandoned_running'} and (
+                has_words_receipt(job['recovery']) or first_answer(job['recovery'])
+            ):
                 return False, 0
             census = held_vad_census(job, measured_held_vad_speech_seconds)
             floor_intent_matches = (

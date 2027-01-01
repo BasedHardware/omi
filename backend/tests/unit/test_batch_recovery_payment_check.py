@@ -101,6 +101,11 @@ def test_a_refusal_before_any_paid_request_leaves_the_intent_unspent(live, block
     assert world.posts == posts + [STT]
 
 
+def owes_the_second(job):
+    """The first vendor may have been paid, so the unit waits to ask only the second one."""
+    return job['recovery_state'] == 'prepared' and job['recovery'].get('first_answer', {}).get('outcome') == 'error'
+
+
 def turned_away(world, answer, fields):
     """One vendor answer (a status or a transport error), after which the marks change."""
 
@@ -119,17 +124,18 @@ MAYBE_PAID = [500, 503, httpx.ReadTimeout, httpx.RemoteProtocolError]
 
 @pytest.mark.parametrize('driver', ['async', 'sync'])
 @pytest.mark.parametrize('answer', UNPAID + MAYBE_PAID)
-def test_only_an_answer_that_costs_nothing_leaves_the_intent_unspent(live, blocked, answer, driver):
+def test_only_an_answer_that_costs_nothing_lets_the_first_vendor_be_asked_again(live, blocked, answer, driver):
     client, _, recovery, world = live
     fields = MARKS['broken_link'][0]
     world.on_modulate = turned_away(world, answer, fields)
     unpaid = answer in UNPAID
-    assert recover(recovery, driver) == ('held' if unpaid else 'failed_held')
-    assert set(world.posts) == {STT} and blocked == ['unavailable'] and unspent(row(client)) is unpaid
+    assert recover(recovery, driver) == 'held'
+    assert set(world.posts) == {STT} and set(blocked) == {'unavailable'}
+    assert unspent(row(client)) and owes_the_second(row(client)) is not unpaid
     del world.card['sync_merged_into']
     world.on_modulate, sent = lambda: None, len(world.posts)
-    assert recover(recovery, driver) == ('recovered' if unpaid else 'held')
-    assert world.posts[sent:] == ([STT] if unpaid else [])
+    assert recover(recovery, driver) == 'recovered'
+    assert world.posts[sent:] == ([STT] if unpaid else ['files', 'transcriptions'])
 
 
 @pytest.mark.parametrize('driver', ['async', 'sync'])
@@ -147,16 +153,19 @@ def test_a_refused_second_vendor_leaves_the_payment_as_the_first_one_did(
     else:
         world.on_modulate = lambda: httpx.Response(503, json={})
     world.on_create = turned_away(world, answer, fields)
-    assert recover(recovery, driver) == ('held' if unpaid else 'failed_held')
-    assert world.posts[-2:] == ['files', 'transcriptions'] and unspent(row(client)) is unpaid
+    # A second vendor that turned it away unbilled can still be asked. A lost connection ends the attempt.
+    waits = unpaid or answer == 429
+    assert recover(recovery, driver) == ('held' if waits else 'failed_held')
+    assert world.posts[-2:] == ['files', 'transcriptions'] and unspent(row(client)) is waits
+    assert not waits or owes_the_second(row(client)) is not unpaid
 
 
 def test_a_paid_attempt_stays_paid_when_a_later_free_request_was_the_last(live, blocked):
     client, _, recovery, world = live
     world.on_modulate = lambda: httpx.Response(503, json={})
     world.on_files = lambda: world.card.update(MARKS['broken_link'][0])
-    assert recover(recovery) == 'failed_held'
-    assert world.posts[-1] == 'files' and row(client)['recovery']['started_at']
+    assert recover(recovery) == 'held'
+    assert world.posts[-1] == 'files' and owes_the_second(row(client))
 
 
 def test_a_check_that_keeps_no_payment_reads_an_unbilled_answer_as_any_other():
