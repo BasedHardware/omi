@@ -361,7 +361,7 @@ async def test_two_concurrent_reconciles_publish_one_copy(strict, monkeypatch):
 
     async def blocking(pool, fn, *args, **kwargs):
         if fn is store.clear_terminal_pending:
-            return None
+            return None, None
         if fn is original_load:
             entered.set()
             await resume.wait()

@@ -18,7 +18,7 @@ setup or cleanup fails or reclamation is disabled. See the [change note](changes
 
 Python `FIRESTORE_READ_LEVERS` default to 100. Use 0 to revert. Only when `conversation_day_list_cursor` echoes `X-Omi-Day-Cursor: 1` can the client resume via `X-Omi-Next-Cursor`. Send cumulative offset for fallback. Off ignores cursors. Home unchanged.
 Commit checks each joining recording’s deletion marker. [Rules](changes/2026-12-26-builder-reads-the-deletion-marker.md).
-`conversation_reconcile_snapshot_reuse` lets the first `lean_builder_pass` load reuse pending snapshots of linked sources. Retries read fresh. Commit checks lease, revisions and tombstones. [Checks](changes/2026-12-19-firestore-origin-reads.md).
+`conversation_reconcile_snapshot_reuse` lets the first live builder load reuse pending snapshots of linked sources. Retries read fresh. Commit checks lease, revisions and tombstones. [Checks](changes/2026-12-19-firestore-origin-reads.md).
 
 Exports omit deleted spans, require claims for pending sources and set `export_complete: false` for unknown bounds. [Rules](changes/2026-12-23-interval-disclosure.md).
 [Apps](changes/2026-12-24-app-reads-deleted-pieces.md), [MCP and the developer API](changes/2026-12-25-mcp-developer-deleted-pieces.md) read only retained intervals.

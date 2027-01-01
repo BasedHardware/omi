@@ -51,7 +51,6 @@ STAGE_QUEUES_FLAG_KEY = 'stage_queues'
 FRESH_CLASS_FOR_NEW_AUDIO_FLAG_KEY = 'fresh_class_for_new_audio'
 OUTLINE_KEEP_STORED_FLAG_KEY = 'outline_keep_stored'
 LATE_ROLLOVER_UPLOAD_FLAG_KEY = 'late_rollover_upload'
-LEAN_BUILDER_PASS_FLAG_KEY = 'lean_builder_pass'
 OUTLINE_CONTEXT_ON_DEMAND_FLAG_KEY = 'outline_context_on_demand'
 TOMBSTONE_CHECK_WRITTEN_ROWS_FLAG_KEY = 'tombstone_check_written_rows'
 GPU_PAST_HELD_HEAD_FLAG_KEY = 'gpu_past_held_head'
@@ -295,19 +294,6 @@ EXPERIMENTS = {
         'Accept audio over an hour old that the phone still sends under the first session of a recording that silence '
         'has split (utils/batch_pipeline/late_rollover.py), for accounts in Go custody. Only what no conversation holds '
         'is transcribed, into a conversation of its own. Off, the upload is refused as before, with no added read.'
-    ),
-    LEAN_BUILDER_PASS_FLAG_KEY: (
-        'The live builder pass (utils/conversations/v3/service.py reconcile, not on-open, not backfill) reads and '
-        'writes its own bookkeeping less often. It stores the same conversations: every change is to how the pass '
-        'fetches documents or keeps its lease, never to what it plans or commits. (1) The back-off state is read '
-        'inside the transaction that takes the builder lease, and that copy of the lease document serves the load, '
-        'instead of two more reads of it. (2) The lease is renewed only once a third of its 240 s has passed, '
-        'instead of before every stretch and before the commit; the commit and every other lease-fenced write '
-        'still check the token and the expiry. (3) The pending recording rows the terminal-marker scan read seed '
-        'the load instead of the same query run again, and with no terminal marker on that page the fenced clear '
-        'transaction (a read of the lease and of the deletion marker) is not run. (4) Source recording rows of a '
-        'closure round and planned ids outside the closure are fetched in batched reads instead of one read each. '
-        'Off, the pass is unchanged.'
     ),
     OUTLINE_CONTEXT_ON_DEMAND_FLAG_KEY: (
         'The outline step reads the account background for its prompt (profile, bound people, the day\'s earlier '

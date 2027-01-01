@@ -17,7 +17,6 @@ import pytest
 import yaml
 from starlette.requests import Request
 
-from config import reliability_experiments
 from database import conversations_v3 as store
 from database import conversations_v3_leases as leases
 from database import redis_db
@@ -119,6 +118,10 @@ def claims(*answers):
     return claim
 
 
+def token_claimed(token):
+    return end_priority.GOT if token is not None else None
+
+
 def test_which_passes_carry_an_end_and_which_step_aside():
     assert end_priority.carries_end(handoff.USER, on_open=False, derive=False)
     assert not end_priority.carries_end(handoff.BACKGROUND, on_open=False, derive=False)
@@ -146,7 +149,7 @@ async def test_the_wait_claims_every_second_behind_the_key_and_ends_with_the_loc
         return 'token' if len(seen) == 3 else None
 
     before, seconds = waits('got'), waited_seconds('got')
-    token = await end_priority.wait_for_lock(UID, claim, None, ended=end_priority.claim_ended)
+    token = await end_priority.wait_for_lock(UID, claim, None, ended=token_claimed)
 
     assert token == 'token'
     assert steps == [1.0, 1.0, 1.0]
@@ -186,7 +189,7 @@ async def test_slow_claims_use_up_the_same_eight_seconds(redis, steps, monkeypat
         return None
 
     slow_claim.made = 0
-    await end_priority.wait_for_lock(UID, slow_claim, None, ended=end_priority.claim_ended)
+    await end_priority.wait_for_lock(UID, slow_claim, None, ended=token_claimed)
     assert slow_claim.made == 3 and now[0] - 100.0 == pytest.approx(8.0)
 
 
@@ -196,7 +199,7 @@ async def test_a_redis_fault_leaves_the_end_waiting_without_the_key(steps, monke
     monkeypatch.setattr(redis_db, 'r', broken)
     claim = claims(None, None, 'token')
 
-    assert await end_priority.wait_for_lock(UID, claim, None, ended=end_priority.claim_ended) == 'token'
+    assert await end_priority.wait_for_lock(UID, claim, None, ended=token_claimed) == 'token'
     # Each bounded step may announce again; cleanup also covers a write whose response was lost.
     assert broken.calls == 4 and len(claim.made) == 3
 
@@ -208,7 +211,7 @@ async def test_the_lock_a_wait_took_is_handed_over_even_when_the_key_cannot_be_r
 
     monkeypatch.setattr(end_priority, 'submit_with_context', saturated)
     # Between the claim that took the lock and the pass's own release guard nothing may fail or suspend.
-    assert await end_priority.wait_for_lock(UID, claims(None, 'token'), None, ended=end_priority.claim_ended) == 'token'
+    assert await end_priority.wait_for_lock(UID, claims(None, 'token'), None, ended=token_claimed) == 'token'
     assert 0 < redis.ttl(end_priority.mark_key(UID)) <= end_priority.MARK_SECONDS  # it lapses by itself
 
 
@@ -227,7 +230,7 @@ async def test_a_spent_pass_budget_stops_the_wait_and_removes_the_key(redis, ste
     monkeypatch.setattr(pass_budget, 'checkpoint', spent)
     before = waits('stopped')
     with pytest.raises(pass_budget.PassBudgetSpent):
-        await end_priority.wait_for_lock(UID, claims(None), None, ended=end_priority.claim_ended)
+        await end_priority.wait_for_lock(UID, claims(None), None, ended=token_claimed)
     assert redis.exists(end_priority.mark_key(UID)) == 0 and steps == []
     assert waits('stopped') == before + 1
 
@@ -245,10 +248,10 @@ async def test_a_backoff_refusal_met_while_waiting_ends_the_wait(redis, steps):
 async def test_the_first_claim_is_counted_and_waits_only_for_a_held_lock(redis, steps):
     free = waits('free')
     claim = claims('token')
-    assert await end_priority.first_claim(UID, True, claim, ended=end_priority.claim_ended) == 'token'
+    assert await end_priority.first_claim(UID, True, claim, ended=token_claimed) == 'token'
     assert len(claim.made) == 1 and waits('free') == free + 1 and steps == []
     claim = claims(None, 'late-token')
-    assert await end_priority.first_claim(UID, True, claim, ended=end_priority.claim_ended) == 'late-token'
+    assert await end_priority.first_claim(UID, True, claim, ended=token_claimed) == 'late-token'
     assert steps == [1.0] and len(claim.made) == 2
 
 
@@ -258,7 +261,7 @@ async def test_a_pass_that_carries_no_end_gets_its_one_claim_and_no_measurement(
     counted = {outcome: waits(outcome) for outcome in ('free', 'got', 'gave_up', 'stopped')}
     for answer in ('token', None):
         claim = claims(answer)
-        assert await end_priority.first_claim(UID, False, claim, ended=end_priority.claim_ended) is answer
+        assert await end_priority.first_claim(UID, False, claim, ended=token_claimed) is answer
         assert len(claim.made) == 1
     assert counted == {outcome: waits(outcome) for outcome in counted} and steps == []
 
@@ -371,15 +374,18 @@ def account(builder, monkeypatch, steps):  # noqa: F811
     return committed, prompts, stored, released, wakes
 
 
+HELD = (None, {'token': 'other'}, None)
+
+
 def lock_held_then_free(monkeypatch, held_claims):
-    answers = [None] * held_claims + ['token']
+    answers = [HELD] * held_claims + [('token', {}, None)]
     made = []
 
-    def acquire(uid, key, promote_llm=False):
+    def acquire(uid, key, gate=None):
         made.append(key)
         return answers.pop(0) if len(answers) > 1 else answers[0]
 
-    monkeypatch.setattr(leases, 'acquire', acquire)
+    monkeypatch.setattr(leases, 'acquire_observed', acquire)
     return made
 
 
@@ -398,7 +404,7 @@ async def test_the_end_waits_for_the_lock_and_then_runs_its_pass(account, redis,
 @pytest.mark.asyncio
 async def test_a_wait_that_runs_out_answers_busy_as_before(account, redis, steps, monkeypatch):
     committed, _, _, _, _ = account
-    monkeypatch.setattr(leases, 'acquire', lambda *a, promote_llm=False: None)
+    monkeypatch.setattr(leases, 'acquire_observed', lambda *a, gate=None: HELD)
     gave_up, busy_passes = waits('gave_up'), metrics.RECONCILES.labels('busy')._value.get()
 
     assert await service.reconcile(UID, lane=handoff.USER) == 'busy'
@@ -409,7 +415,7 @@ async def test_a_wait_that_runs_out_answers_busy_as_before(account, redis, steps
 
 @pytest.mark.asyncio
 async def test_only_the_first_pass_of_a_delivery_waits(account, redis, steps, monkeypatch):
-    monkeypatch.setattr(leases, 'acquire', lambda *a, promote_llm=False: None)
+    monkeypatch.setattr(leases, 'acquire_observed', lambda *a, gate=None: HELD)
     assert await service.reconcile(UID, lane=handoff.USER, _pass=1) == 'busy'
     assert await service.reconcile(UID, lane=handoff.USER, _seed_ceiling=(1, 1, 2)) == 'busy'
     assert steps == []
@@ -417,24 +423,10 @@ async def test_only_the_first_pass_of_a_delivery_waits(account, redis, steps, mo
 
 @pytest.mark.asyncio
 async def test_passes_that_carry_no_end_do_not_wait(account, redis, steps, monkeypatch):
-    monkeypatch.setattr(leases, 'acquire', lambda *a, promote_llm=False: None)
+    monkeypatch.setattr(leases, 'acquire_observed', lambda *a, gate=None: HELD)
     assert await service.reconcile(UID, background=True) == 'busy'
     assert await service.reconcile(UID) == 'busy'
     assert steps == [] and redis.exists(end_priority.mark_key(UID)) == 0
-
-
-@pytest.mark.asyncio
-async def test_the_lean_pass_waits_through_its_own_claim(account, redis, steps, monkeypatch):
-    committed, _, _, _, _ = account
-    monkeypatch.setenv(reliability_experiments.ENV, 'lean_builder_pass')
-    answers = [(None, {'token': 'other'}, None), (None, {'token': 'other'}, None), ('token', {}, None)]
-    monkeypatch.setattr(leases, 'acquire_observed', lambda uid, key, gate=None: answers.pop(0))
-    page = store.PendingPage([], True)
-    monkeypatch.setattr(store, 'clear_terminal_pending', lambda uid, token, lease_row=None: (None, page))
-    monkeypatch.setattr(store, 'adoptable', lambda *a, **kw: {})
-
-    assert await service.reconcile(UID, lane=handoff.USER) == 'committed'
-    assert steps == [1.0, 1.0] and len(committed) == 1 and answers == []
 
 
 @pytest.mark.asyncio
@@ -611,7 +603,7 @@ async def test_lost_announce_response_recovers_and_cleans_its_waiter(redis, step
         return len(marks) > 1
 
     monkeypatch.setattr(end_priority, 'announce', lose_first_response)
-    assert await end_priority.wait_for_lock(UID, claims(None, 'token'), None, ended=end_priority.claim_ended) == 'token'
+    assert await end_priority.wait_for_lock(UID, claims(None, 'token'), None, ended=token_claimed) == 'token'
     assert len(marks) == 2 and marks[0] == marks[1]
     assert redis.exists(end_priority.mark_key(UID)) == 0
 

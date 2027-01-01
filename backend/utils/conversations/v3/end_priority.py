@@ -151,11 +151,6 @@ async def before_model_call(watch: Watch | None) -> None:
         raise Conflict(YIELD_REASON)
 
 
-def claim_ended(token):
-    """``leases.acquire``: the lock token, or None while another pass holds the lock."""
-    return GOT if token is not None else None
-
-
 def observed_claim_ended(answer):
     """``leases.acquire_observed``: the lock, a refusal its gate made (the owner is backing off), or held."""
     token, _, refusal = answer

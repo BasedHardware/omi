@@ -1244,11 +1244,11 @@ class PendingPage:
         return self.snapshots[:count] if self.complete or len(self.snapshots) >= count else None
 
 
-def clear_terminal_pending(uid, token, *, lease_row=None, firestore_client=None):
-    """Clear terminal markers and return the page limit to use for the remaining backlog.
+def clear_terminal_pending(uid, token, *, lease_row, firestore_client=None):
+    """Clear terminal markers and return ``(page limit, PendingPage)``: the limit to use for the remaining
+    backlog and the pending page this scan read.
 
-    ``lease_row`` (experiment lean_builder_pass) is the lease document the pass's own claim just wrote. With
-    it the answer is ``(page limit, PendingPage)``, the pending page this scan read. And with no terminal
+    ``lease_row`` is the lease document the pass's own claim just wrote. With no terminal
     marker on that page there is nothing to clear, so the fenced transaction (a read of the lease and of the
     deletion marker) is not run: the limit comes from ``lease_row``, and the projection commit still checks
     the lease and the deletion marker in its own transaction before it writes."""
@@ -1259,7 +1259,7 @@ def clear_terminal_pending(uid, token, *, lease_row=None, firestore_client=None)
     page = list(_oldest_pending(coll, TERMINAL_PENDING_SCAN_LIMIT).stream())
     candidates = {doc.id: doc.update_time for doc in page if _is_discarded_or_deleted(doc.to_dict() or {})}
     complete = len(page) < TERMINAL_PENDING_SCAN_LIMIT
-    if lease_row is not None and not candidates:
+    if not candidates:
         remembered = lease_row.get('v3_bounded_pending_limit')
         return (remembered if remembered in (1, 8) and len(page) >= remembered else None), PendingPage(page, complete)
     cleared: set[str] = set()
@@ -1300,8 +1300,6 @@ def clear_terminal_pending(uid, token, *, lease_row=None, firestore_client=None)
         return remembered if remembered in (1, 8) and len(page) - len(matching) >= remembered else None
 
     remembered = run_preloaded_transaction_with_contention_retry(client, clear)
-    if lease_row is None:
-        return remembered
     return remembered, PendingPage([doc for doc in page if doc.id not in cleared], complete)
 
 
@@ -1632,7 +1630,7 @@ def load(
 ):
     """Load the pass's recording rows, the conversations they feed and the stored outlines.
 
-    ``lease_state``, ``pending_page`` and ``batch_gets`` are experiment lean_builder_pass: the builder lease
+    ``lease_state``, ``pending_page`` and ``batch_gets`` come from the live builder pass: the builder lease
     document and the pending page this pass already read are used instead of reading them again, and the
     source rows of a closure round are fetched in one batched read instead of one read each. All three
     change how the same documents are fetched, never which."""

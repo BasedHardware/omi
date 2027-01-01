@@ -42,6 +42,17 @@ def source(cid='r', **updates):
     }
 
 
+def free_claim(row=None):
+    """``leases.acquire_observed`` for a free lease whose document is ``row`` (a dict, or a call that reads it)."""
+
+    def observed(uid, key, gate=None):
+        found = row() if callable(row) else row or {}
+        refusal = gate(found)
+        return None if refusal else 'token', found, refusal
+
+    return observed
+
+
 @pytest.fixture
 def builder(monkeypatch):
     committed, messages = [], []
@@ -54,14 +65,15 @@ def builder(monkeypatch):
 
     monkeypatch.setattr(service, 'run_blocking', blocking)
     monkeypatch.setattr(leases, 'acquire', lambda *a, promote_llm=False: 'token')
+    monkeypatch.setattr(leases, 'acquire_observed', free_claim())
     monkeypatch.setattr(leases, 'renew', lambda *a: None)
     monkeypatch.setattr(leases, 'release', lambda *a: None)
     monkeypatch.setattr(store, 'outline_attempt', lambda *a, **kw: True)
     monkeypatch.setattr(store, 'save_outline', lambda *a, **kw: None)
-    monkeypatch.setattr(store, 'adoptable', lambda *a: {})
+    monkeypatch.setattr(store, 'adoptable', lambda *a, **kw: {})
     monkeypatch.setattr(store, 'merge_donors_have_tasks', lambda *a, **kw: False)
     monkeypatch.setattr(store, 'backoff_state', lambda *a: (None, None))
-    monkeypatch.setattr(store, 'clear_terminal_pending', lambda *a: None)
+    monkeypatch.setattr(store, 'clear_terminal_pending', lambda *a, **kw: (None, None))
     monkeypatch.setattr(service, '_commit', lambda *a, **kw: committed.append(a))
     monkeypatch.setattr(service, 'has_pending', lambda *a: False)
     monkeypatch.setattr(service, 'enqueue', lambda *a, **kw: None)
@@ -504,7 +516,7 @@ class MemoryQuery:
             id=self.path.rsplit('/', 1)[-1],
             exists=data is not None,
             update_time=1,
-            reference=SimpleNamespace(path=self.path.lstrip('/')),
+            reference=SimpleNamespace(id=self.path.rsplit('/', 1)[-1], path=self.path.lstrip('/')),
             to_dict=lambda: deepcopy(data),
         )
 

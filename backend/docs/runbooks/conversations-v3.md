@@ -88,9 +88,9 @@ Set `CONVERSATIONS_V3_PASS_BUDGET=off` on backend-sync to roll back the pass bud
 
 ## Fewer database requests per pass
 
-Three per-account experiments (Omi flag store rules, default off) make the live builder pass read and write
-less without changing what it plans: `lean_builder_pass` (lease bookkeeping, pending rows read once, batched
-reads), `outline_context_on_demand` (the outline prompt's account background is read only when the model is
+The live builder pass reads the back-off state inside its lease claim, renews the lease by age, reads the
+pending rows once and batches its source reads. Two per-account experiments (Omi flag store rules, default
+off) make it read less without changing what it plans: `outline_context_on_demand` (the outline prompt's account background is read only when the model is
 asked) and `tombstone_check_written_rows` (the commit looks up tombstones only for rows it writes, and for
 absorbed, retired and settled rows as before; a planned row it leaves unwritten is no longer looked up).
 Design, the two declared differences in outcome and the evidence:

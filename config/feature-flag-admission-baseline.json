@@ -460,7 +460,6 @@
   "home-empty-listening-hint": "rollout",
   "home-sample-conversation": "rollout",
   "instant_live_text": "rollout",
-  "lean_builder_pass": "rollout",
   "live_words_cascade": "rollout",
   "maintenance_notice": "config_switch",
   "manual_end_landing_wake": "rollout",

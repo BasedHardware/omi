@@ -478,7 +478,7 @@ async def _derive_outline(
 
 
 async def _renew_lease(uid, key, token, clock=None):
-    """Renew the pass's lease. ``clock`` (experiment lean_builder_pass) holds when the pass last took or
+    """Renew the pass's lease. ``clock`` (the live builder only) holds when the pass last took or
     renewed it: the renewal is then skipped until a third of the lease's life has passed, the cadence the
     keeper of a paid call uses. Every lease-fenced write still checks the token and the expiry itself."""
     if clock is not None and time.monotonic() - clock[0] < leases.LEASE_SECONDS / 3:
@@ -516,7 +516,7 @@ def _within(options, ceiling):
 
 
 async def _load_live_batch(
-    uid, token, parked, unlocked_page=None, seed_ceiling=None, sibling_reads=None, lease_row=None, clock=None, **load
+    uid, token, parked, unlocked_page=None, seed_ceiling=None, sibling_reads=None, *, lease_row, clock=None, **load
 ):
     """Reduce pending seeds without clipping any selected source's ownership closure.
 
@@ -524,21 +524,17 @@ async def _load_live_batch(
     that (pending, unlocked, total) ceiling run. Every attempt shares the pass's ``sibling_reads`` and ``load``
     (``store.load`` options: the settlement clock).
 
-    ``lease_row`` and ``clock`` are experiment lean_builder_pass: the lease document the pass's own claim
-    wrote, and when it was taken. With them the first load reuses that document and the pending page the
+    ``lease_row`` and ``clock`` are the lease document the pass's own claim
+    wrote, and when it was taken. The first load reuses that document and the pending page the
     terminal scan read, and fetches closure sources in batched reads."""
     sibling_reads = sibling_reads or SiblingReads()
     marked = parked in store.BOUNDED_RETRY_REASONS
     if marked:
         # Spend a legacy park's one early attempt under this lease before any paid work.
         await run_blocking(db_executor, store.mark_bounded_attempt, uid, token)
-    pending_page = None
-    if lease_row is not None:
-        remembered, pending_page = await run_blocking(
-            db_executor, store.clear_terminal_pending, uid, token, lease_row=lease_row
-        )
-    else:
-        remembered = await run_blocking(db_executor, store.clear_terminal_pending, uid, token)
+    remembered, pending_page = await run_blocking(
+        db_executor, store.clear_terminal_pending, uid, token, lease_row=lease_row
+    )
     budget_reasons = {'v3_derived_budget', 'v3_source_closure_budget'}
     sizes = (32, 8, 1)
     if parked == 'document_too_large' or remembered == 1:
@@ -563,14 +559,16 @@ async def _load_live_batch(
     head, bare = None, False
     for index, options in enumerate(attempts):
         try:
-            extra: dict[str, Any] = {**load, **({'unlocked_page': unlocked_page} if unlocked_page is not None else {})}
-            if lease_row is not None:
-                extra['batch_gets'] = True
-                if not index:
-                    # Only the first attempt: a retry down the ladder reads the pending page and the lease anew.
-                    extra['pending_page'] = pending_page
-                    if not marked:
-                        extra['lease_state'] = lease_row
+            extra: dict[str, Any] = {
+                **load,
+                **({'unlocked_page': unlocked_page} if unlocked_page is not None else {}),
+                'batch_gets': True,
+            }
+            if not index:
+                # Only the first attempt: a retry down the ladder reads the pending page and the lease anew.
+                extra['pending_page'] = pending_page
+                if not marked:
+                    extra['lease_state'] = lease_row
             result = await run_blocking(
                 db_executor, store.load, uid, **options, **extra, lease_token=token, sibling_reads=sibling_reads
             )
@@ -2043,17 +2041,15 @@ async def reconcile(
     recordings = {}  # A failed load may leave no speech witness.
     moved = set()
     deferred: dict[str, datetime] = {}
-    # Experiment lean_builder_pass (the live builder only): the same pass with fewer database round trips.
-    # The back-off state is read inside the lease claim, that claim's copy of the lease document serves the
-    # load, and the lease is renewed by age instead of before every stretch and the commit.
-    lean = False
+    # The live builder reads the back-off state inside the lease claim, that claim's copy of the lease document
+    # serves the load, and the lease is renewed by age instead of before every stretch and the commit.
+    live_builder = not on_open and not derive
     lease_row = clock = token = None
     # One held-sibling read allowance for the whole pass: every load attempt and its batch-cap retry share it.
     sibling_reads = _sibling_reads or SiblingReads()
     settlement_unscheduled = False
-    if not on_open and not derive:
+    if live_builder:
         await reliability_experiments.warm(uid)
-        lean = reliability_experiments.enabled(reliability_experiments.LEAN_BUILDER_PASS_FLAG_KEY, uid)
     # end_priority.py: the first pass of a user End's task waits for a held
     # lock, and a background pass steps aside for a waiting End before an outline model call.
     ends_first, end_watch = end_priority.roles(
@@ -2065,10 +2061,11 @@ async def reconcile(
         internal_end=internal_end,
         first_pass=not _pass and _seed_ceiling is None,
     )
-    if lean:
+    if live_builder:
 
         def backoff_gate(row):
-            # As below: a batch-cap retry (_seed_ceiling) is already past this gate.
+            # A batch-cap retry (_seed_ceiling) belongs to a pass that already got past this gate. Its own early attempt
+            # (mark_bounded_attempt) may have restored a park's future backoff, which must not stop the smaller load.
             until = store.backoff_of(row)[0]
             return 'backoff' if _seed_ceiling is None and until and until > datetime.now(timezone.utc) else None
 
@@ -2086,20 +2083,11 @@ async def reconcile(
         parked = lease_row.get('v3_blocked_reason')
         if refused:
             metrics.RECONCILES.labels('backoff').inc()
-            with suspend_committed_write_count():
-                await _drain_blocked(uid, parked, lane)
-            return 'backoff'
-        clock = [time.monotonic()]
-    elif not on_open and not derive:
-        backoff, parked = await run_blocking(db_executor, store.backoff_state, uid)
-        # A batch-cap retry (_seed_ceiling) belongs to a pass that already got past this gate. Its own early attempt
-        # (mark_bounded_attempt) may have restored a park's future backoff, which must not stop the smaller load.
-        if _seed_ceiling is None and backoff and backoff > datetime.now(timezone.utc):
-            metrics.RECONCILES.labels('backoff').inc()
             # Rows earlier passes committed still owe notes while the builder is parked.
             with suspend_committed_write_count():
                 await _drain_blocked(uid, parked, lane)
             return 'backoff'
+        clock = [time.monotonic()]
     first_open_gating = v3_summary_first_open_gating_enabled()
     flex_enabled = background_outline_flex_enabled()
     if outline_retry and not flex_enabled:
@@ -2112,14 +2100,9 @@ async def reconcile(
     )
     promote_outline = on_open and promote_llm and flex_enabled and not derive
     promote = {'promote_llm': True} if promote_outline and not outline_retry else {}
-    if not lean:
+    if not live_builder:
         try:
-            token = await end_priority.first_claim(
-                uid,
-                ends_first,
-                lambda: run_blocking(db_executor, leases.acquire, uid, key, **promote),
-                ended=end_priority.claim_ended,
-            )
+            token = await run_blocking(db_executor, leases.acquire, uid, key, **promote)
         except Conflict as error:
             if str(error) != 'account_deletion':
                 raise
@@ -2178,12 +2161,14 @@ async def reconcile(
                 unlocked_page,
                 _seed_ceiling,
                 sibling_reads,
-                **{**settle_clock, **({'lease_row': lease_row, 'clock': clock} if lean else {})},
+                lease_row=lease_row,
+                clock=clock,
+                **settle_clock,
             )
         else:
-            reuse: dict[str, Any] = {**settle_clock, **({'lease_state': lease_row, 'batch_gets': True} if lean else {})}
+            reuse: dict[str, Any] = {**settle_clock}
             if not on_open:
-                reuse['interval_page'] = interval_page
+                reuse.update(lease_state=lease_row, batch_gets=True, interval_page=interval_page)
             recordings, existing, cached = await run_blocking(
                 db_executor,
                 store.load,
@@ -2327,7 +2312,7 @@ async def reconcile(
             end_watch=end_watch,
             derive=derive,
             existing=existing,
-            **({'clock': clock} if lean else {}),
+            **({'clock': clock} if live_builder else {}),
             recordings=recordings,
             quarantine_anchor=quarantine_anchor,
         )
@@ -2378,7 +2363,7 @@ async def reconcile(
         # A planned id stored outside the loaded closure is adopted as its prior, never overwritten (adoption.py).
         # Backfill never adopts: its rows are stamped backfilled and must not move a live conversation.
         if not derive:
-            batched = {'batched': True} if lean else {}
+            batched = {'batched': True} if live_builder else {}
             read = partial(run_blocking, db_executor, store.adoptable, uid, **batched)
             rows, adopt_rounds = await adoption.adopt(rows, existing, read, plan)
         if not (derive or on_open):
