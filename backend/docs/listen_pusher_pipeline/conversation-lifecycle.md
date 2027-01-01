@@ -9,7 +9,8 @@ Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 `manual_merge_unavailable` and no `Retry-After`. Leave both cards in place. True reopens admission.
 Admitted jobs, recovery, automatic merges, privacy deletion and the audio purge pause are independent.
 
-Listen and Pusher register independent writers before buffering linked originals. Audio checks stay unchanged until
+Manual merge [checks bridge audio receipts](changes/2027-01-01-bridge-audio-before-merge.md) at admission and transfer.
+Listen and Pusher register independent writers before buffering linked originals. Their separate wait starts once
 [Release verifies writer exits and settled uploads](changes/2026-12-23-listen-merge-writers.md).
 [Speech checks](changes/2026-12-31-manual-merge-speech.md) run at admission, fetch and correction transfer.
 Mixed cards extend recording claims only with verified ordinary windows.

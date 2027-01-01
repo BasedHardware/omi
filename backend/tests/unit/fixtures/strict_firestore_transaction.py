@@ -589,6 +589,18 @@ class StrictFirestoreDocument:
                 ],
                 # session_audio_purge_jobs.split_sources: the same, and what earlier merges passed on.
                 ['deleted', 'sync_merged_into', 'unresolved_source_ids'],
+                ['deleted', 'sync_merged_into'],
+                [
+                    'deleted',
+                    'sync_merged_into',
+                    'sync_content_revision',
+                    'sync_bridge_cleaned_revision',
+                    'sync_bridge_audio_target',
+                    'sync_batch_session_id',
+                    'merge_job_id',
+                    'transcript_corrections_moved_to',
+                    'smart_merge.role',
+                ],
                 # merged_sources.claim: where a listed merge source now belongs, and which recordings' use it proves.
                 [
                     'claims',
@@ -622,6 +634,10 @@ class StrictFirestoreDocument:
             data = _field_mask(data, field_paths)
         snapshot = StrictFirestoreSnapshot(data)
         snapshot.reference = self
+        if data is not None and field_paths and 'sync_bridge_audio_target' in field_paths:
+            # Bridge checkpoints can clear and restore identical data between two reads.
+            updates = sum(path == self.path for tx in self._database.transactions for path, _ in tx.updates)
+            snapshot.update_time = datetime(2026, 1, 1, tzinfo=timezone.utc) + timedelta(microseconds=updates)
         return snapshot
 
     def create(self, data: dict[str, Any]) -> None:
@@ -1111,6 +1127,9 @@ class StrictFirestoreTransaction:
         # Emulator proof: test_conversation_terminal_family_firestore.py covers
         # nested updates, quoted keys, and replacement of non-map ancestors.
         for key, value in payload.items():
+            if key == 'sync_merged_from' and isinstance(value, ArrayUnion):
+                row = self._database.rows[ref.path]
+                value = list(dict.fromkeys([*row.get(key, []), *value.values]))
             parts = FieldPath.from_api_repr(key).parts
             parent = self._database.rows[ref.path]
             for part in parts[:-1]:

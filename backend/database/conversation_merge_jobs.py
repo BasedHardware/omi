@@ -31,6 +31,7 @@ from database import (
     raw_live_routes,
 )
 from database.conversation_merge_policy import TARGET_JOB, UploadPending, source_has_merge_receipt, unsafe_speech
+from database.go_conversation_purge import GO_SESSION_BINDING, follow_merge
 from utils.conversations import terminal_settled
 
 COLLECTION = 'conversation_finalization_jobs'
@@ -85,6 +86,85 @@ def merged_away(uid: str, conversation_id: str, *, firestore_client: Any = None)
     owner = client.collection('users').document(uid)
     tombstone = owner.collection('deleted_conversations').document(conversation_id)
     return merged and not tombstone.get(timeout=10).exists
+
+
+MERGE_COPIES = 'sync_bridge_copy_versions'
+_COPY_FIELDS = [
+    'deleted',
+    'sync_merged_into',
+    'sync_content_revision',
+    'sync_bridge_cleaned_revision',
+    'sync_bridge_audio_target',
+    GO_SESSION_BINDING,
+    'merge_job_id',
+    'transcript_corrections_moved_to',
+    'smart_merge.role',
+]
+
+
+def bridge_copy_versions(
+    conversations, transaction, sources, retained, *, handoff=None
+) -> dict[str, dict[str, datetime]] | None:
+    """Pin each copy and, at transfer, collect only the redirects this source owns."""
+    copies: dict[str, dict[str, datetime]] = {}
+    for cid, source in sources.items():
+        if cid in retained:
+            # WAL publication validates and moves this entire lineage instead of erasing it.
+            continue
+        try:
+            donors = conversation_tombstones.source_list(source.get('sync_merged_from'))
+        except conversation_tombstones.ConversationDeleteTargetChanged:
+            return None
+        lineage = {}
+        for donor_id in dict.fromkeys(donors):
+            snapshot = conversations.document(donor_id).get(transaction=transaction, field_paths=_COPY_FIELDS)
+            donor = snapshot.to_dict() or {}
+            revision = donor.get('sync_content_revision')
+            # A manual merge copied this Go recording itself. delete_document keeps
+            # a redirect with the transfer markers but no automatic bridge receipt.
+            manual = (
+                donor.get(GO_SESSION_BINDING)
+                and donor.get('merge_job_id')
+                and donor['merge_job_id'] == source.get(TARGET_JOB)
+                and donor.get('transcript_corrections_moved_to') == cid
+                and donor.get('sync_merged_into') == cid
+                and not donor.get('smart_merge')
+                and 'sync_bridge_cleaned_revision' not in donor
+                and 'sync_bridge_audio_target' not in donor
+            )
+            copied = (
+                type(donor.get('sync_bridge_cleaned_revision')) is int
+                and donor['sync_bridge_cleaned_revision'] == revision
+                and donor.get('sync_bridge_audio_target') == cid
+            )
+            if (
+                not donor.get('deleted')
+                or type(revision) is not int
+                or revision <= 0
+                or not (manual or copied)
+                or snapshot.update_time is None
+            ):
+                return None
+            lineage[donor_id] = donor
+            # A late append can clear and restore the same target at the same content revision.
+            copies.setdefault(cid, {})[donor_id] = snapshot.update_time
+        for donor_id, donor in lineage.items():
+            try:
+                end, _ = follow_merge(donor_id, donor, lambda key: lineage.get(key, {}), stop=cid)
+            except conversation_tombstones.MergeDepthExceeded:
+                return None
+            if end != cid:
+                return None
+            if handoff is not None:
+                if (
+                    conversations.parent.collection('deleted_conversations')
+                    .document(donor_id)
+                    .get(transaction=transaction)
+                    .exists
+                ):
+                    return None
+                handoff[donor_id] = donor
+    return copies
 
 
 def recordings_intact(owner, transaction, rows, expected_claims=None):
@@ -167,6 +247,9 @@ def admit(uid: str, conversation_ids: list[str], reprocess: bool, *, firestore_c
         if not recordings_intact(refs[0].parent.parent, transaction, inputs):
             return None
         retained = plan_retention(inputs)
+        bridge_copies = bridge_copy_versions(refs[0].parent, transaction, inputs, retained)
+        if bridge_copies is None:
+            return None
         now = _now()
         job: dict[str, Any] = dict(
             kind=KIND,
@@ -189,6 +272,8 @@ def admit(uid: str, conversation_ids: list[str], reprocess: bool, *, firestore_c
             job[writers.REVISIONS] = {ref.id: row.get(writers.REVISION, 0) for ref, row in zip(refs, rows)}
         if retained:
             job[MERGE_PLAN_FIELD] = retained
+        if bridge_copies:
+            job[MERGE_COPIES] = bridge_copies
         stage_queue_rows(transaction, 'conversation_finalization', 'in')
         transaction.create(job_ref, job)
         for ref in refs:
