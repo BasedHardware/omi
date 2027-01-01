@@ -46,7 +46,7 @@ final class LimitlessFlashDrainEngine {
     private var requestId: Int64 = 0
     private var fragments = LimitlessFragmentAssembler()
     private var endPage = 0
-    private var maxSeenPageIndex = -1
+    private var nextPageIndex = 0
     private var lastAppendedPageIndex = -1
     private var lastAckedPageIndex = -1
     private var pagesSinceAck = 0
@@ -198,7 +198,7 @@ final class LimitlessFlashDrainEngine {
         }
         fragments.reset()
         endPage = state.newestFlashPage
-        maxSeenPageIndex = -1
+        nextPageIndex = state.oldestFlashPage
         lastAppendedPageIndex = -1
         lastAckedPageIndex = -1
         pagesSinceAck = 0
@@ -228,7 +228,13 @@ final class LimitlessFlashDrainEngine {
 
     private func processFlashPage(_ page: LimitlessProtocol.FlashPage) {
         lastPageAtMs = nowMs()
-        guard let index = page.index else { return }
+        guard phase == .draining else { return }
+        // ACKs are cumulative. Leave the remainder on flash for the next drain.
+        guard let index = page.index, index <= nextPageIndex else {
+            finishDrain("page_gap")
+            return
+        }
+        if index < nextPageIndex { return } // already appended
 
         if !page.opusFrames.isEmpty {
             if !writer.append(page.opusFrames, pageTimestampMs: page.timestampMs) {
@@ -237,8 +243,7 @@ final class LimitlessFlashDrainEngine {
                 return
             }
         }
-        lastAppendedPageIndex = max(lastAppendedPageIndex, index)
-        maxSeenPageIndex = max(maxSeenPageIndex, index)
+        lastAppendedPageIndex = index
         pagesSinceAck += 1
 
         if pagesSinceAck >= ackEveryPages {
@@ -247,8 +252,10 @@ final class LimitlessFlashDrainEngine {
                 return
             }
         }
-        if maxSeenPageIndex >= endPage {
+        if index >= endPage {
             finishDrain("caught_up")
+        } else {
+            nextPageIndex = index + 1
         }
     }
 
