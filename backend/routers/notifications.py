@@ -12,6 +12,7 @@ from utils.apps import (
     get_available_app_by_id,
 )
 import database.notifications as notification_db
+from database.id_sanitizer import InvalidIdError
 from utils.integration_telemetry import emit_posthog_event
 from models.other import FcmTokenResponse, RemoveFcmTokenRequest, SaveFcmTokenRequest, SyncUserTimeZoneRequest
 from models.integrations import IntegrationNotificationResponse
@@ -49,7 +50,14 @@ def save_token(
     token_data: Dict[str, Any] = data.model_dump()
     token_data['device_key'] = device_key
 
-    if notification_db.save_token(uid, token_data) is False:
+    try:
+        saved = notification_db.save_token(uid, token_data)
+    except InvalidIdError as exc:
+        # clean_id rejected the uid/device key (e.g. a bad device header):
+        # that is a client error, not a 500. Any other ValueError from the
+        # save (Firestore, schedule writes) propagates as a retryable 500.
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if saved is False:
         raise HTTPException(status_code=409, detail='Push token registration was superseded')
     # Analytics-only lifecycle signal (Firestore stays the eligibility source of
     # truth): a recent `registered` event is how churn/re-engagement analysis
