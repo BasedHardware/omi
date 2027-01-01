@@ -347,6 +347,9 @@ def withheld_sources(uid, ids, *, client=None, budget=None, locked=None):
     from database.transcript_pointer import TranscriptPointerError
 
     if budget is not None and (budget.exhaustion_reason or not budget.remaining_documents):
+        # A marker read can spend the last document before we verify the source itself.
+        if _owner_list(budget) and budget.route != 'action-items':
+            raise ConversationMarkersUnavailable('Referenced conversations unavailable')
         budget.mark_partial()
         return set(ids)
     client = client if client is not None else _client.get_firestore_client()

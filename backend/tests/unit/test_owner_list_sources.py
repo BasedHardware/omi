@@ -192,3 +192,35 @@ def test_task_list_withholds_unreadable_sources_and_their_redirects(store, api):
     body = response.json()
     assert body['truncated'] and body['has_more']
     assert {row['id'] for row in body['action_items']} == {f'c{i:03}' for i in range(4, 100) if i not in (5, 6)}
+
+
+def test_recap_never_reports_a_partial_source_check_as_a_complete_page(store, api, monkeypatch):
+    # One recap and one marker read use the entire allowance before the source can be checked.
+    store.rows = {
+        'users/owner/daily_summaries/one': dict(id='one', date='2026-10-18', conversation_refs=[{'id': 'c005'}]),
+        'users/owner/conversations/c005': dict(id='c005', transcript_segments=[]),
+    }
+    budget = ListReadBudget.for_request(None, route='daily_summaries', max_documents=2)
+    monkeypatch.setattr(ListReadBudget, 'for_request', lambda *args, **kwargs: budget)
+    response = api.get(SUMMARIES)
+    assert budget.docs_scanned == 2
+    assert not store.batches
+    assert response.status_code == 503
+
+
+def test_memory_marker_using_last_document_cannot_authorize_a_short_page(store):
+    budget = ListReadBudget.for_request(None, route='memories', max_documents=1)
+    with pytest.raises(ConversationMarkersUnavailable):
+        conversation_sources.visible_records('owner', [{'conversation_id': 'c005'}, {}], client=store, budget=budget)
+    assert budget.docs_scanned == 1
+    assert not store.batches
+
+
+def test_recap_refuses_a_scan_that_stops_without_raising(store, api, monkeypatch):
+    budget = ListReadBudget.for_request(None, route='daily_summaries')
+    budget.enable_scan_cap(1)
+    store.rows['users/owner/daily_summaries/c000']['conversation_refs'] = []
+    monkeypatch.setattr(ListReadBudget, 'for_request', lambda *args, **kwargs: budget)
+    response = api.get(SUMMARIES)
+    assert budget.truncated
+    assert response.status_code == 503
