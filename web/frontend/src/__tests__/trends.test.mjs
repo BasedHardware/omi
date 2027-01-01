@@ -35,5 +35,5 @@ test('the category heading uses the same display label as its ranking', async ()
   const rows = [{ category: 'ai_product', type: 'best', topics: [{ id: 1, topic: 'example', memories_count: 2 }] }];
   const html = await renderTrends(Response.json(rows));
   assert.match(html, /<h2[^>]*>AI Products<\/h2>/);
-  assert.match(html, /Best AI Products/);
+  assert.match(html, /Best (?:<!-- -->)?AI Products<\/h3>/);
 });
