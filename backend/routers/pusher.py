@@ -54,7 +54,7 @@ from database import users as users_db, conversations as conversations_db
 from database.legal_holds import DestructiveOperationInProgress
 from utils.conversations.speaker_identity_retry import schedule_completed_identity_retries
 from utils.pusher_finalization import FINALIZATION_RESULT_PROTOCOL_LEGACY, process_conversation_task
-from config.pusher_record import close_notify_enabled, close_fast_path_enabled
+from config.pusher_record import close_notify_enabled, close_fast_path_enabled, pcm_gate_retry_enabled
 from config.refactor_modes import default_off
 from config.batch_pipeline_projection_rebuild import enabled as projection_debt_enabled
 from utils.pusher_protocol import record_close_ack_frame
@@ -363,6 +363,7 @@ def _queue_speaker_sample_request(data: bytes, speaker_sample_queue: 'Deque[Spea
 
 # Keep one admitted window in order while a short account gate clears.
 _PCM_GATE_DELAYS = (0.5, 1.0, 2.0, 4.0)
+_pcm_gate_sleep = asyncio.sleep
 
 
 async def _commit_durable_audio_window(
@@ -465,9 +466,10 @@ async def _commit_durable_audio_window(
                         not conversation_id
                         or exc.args != ('external data write blocked by destructive operation',)
                         or refusals > len(_PCM_GATE_DELAYS)
+                        or not pcm_gate_retry_enabled()
                     ):
                         raise
-                    await asyncio.sleep(_PCM_GATE_DELAYS[refusals - 1])
+                    await _pcm_gate_sleep(_PCM_GATE_DELAYS[refusals - 1])
             if observation is not None:
                 observation.stored = True
     finally:
