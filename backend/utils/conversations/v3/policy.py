@@ -34,6 +34,7 @@ NAME_EXCLUSIONS = (
     'home_content_invalidated',
     'v3_audio_erased',
     'v3_recording_text_erased',
+    'v3_text_erased',
     'v3_audio_purge_pending',
     'deleted_spans',
     'send_blocked_spans',
@@ -562,7 +563,7 @@ def processing_due(row, now):
 
 
 def outline_withheld(row):
-    return any(
+    return is_pre_pairing_quarantined(row) or any(
         row.get(k)
         for k in (
             'deleted',
@@ -570,6 +571,8 @@ def outline_withheld(row):
             'v3_audio_erased',
             'v3_audio_purge_pending',
             'v3_recording_text_erased',
+            'v3_text_erased',
+            'is_deleted',
             OWNER_DELETED,
             '_v3_unreadable',
         )

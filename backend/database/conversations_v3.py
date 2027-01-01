@@ -4396,6 +4396,7 @@ def transfer_claims(uid, sources, target, *, resumed=False, firestore_client=Non
     A card lists recordings it no longer holds, and they can be erased. A resumed merge passes
     over those: its result is already final, and a refusal would keep its sources for good.
 
+    Return only the recording IDs appended by this transaction.
     Sync can move a card's speech to another recording after the caller read the card, so the
     recordings of the stored row count too. The merged card then lists them, for its own delete.
     """
@@ -4428,7 +4429,17 @@ def transfer_claims(uid, sources, target, *, resumed=False, firestore_client=Non
                     row.get('recording') is not True
                     or any(
                         row.get(k)
-                        for k in ('deleted', 'is_locked', 'v3_pending', 'v3_audio_erased', 'v3_audio_purge_pending')
+                        for k in (
+                            'deleted',
+                            'is_deleted',
+                            'is_locked',
+                            'v3_pending',
+                            'v3_audio_erased',
+                            'v3_audio_purge_pending',
+                            'v3_text_erased',
+                            'v3_recording_text_erased',
+                            policy.OWNER_DELETED,
+                        )
                     )
                     or recording_cuts.shows_deletion(row)
                     or markers.document(rid).get(transaction=tx).exists
@@ -4460,7 +4471,9 @@ def transfer_claims(uid, sources, target, *, resumed=False, firestore_client=Non
             if snapshot.exists:
                 tx.update(coll.document(cid), {'v3_claims_transferred_to': target['id']})
 
-    transfer(client.transaction())
+        return unlisted
+
+    return transfer(client.transaction())
 
 
 def outline_attempt(
@@ -4498,6 +4511,10 @@ def outline_attempt(
             fields = [
                 'processing_tier',
                 'deleted',
+                'is_deleted',
+                'v3_text_erased',
+                'pre_pairing_quarantined',
+                'home_hidden_reason',
                 'is_locked',
                 'v3_audio_erased',
                 'v3_audio_purge_pending',

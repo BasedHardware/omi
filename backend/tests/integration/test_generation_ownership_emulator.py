@@ -21,6 +21,7 @@ from tests.integration.test_smart_merge_deleted_marker_emulator import NEWER, pa
 from utils.conversations import generation_disclosure as disclosure, lazy_enrichment, merge_conversations_job
 from utils.conversations import merge_conversations, process_conversation as processing
 from utils.llms import memory
+from utils.conversations.factory import deserialize_conversation
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.recovery import RecoveryStructureUnavailableError
 
@@ -307,3 +308,17 @@ def test_recording_erasure_blocks_every_generation_reader(pair, monkeypatch, cou
         with pytest.raises(ConversationEffectSourceChanged):
             processing.get_structured(pair.uid, 'en', Conversation(**rows[0]), conversation_id=ids[0])
     notes.assert_not_called()
+
+
+@pytest.mark.parametrize('flag', ['is_deleted', 'v3_text_erased'])
+def test_redirected_recording_erasure_stops_generation(pair, flag):
+    donor = source(pair, NEWER)
+    original = pair.row(donor).get().to_dict()
+    target = pair.row('successor')
+    target.set(dict(original, id=target.id, sync_merged_from=[donor]))
+    pair.row(donor).update({'deleted': True, 'sync_merged_into': target.id})
+    item = deserialize_conversation(pair.read(NEWER))
+    assert disclosure.current(pair.uid, item)
+    target.update({flag: True})
+    with pytest.raises(ConversationMarkersUnavailable):
+        disclosure.current(pair.uid, item)

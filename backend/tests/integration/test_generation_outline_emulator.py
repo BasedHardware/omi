@@ -8,6 +8,7 @@ import pytest
 
 from database import conversations_v3_context
 from database.conversation_effect_fence import ConversationEffectSourceChanged
+from models.pre_pairing_quarantine import QUARANTINE_REASON
 from tests.integration.test_conversations_v3_fewer_requests_firestore import DAY, pair, recording
 from tests.integration.test_recording_intervals_emulator import local_reconcile
 from tests.unit.test_conversations_v3_stream import real_notes_seam
@@ -22,7 +23,9 @@ pytestmark = pytest.mark.integration
 
 @pytest.mark.usefixtures('local_reconcile')
 @pytest.mark.asyncio
-@pytest.mark.parametrize('race', ['marker', 'waiting', 'locked', 'erased', 'clean'])
+@pytest.mark.parametrize(
+    'race', ['marker', 'waiting', 'locked', 'erased', 'legacy', 'text', 'quarantine', 'reason', 'clean']
+)
 async def test_outline_rechecks_after_planning(pair, monkeypatch, race):
     arm = pair.old
     monkeypatch.setenv('OMI_V3_OUTLINE_POLICY', 'key')
@@ -40,6 +43,10 @@ async def test_outline_rechecks_after_planning(pair, monkeypatch, race):
                     'waiting': {'send_blocked_spans': [{}]},
                     'locked': {'is_locked': True},
                     'erased': {'v3_audio_erased': True},
+                    'legacy': {'is_deleted': True},
+                    'text': {'v3_text_erased': True},
+                    'quarantine': {'pre_pairing_quarantined': True},
+                    'reason': {'home_hidden_reason': QUARANTINE_REASON},
                 }[race]
             )
         return original(*args, **kwargs)
@@ -59,6 +66,9 @@ def test_earlier_outline_context_excludes_deleted_titles(pair):
         ('public', {}),
         ('removed', {}),
         ('locked', {'is_locked': True}),
+        ('legacy', {'is_deleted': True}),
+        ('erased', {'v3_text_erased': True}),
+        ('deferred', {'processing_deferred': True}),
         ('waiting', {'send_blocked_spans': [{}]}),
         ('lost', {'v3_recording_ids': ['missing']}),
     ]:
@@ -70,7 +80,9 @@ def test_earlier_outline_context_excludes_deleted_titles(pair):
         arm.user.id, DAY, end, ListReadBudget(deadline_monotonic=monotonic() + 5)
     )
     rendered = context.outline_block({'lines': [{'start': end, 'segment': {}}]}, ({'_timezone': 'UTC'}, [], titles))
-    assert 'public' in rendered and all(key not in rendered for key in ('locked', 'waiting', 'removed', 'lost'))
+    assert 'public' in rendered and all(
+        key not in rendered for key in ('locked', 'waiting', 'removed', 'lost', 'legacy', 'erased', 'deferred')
+    )
 
 
 @pytest.mark.parametrize(

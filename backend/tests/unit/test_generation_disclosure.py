@@ -40,7 +40,14 @@ def test_translation_never_dispatches_unavailable_speech(monkeypatch, field):
 
 
 @pytest.mark.parametrize(
-    'change', [{'v3_audio_erased': True}, {'deleted': True}, {'send_blocked_spans': [dict(start=NOW, end=END)]}]
+    'change',
+    [
+        {'v3_audio_erased': True},
+        {'v3_text_erased': True},
+        {'processing_deferred': True},
+        {'deleted': True},
+        {'send_blocked_spans': [dict(start=NOW, end=END)]},
+    ],
 )
 def test_model_construction_does_not_lose_task_and_memory_refusals(monkeypatch, change):
     item = Conversation(**row(**change))
@@ -92,7 +99,10 @@ def test_outline_render_omits_unsafe_lines(change):
     assert segment['text'] == TEXT
 
 
-@pytest.mark.parametrize('withdrawal', ['marker', 'is_locked', 'v3_recording_text_erased'])
+@pytest.mark.parametrize(
+    'withdrawal',
+    ['marker', 'is_locked', 'v3_recording_text_erased', 'is_deleted', 'v3_text_erased', 'processing_deferred'],
+)
 def test_flatten_rechecks_ancestor_during_the_join(monkeypatch, withdrawal):
     from tests.unit.test_conversation_smart_merge import UID, World
 

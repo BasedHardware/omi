@@ -909,7 +909,10 @@ def delete_followup_question_endpoint(memory_id: str, uid: str = Depends(auth.ge
     from utils.conversations import generation_disclosure
 
     with retry_if_unreadable('conversation_visibility'):
-        if not generation_disclosure.whole(uid, memory, checked=memory_id != '0'):
+        memory = read_live_product(get_conversation, uid, memory['id'] if memory_id == '0' else memory_id)
+        if memory and memory.get('is_locked'):
+            raise HTTPException(status_code=402, detail='A paid plan is required to access this conversation.')
+        if not generation_disclosure.whole(uid, memory, raise_on_unavailable=True):
             raise HTTPException(status_code=404, detail='Conversation not found')
     memory = deserialize_conversation(memory)
     return {'result': followup_question_prompt(uid, memory.transcript_segments)}

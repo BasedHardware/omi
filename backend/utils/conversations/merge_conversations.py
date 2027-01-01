@@ -592,7 +592,7 @@ def perform_merge_async(
                 # Processing mutates its input and registers callbacks. Publish only the successful attempt's effects.
                 held_effects.clear()
                 attempt = new_conversation.model_copy(deep=True) if merge_job_id else new_conversation
-                if merge_job_id and details:
+                if merge_job_id:
                     attempt._pending_merge_check = verify_pending
                     if attempt._speech_evidence is not None:
                         attempt._speech_evidence[TARGET_JOB] = merge_job_id
@@ -651,6 +651,16 @@ def perform_merge_async(
             except Exception as e:  # Removing the source below does it again, and stops if it can't.
                 logger.error(f"Error keeping touched tasks of {conv['id']}: {e}")
 
+        if v3_merge:
+            from database.conversations_v3 import transfer_claims
+
+            # Publish the transaction's additions before any worker compares the sealed target.
+            added = transfer_claims(uid, sorted_convs, merged_stub)
+            if added:
+                merged_stub['v3_recording_ids'] = [*merged_stub['v3_recording_ids'], *added]
+                if new_conversation._speech_evidence is not None:
+                    new_conversation._speech_evidence['v3_recording_ids'] = merged_stub['v3_recording_ids']
+
         # transfer() returns only once committed, so failure handling now keeps the merged
         # record; had it raised, the rollback would have deleted it. Announce it only now.
         for start_effect in held_effects:
@@ -669,10 +679,6 @@ def perform_merge_async(
             if canonical_intake_is_fenced()
             else None
         )
-        if v3_merge:
-            from database.conversations_v3 import transfer_claims
-
-            transfer_claims(uid, sorted_convs, merged_stub)
         for conv in sorted_convs:
 
             def mark_source_deletion_started() -> None:

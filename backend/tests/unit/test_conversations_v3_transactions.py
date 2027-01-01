@@ -2389,6 +2389,10 @@ async def test_historical_append_before_outline_attempt_stops_both_routes(strict
     assert set(read.call_args.kwargs['field_paths']) == {
         'processing_tier',
         'deleted',
+        'is_deleted',
+        'v3_text_erased',
+        'pre_pairing_quarantined',
+        'home_hidden_reason',
         'is_locked',
         'v3_audio_erased',
         'v3_audio_purge_pending',
@@ -2400,6 +2404,20 @@ async def test_historical_append_before_outline_attempt_stops_both_routes(strict
     assert read.call_args.kwargs['transaction'] is not None
     assert not strict.transactions[-1].has_written
     model.assert_not_called()
+
+
+@pytest.mark.parametrize('quarantined', [False, True])
+def test_mixed_clock_trust_does_not_clear_an_explicit_source_quarantine(strict, quarantined):
+    uid = 'synthetic'
+    token = leases.acquire(uid, 'builder', firestore_client=strict)
+    strict.rows[R] = {'recording': True, 'capture_time_trust': 'untrusted', 'pre_pairing_quarantined': quarantined}
+    strict.rows[(*R[:-1], 'trusted')] = {'recording': True, 'capture_time_trust': 'trusted'}
+    if quarantined:
+        with pytest.raises(store.Conflict, match='source_changed'):
+            store.outline_attempt(uid, token, 'mixed', ['r', 'trusted'], firestore_client=strict)
+        assert not strict.transactions[-1].has_written
+    else:
+        assert store.outline_attempt(uid, token, 'mixed', ['r', 'trusted'], firestore_client=strict)
 
 
 @pytest.mark.asyncio

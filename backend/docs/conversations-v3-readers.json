@@ -911,6 +911,10 @@
     "policy": "both",
     "reason": "Read masked source evidence for released facts and tasks. Only eligible conversation references survive."
   },
+  "backend/utils/conversations/generation_disclosure.py:collection": {
+    "policy": "both",
+    "reason": "Read only masked donor and marker evidence to verify task provenance against an eligible surviving conversation."
+  },
   "backend/utils/conversations/generation_disclosure.py:get_conversation_raw_snapshot": {
     "policy": "conversations",
     "reason": "Recheck withdrawal and revision fields before owner generation without reading the transcript."

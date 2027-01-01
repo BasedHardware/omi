@@ -13,7 +13,9 @@ from typing import Any
 
 from config import refactor_modes
 from database import capture_groups, capture_coverage
-from database.capture_speech import get_shared_speech_snapshot
+from database import capture_speech
+from database._client import get_firestore_client
+from utils.conversations import generation_disclosure
 from models.capture_coverage import CaptureKey
 from utils.capture.coverage_alignment import align, policy_metadata, quality_rank
 from utils.capture.coverage_metrics import CROSS_DEVICE, CROSS_DEVICE_LINES
@@ -28,6 +30,14 @@ SHADOW_SAMPLE_PERCENT = 5.0
 MAX_PAIRS = 12
 MAX_KEYS = 8
 logger = logging.getLogger(__name__)
+
+
+def get_shared_speech_snapshot(uid, cid):
+    client = get_firestore_client()
+    row, fingerprint = capture_speech.get_shared_speech_snapshot(uid, cid, firestore_client=client)
+    if fingerprint and not generation_disclosure.capture_visible(uid, row, client):
+        return None, None
+    return row, fingerprint
 
 
 def _observe(decision) -> None:

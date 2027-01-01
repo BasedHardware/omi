@@ -857,6 +857,8 @@ class Conversation(BaseModel):
                 'v3_audio_erased',
                 'v3_audio_purge_pending',
                 'v3_recording_text_erased',
+                'v3_text_erased',
+                'processing_deferred',
                 'v3_claims_transferred_to',
                 'v3_recording_ids',
                 'v3_derived',

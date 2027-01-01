@@ -147,6 +147,9 @@ def resumable_continuation(
                 'send_blocked_spans',
                 'v3_claims_transferred_to',
                 'v3_recording_text_erased',
+                'is_deleted',
+                'v3_owner_deleted',
+                'v3_text_erased',
                 'sync_merged_into',
             )
         )

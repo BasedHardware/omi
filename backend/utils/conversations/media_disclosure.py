@@ -488,6 +488,10 @@ def _stamp(view: dict[str, Any], row: dict[str, Any], reads: list[datetime | Non
         view['updated_at'] = max([own, *(at for at in reads if at)])
 
 
+def _load_options(generation: bool) -> dict[str, bool]:
+    return {'generation': True} if generation else {}
+
+
 def _load(client: Any, user: Any, ids: list[str], *, generation=False, **limits: Any) -> dict[str, _Source]:
     docs, markers = user.collection('conversations'), user.collection('deleted_conversations')
     pairs = [(docs.document(rid), markers.document(rid)) for rid in dict.fromkeys(ids)]
@@ -526,13 +530,9 @@ def generation_page(uid, cid, row, fields, client):
         source = found.get(key)
         if source is None:
             continue
-        if any(
-            source.get(key)
-            for key in (
-                'deleted',
-                'v3_audio_erased',
-                *_ERASURE_FIELDS,
-            )
+        # A redirect is checked against the live recording and reciprocal lineage in _resolve_source.
+        if (source.get('deleted') and not source.get('sync_merged_into')) or any(
+            source.get(key) for key in ('v3_audio_erased', *_ERASURE_FIELDS)
         ):
             return None, None
         if _reaching(row, cut_windows(source))[0]:
@@ -562,7 +562,7 @@ def _load_page(
     client: Any, user: Any, ids: list[str], budget: ListReadBudget | None = None, *, generation=False
 ) -> dict[str, _Source]:
     """A hundred ids at a time. Charge both sources and markers on each attempt."""
-    limits = dict(retry=None, timeout=BATCH_READ_SECONDS)
+    limits: dict[str, Any] = dict(retry=None, timeout=BATCH_READ_SECONDS)
     sources: dict[str, _Source] = {}
     for start in range(0, len(ids), 100):
         batch = ids[start : start + 100]
@@ -572,7 +572,7 @@ def _load_page(
                 limits['timeout'] = min(timeout, budget.rpc_timeout())
                 budget.charge(2 * len(batch))
             try:
-                sources.update(_load(client, user, batch, generation=generation, **limits))
+                sources.update(_load(client, user, batch, **_load_options(generation), **limits))
                 break
             except READ_ERRORS as exc:
                 if attempt:
@@ -621,6 +621,7 @@ def _resolve_source(
     anchors: dict[Any, datetime | None] | None = None,
     *,
     claimant: str | None = None,
+    generation: bool = False,
 ) -> tuple[dict[str, Any] | None, bool, bool]:
     """Follow only same-owner merge donors with reciprocal live lineage.
 
@@ -631,7 +632,7 @@ def _resolve_source(
         if rid in seen:
             raise ValueError
         if rid not in sources:
-            sources.update(_load(client, user, [rid]))
+            sources.update(_load(client, user, [rid], **_load_options(generation)))
         source, marker = sources[rid]
         if source is None and not marker and not seen:
             return None, False, False
@@ -810,6 +811,7 @@ def _source_windows(
     owner: bool,
     owner_notes: bool,
     allow_claimed_sources: bool,
+    generation: bool,
 ) -> _SourceWindows:
     result = _SourceWindows()
     anchors = page[2] if page else None
@@ -819,7 +821,14 @@ def _source_windows(
         result.others.setdefault(claim['conversation_id'], []).append(claim)
     for rid in dict.fromkeys(ids):
         source, blocked, gone = _resolve_source(
-            uid, rid, client, user, sources, anchors, claimant=cid if allow_claimed_sources or owner_notes else None
+            uid,
+            rid,
+            client,
+            user,
+            sources,
+            anchors,
+            claimant=cid if allow_claimed_sources or owner_notes else None,
+            generation=generation,
         )
         if source is None:
             result.uncertain = result.missing = True
@@ -1265,7 +1274,10 @@ def read_card(
             if firestore_client is None:
                 firestore_client = get_firestore_client()
             sources = _load(
-                firestore_client, firestore_client.collection('users').document(uid), ids, generation=require_sources
+                firestore_client,
+                firestore_client.collection('users').document(uid),
+                ids,
+                **_load_options(require_sources),
             )
         if owner and page is None and for_search:
             # Match page reads. A donor's claims live on its redirect target.
@@ -1279,7 +1291,7 @@ def read_card(
                         firestore_client,
                         firestore_client.collection('users').document(uid),
                         list(targets),
-                        generation=require_sources,
+                        **_load_options(require_sources),
                     )
                 )
             if not require_sources:
@@ -1327,6 +1339,7 @@ def read_card(
             owner=owner,
             owner_notes=owner_notes,
             allow_claimed_sources=allow_claimed_sources,
+            generation=require_sources,
         )
         if require_sources and (windows.uncertain or windows.withheld):
             return CardRead(None, holds_deleted=True)
@@ -1660,7 +1673,7 @@ def visible_cards(
             reused = wanted.intersection(listed_sources or {})
             try:
                 loaded = (
-                    _load_page(client, user, list(wanted - reused), budget, generation=require_sources)
+                    _load_page(client, user, list(wanted - reused), budget, **_load_options(require_sources))
                     if wanted - reused
                     else {}
                 )

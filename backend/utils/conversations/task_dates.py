@@ -208,6 +208,7 @@ def give(uid: str, conversation: Any, tasks: Tasks) -> dict[str, datetime]:
             not asked
             or not default_on(KILL_SWITCH_ENV)
             or not generation_disclosure.conversation_allowed(uid, conversation)
+            or not generation_disclosure.current(uid, conversation)
         ):
             return {}
         rows = conversation.transcript_segments

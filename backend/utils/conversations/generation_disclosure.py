@@ -7,6 +7,7 @@ from typing import Any, TypeVar
 from database import conversation_markers, conversation_sources
 from database.conversation_revisions import SnapshotRow, SyncConversationPersistenceFenced
 from utils.conversations import media_disclosure, merge_speech, recording_intervals, search_disclosure
+from utils.other.list_budget import budgeted_get_all
 
 T = TypeVar('T')
 
@@ -66,7 +67,7 @@ def _eligible(row):
     )
 
 
-def whole(uid, row, *, checked=True, client=None):
+def whole(uid, row, *, checked=True, client=None, raise_on_unavailable=False):
     """For decoded rows. List/by-id readers already check markers. Raw readers must pass checked=False."""
     try:
         if not _eligible(row):
@@ -79,11 +80,11 @@ def whole(uid, row, *, checked=True, client=None):
         media_disclosure.CardUnreadable,
         conversation_markers.ConversationMarkersUnavailable,
         *media_disclosure.READ_ERRORS,
-        KeyError,
-        TypeError,
-        ValueError,
-        OverflowError,
     ):
+        if raise_on_unavailable:
+            raise
+        return False
+    except (KeyError, TypeError, ValueError, OverflowError):
         return False
 
 
@@ -193,7 +194,9 @@ def current(uid, conversation, *, client=None, check_marker=True):
     if _pending_merge(uid, conversation):
         return True
     cid = conversation.id
-    evidence = getattr(conversation, '_speech_evidence', None) or {}
+    evidence = getattr(conversation, '_speech_evidence', None) or {
+        'sync_content_revision': getattr(conversation, 'sync_content_revision', None)
+    }
     if isinstance(evidence, dict) and evidence.get('v3_recording_ids'):
         return _recordings(uid, cid, evidence, client)
     if check_marker and conversation_markers.deleted_ids(uid, [cid], client=client):
@@ -211,7 +214,9 @@ def conversation_allowed(uid, conversation):
     evidence = getattr(conversation, '_speech_evidence', None)
     if not isinstance(evidence, dict):
         return True
-    if _removed(evidence):
+    if _removed(evidence) or (
+        evidence.get('processing_deferred') and getattr(conversation, 'processing_deferred', True)
+    ):
         return False
     cache = _admitted.get()
     key = (uid, id(evidence))
@@ -284,7 +289,7 @@ def context(uid, rows, *, budget=None, client=None):
 
 def sourced(uid: str, rows: list[T], *, tasks=False, budget=None, released=False) -> list[T]:
     """Load each referenced conversation once before stripping provenance for prompt rendering."""
-    inputs: list[tuple[T, set[str]]] = []
+    inputs: list[tuple[T, set[str], str | None]] = []
     ids: set[str] = set()
     for row in rows:
         try:
@@ -292,7 +297,7 @@ def sourced(uid: str, rows: list[T], *, tasks=False, budget=None, released=False
             if data.get('is_locked') or data.get('deleted'):
                 continue
             if not tasks and data.get('manually_added') is True:
-                inputs.append((row, set()))
+                inputs.append((row, set(), None))
                 continue
             if tasks:
                 from utils.action_item_visibility import task_sources
@@ -306,27 +311,100 @@ def sourced(uid: str, rows: list[T], *, tasks=False, budget=None, released=False
         except (AttributeError, KeyError, TypeError, ValueError):
             continue
         ids.update(keys)
-        inputs.append((row, keys))
-    allowed = set()
-    ordered = sorted(ids)
+        inputs.append((row, keys, data.get('conversation_id') if tasks else None))
+    allowed: set[str] = set()
+    visible = {}
     if ids and (not tasks or released):
         from utils.conversations import generation_context
 
         try:
-            allowed, sources = generation_context.released(uid, ordered, tasks=tasks, fields=_CURRENT, budget=budget)
-            allowed.update(row['id'] for row in context(uid, sources, budget=budget))
+            allowed, sources = generation_context.released(
+                uid, sorted(ids), tasks=tasks, fields=_CURRENT, budget=budget
+            )
+            visible = {r['id']: r for r in context(uid, sources, budget=budget)}
         except (conversation_markers.ConversationMarkersUnavailable, *media_disclosure.READ_ERRORS):
             allowed = set()
-        return [row for row, refs in inputs if refs <= allowed]
+    elif ids:
+        visible = _task_sources(uid, ids, budget)
+    allowed.update(visible)
+    pending: dict[str, set[str]] = {}
+    for _, refs, survivor in inputs:
+        if survivor and survivor in allowed and (missing := refs - allowed):
+            pending.setdefault(survivor, set()).update(missing)
+    if not pending:
+        return [row for row, refs, _ in inputs if refs <= allowed]
+    # Only a task's own verified survivor can stand in for a donor citation.
+    # The sparse read may have admitted the survivor without loading its lineage.
+    visible.update(_task_sources(uid, pending.keys() - visible.keys(), budget))
+    verified = _transferred(uid, pending, visible, budget)
+    return [row for row, refs, cid in inputs if refs - allowed <= verified.get(cid, set())]
+
+
+def _task_sources(uid, ids, budget):
+    visible = {}
+    ordered = sorted(ids)
     for start in range(0, len(ordered), 100):
         try:
             sources = search_disclosure.conversations.get_conversations_by_id_without_photos(
                 uid, ordered[start : start + 100], include_discarded=True, verify_transcript=True, read_budget=budget
             )
-            allowed.update(row['id'] for row in context(uid, sources, budget=budget))
+            visible.update((row['id'], row) for row in context(uid, sources, budget=budget))
         except (conversation_markers.ConversationMarkersUnavailable, *media_disclosure.READ_ERRORS):
             continue
-    return [row for row, refs in inputs if refs <= allowed]
+    return visible
+
+
+def _transferred(uid, pending, visible, budget):
+    """Verify redirects against the surviving lineage, including manual sources removed outright."""
+    verified = {}
+    client = media_disclosure.get_firestore_client()
+    user = client.collection('users').document(uid)
+    markers = user.collection('deleted_conversations')
+    docs = user.collection('conversations')
+    keys = sorted(set().union(*pending.values()))
+    rows = {}
+    fields = ['is_locked', 'processing_deferred', 'kept_by_merge', 'owner_uid', 'id', *_CURRENT]
+    for start in range(0, len(keys), 50):
+        refs = [coll.document(k) for k in keys[start : start + 50] for coll in (docs, markers)]
+        try:
+            for doc in budgeted_get_all(client, refs, budget, field_paths=fields):
+                rows[doc.reference.path] = doc.to_dict() if doc.exists else None
+        except media_disclosure.READ_ERRORS:
+            continue
+    for cid, candidates in pending.items():
+        target = visible.get(cid)
+        if not target or target.get('owner_uid', uid) != uid:
+            continue
+        merge = merge_speech.metadata(target) or {}
+        if not isinstance(merge, dict):
+            continue
+        direct = merge.get('source_conversation_ids', [])
+        earlier = merge.get('earlier_source_ids', [])
+        groups = [direct, earlier, merge.get('joined_source_ids', []), target.get('sync_merged_from', [])]
+        if not all(
+            isinstance(group, list) and all(map(conversation_markers.valid_marker_id, group)) for group in groups
+        ):
+            continue
+        for key in candidates.intersection(set().union(*groups)):
+            # An omitted snapshot cannot prove absence. Both reads must have completed.
+            marker = rows.get(markers.document(key).path, {})
+            donor = rows.get(docs.document(key).path, {})
+            if marker is not None and not (marker.get('kept_by_merge') or marker.get('sync_merged_into') == cid):
+                continue
+            if donor is None:
+                if key not in direct and key not in earlier:
+                    continue
+            elif (
+                donor.get('sync_merged_into') != cid
+                or not donor.get('deleted')
+                or donor.get('owner_uid', uid) != uid
+                or donor.get('id', key) != key
+                or donor.get('processing_deferred')
+                or not _eligible(dict(donor, deleted=False, sync_merged_into=None))
+            ):
+                continue
+            verified.setdefault(cid, set()).add(key)
+    return verified
 
 
 def teachable(uid, row):
@@ -350,7 +428,7 @@ def joinable(uid, row, segments):
     for field in recording_intervals.PROBE_FIELDS:
         if candidate.get(field) is None:
             candidate.pop(field, None)
-    return _eligible(candidate) and media_disclosure.mergeable(uid, candidate)
+    return not row.get('processing_deferred') and _eligible(candidate) and media_disclosure.mergeable(uid, candidate)
 
 
 def redirected_speech(uid, fragment, segments):

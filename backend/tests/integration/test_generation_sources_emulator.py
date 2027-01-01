@@ -15,8 +15,9 @@ from tests.integration.test_generation_disclosure_emulator import removed_copy
 from tests.integration.test_manual_merge_speech_firestore import run_merge, seed
 from tests.integration.test_merge_own_audio_firestore import world as world
 from tests.integration.test_smart_merge_deleted_marker_emulator import EARLIER, NEWER, pair
+from utils.enrichment.admission import ConversationAbsorbed
 from utils import ai_profile_refresh
-from utils.conversations import notes_task_context, process_conversation
+from utils.conversations import generation_disclosure, notes_task_context, process_conversation
 from utils.conversations.factory import deserialize_conversation
 from utils.llm import followup
 
@@ -135,3 +136,29 @@ def test_plain_context_has_no_incremental_reads(pair, monkeypatch):
     delta = delta_reads(before)
     assert delta.reads == 1 and all('conversation_tombstones:is_deleted' in key for key in delta.by_caller)
     assert titles == ['Earlier: Synthetic']
+
+
+@pytest.mark.parametrize('released', [False, True])
+def test_transferred_task_uses_the_verified_survivor(pair, released):
+    with pytest.raises(ConversationAbsorbed):
+        pair.finish()
+    task = dict(conversation_id=EARLIER, provenance=[dict(kind='conversation', id=NEWER)], description='Write report')
+    assert generation_disclosure.sourced(pair.uid, [task], tasks=True, released=released) == [task]
+    pair.row(NEWER).update({'sync_merged_into': 'unrelated'})
+    assert not generation_disclosure.sourced(pair.uid, [task], tasks=True, released=released)
+    pair.row(NEWER).update({'sync_merged_into': EARLIER})
+    pair.row(EARLIER).update({'v3_text_erased': True})
+    assert not generation_disclosure.sourced(pair.uid, [task], tasks=True, released=released)
+
+
+def test_manual_merge_keeps_original_task_citation(world):
+    seed(world)
+    cid = run_merge(world, ('plain', 'card'))
+    task = dict(conversation_id=cid, source_conversation_id='plain', description='Write report')
+    assert notes_task_context._sourced(world.uid, [task]) == [task]
+    marker = world.documents.parent.collection('deleted_conversations').document('plain')
+    marker.set({'erases_voice_samples': True})
+    assert not notes_task_context._sourced(world.uid, [task])
+    marker.delete()
+    world.documents.document(cid).update({'is_locked': True})
+    assert not notes_task_context._sourced(world.uid, [task])
