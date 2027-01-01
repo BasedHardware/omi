@@ -3,6 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/conversations/capture_state_labels.dart';
+import 'package:omi/pages/episodes/episode_presentation.dart';
+import 'package:omi/services/sockets/pure_polling.dart' show SttBufferingReason;
 
 void main() {
   final l10n = lookupAppLocalizations(const Locale('en'));
@@ -19,6 +21,19 @@ void main() {
       expect(liveCaptureDisplayState(paused: true), CaptureDisplayState.paused);
     });
 
+    test('a pause the pendant has not confirmed never reads Paused', () {
+      final state = liveCaptureDisplayState(paused: true, pausePending: true);
+      expect(captureStateLabel(l10n, state), 'Waiting for device…');
+      expect(captureCardCopy(l10n, state).detail, 'Still recording');
+    });
+
+    test('a Resume the pendant has not confirmed reads neither Paused nor recording', () {
+      final state = liveCaptureDisplayState(paused: true, pausePending: true, resumePending: true);
+      expect(captureStateLabel(l10n, state), 'Waiting for device…');
+      expect(captureCardCopy(l10n, state).detail, isNull);
+      expect(EpisodePresentation.isListening(state), isFalse);
+    });
+
     test('a server-side failure outranks buffering and reconnecting', () {
       expect(
         liveCaptureDisplayState(
@@ -26,6 +41,27 @@ void main() {
           bufferingFor: const Duration(minutes: 2),
           reconnecting: true,
         ),
+        CaptureDisplayState.transcriptionUnavailable,
+      );
+    });
+
+    test('buffering is named by its reason; without one it reads as offline', () {
+      const since = Duration(minutes: 2);
+      expect(liveCaptureDisplayState(bufferingFor: since), CaptureDisplayState.bufferingOffline);
+      expect(liveCaptureDisplayState(bufferingFor: since, bufferingReason: SttBufferingReason.unreachable),
+          CaptureDisplayState.bufferingOffline);
+      expect(liveCaptureDisplayState(bufferingFor: since, bufferingReason: SttBufferingReason.checkKey),
+          CaptureDisplayState.checkSttKey);
+      expect(liveCaptureDisplayState(bufferingFor: since, bufferingReason: SttBufferingReason.refused),
+          CaptureDisplayState.sttAudioRefused);
+      expect(liveCaptureDisplayState(bufferingFor: since, bufferingReason: SttBufferingReason.phoneWarm),
+          CaptureDisplayState.phoneWarm);
+      // A reason with no buffering is stale and changes nothing.
+      expect(liveCaptureDisplayState(bufferingReason: SttBufferingReason.checkKey), CaptureDisplayState.listening);
+      // A server-side outage still outranks every buffering reason.
+      expect(
+        liveCaptureDisplayState(
+            transcriptionUnavailable: true, bufferingFor: since, bufferingReason: SttBufferingReason.phoneWarm),
         CaptureDisplayState.transcriptionUnavailable,
       );
     });
@@ -68,6 +104,16 @@ void main() {
     expect(reconnecting.hasExplanation, isTrue);
 
     expect(captureCardCopy(l10n, CaptureDisplayState.bufferingOffline).status, 'Offline');
+
+    final key = captureCardCopy(l10n, CaptureDisplayState.checkSttKey);
+    expect(key.status, 'Check API key');
+    expect(key.detail, 'Audio saved, transcribes later');
+    final refused = captureCardCopy(l10n, CaptureDisplayState.sttAudioRefused);
+    expect(refused.status, 'Some audio not transcribed');
+    expect(refused.detail, 'Still recording');
+    final warm = captureCardCopy(l10n, CaptureDisplayState.phoneWarm);
+    expect(warm.status, 'Phone warm, pausing');
+    expect(warm.detail, 'Audio saved, transcribes later');
 
     // A pause the reader chose is not a problem; one the OS forced is explained.
     final userPause = captureCardCopy(l10n, CaptureDisplayState.paused);

@@ -6,6 +6,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pgtest"
 )
 
@@ -316,6 +319,7 @@ func TestOpenRejectsInvalidPolicyAndDeclarations(t *testing.T) {
 		"no attempts":         func(c *Config) { c.MaxAttempts = 0 },
 		"no deterministic":    func(c *Config) { c.DeterministicMax = 0 },
 		"no reconcile budget": func(c *Config) { c.ReconcileMax = 0 },
+		"negative spare":      func(c *Config) { c.ExtraConns = -1 },
 		"no workers":          func(c *Config) { c.Workers = 0 },
 		"no gate timeout":     func(c *Config) { c.GateTimeout = 0 },
 		"no gate cause":       func(c *Config) { c.GateAbandoned = "" },
@@ -369,5 +373,39 @@ func TestUndeclaredCauseIsRecordedAsUnknown(t *testing.T) {
 	apply(t, claim(t, ctx, s), Retry("nobody-declared-this", time.Hour))
 	if j, err := s.Get(ctx, "job"); err != nil || j.Reason == nil || *j.Reason != CauseUnknown {
 		t.Fatalf("got %+v %v, want reason unknown", j, err)
+	}
+}
+
+func TestVendorPoolHeadroom(t *testing.T) {
+	cfg := testConfig()
+	cfg.Workers = 4
+	cfg.ExtraConns = 8
+	store := openStore(t, pgtest.New(t), cfg, testKinds())
+	if got := store.pool.Config().MaxConns; got != 24 {
+		t.Fatalf("main pool size %d, want 24", got)
+	}
+	if got := store.heartbeat.Config().MaxConns; got != heartbeatMaxConns(cfg.Workers) {
+		t.Fatalf("extra connections changed heartbeat pool size to %d", got)
+	}
+}
+
+func TestPoolDisconnectSettings(t *testing.T) {
+	cfg := testConfig()
+	cfg.BeforeConnect = pg.DetectDisconnects
+	store := openStore(t, pgtest.New(t), cfg, testKinds())
+	ctx := t.Context()
+	for name, pool := range map[string]*pgxpool.Pool{"main": store.pool, "heartbeat": store.heartbeat} {
+		for setting, want := range map[string]string{
+			"tcp_keepalives_idle": "10", "tcp_keepalives_interval": "5", "tcp_keepalives_count": "3",
+			"client_connection_check_interval": "5s",
+		} {
+			var got string
+			if err := pool.QueryRow(ctx, "SHOW "+setting).Scan(&got); err != nil {
+				t.Fatal(err)
+			}
+			if got != want {
+				t.Errorf("%s %s = %s, want %s", name, setting, got, want)
+			}
+		}
 	}
 }

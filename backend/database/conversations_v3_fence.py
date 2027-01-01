@@ -7,11 +7,12 @@ from datetime import datetime, timezone
 from database.conversation_queue_flow import stage_conversation_flow
 from typing import Any
 
-from utils.conversations.v3 import policy
+from utils.conversations.v3 import policy, quiet_late
+from utils.open_loops.extraction import OPEN_LOOP_EXTRACTIONS_COMPRESSED_FIELD, OPEN_LOOP_EXTRACTIONS_FIELD
 
 _UNSPECIFIED = object()
 _NATIVE_REARMED = 'v3_native_manual_rearmed_revision'
-_current: ContextVar[tuple[str, str, str, Any] | None] = ContextVar('conversation_v3_writer', default=None)
+_current: ContextVar[tuple[str, str, str, Any, bool] | None] = ContextVar('conversation_v3_writer', default=None)
 
 
 class ProcessingPersistenceFenced(RuntimeError):
@@ -28,16 +29,17 @@ class PersistenceDecline:
 @dataclass(frozen=True)
 class _PersistenceOutcome:
     decline: PersistenceDecline | None
+    quiet: bool
 
 
 _outcome: ContextVar[_PersistenceOutcome | None] = ContextVar('conversation_v3_persistence_outcome', default=None)
 
 
-def record_persistence_outcome(uid: str, cid: str, decline: PersistenceDecline | None) -> None:
+def record_persistence_outcome(uid: str, cid: str, decline: PersistenceDecline | None, *, quiet=False) -> None:
     """Keep the first result for the leased row, including a successful persist."""
     held = current()
     if held is not None and held[:2] == (uid, cid) and _outcome.get() is None:
-        _outcome.set(_PersistenceOutcome(decline))
+        _outcome.set(_PersistenceOutcome(decline, quiet))
 
 
 def persistence_declined() -> PersistenceDecline | None:
@@ -45,13 +47,43 @@ def persistence_declined() -> PersistenceDecline | None:
     return outcome.decline if outcome is not None else None
 
 
+def persisted_quietly():
+    outcome = _outcome.get()
+    return outcome is not None and outcome.quiet
+
+
+def first_notes_patch(row, sources):
+    held = current()
+    if held and held[4]:  # An explicit merge or reprocess keeps its usual effects.
+        return {}
+    return quiet_late.first_notes(row, datetime.now(timezone.utc), sources)
+
+
+def stage_quiet_notes(row, write, sources):
+    """Before settlement, the notes commit itself can publish tasks and summary-ready signals."""
+    if not current() or 'structured' not in write or write.get('deferred'):
+        return False
+    if row.get('uses_custom_stt') and not write.get('summary_output_present'):
+        return False
+    write.update(first_notes_patch(row, sources))
+    if not write.get(quiet_late.QUIET_FIELD, row.get(quiet_late.QUIET_FIELD)):
+        return False
+    from database import finalization_tasks  # Not above: the readers that import this module need no storage client.
+
+    write.pop(finalization_tasks.PENDING_JOB, None)
+    write.pop(finalization_tasks.CAPTURE_OWNER, None)
+    if OPEN_LOOP_EXTRACTIONS_FIELD in write:
+        write[OPEN_LOOP_EXTRACTIONS_FIELD] = write[OPEN_LOOP_EXTRACTIONS_COMPRESSED_FIELD] = None
+    return True
+
+
 def current():
     return _current.get()
 
 
 @contextmanager
-def writer(uid, cid, token, *, native_binding=_UNSPECIFIED):
-    held = _current.set((uid, cid, token, native_binding))
+def writer(uid, cid, token, requested=False, *, native_binding=_UNSPECIFIED):
+    held = _current.set((uid, cid, token, native_binding, requested))
     outcome = _outcome.set(None)
     try:
         yield
@@ -112,7 +144,7 @@ def wake_repairs(uid, repairs):
             wake_native_manual_ready(uid, cid, revision, rearm=True)
 
 
-def permits_native_source(transaction, client, uid, derived, *, repairs=None):
+def permits_native_source(transaction, client, uid, derived, *, repairs=None, sources=None):
     """Reject a stale native notes attempt and give its exact source back to the builder once.
 
     A caller that gets False after a source read must end the transaction without
@@ -134,6 +166,8 @@ def permits_native_source(transaction, client, uid, derived, *, repairs=None):
     source = client.collection('users').document(uid).collection('conversations').document(cid)
     row = source.get(transaction=transaction).to_dict() or {}
     if policy.native_manual_binding(row, recording_id=cid) == binding:
+        if sources is not None:
+            sources.append(row)
         return True
     revision = binding.get('upload_revision')
     eligible = (
@@ -160,7 +194,7 @@ def permits_native_source(transaction, client, uid, derived, *, repairs=None):
     return False
 
 
-def permits(transaction, client, uid, cid, derived, *, repairs=None):
+def permits(transaction, client, uid, cid, derived, *, repairs=None, sources=None):
     fence = current()
     if fence is None:
         return permits_native_source(transaction, client, uid, derived, repairs=repairs)
@@ -175,5 +209,5 @@ def permits(transaction, client, uid, cid, derived, *, repairs=None):
         row.get('token') == fence[2]
         and row.get('until')
         and row['until'] > datetime.now(timezone.utc)
-        and permits_native_source(transaction, client, uid, derived, repairs=repairs)
+        and permits_native_source(transaction, client, uid, derived, repairs=repairs, sources=sources)
     )

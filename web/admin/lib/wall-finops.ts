@@ -1,5 +1,10 @@
 import { BigQueryDate } from "@google-cloud/bigquery";
 import { getGcpBillingClient } from "@/lib/services/gcp-billing";
+import vendorBalanceQuery from "./vendor-balance-query.json";
+import {
+  readVendorBalanceRows,
+  VendorBalanceIdentityMismatch,
+} from "./vendor-balance-request.cjs";
 import { bigQueryFailure, WallSourceError } from "./wall-source-error";
 import {
   spendDailyQuery,
@@ -46,10 +51,36 @@ WITH revenue AS (
     ROW_NUMBER() OVER (PARTITION BY snapshot_date, plan ORDER BY computed_at DESC) AS rn
   FROM \`based-hardware.omi_finops.plan_revenue_daily\`
   WHERE snapshot_date >= DATE_SUB(@today, INTERVAL @days DAY) AND snapshot_date <= @today
+), trial_runs AS (
+  SELECT date,
+    SAFE_CAST(JSON_VALUE(TO_JSON_STRING(p), '$.trial_conversion_rate_organic') AS FLOAT64) AS organic_rate,
+    SAFE_CAST(JSON_VALUE(TO_JSON_STRING(p), '$.conversion_rate_month_organic') AS FLOAT64) AS monthly_rate,
+    SAFE_CAST(JSON_VALUE(TO_JSON_STRING(p), '$.conversion_rate_year_organic') AS FLOAT64) AS yearly_rate,
+    SAFE_CAST(JSON_VALUE(TO_JSON_STRING(p), '$.trial_conversion_rate') AS FLOAT64) AS headline_rate,
+    SAFE_CAST(JSON_VALUE(TO_JSON_STRING(p), '$.standard_trialing_subs') AS INT64) AS standard_trials,
+    SAFE_CAST(JSON_VALUE(TO_JSON_STRING(p), '$.long_trialing_subs') AS INT64) AS long_trials,
+    SAFE_CAST(JSON_VALUE(TO_JSON_STRING(p), '$.trialing_subs') AS INT64) AS trialing_subs
+  FROM \`based-hardware.omi_finops.plan_revenue_daily\` AS p
+  WHERE date >= DATE_SUB(@today, INTERVAL @days DAY) AND date <= @today
+  QUALIFY run_id = FIRST_VALUE(run_id) OVER (PARTITION BY date ORDER BY computed_at DESC, run_id DESC)
+), trials AS (
+  SELECT FORMAT_DATE('%F', date) AS day,
+    MAX(organic_rate) AS organic_rate,
+    MAX(monthly_rate) AS monthly_rate,
+    MAX(yearly_rate) AS yearly_rate,
+    MAX(headline_rate) AS headline_rate,
+    MAX(standard_trials) AS standard_trials,
+    MAX(long_trials) AS long_trials,
+    SUM(trialing_subs) AS trialing_subs
+  FROM trial_runs
+  GROUP BY day
+  HAVING organic_rate IS NOT NULL OR headline_rate IS NOT NULL
 )
 SELECT TO_JSON_STRING(STRUCT(
   ARRAY(SELECT AS STRUCT day, plan, mrr_usd, paying_subs, paying_customers, non_usd_paying_subs, refreshed
-        FROM revenue WHERE rn = 1 ORDER BY day) AS mrr
+        FROM revenue WHERE rn = 1 ORDER BY day) AS mrr,
+  ARRAY(SELECT AS STRUCT day, organic_rate, monthly_rate, yearly_rate, headline_rate, standard_trials, long_trials, trialing_subs
+        FROM trials ORDER BY day) AS trials
 )) AS history`;
 
 /** Same read before the `paying_customers`/`non_usd_paying_subs` columns existed
@@ -68,6 +99,23 @@ SELECT TO_JSON_STRING(STRUCT(
         FROM revenue WHERE rn = 1 ORDER BY day) AS mrr
 )) AS history`;
 
+export interface FinopsTrialDay {
+  /** Organic standard-trial conversion rate (profit basis 2026-12-18.1), in percent (0..100). */
+  organicPct: number | null;
+  /** Organic monthly-interval standard-trial conversion rate, in percent (0..100). */
+  monthlyPct?: number | null;
+  /** Organic yearly-interval standard-trial conversion rate, in percent (0..100). */
+  yearlyPct?: number | null;
+  /** Headline standard-trial conversion rate (incl. $0 coupon trials), in percent (0..100). */
+  headlinePct: number | null;
+  /** Active standard trials (<=31d) at end of settled UTC day. */
+  standardTrials: number | null;
+  /** Active long trials (>31d) at end of settled UTC day. */
+  longTrials: number | null;
+  /** Total active trialing subscriptions across plans. */
+  trialingSubs: number | null;
+}
+
 export interface FinopsHistory {
   /** snapshot_date → plan → monthly USD. */
   mrr: Record<string, Record<string, number>>;
@@ -80,6 +128,52 @@ export interface FinopsHistory {
   nonUsdPaying: Record<string, number>;
   /** snapshot_date → producer computed_at, the book's own as-of watermark. */
   refreshed: Record<string, string>;
+  /** Settled UTC date → rolling 60d standard-trial conversion rates & counts. */
+  trialConversion?: Record<string, FinopsTrialDay>;
+  /** Day → the snapshot_date whose book `mrr` repeats on it (`carryBookGaps`).
+   * Only `mrr` is carried; the counts and `refreshed` stay real snapshots. */
+  carriedFrom?: Record<string, string>;
+}
+
+/** Longest run of missing snapshot days the board bridges with the book before it. */
+export const BOOK_CARRY_MAX_DAYS = 3;
+/** A gap whose two bounding books differ by more than this stays a gap: the
+ * book moved for real across it, and a flat carry would hide that move. */
+export const BOOK_CARRY_MAX_MOVE = 0.03;
+
+const dayAfter = (day: string, n = 1) =>
+  new Date(Date.parse(`${day}T00:00:00Z`) + n * 86_400_000)
+    .toISOString()
+    .slice(0, 10);
+const bookTotal = (plans: Record<string, number>) =>
+  Object.values(plans).reduce((s, v) => s + v, 0);
+
+/** MRR is a stock, and a snapshot_date is missing only because that day's
+ * producer run failed (the next run gap-fills the settled dates under its own
+ * snapshot_date). So a run of at most BOOK_CARRY_MAX_DAYS missing days BETWEEN
+ * two snapshots repeats the earlier book, marked in `carriedFrom`. Never past
+ * the latest snapshot, never across a longer hole (2026-10-07..11-07 has no
+ * book), and never when the bounding books differ by more than
+ * BOOK_CARRY_MAX_MOVE. */
+export function carryBookGaps(history: FinopsHistory): FinopsHistory {
+  const days = Object.keys(history.mrr).sort();
+  const carriedFrom: Record<string, string> = {};
+  for (let i = 1; i < days.length; i++) {
+    const before = days[i - 1];
+    const after = days[i];
+    const missing: string[] = [];
+    for (let d = dayAfter(before); d < after; d = dayAfter(d)) missing.push(d);
+    if (!missing.length || missing.length > BOOK_CARRY_MAX_DAYS) continue;
+    const a = bookTotal(history.mrr[before]);
+    const b = bookTotal(history.mrr[after]);
+    if (!(a > 0) || Math.abs(b - a) / a > BOOK_CARRY_MAX_MOVE) continue;
+    for (const d of missing) {
+      history.mrr[d] = { ...history.mrr[before] };
+      carriedFrom[d] = before;
+    }
+  }
+  history.carriedFrom = carriedFrom;
+  return history;
 }
 
 export async function fetchFinopsHistory(
@@ -125,6 +219,16 @@ export function parseFinopsHistory(json: string): FinopsHistory {
       non_usd_paying_subs?: number | null;
       refreshed: string;
     }[];
+    trials?: {
+      day: string;
+      organic_rate?: number | null;
+      monthly_rate?: number | null;
+      yearly_rate?: number | null;
+      headline_rate?: number | null;
+      standard_trials?: number | null;
+      long_trials?: number | null;
+      trialing_subs?: number | null;
+    }[];
   };
   const history: FinopsHistory = {
     mrr: {},
@@ -147,7 +251,37 @@ export function parseFinopsHistory(json: string): FinopsHistory {
       ? new Date(t).toISOString()
       : r.refreshed;
   }
-  return history;
+  const pct = (v: unknown) => {
+    if (v == null) return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.round(n * 1000) / 10 : null;
+  };
+  const count = (v: unknown) => {
+    if (v == null) return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  };
+  if (parsed.trials?.length) {
+    const trialConversion: Record<string, FinopsTrialDay> = {};
+    for (const r of parsed.trials) {
+      if (!r.day) continue;
+      const organicPct = pct(r.organic_rate);
+      const headlinePct = pct(r.headline_rate);
+      if (organicPct == null && headlinePct == null) continue;
+      trialConversion[r.day] = {
+        organicPct,
+        monthlyPct: pct(r.monthly_rate),
+        yearlyPct: pct(r.yearly_rate),
+        headlinePct,
+        standardTrials: count(r.standard_trials),
+        longTrials: count(r.long_trials),
+        trialingSubs: count(r.trialing_subs),
+      };
+    }
+    if (Object.keys(trialConversion).length)
+      history.trialConversion = trialConversion;
+  }
+  return carryBookGaps(history);
 }
 
 /** FinOps plan cost by day: the latest run's `fully_loaded` and `variable_total`
@@ -498,24 +632,8 @@ export function parseInfra(json: string): InfraHistory {
  * (org key unmounted before the first snapshot) can never fail the
  * plan/STT/SaaS read — it is an unavailable line, like the fee table.
  */
-export const FINOPS_VENDOR_BALANCE_QUERY = `
-WITH spend AS (
-  SELECT FORMAT_DATE('%F', date) AS day, SUM(usd) AS usd, IFNULL(MAX(flag), '') AS flag
-  FROM \`based-hardware.omi_finops.vendor_balance_spend_daily\`
-  WHERE vendor = 'soniox' AND date >= DATE_SUB(@today, INTERVAL @days DAY) AND date <= @today
-  GROUP BY day
-), snaps AS (
-  SELECT COUNT(1) AS n, MAX(FORMAT_TIMESTAMP('%FT%TZ', ts)) AS latest,
-    FORMAT_DATE('%F', MAX(date)) AS last_day
-  FROM \`based-hardware.omi_finops.vendor_balance_snapshot\`
-  WHERE vendor = 'soniox'
-)
-SELECT TO_JSON_STRING(STRUCT(
-  ARRAY(SELECT AS STRUCT day, usd, flag FROM spend ORDER BY day) AS spend,
-  (SELECT n FROM snaps) AS snapshots,
-  (SELECT latest FROM snaps) AS latest_ts,
-  (SELECT last_day FROM snaps) AS as_of
-)) AS history`;
+export const FINOPS_VENDOR_BALANCE_QUERY =
+  vendorBalanceQuery.configuration.query.query.join("\n");
 
 export interface VendorBalanceHistory {
   /** Total snapshots stored (the producer writes one per successful day). */
@@ -554,35 +672,77 @@ export function isVendorBalanceDark(failure: WallSourceError): boolean {
   return /\(table not created yet\)$/.test(failure.message);
 }
 
+const VENDOR_BALANCE_CAP =
+  vendorBalanceQuery.configuration.query.maximumBytesBilled;
+
 export async function fetchVendorBalanceHistory(
   today: string,
-  /** Covers the 60-day margin sparkline plus its 7-day run-rate lookback,
-   * like the fee/infra reads (HEALTH_HISTORY_DAYS). */
-  days = HEALTH_HISTORY_DAYS
+  days?: number
 ): Promise<VendorBalanceHistory> {
   const bq = getGcpBillingClient();
-  if (!bq) throw new WallSourceError("FinOps BigQuery client unavailable");
+  if (!bq) throw vendorBalanceFailure("credential_unavailable");
   let rows: { history: string }[];
   try {
-    [rows] = await bq.query({
-      query: FINOPS_VENDOR_BALANCE_QUERY,
-      params: { today: new BigQueryDate(today), days },
-      maximumBytesBilled: String(20 * 1024 * 1024),
-      jobTimeoutMs: 30_000,
+    // The production reader must use the project and identity in the contract.
+    // Local development can continue using its explicitly configured ADC.
+    const enforceIdentity =
+      process.env.K_SERVICE === "omi-admin-dashboard" &&
+      Boolean(process.env.GCP_BILLING_SA_JSON);
+    rows = await readVendorBalanceRows(bq, vendorBalanceQuery, today, {
+      days,
+      enforceIdentity,
     });
   } catch (error) {
+    if (error instanceof VendorBalanceIdentityMismatch)
+      throw vendorBalanceFailure("identity_mismatch");
+    const input = error as {
+      message?: string;
+      errors?: { message?: string }[];
+    } | null;
+    if (
+      [
+        input?.message,
+        ...(input?.errors ?? []).map((item) => item.message),
+      ].some(
+        (message) =>
+          typeof message === "string" &&
+          /^Query exceeded limit for bytes billed:/i.test(message.trim())
+      )
+    )
+      throw vendorBalanceFailure("billed_bytes_cap");
     const failure = bigQueryFailure(
       error,
       [
         "omi_finops.vendor_balance_snapshot",
         "omi_finops.vendor_balance_spend_daily",
       ],
-      "Soniox measured STT unavailable (balance line dark: org key unmounted or table not created)"
+      "unrelated"
     );
-    if (isVendorBalanceDark(failure)) return darkVendorBalance();
-    throw failure;
+    if (isVendorBalanceDark(failure)) {
+      return {
+        ...darkVendorBalance(),
+        dark: vendorBalanceFailure("missing_table").message,
+      };
+    }
+    throw vendorBalanceFailure(
+      failure.message === "unrelated" ? "query_failed" : "access_denied"
+    );
   }
   return parseVendorBalance(rows[0]?.history || "{}");
+}
+
+function vendorBalanceFailure(
+  category:
+    | "billed_bytes_cap"
+    | "access_denied"
+    | "query_failed"
+    | "identity_mismatch"
+    | "credential_unavailable"
+    | "missing_table"
+): WallSourceError {
+  return new WallSourceError(
+    `Soniox vendorBalance ${category} (maximumBytesBilled=${VENDOR_BALANCE_CAP})`
+  );
 }
 
 /** Settled daily spend (`omi_finops.spend_daily`) over `days` days ending on
@@ -704,9 +864,9 @@ export async function fetchModulateModelled(
 /** The margin meter's newest hourly row (a null margin in the newest row is
  * "no value", never an older row's number) (`omi_finops.margin_meter_hourly`,
  * written by the meter's publisher; the board's read grant is
- * omi-admin-billing-ro dataViewer). It is the live headline for Variable
- * margin (David 2026-11-13): one number from one owner, so the tile and the
- * meter cannot disagree. Read directly, never through the per-day leg store:
+ * omi-admin-billing-ro dataViewer). Legacy rollback only (OMI_TV_COST_SOURCE=legacy):
+ * it was the live headline for Variable margin (David 2026-11-13); ledger mode does not
+ * read it, and the Software profit tile headlines profit basis 2026-12-18.1. Read directly, never through the per-day leg store:
  * the row is hourly. Any failure is null, never a guess. */
 export interface MeterTile {
   /** ISO timestamp of the row's hour. */

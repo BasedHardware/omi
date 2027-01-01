@@ -30,6 +30,7 @@ DECISION_TRIGGERS = TERMINAL_PATHS | frozenset(
         'server_recovery',
         'silent_backfill',
         'historical_open',
+        'held_backlog_summary',
         'backfill',
         'screen_evidence',
     }
@@ -66,6 +67,7 @@ TERMINAL_METRIC_REASONS = frozenset(
         'lifecycle_terminal_default',
         'fixture_seed_default',
         'already_discarded',
+        'awaiting_transcription',
         'prior_keep',
         'prior_rule_keep',
         'restored',

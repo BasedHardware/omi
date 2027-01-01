@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from config import play_billing as play_config
+from database import play_restore_counts
 from database.fsr_read_cache import fresh_reader
 from models.users import Subscription
 from utils import play_billing
@@ -41,7 +42,26 @@ class PlayNotificationResponse(BaseModel):
 
 
 def _error(error: play_billing.PlayBillingError) -> JSONResponse:
-    return JSONResponse(status_code=error.http_status, content={'detail': error.code, 'message': error.message})
+    return JSONResponse(
+        status_code=error.http_status,
+        content={'detail': error.code, 'message': error.message},
+        headers={'X-Omi-Play-Restore': 'entitled'} if error.restore_hint else None,
+    )
+
+
+@router.get('/v1/payments/play/restore-hint', include_in_schema=False)
+def restore_hint_enabled(uid: str = Depends(auth.get_current_user_uid)):
+    return {'enabled': play_config.restore_hint_enabled()}
+
+
+@router.post('/v1/payments/play/restore-hint', include_in_schema=False)
+def count_restore_event(
+    event: Literal['hint_shown', 'sign_in_completed', 'restore_succeeded'] = Body(..., embed=True),
+    uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, 'payments:play_restore_count')),
+):
+    if play_config.restore_hint_enabled():
+        play_restore_counts.increment(event)
+    return {'ok': True}
 
 
 @router.post(

@@ -11,6 +11,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
+from check_admin_deploy_scope_admission import WORKFLOW_PATH as ADMIN_WORKFLOW_PATH
+from check_admin_deploy_scope_admission import validate_workflow as validate_admin_workflow
+
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CONTRACT = ROOT / "config" / "public-build-contract.json"
 DEFAULT_VALUES = ROOT / "config" / "public-build-values.json"
@@ -658,7 +661,23 @@ def resolved_deploy_environment(*, event_name: str, ref: str, requested_environm
 
 def validate_manual_environment_dispatch(workflow_path: str, workflow: str) -> list[str]:
     """Keep exact-head manual deployments bound to their selected environment."""
+    if workflow_path == ADMIN_WORKFLOW_PATH.as_posix():
+        return [f"{workflow_path}: {error}" for error in validate_admin_workflow(workflow)]
+
     errors: list[str] = []
+    if workflow_path in {".github/workflows/gcp_app.yml", ".github/workflows/gcp_frontend.yml"}:
+        # omi-deployer checks this exact trigger before dispatching a production SHA.
+        if '  push:\n    branches: ["development"]\n' not in workflow:
+            errors.append(f"{workflow_path}: only development pushes may deploy automatically")
+        for marker in (
+            "      product_source:\n",
+            'git merge-base --is-ancestor "$source_sha" "$GITHUB_SHA"',
+            'git archive "$source_sha" | tar -x -C "$product_dir"',
+            "product_source: ${{ steps.product.outputs.sha }}",
+            "product_context: ${{ steps.product.outputs.context }}",
+        ):
+            if marker not in workflow:
+                errors.append(f"{workflow_path}: missing pinned product source wiring {marker!r}")
     if MANUAL_ENVIRONMENT_INPUT not in workflow:
         errors.append(f"{workflow_path}: must expose the shared environment workflow_dispatch choice")
     expected_environment = f"environment: ${{{{ {DEPLOY_ENVIRONMENT_EXPRESSION} }}}}"
@@ -799,6 +818,8 @@ def validate_shared_actions(root: Path) -> list[str]:
             "refusing to create a public Cloud Run service outside development",
             "docker/build-push-action@",
             "google-github-actions/deploy-cloudrun@",
+            "skip_default_labels: true",
+            "commit-sha=${{ steps.candidate.outputs.sha }}",
             "no_traffic: ${{ steps.runtime-preflight.outputs.service_exists == 'true' }}",
             "--revision-suffix=",
             "--tag=",

@@ -23,6 +23,8 @@ from urllib.parse import quote, urlencode
 
 import requests
 from dotenv import load_dotenv
+import asyncio
+
 from fastapi import Depends, FastAPI, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 
@@ -39,6 +41,7 @@ from db import (
 )
 from models import Conversation, EndpointResponse
 from omi_plugin_auth import (
+    auth_ready,
     clear_oauth,
     finish_oauth,
     page_account,
@@ -401,7 +404,7 @@ async def home(request: Request, uid: str = Query(None), omi_token: str = Query(
             }
         )
 
-    if page_account(request, uid, omi_token) is None:
+    if await asyncio.to_thread(page_account, request, uid, omi_token) is None:
         return signin_required_page("Dropbox")
 
     tokens = get_dropbox_tokens(uid)
@@ -423,6 +426,7 @@ async def home(request: Request, uid: str = Query(None), omi_token: str = Query(
 
 @app.get("/health")
 async def health():
+    await asyncio.to_thread(auth_ready)
     """Health check endpoint."""
     return {"status": "healthy"}
 
@@ -441,7 +445,7 @@ async def check_setup(request: Request, uid: str = Query(...)):
 @app.get("/auth/dropbox")
 async def auth_dropbox(request: Request, uid: str = Query(...), omi_token: str = Query(None)):
     """Start Dropbox OAuth flow for the signed-in account."""
-    if page_account(request, uid, omi_token) is None:
+    if await asyncio.to_thread(page_account, request, uid, omi_token) is None:
         return signin_required_page("Dropbox")
 
     # A random state, held server-side per account and bound to this browser.
@@ -603,14 +607,12 @@ async def on_conversation_created(
     Saves summary and transcript to Dropbox.
     """
     print(f"[WEBHOOK] Received conversation for uid={uid}")
-    print(f"[WEBHOOK] Title: {conversation.structured.title}")
-    print(f"[WEBHOOK] Overview: {conversation.structured.overview[:100]}...")
     print(f"[WEBHOOK] Discarded: {conversation.discarded}")
     print(f"[WEBHOOK] Segments count: {len(conversation.transcript_segments)}")
     print(f"[WEBHOOK] Action items count: {len(conversation.structured.action_items)}")
     print(f"[WEBHOOK] Plugins results count: {len(conversation.plugins_results)}")
     for i, pr in enumerate(conversation.plugins_results):
-        print(f"[WEBHOOK] Plugin {i}: {pr.plugin_id} -> {pr.content[:100] if pr.content else 'empty'}...")
+        print(f"[WEBHOOK] Plugin {i}: {pr.plugin_id} -> {len(pr.content or '')} chars")
 
     # Check if user is connected
     access_token = get_valid_access_token(uid)
@@ -648,7 +650,6 @@ async def on_conversation_created(
     conv_folder_name = create_folder_name(conversation.structured.title, finished_at)
     root_path = f"/{folder_name}"
     conv_path = f"{root_path}/{conv_folder_name}"
-    print(f"[WEBHOOK] Folder path: {conv_path}")
 
     # Ensure root folder exists
     success, error = client.ensure_folder_exists(root_path)

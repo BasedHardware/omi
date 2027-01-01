@@ -1,0 +1,3 @@
+{
+  "change": "Fix recordings getting stuck while syncing after the phone stays locked for a long time."
+}

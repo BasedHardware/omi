@@ -2,7 +2,9 @@ package queue
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -24,17 +26,19 @@ const inSupported = ` IN (SELECT k,f FROM unnest($1::text[],$2::int[]) AS s(k,f)
 // Only jobs whose kind and format this replica declared are offered, and the test is made
 // before a job is chosen or locked. A lane whose head this replica cannot run is skipped
 // whole: the head is picked first and tested second, so its successors stay behind it.
+// Skip locked rows inside each limit so a busy first choice cannot hide later work.
+// PostgreSQL requires the locking selects to be nested below the UNION ALL.
 const candidate = `
  SELECT ` + columns + ` FROM queue_tenants t
  CROSS JOIN LATERAL (
    SELECT ` + rawColumns + `
    FROM (
-     (SELECT u.job_key,u.ready_at FROM queue_jobs u
+     SELECT job_key,ready_at FROM (SELECT u.job_key,u.ready_at FROM queue_jobs u
        WHERE u.uid=t.uid AND u.ready_at <= statement_timestamp()
          AND (u.order_key IS NULL OR u.state='parked') AND (u.kind,u.format)` + inSupported + `
-       ORDER BY u.ready_at,u.job_key LIMIT 1)
+       ORDER BY u.ready_at,u.job_key LIMIT 1 FOR UPDATE OF u SKIP LOCKED) unordered
      UNION ALL
-     (SELECT o.job_key,o.ready_at FROM queue_lanes l
+     SELECT job_key,ready_at FROM (SELECT o.job_key,o.ready_at FROM queue_lanes l
        JOIN queue_jobs o ON o.job_key=COALESCE(
          (SELECT h.job_key FROM queue_jobs h
            WHERE h.uid=l.uid AND h.kind=l.kind AND h.order_key=l.order_key AND h.lane_head),
@@ -45,7 +49,7 @@ const candidate = `
        )
        WHERE l.uid=t.uid AND l.kind=ANY($1) AND o.ready_at <= statement_timestamp()
          AND (o.kind,o.format)` + inSupported + `
-       ORDER BY o.ready_at,o.job_key LIMIT 1)
+       ORDER BY o.ready_at,o.job_key LIMIT 1 FOR UPDATE OF o SKIP LOCKED) ordered
    ) available JOIN queue_jobs q USING (job_key)
    WHERE q.ready_at <= statement_timestamp()
    ORDER BY available.ready_at,available.job_key LIMIT 1 FOR UPDATE OF q SKIP LOCKED
@@ -55,11 +59,10 @@ const candidate = `
  )
  ORDER BY t.last_claim,t.uid LIMIT 1 FOR UPDATE OF t SKIP LOCKED`
 
-// direct selects one job by key for a resume, with whether its gate wait has run out. The
-// database's clock decides that, in the same statement that locks the row, so a resume can
-// never win after the timeout just because the watcher has not reached the row yet.
+// direct selects one job by key for a resume and checks whether its gate wait has run out.
+// Lock in the subquery so the clock is read after any wait for the row.
 const direct = "SELECT " + columns + `,COALESCE(j.ready_at <= clock_timestamp(),false)
- FROM queue_jobs j WHERE j.job_key=$1 FOR UPDATE OF j`
+ FROM (SELECT ` + rawColumns + `,q.ready_at FROM queue_jobs q WHERE q.job_key=$1 FOR UPDATE) j`
 
 // tryClaimLocks takes the tenant lock before the job lock and never waits: a claim must
 // not hold row locks while an erase or an earlier lease's last guarded call finishes.
@@ -107,9 +110,10 @@ func (v verdict) err() error {
 // claimRequest is one attempt to claim. An empty key asks the scheduler for the next job
 // among the supported kinds; a key resumes that gated job with the caller's secret.
 type claimRequest struct {
-	key    string
-	secret string
-	can    supported
+	key     string
+	secret  string
+	can     supported
+	ceiling float64
 }
 
 func (c claimRequest) direct() bool { return c.key != "" }
@@ -128,6 +132,12 @@ func (s *Store) claim(ctx context.Context, req claimRequest) (*Run, error) {
 		return err
 	})
 	if err != nil {
+		// COMMIT may have succeeded before cancellation hid its reply. No handler
+		// will run. Refund only this token, leaving a rollback or takeover alone.
+		if run != nil {
+			_, cleanupErr := s.releaseClaims(ctx, []lease{run.lease})
+			return nil, errors.Join(err, cleanupErr)
+		}
 		return nil, err
 	}
 	if after != proceed {
@@ -176,6 +186,9 @@ func (s *Store) claimTx(ctx context.Context, tx pgx.Tx, req claimRequest) (*Run,
 }
 
 func (s *Store) selectCandidate(ctx context.Context, tx pgx.Tx, req claimRequest) (Job, error) {
+	if req.ceiling > 0 {
+		return scan(tx.QueryRow(ctx, externalCandidate, req.can.kinds, req.can.formats, req.ceiling))
+	}
 	if !req.direct() {
 		return scan(tx.QueryRow(ctx, candidate, req.can.kinds, req.can.formats))
 	}
@@ -187,7 +200,7 @@ func (s *Store) selectCandidate(ctx context.Context, tx pgx.Tx, req claimRequest
 	switch {
 	case job.State != StateBlocked || job.Initializing || expired:
 		return Job{}, ErrState
-	case !s.kinds.runs(job.Kind, job.Format):
+	case !slices.Contains(req.can.kinds, job.Kind) || !s.kinds.runs(job.Kind, job.Format):
 		return Job{}, fmt.Errorf("%w: kind %q format %d", ErrUndeclared, job.Kind, job.Format)
 	}
 	return job, nil

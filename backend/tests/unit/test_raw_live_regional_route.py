@@ -1,6 +1,11 @@
 """A failed two-object write stays on its reserved route across rollback."""
 
+from functools import partial
+from pathlib import Path
+import time
 from types import SimpleNamespace
+
+import yaml
 
 import pytest
 from google.api_core.exceptions import NotFound
@@ -8,6 +13,7 @@ from google.api_core.exceptions import NotFound
 from database import raw_live_route_writes, raw_live_routes
 from tests.unit.test_audio_custody_frames import frame
 from tests.unit.test_audio_durable_outbox import Blob, Bucket, remote
+from utils import audio_index
 from utils.other import audio_frame_table, audio_outbox, raw_audio_read, storage
 
 
@@ -54,7 +60,7 @@ def test_regional_custody_retry_and_inventory_without_bucket_listing(remote, mon
 
     def inventory(owner, conversation, *, limit, timeout):
         assert (owner, conversation) == (uid, cid)
-        return (row['receipt'] for row in rows.values() if 'receipt' in row)
+        return [row['receipt'] for row in rows.values() if 'receipt' in row][:limit]
 
     monkeypatch.setattr(raw_live_route_writes, 'reserve', reserve)
     monkeypatch.setattr(raw_live_route_writes, 'publish', publish)
@@ -116,6 +122,26 @@ def test_regional_custody_retry_and_inventory_without_bucket_listing(remote, mon
     assert commit(sequence=2) == legacy
 
     packs = raw_audio_read.list_packs(remote, uid, cid, fresh=True, strict=True)
+    deadline = time.monotonic() + 5
+
+    def parallel_packs():
+        return raw_audio_read.list_packs(
+            remote,
+            uid,
+            cid,
+            fresh=True,
+            strict=True,
+            deadline=deadline,
+            regional_map=partial(audio_index._regional_map, deadline=deadline),
+        )
+
+    assert parallel_packs() == packs
+    media_blob = regional.blob(receipt.path)
+    digest = media_blob.stored_metadata['sha256']
+    media_blob.stored_metadata['sha256'] = 'changed'
+    with pytest.raises(ValueError, match='media digest mismatch'):
+        parallel_packs()
+    media_blob.stored_metadata['sha256'] = digest
     assert {pack['path'] for pack in packs} == {receipt.path, legacy.path}
     assert {pack['path'] for pack in raw_audio_read.list_packs(regional, uid, cid, fresh=True, strict=True)} == {
         receipt.path
@@ -131,6 +157,8 @@ def test_regional_custody_retry_and_inventory_without_bucket_listing(remote, mon
 
     # A later current generation must never silently replace the acknowledged one.
     regional.blob(receipt.manifest_path).generation += 1
+    with pytest.raises(NotFound):
+        parallel_packs()
     with pytest.raises(NotFound):
         audio_outbox.read_pcm(uid, receipt)
     with pytest.raises(NotFound):
@@ -191,3 +219,35 @@ def test_conversation_erasure_sweeps_unreceipted_regional_pack_and_manifest(monk
     monkeypatch.setattr(raw_live_route_writes, 'delete_conversation_routes', remove_routes)
     storage.delete_conversation_audio_files('owner', 'conversation')
     assert cleanup == [('owner', 'conversation')]
+
+
+def test_prod_new_canonical_assignments_and_reader_discovery():
+    backend = Path(__file__).resolve().parents[2]
+    prod = yaml.safe_load((backend / 'deploy/runtime_env/prod.overlay.yaml').read_text())
+    configured = []
+
+    def collect(node):
+        if isinstance(node, dict):
+            if 'AUDIO_CANONICAL_REGIONAL_WAL_PERCENT' in node:
+                env = {
+                    key: row['value']
+                    for key, row in node.items()
+                    if key.startswith(('AUDIO_CANONICAL_', 'BUCKET_AUDIO_CANONICAL_', 'PUSHER_INVENTORY_'))
+                }
+                configured.append(env)
+            for item in node.values():
+                collect(item)
+
+    collect(prod)
+    assert len(configured) == 6
+    for env in configured:
+        assert env['BUCKET_AUDIO_CANONICAL_REGIONAL'] == 'omi-audio-canonical-uc1'
+        assert env['AUDIO_CANONICAL_REGIONAL_WAL_PERCENT'] == '1'
+        assert env['AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT'] == '100'
+        assert env['AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED'] == 'true'
+        assert env['PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED'] == 'true'
+    reader = yaml.safe_load(
+        (backend / 'charts/batch-pipeline-worker/prod_omi_batch-pipeline-worker_values.yaml').read_text()
+    )
+    assert reader['audioCanonicalRegionalBucket'] == 'omi-audio-canonical-uc1'
+    assert reader['audioCanonicalRegionalRawLiveEnabled'] is True

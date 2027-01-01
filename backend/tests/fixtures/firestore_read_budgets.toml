@@ -12,11 +12,11 @@ notes = "Measured 757 reads across the existing 2-unit flow (378.5/unit), includ
 
 [[scenario]]
 scenario = "conversation_list_page"
-budget_reads = 100
+budget_reads = 101
 unit = "page_at_limit_100"
 owner = "fsreads-lead"
 review_by = "2026-12-11"
-notes = "Measured 100 document reads and zero fixed overhead; K = ceil(0 * 1.20) = 0; source and list-projection fixtures are seeded."
+notes = "Measured 100 conversation documents plus one fresh empty deletion-marker query. No spare reads."
 
 [[scenario]]
 scenario = "idle_backlog_projection_sweep"
@@ -41,6 +41,15 @@ unit = "accepted_upload"
 owner = "firestore-cost-owner"
 review_by = "2026-12-11"
 notes = "routers.sync.sync_local_files_v2 (POST /v2/sync-local-files) through durable one-unit batch acceptance: 46 document reads including 23 from batch privacy and 8 live deletion marker reads within that caller. Pin the measured total with no extra headroom. Uses the real auth dependency with synthetic token verification, local archive storage, and in-memory Redis and artifact storage."
+
+[[scenario]]
+scenario = "sync_upload_with_archive_annotation"
+budget_reads = 47
+unit = "accepted_upload_with_waiting_link"
+owner = "firestore-cost-owner"
+review_by = "2027-01-11"
+notes = "The same local archive as sync_upload_accept, including the background archive_wait_reason task. The 46-read acceptance ceiling still applies separately. For a waiting archive link, database.archive_links.note_wait reads the link once and writes answered_success. Verify the persisted update outside the measured interval."
+caller_budget_reads = {"database.archive_links:note_wait" = 1}
 
 [[scenario]]
 scenario = "sync_job_status_poll"

@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:omi/pages/paywall/value_moment_paywall.dart';
 import 'package:omi/services/app_review_service.dart';
 import 'package:omi/widgets/app_review_prompt.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
@@ -28,6 +31,7 @@ import 'package:omi/pages/settings/day_page_sections.dart';
 import 'package:omi/pages/settings/recap_metric_pages.dart';
 import 'package:omi/services/recap_events.dart';
 import 'package:omi/utils/daily_summary_journey.dart';
+import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/share_links.dart';
 import 'package:omi/utils/share_sheet.dart';
@@ -62,6 +66,7 @@ class DailySummaryDetailPage extends StatefulWidget {
 class _DailySummaryDetailPageState extends State<DailySummaryDetailPage> with SingleTickerProviderStateMixin {
   DailySummary? _summary;
   bool _isLoading = true;
+  bool _loadFailed = false;
   bool _isSharing = false;
   bool _isDeleting = false;
   bool _isRegenerating = false;
@@ -109,7 +114,18 @@ class _DailySummaryDetailPageState extends State<DailySummaryDetailPage> with Si
       return;
     }
 
-    final summary = await getDailySummary(widget.summaryId);
+    final DailySummary? summary;
+    try {
+      summary = await getDailySummary(widget.summaryId);
+    } catch (e) {
+      Logger.debug('Daily summary did not load: $e');
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _loadFailed = true;
+      });
+      return;
+    }
     if (mounted) {
       setState(() {
         _summary = summary;
@@ -131,14 +147,31 @@ class _DailySummaryDetailPageState extends State<DailySummaryDetailPage> with Si
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: OmiColors.surface0,
-      body: _isLoading
-          ? const OmiLoadingState()
-          : _summary == null
-              ? _buildNotFound()
-              : _buildContent(),
+    return PopScope<Object?>(
+      onPopInvokedWithResult: _offerProAfterRecap,
+      child: Scaffold(
+        backgroundColor: OmiColors.surface0,
+        // Elsewhere the recap's own header, which scrolls away, holds them.
+        appBar: OmiSideRail.shownIn(context)
+            ? OmiPageBar(
+                leading: const OmiBackButton(),
+                actions: _summary == null ? null : _actions(context),
+              )
+            : null,
+        body: _isLoading
+            ? const OmiLoadingState()
+            : _summary == null
+                ? (_loadFailed ? _buildLoadFailed() : _buildNotFound())
+                : _buildContent(),
+      ),
     );
+  }
+
+  /// The reader left a recap they read (deleting it, or finding it empty, is not reading it). The page
+  /// is going away, so the offer opens from its navigator.
+  void _offerProAfterRecap(bool didPop, Object? result) {
+    if (!didPop || result != null || _isDeleting || (_summary?.overview.trim() ?? '').isEmpty) return;
+    unawaited(ValueMomentPaywall.proMoment(Navigator.of(context).context, ProMoment.dailyRecap));
   }
 
   Future<void> _shareSummary() async {
@@ -194,11 +227,13 @@ class _DailySummaryDetailPageState extends State<DailySummaryDetailPage> with Si
 
       if (conversation != null) {
         routeToPage(context, ConversationDetailPage(conversation: conversation));
+      } else {
+        OmiFeedback.error(context, context.l10n.couldNotLoadPage);
       }
     } catch (e) {
       if (!mounted) return;
       Navigator.pop(context); // Dismiss loading
-      OmiFeedback.error(context, context.l10n.somethingWentWrong);
+      OmiFeedback.error(context, context.l10n.couldNotLoadPage);
     }
   }
 
@@ -222,7 +257,7 @@ class _DailySummaryDetailPageState extends State<DailySummaryDetailPage> with Si
         source: analyticsSource,
       );
       OmiFeedback.confirm(context, context.l10n.recapDeletedSnackbar);
-      Navigator.pop(context, {'deleted': true, 'summaryId': widget.summaryId});
+      omiPop(context, {'deleted': true, 'summaryId': widget.summaryId});
     } else {
       PlatformManager.instance.analytics.dailySummaryDeleteFailed(
         summaryId: widget.summaryId,
@@ -320,6 +355,29 @@ class _DailySummaryDetailPageState extends State<DailySummaryDetailPage> with Si
     }
   }
 
+  Widget _buildLoadFailed() {
+    return SafeArea(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const OmiBackButton(),
+          Expanded(
+            child: OmiErrorState(
+              message: context.l10n.checkConnectionTryAgain,
+              onRetry: () {
+                setState(() {
+                  _isLoading = true;
+                  _loadFailed = false;
+                });
+                _loadSummary();
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildNotFound() {
     return SafeArea(
       child: Column(
@@ -333,7 +391,7 @@ class _DailySummaryDetailPageState extends State<DailySummaryDetailPage> with Si
               action: OmiButton.secondary(
                 label: context.l10n.goBack,
                 size: OmiButtonSize.compact,
-                onPressed: () => Navigator.pop(context),
+                onPressed: () => omiPop(context),
               ),
             ),
           ),
@@ -354,7 +412,7 @@ class _DailySummaryDetailPageState extends State<DailySummaryDetailPage> with Si
           slivers: [
             _buildHeader(summary),
             SliverPadding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 100),
+              padding: EdgeInsets.fromLTRB(20, 0, 20, OmiPanes.scrollEnd(context, 100)),
               sliver: SliverList(
                 delegate: SliverChildListDelegate([
                   _buildOverviewCard(summary),
@@ -408,27 +466,32 @@ class _DailySummaryDetailPageState extends State<DailySummaryDetailPage> with Si
     );
   }
 
-  Widget _buildHeader(DailySummary summary) {
-    return SliverAppBar(
-      expandedHeight: 150,
-      pinned: true,
-      backgroundColor: OmiColors.surface0,
-      leading: Center(child: OmiBackButton.circled(fillColor: OmiColors.surface3)),
-      actions: [
+  /// Share and More: in the header, or in iPhone Duo's side rail.
+  List<Widget> _actions(BuildContext context, {Color? fill}) => [
         OmiIconButton.filled(
           icon: _isSharing ? const OmiSpinner(size: OmiSpinnerSize.small) : const Icon(Icons.share_outlined),
           label: context.l10n.share,
-          fillColor: OmiColors.surface3,
+          fillColor: fill,
           onPressed: _isSharing ? null : _shareSummary,
         ),
         OmiIconButton.filled(
           icon: _isDeleting ? const OmiSpinner(size: OmiSpinnerSize.small) : const Icon(Icons.more_horiz),
           label: context.l10n.moreOptions,
-          fillColor: OmiColors.surface3,
+          fillColor: fill,
           onPressed: _isDeleting ? null : _showActionsSheet,
         ),
-        const SizedBox(width: 8),
-      ],
+      ];
+
+  Widget _buildHeader(DailySummary summary) {
+    final rail = OmiSideRail.shownIn(context);
+    return SliverAppBar(
+      expandedHeight: rail ? 104 : 150,
+      toolbarHeight: rail ? 0 : kToolbarHeight,
+      automaticallyImplyLeading: false,
+      pinned: !rail,
+      backgroundColor: OmiColors.surface0,
+      leading: rail ? null : Center(child: OmiBackButton.circled(fillColor: OmiColors.surface3)),
+      actions: rail ? null : [..._actions(context, fill: OmiColors.surface3), const SizedBox(width: 8)],
       flexibleSpace: FlexibleSpaceBar(
         background: Container(
           decoration: BoxDecoration(
@@ -436,7 +499,8 @@ class _DailySummaryDetailPageState extends State<DailySummaryDetailPage> with Si
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
               // Neutral header wash (INV-UI-1: no purple).
-              colors: [OmiColors.surface2, OmiColors.surface0],
+              // Beside the side rail the header starts below the screen's edge, where a wash would show as a box.
+              colors: [rail ? OmiColors.surface0 : OmiColors.surface2, OmiColors.surface0],
             ),
           ),
           child: SafeArea(

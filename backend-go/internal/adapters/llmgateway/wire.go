@@ -234,14 +234,18 @@ func (c *client) send(caller LiveCaller, req *http.Request, key string, lookup, 
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(req.Context().Err(), context.Canceled) {
+		if ctxErr := req.Context().Err(); ctxErr != nil {
+			return "", ctxErr
+		}
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return "", err
 		}
 		return "", classifyTransport(err)
 	}
 	text, err := c.read(resp, key, lookup, v2)
 	if closeErr := resp.Body.Close(); closeErr != nil && err == nil {
-		return "", classify(CauseTransient, resp.StatusCode, 0)
+		// The read already decided the outcome. Never retry a completed call for cleanup.
+		return text, nil
 	}
 	return text, err
 }

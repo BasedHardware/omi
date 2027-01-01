@@ -297,3 +297,57 @@ def test_record_lease_invariant_pages_on_first_event_without_pending():
     result = b.episodes(actual, [(0, quiet), (60, event), (120, quiet)], 0, 120, 60)
     assert result['episodes'] == 1
     assert result['total_duration_seconds'] == 60
+
+
+def test_spoken_dates_daily_cost_threshold():
+    alert = b.rules()['omi-spoken-task-dates-daily']
+    assert not alert['isPaused'] and b.seconds(alert['for']) == 60
+    assert b.evaluate(alert, {'A': {(): [19.9995]}}) == {(): 0}
+    assert b.evaluate(alert, {'A': {(): [20]}}) == {(): 1}
+
+
+def test_spoken_dates_reach_threshold_with_only_unpriced_attempts(tmp_path):
+    import os
+    import shutil
+    import subprocess
+
+    promtool = os.environ.get('PROMTOOL_BIN') or shutil.which('promtool')
+    if not promtool:
+        pytest.skip('local PromQL execution requires promtool')
+    expression = b.rules()['omi-spoken-task-dates-daily']['data'][0]['model']['expr']
+    fixture = tmp_path / 'unpriced.json'
+    fixture.write_text(
+        json.dumps(
+            {
+                'tests': [
+                    {
+                        'interval': '1m',
+                        'input_series': [
+                            {
+                                'series': 'llm_gateway_spoken_task_dates_attempts_total{job="llm-gateway-metrics",pricing="unpriced"}',
+                                'values': '0+0x1439 40000',
+                            }
+                        ],
+                        'promql_expr_test': [
+                            {'expr': expression, 'eval_time': '24h', 'exp_samples': [{'labels': '{}', 'value': 20}]}
+                        ],
+                    }
+                ]
+            }
+        )
+    )
+    subprocess.run([promtool, 'test', 'rules', str(fixture)], check=True, timeout=30)
+
+
+def test_unreadable_conversation_alert_fires_on_one_omission():
+    rule = b.rules()['omi-transcript-omissions']
+    assert not rule['isPaused'] and rule['for'] == '0s'
+    query = rule['data'][0]
+    assert query['datasourceUid'] == 'gmp-cloud-run'
+    metric = 'omi_journey_transcript_omissions_total{cluster="__run__"}'
+    expr = query['model']['expr']
+    assert f'increase({metric}[15m]) > 0' in expr
+    # A new instance can count before its first scrape. That sample has no prior zero to subtract.
+    assert f'({metric} > 0) unless {metric} offset 15m' in expr
+    assert b.evaluate(rule, {'A': {(): [0]}}) == {(): 0}
+    assert b.evaluate(rule, {'A': {(): [1]}}) == {(): 1}

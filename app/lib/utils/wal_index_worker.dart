@@ -10,6 +10,7 @@ import 'package:flutter/foundation.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/custody_index.dart';
 import 'package:omi/services/wals/live_wal_receipt.dart';
+import 'isolate_parent_exit.dart';
 import 'wal_index_journal.dart';
 import 'wal_index_row.dart';
 import 'wal_index_rebase.dart';
@@ -38,6 +39,7 @@ typedef _WorkerArgs = ({
   int journalMaxRecords,
   int journalMaxBytes,
   String? fault,
+  Isolate parent,
 });
 typedef _MirrorSync = ({
   bool full,
@@ -57,6 +59,22 @@ final class _MirrorCheckpoint {
 typedef _Written = ({int length, int hash});
 
 typedef _SnapshotHashStats = ({int hashed, int reused, int hash});
+
+/// Test receipt for one check that the main index still holds this worker's bytes: [mainRehashed] is
+/// false when an unchanged file stat answered it without reading and re-hashing the whole file.
+typedef _MainVerification = ({bool mainRehashed});
+
+/// The main index's stat on both sides of the last full read that matched [_Written].
+typedef _VerifiedMain = ({_Written written, int size, int modified, int changed, int verifiedAtMs});
+
+/// A main index whose stat is unchanged is re-read and re-hashed at least this often anyway.
+const _mainVerifyMaxAge = Duration(minutes: 10);
+
+bool _sameStat(_VerifiedMain stamp, FileStat stat) =>
+    stat.type == FileSystemEntityType.file &&
+    stat.size == stamp.size &&
+    stat.modified.microsecondsSinceEpoch == stamp.modified &&
+    stat.changed.microsecondsSinceEpoch == stamp.changed;
 
 const _walSnapshotChunkShift = 18; // 1 << 18 == walSnapshotChunkBytes (256 KiB)
 
@@ -442,6 +460,12 @@ class WalIndexWorker {
         lastSnapshotHashedChunksForTesting = message.hashed;
         lastSnapshotReusedChunksForTesting = message.reused;
         lastSnapshotHashForTesting = message.hash;
+      } else if (message is _MainVerification) {
+        if (message.mainRehashed) {
+          mainRehashesForTesting++;
+        } else {
+          mainStatHitsForTesting++;
+        }
       } else if (message is WalIndexWrite) {
         // A checkpoint the worker ran between commits; no caller waited for it.
         WalIndexSaveMeter.record(message);
@@ -503,6 +527,12 @@ class WalIndexWorker {
   @visibleForTesting
   int? lastSnapshotHashForTesting;
 
+  /// Checks that the main index still held this worker's bytes: by a full read and re-hash, or by its stat.
+  @visibleForTesting
+  int mainRehashesForTesting = 0;
+  @visibleForTesting
+  int mainStatHitsForTesting = 0;
+
   /// A journal past either cap is folded into a new snapshot after the commit that crossed it.
   static const defaultJournalMaxRecords = 2000;
   static const defaultJournalMaxBytes = 4 * 1024 * 1024;
@@ -522,6 +552,16 @@ class WalIndexWorker {
     String? faultForTesting,
   }) async {
     final handle = WalIndexLockHandle.open('$path.writer.lock');
+    // The worker's own descriptor, taken while [handle] is held: once this isolate exits, a collection closes
+    // [handle], and its number can name any file opened next.
+    final int? workerFd;
+    try {
+      workerFd = WalIndexLockHandle.dupFd(handle?.fd);
+    } catch (_) {
+      handle?.close();
+      rethrow;
+    }
+    beforeSpawnForTesting?.call(handle);
     final worker = WalIndexWorker._(serialize);
     final exit = ReceivePort();
     exit.listen((_) {
@@ -534,7 +574,7 @@ class WalIndexWorker {
         _runIndexWorker,
         (
           path: path,
-          lockFd: handle?.fd,
+          lockFd: workerFd,
           recover: recover,
           seedPath: seedPath ?? (seedFromDisk ? path : null),
           seedStamp: seedStamp,
@@ -545,6 +585,7 @@ class WalIndexWorker {
           journalMaxRecords: journalMaxRecords,
           journalMaxBytes: journalMaxBytes,
           fault: faultForTesting,
+          parent: Isolate.current,
         ),
         onExit: exit.sendPort,
         onError: worker._events.sendPort,
@@ -553,6 +594,7 @@ class WalIndexWorker {
       );
     } catch (_) {
       exit.close();
+      if (workerFd != null) WalIndexLockHandle.closeFd(workerFd);
       handle?.close();
       worker._events.close();
       rethrow;
@@ -565,6 +607,10 @@ class WalIndexWorker {
       rethrow;
     }
   }
+
+  /// Test-only: sees the spawning isolate's lock handle after the worker's descriptor is taken, before the spawn.
+  @visibleForTesting
+  static void Function(WalIndexLockHandle? handle)? beforeSpawnForTesting;
 
   /// Test-only: called once when a worker isolate ends, so a test that stands for a killed process can stop
   /// every later write before the next line of the app runs.
@@ -623,12 +669,32 @@ class WalIndexWorker {
 
   /// Killing the isolate also fails outstanding replies via the exit listener.
   void close() => _isolate.kill(priority: Isolate.immediate);
+
+  @visibleForTesting
+  Isolate get isolateForTesting => _isolate;
 }
 
 void _runIndexWorker(_WorkerArgs args) async {
+  // The descriptor the parent took for this worker (see WalIndexWorker.start).
+  final lock = WalIndexLockHandle.adopt(args.lockFd);
+  WorkerPort? requests;
+  Future<void> Function()? closeJournal;
+  try {
+    // Stop with the isolate that started this worker, so its isolate group can go (see sendWhenParentExits).
+    final port = requests = WorkerPort(args.parent);
+    await _serveIndex(args, port, lock?.fd, (close) => closeJournal = close);
+  } finally {
+    await closeJournal?.call();
+    lock?.close();
+    requests?.close();
+  }
+}
+
+Future<void> _serveIndex(
+    _WorkerArgs args, WorkerPort requests, int? lockFd, void Function(Future<void> Function()) onCloseJournal) async {
   final (
+    lockFd: _,
     :path,
-    :lockFd,
     :recover,
     :seedPath,
     :seedStamp,
@@ -638,7 +704,8 @@ void _runIndexWorker(_WorkerArgs args) async {
     :publish,
     :journalMaxRecords,
     :journalMaxBytes,
-    fault: faultSpec
+    fault: faultSpec,
+    parent: _
   ) = args;
   final projected = <int, WalRowProjection>{};
   var mirrorSynced = false;
@@ -646,7 +713,6 @@ void _runIndexWorker(_WorkerArgs args) async {
   final mirrorRemoved = <int>{};
   var hasPreviousMain = false;
   var hasSnapshotBindings = false;
-  final requests = ReceivePort();
   final rows = _WorkerRows();
   // Each save rewrites the whole index. The backup step already reads the
   // previous main; when it still holds this worker's bytes, unchanged rows are
@@ -658,6 +724,10 @@ void _runIndexWorker(_WorkerArgs args) async {
   // re-decode before backup, and its row spans are valid for reuse.
   _Written? written;
   _SnapshotHashCache? hashCache;
+  // The main still holding [written] needs no full re-read while its size, modification and change
+  // times are those seen on both sides of the last full read that matched. Any write through the file
+  // system moves the change time, so another writer still forces the full read (SCA-7309).
+  _VerifiedMain? verifiedMain;
   final file = File(path);
   final backup = File('${file.parent.path}/wals_backup.json');
   final journalFile = File(walIndexJournalPath(path));
@@ -702,6 +772,42 @@ void _runIndexWorker(_WorkerArgs args) async {
     } on FileSystemException catch (_) {}
   }
 
+  onCloseJournal(closeJournal);
+
+  /// True when the main index holds exactly [expected] (this worker's last write). Reads and hashes the
+  /// whole file unless its stat is unchanged since a full read matched it less than [_mainVerifyMaxAge] ago.
+  Future<bool> mainHoldsWritten(_Written expected) async {
+    final before = await file.stat();
+    if (before.type != FileSystemEntityType.file) {
+      verifiedMain = null;
+      return false;
+    }
+    final stamp = verifiedMain;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    if (stamp != null &&
+        stamp.written == expected &&
+        nowMs >= stamp.verifiedAtMs &&
+        nowMs - stamp.verifiedAtMs < _mainVerifyMaxAge.inMilliseconds &&
+        _sameStat(stamp, before)) {
+      events.send((mainRehashed: false));
+      return true;
+    }
+    verifiedMain = null;
+    final matches = await _matchesSnapshot(file, expected);
+    events.send((mainRehashed: true));
+    if (!matches) return false;
+    // Trust the stat later only if nothing touched the file while it was read.
+    final candidate = (
+      written: expected,
+      size: before.size,
+      modified: before.modified.microsecondsSinceEpoch,
+      changed: before.changed.microsecondsSinceEpoch,
+      verifiedAtMs: nowMs,
+    );
+    if (_sameStat(candidate, await file.stat())) verifiedMain = candidate;
+    return true;
+  }
+
   final lock = WalIndexLock('$path.writer.lock', lockFd);
   String? seenOwner;
   var rebase = recover;
@@ -718,6 +824,7 @@ void _runIndexWorker(_WorkerArgs args) async {
     mirrorRemoved.clear();
     written = null;
     hashCache = null;
+    verifiedMain = null;
     spans.clear();
     projected.clear();
     rows.clear();
@@ -836,7 +943,6 @@ void _runIndexWorker(_WorkerArgs args) async {
     }
   } catch (error) {
     events.send('startup: $error');
-    requests.close();
     return;
   }
 
@@ -971,7 +1077,7 @@ void _runIndexWorker(_WorkerArgs args) async {
   }
 
   events.send((requests.sendPort, emptyRecovery));
-  await for (final message in requests) {
+  await for (final message in requests.requests) {
     if (message is (int, bool)) {
       final (requestId, callerHoldsLock) = message;
       _MirrorCommit? projection;
@@ -1032,7 +1138,7 @@ void _runIndexWorker(_WorkerArgs args) async {
             !journalOnDisk &&
             written != null &&
             _snapshotDeltaAlreadyStored(rows, changed)) {
-          if (await file.exists() && await _matchesSnapshot(file, written!)) {
+          if (await file.exists() && await mainHoldsWritten(written!)) {
             if (seenOwner != null) events.send((seenOwner,));
             events.send((
               id,
@@ -1169,7 +1275,7 @@ void _runIndexWorker(_WorkerArgs args) async {
               final last = written;
               final tmp = File('${backup.path}.tmp');
               bool ours;
-              if (rows.compact && last != null && await _matchesSnapshot(file, last)) {
+              if (rows.compact && last != null && await mainHoldsWritten(last)) {
                 // The writer lock keeps the validated source stable through the copy.
                 ours = true;
                 await file.copy(tmp.path);

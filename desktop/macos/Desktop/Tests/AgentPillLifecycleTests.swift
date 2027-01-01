@@ -1208,7 +1208,6 @@ import XCTest
     XCTAssertTrue(agentSource.contains("func markViewed(pillID: UUID)"))
     XCTAssertTrue(agentSource.contains("scheduleViewedExpiration(for: pill)"))
     XCTAssertTrue(agentSource.contains("private func trimForNewPillIfNeeded()"))
-    XCTAssertTrue(agentSource.contains(".filter({ $0.status == .done && $0.id != activeChatPillID })"))
     XCTAssertTrue(viewSource.contains("manager.markViewed(pillID: pill.id)"))
     XCTAssertTrue(viewSource.contains("if displayStatus.isFinished"))
     XCTAssertTrue(viewSource.contains("manager.dismiss(pillID: pill.id)"))
@@ -1251,15 +1250,26 @@ import XCTest
     )
   }
 
-  func testTrimForNewPillSkipsActiveChatPill() throws {
-    let source = try agentPillSource()
+  func testTrimForNewPillRemovesOnlyFinishedPillsThatAreNotOnScreen() {
+    func pill(_ status: AgentPill.Status, _ completedAt: TimeInterval) -> AgentPill {
+      let pill = AgentPill(query: "q", model: "m")
+      pill.status = status
+      pill.completedAt = Date(timeIntervalSince1970: completedAt)
+      return pill
+    }
+    let running = (0..<3).map { _ in pill(.running, 0) }
+    let failed = pill(.failed("x"), 1)
+    let newer = pill(.done, 3)
+    let older = pill(.done, 2)
+    let viewed = pill(.done, 1)
+    let pills = running + [failed, newer, older, viewed]
 
-    // Both the done/finished trim filters and the last-resort fallback must
-    // skip the pill the user is actively viewing, so the active chat doesn't
-    // disappear/revert to stale/blank content when a new pill is spawned.
-    XCTAssertTrue(source.contains("$0.status == .done && $0.id != activeChatPillID"))
-    XCTAssertTrue(source.contains("$0.status.isFinished && $0.id != activeChatPillID"))
-    XCTAssertTrue(source.contains("if let victimID = pills.first(where: { $0.id != activeChatPillID })?.id {"))
+    XCTAssertEqual(AgentPillsManager.pillsToTrim(pills, limit: 8, activeChatPillID: viewed.id), [])
+    XCTAssertEqual(AgentPillsManager.pillsToTrim(pills, limit: 7, activeChatPillID: viewed.id), [older.id])
+    XCTAssertEqual(
+      AgentPillsManager.pillsToTrim(pills, limit: 1, activeChatPillID: viewed.id),
+      [older.id, newer.id, failed.id])
+    XCTAssertEqual(AgentPillsManager.pillsToTrim(running, limit: 1, activeChatPillID: nil), [])
   }
 
   func testRealtimeHubGlowUsesSharedVoicePlaybackService() throws {
@@ -1464,8 +1474,10 @@ import XCTest
         && apiSource.contains("throw CredentialHealthError.requiresLogin"),
       "Definitive session 401 after retry must invalidate and require login")
     XCTAssertTrue(
-      apiSource.contains("} catch AuthError.notSignedIn {\n      await invalidateSessionAfterUnauthorized"),
-      "Only definitive not-signed-in refresh failures should invalidate and require login")
+      apiSource.contains(
+        "} catch AuthError.notSignedIn {\n      try validateExpectedOwner(authPolicy)\n"
+          + "      await invalidateSessionAfterUnauthorized"),
+      "Only definitive not-signed-in refresh failures of the current session should invalidate and require login")
     XCTAssertTrue(
       hubSource.contains("self.releaseMint(generation: mintGeneration, ownerScope: ownerScope)")
         && hubSource.contains(

@@ -5,6 +5,7 @@ quota and never grant enrollment consent. Paid naming cards retain the existing
 manual tagging and quality-gated, preference-controlled teaching behavior.
 """
 
+from utils.conversations import history_gate
 from utils.conversations.layer import read_product as read_product_conversation
 import asyncio
 import contextvars
@@ -21,11 +22,14 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Set, Tuple, Uni
 import numpy as np
 
 from config.speaker_prior import pinned_speaker_prior_enabled
+from database.speaker_profile_authority import publication_fields, source_deleted
+from database.conversation_markers import ConversationMarkersUnavailable
 from database import owner_confirmation as owner_confirmation_db
 from database import conversations as conversations_db
 from database import redis_db
 from database import users as users_db
 from database import voice_profiles as voice_profiles_db
+from database._client import get_firestore_client
 from models.speaker_tag_prompts import (
     IgnoredVoice,
     IgnoredVoicesResponse,
@@ -61,7 +65,13 @@ from utils.executors import (
     sync_executor,
 )
 from utils.conversations.audio_placement import CAPTURE_RETRY_MIN_SHIFT_SECONDS, capture_shift
-from utils.conversations.teaching_placement import OMI_SPEAKER_CAPTURE_RETRY_TOTAL, recover_teaching_clip
+from utils.conversations.teaching_placement import (
+    OMI_SPEAKER_CAPTURE_RETRY_TOTAL,
+    recover_teaching_clip,
+    teaching_source,
+    require_same_source,
+    source_refuses_teaching,
+)
 from utils.manual_speaker_assignments import teaching_segment_ids
 from utils.speaker_learning_jobs import run_authorized_owner_learning, run_authorized_person_learning
 from utils.speaker_sample import verify_and_transcribe_sample, verify_and_transcribe_sample_in_worker
@@ -84,8 +94,10 @@ from utils.speaker_tag_prompts.selection import (
     speaker_id_of,
     select_prompts,
 )
+from utils.stt import server_text_send
 from utils.stt.speaker_embedding import extract_embedding_from_bytes
 from utils.speaker_permissions import named_speaker_prompts_allowed
+from utils.speakers.name_evidence import enabled as speaker_name_evidence_enabled
 from utils.stt.speaker_match import mean_embedding
 from utils.speaker_tag_prompts import embedding_cache as owner_embedding_cache
 from utils.speaker_tag_prompts.recurring import metric_origin, current_ids
@@ -161,6 +173,29 @@ def clip_expected_text(conversation: Mapping[str, Any], start: float, end: float
     return ' '.join(excerpts).strip()
 
 
+def _deleted(uid: str, conversation: Mapping[str, Any]) -> bool:
+    if conversation.get('updated_at') is None:
+        return False
+    try:
+        if conversation.get('recording') or conversation.get('claims'):
+            require_same_source(uid, conversation['id'], conversation)
+            return False
+        return source_deleted(get_firestore_client(), uid, conversation['id'], conversation) or source_refuses_teaching(
+            uid, conversation['id']
+        )
+    except Exception as error:
+        raise ConversationMarkersUnavailable() from error
+
+
+class _PromptDeleted(server_text_send.SourceUnavailable):
+    pass
+
+
+def _check_prompt(uid, conversation):
+    if _deleted(uid, conversation):
+        raise _PromptDeleted()
+
+
 def verified_clip_pcm(
     uid: str,
     conversation: Mapping[str, Any],
@@ -193,6 +228,8 @@ def verified_clip_pcm(
     pcm_digest = hashlib.sha256(pcm).hexdigest()
     if verification_deadline is not None and time.monotonic() >= verification_deadline:
         raise FutureTimeoutError()
+    if _deleted(uid, conversation):
+        return None
     if isinstance(cached, dict) and cached.get('pcm_sha256') == pcm_digest:
         if cached.get('valid') is False:
             SPEAKER_TAG_PROMPTS_SKIPPED.labels(reason=cached.get('reason', 'verify_failed')).inc()
@@ -200,21 +237,30 @@ def verified_clip_pcm(
         if cached.get('valid') is True:
             return pcm
     try:
-        if verification_deadline is None:
-            _transcript, valid, reason = asyncio.run(
-                verify_and_transcribe_sample(
-                    pcm_to_wav(pcm), CLIP_SAMPLE_RATE, expected_text, language=conversation.get('language')
+        with server_text_send.sound_of(uid, check=lambda: _check_prompt(uid, conversation)):
+            if verification_deadline is None:
+                _transcript, valid, reason = asyncio.run(
+                    verify_and_transcribe_sample(
+                        pcm_to_wav(pcm), CLIP_SAMPLE_RATE, expected_text, language=conversation.get('language')
+                    )
                 )
-            )
-        else:
-            _transcript, valid, reason = verify_and_transcribe_sample_in_worker(
-                pcm_to_wav(pcm), CLIP_SAMPLE_RATE, expected_text, conversation.get('language'), verification_deadline
-            )
+            else:
+                _transcript, valid, reason = verify_and_transcribe_sample_in_worker(
+                    pcm_to_wav(pcm),
+                    CLIP_SAMPLE_RATE,
+                    expected_text,
+                    conversation.get('language'),
+                    verification_deadline,
+                )
+    except _PromptDeleted:
+        return None
+    except server_text_send.SourceUnavailable as error:
+        raise ConversationMarkersUnavailable() from error
+    except ConversationMarkersUnavailable:
+        raise
     except Exception:
-        SPEAKER_TAG_PROMPTS_SKIPPED.labels(reason='verify_error').inc()
-        redis_db.set_generic_cache(
-            key, {'pcm_sha256': pcm_digest, 'valid': False, 'reason': 'verify_error'}, ttl=VERIFY_ERROR_CACHE_SECONDS
-        )
+        _transcript, valid, reason = None, False, 'transcription_failed'
+    if _deleted(uid, conversation):
         return None
     if verification_deadline is not None and time.monotonic() >= verification_deadline:
         raise FutureTimeoutError()
@@ -303,10 +349,15 @@ def _owner_group_evidence(
         cached = cached_entries.get(pcm_digest)
         vector = np.asarray(cached['vector'], dtype=np.float32).reshape(-1) if cached else None
         if vector is None:
-            vector = np.asarray(
-                extract_embedding_from_bytes(pcm_to_wav(pcm), timeout=max(0.01, deadline - time.monotonic())),
-                dtype=np.float32,
-            ).reshape(-1)
+            if _deleted(uid, conversation):
+                return None
+            with server_text_send.sound_of(uid, check=lambda: _check_prompt(uid, conversation)):
+                vector = np.asarray(
+                    extract_embedding_from_bytes(pcm_to_wav(pcm), timeout=max(0.01, deadline - time.monotonic())),
+                    dtype=np.float32,
+                ).reshape(-1)
+            if _deleted(uid, conversation):
+                return None
             if vector.shape == owner_vector.shape and np.isfinite(vector).all() and np.linalg.norm(vector) > 0:
                 cached_entries[pcm_digest] = {
                     'vector': vector.tolist(),
@@ -337,7 +388,7 @@ def _owner_group_evidence(
         distance = float(1 - np.dot(centroid, owner_vector / owner_norm))
         representative = min(members, key=lambda item: (float(1 - np.dot(item[1], centroid)), item[0].start))
         choices.append((abs(distance - 0.50), representative[0].start, representative[0], distance, representative[2]))
-    if not choices or time.monotonic() >= deadline:
+    if not choices or time.monotonic() >= deadline or _deleted(uid, conversation):
         return None
     _, _, run, distance, pcm_digest = min(choices, key=lambda item: item[:2])
     return run, distance, pcm_digest
@@ -460,6 +511,7 @@ def get_prompts(uid: str, now: Optional[datetime] = None, *, owner_excerpt: bool
         pinned=pinned,
         ignored=voice_profiles_db.ignored_voice_keys(state),
         prior_enabled=pinned_speaker_prior_enabled(),
+        name_evidence=speaker_name_evidence_enabled(),
         verify=verify_in_budget,
         owner_evidence=owner_evidence,
         on_skip=lambda reason: SPEAKER_TAG_PROMPTS_SKIPPED.labels(reason=reason).inc(),
@@ -945,9 +997,8 @@ IGNORED_VOICES_LIST_LIMIT = 50
 def list_ignored_voices(uid: str) -> IgnoredVoicesResponse:
     entries = voice_profiles_db.ignored_voices(voice_profiles_db.get_tag_prompt_state(uid))
     ids = list(dict.fromkeys(entry['conversation_id'] for entry in entries))
-    conversations = (
-        {c.get('id'): c for c in conversations_db.get_conversations_by_id_without_photos(uid, ids) if c} if ids else {}
-    )
+    rows = [c for c in conversations_db.get_conversations_by_id_without_photos(uid, ids) if c] if ids else []
+    conversations = {c.get('id'): c for c in history_gate.apply(uid, rows)}
     voices = []
     for entry in entries:
         conversation = conversations.get(entry['conversation_id'])
@@ -1096,6 +1147,10 @@ async def store_owner_voice_sample(
         if not conversation:
             outcome = 'clip_not_clean'
             return outcome
+        conversation, segment_ids, check_source = teaching_source(uid, conversation_id, conversation, segment_ids)
+        if not conversation or check_source is None:
+            outcome = 'stale_assignment'
+            return outcome
         authorized = authorized_owner_segments(conversation, segment_ids, card_generation=card_generation)
         if set(authorized) != set(segment_ids) or not authorized:
             outcome = 'stale_assignment'
@@ -1139,9 +1194,11 @@ async def store_owner_voice_sample(
             if len(pcm) < int(MIN_CLIP_SECONDS * CLIP_SAMPLE_RATE) * 2:
                 return 'clip_not_clean', b'', ''
             clip_wav = pcm_to_wav(pcm)
-            _, clip_valid, clip_reason = await verify_and_transcribe_sample(
-                clip_wav, CLIP_SAMPLE_RATE, text, language=language
-            )
+            await run_blocking(db_executor, check_source)
+            with server_text_send.sound_of(uid, check=check_source):
+                _, clip_valid, clip_reason = await verify_and_transcribe_sample(
+                    clip_wav, CLIP_SAMPLE_RATE, text, language=language
+                )
             if clip_valid:
                 return '', clip_wav, clip_reason
             failed = 'transient_failure' if clip_reason.startswith('transcription_failed') else 'rejected_quality'
@@ -1167,6 +1224,7 @@ async def store_owner_voice_sample(
                     text,
                     language,
                     CLIP_SAMPLE_RATE,
+                    check_source=check_source,
                     anchor_offset=start - min(float(s.get('start') or 0) for s in run_contributors),
                 )
                 if recovered is not None:
@@ -1186,16 +1244,22 @@ async def store_owner_voice_sample(
         if failure:
             outcome = failure
             return outcome
-        embedding = await run_blocking(sync_executor, extract_embedding_from_bytes, wav, 'owner_confirmation.wav')
+        await run_blocking(db_executor, check_source)
+        with server_text_send.sound_of(uid, check=check_source):
+            embedding = await run_blocking(sync_executor, extract_embedding_from_bytes, wav, 'owner_confirmation.wav')
         if not np.isfinite(embedding).all() or not np.any(embedding):
             outcome = 'rejected_embedding'
             return outcome
+        await run_blocking(db_executor, check_source)
+
+        def store(**kwargs):
+            return voice_profiles_db.add_owner_voice_confirmation(
+                uid, embedding.flatten().tolist(), _pool, **publication_fields(conversation), **kwargs
+            )
+
         stored = await run_blocking(
             db_executor,
-            voice_profiles_db.add_owner_voice_confirmation,
-            uid,
-            embedding.flatten().tolist(),
-            _pool,
+            store,
             conversation_id=conversation_id,
             expected_receipt_generation=(conversation.get('manual_speaker_assignments') or {}).get('generation', 0),
             card_generation=card_generation,

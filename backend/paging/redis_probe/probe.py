@@ -4,6 +4,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
 from pathlib import Path
+import ssl
 import subprocess
 import sys
 from threading import Thread
@@ -15,6 +16,38 @@ SAMPLER_LIVENESS_SECONDS = 65
 TARGET = 'prod-serving-redis'
 SUCCESS_METRIC = 'omi_redis_authenticated_ping_success'
 ATTEMPT_METRIC = 'omi_redis_authenticated_ping_last_attempt_seconds'
+PEM_MARKER = '-----BEGIN CERTIFICATE-----'
+
+
+def tls_context() -> ssl.SSLContext | None:
+    """None keeps plain TCP; otherwise the verified TLS 1.2+ context to dial with.
+
+    Mirrors database.redis_connection.redis_tls_kwargs, which this image does
+    not ship: REDIS_DB_TLS must be on or off, and REDIS_DB_TLS_CA_CERT (inline
+    PEM or file path) becomes the only trust anchor. Bad values raise.
+    """
+    value = os.environ.get('REDIS_DB_TLS', '').strip().lower()
+    if value in ('', '0', 'false', 'no', 'off'):
+        return None
+    if value not in ('1', 'true', 'yes', 'on'):
+        raise ValueError(f'REDIS_DB_TLS must be 1/true/yes/on or 0/false/no/off, got {value!r}')
+    ca_cert = os.environ.get('REDIS_DB_TLS_CA_CERT', '').strip()
+    if not ca_cert:
+        context = ssl.create_default_context()
+    else:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        try:
+            if PEM_MARKER in ca_cert:
+                pem = ca_cert if '\n' in ca_cert else ca_cert.replace('\\n', '\n')
+                context.load_verify_locations(cadata=pem)
+            else:
+                context.load_verify_locations(cafile=ca_cert)
+        except (OSError, ValueError) as error:
+            raise ValueError(f'REDIS_DB_TLS_CA_CERT is not a readable PEM certificate or file: {error}') from error
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.verify_mode = ssl.CERT_REQUIRED
+    context.check_hostname = True
+    return context
 
 
 def ping(deadline: float) -> bool:
@@ -25,7 +58,8 @@ def ping(deadline: float) -> bool:
     from redis.retry import Retry
 
     try:
-        with redis.Redis(
+        context = tls_context()
+        options = dict(
             host=os.environ['REDIS_DB_HOST'],
             port=int(os.environ['REDIS_DB_PORT']),
             username=os.environ['REDIS_PROBE_USERNAME'],
@@ -36,8 +70,17 @@ def ping(deadline: float) -> bool:
             health_check_interval=0,
             lib_name=None,
             lib_version=None,
-            ssl=False,
-        ) as client:
+        )
+        if context is None:
+            client = redis.Redis(**options, ssl=False)
+        else:
+            # redis-py's own SSLConnection adds the system roots to a custom CA.
+            class PinnedSSLConnection(redis.Connection):
+                def _connect(self):
+                    return context.wrap_socket(super()._connect(), server_hostname=self.host)
+
+            client = redis.Redis(connection_pool=redis.ConnectionPool(connection_class=PinnedSSLConnection, **options))
+        with client:
             return time.monotonic() < deadline and client.ping() is True
     except (OSError, ValueError, redis.RedisError):
         return False
@@ -143,4 +186,5 @@ def serve() -> None:
 if __name__ == '__main__':
     if len(sys.argv) == 3 and sys.argv[1] == '--ping':
         sys.exit(0 if ping(float(sys.argv[2])) else 1)
+    tls_context()  # A bad TLS setting stops the probe at start, not as silent failed pings.
     serve()

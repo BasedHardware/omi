@@ -5,16 +5,25 @@ attempt, including provider errors. It consumes the explicit `caller` argument
 locally; that argument never reaches Pinecone. Every `vector_db.py` query site
 passes its containing function's fixed name, including metadata pagination.
 
-The four process-local counters use the default Prometheus registry:
+The five process-local counters use the default Prometheus registry:
 
 | Counter | Meaning |
 | --- | --- |
 | `omi_pinecone_queries_total` | Provider query attempts after owner validation and route resolution |
+| `omi_pinecone_query_errors_total` | Failed provider queries by `family`, `route_mode`, `caller`, and closed `status_class` (`429`, `4xx`, `5xx`, `timeout`, `other`) |
 | `omi_pinecone_read_units_total` | Sum of valid, nonnegative `response.usage.read_units` on successful responses |
 | `omi_pinecone_query_missing_usage_total` | Successful responses missing usage or read units; units are never estimated |
 | `omi_pinecone_query_metering_errors_total` | Swallowed accounting errors; unlabelled |
 
-The first three counters have only `family`, `route_mode`, and `caller` labels.
+`omi_pinecone_queries_total`, `omi_pinecone_read_units_total`, and
+`omi_pinecone_query_missing_usage_total` have only `family`, `route_mode`, and
+`caller` labels. `omi_pinecone_query_errors_total` adds `status_class`
+(`429`, `4xx`, `5xx`, `timeout`, `other`), derived solely from typed exception
+status attributes (`status`, `status_code`, `response.status_code`,
+`response.status`, `http_resp.status`), `urllib3.exceptions.ResponseError`'s
+fixed retry-exhaustion status format, and timeout exception classes (excluding
+connection-refused / DNS transport errors) — never from provider response bodies
+or arbitrary error message text.
 `family` is the original shared namespace (`ns1`, `ns2`, `ns3`, `ns4`, `ns_x`,
 `ns_tchunks`, `workstream-association-v1`); unknown families map to `other`.
 `route_mode` is `legacy` when the actual target equals that original family,
@@ -106,3 +115,11 @@ This ratio includes failed queries in the denominator. Inspect
 `omi_pinecone_query_metering_errors_total` alongside it; an absent counter is
 not proof of zero consumption or complete collection. Units reflect Pinecone's
 response usage, rather than a billed-dollar estimate.
+
+To attribute provider 429s and other query errors by caller and status class:
+
+```promql
+sum by (service_name, family, caller, status_class) (
+  increase(omi_pinecone_query_errors_total{project_id="based-hardware",cluster="__run__"}[1h])
+)
+```

@@ -37,9 +37,14 @@ enum FinalizationFailureClass: String, Equatable, Sendable {
 ///
 /// `.localSegments` sessions hold the only copy of an on-device transcript, and the backend dedups
 /// `/v1/conversations/from-segments` by `client_conversation_id`, so they retry without a budget at a
-/// capped cadence. Cloud reconciliation keeps its bounded budget plus local fallback.
+/// capped cadence. Cloud reconciliation keeps its bounded budget, then falls back to the saved local
+/// text on the same capped cadence.
 enum FinalizationRetryPolicy {
   static let maxBackoffSeconds: TimeInterval = 60 * 60
+
+  /// The server takes 30 `/from-segments` uploads an hour per account and refuses the rest. A backlog
+  /// stays under that, so a recording that ends now is still accepted while old ones drain.
+  static let maxRecoveryUploadsPerHour = 24
 
   /// `lastError` prefix that persists a `.permanent` classification across launches.
   static let permanentFailurePrefix = "permanent_rejection: "

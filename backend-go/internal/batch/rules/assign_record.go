@@ -49,6 +49,7 @@ func (s *assignSnapshot) planReplacement(t assignmentTarget) (AssignmentPlan, er
 		}
 	}
 	s.finishRecord(result, current, span, len(newSegments) > 0)
+	assignStampEmpty(current, result, span)
 	return AssignmentPlan{ConversationID: t.id, Conversation: result, Transcript: assignList(result["transcript_segments"]),
 		Survivors: newSegments, Changes: map[string]AssignmentWrite{"conversations/" + t.id: {"update", result}}}, nil
 }
@@ -195,6 +196,16 @@ func assignAutomaticDiscard(row AssignmentRow) bool {
 		!assignTruthy(row["jev_discard_restored"]) && !assignCurated(row)
 }
 
+// RearmSummary gives notes that stayed empty another budget with a content write that
+// adds words. Like Python, it does so at most twice. It leaves no debt for Python's
+// repair: the session outbox owns the retry.
+func RearmSummary(stored, fields AssignmentRow, now time.Time) {
+	if assignText(stored, "summary_blocked_reason") == "empty_output_exhausted" && assignText(stored, "processing_tier") != "historical" {
+		assignRearmSummary(stored, fields, now, AssignmentPolicy{})
+		delete(fields, "summary_due_at")
+	}
+}
+
 func assignRearmSummary(current, result AssignmentRow, now time.Time, policy AssignmentPolicy) {
 	if assignText(current, "summary_blocked_reason") != "empty_output_exhausted" ||
 		assignNumber(result, "sync_content_revision") <= assignNumber(current, "sync_content_revision") ||
@@ -208,4 +219,37 @@ func assignRearmSummary(current, result AssignmentRow, now time.Time, policy Ass
 	}
 	result["summary_blocked_reason"], result["summary_empty_failures"], result["summary_empty_rearms"] = nil, 0, rearms+1
 	result["summary_due_at"] = assignmentTimestamp(now) + policy.SummaryDeadlineSeconds
+}
+
+// empty_transcription.py:15-44 records a positive STT-empty receipt fenced to
+// the pending generation and the projection revision this write produces.
+// Spans from an earlier generation or revision are dropped, not merged.
+func assignStampEmpty(current, result AssignmentRow, span AssignmentReplacement) {
+	if span.TerminalEmptyOutcome != "silence" && span.TerminalEmptyOutcome != "no_recoverable_speech" {
+		return
+	}
+	const field = "record_transcription_empty"
+	previous := assignObject(current[field])
+	generation := []any{current["home_transcription_pending_at"], current["episode_transcription_pending_at"]}
+	var spans []AssignmentRow
+	if previous != nil && assignEqual(previous["pending_generation"], generation) &&
+		assignEqual(previous["projection_revision"], current["record_projection_revision"]) {
+		for _, prior := range assignList(previous["spans"]) {
+			spans = append(spans, maps.Clone(prior))
+		}
+	}
+	spans = append(spans, AssignmentRow{"start": span.Start, "end": span.End})
+	slices.SortStableFunc(spans, func(a, b AssignmentRow) int { return cmp.Compare(assignNumber(a, "start"), assignNumber(b, "start")) })
+	merged := make([]any, 0, len(spans))
+	var last AssignmentRow
+	for _, next := range spans {
+		if last != nil && assignNumber(next, "start") <= assignNumber(last, "end") {
+			last["end"] = max(assignNumber(last, "end"), assignNumber(next, "end"))
+			continue
+		}
+		last = next
+		merged = append(merged, next)
+	}
+	result[field] = AssignmentRow{"version": 1, "projection_revision": result["record_projection_revision"],
+		"pending_generation": generation, "spans": merged}
 }

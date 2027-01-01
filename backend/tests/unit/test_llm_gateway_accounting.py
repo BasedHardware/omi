@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 import hashlib
 import json
 from typing import Any
@@ -28,6 +28,7 @@ from llm_gateway.gateway.accounting import (
     image_usage,
     openai_usage_from_response,
     rate_card_for,
+    selfheal_pilot_fields,
     vertex_usage_from_response,
 )
 
@@ -106,13 +107,31 @@ def test_openai_usage_distinguishes_cache_hit_miss_and_unobserved_cache() -> Non
     assert no_cache_read is not None and no_cache_read.cache_status == CacheStatus.NO_CACHE_READ_OBSERVED
 
 
-def test_openai_flex_tier_is_recorded_and_priced_at_batch_rates() -> None:
+def test_luna_output_reprice_preserves_historical_card() -> None:
+    previous = rate_card_for('openai', LUNA_MODEL, at=date(2026, 12, 19))
+    current = rate_card_for('openai', LUNA_MODEL, at=date(2026, 12, 20))
+    assert previous is not None and previous.rate_card_id == f'openai.{LUNA_MODEL}.2026-09-22'
+    assert current is not None and current.rate_card_id == f'openai.{LUNA_MODEL}.2026-12-20'
+    assert rate_card_for('openai', LUNA_MODEL, at=date(2026, 12, 20), rate_card_id=previous.rate_card_id) == previous
+    for tokens, old_output, new_output in [(272_000, 600_000, 500_000), (272_001, 900_000, 750_000)]:
+        assert previous.effective_rates(tokens).output_micro_usd_per_million == old_output
+        assert current.effective_rates(tokens).output_micro_usd_per_million == new_output
+
+
+@pytest.mark.parametrize(
+    'prompt_tokens,expected_micro_usd',
+    [
+        (272_000, 13_850),  # (272K at $0.10/M + 1K at $0.50/M) / 2
+        (272_001, 27_575),  # (272,001 at $0.20/M + 1K at $0.75/M) / 2, rounded
+    ],
+)
+def test_openai_flex_tier_is_recorded_and_priced_at_batch_rates(prompt_tokens: int, expected_micro_usd: int) -> None:
     metadata = openai_usage_from_response(
         {
             'id': 'chatcmpl-flex',
             'model': LUNA_MODEL,
             'service_tier': 'flex',
-            'usage': {'prompt_tokens': 1_000_000, 'completion_tokens': 1_000_000},
+            'usage': {'prompt_tokens': prompt_tokens, 'completion_tokens': 1_000},
         }
     )
     trace = AttemptTrace()
@@ -138,9 +157,8 @@ def test_openai_flex_tier_is_recorded_and_priced_at_batch_rates() -> None:
     event = build_accounting_event(context, attempt)
 
     assert event.traffic_type == 'flex'
-    # 1M input + 1M output puts this over the 272K long-context boundary:
-    # (1M * $0.20 + 1M * $0.90) halved for Flex = $0.55.
-    assert event.estimated_cost_micro_usd == 550_000
+    assert event.estimated_cost_micro_usd == expected_micro_usd
+    assert event.rate_card_id == f'openai.{LUNA_MODEL}.2026-12-20'
     assert event.cost_basis == 'flex_batch_token_rates_excludes_cache_storage'
 
 
@@ -175,10 +193,10 @@ def test_openai_usage_parses_cache_writes_and_prices_luna_write_tokens() -> None
     event = build_accounting_event(_context(), attempt)
 
     assert event.cache_write_tokens == 400_000
-    # Long-context tier: 400K * $0.20 + 200K * $0.02 + 1M * $0.90
-    # + 400K * $0.25 = $1.084.
-    assert event.estimated_cost_micro_usd == 1_084_000
-    assert event.rate_card_id == f'openai.{LUNA_MODEL}.2026-09-22'
+    # Long-context tier: 400K * $0.20 + 200K * $0.02 + 1M * $0.75
+    # + 400K * $0.25 = $0.934.
+    assert event.estimated_cost_micro_usd == 934_000
+    assert event.rate_card_id == f'openai.{LUNA_MODEL}.2026-12-20'
 
 
 def test_openai_receipt_normalizes_cached_and_cache_write_tokens_once() -> None:
@@ -259,8 +277,8 @@ def test_cache_write_and_read_report_net_cache_savings() -> None:
     # 2M of input context is past the 272K boundary, so this prices at the
     # long-context tier throughout. Counterfactual input bill: 2M * $0.20 =
     # $0.40. Actual input bill is 1M * $0.02 + 1M * $0.25 = $0.27, for $0.13
-    # net savings. Output adds 1M * $0.90.
-    assert event.estimated_cost_micro_usd == 1_170_000
+    # net savings. Output adds 1M * $0.75.
+    assert event.estimated_cost_micro_usd == 1_020_000
     assert event.estimated_cache_savings_micro_usd == 130_000
 
 
@@ -289,7 +307,7 @@ def test_flex_halves_complete_net_cache_savings_and_total_cost() -> None:
     event = build_accounting_event(_context(), attempt)
 
     # Exactly half of the long-context figures in the test above.
-    assert event.estimated_cost_micro_usd == 585_000
+    assert event.estimated_cost_micro_usd == 510_000
     assert event.estimated_cache_savings_micro_usd == 65_000
 
 
@@ -528,6 +546,35 @@ def test_firestore_ledger_marks_priced_omi_cost_complete_for_the_canonical_plan(
     stored = client.collections[ATTEMPTS_COLLECTION]['invocation-1:2']
     assert stored['plan_id'] == 'operator'
     assert stored['cost_attribution_status'] == 'complete'
+
+
+def test_new_attempts_carry_a_thirty_day_ttl_that_the_rollup_never_copies(monkeypatch) -> None:
+    monkeypatch.delenv('LLM_GATEWAY_ATTEMPTS_TTL', raising=False)
+    client = _FakeFirestoreClient(subscription_plan='pro')
+    event = {'attempt_id': 'invocation-ttl:1', 'date': '2026-12-15', 'provider': 'openai', 'user_uid': 'user-123'}
+
+    before = datetime.now(timezone.utc)
+    assert record_llm_gateway_attempt(event, firestore_client=client)
+    after = datetime.now(timezone.utc)
+
+    stored = client.collections[ATTEMPTS_COLLECTION]['invocation-ttl:1']
+    expires_at = stored['ledger_expires_at']
+    # notes v2 claim documents own expires_at in this collection; the ledger stamp must not use it.
+    assert 'expires_at' not in stored
+    assert before + timedelta(days=30) <= expires_at <= after + timedelta(days=30)
+    assert expires_at.tzinfo is not None
+    rollup = next(iter(client.collections[USER_DAYS_COLLECTION].values()))
+    assert 'ledger_expires_at' not in rollup and 'expires_at' not in rollup
+
+
+@pytest.mark.parametrize('value', ['off', 'false', '0', 'no', 'disabled', ' OFF '])
+def test_attempts_ttl_kill_switch_stops_stamping_new_rows(monkeypatch, value: str) -> None:
+    monkeypatch.setenv('LLM_GATEWAY_ATTEMPTS_TTL', value)
+    client = _FakeFirestoreClient(subscription_plan='pro')
+    event = {'attempt_id': 'invocation-ttl:2', 'provider': 'openai', 'user_uid': 'user-123'}
+
+    assert record_llm_gateway_attempt(event, firestore_client=client)
+    assert 'ledger_expires_at' not in client.collections[ATTEMPTS_COLLECTION]['invocation-ttl:2']
 
 
 def test_user_day_rollup_hashes_uid_and_accumulates_one_document_per_user_day() -> None:
@@ -779,6 +826,52 @@ async def test_accounting_sink_records_delivery_failure_without_failing_the_requ
 
 
 @pytest.mark.asyncio
+async def test_pilot_accounting_write_failure_halts_the_spend_meter(monkeypatch) -> None:
+    from config.selfheal_pilot import PILOT_ID
+
+    monkeypatch.setenv(accounting_sink.ACCOUNTING_ENABLED_ENV_VAR, 'true')
+    context = AccountingContext(
+        invocation_id='pilot-invocation',
+        request_id='pilot-request',
+        caller='backend',
+        user_uid='user-123',
+        feature='conversation_notes_agent',
+        api_surface='openai_chat_completions',
+        payer='omi',
+        selfheal_pilot_id=PILOT_ID,
+        selfheal_pilot_conversation_id='conversation-123',
+    )
+    trace = AttemptTrace()
+    trace.record(
+        provider='openai',
+        configured_model='gpt-5.4-nano',
+        route_artifact_id='route.test.001',
+        fallback_reason=None,
+        retry_ordinal=1,
+        outcome='success',
+        error_class='none',
+        metadata=ProviderResponseMetadata(usage=ProviderUsage(prompt_tokens=10, uncached_input_tokens=10)),
+    )
+    deliveries: list[str] = []
+    halts: list[dict[str, Any]] = []
+
+    async def run_blocking(_executor, function, *args, **kwargs):
+        if function is record_llm_gateway_attempt:
+            raise RuntimeError('firestore unavailable')
+        halts.append(args[0])
+
+    monkeypatch.setattr(accounting_sink, 'run_blocking', run_blocking)
+    monkeypatch.setattr(
+        accounting_sink, 'observe_accounting_event', lambda _event, *, delivery: deliveries.append(delivery)
+    )
+
+    await accounting_sink.persist_attempt_trace(context, trace)
+
+    assert deliveries == ['failed']
+    assert halts[0]['selfheal_pilot_id'] == PILOT_ID
+
+
+@pytest.mark.asyncio
 async def test_accounting_sink_schedules_writes_without_waiting_for_firestore(monkeypatch) -> None:
     monkeypatch.setenv(accounting_sink.ACCOUNTING_ENABLED_ENV_VAR, 'true')
     started = asyncio.Event()
@@ -969,6 +1062,30 @@ def test_model_with_no_long_context_tier_ignores_token_count() -> None:
     assert event.rate_card_id == 'openai.gpt-5.4-nano.2026-07-17'
 
 
+def test_openai_embedding_attempt_is_priced_from_input_tokens() -> None:
+    # The embeddings adapter reports prompt tokens as uncached input and nothing else.
+    trace = AttemptTrace()
+    attempt = trace.record(
+        provider='openai',
+        configured_model='text-embedding-3-large',
+        route_artifact_id='route.openai-embeddings.embeddings.001',
+        fallback_reason=None,
+        retry_ordinal=1,
+        outcome='success',
+        error_class='none',
+        metadata=ProviderResponseMetadata(
+            token_usage_complete=True,
+            usage=ProviderUsage(prompt_tokens=2_000_000, uncached_input_tokens=2_000_000, total_tokens=2_000_000),
+        ),
+    )
+    event = build_accounting_event(_context(), attempt)
+
+    # 2,000,000 * $0.13/M = $0.26.
+    assert event.cost_status == CostStatus.ESTIMATED
+    assert event.estimated_cost_micro_usd == 260_000
+    assert event.rate_card_id == 'openai.text-embedding-3-large.2026-12-10'
+
+
 def test_short_context_luna_request_uses_short_context_rates() -> None:
     # Same shape as the long-context test above, scaled down so total input
     # context (150K) stays under the 272K-token boundary.
@@ -1000,9 +1117,9 @@ def test_short_context_luna_request_uses_short_context_rates() -> None:
     event = build_accounting_event(_context(), attempt)
 
     # Short-context rates: 60K uncached @ $0.10/M + 30K cached @ $0.01/M +
-    # 100K output @ $0.60/M + 60K cache-write @ $0.125/M = $73,800 micro-USD.
-    assert event.estimated_cost_micro_usd == 73_800
-    assert event.rate_card_id == f'openai.{LUNA_MODEL}.2026-09-22'
+    # 100K output @ $0.50/M + 60K cache-write @ $0.125/M = 63,800 micro-USD.
+    assert event.estimated_cost_micro_usd == 63_800
+    assert event.rate_card_id == f'openai.{LUNA_MODEL}.2026-12-20'
 
 
 def _platform_attempt() -> Any:
@@ -1035,6 +1152,41 @@ def test_app_platform_is_recorded_on_the_accounting_event() -> None:
 
     assert event.app_platform == 'desktop'
     assert event.as_dict()['app_platform'] == 'desktop'
+
+
+def test_selfheal_pilot_attribution_is_backend_only_and_survives_accounting():
+    from types import SimpleNamespace
+
+    from config.selfheal_pilot import PILOT_CONVERSATION_HEADER, PILOT_ID, PILOT_ID_HEADER
+
+    request = SimpleNamespace(
+        headers={
+            PILOT_ID_HEADER: PILOT_ID,
+            PILOT_CONVERSATION_HEADER: 'conversation-123',
+        }
+    )
+    backend = SimpleNamespace(name='backend', user_uid='user-123')
+    assert selfheal_pilot_fields(request, backend) == {
+        'selfheal_pilot_id': PILOT_ID,
+        'selfheal_pilot_conversation_id': 'conversation-123',
+    }
+    assert selfheal_pilot_fields(request, SimpleNamespace(name='mobile', user_uid='user-123')) == {}
+    request.headers[PILOT_CONVERSATION_HEADER] = 'invalid/conversation'
+    assert selfheal_pilot_fields(request, backend) == {}
+
+    context = AccountingContext.create(
+        request_id='request-pilot',
+        caller='backend',
+        user_uid='user-123',
+        feature='conversation_notes_agent',
+        api_surface='openai_chat_completions',
+        payer='omi',
+        selfheal_pilot_id=PILOT_ID,
+        selfheal_pilot_conversation_id='conversation-123',
+    )
+    event = build_accounting_event(context, _platform_attempt())
+    assert event.as_dict()['selfheal_pilot_id'] == PILOT_ID
+    assert event.as_dict()['selfheal_pilot_conversation_id'] == 'conversation-123'
 
 
 def test_unknown_app_platform_is_persisted_as_unattributed() -> None:
@@ -1185,3 +1337,39 @@ def test_vertex_2_5_flash_one_million_token_estimates(usage: ProviderUsage, expe
     )
     assert status == CostStatus.ESTIMATED
     assert cost == expected_micro_usd
+
+
+def test_pilot_dispatch_bound_requires_priced_bounded_text():
+    from llm_gateway.gateway.errors import GatewayInvalidRequestError
+    from llm_gateway.gateway.pilot_budget import dispatch_bound
+
+    body = {'messages': [{'role': 'user', 'content': 'hello'}], 'max_completion_tokens': 10}
+    bound = dispatch_bound('openai', LUNA_MODEL, body)
+    assert bound > 0
+    assert dispatch_bound('openai', LUNA_MODEL, dict(body, max_completion_tokens=1000)) > bound
+    for unbounded in ({'messages': body['messages']}, dict(body, tools=[{'type': 'web_search'}])):
+        with pytest.raises(GatewayInvalidRequestError):
+            dispatch_bound('openai', LUNA_MODEL, unbounded)
+    with pytest.raises(GatewayInvalidRequestError):
+        dispatch_bound('unknown', 'unpriced', body)
+
+
+def test_keyed_notes_settle_original_pilot_attempt_not_receipt_id(monkeypatch):
+    from unittest.mock import MagicMock
+
+    from config.selfheal_pilot import PILOT_ID
+    from llm_gateway.gateway import notes_operation_store as notes
+
+    store = MagicMock()
+    store.deadline = datetime.now(timezone.utc) + timedelta(minutes=5)
+    store.claim.id = 'receipt-id'
+    receipt = MagicMock()
+    receipt.as_dict.return_value = {'attempt_id': 'invocation:1', 'selfheal_pilot_id': PILOT_ID}
+    settle = MagicMock()
+    monkeypatch.setattr(notes.firestore, 'transactional', lambda fn: fn)
+    monkeypatch.setattr(notes, 'record_selfheal_pilot_cost', settle)
+    monkeypatch.setattr(notes, 'gateway_shadow', lambda data: ({'rate_card_version': 'test'}, {}))
+    monkeypatch.setattr(notes, 'user_day_update', lambda *_: None)
+    notes.NotesOperationStore.finish(store, None, receipt)
+    assert store.client.transaction.return_value.update.call_args.args[1]['attempt_id'] == 'receipt-id'
+    settle.assert_called_once_with(store.client, {'attempt_id': 'invocation:1', 'selfheal_pilot_id': PILOT_ID})

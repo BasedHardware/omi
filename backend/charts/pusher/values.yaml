@@ -8,6 +8,18 @@ podMonitoring:
 podLabels:
   service_name: pusher
 env:
+  - name: SYNC_PART_CUSTODY
+    value: "false"
+  - name: SYNC_PART_TRANSCRIBE
+    value: "false"
+  - name: GO_RECORDING_STATE_READS
+    value: "false"
+  - name: GO_OWNER_RETRY
+    value: "false"
+  - name: GO_RECORD_SEAL
+    value: "false"
+  - name: GO_RECORDING_SHADOW
+    value: "false"
   - name: RECORD_TOKEN_LEASE_MODE
     valueFrom:
       configMapKeyRef: {name: dev-omi-backend-config, key: RECORD_TOKEN_LEASE_MODE}
@@ -22,3 +34,6 @@ env:
       configMapKeyRef: {name: dev-omi-backend-config, key: RECORD_TOKEN_LEASE_DEPLOYED_AT}
   - name: LIVE_CAPTURE_WINDOW_MERGE_UNION
     value: "false"
+
+# Enable only with matching pinned Cloud Run and repair writer bindings.
+recordRepairHold: {enabled: false, revision: "", secretName: ""}

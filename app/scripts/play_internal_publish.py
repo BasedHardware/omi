@@ -5,7 +5,8 @@ Play has flipped five times between requiring and rejecting changesNotSentForRev
 (.github/agent-docs/mobile-release-process.md, "Play held changes"). Publish without
 the flag first; only when Play answers that changes cannot be sent for review
 automatically, publish again with --changes-not-sent-for-review. Play does not commit
-a rejected edit, so the retry reuses the same version code. Any other failure fails.
+a rejected edit, so the retry reuses the same version code. If Play explicitly
+rejects unfinished bundle uploads, wait a minute. Allow four attempts in total.
 
 Writes <out-dir>/play-internal-publish-<normal|held>.json; the internal dispatcher reads
 the artifact name as the build's review-mode evidence.
@@ -15,12 +16,19 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Callable, Sequence
 
 HELD_REQUIRED = "set the query parameter changesNotSentForReview to true"
+PENDING_UPLOAD = (
+    "Some of the Android App Bundle uploads are not completed yet.",
+    "Some of the Android App Bundle ***s are not completed yet.",  # Masked by Actions.
+)
+MAX_ATTEMPTS = 4
 MODES = ("normal", "held")
 ARTIFACT_SCHEMA = "omi-play-internal-publish/v1"
 Runner = Callable[[Sequence[str]], tuple[int, str]]
@@ -57,16 +65,24 @@ def publish_command(bundle: Path, track: str) -> list[str]:
 
 def publish(command: Sequence[str], runner: Runner = run_streaming) -> str:
     """Return the mode Play accepted: normal (sent for review) or held (needs the Console press)."""
-    code, output = runner(command)
-    if code == 0:
-        return "normal"
-    if HELD_REQUIRED.lower() not in output.lower():
-        raise PublishError(f"Google Play publish failed (exit {code}); not a review-mode rejection, not retrying")
-    print("Play requires held changes for this edit; retrying with --changes-not-sent-for-review", flush=True)
-    code, _ = runner([*command, "--changes-not-sent-for-review"])
-    if code != 0:
-        raise PublishError(f"Google Play held publish failed (exit {code})")
-    return "held"
+    mode = "normal"
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        code, output = runner(command)
+        if code == 0:
+            return mode
+        if attempt == MAX_ATTEMPTS:
+            break
+        answer = output.rstrip().rpartition("\n")[2]
+        if mode == "normal" and HELD_REQUIRED.lower() in answer.lower():
+            print("Play requires held changes for this edit; retrying with --changes-not-sent-for-review", flush=True)
+            command = [*command, "--changes-not-sent-for-review"]
+            mode = "held"
+        elif answer in PENDING_UPLOAD:
+            print(f"Play rejected pending bundle uploads on attempt {attempt}. Retrying in 60 s.", flush=True)
+            time.sleep(60)
+        else:
+            break
+    raise PublishError(f"Google Play {mode} publish failed on attempt {attempt}/{MAX_ATTEMPTS} (exit {code})")
 
 
 def find_bundle(bundle_dir: Path) -> Path:
@@ -95,6 +111,12 @@ def main(argv: Sequence[str] | None = None, runner: Runner = run_streaming) -> i
     track = "internal"
     try:
         bundle = find_bundle(args.bundle_dir)
+        if os.environ.get("OMI_ANDROID_BUILD_ONLY") == "true":
+            # Leave the signed AAB for inspection without a Play distribution receipt.
+            for stale in args.out_dir.glob("play-internal-publish-*.json"):
+                stale.unlink()
+            print("OMI_ANDROID_BUILD_ONLY=true: Play upload skipped")
+            return 0
         mode = publish(publish_command(bundle, track), runner)
         write_evidence(args.out_dir, mode, track)
     except PublishError as exc:

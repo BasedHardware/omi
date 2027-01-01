@@ -56,44 +56,53 @@ MAX_STALE = 24 * 3600
 
 
 # Uptime (David 2026-11-06): "what % of the time a user used the product did it
-# go the way it should". Served by this sidecar from FIXED PromQL against the
-# in-cluster Prometheus, because the Business org must not hold a Prometheus
+# go the way it should". Served by this sidecar from FIXED PromQL through the GMP
+# prod-omi-gmp-query-frontend service, because the Business org must not hold a Prometheus
 # datasource (see README: datasource queries are not folder-scoped). No query
 # text, label or range ever comes from the request. Attempt-weighted: every
 # settled attempt in a core journey counts once; cancelled/degraded/unknown are
-# not settled. Definitions mirror the Omi Core Features stat panels.
+# not settled. Job and cluster pins keep backend-sync out of pusher finalization.
+# The pusher job matcher spans the November 18 cutover by matching both job names.
 UPTIME_PATH = "/api/omi/stats/uptime"
 PROMETHEUS = os.environ.get(
-    "OMI_UPTIME_PROMETHEUS_URL", "http://prod-omi-kube-prometheus-s-prometheus.prod-omi-monitoring.svc:9090"
+    "OMI_UPTIME_PROMETHEUS_URL", "http://prod-omi-gmp-query-frontend.prod-omi-monitoring.svc:9090"
 )
 # (key, label, success selector, settled selector)
 UPTIME_JOURNEYS = (
     (
         "capture",
         "Live capture",
-        'pusher_socket_closed_total{frames_seen="audio",reason!~"queue_wait_timeout|application_error"}',
-        'pusher_socket_closed_total{frames_seen="audio"}',
+        'pusher_socket_closed_total{job=~"prod-omi-pusher(-bulk)?",'
+        'frames_seen="audio",reason!~"queue_wait_timeout|application_error",project_id="based-hardware",cluster="prod-omi-gke"}',
+        'pusher_socket_closed_total{job=~"prod-omi-pusher(-bulk)?",'
+        'frames_seen="audio",project_id="based-hardware",cluster="prod-omi-gke"}',
     ),
     (
         "saved",
         "Conversation saved",
-        'omi_journey_terminal_total{journey="capture_finalization",outcome="success"}',
-        'omi_journey_terminal_total{journey="capture_finalization",outcome=~"success|failure"}',
+        'omi_journey_terminal_total{job=~"prod-omi-pusher(-bulk)?",'
+        'journey="capture_finalization",outcome="success",project_id="based-hardware",cluster="prod-omi-gke"}',
+        'omi_journey_terminal_total{job=~"prod-omi-pusher(-bulk)?",'
+        'journey="capture_finalization",outcome=~"success|failure",project_id="based-hardware",cluster="prod-omi-gke"}',
     ),
     (
         "chat",
         "Chat answer",
-        'omi_journey_terminal_total{journey="chat_response",outcome="success"}',
-        'omi_journey_terminal_total{journey="chat_response",outcome=~"success|failure"}',
+        'omi_journey_terminal_total{job="omi-cloud-run-application-metrics",namespace="backend",'
+        'journey="chat_response",outcome="success",project_id="based-hardware",cluster="__run__"}',
+        'omi_journey_terminal_total{job="omi-cloud-run-application-metrics",namespace="backend",'
+        'journey="chat_response",outcome=~"success|failure",project_id="based-hardware",cluster="__run__"}',
     ),
     (
         "ptt",
         "Push-to-talk",
-        'omi_client_journey_terminal_total{job="cloud-run-application-metrics",journey="realtime_voice",outcome="success"}',
-        'omi_client_journey_terminal_total{job="cloud-run-application-metrics",journey="realtime_voice",outcome=~"success|failure"}',
+        'omi_client_journey_terminal_total{job="omi-cloud-run-application-metrics",namespace="backend",'
+        'journey="realtime_voice",outcome="success",project_id="based-hardware",cluster="__run__"}',
+        'omi_client_journey_terminal_total{job="omi-cloud-run-application-metrics",namespace="backend",'
+        'journey="realtime_voice",outcome=~"success|failure",project_id="based-hardware",cluster="__run__"}',
     ),
 )
-UPTIME_DAYS = 35
+UPTIME_DAYS = 120
 UPTIME_TTL = 900
 UPTIME_MAX_STALE = 6 * 3600
 GOOD_MARK, BAD_MARK = "\u200b", "\u2060"  # tone markers read by the board (lib/wall-series.ts)

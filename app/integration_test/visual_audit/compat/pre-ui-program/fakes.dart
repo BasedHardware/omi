@@ -119,11 +119,15 @@ class AuditDeviceProvider extends ChangeNotifier implements DeviceProvider {
   @override
   bool get batteryReadingStuck => false;
   @override
+  bool get awaitingFirstBatteryReading => false;
+  @override
   bool get isCharging => charging;
   @override
   bool get havingNewFirmware => newFirmware;
   @override
   String get latestStableFirmwareVersion => '';
+  @override
+  bool get offersStableFirmwareRollback => false;
   @override
   String get currentFirmwareVersion => 'Unknown';
   @override

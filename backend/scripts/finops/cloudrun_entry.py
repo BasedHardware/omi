@@ -6,6 +6,9 @@ Contract (matches the laptop cron shim, minus laptop-only paths):
   * date    = today (UTC) - 2, the GCP billing-export settlement frontier (D-2).
              A daily run also reloads up to GAP_FILL_CAP missing settled days in the
              trailing LOOKBACK_DAYS window, so one failed day does not stay a hole.
+  * book    = a daily run first writes the frontier's Stripe plan book alone
+             (run_unit_cost.py --book-only), so a later failure still leaves that
+             day's plan_revenue_daily snapshot; its failure only warns.
   * FINOPS_DATE = YYYY-MM-DD loads that settled date only (one-off backfill).
   * FINOPS_BACKFILL_FROM = YYYY-MM-DD loads through the frontier, oldest first,
               at most 45 dates, with the same per-date leases. Mutually exclusive
@@ -22,7 +25,7 @@ Contract (matches the laptop cron shim, minus laptop-only paths):
               with a generation precondition; a second concurrent run loses the race
               verifies completion before skipping that date. An active lease
               without completed output returns nonzero so Cloud Run retries.
-              A failed run releases its lease so a retry can acquire it.
+              A failed run releases its lease only after local and BigQuery writers stop.
   * auth    = ADC of the job's runtime service account (FINOPS_AUTH=cloudrun).
   * failure = non-zero exit so Cloud Run Job reports the execution as failed.
               Child pull stderr is copied onto this process's stderr (Cloud Logging).
@@ -39,19 +42,26 @@ Optional:
 
 from __future__ import annotations
 
+import ctypes
 import datetime as dt
 import json
 import os
 import pathlib
+import signal
+import subprocess
 import sys
+import tempfile
+import time
 import uuid
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
+import bq_stub  # noqa: E402
 import cloudrun  # noqa: E402
 import finops_config  # noqa: E402
 
+PRODUCER_TIMEOUT = 3600
 SETTLEMENT_LAG_DAYS = 2
 LOCK_TTL_HOURS = 6  # a crashed run's lease expires; content is just provenance metadata
 LOOKBACK_DAYS = 14
@@ -75,61 +85,83 @@ def lease_blob(date: str):
     return client.bucket(bucket_name).blob("locks/unit-cost/%s.lock" % date)
 
 
-def acquire_lease(date: str) -> bool:
-    """Create-if-absent race on a GCS object; True = this run owns the date."""
-    blob = lease_blob(date)
-    payload = json.dumps(
-        {
-            "date": date,
-            "run_id": uuid.uuid4().hex[:12],
-            "acquired_at": dt.datetime.now(dt.timezone.utc).isoformat(),
-            "holder": cloudrun.runtime_identity(),
-            "ttl_hours": LOCK_TTL_HOURS,
-        },
-        indent=1,
-    )
+def task_attempt() -> tuple[str, str, int] | None:
+    execution = os.getenv("CLOUD_RUN_EXECUTION", "").strip()
+    index = os.getenv("CLOUD_RUN_TASK_INDEX", "")
+    attempt = os.getenv("CLOUD_RUN_TASK_ATTEMPT", "")
+    if execution and index.isdecimal() and attempt.isdecimal():
+        return execution, index, int(attempt)
+    return None
+
+
+def write_lease(blob, date: str, generation: int) -> int | None:
+    """Only replace the generation we inspected. Keep the new generation for cleanup."""
+    payload = {
+        "date": date,
+        "run_id": uuid.uuid4().hex[:12],
+        "acquired_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+        "holder": cloudrun.runtime_identity(),
+        "ttl_hours": LOCK_TTL_HOURS,
+        "task_attempt": task_attempt(),
+    }
     try:
-        blob.upload_from_string(payload, if_generation_match=0)
-        return True
+        blob.upload_from_string(json.dumps(payload, indent=1), if_generation_match=generation)
+        return blob.generation
     except Exception as e:  # noqa: BLE001
-        # 412 = precondition failed: someone else owns the lease
         if "412" in str(e) or "Precondition" in type(e).__name__:
-            return False
+            return None
         raise
 
 
-def takeover_if_stale(date: str) -> bool:
-    """If the existing lease is older than LOCK_TTL_HOURS, replace it (crashed run)."""
+def acquire_lease(date: str) -> int | None:
+    return write_lease(lease_blob(date), date, 0)
+
+
+def loader_stopped(date: str, generation: int) -> bool:
+    try:
+        if bq_stub.drain_loader(f"{date}.{generation}"):
+            return True
+    except Exception as error:  # noqa: BLE001
+        sys.stderr.write("BigQuery cleanup failed for %s: %s\n" % (date, type(error).__name__))
+    sys.stderr.write("retaining lease for %s until BigQuery completion is confirmed\n" % date)
+    return False
+
+
+def takeover_if_stale(date: str) -> int | None:
     blob = lease_blob(date)
     try:
         blob.reload()
     except Exception:  # noqa: BLE001
         return acquire_lease(date)
     age_h = (dt.datetime.now(dt.timezone.utc) - blob.updated).total_seconds() / 3600.0
-    if age_h < LOCK_TTL_HOURS:
-        return False
-    payload = json.dumps(
-        {
-            "date": date,
-            "run_id": uuid.uuid4().hex[:12],
-            "acquired_at": dt.datetime.now(dt.timezone.utc).isoformat(),
-            "holder": cloudrun.runtime_identity(),
-            "takeover_of_stale_lease": True,
-            "ttl_hours": LOCK_TTL_HOURS,
-        },
-        indent=1,
-    )
-    try:
-        blob.upload_from_string(payload, if_generation_match=blob.generation)
-        return True
-    except Exception:  # noqa: BLE001
-        return False
+    if age_h < LOCK_TTL_HOURS or not loader_stopped(date, blob.generation):
+        return None
+    return write_lease(blob, date, blob.generation)
 
 
-def release_lease(date: str) -> None:
-    """Drop a lease after failure so a retry is not told the date is already owned."""
+def reclaim_previous_attempt(date: str) -> int | None:
+    """A Cloud Run retry follows a failed attempt of this execution and task index."""
+    current = task_attempt()
+    if not current or current[2] == 0:
+        return None
+    blob = lease_blob(date)
+    blob.reload()
+    generation = blob.generation
+    payload = json.loads(blob.download_as_text(if_generation_match=generation))
+    execution, index, attempt = current
+    if payload.get("task_attempt") != [execution, index, attempt - 1]:
+        return None
+    if not loader_stopped(date, generation):
+        return None
+    return write_lease(blob, date, generation)
+
+
+def release_lease(date: str, generation: int) -> None:
+    """Never delete a replacement owner's lease or abandon a live remote writer."""
+    if not loader_stopped(date, generation):
+        return
     try:
-        lease_blob(date).delete()
+        lease_blob(date).delete(if_generation_match=generation)
     except Exception as e:  # noqa: BLE001
         sys.stderr.write("lease release failed for %s: %s\n" % (date, type(e).__name__))
 
@@ -274,6 +306,9 @@ def main() -> int:
     os.environ["FINOPS_AUTH"] = "cloudrun"
     ensure_config()
 
+    if not explicit and not backfill_from:
+        snapshot_book(settlement_frontier(today).isoformat())
+
     failed = []
     for date in dates:
         if run_one(date) != 0:
@@ -294,51 +329,121 @@ def spend_window(today: dt.date, raw: str) -> tuple[str, str]:
 
 
 def run_spend_backfill(start: str, end: str) -> int:
-    if not acquire_lease(SPEND_BACKFILL_LEASE) and not takeover_if_stale(SPEND_BACKFILL_LEASE):
+    generation = acquire_lease(SPEND_BACKFILL_LEASE) or takeover_if_stale(SPEND_BACKFILL_LEASE)
+    if not generation:
         sys.stderr.write("another spend backfill owns the lease; retry required\n")
         return 1
     try:
-        return subprocess_run(end, backfill_from=start, spend_only=True)
+        return subprocess_run(end, backfill_from=start, spend_only=True, lease=f"{SPEND_BACKFILL_LEASE}.{generation}")
     finally:
-        release_lease(SPEND_BACKFILL_LEASE)  # one-off, also on timeout: never blocks a later run
+        release_lease(SPEND_BACKFILL_LEASE, generation)
+
+
+def snapshot_book(frontier: str) -> None:
+    """Today's Stripe book first: Stripe is not replayable, so a day whose later steps fail
+    would otherwise have no snapshot. Only a confirmed stopped writer can be skipped."""
+    if subprocess_run(frontier, book_only=True, lease=f"book-{frontier}") != 0:
+        sys.stderr.write("WARNING: plan book snapshot failed for %s; the full run still loads it\n" % frontier)
 
 
 def run_one(date: str) -> int:
-    if not acquire_lease(date):
-        if not takeover_if_stale(date):
-            present = load_present_days(date, date)
-            if present is not None and date in present:
-                sys.stderr.write("already completed %s; skipping (matching settled spend run)\n" % date)
-                return 0
+    generation = acquire_lease(date) or takeover_if_stale(date)
+    if not generation:
+        present = load_present_days(date, date)
+        if present is not None and date in present:
+            sys.stderr.write("already completed %s; skipping (matching settled spend run)\n" % date)
+            return 0
+        generation = reclaim_previous_attempt(date)
+        if not generation:
             sys.stderr.write("another run owns %s; completion unverified, retry required\n" % date)
             return 1
-        sys.stderr.write("took over a stale lease for %s\n" % date)
-    rc = subprocess_run(date)
+        sys.stderr.write("reclaimed previous attempt's lease for %s\n" % date)
+    try:
+        rc = subprocess_run(date, lease=f"{date}.{generation}")
+    except subprocess.TimeoutExpired:
+        release_lease(date, generation)
+        raise
     if rc != 0:
-        release_lease(date)
-        sys.stderr.write("released lease for failed date %s so a retry can acquire it\n" % date)
+        release_lease(date, generation)
     return rc
 
 
-def subprocess_run(date: str, backfill_from: str = "", spend_only: bool = False) -> int:
-    import subprocess
+def _kill_and_reap(producer: subprocess.Popen) -> None:
+    # The leader may have exited while a loader is still writing.
+    try:
+        os.killpg(producer.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    producer.wait()
+    while True:
+        try:
+            os.waitpid(-producer.pid, 0)
+        except ChildProcessError:
+            # Outside Linux, init reaps orphans. Wait until the group is gone.
+            try:
+                os.killpg(producer.pid, 0)
+            except ProcessLookupError:
+                return
+            time.sleep(0.01)
 
+
+def _run_producer(argv: list[str], env: dict[str, str]) -> subprocess.CompletedProcess:
+    # Cloud Run is Linux. Adopt orphaned loaders even when we are not container PID 1.
+    if sys.platform == "linux" and os.getpid() != 1:
+        pr_set_child_subreaper = 36
+        if ctypes.CDLL(None, use_errno=True).prctl(pr_set_child_subreaper, 1, 0, 0, 0) != 0:
+            err = ctypes.get_errno()
+            raise OSError(err, os.strerror(err))
+
+    # Inherited pipes would keep communicate() waiting after a failed leader exits.
+    with tempfile.TemporaryFile(mode="w+") as stdout, tempfile.TemporaryFile(mode="w+") as stderr:
+        with subprocess.Popen(argv, stdout=stdout, stderr=stderr, env=env, start_new_session=True) as producer:
+            try:
+                rc = producer.wait(timeout=PRODUCER_TIMEOUT)
+            except subprocess.TimeoutExpired:
+                _kill_and_reap(producer)
+                raise
+            if rc != 0:
+                _kill_and_reap(producer)
+            stdout.seek(0)
+            stderr.seek(0)
+            return subprocess.CompletedProcess(argv, rc, stdout.read(), stderr.read())
+
+
+def subprocess_run(
+    date: str, backfill_from: str = "", spend_only: bool = False, book_only: bool = False, lease: str = ""
+) -> int:
     entry = HERE / "run_unit_cost.py"
     env = dict(os.environ)
     env["FINOPS_AUTH"] = "cloudrun"
+    env["FINOPS_PRODUCER_LEASE"] = lease
     argv = [sys.executable, str(entry), "--date", date, "--load"]
     if backfill_from:
         argv += ["--backfill-from", backfill_from]
     if spend_only:
         argv.append("--spend-only")
-    p = subprocess.run(
-        argv,
-        capture_output=True,
-        text=True,
-        timeout=3600,
-        env=env,
-    )
+    if book_only:
+        argv.append("--book-only")
+        env["FINOPS_BOOK_OWNER"] = uuid.uuid4().hex
+    # A previous attempt may have died before cleanup. Never start another book
+    # or full load over a pending snapshot, including on explicit date retries.
+    if lease and not spend_only and not bq_stub.drain_loader(f"book-{date}", cancel=False):
+        if book_only:
+            raise RuntimeError(f"previous plan book job still active for {date}")
+        sys.stderr.write(f"plan book job still active for {date}; retry required\n")
+        return 1
+
+    def stop_book_writer() -> None:
+        if book_only and not bq_stub.drain_loader(lease, owner=env["FINOPS_BOOK_OWNER"]):
+            raise RuntimeError(f"plan book job still active for {date}")
+
+    try:
+        p = _run_producer(argv, env=env)
+    except subprocess.TimeoutExpired:
+        stop_book_writer()
+        raise
     if p.returncode != 0:
+        stop_book_writer()
         sys.stderr.write("FINOPS FAILED for %s (rc=%d)\n" % (date, p.returncode))
         tail = [line for line in (p.stderr or "").strip().splitlines() if line.strip()][-80:]
         sys.stderr.write("\n".join(tail) + "\n")

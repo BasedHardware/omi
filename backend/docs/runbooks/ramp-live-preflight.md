@@ -67,8 +67,10 @@ The gate refuses at the first missing proof:
 - `scrape_no_running_target`: the runtime advertises pods but none of them is a
   target (all waiting, or all terminating), so there is no per-pod coverage to
   grant; a fresh series left by a departed pod cannot stand in for it.
-- `metric_dead`: the first `\bomi_[a-z0-9_]+\b` name in `ramp.clean_metric` has
-  no nonzero series in the last 30 minutes. Prose without a metric token emits
+- `metric_dead`: a `_ramp` name has no `omi_runtime_percent{name="<K>"}` sample
+  with a raw scrape timestamp at most five minutes old. A fresh zero counts.
+  For other flags, the first `\bomi_[a-z0-9_]+\b` name in `ramp.clean_metric` must
+  have a nonzero series in the last 30 minutes. Prose without a metric token emits
   `RAMP_PREFLIGHT NOTE metric_unparsed key=<K>` and skips only this check.
 
 Transport, malformed responses, missing Git history and deadline errors emit

@@ -45,46 +45,19 @@ def hosts(config):
     }
 
 
-def test_shadow_controls_match_the_batch_ladder_and_stay_prod_only(manifest, recovery_base_hosts):
-    # 2026-10-29 ladder ruling (David ~11Z): shadow 25 -> live 5 -> 25 -> 100, shadow stays on
-    # through the live rungs. Prod pins 25 in the manifest because the 11:13Z Cloud Run deploy
-    # reset the hand-applied values — manifest-pinned keys survive deploys, ops env does not.
-    # The paid recovery cap stays at the shared 200 base (lead ruling 12:15Z).
-    # 2026-11-28 (David, card:prod-shadows-settled-retire-the-dead): retired to 0 at batch 100.
-    expected = {'dev': ('0', '200'), 'prod': ('0', '200')}
-    for stage, config in manifest.items():
-        for service in SERVICES:
-            env = config['cloud_run']['services'][service]['env']
-            percent, recovery_cap = expected[stage]
-            assert env['BATCH_PIPELINE_SHADOW_PERCENT']['value'] == percent
-            assert env['BATCH_PIPELINE_SHADOW_PAID_RECOVERY_PER_HOUR']['value'] == recovery_cap
-    # The pin is a prod-overlay override only: the shared base (dev, GKE charts, jobs, desktop)
-    # keeps shadow off and the paid recovery cap at its 200 default.
-    for service in SERVICES:
-        env = recovery_base_hosts[service]['env']
-        assert env['BATCH_PIPELINE_SHADOW_PERCENT']['value'] == '0'
-        assert env['BATCH_PIPELINE_SHADOW_PAID_RECOVERY_PER_HOUR']['value'] == '200'
-
-
-def test_shadow_rung_matches_the_worker_charts_that_offer_its_capacity(manifest):
-    # Staging composes the prod overlay, so every worker release that offers shadow
-    # capacity must carry the same rung the manifest selects, or shadow work is
-    # recorded but never processed (review r1). The prod chart also mirrors the
-    # paid recovery cap (lead ruling 12:15Z); dev keeps the 0/200 chart defaults.
+def test_recovery_cap_retired_and_worker_charts_keep_recovery_url(manifest):
     chart = ROOT / 'charts/batch-pipeline-worker'
     defaults = yaml.load((chart / 'values.yaml').read_text(), Loader=yaml.CSafeLoader)
     prod_env = hosts(manifest['prod'])['backend-sync']
-    percent = prod_env['BATCH_PIPELINE_SHADOW_PERCENT']['value']
-    cap = prod_env['BATCH_PIPELINE_SHADOW_PAID_RECOVERY_PER_HOUR']['value']
+    assert 'BATCH_PIPELINE_SHADOW_PAID_RECOVERY_PER_HOUR' not in prod_env
     for values_name in (
         'prod_omi_batch-pipeline-worker_values.yaml',
         'staging_omi_batch-pipeline-worker_values.yaml',
     ):
         values = yaml.load((chart / values_name).read_text(), Loader=yaml.CSafeLoader)
         worker = {**defaults['worker'], **values['worker']}
-        assert str(worker['shadowPercent']) == percent, values_name
-        assert str(worker['shadowPaidRecoveryPerHour']) == cap, values_name
-        assert worker['shadowRecoveryApiUrl'], f'{values_name}: shadow work needs a recovery URL'
+        assert 'shadowPaidRecoveryPerHour' not in worker, values_name
+        assert worker['shadowRecoveryApiUrl'], f'{values_name}: commit wakes need a recovery URL'
 
 
 def test_shadow_recovery_role_accepts_its_rendered_gpu_worker_identity(manifest):
@@ -121,8 +94,8 @@ def test_batch_pipeline_admission_is_configured_without_uid_allowlists(manifest,
     assert 'BATCH_PIPELINE_UID_ALLOWLIST' not in listen_chart_envs[1]
     assert listen_chart_envs[1]['BATCH_PIPELINE_ENABLED'] == 'true'
     prod_hosts = hosts(manifest['prod'])
-    assert prod_hosts['backend-sync']['SYNC_BACKFILL_ORDER_PERCENT']['value'] == '100'
-    assert prod_hosts['backend-sync-backfill']['SYNC_BACKFILL_ORDER_PERCENT']['value'] == '0'
+    assert 'SYNC_BACKFILL_ORDER_PERCENT' not in prod_hosts['backend-sync']
+    assert 'SYNC_BACKFILL_ORDER_PERCENT' not in prod_hosts['backend-sync-backfill']
     assert prod_hosts['backend-integration']['BATCH_PIPELINE_TERMINAL_EMPTY_DISPOSITION_ENABLED']['value'] == 'true'
 
 
@@ -132,8 +105,8 @@ def test_prod_sync_redrive_and_summary_deadline_manifest_fail_safe(manifest, mon
     prod_hosts = hosts(manifest['prod'])
     for service in ('backend-sync', 'backend-sync-backfill'):
         env = prod_hosts[service]
-        assert env['SYNC_DURABLE_REDRIVE_GUARD'] == {'value': 'true', 'category': 'rollout'}
-        assert env['SYNC_LEGACY_COMPLETION_CONVERGENCE'] == {'value': 'true', 'category': 'rollout'}
+        assert 'SYNC_DURABLE_REDRIVE_GUARD' not in env
+        assert 'SYNC_LEGACY_COMPLETION_CONVERGENCE' not in env
     for service in ('backend', 'backend-integration', 'backend-listen'):
         env = prod_hosts[service]
         assert 'SYNC_DURABLE_REDRIVE_GUARD' not in env
@@ -175,7 +148,7 @@ def test_quarantine_recovery_uses_private_membership_only_on_prod_integration(
         assert chart_env['BATCH_PIPELINE_RECOVERY_UID_ALLOWLIST'] == ''
 
 
-def test_only_always_cpu_integration_host_runs_projection_pump(manifest):
+def test_only_always_cpu_integration_host_runs_projection_serving(manifest):
     for stage, config in manifest.items():
         active = [
             name for name, env in hosts(config).items() if env['BATCH_PIPELINE_SERVING_ENABLED']['value'] == 'true'
@@ -183,7 +156,7 @@ def test_only_always_cpu_integration_host_runs_projection_pump(manifest):
         assert active == (['backend-integration'] if stage == 'prod' else [])
     deploy = (ROOT.parent / '.github/actions/deploy-backend-stack/action.yml').read_text()
     integration = deploy.split('id: deploy-backend-integration', 1)[1].split('id: capture-backend-integration', 1)[0]
-    # 2026-10-24 right-sizing: prod integration stays warm for the projection pump;
+    # 2026-10-24 right-sizing: prod integration stays warm for the projection serving loops;
     # the dev project (based-hardware-dev) idles at 0 (lead's live change).
     integration_min = "--min-instances=${{ inputs.runtime_env == 'prod' && '3' || '0' }}"
     assert '--no-cpu-throttling' in integration and integration_min in integration

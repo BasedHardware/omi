@@ -3,6 +3,7 @@ package finalization
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/finalization/rules"
@@ -45,6 +46,7 @@ type Claim struct {
 // Conversation is the guarded document snapshot used by ordinary finalization.
 // The opaque comparison token maps to lane 2's document-bound revision at wiring.
 type Conversation struct {
+	PrivacyGeneration  *int64
 	Comparison         any
 	Status             rules.Status
 	JobID              string
@@ -54,6 +56,7 @@ type Conversation struct {
 	Batch              rules.BatchFacts
 	AppPlatform        string
 	Discarded          bool
+	Historical         bool
 	RecordingLayer     bool
 	UntrustedCapture   bool
 	NoDerivedEffects   bool
@@ -87,9 +90,29 @@ type Notes struct {
 // notes with their hashes. It preserves owner edits and rejects stale input.
 type Documents interface {
 	CheckNotesRecovery(ctx context.Context, g queue.Guarded, intent Intent) error
-	CheckLive(ctx context.Context, g queue.Guarded, intent Intent, syncRevision int64) error
+	CheckLive(ctx context.Context, g queue.Guarded, claim Claim, syncRevision int64, privacyGeneration *int64) error
 	Load(ctx context.Context, g queue.Guarded, ref Ref) (Conversation, error)
 	ApplyFinalization(ctx context.Context, g queue.Guarded, claim Claim, before Conversation, notes *Notes, inputHash string, outputHash string) error
+}
+
+// AtomicFanoutDocuments commits completion and the fanout claim in one transaction.
+// A multi-mode adapter must advertise support for its configured mode.
+type AtomicFanoutDocuments interface {
+	Documents
+	SupportsInlineFanout() bool
+	ApplyAndClaimFanout(context.Context, queue.Guarded, Claim, Conversation, *Notes, string, string) (Fanout, error)
+}
+
+// ErrAtomicFanoutRequired prevents a serving plan from losing its atomicity on replay.
+var ErrAtomicFanoutRequired = errors.New("finalization: inline fanout requires atomic documents")
+
+// RequireAtomicFanout validates the same capability at registration and execution.
+func RequireAtomicFanout(d Documents) (AtomicFanoutDocuments, error) {
+	atomic, ok := d.(AtomicFanoutDocuments)
+	if !ok || !atomic.SupportsInlineFanout() {
+		return nil, ErrAtomicFanoutRequired
+	}
+	return atomic, nil
 }
 
 // FanoutState is the transactional outcome of acquiring ordinary fanout.
@@ -162,6 +185,8 @@ type NotesPrompt interface {
 
 // NotesPlan is either one paid turn or an already decided minimum.
 type NotesPlan struct {
+	// ReminderEvidence binds the source clock and citations to recovery without changing provider messages.
+	ReminderEvidence string                `json:"reminder_evidence,omitempty"`
 	Messages         []Message             `json:"messages"`
 	Minimum          *NotesMinimum         `json:"minimum"`
 	Relevance        *RelevanceDecision    `json:"relevance"`
@@ -289,10 +314,10 @@ type Target struct {
 
 // IntegrationEvent identifies the claimed conversation revision, in lane 5's shape.
 type IntegrationEvent struct {
-	ConversationID    string
-	Revision          int64
-	FanoutKey         string
-	Locked, Discarded bool
+	ConversationID                string
+	Revision                      int64
+	FanoutKey                     string
+	Locked, Discarded, Historical bool
 }
 
 // IntegrationTargets resolves the current owner settings and delivery projections.
@@ -308,7 +333,8 @@ type DeliveryBudget struct {
 }
 
 // Integrations sends each eligible target under the current guard using the
-// revision key. On the final attempt a transient delivery is reported as dropped.
+// revision key. Empty targets recover pending bookkeeping without sending.
+// On the final attempt a transient delivery is reported as dropped.
 type Integrations interface {
 	Deliver(ctx context.Context, g queue.Guarded, event IntegrationEvent, targets []Target, budget DeliveryBudget) (bool, error)
 }

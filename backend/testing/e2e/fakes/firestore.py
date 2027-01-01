@@ -23,7 +23,7 @@ from fake_firestore.document import (
 )
 from fake_firestore.query import FakeQuery
 from google.api_core.exceptions import FailedPrecondition
-from google.cloud.firestore_v1 import LastUpdateOption
+from google.cloud.firestore_v1 import DELETE_FIELD, LastUpdateOption
 from fake_firestore.transaction import FakeTransaction
 
 # Module-level singleton — set by conftest.py before backend imports.
@@ -69,12 +69,60 @@ def _patch_document_id_query_ordering():
 
     FakeDocumentSnapshot.to_dict = _to_dict
 
+    # The fake filters via _get_by_field_path, not to_dict. The SDK
+    # compares __name__ against references with the full document path.
+    original_field = FakeDocumentSnapshot._get_by_field_path
+
+    def _query_field(self, field_path):
+        if field_path == '__name__':
+            return self.reference
+        return original_field(self, field_path)
+
+    FakeDocumentSnapshot._get_by_field_path = _query_field
+
     # fake-firestore applies stable sorts in declaration order, making the LAST
     # field primary. Firestore's first order_by is primary. #20629's explicit
     # created_at/document-id cursor reproduced the reversal in the HTTP journey.
+    # A cursor may name the document by reference, as the SDK takes it; snapshots answer __name__ with the ID. Unmatched,
+    # the fake starts over, and a list longer than one page repeats its first page.
+    original_cursor = FakeQuery._apply_cursor
+
+    def _apply_cursor(self, fields, *args, **kwargs):
+        if isinstance(fields, dict) and hasattr(fields.get('__name__'), 'id'):
+            fields = {**fields, '__name__': fields['__name__'].id}
+        return original_cursor(self, fields, *args, **kwargs)
+
+    FakeQuery._apply_cursor = _apply_cursor
+
+    # Firestore leaves a row with an empty field out of a range query; the fake compares None and raises.
+    original_compare = FakeQuery._compare_func
+
+    def _compare_func(self, op):
+        compare = original_compare(self, op)
+        return (lambda x, y: x is not None and compare(x, y)) if op in ('<', '<=', '>', '>=') else compare
+
+    FakeQuery._compare_func = _compare_func
+
     original_query_stream = FakeQuery.stream
+    original_get_all = MockFirestore.get_all
+
+    def _single_attempt(kwargs):
+        # The in-memory client never retries. Only accept the SDK policy
+        # used by bounded reads, so real retry policies still fail loudly.
+        from database.firestore_retry import FIRESTORE_NO_RETRY
+
+        retry = kwargs.pop('retry', None)
+        if retry is not None and retry is not FIRESTORE_NO_RETRY:
+            raise NotImplementedError('hermetic Firestore reads do not model RPC retry policies')
+
+    def _get_all(self, *args, **kwargs):
+        _single_attempt(kwargs)
+        return original_get_all(self, *args, **kwargs)
+
+    MockFirestore.get_all = _get_all
 
     def _ordered_stream(self, *args, **kwargs):
+        _single_attempt(kwargs)
         ordered = copy(self)
         ordered.orders = list(reversed(self.orders))
         return original_query_stream(ordered, *args, **kwargs)
@@ -111,7 +159,9 @@ def _patch_document_merge_preserves_subcollections():
             try:
                 document = get_by_path(self._data, self._path)
             except KeyError:
-                return _original_document_set(self, data, merge=False, timeout=timeout)
+                # A new document has nothing to delete.
+                present = {name: value for name, value in data.items() if value is not DELETE_FIELD}
+                return _original_document_set(self, present, merge=False, timeout=timeout)
 
             if not isinstance(document, dict):
                 return _original_document_set(self, data, merge=False, timeout=timeout)
@@ -167,12 +217,23 @@ def _patch_document_updates():
             parent[path[-1]] = value
 
     original_update = FakeDocumentReference.update
+    original_time = FakeDocumentSnapshot.update_time
+
+    def _update_time(snapshot):
+        stamp = original_time.__get__(snapshot)
+        snapshot.reference.last_read = LastUpdateOption(stamp), deepcopy(snapshot.to_dict())
+        return stamp
+
+    FakeDocumentSnapshot.update_time = property(_update_time)
 
     def _update(self, data, timeout=None, *, option=None):
         if isinstance(option, LastUpdateOption):
-            # The fake generates a new snapshot timestamp on each access, so
-            # it cannot certify a revision. Exercise the transaction fallback.
-            raise FailedPrecondition('hermetic Firestore does not track document revisions')
+            # The fake generates a fresh timestamp on every read. Only accept
+            # the same reference's last full snapshot while its contents match.
+            if getattr(self, 'last_read', None) != (option, self.get().to_dict()):
+                raise FailedPrecondition('hermetic Firestore snapshot changed')
+            self.last_read = None
+            option = None
         if option is not None:
             raise NotImplementedError('unsupported hermetic Firestore update precondition')
         return original_update(self, data, timeout=timeout)

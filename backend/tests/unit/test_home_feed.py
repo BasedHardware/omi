@@ -6,8 +6,10 @@ import json
 
 import pytest
 
-from database import conversations, home_feed, home_visibility_index
+from database import conversations, home_feed, home_visibility_index, pipeline_ledger_census
+from services import home_health_review
 from tests.unit.test_fsr_wq4_cursor import CountingQuery
+from utils.conversations import home_step
 from utils.home_feed.projection import stamp, reveal_display
 from utils.encryption import encrypt
 
@@ -75,7 +77,7 @@ class Query:
         self.fields = fields
         return self
 
-    def stream(self, transaction=None):
+    def stream(self, transaction=None, *, retry=None, timeout=None):
         if transaction:
             assert not transaction.writes
         rows = []
@@ -128,6 +130,9 @@ class Store:
     def collection(self, name):
         return Query(self, name)
 
+    def get_all(self, refs, *, field_paths, retry, timeout):
+        return [ref.get(field_paths=field_paths) for ref in refs]
+
     def put(self, path, data):
         self.docs[path] = data
         self.versions[path] = AT
@@ -169,6 +174,44 @@ def drain(store):
         if result['ready']:
             return
     pytest.fail('bounded preparation failed to finish')
+
+
+def test_home_read_masks_keep_the_processing_clocks(store, monkeypatch):
+    now = datetime.now(timezone.utc)
+    old = now - timedelta(days=4)
+    prefix = 'users/u/conversations/'
+    for cid, clock in [('late', 'arrival_at'), ('retry', 'v3_process_started_at')]:
+        row = {**conversation(id=cid), 'created_at': old, 'started_at': old, 'finished_at': old, 'status': 'processing'}
+        row.update(structured={}, arrival_at=old)
+        row[clock] = now
+        store.put(prefix + cid, row)
+    drain(store)
+    for cid in ('late', 'retry'):
+        row = store.docs[prefix + cid]
+        assert row['home_step'] == home_step.TRANSCRIBING
+        assert row['home_visible'] is True
+
+    # The legacy list builds its mask at query time.
+    masks = []
+    select = CountingQuery.select
+
+    def capture(query, fields):
+        masks.append(fields)
+        return select(query, fields)
+
+    monkeypatch.setattr(conversations, 'db', CountingQuery([]))
+    monkeypatch.setattr(conversations, 'indexed_list_reads_enabled', lambda: True)
+    monkeypatch.setattr(conversations.list_transcript, 'owner_certified', lambda uid: True)
+    monkeypatch.setattr(CountingQuery, 'select', capture)
+    conversations.get_conversations_without_photos('u', list_fields_only=True)
+    assert masks
+    for fields in (
+        home_feed.CONVERSATION_FIELDS,
+        pipeline_ledger_census.CONVERSATION_FIELDS,
+        home_health_review.METADATA_FIELDS,
+        *masks,
+    ):
+        assert set(home_step.WAIT_FIELDS) <= set(fields)
 
 
 def test_compact_projection_and_indexed_home_list_keep_independent_visibility(store, monkeypatch):
@@ -522,3 +565,48 @@ def test_feed_never_reads_episodes_even_when_old_episode_cards_exist(store):
     result = home_feed.feed('u', firestore_client=store)
     assert [item['kind'] for item in result['items']] == ['conversation']
     assert _episode_reads(store) == []
+
+
+@pytest.mark.parametrize('segments', [[], [{'text': '   '}], b'corrupt'])
+def test_legacy_end_notes_stay_withheld_without_another_builder_pass(segments):
+    row = conversation(
+        v3_end_record=True,
+        v3_notes_written=True,
+        manual_end=True,
+        summary_output_present=True,
+        transcript_segments=segments,
+        transcript_segments_compressed=isinstance(segments, bytes),
+    )
+    for defer in (True, False):
+        result = conversations.prepare_conversation_for_read(deepcopy(row), 'u', defer_home_title=defer)
+        assert result['status'] == 'processing'
+        assert result['tile_state'] == 'transcribing'
+        assert not result['structured']['overview'] and not result['structured']['title']
+        assert not result['summary_output_present'] and not result['v3_notes_written']
+
+
+def test_legacy_end_compact_card_withholds_already_published_display(store):
+    store.put('users/u/conversations/c', conversation(v3_end_record=True, manual_end=True))
+    drain(store)
+    expired = home_step.PROCESSING_AGE_TOTAL.labels(reason=home_step.HomeProcessingAgeReason.EXPIRED)
+    before = expired._value.get()
+    (card,) = home_feed.feed('u', firestore_client=store)['items']
+    assert expired._value.get() == before
+    assert card['status'] == 'processing'
+    assert card['home_step'] == home_step.FAILED  # Already beyond the normal processing deadline.
+    assert not card['title'] and not card['preview'] and not card['summary_available']
+
+
+@pytest.mark.parametrize('status', ['processing', 'merging'])
+def test_genuine_expired_processing_counts_once_per_classification(status):
+    expired = home_step.PROCESSING_AGE_TOTAL.labels(reason=home_step.HomeProcessingAgeReason.EXPIRED)
+    before = expired._value.get()
+    assert home_step.classify({'status': status, 'finished_at': AT}) == home_step.FAILED
+    assert expired._value.get() == before + 1
+
+
+def test_readable_end_with_stale_marker_keeps_its_notes():
+    row = conversation(v3_end_record=True, manual_end=True, transcript_segments=[{'text': 'Stored words'}])
+    result = conversations.prepare_conversation_for_read(row, 'u')
+    assert result['status'] == 'completed'
+    assert result['structured']['overview'] == 'Useful notes'

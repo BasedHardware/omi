@@ -48,6 +48,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from backend.database.firestore_target import resolve_database_id  # noqa: E402
+
 TARGET_SECONDS = 300.0
 FRESH_ARRIVAL_SECONDS = 600.0
 # A conversation cannot span more than the pipeline's window cap, so its row
@@ -494,7 +497,8 @@ def decode_value(value: Mapping[str, Any]) -> Any:
 class Firestore:
     """The three read calls the report needs."""
 
-    def __init__(self, project: str, token: Callable[[], str], *, database: str = "(default)"):
+    def __init__(self, project: str, token: Callable[[], str], *, database: str | None = None):
+        database = resolve_database_id(project, database)
         self.base = f"https://firestore.googleapis.com/v1/projects/{project}/databases/{database}/documents"
         self.names = f"projects/{project}/databases/{database}/documents"
         self._token = token
@@ -842,6 +846,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     report = sub.add_parser("report", help="read Firestore and print the report")
     report.add_argument("--project", required=True, help="Google Cloud project that holds the Firestore database")
+    report.add_argument("--database", help="Firestore database ID")
     report.add_argument("--since", required=True, help="UTC start of the last-speech window, e.g. 2026-12-02T00:00:00Z")
     report.add_argument("--until", required=True, help="UTC end of the last-speech window (exclusive)")
     report.add_argument("--bucket", choices=("hour", "day", "total"), default="day")
@@ -863,7 +868,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     if since is None or until is None or until <= since:
         raise SystemExit("--since and --until must be UTC times with --until after --since")
     read_at = time.time()
-    store = Firestore(args.project, token_source(args.gcloud_configuration))
+    try:
+        store = Firestore(args.project, token_source(args.gcloud_configuration), database=args.database)
+    except ValueError as error:
+        parser.error(str(error))
     result = build_report(
         store,
         since=since,

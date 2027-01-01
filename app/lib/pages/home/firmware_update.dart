@@ -1,3 +1,4 @@
+import 'package:omi/utils/support_chat.dart';
 import 'package:flutter/material.dart';
 
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
@@ -88,18 +89,27 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
       final answered = await _answered(
           () => getStableVersion(deviceModelNumber: device.modelNumber, bootloaderSha256: bootloaderSha256));
       if (!answered) return _failCheck();
-      final stableVersion = latestFirmwareDetails['version']?.toString();
-      final alreadyStable = DeviceUtils.isValidFirmwareVersion(device.firmwareRevision) &&
-          device.firmwareRevision.trim() == stableVersion?.trim();
+      final stableVersion = DeviceUtils.normalizeFirmwareVersion(latestFirmwareDetails['version']);
+      final current = DeviceUtils.normalizeFirmwareVersion(device.firmwareRevision);
+      final alreadyStable = DeviceUtils.isValidFirmwareVersion(current) && current == stableVersion;
+      final usable = DeviceUtils.isValidFirmwareVersion(stableVersion) && !alreadyStable;
+      // The stable lookup ignores the release's minimum; the pendant's bootloader does not.
+      final floor = usable
+          ? DeviceUtils.firmwareFloor(
+              currentFirmware: device.firmwareRevision, minVersion: latestFirmwareDetails['min_version'])
+          : FirmwareFloor.met;
       if (mounted) {
         setState(() {
-          shouldUpdate = DeviceUtils.isValidFirmwareVersion(stableVersion) && !alreadyStable;
+          shouldUpdate = usable && floor == FirmwareFloor.met;
           isConfirmedCurrent = alreadyStable;
           updateMessage = alreadyStable
               ? context.l10n.alreadyOnStableFirmware
-              : shouldUpdate
-                  ? ''
-                  : context.l10n.noStableFirmwareFound;
+              : switch (floor) {
+                  FirmwareFloor.belowMinimum => context.l10n.firmwareUpdateFirmwareTooOld,
+                  FirmwareFloor.currentUnknown => context.l10n.unableToDetermineFirmwareVersion,
+                  FirmwareFloor.met when usable => '',
+                  FirmwareFloor.met || FirmwareFloor.floorUnreadable => context.l10n.noStableFirmwareFound,
+                };
           isLoading = false;
         });
       }
@@ -130,7 +140,7 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
       if (result.status == FirmwareUpdateCheck.releaseUnavailable) return _failCheck();
       // This pendant already took this release and kept its firmware: it is on the newest it supports.
       final held = result.status == FirmwareUpdateCheck.updateAvailable &&
-          (await FirmwareUpdateHold.load()).isHeld(deviceId: device.id, version: result.version);
+          await FirmwareUpdateHold.heldFor(device, result.version);
       if (mounted) {
         setState(() {
           isHeldRelease = held;
@@ -350,6 +360,7 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
     final batteryWarning = _batteryWarning();
     final message = switch (failure) {
       FirmwareUpdateFailure.download => context.l10n.firmwareDownloadFailedMessage,
+      FirmwareUpdateFailure.bluetoothOff => context.l10n.pairingBluetoothOff,
       FirmwareUpdateFailure.install => context.l10n.firmwareUpdateFailedMessage,
       FirmwareUpdateFailure.notInstalled =>
         firmwareNotInstalledMessage(context.l10n, widget.device, observedFirmwareVersion ?? ''),
@@ -420,7 +431,7 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
           key: const Key('firmware_update_contact_support'),
           label: context.l10n.contactSupportAction,
           expand: true,
-          onPressed: () => IntercomManager.instance.intercom.displayMessenger(),
+          onPressed: () => openSupportMessenger(context),
         ),
       ],
     );
@@ -679,7 +690,8 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
       canPop: !busy,
       child: Scaffold(
         backgroundColor: OmiColors.surface0,
-        appBar: AppBar(
+        appBar: OmiPageBar(
+          isStep: true,
           automaticallyImplyLeading: false,
           // No way back while the device is being written; the PopScope blocks system back too.
           leading: busy ? null : const OmiBackButton(),

@@ -285,7 +285,7 @@ async def test_promoted_native_stop_commits_one_tail_summary_across_a_ready_repl
     )
     monkeypatch.setattr(service, '_process_leased', write_synthetic_summary)
     enqueued = []
-    monkeypatch.setattr(service, 'enqueue', lambda uid, *, at=None: enqueued.append((uid, at)))
+    monkeypatch.setattr(service, 'enqueue', lambda uid, *, at=None, **_: enqueued.append((uid, at)))
     monkeypatch.setattr(service, 'datetime', Clock)
     monkeypatch.setattr(
         strict,

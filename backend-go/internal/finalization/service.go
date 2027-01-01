@@ -122,6 +122,20 @@ func matchesEnqueuedIntent(job queue.Job, in Intent) bool {
 	return err == nil && job.Kind == Kind && existing == in
 }
 
+type ordinarySyncWorkKey struct{}
+
+// OrdinarySyncWork reports whether the context belongs to a serving ordinary-sync attempt.
+func OrdinarySyncWork(ctx context.Context) bool {
+	return ctx.Value(ordinarySyncWorkKey{}) != nil
+}
+
+func (s *Service) withWorkload(ctx context.Context, in Intent) context.Context {
+	if s.NotesPrompt != nil && in.Trigger == rules.SyncUpdate && !in.RequiresBYOK {
+		return context.WithValue(ctx, ordinarySyncWorkKey{}, true)
+	}
+	return ctx
+}
+
 // Work loads the bound row, persists structure, and commits fanout before
 // acknowledging queue success.
 func (s *Service) Work(ctx context.Context, run *queue.Run) queue.Outcome {
@@ -129,6 +143,7 @@ func (s *Service) Work(ctx context.Context, run *queue.Run) queue.Outcome {
 	if err != nil {
 		return queue.Fail(CauseInvalid)
 	}
+	ctx = s.withWorkload(ctx, in)
 	claim := Claim{Intent: in, Epoch: run.Job().Token, BudgetRequeues: run.Job().BudgetRequeues,
 		LiveBYOK: run.Secret() != "", Initializing: run.Job().Initializing}
 	state, snapshot, err := s.beginWork(ctx, run, claim)
@@ -191,6 +206,7 @@ func completionOutcome(state TerminalState) queue.Outcome {
 }
 
 type guardedRun interface {
+	Job() queue.Job
 	Guard(context.Context, func(context.Context, queue.Guarded) error) error
 }
 
@@ -206,7 +222,7 @@ func (s *Service) beginWork(ctx context.Context, run guardedRun, claim Claim) (T
 	}
 	var snapshot Conversation
 	var reconcile bool
-	err := run.Guard(ctx, func(ctx context.Context, g queue.Guarded) error {
+	err := s.guardBegin(ctx, run, claim, func(ctx context.Context, g queue.Guarded) error {
 		var err error
 		snapshot, reconcile, err = source.BeginSync(ctx, g, claim)
 		return err
@@ -221,9 +237,25 @@ func (s *Service) beginWork(ctx context.Context, run guardedRun, claim Claim) (T
 	return TerminalPending, snapshot, validateSource(claim, snapshot)
 }
 
+// guardBegin settles prior receipts before either begin path can fence a
+// stale or discarded revision. Initializing claims do not own it yet.
+func (s *Service) guardBegin(ctx context.Context, run guardedRun, claim Claim, begin func(context.Context, queue.Guarded) error) error {
+	job := run.Job()
+	replay := claim.Reconcile || job.Attempts > 1 || job.BudgetRequeues > 0 || job.Reason != nil
+	return run.Guard(ctx, func(ctx context.Context, g queue.Guarded) error {
+		if replay && !claim.Initializing {
+			event := IntegrationEvent{ConversationID: claim.Intent.Ref.ID, Revision: claim.Intent.Revision}
+			if _, err := s.Integrations.Deliver(ctx, g, event, nil, DeliveryBudget{}); err != nil {
+				return err
+			}
+		}
+		return begin(ctx, g)
+	})
+}
+
 func (s *Service) begin(ctx context.Context, run guardedRun, claim Claim) (TerminalState, error) {
 	var reconcile bool
-	err := run.Guard(ctx, func(ctx context.Context, g queue.Guarded) error {
+	err := s.guardBegin(ctx, run, claim, func(ctx context.Context, g queue.Guarded) error {
 		var err error
 		reconcile, err = s.Lifecycle.Begin(ctx, g, claim)
 		return err
@@ -281,6 +313,7 @@ func (s *Service) Exhausted(ctx context.Context, run *queue.Reconcile) queue.Res
 	if err != nil {
 		return queue.Park()
 	}
+	ctx = s.withWorkload(ctx, in)
 	if in.FoldedSync() && run.Job().Initializing && s.Folded != nil {
 		expired, expireErr := s.expireFoldedSync(ctx, run, in)
 		if errors.Is(expireErr, queue.ErrLease) || errors.Is(expireErr, context.Canceled) {

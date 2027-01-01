@@ -108,7 +108,7 @@ def test_uncertain_call_stays_held_and_reconciles_only_artifact(setup, monkeypat
         redrive_one(store, artifacts, 'bad', binding.owner_id, 'plan', old, server_flags=SERVING_ENV, clock=lambda: 101)
         == 'running_held'
     )
-    artifacts.find_recovery_result.return_value = 'gs://synthetic/reconciled'
+    artifacts.recover_result.return_value = ('gs://synthetic/reconciled', artifacts.load_result.return_value)
     assert (
         redrive_one(store, artifacts, 'bad', binding.owner_id, 'plan', old, server_flags=SERVING_ENV, clock=lambda: 102)
         == 'reconciled'

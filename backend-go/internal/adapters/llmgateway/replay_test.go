@@ -14,6 +14,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
 func TestReplayableRecoversAndReplaysAfterTheFirstResponseIsLost(t *testing.T) {
@@ -47,11 +48,11 @@ func TestReplayableRecoversAndReplaysAfterTheFirstResponseIsLost(t *testing.T) {
 
 	request := prompt()
 	first := dialTestGateway(t, server.URL, clock.System{})
-	_, err := first.Complete(t.Context(), queue.GuardedForTest(t, "owner", "job"), request)
+	_, err := first.Complete(t.Context(), queuetest.Guarded(t, "owner", "job"), request)
 	checkFailure(t, err, CauseTransient, 0, queue.Retry(CauseTransient, 0))
 
 	restarted := dialTestGateway(t, server.URL, clock.System{})
-	guard := queue.GuardedForTest(t, "owner", "job")
+	guard := queuetest.Guarded(t, "owner", "job")
 	const want = `{"title":"Example"}`
 	got, err := restarted.Recover(t.Context(), guard, request.Step)
 	if err != nil || got != want {
@@ -75,14 +76,14 @@ func TestOlderGatewayCannotDispatchThroughTheUnkeyedRoute(t *testing.T) {
 		t.Error("paid submission reached the legacy unkeyed route")
 	})
 	client := testClient(t, legacy)
-	_, err := client.Complete(t.Context(), queue.GuardedForTest(t, "owner", "job"), prompt())
+	_, err := client.Complete(t.Context(), queuetest.Guarded(t, "owner", "job"), prompt())
 	checkFailure(t, err, CauseTransient, http.StatusNotFound, queue.Retry(CauseTransient, 0))
 }
 
 func TestCompleteFencesPaidReplayByJobCreatedAt(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, time.November, 19, 20, 0, 0, 0, time.UTC)
-	skewGuard := queue.GuardedForTest(t, "owner", "skew-job")
+	skewGuard := queuetest.Guarded(t, "owner", "skew-job")
 	skewKey := requestID(skewGuard.Operation("notes"))
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Header.Get(idempotencyHeader) != skewKey {
@@ -93,7 +94,7 @@ func TestCompleteFencesPaidReplayByJobCreatedAt(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	client := dialTestGateway(t, server.URL, clock.Fixed{T: now})
-	guard := queue.GuardedForTest(t, "owner", "job")
+	guard := queuetest.Guarded(t, "owner", "job")
 	tests := []struct {
 		name    string
 		created time.Time
@@ -130,7 +131,7 @@ func TestCanceledContextAndRedirectNeverDispatch(t *testing.T) {
 		client := testClient(t, http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
 			t.Error("canceled request reached gateway")
 		}))
-		guard := queue.GuardedForTest(t, "owner", "job")
+		guard := queuetest.Guarded(t, "owner", "job")
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 		if _, err := client.Complete(ctx, guard, prompt()); !errors.Is(err, context.Canceled) {
@@ -151,7 +152,7 @@ func TestCanceledContextAndRedirectNeverDispatch(t *testing.T) {
 		}))
 		t.Cleanup(server.Close)
 		client := dialTestGateway(t, "HTTP://"+strings.TrimPrefix(server.URL, "http://"), clock.System{})
-		_, err := client.Complete(t.Context(), queue.GuardedForTest(t, "owner", "job"), prompt())
+		_, err := client.Complete(t.Context(), queuetest.Guarded(t, "owner", "job"), prompt())
 		checkFailure(t, err, CauseRejected, http.StatusFound, queue.Fail(CauseRejected))
 	})
 }
@@ -181,7 +182,7 @@ func TestBYOKControlsAndManagedOnlyLanesAreRejectedLocally(t *testing.T) {
 				in.Schema = nil
 			}
 			in.BYOK = &BYOK{Provider: BYOKOpenAI, Key: tc.key}
-			_, err := client.Complete(t.Context(), queue.GuardedForTest(t, "owner", "job"), in)
+			_, err := client.Complete(t.Context(), queuetest.Guarded(t, "owner", "job"), in)
 			checkFailure(t, err, CauseBYOK, 0, queue.Fail(CauseBYOK))
 		})
 	}
@@ -189,7 +190,7 @@ func TestBYOKControlsAndManagedOnlyLanesAreRejectedLocally(t *testing.T) {
 
 func TestStrictSchemaRequiresGatewayLaneSupport(t *testing.T) {
 	t.Parallel()
-	guard := queue.GuardedForTest(t, "owner", "job")
+	guard := queuetest.Guarded(t, "owner", "job")
 	const schema = `{"type":"object"}`
 	client := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body completionRequest
@@ -246,7 +247,7 @@ func TestGatewayPoolReusesConnectionsAndCloseReleasesThem(t *testing.T) {
 	if !ok || transport.MaxIdleConns != 17 || transport.MaxIdleConnsPerHost != 17 || transport.IdleConnTimeout <= 0 {
 		t.Fatal("gateway transport does not have the configured idle pool")
 	}
-	guard := queue.GuardedForTest(t, "owner", "job")
+	guard := queuetest.Guarded(t, "owner", "job")
 	connections := make(chan bool, 1)
 	ctx := httptrace.WithClientTrace(t.Context(), &httptrace.ClientTrace{
 		GotConn: func(info httptrace.GotConnInfo) {
@@ -292,7 +293,7 @@ func TestDispatchChecksTheGuardAfterRequestConstruction(t *testing.T) {
 			t.Errorf("send = %v, want expired guard", err)
 		}
 	})
-	guard = queue.GuardedForTest(t, "owner", "job")
+	guard = queuetest.Guarded(t, "owner", "job")
 	var err error
 	req, err = concrete.request(ctx, guard, prompt())
 	if err != nil {

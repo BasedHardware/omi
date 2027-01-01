@@ -2,6 +2,9 @@ package com.friend.ios.fgs
 
 import java.io.File
 import java.nio.file.Files
+import javax.xml.parsers.DocumentBuilderFactory
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -63,11 +66,32 @@ class ForegroundTaskPatchContractTest {
         }
     """.trimIndent()
 
-    private fun patchedService(): String {
-        val relativePath = "app/scripts/patch_flutter_foreground_task.py"
-        val script = generateSequence(File(System.getProperty("user.dir") ?: ".").absoluteFile) { it.parentFile }
+    private fun projectFile(relativePath: String): File =
+        generateSequence(File(System.getProperty("user.dir") ?: ".").absoluteFile) { it.parentFile }
             .map { File(it, relativePath) }
             .firstOrNull { it.isFile } ?: error("Could not locate $relativePath")
+
+    @Test
+    fun `microphone promotion and cold start match the manifest without foreground location`() {
+        val manifest = DocumentBuilderFactory.newInstance().newDocumentBuilder()
+            .parse(projectFile("app/android/app/src/main/AndroidManifest.xml"))
+        val permissions = manifest.getElementsByTagName("uses-permission")
+        val names = (0 until permissions.length).map { permissions.item(it).attributes.getNamedItem("android:name").nodeValue }
+        assertFalse("android.permission.FOREGROUND_SERVICE_LOCATION" in names)
+        assertTrue("android.permission.FOREGROUND_SERVICE_MICROPHONE" in names)
+        assertTrue("android.permission.ACCESS_FINE_LOCATION" in names)
+        val services = manifest.getElementsByTagName("service")
+        val task = (0 until services.length).map { services.item(it).attributes }.single {
+            it.getNamedItem("android:name").nodeValue == "com.pravera.flutter_foreground_task.service.ForegroundService"
+        }
+        assertEquals(setOf("microphone", "shortService"), task.getNamedItem("android:foregroundServiceType").nodeValue.split('|').toSet())
+        val source = patchedService()
+        assertTrue(source.contains("check(type == android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)"))
+        assertFalse(source.contains("FOREGROUND_SERVICE_TYPE_LOCATION"))
+    }
+
+    private fun patchedService(): String {
+        val script = projectFile("app/scripts/patch_flutter_foreground_task.py")
         val fixture = Files.createTempFile("omi-fgs-contract-", ".kt").toFile()
         try {
             fixture.writeText(stockService)

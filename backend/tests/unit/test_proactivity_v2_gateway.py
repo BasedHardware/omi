@@ -36,6 +36,7 @@ async def test_admission_flag_unavailable_logs_sdk_type_and_status(monkeypatch, 
     from posthog.request import APIError
 
     flags = proactivity.proactivity_flags
+    monkeypatch.setenv('OMI_FLAGS_SOURCE', 'posthog')
     monkeypatch.setattr(flags, '_flag_cache', OrderedDict())
     monkeypatch.setattr(flags, '_next_warning_at', 0.0)
     client = Mock()

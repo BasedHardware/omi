@@ -1,0 +1,61 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {
+      "dev_api_key:1397cb5a5d7a3c9d80313aa052e09d0cd9c013738df8bff5e18f6c46eca39534": "{\"user_id\": \"uid-test-w1\", \"app_id\": \"developer_api\", \"scopes\": [\"people:read\"], \"key_id\": \"key-uid-test-w1\", \"auth_context_version\": 1}"
+    }
+  },
+  "id": "developer-reads-people-empty",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "a7a07b91de1719f62397f3393d2630a1aa1728d9",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "developer.people.empty"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "people": []
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 2,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "redis_changed": {
+      "rl:dev:conversations_read:dev:uid-test-w1:developer_api:key-uid-test-w1": {
+        "ttl": 3600,
+        "type": "string",
+        "value": "1"
+      }
+    },
+    "status": 200
+  },
+  "unit": "developer-reads",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer omi_dev_19cfe3278bb52e8509301f1a60cbae61"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/dev/user/people",
+    "query": []
+  }
+}

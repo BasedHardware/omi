@@ -22,7 +22,8 @@ bool walExtendsRun(Wal wal, WalEvidenceRun run, WalFrame first) => run.claimable
     ? wal.captureRoot == first.captureRoot &&
         wal.sourceClockEpoch == first.sourceClockEpoch &&
         wal.sourceFrameStart != null &&
-        wal.sourceFrameStart! + wal.totalFrames == first.sourceFramePosition
+        wal.sourceFrameStart! + wal.totalFrames == first.sourceFramePosition &&
+        wal.liveOrdinalEnd == first.liveOrdinal
     : wal.captureRoot == null;
 
 double captureSelectionStartSeconds(DateTime preciseEnd, int frameCount, int framesPerSecond) =>
@@ -55,7 +56,16 @@ bool _evidenceContinues(WalFrame prev, WalFrame next) =>
     _hasCaptureTriple(prev) &&
     next.captureRoot == prev.captureRoot &&
     next.sourceClockEpoch == prev.sourceClockEpoch &&
-    next.sourceFramePosition == prev.sourceFramePosition! + 1;
+    next.sourceFramePosition == prev.sourceFramePosition! + 1 &&
+    _liveContinues(prev, next);
+
+/// A lost BLE packet leaves the source positions unbroken but not the live ordinals. Splitting there
+/// keeps the ring proof of the frames on each side; one file across the gap could prove neither.
+bool _liveContinues(WalFrame prev, WalFrame next) => prev.liveOrdinal == null
+    ? next.liveOrdinal == null
+    : next.liveOrdinal == prev.liveOrdinal! + 1 &&
+        next.liveRingId == prev.liveRingId &&
+        next.connectionEpoch == prev.connectionEpoch;
 
 ({String? root, int? start, int? epoch}) stableCaptureEvidence(List<WalFrame> frames) {
   if (frames.isEmpty) return (root: null, start: null, epoch: null);

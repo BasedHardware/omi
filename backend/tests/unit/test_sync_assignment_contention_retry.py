@@ -97,16 +97,9 @@ def persist(store):
     return conversations_db.assign_sync_conversation('synthetic-unit', chunk('canonical', 1000), firestore_client=store)
 
 
-@pytest.mark.parametrize(
-    ('created', 'go_candidate', 'retired'),
-    [
-        (True, True, ['donor', 'rollover']),
-        (False, True, ['canonical', 'donor', 'rollover']),
-        (True, False, ['canonical', 'donor', 'rollover']),
-    ],
-)
-def test_fresh_held_go_assignment_skips_only_the_new_canonical_quiet_probe(
-    sdk_assignment, monkeypatch, created, go_candidate, retired
+@pytest.mark.parametrize('created', [True, False])
+def test_assignment_retires_every_output_quiet_probe_even_with_a_retired_go_marker(
+    sdk_assignment, monkeypatch, created
 ):
     store, _ = sdk_assignment()
     probes = []
@@ -114,7 +107,7 @@ def test_fresh_held_go_assignment_skips_only_the_new_canonical_quiet_probe(
     def assign(transaction, _user_ref, incoming, *, absorbed, **_kwargs):
         conversation = {
             **incoming,
-            processing_hold.FIELD: {'held': True, processing_hold.GO_CANDIDATE: go_candidate},
+            processing_hold.FIELD: {'held': True, 'go_admission_candidate': True},
             '_sync_size_rollover_rows': [({'id': 'rollover'}, None)],
         }
         transaction.set(store.doc_ref, conversation)
@@ -129,7 +122,7 @@ def test_fresh_held_go_assignment_skips_only_the_new_canonical_quiet_probe(
         'synthetic-unit', chunk('canonical', 1000), firestore_client=store, defer_index=lambda *_args: None
     )
 
-    assert probes == retired
+    assert probes == ['canonical', 'donor', 'rollover']
 
 
 @pytest.mark.parametrize('flag', [None, 'false'])

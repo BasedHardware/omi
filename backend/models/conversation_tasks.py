@@ -1,6 +1,7 @@
 """Read-only task membership; task contents never enter this representation."""
 
 from datetime import datetime
+from models.visibility_response import VisibilityResponse
 from typing import Dict, List, Optional
 
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -46,7 +47,7 @@ class TaskConversationPageRequest(BaseModel):
         return self
 
 
-class TaskConversationPageResponse(BaseModel):
+class TaskConversationPageResponse(VisibilityResponse):
     items: List[Conversation]
     next_cursor: Optional[str] = None
     # A bounded scan can return an empty intermediate page. Its cursor must

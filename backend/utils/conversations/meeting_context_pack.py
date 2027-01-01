@@ -38,6 +38,7 @@ MAX_PRIOR_MEETINGS = 3
 MAX_PRIOR_OPEN_ITEMS = 3
 MAX_PRIOR_GIST_CHARACTERS = 300
 PRIOR_MEETING_LOOKBACK_DAYS = 180
+PRIOR_CONVERSATION_PAGE = 60
 MAX_PEOPLE_DOCS = 100
 MAX_SCREEN_ROWS = 80
 
@@ -226,7 +227,7 @@ def _gather_prior_meetings(
         _log_source_failure('meetings', uid, exc)
     try:
         conversations = conversations_db.get_conversations_without_photos(
-            uid, limit=60, start_date=window_start, end_date=started_at
+            uid, limit=PRIOR_CONVERSATION_PAGE, start_date=window_start, end_date=started_at
         )
     except Exception as exc:  # noqa: BLE001 - best effort
         _log_source_failure('prior_conversations', uid, exc)
@@ -244,6 +245,21 @@ def _gather_prior_meetings(
         if window is not None:
             matched_windows.append(window)
 
+    # Someone who records all day fills that page within hours: read the matched meetings' own time too.
+    if len(conversations or []) >= PRIOR_CONVERSATION_PAGE:
+        read_ids = {record.get('id') for record in conversations if isinstance(record, Mapping)}
+        for start, end in sorted(matched_windows, reverse=True)[:MAX_PRIOR_MEETINGS]:
+            try:
+                in_window = conversations_db.get_conversations_without_photos(
+                    uid, limit=10, start_date=start, end_date=end
+                )
+            except Exception as exc:  # noqa: BLE001 - best effort
+                _log_source_failure('prior_conversations', uid, exc)
+                break
+            new_records = [record for record in in_window if record.get('id') not in read_ids]
+            read_ids.update(record.get('id') for record in new_records)
+            conversations = [*conversations, *new_records]
+
     current_id = getattr(conversation, 'id', None)
     candidates: list[tuple[datetime, Mapping[str, Any]]] = []
     for record in conversations or []:
@@ -252,7 +268,7 @@ def _gather_prior_meetings(
         record_id = record.get('id')
         if record_id and current_id and record_id == current_id:
             continue
-        if record.get('discarded'):
+        if record.get('discarded') or record.get('is_locked'):
             continue
         external_data = record.get('external_data')
         context_data = external_data.get('calendar_meeting_context') if isinstance(external_data, Mapping) else None

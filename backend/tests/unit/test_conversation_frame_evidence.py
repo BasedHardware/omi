@@ -1,3 +1,5 @@
+import os
+import subprocess
 import sys
 from types import ModuleType
 
@@ -5,16 +7,21 @@ import pytest
 
 from services import conversation_frame_evidence
 
-# Snapshot at collection: this file imports conversation_frame_evidence and
-# nothing else from the merge/memory graph. A module-level merge import would
-# already be in sys.modules before any test body runs.
-_MERGE_LOADED_AT_IMPORT = "utils.conversations.merge_conversations" in sys.modules
-
 
 def test_conversation_frame_evidence_keeps_merge_off_import_graph():
-    assert not _MERGE_LOADED_AT_IMPORT
+    # A fresh interpreter: in a shared pytest process an earlier test file may have loaded merge.
+    backend = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    code = (
+        "import sys, services.conversation_frame_evidence; "
+        "print('utils.conversations.merge_conversations' in sys.modules)"
+    )
+    out = subprocess.run(
+        [sys.executable, "-c", code], cwd=backend, capture_output=True, text=True, timeout=120, check=True
+    )
+    assert out.stdout.strip().splitlines()[-1] == "False"
 
 
+@pytest.mark.usefixtures('no_deletion_markers')
 def test_conversation_frame_read_requires_owner_conversation_and_photo(monkeypatch):
     monkeypatch.setattr(conversation_frame_evidence.conversations_db, "get_conversation", lambda uid, cid: {"id": cid})
     monkeypatch.setattr(
@@ -193,8 +200,10 @@ def test_lake_purge_precedes_doc_delete_and_includes_deduped_donors(monkeypatch)
     monkeypatch.setattr(
         conversation_frame_evidence.conversations_db,
         'get_conversation_raw_snapshot',
-        lambda *args: {'sync_merged_from': ['c', 'd', 'd', '', 'e']},
+        lambda *args: {'sync_merged_from': ['c', 'd', 'd', 'e']},
     )
+    # The claim leaves out the conversation itself and repeats.
+    monkeypatch.setattr(conversation_frame_evidence.merged_sources, 'claim', lambda *args: ['d', 'e'])
     monkeypatch.setattr(object_lake, 'delete_space_entity', lambda uid, cid: events.append(('lake', uid, cid)) or 1)
     monkeypatch.setattr(
         object_lake,

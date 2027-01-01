@@ -23,11 +23,15 @@ from unittest.mock import patch
 
 from check_firestore_collection_budget import (
     _excluded,
+    changed_sources,
+    firestore_inputs_changed,
     ENABLED_ENV,
     REASON_ENV,
     findings,
     kill_switch,
     load_registry,
+    metric_findings,
+    retention_findings,
     scan_git_tree,
     scan_tree,
     work_state_token,
@@ -233,6 +237,58 @@ class GuardFixture(unittest.TestCase):
         budgets, exempt, dynamic, errors = load_registry(self.registry)
         self.assertEqual(errors, [])
         return findings(scan_tree(self.root), scan_git_tree(self.root, 'HEAD'), budgets, exempt, dynamic)
+
+
+class CostGuardTests(GuardFixture):
+    def test_fast_path_preserves_cross_file_constants_and_family_growth(self):
+        def changed(before, after):
+            return firestore_inputs_changed({'backend/site.py': before}, {'backend/site.py': after})
+
+        self.assertFalse(changed(BASE_PYTHON, BASE_PYTHON + '\n# unrelated'))
+        self.assertFalse(changed('', "EMPTY = ''"))
+        self.assertTrue(changed("EMPTY = ''", "EMPTY = 'new_jobs'"))
+        self.assertTrue(changed(BASE_PYTHON, NEW_QUEUE_PYTHON))
+        self.assertTrue(changed('', "JOBS = 'new_jobs'"))
+        self.assertTrue(changed("NAMES = ('aa',)", "NAMES = ('aa', 'bb')"))
+        self.assertTrue(changed(NAMESPACE_TUPLE_PYTHON, EXPANDED_NAMESPACE_TUPLE_PYTHON))
+
+    def test_only_new_declarations_need_retention(self):
+        previous = {'budgets': [BUDGET], 'dynamic': [DYNAMIC]}
+        known = {BUDGET['collection']: BUDGET}
+        dynamic = {f"{DYNAMIC['site']}::{DYNAMIC['expression']}": DYNAMIC}
+        self.assertEqual(retention_findings(previous, known, dynamic), [])
+        self.assertEqual(len(retention_findings({}, known, dynamic)), 2)
+        self.assertEqual(retention_findings({}, {'jobs': {'ttl_field': 'expire_at'}},
+                                            {'site': {'retention': 'purge after 7 days'}}), [])
+        self.assertEqual(len(retention_findings({}, {'jobs': {'ttl_field': ' ', 'retention': True}}, {})), 1)
+
+    def test_only_added_metrics_and_labels_fail(self):
+        old = "from prometheus_client import Counter as C\nC('old', 'doc', ['uid'])\n"
+        self.write_python(old)
+        self.git('add', '-A')
+        self.git('commit', '-m', 'legacy metric')
+        self.write_python('\n' + old + """
+import prometheus_client as prom
+from collections import Counter
+Counter(['user_id'])
+LABELS = ('job_id', 'trace_id')
+prom.Histogram('new', 'doc', labelnames=[*LABELS, 'outcome'])
+prom.Gauge(name='depth', documentation='doc', labelnames=('pod',))
+C('safe', 'doc', ['state'])
+C('added', 'doc', ['conversation_id'])
+""")
+        errors = metric_findings(*changed_sources(self.root, 'HEAD'))
+        self.assertEqual(len(errors), 4, errors)
+        for label in ('job_id', 'trace_id', 'pod', 'conversation_id'):
+            self.assertIn(repr(label), str(errors).replace('"', "'"))
+
+    def test_staged_new_file_and_unchanged_legacy_definition(self):
+        self.write_python("from prometheus_client import Gauge\nGauge('size', 'doc', ['from_mode', 'to_mode'])")
+        self.git('add', '-A')
+        self.assertEqual(len(metric_findings(*changed_sources(self.root, 'HEAD'))), 2)
+        self.git('commit', '-m', 'baseline')
+        self.write_python(self.python_file.read_text() + '\n# comment')
+        self.assertEqual(metric_findings(*changed_sources(self.root, 'HEAD')), [])
 
 
 class VirtualenvExclusionTests(unittest.TestCase):

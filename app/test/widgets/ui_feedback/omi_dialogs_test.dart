@@ -99,7 +99,7 @@ void main() {
         (context) => showOmiConfirmWithOptOut(
           context,
           title: 'Delete Conversation?',
-          message: 'This also deletes its memories, tasks, and audio files.',
+          message: 'Its tasks, audio and memories are deleted too, except memories you wrote or edited.',
           confirmLabel: 'Delete',
           destructive: true,
         ),
@@ -131,7 +131,7 @@ void main() {
           (context) => showOmiConfirmWithOptOut(
             context,
             title: 'Delete Conversation?',
-            message: 'This also deletes its memories, tasks, and audio files.',
+            message: 'Its tasks, audio and memories are deleted too, except memories you wrote or edited.',
             confirmLabel: 'Delete',
             destructive: true,
           ),
@@ -173,7 +173,8 @@ void main() {
 
       testWidgets('the row sits with the message, with more air before the buttons', (tester) async {
         await pumpDelete(tester, const Size(430, 932));
-        final message = tester.getRect(find.text('This also deletes its memories, tasks, and audio files.'));
+        final message = tester
+            .getRect(find.text('Its tasks, audio and memories are deleted too, except memories you wrote or edited.'));
         final box = tester.getRect(find.byKey(const ValueKey('omi_checkbox_box')));
         final buttons = tester.getRect(find.widgetWithText(TextButton, 'Cancel'));
         final above = box.top - message.bottom;
@@ -197,7 +198,7 @@ void main() {
             context,
             anchor: anchor,
             title: 'Delete Conversation?',
-            message: 'This also deletes its memories, tasks, and audio files.',
+            message: 'Its tasks, audio and memories are deleted too, except memories you wrote or edited.',
             confirmLabel: 'Delete Conversation',
             offerOptOut: true,
           );

@@ -1,0 +1,52 @@
+{
+  "cases": [
+    {
+      "id": "wave9-integrations-connection",
+      "sha256": "50664be7502c9798609a2ef561184adf49881c45ddff8011b0427fc572a96331"
+    },
+    {
+      "id": "wave9-integrations-meeting",
+      "sha256": "6073e3eba950292f0dfd5645ef4e6be6bf8191ca900d2271091ce300eb156220"
+    },
+    {
+      "id": "wave9-integrations-meetings",
+      "sha256": "ade35eb2bf57e9d73d28049b12008236fd7994d7c8d879fac9d8f5d6d4132eb9"
+    },
+    {
+      "id": "wave9-integrations-messaging-links",
+      "sha256": "768cdc85ff1812db1b61eb1ac3a88cba49e89578fa78bf6f736b6027992e91e7"
+    },
+    {
+      "id": "wave9-integrations-onboarding",
+      "sha256": "03c2dbfbcea3d7771b93a063852cf105628bb694b1a1c311b4bf38cfc57f4279"
+    },
+    {
+      "id": "wave9-integrations-x-posts",
+      "sha256": "495b25e100cf1f00eab3dd232957fcacc3d6f4ac973fc9aafa2e6ee00fd6f593"
+    },
+    {
+      "id": "wave9-integrations-x-status",
+      "sha256": "31e587e2aa75fe9109277ef4775a703e85ae51c56888a53730d30f993902275a"
+    }
+  ],
+  "python": {
+    "commit": "628286b1516de1a29451bfc9432942aeaa784c1a",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/config/messaging.py": "f0a4abac6b35ca406bc0dca47ea083efca285c62ba5bafbd6741f1f5bfff22c3",
+    "backend/database/calendar_meetings.py": "544afc420a4c41af52e23bd176f803b349f744411fd40f6ec198e27bfc8145fb",
+    "backend/database/messaging.py": "90c7079de385cf4a0bc04614d0f9fa9840570cdddf1059e336a4abeff9945af8",
+    "backend/database/users.py": "47a2c1c23c98801da8da3d116b7132ee5cedc1a0118234adde15f19c73870291",
+    "backend/database/x_posts.py": "cf750805f1f0b013e1b4fe94ee5bee828aa5762bf56cf9b3f7075d5c0153b8d9",
+    "backend/models/calendar_context.py": "535f7e91f0ef0ff9d9563f8a098b0fe686a449844354901604d1e4a4703a3edd",
+    "backend/routers/calendar_meetings.py": "94650da9551443f76979261c5e54ceba48ab3f4fef1144150c0016a3c0228ca8",
+    "backend/routers/calendar_onboarding.py": "f1b0f1ac57035f351ab08d229165825cab11e38f806b04b605bd0543d0e3325b",
+    "backend/routers/integrations.py": "459fe06a9b89e463a63af78552490073df372b51d3796c669e20910292deeb3e",
+    "backend/routers/messaging.py": "d64a7cdc8feb435eb5f12da1a3163628e6d42737ecd9b54f375ef10ecf6ad05d",
+    "backend/routers/x_connector.py": "28fdc7e6850f4be27459fa6083ae2b42838e1637ee3dec479b47a8e8acebe983",
+    "backend/utils/x_connector.py": "d138f24a4528859d4b217f66ffafa15e5053e4c8d9ea460832eca7335abfc86c"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave9-integrations"
+}

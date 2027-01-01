@@ -1,5 +1,8 @@
 """Measure server-observed upload admission without reading bodies or changing sync."""
 
+import asyncio
+import traceback
+
 from prometheus_client import Counter, Histogram
 from starlette.datastructures import Headers
 
@@ -8,11 +11,26 @@ from utils.observability.fleet import record_upload
 from utils.sync.capture_end import parse_trace
 
 UPLOAD_PATHS = frozenset({'/v1/sync-local-files', '/v2/sync-local-files'})
+_HOLD_LABELS = ('hold_state', 'recovered', 'gate')
+_HOLD_BUCKETS = (1, 5, 15, 30, 60, 120, 300, 360, 600, 900, 1200, 1800, 3600, 7200, 14400, 86400)
+
 HOLD_AGE = Histogram(
     'omi_batch_pipeline_upload_hold_age_seconds',
     'Client-reported age of the oldest sealed file when a held upload is sent',
-    ['hold_state', 'recovered', 'gate'],
-    buckets=(1, 5, 15, 30, 60, 120, 300, 360, 600, 900, 1200, 1800, 3600, 7200, 14400, 86400),
+    _HOLD_LABELS,
+    buckets=_HOLD_BUCKETS,
+)
+HOLD_DURATION = Histogram(
+    'omi_batch_pipeline_upload_hold_duration_seconds',
+    'Client-reported time from WAL seal to hold release',
+    _HOLD_LABELS,
+    buckets=_HOLD_BUCKETS,
+)
+POST_RELEASE_WAIT = Histogram(
+    'omi_batch_pipeline_upload_post_release_wait_seconds',
+    'Client-reported time from WAL hold release to multipart send',
+    _HOLD_LABELS,
+    buckets=_HOLD_BUCKETS,
 )
 RECOVERY_LABEL_MISMATCH = Counter(
     'omi_batch_pipeline_upload_recovery_label_mismatch_total',
@@ -48,12 +66,20 @@ def compare_recovery_label(journal_state: str | None, reported_recovery: str | N
         RECOVERY_LABEL_MISMATCH.labels('recovered_labelled_fresh').inc()
 
 
-def observe_hold_age(age_ms, hold_state, recovered, *, upload_trace, received_at):
-    milliseconds = parse_upload_age_ms(age_ms)
-    if milliseconds is not None:
-        trace = parse_trace(upload_trace, received_at=received_at) if isinstance(upload_trace, str) else None
-        gate = trace[0] if trace else 'other'
-        HOLD_AGE.labels(bounded_hold_state(hold_state), recovered_label(recovered), gate).observe(milliseconds / 1000)
+def observe_hold_age(
+    age_ms, hold_state, recovered, *, upload_trace, received_at, hold_duration_ms=None, post_release_wait_ms=None
+):
+    age = parse_upload_age_ms(age_ms)
+    state = bounded_hold_state(hold_state)
+    duration = parse_upload_age_ms(hold_duration_ms) if state not in ('none', 'unknown') else None
+    wait = parse_upload_age_ms(post_release_wait_ms) if state not in ('none', 'unknown') else None
+    if age is None and duration is None and wait is None:
+        return
+    trace = parse_trace(upload_trace, received_at=received_at) if isinstance(upload_trace, str) else None
+    labels = (state, recovered_label(recovered), trace[0] if trace else 'other')
+    for histogram, milliseconds in ((HOLD_AGE, age), (HOLD_DURATION, duration), (POST_RELEASE_WAIT, wait)):
+        if milliseconds is not None:
+            histogram.labels(*labels).observe(milliseconds / 1000)
 
 
 class SyncUploadMetricsMiddleware:
@@ -83,3 +109,22 @@ class SyncUploadMetricsMiddleware:
             await self.app(scope, receive, measured_send)
         finally:
             record_upload(outcome, platform, channel)
+
+
+def log_ingest_failure(logger, error: Exception, intake_started: float) -> None:
+    """Identify the deepest backend call site without rendering arguments, source or exception text."""
+    operation = 'sync_local_files_v2'
+    started = intake_started
+    for frame, line in traceback.walk_tb(error.__traceback__):
+        module = frame.f_globals.get('__name__', '')
+        if module == 'utils.executors' and frame.f_code.co_name == 'run_blocking':
+            # Includes executor queue time. Outside an offload, report elapsed intake time.
+            started = frame.f_locals.get('blocking_started', started)
+        elif module.startswith(('database.', 'utils.', 'routers.')):
+            operation = f'{module}.{frame.f_code.co_name}:{line}'
+    logger.error(
+        'event=sync_ingest outcome=failed exception_type=%s operation=%s elapsed_ms=%d',
+        type(error).__name__,
+        operation,
+        int((asyncio.get_running_loop().time() - started) * 1000),
+    )

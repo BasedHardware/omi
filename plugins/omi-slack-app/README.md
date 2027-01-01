@@ -114,7 +114,9 @@ SLACK_SETTINGS_SECRET=your_random_secret
 # registered for it in the backend's OMI_PLUGIN_TRANSPORT_JSON. Unset, /webhook and the
 # /api/* chat tools fail closed.
 OMI_PLUGIN_APP_ID=your_omi_app_id
-OMI_PLUGIN_SIGNING_KEY=your_registered_signing_key
+OMI_PLUGIN_VERIFY_KEYS= # Environment-specific public keyring
+OMI_PLUGIN_COOKIE_SECRET= # Base64url-encoded 32 random bytes, shared by replicas
+OMI_PLUGIN_REPLAY_REDIS_URL= # Shared nonce store, or set OMI_PLUGIN_REPLAY_DB_PATH
 
 # OpenAI API Key (for AI channel matching & message extraction)
 OPENAI_API_KEY=your_openai_key
@@ -409,3 +411,6 @@ The test executes the complete production modules with SDK, storage and framewor
 boundary doubles; it needs no Slack credentials or third-party packages. It does
 not test HTTP transport or a live Slack workspace. The check is registered in
 `.github/checks-manifest.yaml` for both local preflight and CI.
+
+Deployment requires a stable `OMI_PLUGIN_COOKIE_SECRET` and one replay store.
+See [Plugin Transport v2](../../backend/docs/plugin-transport.md) for configuration.

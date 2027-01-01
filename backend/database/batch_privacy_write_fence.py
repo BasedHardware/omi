@@ -22,6 +22,7 @@ from google.cloud.firestore_v1.types import (
     CommitResponse,
     Document,
     DocumentMask,
+    DocumentTransform,
     Precondition,
     Value,
     Write,
@@ -49,7 +50,7 @@ from database.batch_privacy_late_intents import late_sweep_writes
 from database.privacy_check_metrics import ACCOUNT_AUTHORITY_WRITES
 from utils.observability.queue_flow import record_queue_rows
 from utils.executors import db_executor, run_blocking
-from database.home_feed_writer import augment_home_writes, affects_home, bulk_erasure_scope
+from database.home_feed_writer import augment_home_writes, affects_home, bulk_erasure_scope, known_dirty_receipts
 from database.batch_privacy_attempt import CONVERSATION_AUTHORITY_FIELDS, TOKEN_FIELD, SCHEMA_FIELD, TOKEN_SCHEMA
 
 # Protobuf builds this class dynamically; the installed module has no typed declaration.
@@ -178,8 +179,13 @@ def _account_write_group(write: Write, family: str) -> str | None:
     return None
 
 
-def _written_epoch(write: Write, path: str, *, create: bool = False) -> int | None:
-    if write.update.name != path or write.update_transforms:
+def _written_epoch(write: Write, path: str, *, create: bool = False, go_revision: bool = False) -> int | None:
+    if write.update.name != path:
+        return None
+    expected = DocumentTransform.FieldTransform(
+        field_path='go_revision', set_to_server_value=DocumentTransform.FieldTransform.ServerValue.REQUEST_TIME
+    )
+    if write.update_transforms and (not go_revision or list(write.update_transforms) != [expected]):
         return None
     current = write.current_document
     creates_document = Precondition.pb(current).WhichOneof('condition_type') == 'exists' and not current.exists
@@ -221,7 +227,7 @@ def account_write_observations(request: Any) -> list[tuple[str, str, bool]]:
             receipt_path = _write_path(receipt)
             receipt_prefix = f'{owner}/{ACCOUNT_OPERATIONS}/'
             receipt_id = receipt_path.removeprefix(receipt_prefix)
-            epoch = _written_epoch(stamp, owner)
+            epoch = _written_epoch(stamp, owner, go_revision=True)
             certified = (
                 epoch is not None
                 and _written_epoch(head, f'{owner}/{ACCOUNT_STATE_COLLECTION}/{ACCOUNT_HEAD}') == epoch
@@ -261,7 +267,7 @@ def augment_commit(
     # produced by the Home hook. The unchanged path still returns the original.
     writes = [Write(write) for write in request.get('writes') or ()] if isinstance(request, dict) else request.writes
     count = len(writes)
-    home_writes = augment_home_writes(writes)
+    home_writes = augment_home_writes(writes, known_dirty_receipts(request))
     tokens = authority_tokens(writes)
     if invalidations is not None:
         invalidations.update(tokens)

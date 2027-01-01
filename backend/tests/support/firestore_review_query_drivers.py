@@ -25,13 +25,33 @@ def _project_dependencies(client):
     )
     stack.enter_context(patch.object(entity_pages, '_facts', return_value=([], [], set())))
     stack.enter_context(patch.object(entity_pages.knowledge_graph, 'get_knowledge_edges', return_value=[]))
-    stack.enter_context(patch.object(entity_pages, '_entity_page_conversation_page', return_value={}))
+    stack.enter_context(patch.object(entity_pages, '_entity_page_conversation_page', return_value=({}, set())))
     stack.enter_context(patch.object(entity_pages.store, 'list_proposals', return_value=[]))
     return stack
 
 
+def _history_budget(client):
+    from database import review_history_budget
+
+    return patch.object(review_history_budget.Allowance, 'take', return_value=None)
+
+
 def entries():
     return (
+        DriverEntry(
+            'database.review_history.clear',
+            base={'uid': UID, 'owners': {'card'}},
+            neutrals={
+                'job': (None, 'the job receives transfer metadata only on a committed page'),
+                'transfers': ((), 'prior transfers classify page results without changing the query'),
+            },
+            patchers=(_history_budget,),
+            domains={
+                'cursor': [None, {'collection': 0, 'after': 'example'}],
+                'runner': [False, True],
+                'replay': [False, True],
+            },
+        ),
         DriverEntry('database.review_store.list_proposals', base={'uid': UID}),
         DriverEntry(
             'database.review_changes.list_changes',
@@ -41,11 +61,19 @@ def entries():
             setup=_changes_seed,
         ),
         DriverEntry('utils.entity_pages.project_refs', base={'uid': UID}),
-        DriverEntry('utils.entity_pages._facts', base={'uid': UID, 'entity_ids': ['org'], 'conversation_cache': {}}),
+        DriverEntry(
+            'utils.entity_pages._facts',
+            base={'uid': UID, 'entity_ids': ['org'], 'conversation_cache': {}},
+            neutrals={
+                'withheld': (frozenset(), 'ids left out of the source lookup only'),
+                'history': (None, 'hides titles of rows already read; it never changes a query'),
+            },
+        ),
         DriverEntry('utils.entity_pages._entity_page_conversation_page', base={'uid': UID}),
         DriverEntry(
             'utils.entity_pages.get_entity_page',
             base={'uid': UID, 'entity_id': 'project'},
+            neutrals={'budget': outside.BUDGET},
             patchers=(_project_dependencies,),
         ),
     )

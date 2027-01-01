@@ -7,8 +7,10 @@ from pathlib import Path
 from typing import Any
 
 from scripts.firestore_workflow_policy import (
+    PUSHD_ROUTE_STOP_GUARD,
     has_direct_firestore_mutation,
     reconciliation_invocations,
+    runtime_database_input,
 )
 from scripts.runtime_env_durable_dispatch_contracts import ValidationError
 from scripts.runtime_env_validation.common import (
@@ -25,6 +27,7 @@ from scripts.runtime_env_validation.common import (
     _expected_flag_value,
     _get_env_config,
     _is_provisional,
+    _job_remove_env_extra,
     _load_yaml,
     _literal_env_entries_by_name,
     _manifest_env_value,
@@ -39,7 +42,7 @@ from scripts.runtime_env_validation.common import (
     data_plane_project,
 )
 
-RUNTIME_ENV_COMPOSITES = ('deploy-backend-stack', 'deploy-projection-pump')
+RUNTIME_ENV_COMPOSITES = ('deploy-backend-stack',)
 
 
 def _composite_step_active_for_caller(nested_step: ConfigDict, caller_with: ConfigDict) -> bool:
@@ -289,7 +292,6 @@ def _backend_deploy_stack_composite_steps(workflow: ConfigDict, *, workflow_root
         if step is None:
             continue
         uses = step.get('uses')
-        # deploy-projection-pump (SCA-3120) renders the same manifest in its own runtime-env step.
         if not isinstance(uses, str) or not any(name in uses for name in RUNTIME_ENV_COMPOSITES):
             continue
         action = _load_local_composite_action(uses, workflow_root=workflow_root)
@@ -364,6 +366,10 @@ def _rendered_runtime_env_outputs(
             outputs[f'{output_prefix}_flags'] = _render_cloud_run_flags(job_config.get('flags', {}))
             outputs[f'{output_prefix}_env_vars'] = _render_cloud_run_env_vars(job_config.get('env', {}))
             outputs[f'{output_prefix}_secrets'] = _render_cloud_run_secrets(job_config.get('secrets', {}))
+            outputs[f'{output_prefix}_secret_names'] = ','.join(
+                (_as_config_dict(job_config.get('secrets')) or {}).keys()
+            )
+            outputs[f'{output_prefix}_remove_env_extra'] = _job_remove_env_extra(job, job_config)
     return outputs
 
 
@@ -742,6 +748,9 @@ def _validate_firestore_readiness_workflow_contract(
         return errors
     gate_index, gate_step = gate_steps[0]
     gate_with = _as_config_dict(gate_step.get('with')) or {}
+    expected_database = runtime_database_input(deploy_job.get('environment'))
+    if gate_with.get('database') != expected_database:
+        errors.append(ValidationError(scope, f'Firestore readiness must use the runtime database {expected_database}'))
     if (
         gate_with.get('source_sha') != admitted_readiness_ref
         or gate_with.get('project_id') != '${{ vars.RUNTIME_GCP_PROJECT_ID }}'
@@ -750,15 +759,14 @@ def _validate_firestore_readiness_workflow_contract(
             f'workloadIdentityPools/{pool}-' in str(gate_with.get('workload_identity_provider'))
             for pool in ('omi-gha-deploy', 'omi-gha-notif')
         )
-        or gate_with.get('database') != "${{ vars.FIRESTORE_DATABASE_ID || '(default)' }}"
-        or gate_step.get('if') is not None
+        or gate_step.get('if') != (PUSHD_ROUTE_STOP_GUARD if is_manual_deploy else None)
         or gate_step.get('continue-on-error') not in (None, False)
         or (control_checkout is not None and gate_index < parsed_steps.index(control_checkout))
     ):
         errors.append(
             ValidationError(
                 scope,
-                'Firestore readiness gate must unconditionally bind the admitted source, runtime project, '
+                'Firestore readiness gate must bind the admitted source, runtime project, '
                 'and the keyless index-check identity',
             )
         )
@@ -832,6 +840,10 @@ def _validate_firestore_readiness_composite(
     if action is None:
         return [ValidationError(scope, 'the shared firestore-readiness composite must exist under .github/actions')]
     errors: list[ValidationError] = []
+    inputs = _as_config_dict(action.get('inputs')) or {}
+    database_input = _as_config_dict(inputs.get('database')) or {}
+    if database_input.get('required') is not True or 'default' in database_input:
+        errors.append(ValidationError(scope, 'Firestore readiness composite must require an explicit database'))
     runs = _as_config_dict(action.get('runs')) or {}
     parsed_steps = [_as_config_dict(step) or {} for step in (_as_config_list(runs.get('steps')) or [])]
     for step in parsed_steps:

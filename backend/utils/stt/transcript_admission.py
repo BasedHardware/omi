@@ -21,17 +21,12 @@ from utils.conversations.relevance_content import FLAG, value
 from utils.conversations.relevance_media_metrics import observe
 from utils.conversations.v3.pre_filter import REPEAT_MIN_WORDS
 from utils.conversations.v3.word_floor import text_word_count
+from utils.stt.credit_lines import CREDITS, RECOVERY_CREDIT, SILENCE_MARKERS
 
 logger = logging.getLogger(__name__)
 VERSION = 1
 Origin = Literal['live', 'sync']
 T = TypeVar('T')
-_BLOCKLIST = frozenset(('[blank_audio]', '[silence]', '[no speech]', '(silence)', '[music]'))
-_CREDITS = re.compile(
-    r'^(?:caption\s+credit\s+for|(?:subtitles?|captions?)\s+(?:by|provided by|created by)|'
-    r'subtitl(?:es|ing)\s+(?:and|&)\s+(?:translat(?:ion|ed)|captions?)\s+by)\s+[^.!?。！？]{1,100}[.!?。！？]?$',
-    re.I,
-)
 _SENTENCES = re.compile(r'[.!?。！？]+')
 # Repeat rules CONVERSATIONS_V3_QUALITY_GUARDS (default on) serves for any script, whatever MEDIA_NOISE_MODE says.
 REPEAT_RULES = frozenset({'repeated_sentence', 'repeated_sentence_run'})
@@ -48,9 +43,9 @@ class AdmissionReceipt:
 
 def hallucination_rule(segment: Any) -> str | None:
     text = ' '.join(unicodedata.normalize('NFKC', str(value(segment, 'text', '') or '')).split())
-    if text.casefold() in _BLOCKLIST:
+    if text.casefold() in SILENCE_MARKERS:
         return 'silence_marker'
-    if _CREDITS.fullmatch(text):
+    if CREDITS.fullmatch(text):
         return 'subtitle_credit'
     # Protect known owner speech. A foreign language by itself is never noise.
     if value(segment, 'is_user', False):
@@ -117,7 +112,13 @@ class AdmissionState:
 
 
 def filter_admission(
-    uid: str, segments: Sequence[T], *, origin: Origin, state: AdmissionState | None = None
+    uid: str,
+    segments: Sequence[T],
+    *,
+    origin: Origin,
+    state: AdmissionState | None = None,
+    projected: bool = False,
+    strict_spans=(),
 ) -> tuple[list[T], list[AdmissionReceipt]]:
     media_noise = shadow_or_serve(FLAG)
     guards = _quality_guards()
@@ -130,6 +131,24 @@ def filter_admission(
         repeated = state.repeated(segment)
         rule = hallucination_rule(segment) or ('repeated_sentence_run' if repeated else None)
         guarded = guards and rule in REPEAT_RULES
+        if projected:
+            text = ' '.join(unicodedata.normalize('NFKC', str(value(segment, 'text') or '')).split())
+            credit = rule == 'subtitle_credit' or bool(RECOVERY_CREDIT.fullmatch(text))
+            if rule == 'subtitle_credit':
+                rule = None  # A projected credit always needs independent acoustic evidence.
+            if credit:
+                start, end = value(segment, 'start'), value(segment, 'end')
+                # True only when the segment lies completely outside every strict-VAD speech span.
+                outside_strict_speech = (
+                    guards
+                    and strict_spans
+                    and not value(segment, 'is_user')
+                    and end > start
+                    and all(end <= span['start'] or start >= span['end'] for span in strict_spans)
+                )
+                rule = 'recovery_subtitle_credit' if outside_strict_speech else None
+                guarded = bool(outside_strict_speech and not media_noise)
+
         if rule is None or not (media_noise or guarded):
             admitted.append(segment)
             continue

@@ -210,7 +210,7 @@ def load_dependencies():
     from database import conversations  # noqa: F401
     from models import transcript_segment  # noqa: F401
     from utils.conversations import lifecycle  # noqa: F401
-    from utils.sync import pipeline  # noqa: F401
+    from utils.sync import legacy_segment_core as pipeline  # noqa: F401
 
 
 @pytest.fixture(autouse=True)
@@ -561,7 +561,7 @@ def test_changed_or_omitted_digit_tokens_keep_the_segment_at_intake():
 @pytest.fixture(scope='module')
 def pipeline_module():
     from database import conversations  # noqa: F401
-    from utils.sync import pipeline
+    from utils.sync import legacy_segment_core as pipeline
 
     return pipeline
 
@@ -729,6 +729,7 @@ def test_sync_scoped_retry_after_a_failed_finish_completes_the_existing_debt(pip
     committed = deepcopy(store.rows)
 
     finish = MagicMock()
+    caplog.clear()  # The first attempt may have logged its append before finish failed.
     with caplog.at_level(logging.INFO):
         ok, response, finish = _drive_process_segment(
             pipeline, monkeypatch, store, texts, response=None, finish_impl=finish

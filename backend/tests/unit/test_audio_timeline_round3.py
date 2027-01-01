@@ -342,6 +342,8 @@ def _processor(monkeypatch, store, *, current: Optional[str], photos_sink=None):
         async def call(fn, *args, **kwargs):
             if fn is conversations_db.update_conversation_segments or fn is record_committed:
                 return fn(*args, **kwargs)
+            if fn is conversations_db.sync_conversation_search_index_public:
+                return True
             if fn is conversations_db.update_conversation_finished_at:
                 _uid, cid, finished = args
                 _row(cid)['finished_at'] = finished
@@ -762,8 +764,20 @@ async def test_fresh_v2_row_still_pins_marker(monkeypatch):
     assert row['started_at'].timestamp() == pytest.approx(T0 + 1.0)
 
 
-async def test_terminal_owner_final_is_persisted_on_send_owner(monkeypatch):
+@pytest.mark.parametrize('stage', [None, 'unknown', 'dev'])
+async def test_terminal_owner_final_is_persisted_on_send_owner(monkeypatch, stage):
+    from routers.listen import transcripts
     from routers.listen.contracts import ConversationCaptureOrigin
+
+    monkeypatch.delenv('FIRESTORE_EMULATOR_HOST', raising=False)
+    if stage is None:
+        monkeypatch.delenv('OMI_ENV_STAGE', raising=False)
+    else:
+        monkeypatch.setenv('OMI_ENV_STAGE', stage)
+    reports = []
+    monkeypatch.setattr(transcripts, 'record_fallback', lambda **kwargs: reports.append(kwargs))
+    monkeypatch.setattr(transcripts.tail_repair, 'enqueue', lambda *args: pytest.fail('unexpected queue write'))
+    monkeypatch.setattr(transcripts.tail_repair, 'remember', lambda *args: pytest.fail('unexpected repair marker'))
 
     store = StrictFirestore()
     old = _seed_row(store, 'conv-old', started_at=datetime.fromtimestamp(T0 - 60, tz=timezone.utc), status='completed')
@@ -782,6 +796,8 @@ async def test_terminal_owner_final_is_persisted_on_send_owner(monkeypatch):
         ('late final', -1.0, -1.0, 'unplaced')
     ]
     assert current['status'] == 'completed'
+    failures = [report['reason'] for report in reports if report['from_mode'] == 'end_tail']
+    assert failures == ([] if stage == 'dev' else ['unconfigured'])
 
 
 async def test_rollover_recovery_does_not_reuse_failed_owner_offsets_or_marker(monkeypatch):

@@ -85,7 +85,7 @@ class _StripeConnectSetupState extends State<StripeConnectSetup> with SingleTick
           },
           child: Scaffold(
             backgroundColor: OmiColors.surface0,
-            appBar: AppBar(leading: const OmiBackButton()),
+            appBar: const OmiPageBar(isStep: true, leading: OmiBackButton()),
             body: SafeArea(
               child: LayoutBuilder(
                 builder: (context, constraints) {
@@ -292,7 +292,7 @@ class _StripeConnectSetupState extends State<StripeConnectSetup> with SingleTick
         onPressed: () {
           PlatformManager.instance.analytics.track('Stripe Connect Later');
           provider.stopStripePolling();
-          Navigator.pop(context);
+          omiPop(context);
         },
       ),
     ];
@@ -346,7 +346,7 @@ class _StripeConnectSetupState extends State<StripeConnectSetup> with SingleTick
         expand: true,
         onPressed: () {
           provider.stopStripePolling();
-          Navigator.pop(context);
+          omiPop(context);
         },
       ),
     ];

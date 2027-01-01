@@ -171,9 +171,7 @@ def main() -> int:
             'all',
             'backend',
             'backend-sync',
-            'backend-sync-backfill',
             'backend-integration',
-            'backend-projection-pump',
         ),
         default='all',
     )

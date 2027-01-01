@@ -2,10 +2,10 @@
 package docstoretest
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"errors"
 	"os"
 	"testing"
 
@@ -17,6 +17,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/lostreply"
 )
 
 const (
@@ -33,16 +34,35 @@ const (
 type Bench struct {
 	Store *docstore.Store
 	Raw   *firestore.Client
+
+	config docstore.Config
 }
 
 // Open returns a bench on a project id no other test uses. Without the emulator the test
 // is skipped, or fails when RequiredEnv is 1.
 func Open(tb testing.TB) Bench {
 	tb.Helper()
-	return open(tb)
+	return open(tb, "")
 }
 
-func open(tb testing.TB) Bench {
+// OpenLossy is Open with a store that loses the reply of the first request containing match,
+// after the emulator carried it out. The raw client loses nothing. match is best the name of a
+// field that only the write under test sends.
+func OpenLossy(tb testing.TB, match string) (bench Bench, lost func() int) {
+	tb.Helper()
+	Open(tb) // Skips or fails without an emulator.
+	addr, lost := lostreply.Proxy(tb, os.Getenv(HostEnv), match)
+	return open(tb, addr), lost
+}
+
+// OpenAccounted is Open with accounting on the fenced store, so a test can
+// count the reads and writes one operation bills. The raw client is not counted.
+func OpenAccounted(tb testing.TB, accounting docstore.Accounting) Bench {
+	tb.Helper()
+	return open(tb, "", accounting)
+}
+
+func open(tb testing.TB, proxied string, accounting ...docstore.Accounting) Bench {
 	tb.Helper()
 	host := os.Getenv(HostEnv)
 	if host == "" {
@@ -57,21 +77,42 @@ func open(tb testing.TB) Bench {
 	}
 	project := "demo-" + hex.EncodeToString(suffix)
 	ctx := context.Background()
-	store, err := docstore.Open(ctx, docstore.Config{Project: project, Emulator: host})
+	if len(accounting) > 0 || proxied != "" {
+		// The client dials the emulator variable itself and drops the accounting
+		// interceptors and the proxy; an explicit endpoint keeps them.
+		tb.Setenv(HostEnv, "")
+	}
+	config := docstore.Config{Project: project, Emulator: host}
+	storeConfig := config
+	storeConfig.Emulator = cmp.Or(proxied, host)
+	store, err := docstore.Open(ctx, storeConfig, accounting...)
 	if err != nil {
 		tb.Fatal(err)
 	}
-	raw, err := firestore.NewClient(ctx, project, option.WithEndpoint(host), option.WithoutAuthentication(),
+	raw := Raw(tb, config)
+	tb.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			tb.Error(err)
+		}
+	})
+	return Bench{Store: store, Raw: raw, config: config}
+}
+
+// Raw opens an unfenced client for the emulator database that cfg names.
+func Raw(tb testing.TB, cfg docstore.Config) *firestore.Client {
+	tb.Helper()
+	client, err := firestore.NewClientWithDatabase(context.Background(), cfg.Project, cmp.Or(cfg.Database, firestore.DefaultDatabaseID),
+		option.WithEndpoint(cfg.Emulator), option.WithoutAuthentication(),
 		option.WithGRPCDialOption(grpc.WithTransportCredentials(insecure.NewCredentials())))
 	if err != nil {
 		tb.Fatal(err)
 	}
 	tb.Cleanup(func() {
-		if err := errors.Join(store.Close(), raw.Close()); err != nil {
+		if err := client.Close(); err != nil {
 			tb.Error(err)
 		}
 	})
-	return Bench{Store: store, Raw: raw}
+	return client
 }
 
 // Mark writes owner's deletion marker with the given fields.

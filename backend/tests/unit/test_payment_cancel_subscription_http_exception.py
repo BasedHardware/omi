@@ -15,6 +15,8 @@ These tests verify that:
 """
 
 import os
+import time
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
@@ -78,6 +80,7 @@ def cancellation(monkeypatch):
         client=TestClient(app),
         read=Mock(return_value=payment.Subscription(stripe_subscription_id='sub_123')),
         retrieve=Mock(return_value={'status': 'active', 'customer': 'cus_123'}),
+        schedule=Mock(return_value={'phases': [{'start_date': 1, 'discounts': [{'coupon': 'old'}]}]}),
         release=Mock(),
         modify=Mock(return_value={'status': 'active', 'cancel_at_period_end': True}),
         update=Mock(return_value=True),
@@ -85,8 +88,12 @@ def cancellation(monkeypatch):
         renewal_state=Mock(return_value={'revision': 'revision_fixture'}),
         feedback=Mock(),
     )
+    monkeypatch.setattr(payment.users_db, 'get_stripe_customer_id', lambda uid: 'cus_123')
+    monkeypatch.setattr(payment.stripe.Subscription, 'search', MagicMock())
+    monkeypatch.setattr(payment.stripe.Subscription, 'list', MagicMock())
     monkeypatch.setattr(payment.users_db, 'get_user_subscription', mocks.read)
     monkeypatch.setattr(payment.stripe.Subscription, 'retrieve', mocks.retrieve)
+    monkeypatch.setattr(payment.stripe.SubscriptionSchedule, 'retrieve', mocks.schedule)
     monkeypatch.setattr(payment.stripe.SubscriptionSchedule, 'release', mocks.release)
     monkeypatch.setattr(payment.stripe.Subscription, 'modify', mocks.modify)
     monkeypatch.setattr(payment.users_db, 'stripe_renewal_state', mocks.renewal_state)
@@ -117,15 +124,17 @@ def test_terminal_subscription_reconciles_without_a_stripe_write(cancellation, c
 
 @pytest.mark.parametrize('scheduled', [False, True])
 @pytest.mark.parametrize('terminal_race', [False, True])
-def test_active_subscription_cancels_on_either_path(cancellation, scheduled, terminal_race):
+def test_active_subscription_cancels_on_either_path(monkeypatch, cancellation, scheduled, terminal_race):
     if scheduled:
-        cancellation.retrieve.return_value['schedule'] = 'sub_sched_123'
+        end = int(time.time()) + 86400
+        cancellation.retrieve.return_value.update(schedule='sub_sched_123', current_period_end=end)
+        cancellation.schedule.return_value['phases'][0]['end_date'] = end
     if terminal_race:
-        cancellation.retrieve.side_effect = [cancellation.retrieve.return_value, {'status': 'canceled'}]
+        active = cancellation.retrieve.return_value
+        # A scheduled cancel does not reread the subscription before its write.
+        cancellation.retrieve.side_effect = [active, *([] if scheduled else [active]), {'status': 'canceled'}]
 
     def modify(*args, **kwargs):
-        if scheduled:
-            cancellation.release.assert_called_once_with('sub_sched_123')
         if terminal_race:
             raise payment.stripe.InvalidRequestError(
                 'A canceled subscription can only update its cancellation_details and metadata',
@@ -133,17 +142,25 @@ def test_active_subscription_cancels_on_either_path(cancellation, scheduled, ter
                 http_status=400,
                 headers={'request-id': 'req_123'},
             )
+        if scheduled:
+            return {**cancellation.schedule.return_value, 'end_behavior': 'cancel'}
         return cancellation.modify.return_value
 
-    cancellation.modify.side_effect = modify
+    if scheduled:
+        monkeypatch.setattr(payment.stripe.SubscriptionSchedule, 'modify', Mock(side_effect=modify))
+    else:
+        cancellation.modify.side_effect = modify
 
     response = cancellation.client.delete('/v1/payments/subscription')
     assert response.status_code == 200
     message = 'Subscription already canceled.' if terminal_race else 'Subscription scheduled for cancellation.'
     assert response.json() == {'status': 'ok', 'message': message}
-    if not scheduled:
-        cancellation.release.assert_not_called()
-    cancellation.modify.assert_called_once_with('sub_123', cancel_at_period_end=True)
+    cancellation.release.assert_not_called()
+    if scheduled:
+        payment.stripe.SubscriptionSchedule.modify.assert_called_once_with('sub_sched_123', end_behavior='cancel')
+        cancellation.modify.assert_not_called()
+    else:
+        cancellation.modify.assert_called_once_with('sub_123', cancel_at_period_end=True, proration_behavior='none')
     if terminal_race:
         cancellation.clear.assert_called_once_with('test_uid', 'sub_123')
         cancellation.update.assert_not_called()
@@ -196,6 +213,93 @@ def test_retry_repairs_local_state_for_an_already_scheduled_subscription(cancell
     cancellation.update.assert_called_once_with(
         'test_uid', 'sub_123', cancel_at_period_end=True, expected_revision='revision_fixture'
     )
+
+
+def _utc(*date):
+    return int(datetime(*date, 9, 30, tzinfo=timezone.utc).timestamp())
+
+
+def _running(interval, start, own_end, status='active', anchor=None, **fields):
+    """A subscription as Stripe reports it: a fixed end within the period is its current_period_end too."""
+    end = fields.get('cancel_at') or own_end
+    return {
+        'status': status,
+        'customer': 'cus_123',
+        'current_period_start': start,
+        'current_period_end': min(end, own_end),
+        'billing_cycle_anchor': anchor or start,
+        'trial_end': own_end if status == 'trialing' else None,
+        'cancel_at_period_end': False,
+        'items': {'data': [{'price': {'recurring': {'interval': interval, 'interval_count': 1}}}]},
+        **fields,
+    }
+
+
+PERIODS = [
+    ('year', _utc(2027, 1, 11), _utc(2028, 1, 11), None),
+    ('year', _utc(2028, 2, 29), _utc(2029, 2, 28), None),
+    ('month', _utc(2027, 12, 15), _utc(2028, 1, 15), None),
+    ('month', _utc(2027, 1, 31), _utc(2027, 2, 28), None),
+    ('month', _utc(2027, 2, 28), _utc(2027, 3, 31), _utc(2027, 1, 31)),
+]
+
+
+@pytest.mark.parametrize('status', ['active', 'trialing', 'past_due'])
+@pytest.mark.parametrize('interval,start,own_end,anchor', PERIODS)
+def test_cancel_keeps_an_end_date_already_set_within_the_paid_period(
+    cancellation, status, interval, start, own_end, anchor
+):
+    """Stripe answers cancel_at_period_end by moving such an end to the period's end and billing the added time."""
+    cancellation.retrieve.return_value = _running(interval, start, own_end, status, anchor, cancel_at=start + 5 * 86400)
+
+    for _ in range(2):
+        response = cancellation.client.delete('/v1/payments/subscription')
+        assert response.status_code == 200
+        assert response.json() == {'status': 'ok', 'message': 'Subscription scheduled for cancellation.'}
+
+    cancellation.modify.assert_not_called()
+    cancellation.update.assert_called_with(
+        'test_uid', 'sub_123', cancel_at_period_end=True, expected_revision='revision_fixture'
+    )
+
+
+@pytest.mark.parametrize('status', ['active', 'trialing', 'past_due'])
+@pytest.mark.parametrize('interval,start,own_end,anchor', PERIODS)
+def test_cancel_records_an_end_at_the_periods_own_end_as_an_ordinary_cancel(
+    cancellation, status, interval, start, own_end, anchor
+):
+    """Left as a fixed end, the reader could not undo the cancel they just made."""
+    cancellation.retrieve.return_value = _running(interval, start, own_end, status, anchor, cancel_at=own_end)
+
+    assert cancellation.client.delete('/v1/payments/subscription').status_code == 200
+    cancellation.modify.assert_called_once_with('sub_123', cancel_at_period_end=True, proration_behavior='none')
+
+
+def test_cancel_keeps_a_fixed_end_when_the_period_cannot_be_worked_out(cancellation):
+    mixed = _running('year', _utc(2027, 1, 11), _utc(2028, 1, 11), cancel_at=_utc(2028, 1, 11))
+    mixed['items']['data'].append({'price': {'recurring': {'interval': 'month', 'interval_count': 1}}})
+    cancellation.retrieve.return_value = mixed
+
+    assert cancellation.client.delete('/v1/payments/subscription').status_code == 200
+    cancellation.modify.assert_not_called()
+
+
+def test_cancel_brings_an_end_date_after_the_paid_period_forward_without_proration(cancellation):
+    period_end = int(time.time()) + 20 * 86400
+    cancellation.retrieve.return_value.update(cancel_at=period_end + 180 * 86400, current_period_end=period_end)
+
+    assert cancellation.client.delete('/v1/payments/subscription').status_code == 200
+    cancellation.modify.assert_called_once_with('sub_123', cancel_at_period_end=True, proration_behavior='none')
+
+
+def test_cancel_rereads_stripe_and_keeps_an_end_set_since_the_first_read(cancellation):
+    period_end = int(time.time()) + 360 * 86400
+    before = {**cancellation.retrieve.return_value, 'current_period_end': period_end}
+    refunded = {**before, 'cancel_at': period_end - 86400, 'current_period_end': period_end - 86400}
+    cancellation.retrieve.side_effect = [before, refunded]
+
+    assert cancellation.client.delete('/v1/payments/subscription').status_code == 200
+    cancellation.modify.assert_not_called()
 
 
 def test_replacement_during_stripe_confirmation_surfaces_conflict(cancellation):
@@ -262,3 +366,62 @@ def test_cancel_subscription_endpoint_source_has_http_exception_reraise():
     http_pos = func_source.index('except HTTPException:')
     generic_pos = func_source.index('except Exception as e:')
     assert http_pos < generic_pos, 'except HTTPException must precede generic except Exception'
+
+
+def test_duplicate_plans_retry_only_unconfirmed_and_keep_marketplace_and_other_owners(cancellation):
+    def sub(sid, customer='cus_123', **metadata):
+        return {'id': sid, 'status': 'active', 'customer': customer, 'metadata': metadata}
+
+    stored = sub('sub_123', uid='test_uid')
+    legacy = sub('sub_legacy')
+    separate = sub('sub_other', 'cus_other', uid='test_uid')
+    app = sub('sub_app', uid='test_uid', app_id='app_fixture')
+    foreign = sub('sub_foreign', uid='different')
+    rows = {row['id']: row for row in (stored, legacy, separate, app, foreign)}
+    payment.stripe.Subscription.search.return_value.auto_paging_iter.return_value = [stored, separate, app]
+    payment.stripe.Subscription.list.return_value.auto_paging_iter.return_value = [stored, legacy, foreign, app]
+    cancellation.retrieve.side_effect = rows.__getitem__
+    writes = []
+
+    def modify(sid, **kwargs):
+        writes.append(sid)
+        if sid != 'sub_other' or writes.count(sid) > 1:
+            rows[sid].update(kwargs)
+        return rows[sid]
+
+    cancellation.modify.side_effect = modify
+    assert cancellation.client.delete('/v1/payments/subscription').status_code == 503
+    cancellation.update.assert_not_called()
+    assert cancellation.client.delete('/v1/payments/subscription').status_code == 200
+    assert writes == ['sub_legacy', 'sub_other', 'sub_other', 'sub_123']
+    cancellation.update.assert_called_once()
+
+
+@pytest.mark.parametrize('failed, working', [('search', 'list'), ('list', 'search')])
+def test_discovery_failure_cancels_known_targets_before_retry(cancellation, failed, working):
+    getattr(payment.stripe.Subscription, failed).side_effect = payment.stripe.APIConnectionError('offline')
+    live = {'id': 'sub_extra', 'customer': 'cus_123', 'status': 'active', 'metadata': {'uid': 'test_uid'}}
+    getattr(payment.stripe.Subscription, working).return_value.auto_paging_iter.return_value = [live]
+    assert cancellation.client.delete('/v1/payments/subscription').status_code == 503
+    assert [call.args[0] for call in cancellation.modify.call_args_list] == ['sub_extra', 'sub_123']
+    cancellation.update.assert_called_once()
+
+
+def test_missing_stripe_record_does_not_hide_confirmed_cancellation(cancellation):
+    live = {'id': 'sub_extra', 'customer': 'cus_123', 'status': 'active'}
+    missing = payment.stripe.InvalidRequestError('missing', 'id', code='resource_missing', http_status=404)
+    cancellation.retrieve.side_effect = [missing, live, live]
+    payment.stripe.Subscription.list.return_value.auto_paging_iter.return_value = [live]
+    assert cancellation.client.delete('/v1/payments/subscription').status_code == 200
+    cancellation.modify.assert_called_once_with('sub_extra', cancel_at_period_end=True, proration_behavior='none')
+    cancellation.update.assert_not_called()
+
+
+def test_missing_pointer_still_reaches_legacy_customer_subscription(cancellation):
+    cancellation.read.return_value = payment.Subscription()
+    live = {'id': 'sub_legacy', 'customer': 'cus_123', 'status': 'active'}
+    payment.stripe.Subscription.list.return_value.auto_paging_iter.return_value = [live]
+    cancellation.retrieve.return_value = live
+    assert cancellation.client.delete('/v1/payments/subscription').status_code == 200
+    cancellation.modify.assert_called_once_with('sub_legacy', cancel_at_period_end=True, proration_behavior='none')
+    cancellation.update.assert_not_called()

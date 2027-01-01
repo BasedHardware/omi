@@ -37,12 +37,6 @@ const (
 	CauseOwnerDeleting     queue.Cause = "speech_owner_deleting"
 )
 
-// Causes lists the causes for a kind that uses this adapter.
-func Causes() []queue.Cause {
-	return []queue.Cause{CauseOwnerKey, CauseOwnerQuota, CauseManagedKey, CauseProviderBudget, CauseProviderRateLimit,
-		CauseInput, CauseUnresolved, CauseNotSent, CauseInvalidReply, CauseStoreUnavailable, CauseStoreRejected, CauseOwnerDeleting}
-}
-
 type operationRecord struct {
 	State   string `firestore:"state"`
 	Attempt int64  `firestore:"attempt"`
@@ -183,7 +177,7 @@ func storeFailure(err error) error {
 		return queue.Classify(err, queue.Hold(CauseOwnerDeleting, time.Minute))
 	}
 	fault, typed := errors.AsType[*docstore.CallError](err)
-	if errors.Is(err, docstore.ErrExists) || (typed && fault.Kind == docstore.KindTransient) {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, docstore.ErrExists) || (typed && fault.Kind == docstore.KindTransient) {
 		return queue.Classify(err, queue.Retry(CauseStoreUnavailable, 0))
 	}
 	return failure(CauseStoreRejected)

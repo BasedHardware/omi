@@ -63,7 +63,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Delete huge unnecessary tools folder
-        run: rm -rf /opt/hostedtoolcache
+        run: |
+          # Rename, then delete in the background: the foreground delete took 36 s p50.
+          if sudo mv /opt/hostedtoolcache /opt/hostedtoolcache.old; then
+            sudo install -d -m 777 /opt/hostedtoolcache
+            sudo sh -c 'nohup rm -rf /opt/hostedtoolcache.old >/dev/null 2>&1 &'
+          else
+            rm -rf /opt/hostedtoolcache
+          fi
 
       - name: Checkout immutable deployment controls
         uses: actions/checkout@v7
@@ -96,7 +103,15 @@ jobs:
         uses: actions/checkout@v7
         with:
           ref: main
-          fetch-depth: 0
+
+      - name: Fetch main's commit history
+        # History without old file contents: about 10 s after a shallow checkout, against 110 s for everything.
+        run: |
+          for wait in 5 15 30; do
+            git fetch --no-tags --unshallow --filter=blob:none origin +refs/heads/main:refs/remotes/origin/main && exit 0
+            sleep "$wait"
+          done
+          exit 1
 
       - name: Admit exact production source
         id: admitted-source
@@ -200,7 +215,7 @@ jobs:
         with:
           source_sha: ${{ steps.admitted-source.outputs.source_sha }}
           project_id: ${{ vars.RUNTIME_GCP_PROJECT_ID }}
-          database: ${{ vars.FIRESTORE_DATABASE_ID || '(default)' }}
+          database: omi-uc1
           workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
           service_account: omi-ci-index-check@based-hardware.iam.gserviceaccount.com
 
@@ -220,6 +235,8 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
+        with:
+          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
 
       - name: Validate production desktop backend authority
         env:
@@ -303,6 +320,9 @@ jobs:
           context: .
           file: ./backend/Dockerfile.desktop_backend
           push: true
+          # Keep the image local for smoke tests. Loading disables the action's default provenance.
+          load: true
+          provenance: mode=max
           tags: gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}:${{ steps.admitted-source.outputs.image_tag }}
           cache-from: type=registry,ref=gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}:buildcache
           cache-to: type=registry,ref=gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}:buildcache,mode=max
@@ -381,13 +401,12 @@ jobs:
             STT_CAP_DISPATCH_ENFORCEMENT=false
             DELETION_MARKER_FOUND_CACHE=false
             STT_CAP_DISPATCH_COHORT=
+            CLOUD_ADMISSION_GATE_ENABLED=true
             STT_CAP_DISPATCH_LANES=live
             DEMAND_PROCESSING_ENABLED=false
-            DEMAND_PROCESSING_LAZY_ENABLED=false
             DEMAND_PROCESSING_TOOL_ENABLED=false
             DEMAND_PROCESSING_SURFACE_REPORTING_ENABLED=false
             DEMAND_PROCESSING_UID_ALLOWLIST=
-            DEMAND_PROCESSING_PERCENT=0
             PROACTIVITY_V2_POSTHOG_TOKEN=phc_z3qUFhGUgYIOMYnfxVSrLmYISQvbgph8iREQv3sez3Y
             PROACTIVITY_V2_POSTHOG_HOST=https://us.posthog.com
             OMI_FLAGS_FIRESTORE_PROJECT=${{ vars.GCP_PROJECT_ID }}
@@ -404,6 +423,7 @@ jobs:
             OMI_DESKTOP_BACKEND_RELEASE_CHANNEL=production
             OMI_VERTEX_LEGACY_TASK_MIN_CAPABLE_MACOS_BUILD=12435
             FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED=false
+            OMI_ASYNC_JOB_FLEX=off
             OMI_LLM_GATEWAY_URL=${{ steps.gateway-serving.outputs.gateway_url }}
             OMI_LLM_GATEWAY_FEATURE_MODE=gateway
             OMI_LLM_GATEWAY_ALLOW_PROD_FEATURE_MODE=true
@@ -417,6 +437,12 @@ jobs:
             OMI_CUSTOMER_DATA_PROJECT=${{ vars.GCP_PROJECT_ID }}
             FIRESTORE_READ_LEDGER=1
             FIRESTORE_READ_LEDGER_SERVICE=desktop-backend
+            GO_RECORDING_STATE_READS=false
+            GO_OWNER_RETRY=false
+            GO_RECORDING_SHADOW=true
+            SYNC_PART_CUSTODY=false
+            SYNC_PART_TRANSCRIBE=false
+            GO_RECORD_SEAL=false
             ${{ steps.desktop-expected-env.outputs.ladder_price_env_vars }}
             ${{ steps.desktop-expected-env.outputs.firestore_read_env_vars }}
             ${{ steps.desktop-expected-env.outputs.conversations_v3_env_vars }}
@@ -455,6 +481,7 @@ jobs:
             --final-revision="${{ steps.admitted-source.outputs.revision }}" \
             --ingress-container=desktop-backend-1 \
             --config="$DESKTOP_BACKEND_CONTROLS/backend/deploy/cloud_run_gmp_sidecar.yaml" \
+            --config-env \
             --expected-env-state="$RUNNER_TEMP/desktop-backend-runtime-env-state.json" \
             "${liveness_args[@]}" \
             --tag="$CANDIDATE_TAG"

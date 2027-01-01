@@ -7,8 +7,9 @@ A source mutation and coverage invalidation share the existing Commit fence.
 
 from __future__ import annotations
 
+from database import conversation_markers
 from datetime import datetime
-from typing import Any
+from typing import Any, Mapping
 import json
 import hashlib
 
@@ -29,13 +30,16 @@ from database.home_feed_queries import CONVERSATIONS
 from utils.encryption import ENCRYPTION_SECRET
 from utils.home_feed.projection import stamp, reveal_display, seal_display, utc
 from utils.home_feed.paging import decode_cursor, encode_cursor, merge_page
-from utils.conversations import home_step
+from utils.conversations import home_step, recording_state
+from utils.conversations.v3.policy import END_RECORD
 
 PREPARE_LIMIT = 50
 MAX_PREPARE_READS = 400
 MAX_PREPARE_BYTES = 2 * 1024 * 1024
 # Never read transcripts, photos, member lists or the episode's full content on GET.
 FEED_FIELDS = [
+    'id',
+    END_RECORD,
     'home_sort_at',
     'home_display',
     'home_display_version',
@@ -53,11 +57,14 @@ FEED_FIELDS = [
     'home_has_tasks',
     'home_finished_at',
     'home_started_at',
+    'created_at',
 ]
 CONVERSATION_FIELDS = [
     'v3_derived',
     'recording',
     'home_hidden',
+    'home_hidden_reason',
+    'pre_pairing_quarantined',
     'id',
     'started_at',
     'created_at',
@@ -105,6 +112,7 @@ CONVERSATION_FIELDS = [
     'episode_transcription_deadline_at',
     'server_batch_audio_start',
     'server_batch_audio_end',
+    *home_step.WAIT_FIELDS,
     *SETTLING_FIELDS,
     *SUMMARY_DEBT_FIELDS,
     *transcribing_hold.READ_FIELDS,
@@ -145,6 +153,8 @@ def _visible(row):
         or row.get('sync_merged_into')
     ):
         return False
+    if recording_state.state(row) == 'failed':
+        return False
     if row.get('v3_derived'):
         # The v3 planner owns Home visibility; failed tiles remain recoverable rows.
         return conversations.is_visible_conversation(row, presentation=True)
@@ -152,6 +162,11 @@ def _visible(row):
         home_step.NOISE,
         home_step.FAILED,
     }
+
+
+def is_home_visible(row: Mapping[str, Any] | None) -> bool:
+    """Apply the same Home visibility predicate used by feed projection."""
+    return _visible(row)
 
 
 def _revision(snapshot):
@@ -396,7 +411,10 @@ def feed(
     # The cursor state still carries the retired 'episode' stream, always done, so issued cursors keep their bytes.
     state['episode']['done'] = True
 
+    incomplete = False
+
     def fetch(kind, after, size):
+        nonlocal incomplete
         collection = user.collection('conversations')
         query = CONVERSATIONS.build(collection, {'visible': True, 'standalone': True}, field_filter_factory=FieldFilter)
         query = query.order_by('home_sort_at', direction=firestore.Query.DESCENDING).order_by(
@@ -406,15 +424,40 @@ def feed(
             query = query.start_after(
                 {'home_sort_at': datetime.fromisoformat(after[0]), '__name__': collection.document(after[1])}
             )
-        rows = [dict(doc.to_dict() or {}, id=doc.id) for doc in query.select(FEED_FIELDS).limit(size).stream()]
+        rows = []
+        for doc in query.select(FEED_FIELDS).limit(size).stream():
+            row = doc.to_dict() or {}
+            row['_sources'] = conversation_markers.marker_ids(doc.id, row.get('id'))
+            row['id'] = doc.id
+            rows.append(row)
+        removed, unchecked = conversation_markers.list_visibility(
+            uid, (source for row in rows for source in row['_sources']), client=client
+        )
+        incomplete |= bool(unchecked)
+        removed |= unchecked
+        for row in rows:
+            row['_skip'] = not removed.isdisjoint(row.pop('_sources'))
         FEED_WORK.labels(kind='source_documents').inc(len(rows))
         return rows
 
     def project(kind, row):
+        if row.get("_skip"):
+            return None
         display = reveal_display(uid, row.get('home_display'))
         if display is None or row.get('home_projection_schema') != SCHEMA:
             raise PreparationRequired('home_feed_preparation_required')
         locked = bool(row.get('home_is_locked'))
+        # Compact reads never fetch transcripts. The first stored landing or
+        # a verified notes write clears END_RECORD and replaces the old card.
+        status = row.get('home_status') or 'completed'
+        step = row.get('home_step')
+        waiting = row.get(END_RECORD) and status == 'completed'
+        if waiting:
+            status = 'processing'
+            step = home_step.classify(
+                {'status': status, 'finished_at': row.get('home_finished_at')}, count_processing_age=False
+            )
+            display = {'title': conversations.effective_user_title(row.get('user_title')) or ''}
         title = display.get('title', '')
         if kind == 'conversation' and not conversations.effective_user_title(row.get('user_title')):
             ready_receipt = bool(
@@ -433,16 +476,17 @@ def feed(
             'kind': kind,
             'detail_id': row['id'],
             'sort_at': row['home_sort_at'],
+            'created_at': row.get('created_at'),
             'started_at': row.get('home_started_at'),
             'finished_at': row.get('home_finished_at'),
             'title': '' if locked else title,
             'emoji': '' if locked else display.get('emoji', ''),
             'preview': '' if locked else display.get('preview', ''),
-            'status': row.get('home_status') or 'completed',
-            'home_step': row.get('home_step'),
+            'status': status,
+            'home_step': step,
             'starred': bool(row.get('home_starred')),
             'is_locked': locked,
-            'has_tasks': bool(row.get('home_has_tasks')),
+            'has_tasks': not waiting and bool(row.get('home_has_tasks')),
             'member_count': row.get('home_member_count', 1),
             'sources': row.get('home_sources') or [],
             'summary_available': bool(display.get('summary_available')) and not locked,
@@ -473,4 +517,5 @@ def feed(
         'next_cursor': encode_cursor(uid, state, policy, ENCRYPTION_SECRET) if more else None,
         'has_more': more,
         'truncated': truncated,
+        **({'incomplete': True} if incomplete else {}),
     }

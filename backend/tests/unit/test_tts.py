@@ -154,3 +154,29 @@ async def test_route_legacy_rollback_requires_elevenlabs_key(monkeypatch):
     with pytest.raises(HTTPException) as exc_info:
         await tts_router.tts_synthesize(TtsSynthesizeRequest(text='hello'), uid='u')
     assert exc_info.value.status_code == 503
+
+
+@pytest.mark.parametrize('limiter', ['request', 'character'])
+def test_rate_limit_outage_refuses_mobile_synthesis(monkeypatch, limiter):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from redis.exceptions import RedisError
+    from unittest.mock import Mock
+
+    from database import redis_db
+
+    app = FastAPI()
+    app.include_router(tts_router.router)
+    app.dependency_overrides[tts_router.auth.get_current_user_uid] = lambda: 'synthetic-owner'
+    monkeypatch.setattr(tts_router, 'generated_compute_configured', lambda: False)
+    monkeypatch.setattr(tts_router, 'get_tts_provider', Mock(side_effect=AssertionError('provider selected')))
+    monkeypatch.setattr(redis_db, 'check_tts_rate_limit_for_user', lambda *a, **kw: (-1, 0))
+    rate_limit = Mock(return_value=(True, 1, 0))
+    if limiter == 'request':
+        rate_limit.side_effect = RedisError('synthetic outage')
+    monkeypatch.setattr(tts_router.auth, 'check_rate_limit', rate_limit)
+
+    with TestClient(app) as client:
+        response = client.post('/v2/tts/synthesize', json={'text': 'hello', 'voice_id': 'Charon'})
+    assert response.status_code == 503, response.text
+    tts_router.get_tts_provider.assert_not_called()

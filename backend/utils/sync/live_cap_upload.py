@@ -28,6 +28,27 @@ def transient(error: BaseException) -> bool:
     return transport_cause(error) is not None or isinstance(error, ConnectionResetError)
 
 
+def observe_waiter(waiter: asyncio.Future[dict]) -> None:
+    """Retrieve the await wrapper's outcome; the retained attempt keeps it.
+
+    `prepare` keeps every executor attempt so a later flush can adopt a late
+    result, and a cancelled waiter is not a transport failure. The wrapper
+    `asyncio.wrap_future` returns is awaited only once: when the attempt
+    deadline fires, its shield future is cancelled and asyncio removes the
+    shield's own callback from the wrapper (`shield`'s `_outer_done_callback`),
+    so the attempt keeps running and its late failure is read by nobody.
+    asyncio's `Future.__del__` reports exactly that at collection
+    time — "Future exception was never retrieved" plus the worker's raw
+    traceback, with no source, uid or request attached (run 48172584347 printed
+    one from a passing resilience test, and CI's log parser turned its last
+    frame into the run's error annotation). Retrieving here leaves the outcome
+    where `Future.result()` still raises it; it only stops the report from
+    being anonymous and unowned.
+    """
+    if waiter.done() and not waiter.cancelled():
+        waiter.exception()
+
+
 async def prepare(source: Publication, upload: Callable[[], dict]) -> None:
     """Exactly two upload-only attempts for this identity, including later flushes.
 
@@ -64,10 +85,19 @@ async def prepare(source: Publication, upload: Callable[[], dict]) -> None:
         source.put_started = True
         future: Future[dict] = submit_with_context(storage_executor, upload)
         source.upload_attempts.append(future)
+        waiter = asyncio.wrap_future(future)
+        # Both of these outlive the await when the attempt deadline fires, and
+        # whichever one the late put lands on is read by nobody: `asyncio.shield`
+        # stops observing the wrapper as soon as its outer future is cancelled,
+        # and a deadline that fires before the await begins leaves the outer
+        # holding the exception instead. See observe_waiter.
+        shielded = asyncio.shield(waiter)
+        waiter.add_done_callback(observe_waiter)
+        shielded.add_done_callback(observe_waiter)
         deadline = asyncio.timeout(max(0, min(UPLOAD_ATTEMPT_SECONDS, until - time.monotonic())))
         try:
             async with deadline:
-                await asyncio.shield(asyncio.wrap_future(future))
+                await shielded
                 # The wrapper owns the wait; the retained future owns the result.
                 fields = future.result()
         except asyncio.TimeoutError:

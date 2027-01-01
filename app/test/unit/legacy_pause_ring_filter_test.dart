@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/pages/settings/sign_out.dart';
 import 'package:omi/services/devices.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/connectors/omi_connection.dart';
@@ -22,6 +23,7 @@ import 'package:omi/services/wals/pendant_ring_custody.dart';
 import 'package:omi/services/wals/ring_storage_sync.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
+import 'package:omi/utils/debug_log_manager.dart';
 
 const int _baseTime = 1796336000; // 2026-12-03 UTC
 
@@ -383,6 +385,32 @@ void main() {
     expect(wals.single.totalFrames, 2 * 5);
   });
 
+  for (final resumedFirst in [false, true]) {
+    test('sound recorded during a pause stays dropped after a sign-out (resumed first: $resumedFirst)', () async {
+      void at(int seconds) =>
+          LegacyPauseWindowStore.clock = () => DateTime.fromMillisecondsSinceEpoch((_baseTime + seconds) * 1000);
+      at(100);
+      await SharedPreferencesUtil().setCaptureMuted(true);
+      if (resumedFirst) {
+        at(200);
+        await SharedPreferencesUtil().setCaptureMuted(false);
+      }
+      at(250);
+      await clearPreferencesForSignOut();
+      at(260);
+      await SharedPreferencesUtil.init();
+      SharedPreferencesUtil().uid = 'owner';
+
+      // One record from before the pause, four from during it.
+      final records = [
+        _buildRecord(_baseTime + 50, tag: 1),
+        for (var i = 0; i < 4; i++) _buildRecord(_baseTime + 120 + i, tag: 2 + i),
+      ];
+      final wals = await _runRingSync(records: records, phoneNowSec: _baseTime + 300);
+      expect(wals.fold<int>(0, (sum, wal) => sum + wal.totalFrames), 5);
+    });
+  }
+
   test('F1: startup reconciliation closes orphaned open window when capturePolicy is unmuted', () async {
     SharedPreferences.setMockInitialValues({
       'uid': 'owner',
@@ -566,5 +594,42 @@ void main() {
     final wals = await _runRingSync(records: records, phoneNowSec: _baseTime + 300);
     expect(wals, hasLength(1));
     expect(wals.single.totalFrames, 4 * 5);
+  });
+
+  test('legacy_pause_ring_drop log includes self-explanatory reason and matched pause window bounds', () async {
+    await DebugLogManager.setEnabled(true);
+    await DebugLogManager.clear();
+    addTearDown(() async {
+      await DebugLogManager.clear();
+      await DebugLogManager.setEnabled(false);
+    });
+
+    LegacyPauseWindowStore.clock = () => DateTime.fromMillisecondsSinceEpoch((_baseTime + 100) * 1000);
+    await SharedPreferencesUtil().setCaptureMuted(true);
+    LegacyPauseWindowStore.clock = () => DateTime.fromMillisecondsSinceEpoch((_baseTime + 200) * 1000);
+    await SharedPreferencesUtil().setCaptureMuted(false);
+
+    final records = [
+      _buildRecord(_baseTime + 90, tag: 1),
+      _buildRecord(_baseTime + 120, tag: 2),
+      _buildRecord(_baseTime + 150, tag: 3),
+    ];
+    final wals = await _runRingSync(records: records, phoneNowSec: _baseTime + 300);
+    expect(wals, hasLength(1));
+
+    var logs = '';
+    for (var i = 0; i < 100; i++) {
+      final file = await DebugLogManager.getLogFile();
+      logs = file != null && await file.exists() ? await file.readAsString() : '';
+      if (logs.contains('"type":"legacy_pause_ring_drop"')) break;
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(logs, contains('"type":"legacy_pause_ring_drop"'));
+    expect(logs, contains('"reason":"user_paused_on_legacy_firmware_without_hardware_mute"'));
+    expect(logs, contains('"dropped_records":2'));
+    expect(logs, contains('"kept_records":1'));
+    expect(logs, contains('"currently_muted":false'));
+    expect(logs, contains('"pause_window_start_sec":${_baseTime + 100}'));
+    expect(logs, contains('"pause_window_end_sec":${_baseTime + 200}'));
   });
 }

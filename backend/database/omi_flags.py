@@ -1,8 +1,8 @@
-"""Omi feature-flag store: a dedicated Firestore database, never the customer-data project.
+"""Omi feature-flag store backed by a dedicated Firestore database.
 
-Dev and prod share the customer Firestore, so flags live in their own project
-(``OMI_FLAGS_FIRESTORE_PROJECT``, optional ``OMI_FLAGS_FIRESTORE_DATABASE``) where
-only the flag writer can write. Unset project means the store is unconfigured and
+The flag writer owns writes to the store configured by ``OMI_FLAGS_FIRESTORE_PROJECT``
+and ``OMI_FLAGS_FIRESTORE_DATABASE``. The production project requires a named database.
+Unset project means the store is unconfigured and
 every reader falls back to its previous source. Runtime docs:
 ``backend/docs/runbooks/omi-flags.md``.
 
@@ -21,9 +21,11 @@ from functools import lru_cache
 from typing import Any
 
 from google.cloud import firestore
-from google.cloud.firestore_v1.base_query import FieldFilter
+from google.cloud.firestore_v1 import FieldFilter
 
+from config.refused_flag_rules import refuse_rule
 from database.redis_connection import create_bounded_redis_client
+from utils.staging_fence import PROD_FIRESTORE_PROJECT
 
 FLAGS_COLLECTION = 'omi_flags'
 META_COLLECTION = 'omi_flags_meta'
@@ -57,6 +59,8 @@ def store_target() -> tuple[str, str] | None:
 
 @lru_cache(maxsize=4)
 def _client_for(project: str, database: str) -> Any:
+    if project == PROD_FIRESTORE_PROJECT and database == '(default)':
+        raise RuntimeError('OMI_FLAGS_FIRESTORE_DATABASE must name a database such as omi-flags in based-hardware')
     # Runtime identity (ADC): the flag project grants read to the serving SAs and write only to the writer.
     return firestore.Client(project=project, database=database)
 
@@ -208,9 +212,10 @@ def write_rule(
 
     ``expected`` is the rule the caller read (None when absent). When given, the write is refused with
     StaleRuleError if the stored rule has since changed, so a decision made on that snapshot cannot
-    overwrite a concurrent write.
+    overwrite a concurrent write. A rule for a key in ``config.refused_flag_rules`` is refused; deleting one is not.
     """
     if rule is not None:
+        refuse_rule(key)
         parse_platforms(rule.get('platforms', ()))
 
     @firestore.transactional

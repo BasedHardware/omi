@@ -1,0 +1,13 @@
+GO_RECORDING_STATE_READS: "false"
+GO_OWNER_RETRY: "false"
+GO_RECORD_SEAL: "false"
+GO_RECORDING_SHADOW: "true"
+SYNC_PART_CUSTODY: "false"
+SYNC_PART_TRANSCRIBE: "false"
+# Render only templates/audio-saver.yaml over prod. Apply separately from the worker release.
+# Start with --set audioSaver.replicas=1. See docs/runbooks/batch-runtime-ramp.md.
+audioSaver:
+  enabled: true
+  replicas: 6
+  parallel: 4
+  stopUsd: ""

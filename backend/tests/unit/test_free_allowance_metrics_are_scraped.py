@@ -56,9 +56,7 @@ def test_batch_worker_health_server_registers_allowance_collectors():
     assert 'ALLOWANCE_WATCH_COLLECTORS' in source.split('def health_server', 1)[1]
 
 
-@pytest.mark.parametrize(
-    'profile', ('cloud_run_gmp_sidecar.yaml', 'cloud_run_gmp_sync.yaml', 'cloud_run_gmp_projection_pump.yaml')
-)
+@pytest.mark.parametrize('profile', ('cloud_run_gmp_sidecar.yaml', 'cloud_run_gmp_sync.yaml'))
 def test_month_shadow_survives_cloud_run_keep_rules(profile):
     assert re.fullmatch(_keep_regex(profile), 'omi_usage_month_total_shadow_total')
 

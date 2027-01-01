@@ -8,6 +8,7 @@ import math
 import threading
 import time
 from collections import OrderedDict
+from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from enum import Enum
@@ -69,6 +70,21 @@ def bind_request_owner(uid: str) -> None:
         return
 
 
+# Scoped to one validity lookup. Admission needs the original row before an
+# expired paid plan is projected to Basic. Never consult the tier cache for it.
+_subscription_read: ContextVar[tuple[str, list[Any]] | None] = ContextVar('subscription_read', default=None)
+
+
+@contextmanager
+def capture_subscription(uid: str):
+    rows = []
+    token = _subscription_read.set((uid, rows))
+    try:
+        yield rows
+    finally:
+        _subscription_read.reset(token)
+
+
 def observe_subscription(uid: str, subscription: Any) -> None:
     """Project an already-read stored subscription, never a synthesized default.
 
@@ -76,6 +92,9 @@ def observe_subscription(uid: str, subscription: Any) -> None:
     or paid through period end (including pending cancellation). Missing/expired
     paid state stays unattributed instead of manufacturing a basic observation.
     """
+    read = _subscription_read.get()
+    if read is not None and read[0] == uid:
+        read[1].append(subscription)
     try:
         tier = 'unattributed'
         lifetime = _TTL_SECONDS

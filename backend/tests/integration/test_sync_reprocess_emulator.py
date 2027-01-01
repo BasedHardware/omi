@@ -7,6 +7,7 @@ credentials, accounts, or production documents are used.
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 import os
+from threading import Barrier
 from types import SimpleNamespace
 from unittest.mock import Mock
 import uuid
@@ -17,6 +18,7 @@ import pytest
 
 from utils.sync import reprocess
 from utils.conversations import llm_input_dedupe as dedupe
+from utils.enrichment import row_cas
 
 pytestmark = pytest.mark.integration
 
@@ -64,9 +66,7 @@ def store(monkeypatch):
     client.close()
 
 
-def test_held_sync_create_checks_tombstone_and_replays_a_source_collision(store, monkeypatch):
-    from google.cloud.firestore_v1.document import DocumentReference
-
+def test_held_sync_create_checks_tombstone_on_append(store, monkeypatch):
     from database import conversations
     from tests.unit.test_sync_cross_job_assignment import chunk
     from utils.sync import processing_hold
@@ -79,39 +79,30 @@ def test_held_sync_create_checks_tombstone_and_replays_a_source_collision(store,
     monkeypatch.setenv('SYNC_PROCESSING_HOLD_ENABLED', 'true')
     monkeypatch.setenv('SYNC_LIVE_OVERLAP_ENABLED', 'false')
     monkeypatch.setenv('CAPTURE_COVERAGE_MODE', 'off')
-    reads = []
-    original_get = DocumentReference.get
-
-    def get(ref, *args, **kwargs):
-        if ref == source and kwargs.get('transaction') is not None:
-            reads.append(ref)
-        return original_get(ref, *args, **kwargs)
-
-    monkeypatch.setattr(DocumentReference, 'get', get)
 
     def assign(start, text):
         return conversations.assign_sync_conversation(
             uid,
             {**chunk(source.id, start, text), 'data_protection_level': 'enhanced'},
             firestore_client=client,
-            can_pin_go_source=lambda: True,
             defer_index=lambda *_: None,
         )
 
     try:
         row, created, _ = assign(1000, 'One explanation starts the chapter.')
-        assert created and not reads
-        assert row[processing_hold.FIELD][processing_hold.GO_CANDIDATE] is True
+        assert created
+        # Go ordinary-sync admission is retired (Wave B2): a fresh held source carries no Go marker.
+        assert 'go_admission_candidate' not in (row.get(processing_hold.FIELD) or {})
+        assert 'finalization_engine' not in row
 
         row, created, _ = assign(1009, 'The next paragraph covers a different topic.')
-        assert not created and len(reads) == 1
+        assert not created
         assert row['sync_content_revision'] == source.get().get('sync_content_revision') == 2
         assert len(row['transcript_segments']) == 2
 
         tombstone.set({'deleted': True})
         with pytest.raises(SyncAssignmentSuperseded):
             assign(1018, 'A tombstoned recording cannot accept more speech.')
-        assert len(reads) == 1
         assert source.get().get('sync_content_revision') == 2
     finally:
         source.delete()
@@ -122,11 +113,38 @@ def test_held_sync_create_checks_tombstone_and_replays_a_source_collision(store,
 
 def test_concurrent_appends_claim_once_and_run_once(store):
     client, uid, tasks = store
+    # At a fixed clock, identical writes can be recognised as a lost reply.
+    # Give every append a distinct payload so each must advance the version.
+    languages = ('en', 'fr', 'de', 'es', 'it', 'ja', 'ko', 'pt')
     with ThreadPoolExecutor(max_workers=4) as pool:
-        list(pool.map(lambda _: reprocess.mark(uid, 'c', 'en', now=0), range(8)))
+        list(pool.map(lambda language: reprocess.mark(uid, 'c', language, now=0), languages))
     assert len(tasks) == 1
     row = client.collection(reprocess.COLLECTION).document(reprocess.key(uid, 'c')).get().to_dict()
     assert row['version'] == 8
+    assert row['language'] in languages
+    process = Mock(return_value=None)
+    reprocess.run(reprocess.key(uid, 'c'), tasks[-1]['task_token'], process, now=600)
+    process.assert_called_once_with(uid, 'c', row['language'])
+    assert not client.collection(reprocess.COLLECTION).document(reprocess.key(uid, 'c')).get().exists
+
+
+def test_identical_appends_still_leave_one_delivery(store, monkeypatch):
+    client, uid, tasks = store
+    reprocess.mark(uid, 'c', 'en', now=0)
+    both_read = Barrier(2)
+    write = row_cas._write_live_binding
+
+    def race(client, ref, uid, row, update_time):
+        if row['version'] == 2:
+            both_read.wait(timeout=20)
+        write(client, ref, uid, row, update_time)
+
+    monkeypatch.setattr(row_cas, '_write_live_binding', race)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(lambda _: reprocess.mark(uid, 'c', 'en', now=0), range(2)))
+    assert len(tasks) == 1
+    row = client.collection(reprocess.COLLECTION).document(reprocess.key(uid, 'c')).get().to_dict()
+    assert row['version'] == 2
     process = Mock(return_value=None)
     reprocess.run(reprocess.key(uid, 'c'), tasks[-1]['task_token'], process, now=600)
     process.assert_called_once_with(uid, 'c', 'en')
@@ -211,7 +229,7 @@ def test_loopback_worker_http_runs_current_transcript_once(store, monkeypatch):
         return 0
 
     monkeypatch.setattr(callback, 'enrich_conversation', provider_leaf)
-    monkeypatch.setattr(sync_router.uid_sequencer, 'production_fence_mode', lambda: None)
+    monkeypatch.setenv('SYNC_LEDGER_FENCE_MODE', 'legacy')
     app = FastAPI()
     app.include_router(sync_router.router)
     app.dependency_overrides[sync_router.verify_cloud_tasks_oidc] = authenticate

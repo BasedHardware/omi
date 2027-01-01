@@ -33,7 +33,7 @@ MPS_ENABLED_ENV = 'BATCH_PIPELINE_MPS_ENABLED'
 # Optional for two processes. Three or more MPS clients require a cap;
 # a long-unit dev bench measured 4.73 GiB allocated per process with a 7G cap never reached.
 MPS_CLIENT_MEMORY_ENV = 'BATCH_PIPELINE_MPS_CLIENT_MEMORY_LIMIT'
-_MEMORY_LIMIT = re.compile(r'^[1-9][0-9]{0,4}[MG]$')
+MPS_MEMORY_LIMIT = re.compile(r'^[1-9][0-9]{0,4}[MG]$')
 CONTROL = 'nvidia-cuda-mps-control'
 # GKE mounts the node driver's userspace tools here in GPU containers.
 DRIVER_BIN = '/usr/local/nvidia/bin'
@@ -66,7 +66,7 @@ def mps_daemon(
 
     require_limit = processes >= 3
     limit = os.getenv(MPS_CLIENT_MEMORY_ENV, '').strip().upper()
-    valid_limit = _MEMORY_LIMIT.fullmatch(limit) is not None
+    valid_limit = MPS_MEMORY_LIMIT.fullmatch(limit) is not None
     if require_limit and not valid_limit:
         raise RuntimeError(f'{MPS_CLIENT_MEMORY_ENV} must contain a valid cap for {processes} MPS clients')
 

@@ -250,42 +250,89 @@ mixin ChatHistoryState on ChangeNotifier {
     loadingOlderMessages = false;
     hasOlderMessages = false;
     notifyListeners();
-    if (chatSessionId case final id?) {
-      final result = await chatSessionsApi.messages(id);
+    final appScopedRead = chatSessionId == null && (dropdownSelected || (appId ?? '').isNotEmpty);
+    try {
+      if (chatSessionId case final id?) {
+        final result = await chatSessionsApi.messages(id);
+        if (_historyDisposed || epoch != _historyEpoch) return;
+        isLoadingMessages = false;
+        _pendingAppSwitch = false;
+        isSwitchingChatApp = false;
+        if (result is ApiFailure<List<ServerMessage>>) {
+          historyProblem = result.problem;
+        } else {
+          final loaded = result as ApiSuccess<List<ServerMessage>>;
+          messages = loaded.data.where((m) => !m.isAutomaticChatEntry).toList();
+          _messageOffset = loaded.data.length + loaded.rejectedRows;
+          hasOlderMessages = _messageOffset == 100;
+          historyProblem = loaded.rejectedRows > 0 ? const ApiProblem(ApiProblemKind.decode) : null;
+        }
+      } else {
+        final loaded = await (legacyMessagesLoader ?? getMessagesServer)(
+          appId: appId,
+          dropdownSelected: dropdownSelected,
+        );
+        if (_historyDisposed || epoch != _historyEpoch || appId != appProvider?.selectedChatAppId) return;
+        isLoadingMessages = false;
+        _pendingAppSwitch = false;
+        isSwitchingChatApp = false;
+        messages = loaded.where((m) => !m.isAutomaticChatEntry).toList();
+        historyProblem = null;
+        // The legacy cache has no session/app key. Never use it in an explicitly selected thread.
+        if ((appId ?? '').isEmpty && !dropdownSelected) {
+          if (messages.isEmpty) {
+            messages = _cachedMainThread();
+          } else {
+            SharedPreferencesUtil().cachedMessages = messages;
+          }
+          hasCachedMessages = messages.isNotEmpty;
+        }
+      }
+    } catch (e) {
+      // A throwing read (e.g. a history decode TypeError) must still drop the
+      // loading/switch fence, or Send stays blocked until the app is killed.
+      Logger.debug('Failed to refresh chat messages: $e');
       if (_historyDisposed || epoch != _historyEpoch) return;
       isLoadingMessages = false;
       _pendingAppSwitch = false;
       isSwitchingChatApp = false;
-      if (result is ApiFailure<List<ServerMessage>>) {
-        historyProblem = result.problem;
-      } else {
-        final loaded = result as ApiSuccess<List<ServerMessage>>;
-        messages = loaded.data.where((m) => !m.isAutomaticChatEntry).toList();
-        _messageOffset = loaded.data.length + loaded.rejectedRows;
-        hasOlderMessages = _messageOffset == 100;
-        historyProblem = loaded.rejectedRows > 0 ? const ApiProblem(ApiProblemKind.decode) : null;
-      }
-    } else {
-      final loaded =
-          await (legacyMessagesLoader ?? getMessagesServer)(appId: appId, dropdownSelected: dropdownSelected);
-      if (_historyDisposed || epoch != _historyEpoch || appId != appProvider?.selectedChatAppId) return;
-      isLoadingMessages = false;
-      _pendingAppSwitch = false;
-      isSwitchingChatApp = false;
-      messages = loaded.where((m) => !m.isAutomaticChatEntry).toList();
-      historyProblem = null;
-      // The legacy cache has no session/app key. Never use it in an explicitly selected thread.
-      if ((appId ?? '').isEmpty && !dropdownSelected) {
-        if (messages.isEmpty) {
-          messages = SharedPreferencesUtil().cachedMessages.where((m) => !m.isAutomaticChatEntry).toList();
-        } else {
-          SharedPreferencesUtil().cachedMessages = messages;
-        }
+      // The visible projection may belong to the previous app; never let Send append to it.
+      if (appScopedRead) {
+        messages = [];
+        hasCachedMessages = false;
+      } else if (messages.isEmpty) {
+        messages = _cachedMainThread();
         hasCachedMessages = messages.isNotEmpty;
       }
+      historyProblem = switch (e) {
+        // The main thread keeps showing its saved copy while the server is away.
+        ChatHistoryUnavailable() when !appScopedRead && messages.isNotEmpty => null,
+        ChatHistoryUnavailable(:final problem) => problem,
+        _ => const ApiProblem(ApiProblemKind.decode),
+      };
+      notifyListeners();
+      return;
     }
     messages.sort((a, b) => a.createdAt.compareTo(b.createdAt));
     notifyListeners();
+  }
+
+  /// The newest messages of the open chat, without touching what is on screen. Throws when they could not be read;
+  /// null when another chat was opened meanwhile.
+  Future<List<ServerMessage>?> readNewestMessages() async {
+    final session = chatSessionId;
+    final app = appProvider?.selectedChatAppId;
+    final List<ServerMessage> loaded;
+    if (session == null) {
+      loaded = await (legacyMessagesLoader ?? getMessagesServer)(appId: app, dropdownSelected: false);
+    } else {
+      loaded = switch (await chatSessionsApi.messages(session)) {
+        ApiSuccess(:final data) => data,
+        ApiFailure(:final problem) => throw ChatHistoryUnavailable(problem),
+      };
+    }
+    final sameChat = !_historyDisposed && session == chatSessionId && app == appProvider?.selectedChatAppId;
+    return sameChat ? loaded : null;
   }
 
   Future<List<ServerMessage>> getMessagesFromServer({bool dropdownSelected = false}) async {
@@ -295,10 +342,23 @@ mixin ChatHistoryState on ChangeNotifier {
 
   void setMessagesFromCache() {
     if (chatSessionId != null || isFreshChat || (appProvider?.selectedChatAppId ?? '').isNotEmpty) return;
-    messages = SharedPreferencesUtil().cachedMessages.where((m) => !m.isAutomaticChatEntry).toList()
-      ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+    messages = _cachedMainThread();
     hasCachedMessages = messages.isNotEmpty;
     notifyListeners();
+  }
+
+  List<ServerMessage> _cachedMainThread() =>
+      SharedPreferencesUtil().cachedMessages.where((m) => !m.isAutomaticChatEntry).toList()
+        ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+
+  /// Sign-out: this provider outlives the account, and the next one cannot open its threads.
+  @protected
+  void forgetSelectedSession() {
+    chatSessionId = null;
+    isFreshChat = false;
+    hasOlderMessages = false;
+    historyProblem = null;
+    _namedSessions.clear();
   }
 
   Future<void> clearChat() async {

@@ -19,13 +19,14 @@ import hashlib
 import logging
 import os
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from threading import Lock
 from typing import Any, Mapping
 
+from config.flag_evaluations import record as record_evaluation
 from config.reliability_experiments import RECEIPT_LONG_POLL_FLAG_KEY
 from database import omi_flags as store
-from database.omi_flags import InvalidFlagPlatformsError, parse_platforms
+from database.omi_flags import FLAG_PLATFORMS, InvalidFlagPlatformsError, parse_platforms
 from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
@@ -50,6 +51,8 @@ class FlagRule:
     deny_uids: frozenset[str] = frozenset()
     surfaces: tuple[str, ...] = ()
     platforms: tuple[str, ...] = ()
+    # Payload served to one account in place of ``payload``. It never admits the account.
+    uid_payloads: Mapping[str, str] = field(default_factory=dict)
 
     @classmethod
     def from_doc(cls, key: str, doc: Mapping[str, Any]) -> 'FlagRule':
@@ -57,6 +60,7 @@ class FlagRule:
         pct = float(doc.get('rollout_percentage') or 0)
         variant = doc.get('variant')
         payload = doc.get('payload')
+        uid_payloads = doc.get('uid_payloads')
         return cls(
             key=key,
             active=doc.get('active') is True,
@@ -67,6 +71,11 @@ class FlagRule:
             deny_uids=frozenset(str(u) for u in doc.get('deny_uids') or ()),
             surfaces=tuple(str(s) for s in doc.get('surfaces') or ()),
             platforms=platforms,
+            uid_payloads=(
+                {str(uid): text for uid, text in uid_payloads.items() if isinstance(text, str) and text}
+                if isinstance(uid_payloads, dict)
+                else {}
+            ),
         )
 
 
@@ -97,6 +106,12 @@ def rollout_hash(key: str, uid: str) -> float:
 
 
 def evaluate(rule: FlagRule, uid: str, platform: str | None = None) -> Resolved:
+    resolved = _evaluate(rule, uid, platform)
+    record_evaluation(rule.key, resolved.enabled)
+    return resolved
+
+
+def _evaluate(rule: FlagRule, uid: str, platform: str | None) -> Resolved:
     if rule.platforms and platform not in rule.platforms:
         return Resolved(False)
     if not rule.active or uid in rule.deny_uids:
@@ -106,7 +121,7 @@ def evaluate(rule: FlagRule, uid: str, platform: str | None = None) -> Resolved:
             return Resolved(False)
         if rule.rollout_percentage < 100 and rollout_hash(rule.key, uid) >= rule.rollout_percentage / 100:
             return Resolved(False)
-    return Resolved(True, rule.variant, rule.payload)
+    return Resolved(True, rule.variant, rule.uid_payloads.get(uid, rule.payload))
 
 
 def admits_everyone(rule: FlagRule) -> bool:
@@ -121,11 +136,15 @@ class _SnapshotCache:
         self._snapshot = EMPTY
         self._redis_checked_at = float('-inf')
         self._store_checked_at = float('-inf')
+        self._refreshed_ok_at = float('-inf')
 
     def reset(self) -> None:
         with self._lock:
             self._snapshot = EMPTY
-            self._redis_checked_at = self._store_checked_at = float('-inf')
+            self._redis_checked_at = self._store_checked_at = self._refreshed_ok_at = float('-inf')
+
+    def age_seconds(self) -> float:
+        return time.monotonic() - self._refreshed_ok_at
 
     def get(self) -> Snapshot:
         now = time.monotonic()
@@ -160,7 +179,9 @@ class _SnapshotCache:
                     version, docs = store.read_all(client)
                 if docs is not None:
                     self._snapshot = Snapshot(version, {key: _rule_from_store(key, doc) for key, doc in docs.items()})
+                self._refreshed_ok_at = now
         except Exception as exc:
+            self._refreshed_ok_at = float('-inf')
             record_fallback(
                 component='feature_flags',
                 from_mode='store',
@@ -195,6 +216,13 @@ def snapshot() -> Snapshot:
     return _cache.get()
 
 
+def snapshot_age_seconds() -> float:
+    """Seconds since the flag store itself was last read; inf if never, or if the latest read failed. Redis
+    only hints when to read, and can lag an "off". Other flags keep serving the last good snapshot; a policy
+    that must not outlive an "off" checks this."""
+    return _cache.age_seconds()
+
+
 def resolve(key: str, uid: str) -> Resolved | None:
     """The flag for ``uid``, or None when the store is unconfigured, unreadable, or has no rule for ``key``."""
     if key == LEGACY_RECEIPT_FINISHED_NOTE_FLAG_KEY:
@@ -204,15 +232,46 @@ def resolve(key: str, uid: str) -> Resolved | None:
 
 
 def admits_shared_capture_receipts(uid: str) -> bool:
-    """Only named mobile accounts can use the targeted server pilot, regardless of the mobile percentage."""
+    """The accounts the mobile rule enrolls: its allow list and its rollout percentage, the same answer
+    ``GET /v1/flags`` gives the phone. The rule's platform limit is ignored here (a server read carries
+    no platform): a phone the limit keeps out never negotiates receipts, so admitting its account is inert.
+    """
     rule = snapshot().rules.get('shared_capture_receipts')
-    return bool(rule and uid in rule.allow_uids and 'mobile' in rule.surfaces and evaluate(rule, uid).enabled)
+    return bool(rule and 'mobile' in rule.surfaces and evaluate(replace(rule, platforms=()), uid).enabled)
 
 
 def admits_chunk_diagnostics(uid: str, platform: str) -> bool:
     """Use the server enrollment at write time, including platform limits and explicit exclusions."""
     rule = snapshot().rules.get('mobile-private-chunk-diagnostics')
     return bool(rule and 'mobile' in rule.surfaces and evaluate(rule, uid, platform).enabled)
+
+
+SUPERWALL_PAYWALL_FLAG_KEY = 'superwall-paywalls'
+
+
+def in_superwall_paywall_layer(uid: str) -> bool:
+    """True when the Superwall paywalls rule enrolls ``uid``: its paywalls come from Superwall.
+
+    The decline-moment paywall test refuses these accounts so nobody is in both. The rule's rollout
+    percentage is the enrolled share of all accounts; its platform limit is ignored here on purpose
+    (a server read carries no platform), so the answer never depends on which phone asked. No rule,
+    an inactive rule or an unreadable store enrolls nobody.
+    """
+    rule = snapshot().rules.get(SUPERWALL_PAYWALL_FLAG_KEY)
+    return bool(rule and evaluate(replace(rule, platforms=()), uid).enabled)
+
+
+def shows_superwall_paywall(uid: str, platform: str | None) -> bool:
+    """True when the Superwall paywall rule enrolls ``uid`` on the phone platform that asked.
+
+    The reservation above ignores the rule's platform limit; this honours it, the way the phone's
+    own flag read does. A request that names no phone platform (web, desktop, no header) is never
+    enrolled, whatever the rule says. No rule, an inactive rule or an unreadable store enrolls nobody.
+    """
+    if platform not in FLAG_PLATFORMS:
+        return False
+    rule = snapshot().rules.get(SUPERWALL_PAYWALL_FLAG_KEY)
+    return bool(rule and evaluate(rule, uid, platform).enabled)
 
 
 def _build_number(value: str | None) -> int | None:
@@ -244,3 +303,17 @@ def resolve_surface(
         # Released phones read both names from this snapshot, including at fractional rollouts.
         resolved[LEGACY_RECEIPT_FINISHED_NOTE_FLAG_KEY] = resolved[RECEIPT_LONG_POLL_FLAG_KEY]
     return snap.version, resolved
+
+
+def superwall_reserves(uid: str, platform: str | None) -> bool:
+    """True when the Superwall paywalls rule takes ``uid`` on the phone that asked (``X-App-Platform``).
+
+    A request that names its platform gets the rule's platform limit, so an iOS-only rule leaves an
+    Android reader to the other paywall tests. A request with no platform falls back to the
+    platform-blind reservation (``in_superwall_paywall_layer``), so nobody is in both experiments.
+    """
+    platform = platform.strip().lower() if isinstance(platform, str) and platform.strip() else None
+    if platform is None:
+        return in_superwall_paywall_layer(uid)
+    rule = snapshot().rules.get(SUPERWALL_PAYWALL_FLAG_KEY)
+    return bool(rule and evaluate(rule, uid, platform).enabled)

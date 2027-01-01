@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import platform as _platform_mod
+import re
 import signal
 import subprocess
 import sys
@@ -20,9 +21,18 @@ from pathlib import Path, PurePath
 from typing import Any
 
 from git_bash import bash_executable
+from pr_metadata import extract_merged_pr_number, resolve_main_push_body
 
 VALID_PLATFORMS = {"all", "macos", "linux", "windows"}
 MANIFEST_RELATIVE_PATH = ".github/checks-manifest.yaml"
+# `local: fast` admits a check to the fast tier: the <60 s default pre-push and
+# the Stage 1 preflight at the top of the heavy PR workflows. Only diff-scoped
+# checks whose recorded CI p90 (`ci_p90_s`, from Hygiene job logs) fits this
+# budget qualify; whole-repo scans stay `local: ci` and run in full lanes.
+VALID_LOCAL_TIERS = ("fast", "ci")
+VALID_TIERS = ("fast", "all")
+FAST_TIER_P90_BUDGET_SECONDS = 3.0
+FULL_PRE_PUSH_ENV = "OMI_PREPUSH_FULL"
 DEFAULT_MAX_CHECK_JOBS = 4
 MAX_CHECK_JOBS = 8
 
@@ -48,6 +58,8 @@ class Check:
     reason: str
     requires_pr_body: bool = False
     platforms: tuple[str, ...] = ()
+    local: str = "ci"
+    ci_p90_s: Any = None
 
 
 @dataclass(frozen=True)
@@ -70,11 +82,16 @@ class CheckSelection:
     matched_paths: tuple[str, ...]
 
 
+_JSON_NUMBER = re.compile(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?")
+
+
 def _parse_value(raw: str) -> Any:
     value = raw.strip()
     if not value:
         return ""
     if value.startswith(("[", "{", '"')) or value in {"true", "false", "null"}:
+        return json.loads(value)
+    if _JSON_NUMBER.fullmatch(value):
         return json.loads(value)
     return value
 
@@ -123,6 +140,8 @@ def load_manifest(path: Path) -> Manifest:
             reason=str(item.get("reason", "")),
             requires_pr_body=item.get("requires_pr_body", False),
             platforms=tuple(item.get("platforms", ())),
+            local=item.get("local", "ci"),
+            ci_p90_s=item.get("ci_p90_s"),
         )
         for item in raw.get("checks", [])
     )
@@ -250,10 +269,49 @@ def validate_manifest(manifest: Manifest, root: Path) -> list[str]:
         invalid_platforms = sorted(set(check.platforms) - VALID_PLATFORMS)
         if invalid_platforms:
             errors.append(f"{check.id}: invalid platforms: {', '.join(invalid_platforms)}")
+        errors.extend(validate_local_tier(check))
     for exemption in manifest.exempt:
         if not exemption.path or not exemption.reason:
             errors.append("exempt entries require non-empty path and reason")
     return errors
+
+
+def validate_local_tier(check: Check) -> list[str]:
+    """`local` must be fast|ci; a fast check must carry a recorded CI p90 inside the budget."""
+    errors: list[str] = []
+    if check.local not in VALID_LOCAL_TIERS:
+        errors.append(f"{check.id}: local must be one of {', '.join(VALID_LOCAL_TIERS)}, got {check.local!r}")
+        return errors
+    p90 = check.ci_p90_s
+    if p90 is not None and (isinstance(p90, bool) or not isinstance(p90, (int, float)) or p90 < 0):
+        errors.append(f"{check.id}: ci_p90_s must be a non-negative number of seconds, got {p90!r}")
+        return errors
+    if check.local == "fast":
+        if p90 is None:
+            errors.append(
+                f"{check.id}: local: fast requires ci_p90_s (recorded CI p90 seconds) so a slow check cannot "
+                "enter the fast tier unmeasured"
+            )
+        elif p90 > FAST_TIER_P90_BUDGET_SECONDS:
+            errors.append(
+                f"{check.id}: local: fast requires CI p90 <= {FAST_TIER_P90_BUDGET_SECONDS:g}s, recorded "
+                f"ci_p90_s={p90:g}; keep it local: ci"
+            )
+    return errors
+
+
+def in_tier(check: Check, tier: str) -> bool:
+    return tier == "all" or check.local == "fast"
+
+
+def resolve_tier(requested: str | None, lane: str, env: dict[str, str] | None = None) -> str:
+    """Explicit --tier wins; the local lane defaults to fast unless OMI_PREPUSH_FULL=1; every other lane runs all."""
+    if requested is not None:
+        return requested
+    env = os.environ if env is None else env
+    if lane == "local" and env.get(FULL_PRE_PUSH_ENV, "").strip().lower() not in {"1", "true"}:
+        return "fast"
+    return "all"
 
 
 def run_git(root: Path, *args: str) -> str:
@@ -271,6 +329,22 @@ def run_git(root: Path, *args: str) -> str:
 
 def merge_base(root: Path, base: str, head: str) -> str:
     return run_git(root, "merge-base", base, head)
+
+
+def first_parent_commits(root: Path, base: str, head: str) -> list[str]:
+    """First-parent commits in base..head, oldest first.
+
+    A multi-merge push range holds one first-parent commit per integrated
+    change -- a merge-queue merge, a squash commit, or a direct push. Commits
+    that arrive on second-parent branches stay folded into their merge
+    commit's evaluation instead of becoming separate units.
+    """
+    output = run_git(root, "rev-list", "--first-parent", "--reverse", f"{base}..{head}")
+    return [line.strip() for line in output.splitlines() if line.strip()]
+
+
+def commit_message(root: Path, ref: str) -> str:
+    return run_git(root, "log", "-1", "--format=%B", ref)
 
 
 def changed_files(root: Path, base: str, head: str, include_worktree: bool = False) -> list[str]:
@@ -365,11 +439,14 @@ def resolve_check_selections(
     platform: str = "all",
     exclusive_platform: bool = False,
     manifest_changed_ids: set[str] | None = None,
+    tier: str = "all",
 ) -> list[CheckSelection]:
     """Resolve checks with their manifest-owned path and reason evidence."""
     selections: list[CheckSelection] = []
     for check in manifest.checks:
         if lane not in check.lanes:
+            continue
+        if not in_tier(check, tier):
             continue
         if not include_pr_body_checks and check.requires_pr_body:
             continue
@@ -390,6 +467,7 @@ def resolve_checks(
     platform: str = "all",
     exclusive_platform: bool = False,
     manifest_changed_ids: set[str] | None = None,
+    tier: str = "all",
 ) -> list[Check]:
     return [
         selection.check
@@ -401,7 +479,26 @@ def resolve_checks(
             platform=platform,
             exclusive_platform=exclusive_platform,
             manifest_changed_ids=manifest_changed_ids,
+            tier=tier,
         )
+    ]
+
+
+def deferred_tier_checks(
+    manifest: Manifest,
+    files: list[str],
+    lane: str,
+    **selection_options: Any,
+) -> list[Check]:
+    """Checks the full tier would select that the fast tier leaves to CI."""
+    fast_ids = {
+        selection.check.id
+        for selection in resolve_check_selections(manifest, files, lane, tier="fast", **selection_options)
+    }
+    return [
+        selection.check
+        for selection in resolve_check_selections(manifest, files, lane, tier="all", **selection_options)
+        if selection.check.id not in fast_ids
     ]
 
 
@@ -773,14 +870,119 @@ def execute_checks(
     return 0
 
 
+def execute_per_commit_pr_body_checks(
+    root: Path,
+    manifest: Manifest,
+    selections: list[CheckSelection],
+    *,
+    lane: str,
+    platform: str,
+    resolved_base: str,
+    head: str,
+    repository: str,
+    token: str,
+    temp: Path,
+    explicit: bool,
+    exclusive_platform: bool,
+    skip_changelog: bool,
+    tier: str = "all",
+) -> list[str]:
+    """Run each PR-body check once per first-parent commit in the push range.
+
+    A main push can integrate several pull requests at once, and the single
+    --pr-body-file the old step supplied only ever described the tip commit:
+    declarations written on the earlier PRs in the same push were invisible,
+    so their fix commits failed missing_declaration and their approved file
+    growth read as unapproved (run 47715710257 attempt 2, run 47722645000).
+    Evaluating each first-parent change against the body of its own merged PR
+    restores the PR-lane contract: a declaration is honored exactly when it
+    sits in that change's PR body, and a change without one is still refused.
+    Commits that resolve no merged PR keep their commit message -- the same
+    fail-closed stance the single-body path took on direct pushes.
+    """
+    failures: list[str] = []
+    for sha in first_parent_commits(root, resolved_base, head):
+        message = commit_message(root, sha)
+        body = resolve_main_push_body(message, repository=repository, token=token)
+        body_path = temp / f"pr-body-{sha}.txt"
+        body_path.write_text(body, encoding="utf-8")
+        commit_files = changed_files(root, f"{sha}^", sha)
+        commit_files_path = temp / f"changed-files-{sha}.txt"
+        commit_files_path.write_text("".join(f"{path}\n" for path in commit_files), encoding="utf-8")
+        if explicit:
+            commit_checks = [
+                selection.check for selection in selections if selection.check.requires_pr_body
+            ]
+        else:
+            manifest_changed_ids = (
+                manifest_changed_check_ids(root, f"{sha}^", sha)
+                if MANIFEST_RELATIVE_PATH in commit_files
+                else None
+            )
+            commit_checks = [
+                selection.check
+                for selection in resolve_check_selections(
+                    manifest,
+                    commit_files,
+                    lane,
+                    include_pr_body_checks=True,
+                    platform=platform,
+                    exclusive_platform=exclusive_platform,
+                    manifest_changed_ids=manifest_changed_ids,
+                    tier=tier,
+                )
+                if selection.check.requires_pr_body
+            ]
+        number = extract_merged_pr_number(message)
+        label = f"PR #{number}" if number is not None else "no merged PR"
+        print(f"--- {sha[:12]} ({label}): {len(commit_checks)} PR-metadata check(s)", flush=True)
+        if not commit_checks:
+            continue
+        returncode = execute_checks(
+            root,
+            commit_checks,
+            changed_files_path=commit_files_path,
+            base=f"{sha}^",
+            target_base=f"{sha}^",
+            head=sha,
+            pr_body_file=body_path,
+            skip_changelog=skip_changelog,
+            keep_going=True,
+        )
+        if returncode:
+            failures.append(sha[:12])
+    return failures
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", default="origin/main")
     parser.add_argument("--head", default="HEAD")
     parser.add_argument("--lane", choices=("local", "ci"), required=True)
+    parser.add_argument(
+        "--tier",
+        choices=VALID_TIERS,
+        default=None,
+        help="fast runs only `local: fast` manifest checks (diff-scoped, recorded CI p90 <= "
+        f"{FAST_TIER_P90_BUDGET_SECONDS:g}s); all runs every selected check. Default: fast for --lane local "
+        f"unless {FULL_PRE_PUSH_ENV}=1, all for every other lane. --check-id ignores the tier.",
+    )
     parser.add_argument("--manifest", type=Path)
     parser.add_argument("--changed-files", type=Path)
     parser.add_argument("--pr-body-file", type=Path)
+    parser.add_argument(
+        "--pr-body-per-commit",
+        action="store_true",
+        help="Post-merge push ranges only: evaluate each first-parent commit in the range "
+        "against its own merged PR body instead of one shared --pr-body-file. Bodies resolve "
+        "through pr_metadata (needs --repository/GITHUB_REPOSITORY and GITHUB_TOKEN; a commit "
+        "that resolves no PR keeps its commit message, fail-closed). Checks that do not "
+        "consume PR metadata still run once over the whole range.",
+    )
+    parser.add_argument(
+        "--repository",
+        help="GitHub repository as owner/name for --pr-body-per-commit (default: GITHUB_REPOSITORY).",
+    )
     parser.add_argument(
         "--skip-pr-body-checks",
         action="store_true",
@@ -831,6 +1033,12 @@ def main() -> int:
     if args.metadata_only and (args.skip_pr_body_checks or args.check_id):
         print("FAIL: --metadata-only cannot combine with --skip-pr-body-checks or --check-id", file=sys.stderr)
         return 2
+    if args.pr_body_per_commit and (args.pr_body_file or args.skip_pr_body_checks):
+        print(
+            "FAIL: --pr-body-per-commit cannot combine with --pr-body-file or --skip-pr-body-checks",
+            file=sys.stderr,
+        )
+        return 2
     root = (args.root or Path(run_git(Path.cwd(), "rev-parse", "--show-toplevel"))).resolve()
     manifest_path = (args.manifest or root / ".github/checks-manifest.yaml").resolve()
     try:
@@ -858,6 +1066,7 @@ def main() -> int:
         print(f"FAIL: could not resolve manifest checks: {exc}", file=sys.stderr)
         return 2
     detected_platform = args.platform or detect_platform()
+    tier = resolve_tier(args.tier, args.lane)
     try:
         selections = (
             resolve_explicit_checks(
@@ -876,6 +1085,7 @@ def main() -> int:
                 platform=detected_platform,
                 exclusive_platform=args.exclusive_platform,
                 manifest_changed_ids=manifest_changed_ids,
+                tier=tier,
             )
         )
     except ValueError as exc:
@@ -889,6 +1099,7 @@ def main() -> int:
             json.dumps(
                 {
                     "lane": args.lane,
+                    "tier": tier,
                     "platform": detected_platform,
                     "exclusive_platform": args.exclusive_platform,
                     "checks": [
@@ -905,11 +1116,33 @@ def main() -> int:
         )
         return 0
     print(
-        f"Check manifest: lane={args.lane} platform={detected_platform} exclusive_platform={args.exclusive_platform} "
-        f"base={resolved_base[:12]} head={args.head} files={len(files)}"
+        f"Check manifest: lane={args.lane} tier={tier} platform={detected_platform} "
+        f"exclusive_platform={args.exclusive_platform} base={resolved_base[:12]} head={args.head} files={len(files)}"
     )
     for check in checks:
         print(f"  SELECTED {check.id}: {check.reason}")
+    if tier == "fast" and not args.check_id:
+        # Informational only: resolving every check's triggers can need inputs a
+        # sparse Stage 1 checkout leaves out (`@firestore-index-guard` imports
+        # backend test support), and the fast tier must not depend on them.
+        try:
+            deferred = deferred_tier_checks(
+                manifest,
+                files,
+                args.lane,
+                include_pr_body_checks=not args.skip_pr_body_checks,
+                platform=detected_platform,
+                exclusive_platform=args.exclusive_platform,
+                manifest_changed_ids=manifest_changed_ids,
+            )
+        except (ImportError, OSError) as exc:
+            deferred = []
+            print(f"  DEFERRED `local: ci` checks to full CI lanes (not listed here: {exc})")
+        if deferred:
+            print(
+                f"  DEFERRED {len(deferred)} `local: ci` check(s) to full CI lanes ({FULL_PRE_PUSH_ENV}=1 or "
+                f"--tier all runs them here): {', '.join(check.id for check in deferred)}"
+            )
     if not args.check_id:
         for skip in skipped_platform_checks(manifest, files, args.lane, detected_platform):
             print(
@@ -925,17 +1158,59 @@ def main() -> int:
         body_path = args.pr_body_file or temp / "pr-body.txt"
         if not args.pr_body_file:
             body_path.write_text("", encoding="utf-8")
-        return execute_checks(
+        if not args.pr_body_per_commit:
+            return execute_checks(
+                root,
+                checks,
+                changed_files_path=files_path,
+                base=resolved_base,
+                target_base=args.base,
+                head=args.head,
+                pr_body_file=body_path,
+                skip_changelog=args.skip_changelog,
+                keep_going=args.keep_going or args.metadata_only,
+            )
+        range_failed = False
+        source_checks = [check for check in checks if not check.requires_pr_body]
+        if source_checks:
+            range_failed = bool(
+                execute_checks(
+                    root,
+                    source_checks,
+                    changed_files_path=files_path,
+                    base=resolved_base,
+                    target_base=args.base,
+                    head=args.head,
+                    pr_body_file=body_path,
+                    skip_changelog=args.skip_changelog,
+                    keep_going=args.keep_going,
+                )
+            )
+        failing_commits = execute_per_commit_pr_body_checks(
             root,
-            checks,
-            changed_files_path=files_path,
-            base=resolved_base,
-            target_base=args.base,
+            manifest,
+            selections,
+            lane=args.lane,
+            platform=detected_platform,
+            resolved_base=resolved_base,
             head=args.head,
-            pr_body_file=body_path,
+            repository=args.repository or os.getenv("GITHUB_REPOSITORY", ""),
+            token=os.getenv("GITHUB_TOKEN", ""),
+            temp=temp,
+            explicit=bool(args.check_id),
+            exclusive_platform=args.exclusive_platform,
             skip_changelog=args.skip_changelog,
-            keep_going=args.keep_going or args.metadata_only,
+            tier=tier,
         )
+        if range_failed or failing_commits:
+            detail = f"; failing commits: {', '.join(failing_commits)}" if failing_commits else ""
+            print(f"Push-range manifest checks failed{detail}", file=sys.stderr)
+            return 1
+        print(
+            f"Push-range manifest checks passed: {len(source_checks)} range check(s), "
+            f"{len(first_parent_commits(root, resolved_base, args.head))} first-parent commit(s)."
+        )
+        return 0
 
 
 if __name__ == "__main__":

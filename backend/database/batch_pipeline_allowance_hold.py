@@ -70,6 +70,11 @@ def park(tx, job: dict, now: float, *, at_intake: bool = False) -> bool:
     owner['held_count'] = owner.get('held_count', 0) + 1
     # Keep an in-progress generation pass/cursor. New holds cannot restart it.
     job.update(state=STATE, merge_pending=False, allowance_held_at=now)
+    from utils.batch_pipeline.input_retention import invalid_staged_clock
+
+    if invalid_staged_clock(job) or (job.get('idle_backlog') or {}).get('invalid_clocks'):
+        # Explicit discovery clock even when neither legacy age index contains the row.
+        job['idle_clock_check_at'] = now
     if 'retry_started_at' in job:
         job['allowance_retry_started_at'] = job.pop('retry_started_at')
     tx.put(OWNERS, key, owner)

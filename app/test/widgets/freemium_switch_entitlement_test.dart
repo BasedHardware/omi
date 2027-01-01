@@ -33,8 +33,14 @@ class _PromptQueue extends PromptQueue {
   Completer<void>? _dismissal;
 
   @override
-  bool enqueue(String id, int priority, {required PromptPresenter show, bool Function()? canShowNow}) {
-    final queued = super.enqueue(id, priority, canShowNow: canShowNow, show: (_) {
+  bool enqueue(
+    String id,
+    int priority, {
+    required PromptPresenter show,
+    bool Function()? canShowNow,
+    bool phoneWide = false,
+  }) {
+    final queued = super.enqueue(id, priority, canShowNow: canShowNow, phoneWide: phoneWide, show: (_) {
       expect(id, kFreemiumPlansPromptId);
       displays++;
       _dismissal = Completer<void>();
@@ -79,9 +85,7 @@ class _Scenario {
       transcriptionSecondsUsed: 3600,
       transcriptionSecondsLimit: 3600,
       wordsTranscribedUsed: 0,
-      wordsTranscribedLimit: 0,
       insightsGainedUsed: 0,
-      insightsGainedLimit: 0,
       transcriptionAllowance: TranscriptionAllowanceSnapshot(mode: mode, reason: reason),
     ));
   }
@@ -115,6 +119,20 @@ void main() {
     OnDeviceTranscriptionController.instance = originalController;
   });
 
+  testWidgets('a sent code with no answer holds the limit offer back, and it comes once the code is refused',
+      (tester) async {
+    final scenario = _Scenario();
+    await scenario.mount(tester);
+    scenario.setPlan(PlanType.basic, TranscriptionAllowanceSnapshot.modeOnDevice, planAllowanceExhaustedReason);
+    scenario.capture.freemiumThresholdReached = true;
+    scenario.usage.addPendingCode('OMI-TEST-CODE');
+    scenario.captureChanged(recording: false);
+    expect(scenario.queue.offers, 0);
+    scenario.usage.removePendingCode('OMI-TEST-CODE');
+    scenario.captureChanged(recording: false);
+    expect(scenario.queue.offers, 1);
+  });
+
   testWidgets('P-Plus meter warning appears at most once per subscription period', (tester) async {
     final scenario = _Scenario();
     await scenario.mount(tester);
@@ -134,20 +152,24 @@ void main() {
     // A capture-session reset and a rebuilt handler must not repeat the same paid-period warning.
     scenario.handler.resetDialogFlag();
     scenario.recreateHandler();
+    scenario.captureChanged(recording: true);
+    scenario.setPlan(
+      PlanType.plus,
+      TranscriptionAllowanceSnapshot.modeOnDevice,
+      planAllowanceExhaustedReason,
+      currentPeriodEnd: 1800000000,
+    );
     scenario.captureChanged(recording: false);
     expect(scenario.queue.offers, 1);
     expect(scenario.queue.displays, 1);
 
-    // The next subscription period gets its own warning.
-    scenario.capture.freemiumThresholdReached = false;
-    scenario.captureChanged(recording: false);
+    // A period refresh makes the warning eligible even if the threshold stays active.
     scenario.setPlan(
       PlanType.plus,
       TranscriptionAllowanceSnapshot.modeOnDevice,
       planAllowanceExhaustedReason,
       currentPeriodEnd: 1802592000,
     );
-    scenario.capture.freemiumThresholdReached = true;
     scenario.captureChanged(recording: false);
     expect(scenario.queue.offers, 2);
     expect(scenario.queue.displays, 2);
@@ -214,7 +236,7 @@ void main() {
     scenario.captureChanged(recording: true);
     expect(scenario.queue.pendingIds, [kFreemiumPlansPromptId]);
 
-    scenario.setPlan(PlanType.architect, TranscriptionAllowanceSnapshot.modeBlocked, 'allowance_unavailable');
+    scenario.setPlan(PlanType.architect, TranscriptionAllowanceSnapshot.modeOnDevice, 'allowance_unavailable');
     scenario.captureChanged(recording: false);
     final displays = scenario.queue.displays;
     scenario.queue.dismiss();

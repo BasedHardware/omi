@@ -8,8 +8,10 @@ conversation:
   anchored to the span of transcript segments it cites, and no transcript;
 - ``offset`` starts a transcript read at a segment index, for example a
   section's ``first_segment``;
-- ``format="lines"`` renders a page as one ``[h:mm:ss] Speaker: text`` line per
-  speaker turn, about a third of the size of the per-segment JSON.
+- ``format="lines"`` (the default) renders a page as one ``[h:mm:ss] Speaker: text``
+  line per speaker turn, about a third of the size of the per-segment JSON that
+  ``format="segments"`` returns. REST ``/v1/mcp`` routes do not read these
+  options and keep their per-segment JSON contract.
 """
 
 from typing import Any, Dict, List, Optional, Tuple
@@ -24,7 +26,8 @@ from utils.mcp_server.constants import (
     MCP_CONVERSATION_FETCH_MAX_SEGMENTS,
 )
 
-FORMATS = ('segments', 'lines')
+# The first entry is the default: ``parse_choice`` returns it when the argument is absent.
+FORMATS = ('lines', 'segments')
 VIEWS = ('transcript', 'outline')
 OFFSET_MAX = 1_000_000
 SECTION_HEADING_MAX_CHARS = 200
@@ -40,9 +43,10 @@ VIEW_INPUT: Dict[str, Any] = {
 FORMAT_INPUT: Dict[str, Any] = {
     'type': 'string',
     'enum': list(FORMATS),
-    'default': 'segments',
-    'description': 'lines: one "[h:mm:ss] Speaker: text" line per speaker turn in conversation.transcript, '
-    'about a third of the size. segments: JSON rows in conversation.transcript_segments.',
+    'default': FORMATS[0],
+    'description': 'lines (default): one "[h:mm:ss] Speaker: text" line per speaker turn in '
+    'conversation.transcript, about a third of the size. segments: JSON rows with timing, speaker ids and '
+    'original_text in conversation.transcript_segments.',
 }
 OFFSET_INPUT: Dict[str, Any] = {
     'type': 'integer',
@@ -139,10 +143,23 @@ MCP_TRANSCRIPT_PAGES_TOTAL = _pages_counter()
 def parse_choice(arguments: Dict[str, Any], name: str, choices: Tuple[str, ...]) -> str:
     value = arguments.get(name)
     if value is None:
-        return choices[0]
+        return _default_format(arguments) if name == 'format' else choices[0]
     if value not in choices:
         raise ToolExecutionError(f"{name} must be one of: {', '.join(choices)}", code=-32602)
     return value
+
+
+def _default_format(arguments: Dict[str, Any]) -> str:
+    """``lines``, unless the caller projects ``transcript_segments``.
+
+    A ``fields`` list naming that field was written for the per-segment format, the
+    default before ``lines``; it keeps getting segments rather than an unknown-field error.
+    """
+    fields = arguments.get('fields')
+    named = fields.split(',') if isinstance(fields, str) else fields if isinstance(fields, list) else []
+    if any(isinstance(field, str) and field.strip() == 'transcript_segments' for field in named):
+        return 'segments'
+    return FORMATS[0]
 
 
 def start_offset(arguments: Dict[str, Any]) -> Optional[int]:

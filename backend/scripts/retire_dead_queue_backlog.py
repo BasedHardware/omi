@@ -8,11 +8,17 @@ run only after the producer retirement is deployed. Siblings are not allowed.
 import argparse
 from datetime import datetime, timezone
 import json
+from pathlib import Path
 import subprocess
+import sys
 
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 from google.oauth2.credentials import Credentials
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from database.operator_firestore import operator_firestore_database
 
 CUTOFFS = {
     'projection_repairs': datetime(2026, 8, 28, tzinfo=timezone.utc),
@@ -70,14 +76,15 @@ def main(argv=None):
     cap = args.max_deletes if args.max_deletes is not None else 1000
     if cap < 1 or not 1 <= args.batch_size <= 400:
         parser.error('positive max-deletes and batch-size between 1 and 400 required')
+    database = operator_firestore_database(args.project)
     if args.execute:
-        client = firestore.Client(project=args.project)
+        client = firestore.Client(project=args.project, database=database)
     else:
         account = subprocess.check_output(['gcloud', 'config', 'get-value', 'account'], text=True).strip()
         if account != 'read-only-bot-account@based-hardware.iam.gserviceaccount.com':
             parser.error('source ~/.local/bin/gcp-agent-env.sh ro-prod first')
         token = subprocess.check_output(['gcloud', 'auth', 'print-access-token'], text=True).strip()
-        client = firestore.Client(project=args.project, credentials=Credentials(token))
+        client = firestore.Client(project=args.project, database=database, credentials=Credentials(token))
     print(
         json.dumps(
             {'mode': 'execute' if args.execute else 'dry-run', 'observed_at': datetime.now(timezone.utc).isoformat()}

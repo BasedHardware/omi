@@ -265,8 +265,8 @@ def test_small_batch_run_is_deterministic_and_drives_the_real_state_machine():
 
 
 def test_cli_prints_a_json_gate_sample(capsys):
-    code = cli.main(['run', 'burst_owner_serial_sequencer', '--seed', '2', '--json', '--param', 'burst_uploads=40'])
+    code = cli.main(['run', 'mixed_fleet_steady', '--seed', '2', '--json', '--param', 'owners=4'])
     sample = json.loads(capsys.readouterr().out)
     assert code == sample['verdict_code']
-    assert sample['sim']['scenario'] == 'burst_owner_serial_sequencer' and sample['sim']['seed'] == 2
+    assert sample['sim']['scenario'] == 'mixed_fleet_steady' and sample['sim']['seed'] == 2
     assert {'verdict', 'admissions', 'quarantine_projection_p95_seconds', 'first_summary_breach_rate'} <= set(sample)

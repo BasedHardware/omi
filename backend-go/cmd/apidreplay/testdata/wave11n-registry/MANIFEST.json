@@ -1,0 +1,29 @@
+{
+  "cases": [
+    {
+      "id": "wave11n-registry-previews-slug-source-sha",
+      "sha256": "bad36c307ca568f56832b62f5f6902cf336a52b249cd14aa281588210ceaab06"
+    },
+    {
+      "id": "wave11n-registry-previews-slug",
+      "sha256": "07ec900e5303555fe98387d8ce9f102d121cefe0a0231b0aaefa6098bc0d7f1b"
+    },
+    {
+      "id": "wave11n-registry-releases-release-id",
+      "sha256": "08d3fce97d5422b953d1ecd2f99e58eee9715e6c2a5adc8a204eefc7cd3637d5"
+    },
+    {
+      "id": "wave11n-registry-update-policy",
+      "sha256": "3870b4637189c246e5a21f47144dc920d3de187694d4c23b9e46d509654270ff"
+    }
+  ],
+  "python": {
+    "commit": "7cd8cbbfd132fb773bf517bd97ee5f9ae199f7fb",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/routers/updates.py": "a4ae251ae8e7eee995eceb86841bb86d6096844804ea519b93e7eae76a13d95f"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave11n-registry"
+}

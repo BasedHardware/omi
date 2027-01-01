@@ -5,14 +5,17 @@ back every line's speaker placement; a codec fault is retried once and never cac
 limits or losing evidence plans its stretch with ``planner.MAIN_TRANSCRIPT_BUDGET``, never shrinking a published
 row (``pinned``). Only bytes that pass are carried (``CHECKED_ENCODING``). A published row whose rebuild still
 passes a hard limit is not kept at its stored extent: an unlocked one is cut by main's budget, as main would cut it; a
-locked one is refused by ``guard_staged`` before it is sent and the pass parks, as on main.
+locked one can publish as multipart when admitted. If that first conversion cannot fit, the original
+document-size refusal still identifies the row for quarantine.
 """
 
 import logging
 from copy import deepcopy
 from datetime import datetime, timezone
 
+from config.sync_playback_audio_files import pack_spans_enabled
 from database import conversations, transcript_multipart
+from database.record_projection_rebuild import verified_packing
 from database.conversations_v3_row_codec import (
     CHECKED_ENCODING,
     HARD_DOCUMENT_LIMIT,
@@ -23,7 +26,7 @@ from database.conversations_v3_row_codec import (
 )
 from models.transcript_segment import strip_grouping_internal_fields
 from utils.conversations import speaker_grouping_storage, terminal_settled
-from utils.conversations.v3 import planner
+from utils.conversations.v3 import Conflict, planner
 
 logger = logging.getLogger(__name__)
 
@@ -40,10 +43,30 @@ def sizes(uid, row, prior):
     codec, then the settle stamp ``commit_projection`` adds (as configured for ``uid``), measured by Firestore's
     storage-size rules (``staged_sizes``, the same measure as the commit's own guard)."""
     encoded = encode_row(uid, row, prior, allow_offload=False)
+    original = _measure(uid, row, prior, encoded)
+    files = encoded.get('audio_files')
+    if original[2] <= DOCUMENT_LIMIT or not files:
+        return original
+    # Rebuilding an already compact card must still work after the writer is switched off.
+    if not pack_spans_enabled() and not any(
+        isinstance(f.get('chunk_spans'), str) for f in (prior or {}).get('audio_files') or ()
+    ):
+        return original
+    packed = verified_packing(files)
+    if packed is None:
+        raise Conflict('recording_decode_unavailable')
+    candidate = _measure(uid, row, prior, {**encoded, 'audio_files': packed})
+    return candidate if candidate[2] < original[2] else original
+
+
+def _measure(uid, row, prior, encoded):
     staged = terminal_settled.stamp(
         prior or {}, dict(encoded), now=datetime.now(timezone.utc), enabled=terminal_settled.serving(uid)
     )
     field, document = staged_sizes(staged, f"users/{uid}/conversations/{row['id']}")
+    if prior and (receipt_bytes := prior.get('_v3_task_receipt_bytes')):
+        field = max(field, receipt_bytes)
+        document += len('action_item_refresh') + 1 + receipt_bytes
     return encoded, field, document
 
 
@@ -122,6 +145,8 @@ def prepare(uid, row, prior):
         with speaker_grouping_storage.quiet() as seen:
             try:
                 encoded, field, document = sizes(uid, row, prior)
+            except Conflict:
+                raise  # Never fall through to an unchecked write after a packing mismatch.
             except Exception:
                 continue
             kept, read_failed = evidence_kept(uid, row, encoded)
@@ -132,25 +157,75 @@ def prepare(uid, row, prior):
     return result
 
 
+def _compact_inline(uid, row, prior, encoded):
+    """Retry only an otherwise refused inline card. Keep the original protected speaker sidecars."""
+    if (
+        encoded.get('transcript_segments_compressed') is not True
+        or row.get('transcript_parts_present')
+        or prior.get('transcript_parts_present')
+        or transcript_multipart.PRIOR_FIELD in prior
+        or any(item.get('visibility') in ('shared', 'public') for item in (prior, row))
+        or transcript_multipart.has_recurring_links(row)
+    ):
+        return None
+    packed = conversations.compact_inline_transcript(
+        uid, encoded.get('transcript_segments'), encoded.get('data_protection_level', 'standard')
+    )
+    if packed is None:
+        return None
+    candidate = {**encoded, 'transcript_segments': packed}
+    _, field, document = _measure(uid, row, prior, candidate)
+    if not storable(field, document):
+        return None
+    logger.info('event=v3_transcript_size_check outcome=compact_inline doc_bytes=%d', document)
+    return candidate, field, document
+
+
 def check(uid, rows, existing, *, multipart=False):
     """(stretch keys to plan again with main's budget, ids of rows past a hard limit). Every row whose exact bytes are
     storable and keep every speaker placement carries them."""
     over, hard = set(), set()
     for row in rows:
         row.pop(CHECKED_ENCODING, None)
+        row.pop(transcript_multipart.EVIDENCE_OVERFLOW, None)
+        row.pop(transcript_multipart.DOCUMENT_OVERFLOW, None)
         if row.get('deleted'):
             continue
         prior = existing.get(row['id'])
         row.pop(SUPPRESSED, None)
         chosen, expected = row.pop(CHOICE, None) or ((), set())
         encoded, field, document, kept, failed, seen = prepare(uid, row, prior)
-        if multipart and not kept and not failed:
-            row[transcript_multipart.EVIDENCE_OVERFLOW] = True
+        locked = prior is not None and not planner.is_unlocked(prior)
+        if multipart and not failed:
+            if not kept:
+                row[transcript_multipart.EVIDENCE_OVERFLOW] = True
+            elif (
+                locked
+                and document > HARD_DOCUMENT_LIMIT
+                and not transcript_multipart.should_partition(row, prior, encoded)
+            ):
+                # Only a first conversion triggered by the whole document needs the original refusal
+                # if the split fails. Existing multipart and evidence-driven writes keep their own gates.
+                row[transcript_multipart.DOCUMENT_OVERFLOW] = (field, document)
         if multipart and encoded is not None and transcript_multipart.should_partition(row, prior, encoded):
             # Part encoding verifies placement before commit. Inline rows
             # still use the ordinary readback and fallback below.
             row[CHECKED_ENCODING] = encoded
             continue
+        # Keep normal cuts, published extents and multipart admission unchanged. Only the final
+        # size check may rescue a locked inline row that would otherwise block the owner's queue.
+        if (
+            locked
+            and not multipart
+            and not chosen
+            and kept
+            and not failed
+            and field <= HARD_FIELD_LIMIT
+            and HARD_DOCUMENT_LIMIT < document < HARD_DOCUMENT_LIMIT + field
+        ):
+            smaller = _compact_inline(uid, row, prior, encoded)
+            if smaller is not None:
+                encoded, field, document = smaller
         if chosen and encoded is not None and not failed and storable(field, document):
             if not expected <= (placed(uid, row, encoded) or set()):
                 # The bytes lost a placement the choice expected: the chosen evidence comes off, checked once more.
@@ -158,7 +233,6 @@ def check(uid, rows, existing, *, multipart=False):
                     if segment.get('id') in chosen:
                         strip_grouping_internal_fields(segment)
                 encoded, field, document, kept, failed, seen = prepare(uid, row, prior)
-        locked = prior is not None and not planner.is_unlocked(prior)
         # A locked row appends as main, whose codec may drop evidence past capacity: its probed bytes are written.
         if encoded is not None and (kept or locked) and not failed and storable(field, document):
             row[CHECKED_ENCODING] = encoded

@@ -15,6 +15,7 @@ from google.cloud import firestore
 
 from config.conversations_v3 import skip_unchanged_writes_enabled
 from database import conversations_v3_write_equality as equality
+from database import firestore_write_equality
 from utils.conversations import speaker_grouping_storage as grouping
 from utils.conversations.v3 import metrics
 from utils.encryption import encrypt
@@ -191,7 +192,7 @@ def test_unavailable_codec_counts_writes_and_reports_the_fallback_once():
     before = metrics.EQUALITY_UNAVAILABLE._value.get()
     with (
         patch.object(equality, '_fallback_reported', False),
-        patch.object(equality, 'encode_value', None),
+        patch.object(firestore_write_equality, 'encode_value', None),
         patch.object(equality, 'record_fallback') as fallback,
     ):
         assert not equality.same_value(1, 1)

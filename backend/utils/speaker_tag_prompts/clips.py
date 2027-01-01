@@ -16,9 +16,10 @@ import io
 import wave
 from typing import Any, List, Mapping, Optional
 
+from models.playback_spans import unpack_audio_file
 from database.audio_timeline import chunk_span_bounds
 from utils.audio_timeline import coverage_outcome
-from utils.conversations.audio_placement import capture_window, locate, provisional_window
+from utils.conversations.audio_placement import audio_window_present, capture_window, locate, provisional_window
 from utils.speaker_tag_prompts.coverage import prompt_window_covered
 from utils.metrics import OMI_AUDIO_TIMELINE_COVERAGE_TOTAL
 from utils.other.storage import download_audio_chunks_and_merge
@@ -39,7 +40,7 @@ def v2_relevant_timestamps(conversation: Mapping[str, Any], abs_start: float, ab
     """Chunk timestamps whose validated span intersects the clip window."""
     relevant: List[float] = []
     for audio_file in conversation.get('audio_files') or []:
-        spans = audio_file.get('chunk_spans') or []
+        spans = unpack_audio_file(audio_file).get('chunk_spans') or []
         timestamps = audio_file.get('chunk_timestamps') or []
         if not spans or len(spans) != len(timestamps):
             return []
@@ -78,6 +79,8 @@ def conversation_clip_pcm(
     placement = locate(conversation, start, end)
     if placement.reason in ('unplaced', 'invalid_window'):
         return None
+    if not audio_window_present(conversation, *(placement.window or window)):
+        return None
     normalized = dict(conversation)
     normalized['started_at'] = window[0] - start
     if not prompt_window_covered(normalized, start, end):
@@ -107,7 +110,7 @@ def conversation_clip_pcm(
         spans = [
             bounds
             for audio_file in conversation.get('audio_files') or []
-            for bounds in (chunk_span_bounds(span) for span in (audio_file.get('chunk_spans') or []))
+            for bounds in (chunk_span_bounds(span) for span in (unpack_audio_file(audio_file).get('chunk_spans') or []))
             if bounds is not None and bounds[0] < abs_end and bounds[1] > abs_start
         ]
         buffer_start = min(start for start, _ in spans)

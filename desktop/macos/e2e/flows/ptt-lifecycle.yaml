@@ -73,6 +73,7 @@ covers:
   - desktop/macos/Desktop/Sources/FloatingControlBar/RealtimeHubVoicePolicy.swift
   - desktop/macos/Desktop/Sources/FloatingControlBar/RealtimeVoicePhraseAssets.swift
   - desktop/macos/Desktop/Sources/FloatingControlBar/UserInputPresence.swift
+  - desktop/macos/Desktop/Sources/FloatingControlBar/RealtimeHubSession+InputTranscription.swift
   - desktop/macos/Desktop/Sources/FloatingControlBar/RealtimeHubSession+TransportTermination.swift
   - desktop/macos/Desktop/Sources/FloatingControlBar/RealtimeHubSessionTypes.swift
   - desktop/macos/Desktop/Sources/FloatingControlBar/RealtimeSpawnReceipt.swift
@@ -84,7 +85,7 @@ covers:
   - desktop/macos/Desktop/Sources/FloatingControlBar/VoiceTurnCoordinator.swift
   - desktop/macos/Desktop/Sources/VoiceTurnDomain/VoiceTurnStateMachine.swift
   - desktop/macos/Desktop/Sources/FloatingControlBar/GlobalShortcutManager.swift
-  - desktop/macos/Desktop/Sources/VADGateService.swift
+  - desktop/macos/Desktop/Sources/Audio/SileroVADModel.swift
   - desktop/macos/Desktop/Sources/FloatingControlBar/PushToTalkButtonTrigger.swift
   - desktop/macos/Desktop/Sources/FloatingControlBar/PushToTalkMicButton.swift
 preconditions:

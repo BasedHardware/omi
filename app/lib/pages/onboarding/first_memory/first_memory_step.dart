@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:omi/pages/voice_profile/activation_capture.dart';
 import 'package:omi/pages/onboarding/widgets/onboarding_card.dart';
 import 'package:omi/pages/voice_profile/teach_voice_view.dart';
+import 'package:omi/ui/ui.dart';
 
 /// First run's "Omi is already listening" step: [TeachVoiceView] in the onboarding card. The
 /// reader's talk becomes their first conversation on Home and their voice profile.
@@ -25,9 +26,11 @@ class FirstMemoryStep extends StatelessWidget {
       onDone: onDone,
       capture: capture,
       events: TeachVoiceEvents.onboarding,
-      frame: (context, content, footer) => OnboardingStep(
-        card: OnboardingCard(crossAxisAlignment: CrossAxisAlignment.start, content: content, footer: footer),
-      ),
+      frame: (context, content, footer) => OmiFreshScope.of(context)
+          ? OmiFreshPage(aura: OmiAura.bottom, content: content, footer: footer)
+          : OnboardingStep(
+              card: OnboardingCard(crossAxisAlignment: CrossAxisAlignment.start, content: content, footer: footer),
+            ),
     );
   }
 }

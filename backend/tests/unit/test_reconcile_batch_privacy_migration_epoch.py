@@ -163,6 +163,60 @@ def _test_reconciler(target, source, *args, **kwargs):
     return repair.Reconciler(target, source, *args, **kwargs)
 
 
+def test_at_epoch_defaults_to_historical_pitr_read(monkeypatch):
+    source = DB()
+    snapshot = Snapshot(source.document(RECEIPT_PATH), {'kind': 'audio'}, update_time=COMMIT)
+
+    def historical(client, ref, fields, read_time):
+        assert client is source
+        assert ref.path == RECEIPT_PATH
+        assert fields == repair.RECEIPT_FIELDS
+        assert read_time == repair.EPOCH
+        return snapshot
+
+    monkeypatch.setattr(source, 'on_get', lambda *_: pytest.fail('default mode attempted a live read'))
+    monkeypatch.setattr(repair.sweeps, '_historical_scope', historical)
+    reconciler = repair.Reconciler(DB(), source, NOW)
+    assert reconciler.at_epoch(RECEIPT_PATH, 'source_receipt', repair.RECEIPT_FIELDS) is snapshot
+    assert reconciler.report.snapshot_reads() == {'source_receipt': 1}
+
+
+@pytest.mark.parametrize(
+    ('exists', 'update_time'),
+    [(False, None), (True, COMMIT), (True, repair.EPOCH)],
+    ids=['missing', 'before_epoch', 'at_epoch'],
+)
+def test_at_epoch_frozen_source_reads_live_with_projection(monkeypatch, exists, update_time):
+    source = DB()
+    snapshot = source.put(RECEIPT_PATH, {'kind': 'audio'} if exists else None, update_time=update_time)
+    calls = []
+    monkeypatch.setattr(source, 'on_get', lambda path, kwargs: calls.append((path, kwargs)))
+    monkeypatch.setattr(repair.sweeps, '_historical_scope', lambda *_: pytest.fail('frozen source attempted PITR'))
+    reconciler = repair.Reconciler(DB(), source, NOW, source_frozen_no_pitr=True)
+
+    assert reconciler.at_epoch(RECEIPT_PATH, 'source_receipt', repair.RECEIPT_FIELDS) is snapshot
+    assert calls == [
+        (RECEIPT_PATH, {'field_paths': repair.RECEIPT_FIELDS, 'transaction': None, 'retry': None, 'timeout': 5})
+    ]
+    assert reconciler.report.snapshot_reads() == {'source_receipt': 1}
+
+
+@pytest.mark.parametrize(
+    'update_time',
+    [None, NOW, DatetimeWithNanoseconds.from_rfc3339('2026-12-05T23:37:00.000000001Z')],
+    ids=['missing_timestamp', 'after_epoch', 'one_nanosecond_after_epoch'],
+)
+def test_at_epoch_frozen_source_rejects_unproven_version(monkeypatch, update_time):
+    source = DB()
+    source.put(RECEIPT_PATH, {'kind': 'audio'}, update_time=update_time)
+    monkeypatch.setattr(repair.sweeps, '_historical_scope', lambda *_: pytest.fail('frozen source attempted PITR'))
+    reconciler = repair.Reconciler(DB(), source, NOW, source_frozen_no_pitr=True)
+
+    with pytest.raises(repair.FrozenSourceSnapshotUnproven):
+        reconciler.at_epoch(RECEIPT_PATH, 'source_receipt', repair.RECEIPT_FIELDS)
+    assert reconciler.report.snapshot_reads() == {'source_receipt': 1}
+
+
 @pytest.fixture
 def clients(monkeypatch):
     def transactional(fn):
@@ -309,7 +363,11 @@ def test_dry_run_and_atomic_receipt_repair(clients, tmp_path):
     ('case', 'action', 'basis'),
     [
         ('partial', 'retained', 'receipt_lane_unknown'),
-        ('missing', 'retained', 'target_receipt_missing'),
+        # SCA-8001: cleanup deletes the receipt after its object; a valid source receipt proves the rest.
+        ('missing', 'terminal_review', 'receipt_deleted_after_cleanup'),
+        ('missing_both', 'retained', 'target_receipt_missing'),
+        ('missing_window', 'retained', 'receipt_identity_or_window_unproven'),
+        ('missing_shadow', 'retained', 'receipt_identity_or_window_unproven'),
         ('window', 'retained', 'receipt_identity_or_window_unproven'),
         ('generation', 'retained', 'receipt_identity_or_window_unproven'),
         ('conflict', 'retained', 'receipt_provenance_conflict'),
@@ -327,6 +385,15 @@ def test_receipt_evidence_boundaries(clients, case, action, basis):
         source.put(JOB_PATH, job)
     elif case == 'missing':
         target.rows.pop(RECEIPT_PATH)
+    elif case == 'missing_both':
+        target.rows.pop(RECEIPT_PATH)
+        source.rows.pop(RECEIPT_PATH)
+    elif case == 'missing_window':
+        target.rows.pop(RECEIPT_PATH)
+        source.put(RECEIPT_PATH, {**receipt, 'write_pending_until': COMMIT - timedelta(seconds=1)})
+    elif case == 'missing_shadow':
+        target.rows.pop(RECEIPT_PATH)
+        source.put(RECEIPT_PATH, {**receipt, 'shadow': True})
     elif case == 'window':
         for db in (source, target):
             db.put(RECEIPT_PATH, {**receipt, 'write_pending_until': COMMIT - timedelta(seconds=1)})
@@ -343,6 +410,8 @@ def test_receipt_evidence_boundaries(clients, case, action, basis):
         target.put(RECEIPT_PATH, {**receipt, 'cleanup_hold': 'fixture-hold'})
     checked = reconciler.proof(row)
     assert (checked.action, checked.basis) == (action, basis)
+    if case.startswith('missing'):
+        assert checked.receipt is None and checked.binding['target_receipt_exists'] is False
     assert reconciler.apply(row, checked) == 'retained'
     assert target.commits == []
 
@@ -453,16 +522,15 @@ def test_stale_row_does_not_prevent_independent_manifest_row(clients):
     assert legacy.reference.get().to_dict()['dead_letter_error'] == 'migration_epoch'
 
 
-@pytest.mark.parametrize('blocked', ['tier', 'runtime_epoch', 'execution_gate'])
+@pytest.mark.parametrize('blocked', ['tier', 'runtime_epoch'])
 def test_cli_apply_checks_authority_before_creating_clients(monkeypatch, capsys, blocked):
     monkeypatch.setenv('GCP_AGENT_TIER', 'ro-prod' if blocked == 'tier' else 'prod-operator')
     monkeypatch.setattr(repair.sweeps, 'migration_epoch', lambda: None if blocked == 'runtime_epoch' else repair.EPOCH)
-    monkeypatch.setattr(repair, 'lever_enabled', lambda _: blocked != 'execution_gate')
     monkeypatch.setattr(repair.firestore, 'Client', lambda **_: pytest.fail('client created before gate check'))
     with pytest.raises(SystemExit) as error:
         repair.main(['--migration-epoch', '2026-12-05T23:37:00Z', '--apply', '--manifest', 'unused.json'])
     assert error.value.code == 2
-    assert 'exact runtime epoch and execution gate' in capsys.readouterr().err
+    assert 'operator tier and exact runtime epoch' in capsys.readouterr().err
 
 
 def _unproven_receipt_row(target, source, *, row_id='unproven-row', uri=URI, segment=SEGMENT):
@@ -623,7 +691,6 @@ def test_write_custody_plan_is_private_read_only_zero_writes_and_defaults_to_hol
 
 
 def test_custody_apply_transfer_and_terminal_close_happy_path_and_idempotent_rerun(clients, monkeypatch, tmp_path):
-    monkeypatch.setattr(repair, 'lever_enabled', lambda name: name == 'bpp_late_erasure_execute')
     reconciler, target, source = clients
     row_c, _, _, _ = _unproven_receipt_row(target, source, row_id='row-c')
     row_a = _explicit_history_row(target, source, row_id='row-a')
@@ -701,7 +768,6 @@ def test_custody_apply_transfer_and_terminal_close_happy_path_and_idempotent_rer
 def test_crash_retry_after_ledger_create_idempotent_match_or_conflict_fail_closed(
     clients, monkeypatch, tmp_path, tamper_field
 ):
-    monkeypatch.setattr(repair, 'lever_enabled', lambda name: name == 'bpp_late_erasure_execute')
     reconciler, target, source = clients
     row, _, _, _ = _unproven_receipt_row(target, source, row_id='row-crash')
     _, plan = repair.run_custody_plan(reconciler)
@@ -783,7 +849,6 @@ def test_crash_retry_after_ledger_create_idempotent_match_or_conflict_fail_close
 def test_concurrent_authority_or_receipt_change_inside_transaction_aborts_cleanly(
     clients, monkeypatch, tmp_path, blocker
 ):
-    monkeypatch.setattr(repair, 'lever_enabled', lambda name: name == 'bpp_late_erasure_execute')
     reconciler, target, source = clients
     row, receipt, receipt_path, _ = _unproven_receipt_row(target, source, row_id='row-race')
     _, plan = repair.run_custody_plan(reconciler)
@@ -845,7 +910,6 @@ def test_concurrent_authority_or_receipt_change_inside_transaction_aborts_cleanl
 
 
 def test_approval_expiry_wrong_sha_and_cohort_drift_fail_closed(clients, monkeypatch, tmp_path):
-    monkeypatch.setattr(repair, 'lever_enabled', lambda name: name == 'bpp_late_erasure_execute')
     reconciler, target, source = clients
     row1, _, _, _ = _unproven_receipt_row(target, source, row_id='row-1', segment='seg-1')
     row2 = _explicit_history_row(target, source, row_id='row-2')
@@ -944,30 +1008,6 @@ def test_approval_expiry_wrong_sha_and_cohort_drift_fail_closed(clients, monkeyp
         == 'scope_history_ambiguous'
     )
 
-    # 9. Execution switch flipped off mid-run stops remaining rows cleanly before writing.
-    gate_calls = {'n': 0}
-
-    def flipping_lever(name):
-        if name != 'bpp_late_erasure_execute':
-            return False
-        gate_calls['n'] += 1
-        return gate_calls['n'] <= 1  # Allow preflight check, then close before row 2 write boundary.
-
-    monkeypatch.setattr(repair, 'lever_enabled', flipping_lever)
-    reconciler_gate = _test_reconciler(target, source, NOW)
-    monkeypatch.setattr(
-        reconciler_gate,
-        'at_epoch',
-        lambda path, kind, fields: (reconciler_gate.report.read(kind), source.document(path).get())[1],
-    )
-    summary_gate = repair.run_custody(reconciler_gate, manifest, manifest_sha, approval, approval_sha, apply=True)
-    assert summary_gate['outcomes'] == {'already_applied': 1, 'execution_gate_closed': 1}
-    assert summary_gate['committed_document_updates'] == 0
-    assert (
-        target.collection(repair.COLLECTION).document(row2.id).get().to_dict()['dead_letter_error']
-        == 'scope_history_ambiguous'
-    )
-
 
 def _cli_manifest(tmp_path):
     target, source = DB(), DB()
@@ -991,10 +1031,86 @@ def _approval_comment(payload, *, author_type='member', author_id=None, revision
     }
 
 
+@pytest.mark.parametrize('modify_source_job', [False, True], ids=['frozen', 'source_job_modified'])
+def test_cli_frozen_source_custody_transfer(clients, monkeypatch, capsys, tmp_path, modify_source_job):
+    reconciler, target, source = clients
+    row, _, _, _ = _unproven_receipt_row(target, source)
+    # Build the reviewed plan from the historical-read fixture, as before PITR was disabled.
+    _, plan = repair.run_custody_plan(reconciler)
+    plan['rows'][0].update(
+        action='transfer_custody',
+        custodian='omi-privacy-custody',
+        retention_policy={'policy': 'retain_7y', 'review_after': None},
+        obligations=['retain_audit_record'],
+    )
+    manifest_path = _save_manifest(tmp_path, plan)
+    manifest, manifest_sha = repair.read_custody_manifest(manifest_path)
+    now = datetime.now(timezone.utc)
+    _, payload = _write_approval(
+        tmp_path,
+        manifest,
+        permitted_actions=['transfer_custody'],
+        valid_from=now - timedelta(minutes=5),
+        valid_until=now + timedelta(hours=1),
+    )
+    comment = _approval_comment(payload)
+    monkeypatch.setenv('GCP_AGENT_TIER', 'prod-operator')
+    monkeypatch.setattr(repair.sweeps, 'migration_epoch', lambda: repair.EPOCH)
+    monkeypatch.setattr(repair, 'verify_running_revision', lambda: payload['reviewed_revision'])
+    monkeypatch.setattr(repair, 'authenticated_operator_principal', lambda: payload['operator'])
+    monkeypatch.setattr(repair, 'resolve_approver_member_id', lambda: repair.APPROVER_USER_ID)
+    monkeypatch.setattr(repair, 'multica_json', lambda _args, **_kwargs: [comment])
+    monkeypatch.setattr(
+        repair.firestore,
+        'Client',
+        lambda *, project, database: {repair.TARGET: target, repair.SOURCE: source}[database],
+    )
+    monkeypatch.setattr(repair.rpc_deadline, 'bind_firestore_client', lambda client: client)
+    monkeypatch.setattr(repair.sweeps, '_historical_scope', lambda *_: pytest.fail('frozen source attempted PITR'))
+    args = [
+        '--migration-epoch',
+        '2026-12-05T23:37:00Z',
+        '--source-frozen-no-pitr',
+        '--custody-manifest',
+        str(manifest_path),
+    ]
+
+    assert repair.main([*args, '--dry-run']) == 0
+    dry_run = json.loads(capsys.readouterr().out)
+    assert dry_run['outcomes'] == {'would_transfer_custody': 1}
+    assert dry_run['document_reads_by_kind']['source_receipt'] == 1
+    assert dry_run['document_reads_by_kind']['source_job'] == 1
+    assert dry_run['committed_document_updates'] == dry_run['execution_writes'] == 0
+    assert not target.creates and not target.commits
+
+    if modify_source_job:
+        job = source.rows[JOB_PATH]
+        source.put(JOB_PATH, job.to_dict(), create_time=job.create_time, update_time=NOW)
+    result = repair.main([*args, '--apply', '--approval-comment', comment['id']])
+    output = json.loads(capsys.readouterr().out)
+    assert output['execution_writes'] == 0
+    assert not source.creates and not source.commits
+    if modify_source_job:
+        assert result == 1
+        assert output['status'] == 'failed'
+        assert output['error_type'] == 'FrozenSourceSnapshotUnproven'
+        assert output['committed_document_updates'] == 0
+        assert not target.creates and not target.commits
+        assert row.reference.get().to_dict()['dead_letter_error'] == repair.LANE_CAUSE
+    else:
+        assert result == 0
+        assert output['outcomes'] == {'custody_transferred': 1}
+        assert output['committed_document_updates'] == 2
+        assert row.reference.get().to_dict()['dead_letter_error'] == 'custody_transferred'
+        [(ledger_path, ledger)] = target.creates
+        assert ledger_path == f'{repair.CUSTODY_COLLECTION}/{repair.custody_disposition_id(repair.EPOCH, row.id)}'
+        assert ledger['manifest_sha256'] == manifest_sha
+        assert ledger['source_proof_refs'] == manifest['rows'][0]['source_binding']
+
+
 def test_cli_custody_apply_requires_multica_approval_reference_and_rejects_forged_file(monkeypatch, capsys, tmp_path):
     monkeypatch.setenv('GCP_AGENT_TIER', 'prod-operator')
     monkeypatch.setattr(repair.sweeps, 'migration_epoch', lambda: repair.EPOCH)
-    monkeypatch.setattr(repair, 'lever_enabled', lambda _: True)
     monkeypatch.setattr(repair.firestore, 'Client', lambda **_: pytest.fail('client created before approval check'))
     manifest_file = tmp_path / 'custody.json'
     manifest_file.write_text('{}')
@@ -1044,7 +1160,6 @@ def test_cli_custody_apply_rejects_untrusted_or_mismatched_multica_approval(monk
     )
     monkeypatch.setenv('GCP_AGENT_TIER', 'prod-operator')
     monkeypatch.setattr(repair.sweeps, 'migration_epoch', lambda: repair.EPOCH)
-    monkeypatch.setattr(repair, 'lever_enabled', lambda _: True)
     monkeypatch.setattr(repair, 'verify_running_revision', lambda: 'a' * 40)
     monkeypatch.setattr(
         repair,
@@ -1096,7 +1211,6 @@ def test_cli_latches_closed_when_approval_changes_at_write_boundary(monkeypatch,
 
     monkeypatch.setenv('GCP_AGENT_TIER', 'prod-operator')
     monkeypatch.setattr(repair.sweeps, 'migration_epoch', lambda: repair.EPOCH)
-    monkeypatch.setattr(repair, 'lever_enabled', lambda _: True)
     monkeypatch.setattr(repair, 'verify_running_revision', lambda: 'a' * 40)
     monkeypatch.setattr(
         repair,
@@ -1136,7 +1250,6 @@ def test_cli_latches_closed_when_approval_changes_at_write_boundary(monkeypatch,
 def test_option_b_authorized_reenter_valid_binding_preserves_provenance_and_limits_obligations(
     clients, monkeypatch, tmp_path
 ):
-    monkeypatch.setattr(repair, 'lever_enabled', lambda name: name == 'bpp_late_erasure_execute')
 
     class UnitAuthority:
         def remote(self, operation, *, target):
@@ -1221,7 +1334,6 @@ def test_option_b_authorized_reenter_valid_binding_preserves_provenance_and_limi
 def test_option_b_authorized_reenter_holds_on_unproven_binding_or_expired_approval(
     clients, monkeypatch, tmp_path, failure
 ):
-    monkeypatch.setattr(repair, 'lever_enabled', lambda name: name == 'bpp_late_erasure_execute')
     reconciler, target, source = clients
     uri = 'gs://fixture-bucket/opaque-object' if failure == 'unversioned_uri' else URI
     row, receipt, receipt_path, artifact = _unproven_receipt_row(target, source, row_id='row-opt-b-hold', uri=uri)
@@ -1293,7 +1405,6 @@ def test_option_b_authorized_reenter_holds_on_unproven_binding_or_expired_approv
 
 
 def test_thread_safe_budget_accounting_caps_and_discovery_sentinel(clients, monkeypatch, tmp_path):
-    monkeypatch.setattr(repair, 'lever_enabled', lambda name: name == 'bpp_late_erasure_execute')
     # 1. Thread-safe Report accounting under concurrent workers.
     report = repair.Report()
     with ThreadPoolExecutor(max_workers=16) as pool:

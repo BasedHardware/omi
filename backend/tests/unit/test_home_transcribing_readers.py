@@ -66,9 +66,13 @@ def test_integration_list_uses_presentation_collector(monkeypatch, overdue, gate
     monkeypatch.setenv('HOME_TRANSCRIPTION_PRESENTATION_GATE', gate)
     _install_listing(monkeypatch, {'capture': row})
     monkeypatch.setattr(integration, 'verify_api_key', lambda *a: True)
-    monkeypatch.setattr(integration.apps_db, 'get_app_by_id_db', lambda app_id: {'id': app_id, 'name': 'test'})
+    monkeypatch.setattr(
+        integration.apps_utils, 'get_app_for_execution', lambda app_id, uid, **kw: {'id': app_id, 'name': 'test'}
+    )
     monkeypatch.setattr(integration.redis_db, 'get_enabled_apps', lambda uid: ['app'])
     monkeypatch.setattr(integration.apps_utils, 'app_can_read_conversations', lambda app: True)
+    monkeypatch.setattr(integration.media_disclosure, 'get_firestore_client', MagicMock())
+    monkeypatch.setattr(integration.media_disclosure, 'deleted_ids', lambda *a, **kw: set())
     result = integration.get_conversations_via_integration(
         request=MagicMock(),
         app_id='app',
@@ -94,6 +98,11 @@ def test_integration_list_uses_presentation_collector(monkeypatch, overdue, gate
 
 
 def mcp_store(monkeypatch, row):
+    monkeypatch.setattr(conversations.conversation_markers, 'deleted_ids', lambda uid, ids, **kwargs: set())
+    monkeypatch.setattr(mcp_conversation_pages, 'deleted_ids', lambda uid, ids, **kwargs: set())
+    monkeypatch.setattr(integration.media_disclosure, 'get_firestore_client', MagicMock())
+    monkeypatch.setattr(integration.media_disclosure, 'has_markers', lambda *a, **k: False)
+    monkeypatch.setattr(integration.media_disclosure, 'deleted_ids', lambda *a, **k: set())
     query = MagicMock()
     for name in ('collection', 'document', 'where', 'order_by', 'select', 'limit', 'offset', 'start_after'):
         getattr(query, name).return_value = query
@@ -129,9 +138,12 @@ def test_hosted_mcp_projects_pending_and_overdue_captures(monkeypatch, overdue, 
     row = capture(overdue)
     monkeypatch.setenv('HOME_TRANSCRIPTION_PRESENTATION_GATE', gate)
     query = mcp_store(monkeypatch, row)
-    monkeypatch.setattr(tools, 'local_date_window', lambda *a: (None, None, timezone.utc))
+    monkeypatch.setattr(tools, 'local_date_window', lambda *a, **k: (None, None, timezone.utc))
     if surface in ('list', 'offset'):
-        result = tools.get_conversations('u', {'limit': 2, 'offset': 1 if surface == 'offset' else 0})
+        # This store ignores Firestore offset, so the offset surface lists hidden rows too: the
+        # Home filter otherwise counts the offset in listed rows and would skip the only card.
+        offset = {'offset': 1, 'include_hidden': True} if surface == 'offset' else {}
+        result = tools.get_conversations('u', {'limit': 2, **offset})
         wire = result['conversations'][0]
         fields = query.select.call_args.args[0]
     elif surface == 'detail':
@@ -163,7 +175,7 @@ def test_hosted_mcp_heals_old_deadline_using_loaded_row(monkeypatch, surface):
     now = datetime.now(timezone.utc)
     row.update(finished_at=now - timedelta(hours=3), home_transcription_deadline_at=now - timedelta(hours=1))
     query = mcp_store(monkeypatch, row)
-    monkeypatch.setattr(tools, 'local_date_window', lambda *a: (None, None, timezone.utc))
+    monkeypatch.setattr(tools, 'local_date_window', lambda *a, **k: (None, None, timezone.utc))
     if surface == 'list':
         wire = tools.get_conversations('u', {'limit': 2})['conversations'][0]
         assert query.stream.call_count == 1

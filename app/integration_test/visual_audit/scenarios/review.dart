@@ -1,14 +1,17 @@
 // Review: the few questions Omi asks (Home entry card, Review page, the shared detail sheet for
 // every kind), Recent Changes with Undo, person / organization / project pages, the entity chips
 // and inline question on a conversation, and Tasks grouped by project. Synthetic data only.
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:provider/provider.dart';
 
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/http/api/users.dart';
+import 'package:omi/backend/http/api/task_projects.dart';
 import 'package:omi/backend/schema/dream_report.dart';
 import 'package:omi/backend/schema/review.dart';
 import 'package:omi/backend/schema/schema.dart';
@@ -737,8 +740,19 @@ final reviewScenarios = <AuditScenario>[
     state: 'Six open tasks: three in Paraform pilot, two in Hiring, one with no project',
     run: (a) async {
       final review = await _loadedReview(a);
-      await a.tester.runAsync(review.loadProjects);
       final actionItems = ActionItemsProvider(
+        projectsApi: TaskProjectsApi(send: (request) async {
+          if (Uri.parse(request.url).path != '/v1/entities') return http.Response('', 404);
+          return http.Response(
+              jsonEncode({
+                'entities': [
+                  for (final project in [_pilot, _hiring])
+                    {'entity_id': project.entityId, 'type': 'project', 'name': project.name}
+                ]
+              }),
+              200,
+              headers: {'content-type': 'application/json'});
+        }),
         getActionItems: ({
           int limit = 100,
           int offset = 0,

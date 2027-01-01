@@ -7,7 +7,7 @@ hashed generation survives recursive account wipes and contains no content.
 from __future__ import annotations
 
 from collections import OrderedDict, deque
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import datetime
 import hashlib
 import threading
@@ -27,6 +27,7 @@ from database.batch_account_authority_schema import (
     recording_policy_denies,
 )
 from database.batch_privacy_attempt import SCHEMA_FIELD, TOKEN_FIELD, TOKEN_SCHEMA, current_attempt, token_version
+from database.batch_go_privacy import push_owner_privacy
 from database import privacy_check_metrics as metrics
 from database import batch_privacy_cert as cert_module
 from database import batch_privacy_owner_cache as cert_storage
@@ -80,8 +81,12 @@ STRUCTURAL_REASONS = frozenset(
 class BatchPrivacyBlocked(RuntimeError):
     """A deleted, migrating or E2EE owner/source cannot accept server results."""
 
-    def __init__(self, *args, conversation_id: str | None = None):
+    account_sync_disabled = False
+
+    def __init__(self, *args, conversation_id: str | None = None, passing: bool = False):
         super().__init__(*args)
+        # The state ends by itself (a protection change under way), so an upload may ask again later.
+        self.passing = passing
         # Internal re-planning hint only; never include identifiers in the message.
         self.conversation_id = conversation_id
 
@@ -98,6 +103,11 @@ def privacy_owner_key(uid: str) -> str:
     if not uid or '/' in uid or len(uid.encode()) > 256:
         raise ValueError('bounded owner document ID required')
     return hashlib.sha256(uid.encode()).hexdigest()
+
+
+def _owner_refused(privacy: dict) -> bool:
+    # A Go deletion sets ``purging`` too; only a protection purge reopens the account.
+    return any(privacy.get(field) for field in ('blocked', 'go_deleting', 'go_user_refused', 'go_deletion_refused'))
 
 
 def _assert_active_account(marker) -> None:
@@ -164,6 +174,7 @@ def assert_batch_write_allowed(
     verified_out: set | None = None,
     live_version_out: list | None = None,
     cert_site: str | None = None,
+    live: bool = False,
 ) -> int:
     """Measure the authorizing decision; shadow always runs after live authority.
 
@@ -182,6 +193,7 @@ def assert_batch_write_allowed(
     distinct-document budget across several checks without an export.
     ``live_version_out`` receives the token revision only after a successful
     live walk that issued its reads without the negative cache.
+    ``live`` keeps every memo out of the decision.
     """
     metrics.called('batch')
     # SCA-3508 (c'): the shared owner certificate (BPP_CERT_MODE off|shadow|on).
@@ -227,13 +239,15 @@ def assert_batch_write_allowed(
     # never serve a decision the comparison cohort has not validated.
     shadow = lever_enabled('privacy_checks_shadow', uid) and not negative_shadow
     enforce = (
-        (
+        not live
+        and (
             cert is not None
             or lever_enabled('bpp_generation_memo', uid)
             or (lever_enabled('bpp_owner_memo', uid) and lever_enabled('bpp_owner_memo_enforce', uid))
         )
         and not shadow
         and not negative_shadow
+        and not negative_cache.memo_stopped()
     )
     # Materialize once when comparing, including one-shot source generators.
     ids = tuple(conversation_ids) if shadow else conversation_ids
@@ -292,8 +306,8 @@ def assert_batch_write_allowed(
                 else:
                     candidate = 'allow'
                 metrics.decision('batch', candidate)
-            metrics.compare(
-                'batch', reason, candidate, live_evidence=live_evidence, candidate_evidence=candidate_evidence
+            negative_cache.compare_decision(
+                client, 'batch', reason, candidate, live_evidence=live_evidence, candidate_evidence=candidate_evidence
             )
             metrics.owner_comparison(
                 comparison_shape, 'match' if reason == candidate else 'mismatch', candidate_evidence.source
@@ -594,7 +608,7 @@ def _assert_batch_write_allowed_memo(
                     issued_at=cert_module.earliest_read_seconds([snapshot, *walk_out['read_times']]),
                     epoch=epoch,
                 )
-        if eligible:
+        if eligible and not walk_out.get('negative_hit'):
             if idset_on:
                 if attempt is not None:
                     attempt.put(key, version, generation)
@@ -718,24 +732,23 @@ def _owner_decision(
     if new_ids:
         negative_on = lever_enabled('privacy_negative_lookup_cache', uid) and snapshots is None
         negative_shadow = negative_on and lever_enabled('privacy_checks_shadow', uid)
-        negative_started = negative_cache.LOOKUPS.clock() if negative_on else None
 
         def live_read(reference):
             return metrics.read_snapshot('batch', reference, transaction=transaction, read_budget=read_budget)
 
-        def read(reference, collection=None):
-            if negative_on and collection is not None:
-                return negative_cache.read(
-                    client,
-                    uid,
-                    reference,
-                    collection,
-                    version,
-                    live_read,
-                    shadow=negative_shadow,
-                    started=negative_started,
-                )
-            return live_read(reference)
+        def account_opted_out() -> bool:
+            # The certified default folds null and zero into False. Only a potentially
+            # reversible refusal needs the exact setting from this transaction.
+            owner = live_read(client.collection('users').document(uid))
+            data = owner.to_dict() or {}
+            return owner.exists and not data_protection_denies(data) and data.get('private_cloud_sync_enabled') is False
+
+        lookup = (
+            negative_cache.LookupWalk(client, uid, version, live_read, shadow=negative_shadow) if negative_on else None
+        )
+
+        def read(reference, collection):
+            return lookup.read(reference, collection) if lookup else live_read(reference)
 
         try:
             metrics.census_walk(len(new_ids), partial=True)
@@ -747,6 +760,7 @@ def _owner_decision(
                 user_sync_enabled,
                 snapshots,
                 read,
+                account_opted_out=account_opted_out,
                 verified_out=verified_out,
                 live_conversations_out=live_conversations_out,
             )
@@ -758,7 +772,7 @@ def _owner_decision(
             PROCESS_OWNERS.forget(owner_key)
             raise
         grown = certified | new_ids
-        if len(grown) <= OWNER_ID_CAP:
+        if len(grown) <= OWNER_ID_CAP and not (lookup and lookup.used):
             # The union grows, but the bound stays with the original walk.
             entry = (version, generation, grown, user_sync_enabled, started)
             if attempt is not None:
@@ -831,7 +845,7 @@ def _assert_batch_write_allowed_live(
         return snapshot
 
     try:
-        return _live_walk(
+        return live_walk(
             client,
             transaction,
             uid,
@@ -854,7 +868,7 @@ def _assert_batch_write_allowed_live(
             walk_out['read_times'] = read
 
 
-def _live_walk(
+def live_walk(
     client,
     transaction,
     uid,
@@ -877,7 +891,6 @@ def _live_walk(
     # the older TTL cache's Firestore kill doc or involve Redis in this path.
     negative_on = lever_enabled('privacy_negative_lookup_cache', uid) and transaction is not None and snapshots is None
     negative_shadow = negative_on and lever_enabled('privacy_checks_shadow', uid)
-    started = negative_cache.LOOKUPS.clock() if negative_on else None
     if walk_out is not None:
         # A negative-cache lookup is not a live read: such a walk never mints a certificate.
         walk_out['negative'] = negative_on
@@ -886,18 +899,19 @@ def _live_walk(
         privacy_snapshot = live_read(client.collection(PRIVACY_COLLECTION).document(key), token=True)
     version = token_version(privacy_snapshot) if negative_on else None
 
-    def read(reference, collection=None):
-        if negative_on and collection is not None:
-            return negative_cache.read(
-                client, uid, reference, collection, version, live_read, shadow=negative_shadow, started=started
-            )
-        return live_read(reference)
+    lookup = negative_cache.LookupWalk(client, uid, version, live_read, shadow=negative_shadow) if negative_on else None
+
+    def read(reference, collection):
+        return lookup.read(reference, collection) if lookup else live_read(reference)
 
     # Legacy marker writers can commit without rotating the memo token.
     # Enroll the marker itself in this transaction's conflict set.
     if deletion_snapshot is None:
         deletion_snapshot = live_read(client.collection('account_deletions').document(uid))
     _assert_active_account(deletion_snapshot)
+    # On a certificate/memo miss the account policy must be read in this
+    # transaction. A standalone read cannot establish that this policy was
+    # observed at the same authority version as the token and deletion marker.
     user = client.collection('users').document(uid)
     snapshot = live_read(user)
     data = snapshot.to_dict() or {}
@@ -910,7 +924,8 @@ def _live_walk(
     if live_user_out is not None:
         live_user_out.append(snapshot)
     if data_protection_denies(data):
-        raise BatchPrivacyBlocked('data_protection_changed')
+        level_only = {key: value for key, value in data.items() if key != 'migration_status'}
+        raise BatchPrivacyBlocked('data_protection_changed', passing=not data_protection_denies(level_only))
     if privacy_snapshot is None:
         privacy_snapshot = live_read(client.collection(PRIVACY_COLLECTION).document(key), token=True)
     observe_authority_read(privacy_snapshot)
@@ -921,7 +936,9 @@ def _live_walk(
         or privacy.get('purging')
         or (expected_generation is not None and expected_generation != generation)
     ):
-        raise BatchPrivacyBlocked('privacy_generation_changed')
+        raise BatchPrivacyBlocked(
+            'privacy_generation_changed', passing=bool(privacy.get('purging')) and not _owner_refused(privacy)
+        )
     # Merge donors converge on shared redirect targets, so charge the budget per
     # distinct document. A walk that reaches a document an earlier walk already
     # passed stops there; cycle detection stays per source and every source is
@@ -938,7 +955,11 @@ def _live_walk(
         walk_out=walk_out,
         verified_out=verified_out,
         live_conversations_out=live_conversations_out,
+        account_opted_out=lambda: data.get('private_cloud_sync_enabled') is False,
     )
+    if walk_out is not None and lookup and lookup.used:
+        # A hint must not become a memo that can outlive a guard trip.
+        walk_out['negative_hit'] = True
     if live_version_out is not None and not negative_on:
         version = token_version(privacy_snapshot)
         if version is not None:
@@ -954,6 +975,8 @@ def _verify_conversation_ids(
     user_sync_enabled: bool,
     snapshots: dict | None,
     read,
+    *,
+    account_opted_out: Callable[[], bool],
     walk_out: dict | None = None,
     verified_out: set | None = None,
     live_conversations_out: dict[str, DocumentSnapshot] | None = None,
@@ -1005,7 +1028,15 @@ def _verify_conversation_ids(
             if live_conversations_out is not None:
                 live_conversations_out[conversation_id] = conversation
             if recording_policy_denies(row, user_sync_enabled):
-                raise BatchPrivacyBlocked('recording_privacy_changed')
+                error = BatchPrivacyBlocked('recording_privacy_changed', conversation_id=conversation_id)
+                error.account_sync_disabled = (
+                    not user_sync_enabled
+                    and not redirected
+                    and row.get('private_cloud_sync_enabled') is True
+                    and not any(row.get(k) for k in ('deleted', 'discarded', 'uses_custom_stt', 'sync_merged_into'))
+                    and account_opted_out()
+                )
+                raise error
             if redirected and not conversation.exists:
                 raise BatchPrivacyBlocked('conversation_redirect_missing')
             if not row.get('deleted'):
@@ -1137,17 +1168,21 @@ def begin_privacy_purge(client: Any, uid: str, *, blocked: bool) -> tuple[int, d
     """Return the new generation and the committed revision of its authority document."""
     from google.cloud import firestore
 
-    reference = client.collection(PRIVACY_COLLECTION).document(privacy_owner_key(uid))
+    key = privacy_owner_key(uid)
+    reference = client.collection(PRIVACY_COLLECTION).document(key)
 
     @firestore.transactional
     def advance(transaction):
         previous = reference.get(transaction=transaction).to_dict() or {}
         patch = privacy_purge_patch(previous, blocked=blocked)
-        transaction.set(reference, patch, merge=True)
+        transaction.set(
+            reference, {**patch, 'go_revision': firestore.SERVER_TIMESTAMP, 'go_owner_key': key}, merge=True
+        )
         return patch['generation']
 
     transaction = client.transaction()
     generation = advance(transaction)
+    push_owner_privacy(client, uid)
     return generation, transaction.write_results[0].update_time
 
 
@@ -1161,7 +1196,11 @@ def finish_privacy_purge(client: Any, uid: str, generation: int, *, opened_at_ve
         # The write precondition certifies the exact authority that opened the
         # purge. If any writer moved it, verify the generation transactionally.
         try:
-            reference.update({'purging': False}, option=client.write_option(last_update_time=opened_at_version))
+            reference.update(
+                {'purging': False, 'go_revision': firestore.SERVER_TIMESTAMP},
+                option=client.write_option(last_update_time=opened_at_version),
+            )
+            push_owner_privacy(client, uid)
             return
         except (FailedPrecondition, NotFound):
             pass
@@ -1170,9 +1209,10 @@ def finish_privacy_purge(client: Any, uid: str, generation: int, *, opened_at_ve
     def finish(transaction):
         previous = reference.get(transaction=transaction).to_dict() or {}
         if previous.get('generation') == generation:
-            transaction.update(reference, {'purging': False})
+            transaction.update(reference, {'purging': False, 'go_revision': firestore.SERVER_TIMESTAMP})
 
     finish(client.transaction())
+    push_owner_privacy(client, uid)
 
 
 def erased_predecessors(

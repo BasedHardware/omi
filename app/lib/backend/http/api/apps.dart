@@ -92,10 +92,10 @@ Future<({List<App> apps, Map<String, dynamic> pagination, Map<String, dynamic>? 
 }) async {
   final url = '${Env.apiBaseUrl}v2/apps?category=$category&offset=$offset&limit=$limit&include_reviews=$includeReviews';
   final response = await makeApiCall(url: url, headers: {}, body: '', method: 'GET');
+  if (response == null || response.statusCode != 200 || response.body.isEmpty) {
+    throw Exception('Failed to load apps');
+  }
   try {
-    if (response == null || response.statusCode != 200 || response.body.isEmpty) {
-      return (apps: <App>[], pagination: {'total': 0, 'count': 0, 'offset': offset, 'limit': limit}, category: null);
-    }
     final data = wire.GeneratedAppCatalogResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
     final apps = (data.data ?? const <wire.GeneratedAppCatalogItem>[])
         .map(App.fromGeneratedCatalogItem)
@@ -107,7 +107,7 @@ Future<({List<App> apps, Map<String, dynamic> pagination, Map<String, dynamic>? 
   } catch (e, stackTrace) {
     Logger.debug(e.toString());
     PlatformManager.instance.crashReporter.reportCrash(e, stackTrace);
-    return (apps: <App>[], pagination: {'total': 0, 'count': 0, 'offset': offset, 'limit': limit}, category: null);
+    rethrow;
   }
 }
 
@@ -115,10 +115,10 @@ Future<({List<Map<String, dynamic>> groups, Map<String, dynamic>? capability, in
     retrieveCapabilityAppsGroupedByCategory({required String capability, bool includeReviews = true}) async {
   final url = '${Env.apiBaseUrl}v2/apps/capability/$capability/grouped?include_reviews=$includeReviews';
   final response = await makeApiCall(url: url, headers: {}, body: '', method: 'GET');
+  if (response == null || response.statusCode != 200 || response.body.isEmpty) {
+    throw Exception('Failed to load apps');
+  }
   try {
-    if (response == null || response.statusCode != 200 || response.body.isEmpty) {
-      return (groups: <Map<String, dynamic>>[], capability: null, totalApps: 0);
-    }
     final data = wire.GeneratedAppCatalogResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
     final List<Map<String, dynamic>> parsed = [];
     for (final group in data.groups ?? const <wire.GeneratedAppCatalogGroup>[]) {
@@ -135,7 +135,7 @@ Future<({List<Map<String, dynamic>> groups, Map<String, dynamic>? capability, in
   } catch (e, stackTrace) {
     Logger.debug(e.toString());
     PlatformManager.instance.crashReporter.reportCrash(e, stackTrace);
-    return (groups: <Map<String, dynamic>>[], capability: null, totalApps: 0);
+    rethrow;
   }
 }
 
@@ -164,11 +164,11 @@ Future<({List<App> apps, Map<String, dynamic> pagination, Map<String, dynamic>? 
 
   final url = '${Env.apiBaseUrl}v2/apps/search?${params.join('&')}';
   final response = await makeApiCall(url: url, headers: {}, body: '', method: 'GET');
+  if (response == null || response.statusCode != 200 || response.body.isEmpty) {
+    throw Exception('Failed to search apps');
+  }
 
   try {
-    if (response == null || response.statusCode != 200 || response.body.isEmpty) {
-      return (apps: <App>[], pagination: {'total': 0, 'count': 0, 'offset': offset, 'limit': limit}, filters: null);
-    }
     final data = wire.GeneratedAppSearchResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
     final apps = (data.data ?? const <wire.GeneratedAppCatalogItem>[])
         .map(App.fromGeneratedCatalogItem)
@@ -180,7 +180,7 @@ Future<({List<App> apps, Map<String, dynamic> pagination, Map<String, dynamic>? 
   } catch (e, stackTrace) {
     Logger.debug(e.toString());
     PlatformManager.instance.crashReporter.reportCrash(e, stackTrace);
-    return (apps: <App>[], pagination: {'total': 0, 'count': 0, 'offset': offset, 'limit': limit}, filters: null);
+    rethrow;
   }
 }
 
@@ -213,16 +213,13 @@ Future<List<App>> retrievePopularApps() async {
       var apps = (jsonDecode(response.body) as List<dynamic>)
           .map((item) => App.fromGenerated(wire.GeneratedAppBaseModel.fromJson(item as Map<String, dynamic>)))
           .toList();
-      apps = apps.where((p) => !p.deleted).toList();
-      SharedPreferencesUtil().appsList = apps;
-      return apps;
+      return apps.where((p) => !p.deleted).toList();
     } catch (e, stackTrace) {
       Logger.debug(e.toString());
       PlatformManager.instance.crashReporter.reportCrash(e, stackTrace);
-      return SharedPreferencesUtil().appsList;
     }
   }
-  return SharedPreferencesUtil().appsList;
+  return [];
 }
 
 Future<List<String>> getEnabledAppsServer() async {
@@ -245,8 +242,9 @@ Future<List<String>> getEnabledAppsServer() async {
 /// whole point of the call — it names the URL to fix — so it is returned
 /// rather than collapsed into a bool.
 Future<(bool, String)> reEnableAppServer(String appId) async {
+  final http.Response response;
   try {
-    var response = await makeMultipartApiCall(
+    response = await makeMultipartApiCall(
       url: '${Env.apiBaseUrl}v1/apps/$appId',
       files: [],
       fileFieldName: 'file',
@@ -255,6 +253,11 @@ Future<(bool, String)> reEnableAppServer(String appId) async {
       },
       method: 'PATCH',
     );
+  } catch (_) {
+    // The shared transport already reports unexpected failures before rethrowing.
+    return (false, '');
+  }
+  try {
     if (response.statusCode == 200) {
       return (true, '');
     }
@@ -265,7 +268,7 @@ Future<(bool, String)> reEnableAppServer(String appId) async {
     }
     return (false, '');
   } catch (e, stackTrace) {
-    Logger.debug('An error occurred reEnableAppServer: $e');
+    Logger.debug('An error occurred reEnableAppServer: ${e.runtimeType}');
     PlatformManager.instance.crashReporter.reportCrash(e, stackTrace);
     return (false, '');
   }
@@ -274,11 +277,11 @@ Future<(bool, String)> reEnableAppServer(String appId) async {
 /// Returns whether the install succeeded, plus the backend's reason when it did
 /// not. The reason was previously dropped, so a disabled app was indistinguishable
 /// from an incomplete setup and the caller sent the user to setup instructions.
-Future<(bool, String)> enableAppServer(String appId) async {
+Future<(bool, String)> enableAppServer(String appId, {String? accessReview}) async {
   try {
     var response = await makeApiCall(
       url: '${Env.apiBaseUrl}v1/apps/enable?app_id=$appId',
-      headers: {},
+      headers: {if (accessReview != null) 'X-App-Access-Review': accessReview},
       method: 'POST',
       body: '',
     );
@@ -536,9 +539,41 @@ Future<List<AppCapability>> getAppCapabilitiesServer() async {
   }
 }
 
-Future changeAppVisibilityServer(String appId, bool makePublic) async {
+/// The owner's personas that Omi builds from their data, or null when they did not load.
+Future<List<wire.GeneratedPersonaSources>?> getPersonaSources() async {
+  final response = await makeApiCall(
+    url: '${Env.apiBaseUrl}v1/apps/persona-sources',
+    headers: {},
+    body: '',
+    method: 'GET',
+  );
+  if (response == null || response.statusCode != 200) return null;
+  try {
+    return (jsonDecode(response.body) as List<dynamic>)
+        .map((item) => wire.GeneratedPersonaSources.fromJson(item as Map<String, dynamic>))
+        .toList();
+  } catch (e, stackTrace) {
+    Logger.debug(e.toString());
+    PlatformManager.instance.crashReporter.reportCrash(e, stackTrace);
+    return null;
+  }
+}
+
+Future<bool> setPersonaSources(String appId, String privateSources) async {
+  final response = await makeApiCall(
+    url: '${Env.apiBaseUrl}v1/apps/$appId/persona-sources',
+    headers: {'Content-Type': 'application/json'},
+    body: jsonEncode(wire.GeneratedPersonaSourcesUpdate(privateSources: privateSources).toJson()),
+    method: 'PUT',
+  );
+  return response?.statusCode == 200;
+}
+
+/// [privateSources] is the owner's answer when this makes a persona public.
+Future changeAppVisibilityServer(String appId, bool makePublic, {String? privateSources}) async {
+  final sources = privateSources == null ? '' : '&private_sources=$privateSources';
   var response = await makeApiCall(
-    url: '${Env.apiBaseUrl}v1/apps/$appId/change-visibility?private=${!makePublic}',
+    url: '${Env.apiBaseUrl}v1/apps/$appId/change-visibility?private=${!makePublic}$sources',
     headers: {},
     body: '',
     method: 'PATCH',
@@ -592,6 +627,7 @@ Future<Map<String, dynamic>?> getAppDetailsServer(String appId) async {
     Logger.debug('getAppDetailsServer: ${response.statusCode}');
     final data = jsonDecode(response.body) as Map<String, dynamic>;
     wire.GeneratedApp.fromJson(data);
+    data['access_review'] = response.headers['x-app-access-review'];
     return data;
   } catch (e, stackTrace) {
     Logger.debug('getAppDetailsServer decode failed: ${e.runtimeType}');
@@ -736,10 +772,12 @@ Future<String?> generateAppIcon(String name, String description, String category
 }
 
 // API Keys
+
+/// Throws when the keys could not be read, which is not the same as having none.
 Future<List<AppApiKey>> listApiKeysServer(String appId) async {
   var response = await makeApiCall(url: '${Env.apiBaseUrl}v1/apps/$appId/keys', headers: {}, body: '', method: 'GET');
+  if (response == null || response.statusCode != 200) throw Exception('Failed to load API keys');
   try {
-    if (response == null || response.statusCode != 200) return [];
     // The key schema carries an optional `secret`; never echo the body into logs.
     Logger.debug('listApiKeysServer: ${response.statusCode}');
     return (jsonDecode(response.body) as List)
@@ -749,7 +787,7 @@ Future<List<AppApiKey>> listApiKeysServer(String appId) async {
   } catch (e, stackTrace) {
     Logger.debug(e.toString());
     PlatformManager.instance.crashReporter.reportCrash(e, stackTrace);
-    return [];
+    rethrow;
   }
 }
 

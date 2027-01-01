@@ -436,7 +436,7 @@ def test_redrive_result_reconciles_without_repeating_paid_call(setup, monkeypatc
     with pytest.raises(RuntimeError):
         redrive_one(*args, **kwargs)
     assert redrive_one(*args, **kwargs) == 'running_held'
-    artifacts.find_recovery_result.return_value = 'gs://synthetic/reconciled'
+    artifacts.recover_result.return_value = ('gs://synthetic/reconciled', artifacts.load_result.return_value)
     assert redrive_one(*args, **kwargs) == 'reconciled'
     soniox.assert_called_once()
     modulate.assert_not_called()

@@ -55,18 +55,23 @@ def origin(series, period):
 
 class HistoryTest(unittest.TestCase):
     def test_window_reaches_back_to_open_week_and_month(self):
-        stored = dict(window_start=epoch("2026-11-18"), cutoff=epoch("2026-12-05") + 17 * 3600)
+        stored = dict(window_start=epoch("2025-11-18"), cutoff=epoch("2025-12-05") + 17 * 3600)
         for today, days, previous, expected in [
-            ("2026-12-05", 7, None, "2026-11-28"),
-            ("2026-12-05", 17, None, "2026-11-18"),
-            # Seven days back is the stored cutoff's day; its week began in November.
-            ("2026-12-12", 7, stored, "2026-11-30"),
+            ("2025-12-05", 7, None, "2025-11-28"),
+            ("2025-12-05", 17, None, "2025-11-18"),
+            # Seven days back is the stored cutoff's day; its week began on Monday Dec 1.
+            ("2025-12-12", 7, stored, "2025-12-01"),
             # The stored cutoff's day comes first when the refresh is late.
-            ("2026-12-20", 7, stored, "2026-11-30"),
-            ("2026-12-12", 30, stored, "2026-11-12"),
-            ("2026-12-22", 7, {**stored, "cutoff": epoch("2026-12-20") + 3600}, "2026-12-01"),
+            ("2025-12-20", 7, stored, "2025-12-01"),
+            ("2025-12-12", 30, stored, "2025-11-12"),
+            ("2025-12-22", 7, {**stored, "cutoff": epoch("2025-12-20") + 3600}, "2025-12-01"),
             # A stored history never grows backwards by itself.
-            ("2026-12-06", 2, {**stored, "history_start": epoch("2026-12-03")}, "2026-12-03"),
+            ("2025-12-06", 2, {**stored, "history_start": epoch("2025-12-03")}, "2025-12-03"),
+            # Post-cutover refreshes clamp at 2026-12-06 even when stored history ended on 2026-12-05.
+            ("2026-12-08", 7, dict(window_start=epoch("2026-11-18"), cutoff=epoch("2026-12-05") + 17 * 3600), "2026-12-06"),
+            ("2026-12-12", 7, dict(window_start=epoch("2026-11-18"), cutoff=epoch("2026-12-05") + 17 * 3600), "2026-12-06"),
+            ("2026-12-22", 7, dict(window_start=epoch("2026-11-18"), cutoff=epoch("2026-12-20") + 3600), "2026-12-06"),
+            ("2027-01-22", 7, dict(window_start=epoch("2026-11-18"), cutoff=epoch("2027-01-20") + 3600), "2027-01-01"),
         ]:
             with self.subTest(today=today, days=days):
                 self.assertEqual(window_start(midnight(today), days, previous), epoch(expected))
@@ -102,11 +107,32 @@ class HistoryTest(unittest.TestCase):
             "2026-12-19T09:00",
             "third",
         )
-        self.assertEqual(again[0]["window_start"], epoch("2026-12-01"))
+        # Stored history already extends past the 2026-12-06 omi-uc1 cutover floor, so refreshes clamp there
+        # instead of re-reading Dec 1-5 from omi-uc1 and keep the stored pre-cutover December month row.
+        self.assertEqual(again[0]["window_start"], epoch("2026-12-06"))
         series, _ = merge(series, latency, *again)
-        self.assertEqual(origin(series, "month"), {"2026-11-01": "old", "2026-12-01": "third"})
+        self.assertEqual(origin(series, "month"), {"2026-11-01": "old", "2026-12-01": "new"})
         self.assertEqual(origin(series, "week")["2026-11-30"], "new")
+        self.assertEqual(origin(series, "week")["2026-12-07"], "third")
+        self.assertEqual(origin(series, "day")["2026-12-05"], "new")
+        self.assertEqual(origin(series, "day")["2026-12-06"], "third")
         self.assertEqual(len(origin(series, "day")), 32)
+
+    def test_first_post_cutover_refresh_keeps_dec1_to_dec5_and_merges_dec6_onward(self):
+        old = run("2026-11-18", "2026-12-05T17:00", "old")
+        first_start = window_start(midnight("2026-12-08"), 7, old[0])
+        self.assertEqual(first_start, epoch("2026-12-06"))
+        first_post = run("2026-12-06", "2026-12-08T10:00", "post")
+        series, latency = merge(*old, *first_post)
+        days = origin(series, "day")
+        self.assertEqual(days["2026-12-05"], "old")
+        self.assertEqual(days["2026-12-06"], "post")
+        self.assertEqual(origin(series, "week")["2026-11-30"], "old")
+        self.assertEqual(origin(series, "month")["2026-12-01"], "old")
+        # A multi-day gap before the cutover (ending Dec 4) is still rejected.
+        stale = run("2026-11-18", "2026-12-04T17:00", "stale")
+        with self.assertRaisesRegex(ValueError, "after the stored history ends"):
+            merge(*stale, *first_post)
 
     def test_refuses_windows_that_would_leave_a_gap_or_a_partial_period(self):
         old = run("2026-11-18", "2026-12-05T17:00", "old")

@@ -34,7 +34,12 @@ class AppLocalizationsFi extends AppLocalizations {
   String get deleteConversationTitle => 'Poista keskustelu?';
 
   @override
-  String get deleteConversationMessage => 'Tämä poistaa myös liittyvät muistot, tehtävät ja äänitiedostot.';
+  String get conversationDeleteCloudWarning =>
+      'Pilvikopiot poistetaan tililtäsi ja kaikilta synkronoiduilta laitteilta. Poisto on pysyvä, kun kumoamisaika päättyy.';
+
+  @override
+  String get deleteConversationMessage =>
+      'Myös keskustelun tehtävät, äänitteet ja muistot poistetaan. Itse kirjoittamasi tai muokkaamasi muistot säilyvät.';
 
   @override
   String get confirm => 'Vahvista';
@@ -290,7 +295,7 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'Tämä yhdistää $count keskustelua yhdeksi. Kaikki sisältö yhdistetään ja luodaan uudelleen.';
+    return 'Tämä yhdistää $count keskustelua yhdeksi. Alkuperäiset keskustelut poistetaan, eikä niitä voi palauttaa.';
   }
 
   @override
@@ -475,7 +480,7 @@ class AppLocalizationsFi extends AppLocalizations {
   String get integrations => 'Integraatiot';
 
   @override
-  String get feedbackBug => 'Palaute / Virhe';
+  String get suggestFeature => 'Ehdota ominaisuutta';
 
   @override
   String get helpCenter => 'Ohjekeskus';
@@ -578,6 +583,35 @@ class AppLocalizationsFi extends AppLocalizations {
   @override
   String get unpairDialogMessage =>
       'Tämä purkaa laiteparin, jotta se voidaan yhdistää toiseen puhelimeen. Sinun on siirryttävä kohtaan Asetukset > Bluetooth ja unohdettava laite prosessin viimeistelemiseksi.';
+
+  @override
+  String get deviceLastKnownLocation => 'Viimeksi tunnettu sijainti';
+
+  @override
+  String get deviceApproximateLocation => 'Arvioitu viimeisin sijainti';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'Nähty viimeksi $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'Nähty viimeksi juuri nyt';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'Sijainti tallennettu $when, ennen yhteyden katkeamista';
+  }
+
+  @override
+  String get openInMaps => 'Avaa Kartoissa';
+
+  @override
+  String get deviceSaveLastLocation => 'Tallenna viimeisin sijainti';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'Salli sijainnin käyttö, jotta näet seuraavan kerran, missä laitteesi yhteys katkeaa.';
 
   @override
   String get deviceNotConnected => 'Laitetta ei ole yhdistetty';
@@ -956,16 +990,6 @@ class AppLocalizationsFi extends AppLocalizations {
   }
 
   @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '$used/$limit sanaa käytetty tässä kuussa';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '$used/$limit näkemystä saavutettu tässä kuussa';
-  }
-
-  @override
   String get visibility => 'Näkyvyys';
 
   @override
@@ -978,10 +1002,11 @@ class AppLocalizationsFi extends AppLocalizations {
   String get showShortConversationsDesc => 'Näytä kynnysarvoa lyhyemmät keskustelut';
 
   @override
-  String get showDiscardedConversations => 'Näytä hylätyt keskustelut';
+  String get showDiscardedConversations => 'Näytä suodatetut keskustelut';
 
   @override
-  String get showDiscardedConversationsDesc => 'Sisällytä hylätyksi merkityt keskustelut';
+  String get showDiscardedConversationsDesc =>
+      'Sisällytä etusivulle suodatetut keskustelut ja taustamelua sisältävät keskustelut';
 
   @override
   String get shortConversationThreshold => 'Lyhyen keskustelun kynnysarvo';
@@ -1544,7 +1569,7 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get storedLocallyNeverShared =>
-      'Tallennettu tähän puhelimeen. Lähetetään vain transkriptiopalvelun tarjoajalle.';
+      'API-avain tallennetaan tähän puhelimeen ja lähetetään litterointipalvelusi tarjoajalle.';
 
   @override
   String get host => 'Isäntä';
@@ -3240,6 +3265,9 @@ class AppLocalizationsFi extends AppLocalizations {
   String get public => 'Julkinen';
 
   @override
+  String get transcriptEditLimitReached => 'Tämän litteroinnin muokkausraja on täynnä. Muutostasi ei tallennettu.';
+
+  @override
   String get failedToSaveCheckConnection => 'Tallennus epäonnistui. Tarkista yhteytesi.';
 
   @override
@@ -4587,9 +4615,6 @@ class AppLocalizationsFi extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'Ei määritettyä tietojen käyttöoikeutta.';
 
   @override
-  String get basicPlanDescription => '300 premium-minuuttia + rajoittamaton laitteella';
-
-  @override
   String get minutes => 'minuuttia';
 
   @override
@@ -5856,10 +5881,6 @@ class AppLocalizationsFi extends AppLocalizations {
   String get cloudProvider => 'Pilvipalveluntarjoaja';
 
   @override
-  String get premiumMinutesInfo =>
-      '300 premium-minuuttia kuukaudessa. Valitse ”Laitteella” rajattomaan ilmaiseen litterointiin.';
-
-  @override
   String get viewUsage => 'Näytä käyttö';
 
   @override
@@ -5936,10 +5957,6 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'Akun kulutus kasvaa merkittävästi.';
-
-  @override
-  String get premiumMinutesMonth =>
-      '300 premium-minuuttia kuukaudessa. Valitse ”Laitteella” rajattomaan ilmaiseen litterointiin. ';
 
   @override
   String get audioProcessedLocally =>
@@ -7658,6 +7675,9 @@ class AppLocalizationsFi extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'Tämä yhteys vaatii uuden kirjautumisen.';
+
+  @override
   String get mcpConnectionFailed => 'MCP-palvelimeen yhdistäminen epäonnistui';
 
   @override
@@ -8402,6 +8422,14 @@ class AppLocalizationsFi extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Ilmainen kokeilusi on voimassa $date asti. Siihen asti et maksa mitään.';
+  }
+
+  @override
+  String get keepMyTrial => 'Pidä kokeilu';
+
+  @override
   String get ifYouCancel => 'Jos peruutat:';
 
   @override
@@ -9061,10 +9089,21 @@ class AppLocalizationsFi extends AppLocalizations {
   String get syncStatusWaiting => 'Odottaa synkronointia';
 
   @override
+  String get syncStatusAutoUploadOff => 'Automaattinen lähetys pois päältä';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'Automaattinen lähetys on pois päältä, koska käytät omaa litterointipalveluasi. ”Synkronoi” lähettää nämä tallenteet Omiin.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'Automaattinen lähetys on pois päältä, koska ”Automaattinen synkronointi” on pois päältä. ”Synkronoi” lähettää nämä tallenteet Omiin.';
+
+  @override
   String get syncStatusRetrying => 'Käsittely epäonnistui — yritetään uudelleen';
 
   @override
-  String get syncStatusFailed => 'Epäonnistui — napauta Yritä uudelleen';
+  String get syncStatusFailed => 'Lähetys epäonnistui';
 
   @override
   String get syncStatusFileUnavailable => 'Tiedosto ei ole käytettävissä';
@@ -9193,6 +9232,9 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get applyCodeToCurrentPlan => 'Käytä nykyiseen tilaukseen';
+
+  @override
+  String get monthlyProCodeOnly => 'Tämä koodi on tarkoitettu Omi Pron kuukausitilaukseen.';
 
   @override
   String subscriptionCodeResult(String result) {
@@ -9346,6 +9388,29 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get deviceOnboardingStatusTurningOff => 'Sammutetaan…';
+
+  @override
+  String get deviceRecordingAfterSetup => 'Aloita tallennus käyttöönoton jälkeen painamalla Omin painiketta kahdesti.';
+
+  @override
+  String get deviceRecordingAutomatic => 'Aina päällä';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi tallentaa automaattisesti.';
+
+  @override
+  String get deviceRecordingChoiceFailed =>
+      'Tallennuksen tilaa ei voitu vahvistaa. Tarkista yhteys ja yritä uudelleen.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Milloin Omi tallentaa?';
+
+  @override
+  String get deviceRecordingOnDemand => 'Tarvittaessa';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'Kun puhelin on yhdistetty, aloita tallennus tai keskeytä se painamalla Omin painiketta kahdesti.';
 
   @override
   String get deviceOnboardingDoubleTapTitle => 'Mukauta kaksoisnapautus';
@@ -9771,7 +9836,7 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'Poista käytöstä, jotta käsittelemätöntä ääntä ei lähetetä Omille. Litterointeja ja pilviominaisuuksien tarvitsemia tietoja voidaan silti lähettää Omille.';
+      'Kun poistat tämän käytöstä, palveluntarjoajasi litteroinnin mukana ei enää lähetetä reaaliaikaista äänikopiota. Äänikysymykset ja muut toiminnot voivat edelleen lähettää ääntä Omille.';
 
   @override
   String get findDevice => 'Etsi';
@@ -10000,7 +10065,8 @@ class AppLocalizationsFi extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'Tämä poistaa myös niiden muistot, tehtävät ja äänitiedostot.';
+  String get deleteConversationsMessage =>
+      'Myös keskustelujen tehtävät, äänitteet ja muistot poistetaan. Itse kirjoittamasi tai muokkaamasi muistot säilyvät.';
 
   @override
   String conversationsDeletedCount(int count) {
@@ -10165,6 +10231,17 @@ class AppLocalizationsFi extends AppLocalizations {
       locale: localeName,
       other: '$count tehtävää',
       one: '1 tehtävä',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String homeUnresolvedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Sinulla on $count keskeneräistä tehtävää',
+      one: 'Sinulla on 1 keskeneräinen tehtävä',
     );
     return '$_temp0';
   }
@@ -12562,7 +12639,8 @@ class AppLocalizationsFi extends AppLocalizations {
   String get dreamReportEmptyTitle => 'Ei vielä ajoja';
 
   @override
-  String get dreamReportEmptyBody => 'Dream tarkistaa tilisi muutokset noin kerran tunnissa.';
+  String get dreamReportEmptyBody =>
+      'Dream tekee taustalla kierroksen, kun uutta aktiviteettia on kertynyt tarpeeksi, tai aina, kun napautat Suorita nyt.';
 
   @override
   String get dreamReportScheduled => 'Ajastettu';
@@ -13080,7 +13158,7 @@ class AppLocalizationsFi extends AppLocalizations {
   String get firstCaptureDescription => 'Choose how you want to capture your first conversation.';
 
   @override
-  String get firstCaptureOmi => 'I Have an Omi';
+  String get firstCaptureOmi => 'Minulla on Omi';
 
   @override
   String get firstCapturePhone => 'This Phone';
@@ -13236,10 +13314,13 @@ class AppLocalizationsFi extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Tallenna puhelusi Omilla';
+
+  @override
   String get paywallTrialHeadline => 'Näin ilmainen kokeilujaksosi toimii.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Rajoittamattomat yhteenvedot, tallessa ikuisesti';
+  String get paywallTrialSlideSummariesTitle => 'Rajoittamattomat yhteenvedot, aina avoinna Prossa';
 
   @override
   String get paywallTrialSlideSummariesBody =>
@@ -13267,7 +13348,7 @@ class AppLocalizationsFi extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'Puhujien nimet tunnistetaan automaattisesti';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Rajoittamattomasti kysymyksiä, jokaisesta keskustelusta';
+  String get paywallTrialSlideAskTitle => '1 000 kysymystä kuukaudessa, kaikista keskusteluista';
 
   @override
   String get paywallTrialBubbleFollowUp => 'Laadi seurantaviesti tästä kokouksesta.';
@@ -13312,7 +13393,7 @@ class AppLocalizationsFi extends AppLocalizations {
   String get paywallTrialProofLabel => 'Mitä ihmiset sanovat';
 
   @override
-  String get paywallTrialFeatureAsk => 'Rajoittamaton Ask Omi';
+  String get paywallTrialFeatureAsk => '1 000 kysymystä Omille kuukaudessa';
 
   @override
   String get paywallTrialBilledMonthly => 'Laskutetaan kuukausittain';
@@ -13512,6 +13593,31 @@ class AppLocalizationsFi extends AppLocalizations {
   String get onboardingConnectTapToConnect => 'Yhdistä napauttamalla Omiasi.';
 
   @override
+  String get waitingRoomTitle => 'Tarvitset Omin aloittaaksesi';
+
+  @override
+  String get waitingRoomBody =>
+      'Se on pieni riipus, jota pidät ylläsi. Se muuttaa keskustelusi yhteenvedoiksi ja tehtäviksi.';
+
+  @override
+  String get waitingRoomOrderedTitle => 'Omisi on matkalla';
+
+  @override
+  String get waitingRoomOrderedBody => 'Kun se saapuu, palaa tähän ja yhdistä se. Siihen menee noin minuutti.';
+
+  @override
+  String get waitingRoomArrived => 'Omini saapui';
+
+  @override
+  String get waitingRoomStepOrdered => 'Tilattu';
+
+  @override
+  String get waitingRoomTrackOrder => 'Seuraa tilausta';
+
+  @override
+  String get waitingRoomTrackOrderDetail => 'Kirjaudu sähköpostilla, jolla tilasit';
+
+  @override
   String get onboardingNoOmiYet => 'Eikö Omi ole vielä saapunut?';
 
   @override
@@ -13605,13 +13711,10 @@ class AppLocalizationsFi extends AppLocalizations {
   String get connectChatGptTitle => 'Yhdistä ChatGPT';
 
   @override
-  String get connectChatGptStepOpen => 'Avaamme Omin ChatGPT:ssä';
-
-  @override
   String get connectChatGptStepApprove => 'Napauta ”Yhdistä” ja kirjaudu sitten Omiin';
 
   @override
-  String get connectChatGptStepReturn => 'Palaa Omiin';
+  String get connectChatGptStepSend => 'Lähetä viesti, jonka kirjoitimme puolestasi';
 
   @override
   String get openChatGpt => 'Avaa ChatGPT';
@@ -13660,11 +13763,6 @@ class AppLocalizationsFi extends AppLocalizations {
   String get copyPrompt => 'Kopioi kehote';
 
   @override
-  String connectAgentActiveTitle(String name) {
-    return '$name on yhdistetty';
-  }
-
-  @override
   String revokeAgentKeyQuestion(String name) {
     return 'Peruutetaanko kohteen $name avain?';
   }
@@ -13679,11 +13777,6 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get chatGptNeedsReconnect => 'Tarvitsee lisäoikeuksia. Korjaa yhdistämällä uudelleen.';
-
-  @override
-  String connectAgentWaitingTitle(String name) {
-    return '$name ei ole vielä yhdistetty';
-  }
 
   @override
   String get summaryNotSummarizedYet => 'Ei vielä tiivistetty';
@@ -13981,7 +14074,8 @@ class AppLocalizationsFi extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'Myös yhteenveto tehtiin tällä iPhonella.';
 
   @override
-  String get onDeviceWhyNoSummary => 'Pidät kaiken tällä puhelimella, joten yhteenvetoa ei ole.';
+  String get onDeviceWhyNoSummary =>
+      'Laitteella tehtyjen litterointien yhteenvedot on poistettu käytöstä, joten yhteenvetoa ei ole.';
 
   @override
   String get onDeviceWhyCloudTitle => 'Miksi Omi Cloud teki tämän yhteenvedon';
@@ -14001,10 +14095,11 @@ class AppLocalizationsFi extends AppLocalizations {
   String get onDeviceRedoHint => 'Päivitä Omi Pro-versioon puhujien erottelua ja parempaa tarkkuutta varten';
 
   @override
-  String get onDeviceKeepEverything => 'Pidä kaikki tällä puhelimella';
+  String get onDeviceKeepEverything => 'Ohita laitteella tehtyjen litterointien yhteenvedot';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'Vain litteroinnit, ei yhteenvetoja';
+  String get onDeviceKeepEverythingSubtitle =>
+      'Laitteella tehdyistä litteroinneista ei luoda automaattisia yhteenvetoja. Omi voi edelleen saada ääntä reaaliaikaisesta litteroinnista ja pilvisynkronoinnista sekä tekstiä, kun keskustelet, muokkaat tai poistat tämän asetuksen käytöstä.';
 
   @override
   String get onDeviceAfterLiveHours => 'Kun saavutat rajasi';
@@ -14084,16 +14179,6 @@ class AppLocalizationsFi extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'Olet saavuttanut tämän kuun rajan. Tallenteesi on tallennettu ja ne litteroidaan, kun rajasi nollautuu $date.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'Uudet tallenteet litteroidaan tällä puhelimella. Odottavat tallenteet litteroidaan, kun rajasi nollautuu $date.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'Tallenne, $time';
   }
@@ -14115,18 +14200,8 @@ class AppLocalizationsFi extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'Litteroidaan, kun rajasi nollautuu $date';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration odottaa';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'Litteroidaan, kun rajasi nollautuu $date';
   }
 
   @override
@@ -14152,25 +14227,16 @@ class AppLocalizationsFi extends AppLocalizations {
   String get processingPaused => 'Käsittely keskeytetty. Olet saavuttanut tämän kuun rajan.';
 
   @override
-  String get processingStored =>
-      'Tallenteesi ja litterointisi on tallennettu. Odottavat tallenteet pysyvät odottamassa, kunnes valitset niiden käsittelyn.';
+  String get processingStored => 'Tallenteesi säilytetään myöhempää varten.';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return '$duration odottaa · Käsittely nyt käyttää noin $percent% tämän kuun kiintiöstä';
-  }
-
-  @override
-  String processingEstimate(String hours, String percent) {
-    return 'Noin $hours tuntia käsittelyä · $percent% tämän kuun kiintiöstä.';
+  String processingEstimate(String duration, String percent) {
+    return '$duration, $percent % tämän kuun ajasta.';
   }
 
   @override
   String get processingNewestFirst =>
       'Käsittelemme uusimmat tallenteet ensin käytettävissä olevan kiintiön rajoissa. Loput jäävät odottamaan.';
-
-  @override
-  String get processingAction => 'Käsittele odottavat tallenteet';
 
   @override
   String get processingProgress => 'Käsitellään odottavia tallenteitasi…';
@@ -14416,7 +14482,7 @@ class AppLocalizationsFi extends AppLocalizations {
   String get syncRejectionTooLarge => 'Liian suuri';
 
   @override
-  String get syncCardUploadsPaused => 'Lataukset on pysäytetty hetkeksi — ne jatkuvat automaattisesti';
+  String get syncCardUploadsPaused => 'Lataukset on pysäytetty hetkeksi. Ne jatkuvat automaattisesti.';
 
   @override
   String episodeContinues(Object title) {
@@ -14603,6 +14669,16 @@ class AppLocalizationsFi extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Vuosittain: $monthly/kk ensimmäisenä vuonna';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Laskutetaan vuosittain: $price ensimmäiseltä vuodelta, sitten $yearly vuodessa';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Sama tilaus, maksu kerran vuodessa';
 
   @override
@@ -14614,10 +14690,23 @@ class AppLocalizationsFi extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Ensimmäinen vuosi';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/kk, $price vuodessa';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'Maksettava tänään';
 
   @override
   String get yearlySwitchRenews => 'Uusiutuu';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date hintaan $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Sisältää hyvityksen tämän kuun jäljellä olevasta ajasta.';
@@ -15198,6 +15287,27 @@ class AppLocalizationsFi extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'Vuosimaksusi $yearly ei mennyt läpi. $date tai sen jälkeen siirrämme sinut kuukausitilaukseen hintaan $monthly kuukaudessa. Päivitä korttisi, jos haluat pysyä vuositilauksessa, tai peruuta kohdassa $settings.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'Sinulla on nyt kuukausitilaus';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return '$date veloitettiin $price, ja tilaus uusiutuu kuukausittain. Peruuta kohdassa $settings. Hyvitystä varten kirjoita osoitteeseen $email.';
+  }
+
+  @override
+  String get trialChargeDeclinedMessage => 'Omi-tilauksesi ei alkanut. Päivitä korttisi ottaaksesi sen käyttöön.';
+
+  @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return 'Päivitä kortti pitääksesi $plan-tilauksesi voimassa';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Päivitä kortti saadaksesi $plan takaisin';
   }
@@ -15284,12 +15394,7 @@ class AppLocalizationsFi extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'Olet käyttänyt tämän kuun $minutes minuuttia';
-  }
-
-  @override
-  String get freeCapBody => 'Omi tallentaa yhä. Valitse, miten litterointi jatkuu.';
+  String get freeCapBody => 'Maksuton litterointi pilvessä on tauolla.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15302,6 +15407,12 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'Litteroi odottavat tallenteesi';
+
+  @override
+  String get planChoiceRowTitle => 'Valitse, miten litterointi jatkuu';
+
+  @override
+  String get planChoiceRowSubtitle => 'Omi Pro tai tällä puhelimella';
 
   @override
   String get freeCapPhoneSubtitle => 'Ilmainen. Pysyy päällä, kunnes vaihdat takaisin.';
@@ -15380,6 +15491,9 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get deviceUploadsWaitingOnServer => 'Palvelimelle lähetetyt tiedostot odottavat';
+
+  @override
+  String get syncSectionUploaded => 'Ladattu palvelimelle';
 
   @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Äänityksesi ovat turvassa laitteella tai puhelimella';
@@ -15559,6 +15673,19 @@ class AppLocalizationsFi extends AppLocalizations {
   String get playPurchasePending => 'Maksusi odottaa. Omi Pro alkaa, kun Google Play vahvistaa sen.';
 
   @override
+  String get playRestoreOtherSignIn =>
+      'Omi Pro on toisella tilillä. Kirjaudu ostoon käyttämälläsi tilillä tai ota yhteyttä tukeen.';
+
+  @override
+  String get playRestoreUnavailable => 'Ostosta ei voitu vahvistaa. Yritä uudelleen tai ota yhteyttä tukeen.';
+
+  @override
+  String get playRestoreSwitch => 'Vaihda tiliä';
+
+  @override
+  String get playRestoreSupport => 'Ota yhteyttä tukeen';
+
+  @override
   String get playPurchaseOtherAccount => 'Tämä Google Play -osto kuuluu toiselle Omi-tilille.';
 
   @override
@@ -15576,6 +15703,12 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get shopOrderPlacedCheckEmail => 'Tilaus tehty. Vahvistus on sähköpostissasi.';
+
+  @override
+  String get prepaidCodeOnlyEntry => 'Lunasta ennakkoon maksettu koodi';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Täällä voi lunastaa vain kokonaan ennakkoon maksettuja koodeja.';
 
   @override
   String get prepaidCodeEntry => 'Onko sinulla koodi?';
@@ -15651,19 +15784,6 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get batteryRestartToRefresh => 'Käynnistä Omi uudelleen päivittämiseksi';
-
-  @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'Käsitellään $date, kun minuittisi uudistuvat';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'Tai käsittele ne heti tilauksen päivityksellä';
-
-  @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'Käsitellään $date';
-  }
 
   @override
   String get transcriptHoldLineHint => 'Paina riviä pitkään nimetäksesi puhujan.';
@@ -15792,7 +15912,7 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'Omi merkitsee jokaisen keskustelun paikan, jotta löydät sen myöhemmin sijainnin perusteella. Voit muuttaa tätä milloin tahansa asetuksissa.';
+      'Omi käyttää sijaintiasi merkitsemään, missä keskustelut käytiin, ja antamaan chatissa paikallisia vastauksia (kuten sään ja lähipaikkoja) tekoälyn ja verkkohaun avulla. Voit muuttaa tämän milloin tahansa asetuksissa.';
 
   @override
   String get permissionPrimingLocationCta => 'Salli sijainti';
@@ -15817,6 +15937,24 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get pairingConnected => 'Yhdistetty';
+
+  @override
+  String get pairingEmptyWake => 'Ei valoa? Paina Omin painiketta kerran. Eikö vieläkään syty? Lataa laite.';
+
+  @override
+  String get pairingEmptyBlue => 'Sininen valo? Irrota Omi toisesta puhelimestasi.';
+
+  @override
+  String get pairingEmptyRed => 'Pysyvä tai vilkkuva punainen valo? Pidä Omi lähellä iPhoneasi.';
+
+  @override
+  String get pairingClosedCheckLight => 'Ei valoa? Paina painiketta kerran, niin se käynnistyy.';
+
+  @override
+  String get pairingClosedCheckCharge => 'Ei vieläkään valoa? Lataa sitä muutaman minuutin.';
+
+  @override
+  String get pairingClosedCheckNear => 'Pidä laitetta puhelimesi vieressä ja yritä uudelleen.';
 
   @override
   String get pairingPickerClosed => 'Laiteparin muodostusikkuna suljettiin.';
@@ -15882,7 +16020,7 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi tallentaa parhaillaan keskustelua. Lopeta se ensin ja palaa sitten opettamaan Omille äänesi.';
+      'Omi tallentaa parhaillaan keskustelua. Avaa se Koti-näkymän yläreunasta, napauta ”Lopeta keskustelu” ja palaa sitten opettamaan Omille äänesi.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16001,7 +16139,41 @@ class AppLocalizationsFi extends AppLocalizations {
   String get homeLockedSubtitle => 'Turvassa · avaa lukeaksesi';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Turvassa, kunnes kiintiösi nollautuu';
+  String get homeLockedSubtitleNoPlans => 'Turvassa · käsittely tauolla';
+
+  @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count vanhempaa muistiinpanoa',
+      one: '1 vanhempi muistiinpano',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => 'Yli 30 päivää vanha · ei poistettu';
+
+  @override
+  String get olderNotesTitle => 'Yli 30 päivää vanhat';
+
+  @override
+  String get olderNotesPlan =>
+      'Ilmainen paketti näyttää viimeisten 30 päivän muistiinpanot. Pro näyttää vanhemmat taas.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'Vanhempiin muistiinpanoihin tarvitaan Pro';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return '$date alkaen ilmainen paketti näyttää viimeisten $days päivän muistiinpanot. Vanhemmat muistiinpanot piilotetaan, niitä ei poisteta. Pro näyttää ne kaikki taas. Voit viedä kaiken milloin tahansa asetuksissa kohdassa $page.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'Mitään ei ole poistettu. Voit viedä kaiken asetuksissa kohdassa $page.';
+  }
 
   @override
   String get homeTakingLonger => 'Kestää tavallista kauemmin';
@@ -16011,6 +16183,19 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get activityOnThisPhone => 'Tässä puhelimessa';
+
+  @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Emme tunnistaneet, millä tilillä tämän puhelimen $count tallennetta tehtiin. Ne säilyvät puhelimessa.',
+      many: 'Emme tunnistaneet, millä tilillä tämän puhelimen $count tallennetta tehtiin. Ne säilyvät puhelimessa.',
+      few: 'Emme tunnistaneet, millä tilillä tämän puhelimen $count tallennetta tehtiin. Ne säilyvät puhelimessa.',
+      one: 'Emme tunnistaneet, millä tilillä tämän puhelimen $count tallenne tehtiin. Se säilyy puhelimessa.',
+    );
+    return '$_temp0';
+  }
 
   @override
   String activityOnThisPhoneSummary(int count) {
@@ -16126,9 +16311,6 @@ class AppLocalizationsFi extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Käytätkö toista laitetta? Katso kaikki tuetut laitteet';
 
   @override
-  String get connectAgentChatApps => 'Chat-sovellukset';
-
-  @override
   String get connectClaudeTitle => 'Yhdistä Claude';
 
   @override
@@ -16139,6 +16321,30 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get connectClaudeStepApprove => 'Napauta Lisää ja sitten Yhdistä ja kirjaudu Omiin';
+
+  @override
+  String get connectClaudeStepRoutine => 'Anna nimeksi Omi ja liitä kopioimamme teksti';
+
+  @override
+  String get connectClaudeStepApi => 'Napauta API ja sitten Luo';
+
+  @override
+  String get connectClaudeStepToken => 'Kopioi token, palaa takaisin ja liitä se';
+
+  @override
+  String get connectClaudePasteEmpty => 'Ei mitään liitettävää. Kopioi se ensin Claudessa.';
+
+  @override
+  String get connectClaudeTokenMissing => 'Tämä ei ole token. Kopioi se Claudessa ja liitä se tähän.';
+
+  @override
+  String get connectClaudeRejected => 'Claude ei hyväksynyt tätä tokenia. Luo Claudessa uusi ja liitä se.';
+
+  @override
+  String get connectClaudeStepLink => 'Napauta Valmis, kopioi API-linkki, palaa takaisin ja liitä se';
+
+  @override
+  String get connectClaudeLinkMissing => 'Tämä ei ole API-linkki. Kopioi se Claudessa ja liitä se tähän.';
 
   @override
   String get connectClaudeOpen => 'Kopioi linkki ja avaa Claude';
@@ -16230,7 +16436,7 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Eikö laite näy luettelossa? Käynnistä se, pidä sitä lähellä puhelinta ja parita se uutena laitteena.';
+      'Tässä puhelimessa jo käyttöön otetut laitteet näkyvät yllä olevassa luettelossa, eivätkä ne ilmesty, kun yhdistät uuden laitteen. Eikö laite ole luettelossa? Käynnistä laite, pidä se lähellä puhelintasi ja yhdistä se.';
 
   @override
   String get voiceSetupTitle => 'Opeta Omi tunnistamaan äänet';
@@ -16346,6 +16552,12 @@ class AppLocalizationsFi extends AppLocalizations {
   String get voiceProfileEndAndTeach => 'Lopeta keskustelu ja opeta';
 
   @override
+  String get voiceProfileOmiPaused => 'Omisi on keskeytetty. Jatka nauhoitusta, jotta voit opettaa Omille äänesi.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Nauhoitusta ei voitu jatkaa. Yritä uudelleen.';
+
+  @override
   String get voiceProfileCouldNotEnd => 'Keskustelua ei voitu lopettaa. Yritä uudelleen.';
 
   @override
@@ -16374,7 +16586,7 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get phoneKeptAudioSubtitle =>
-      'Tämän kuun pilviminuutit ylittyvät. Puhelimesi litteroi sen ilmaiseksi latauksen aikana.';
+      'Omi piti tämän puhelimellasi. Puhelimesi litteroi sen ilmaiseksi latauksen aikana.';
 
   @override
   String get phoneKeptAudioTranscribing => 'Litteroidaan tällä puhelimella…';
@@ -16387,10 +16599,10 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get phoneKeptAudioUnsupported =>
-      'Tämä puhelin ei voi litteroida sitä. Käytä tämän kuun minuutteja tai päivitä tilauksesi.';
+      'Tämä puhelin ei pysty litteroimaan laitteessa. Päivitä Omi Pro -tilaukseen, jotta voit litteroida pilvessä.';
 
   @override
-  String get processOnPhoneNow => 'Litteroi nyt puhelimessa';
+  String get processOnPhoneNow => 'Litteroi tällä puhelimella';
 
   @override
   String get useThisMonthsMinutes => 'Käytä tämän kuun minuutit';
@@ -16402,6 +16614,18 @@ class AppLocalizationsFi extends AppLocalizations {
   String cloudHeldAudioTitle(String duration) {
     return '$duration odottaa';
   }
+
+  @override
+  String get heldAudioWaitingTitle => 'Odottaa käsittelyä';
+
+  @override
+  String get heldAudioWaitingStatus => 'Odottaa käsittelyä';
+
+  @override
+  String get heldAudioKeptNotice => 'Tallennettu puhelimeesi. Palvelimemme säilyttävät sitä 60 päivää.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Päivitä niin käsitellään heti';
 
   @override
   String get cloudHeldAudioBody => 'Käsittely nyt käyttää tämän kuun minuutteja, uusimmat ensin.';
@@ -16424,29 +16648,6 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'Mitään ei odota käsittelyä';
-
-  @override
-  String get onTheWayCloudHeldTitle => 'Odotetaan minuuttiesi uusiutumista';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'Käsitellään maksutta, kun minuuttisi uusiutuvat $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Käsitellään maksutta $date jälkeen';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'Käsitellään maksutta, kun minuuttisi uusiutuvat $date. Käsittele nyt tämän kuun minuuteilla tai päivitä tilauksesi.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return 'Käsitellään maksutta $date jälkeen tai päivitä tilauksesi käsitelläksesi nyt';
-  }
 
   @override
   String get onDeviceChargingOnly => 'Lataa vain puhelimen ollessa latauksessa';
@@ -16617,9 +16818,6 @@ class AppLocalizationsFi extends AppLocalizations {
   String get connectAgentKeyWhat => 'Avain';
 
   @override
-  String get connectAgentYourAgents => 'Muut agentit';
-
-  @override
   String disconnectAgentQuestion(String name) {
     return 'Katkaistaanko yhteys: $name?';
   }
@@ -16647,6 +16845,12 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get onboardingAiToolsOther => 'Muu';
+
+  @override
+  String get moreAgents => 'Lisää agentteja';
+
+  @override
+  String get moreApps => 'Lisää sovelluksia';
 
   @override
   String get connectAgentAgents => 'Agentit';
@@ -17099,4 +17303,1427 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Sanoit, että basilika nuutuu. Muistutanko kastelusta?';
+
+  @override
+  String get homeListeningHintMessage =>
+      'Puhu kuten tavallisesti. Yhteenveto näkyy muutama minuutti sen jälkeen, kun lopetat.';
+
+  @override
+  String get homeSampleConversationTitle => 'Ensimmäinen päiväsi Omin kanssa';
+
+  @override
+  String get homeSampleConversationLabel => 'Esimerkki';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'Hammaslääkäri joutuu siirtämään torstain hammaspuhdistuksesi. He tarjosivat perjantaita kello 10 ja pitävät ajan, jos soitat takaisin keskiviikkoon mennessä.';
+
+  @override
+  String get homeSampleConversationTask =>
+      'Soita hammaslääkärille keskiviikkoon mennessä ja vahvista perjantai kello 10';
+
+  @override
+  String get homeSampleConversationLine1 =>
+      'Hei, täällä hammaslääkärin vastaanotto. Meidän pitää siirtää torstain hammaspuhdistuksenne.';
+
+  @override
+  String get homeSampleConversationLine2 => 'Perjantai voisi sopia. Tarkistan ja soitan takaisin.';
+
+  @override
+  String get homeSampleConversationLine3 =>
+      'Selvä. Perjantaina kello 10 on vapaata. Soittakaa keskiviikkoon mennessä, niin pidämme ajan.';
+
+  @override
+  String phoneOnlySavePreparing(int done, int total) {
+    final intl.NumberFormat doneNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String doneString = doneNumberFormat.format(done);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+
+    return 'Valmistellaan $doneString/$totalString';
+  }
+
+  @override
+  String phoneOnlySavePartial(int saved, int total, int failed) {
+    final intl.NumberFormat savedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String savedString = savedNumberFormat.format(saved);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+    final intl.NumberFormat failedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String failedString = failedNumberFormat.format(failed);
+
+    return 'Tallennettu $savedString/$totalString tiedostoa. Ei voitu lukea: $failedString.';
+  }
+
+  @override
+  String phoneOnlySaveNoSpace(int gigabytes) {
+    final intl.NumberFormat gigabytesNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String gigabytesString = gigabytesNumberFormat.format(gigabytes);
+
+    return 'Vapaata tilaa ei ole tarpeeksi. Tämän äänen tallentamiseen tarvitaan noin $gigabytesString Gt.';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count tallennetta ei voida yhdistää tiliisi',
+      one: 'Yhtä tallennetta ei voida yhdistää tiliisi',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Ne voivat olla toiselta tililtä, jota on käytetty tässä puhelimessa.',
+      one: 'Se voi olla toiselta tililtä, jota on käytetty tässä puhelimessa.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get phoneOnlyDownloadAll => 'Lataa kaikki';
+
+  @override
+  String get captureCheckSttKey => 'Tarkista API-avain';
+
+  @override
+  String get captureSttAudioRefused => 'Osa äänestä litteroimatta';
+
+  @override
+  String get capturePhoneWarm => 'Puhelin lämpimänä, tauko';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'Ota $days päivää lisää ilmaiseksi. Kokeilusi on nyt voimassa $date asti.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'Ota $days päivää lisää ilmaiseksi';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'Valmis. Ilmainen kokeilusi on nyt voimassa $date asti.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '$price/kk ensimmäisenä vuonna';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '$price/kk seuraavana vuonna';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'Laskutetaan kerran vuodessa: $amount $date, sen jälkeen $renewal vuodessa. Tänään ei veloiteta mitään.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'Pakettisi vaihtuu vuosilaskutukseen. Laskutetaan kerran vuodessa: $amount $date, sen jälkeen $renewal vuodessa. Tänään ei veloiteta mitään.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return 'Jatka hintaan $price/kk';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'Valmis. Sinulta veloitetaan $amount $date.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount veloitetaan $date';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'Se on $price/kk vuoden ajan, sen jälkeen $renewal vuodessa. Tänään ei veloiteta mitään.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'Pakettisi vaihtuu vuosilaskutukseen. Se on $price/kk vuoden ajan, sen jälkeen $renewal vuodessa. Tänään ei veloiteta mitään.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'Pidä pakettini';
+
+  @override
+  String get cancelTrialTitle30 => 'Ota 30 päivää ilmaiseksi';
+
+  @override
+  String get cancelTrialTitle45 => 'Ota 15 päivää lisää ilmaiseksi';
+
+  @override
+  String get cancelTrialSub30 => 'Viikko menee nopeasti. Me tarjoamme koko kuukauden.';
+
+  @override
+  String get cancelTrialSub45 => 'Etkö ole vielä varma? Ei kiirettä, me tarjoamme.';
+
+  @override
+  String get cancelTrialBadge => 'Kertatarjous';
+
+  @override
+  String get cancelTrialWas7 => '7 päivää';
+
+  @override
+  String get cancelTrialWas30 => '30 päivää';
+
+  @override
+  String get cancelTrialFree30 => '30 päivää\nilmaiseksi';
+
+  @override
+  String get cancelTrialFree45 => '45 päivää\nilmaiseksi';
+
+  @override
+  String get cancelTrialUnit => 'Omi Pro';
+
+  @override
+  String get cancelTrialToday => '\$0 tänään';
+
+  @override
+  String get cancelTrialTodayBody => 'Kaikki Pron ominaisuudet pysyvät käytössä.';
+
+  @override
+  String get cancelTrialReminder => 'Ei yllätyksiä';
+
+  @override
+  String get cancelTrialReminderBody => 'Muistutamme 3 päivää ennen päättymistä.';
+
+  @override
+  String cancelTrialTermsYear(String date, String price) {
+    return 'Ilmainen $date asti, sitten $price vuodessa. Peru milloin tahansa sitä ennen.';
+  }
+
+  @override
+  String cancelTrialTermsMonth(String date, String price) {
+    return 'Ilmainen $date asti, sitten $price kuukaudessa. Peru milloin tahansa sitä ennen.';
+  }
+
+  @override
+  String get cancelTrialAccept30 => 'Hanki 30 ilmaista päivää';
+
+  @override
+  String get cancelTrialAccept45 => 'Hanki 15 ilmaista lisäpäivää';
+
+  @override
+  String cancelPaidTitleMonth(String price) {
+    return 'Seuraava kuukausi hintaan $price';
+  }
+
+  @override
+  String get cancelPaidTitleYear => 'Maksamme puolet seuraavasta vuodestasi';
+
+  @override
+  String get cancelPaidSubtitle => 'Jatka Omi Pron käyttöä ja säilytä kaikki etusi.';
+
+  @override
+  String cancelPaidAcceptMonth(String price) {
+    return 'Lunasta kuukausi hintaan $price';
+  }
+
+  @override
+  String get cancelPaidAcceptYear => 'Lunasta 6 maksutonta kuukautta';
+
+  @override
+  String get cancelPaidFreeYear => '6 kuukautta\nmaksutta';
+
+  @override
+  String get cancelPaidUnitYear => 'seuraavan tilausvuoden aikana';
+
+  @override
+  String get cancelPaidUnitMonth => 'kokonaisesta kuukaudesta Omi Prota';
+
+  @override
+  String cancelPaidTodayYear(String date) {
+    return 'Tilauksesi on maksettu $date asti.';
+  }
+
+  @override
+  String cancelPaidTodayMonth(String price, String date) {
+    return 'Tarjouskuukautesi hintaan $price alkaa $date.';
+  }
+
+  @override
+  String get cancelPaidFact => 'Kaikki ominaisuudet säilyvät';
+
+  @override
+  String get cancelPaidFactBody => 'Pidä kaikki Omi Pron ominaisuudet käytössäsi.';
+
+  @override
+  String cancelPaidTermsMonth(String price, String date, String renewal, String renewalDate) {
+    return '$price veloitetaan $date, sitten $renewal/kk alkaen $renewalDate. Voit perua milloin tahansa.';
+  }
+
+  @override
+  String cancelPaidTermsYear(String price, String date, String renewal, String renewalDate) {
+    return 'Vuoden hinta $price veloitetaan $date, sitten $renewal/vuosi alkaen $renewalDate. Voit perua milloin tahansa.';
+  }
+
+  @override
+  String get deviceCalendarTitle => 'Laitteen kalenteri';
+
+  @override
+  String get deviceCalendarConnectBody =>
+      'Synkronoi tämän laitteen kalenterit kokousmuistiinpanoja ja keskusteluja varten.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Kalenterin käyttö on poistettu käytöstä. Ota se käyttöön asetuksissa.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Tässä laitteessa ei ole kalentereita.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'Tässä laitteessa';
+
+  @override
+  String get deviceCalendarSynced => 'Kalenteri synkronoitu';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Ei ilmaista kokeilua';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, veloitetaan tänään';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Tämän saat Omi Prolla.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'Äänesi on tallennettu tähän puhelimeen. Omi yrittää edelleen ladata sen automaattisesti.';
+
+  @override
+  String get syncBackupChecking => 'Omi tarkistaa, onko palvelin vastaanottanut kaikki livenä tallennetut äänet.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'Tämä poistaa tämän tallenteen kaikki $count äänitiedostoa.';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration tällä puhelimella ilman vahvistettua transkriptiota';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Käy nauhoitukset läpi';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Lähetetäänkö $duration nauhoituksia tältä puhelimelta Omiin transkriboitavaksi? Tämä käyttää pilviminuutteja.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Lähetä pilveen';
+
+  @override
+  String get syncKeepOnPhone => 'Säilytä puhelimessa';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Nämä nauhoitukset eivät ole tällä hetkellä saatavilla pilvitranskriptiota varten. Yritä myöhemmin uudelleen.';
+
+  @override
+  String get checkingRecording => 'Tarkistetaan tallennusta…';
+
+  @override
+  String get noFailedRecordings => 'Ei epäonnistuneita tallenteita';
+
+  @override
+  String get reprocessShort => 'Käsittele uudelleen';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count lähdettä',
+      one: '1 lähde',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Projektit';
+
+  @override
+  String get taskProjectUnknown => 'Projekti ei ole käytettävissä';
+
+  @override
+  String get taskProjectNew => 'Uusi projekti';
+
+  @override
+  String get taskProjectRename => 'Nimeä projekti uudelleen';
+
+  @override
+  String get taskProjectArchive => 'Arkistoi projekti';
+
+  @override
+  String get taskProjectRestore => 'Palauta projekti';
+
+  @override
+  String get taskProjectAnchor => 'Aloita tämä projekti valitsemalla tehtävä, jolla ei ole projektia.';
+
+  @override
+  String get taskProjectName => 'Projektin nimi';
+
+  @override
+  String get taskProjectMove => 'Siirrä projektiin';
+
+  @override
+  String get taskProjectError => 'Projektin päivitys epäonnistui. Yritä uudelleen.';
+
+  @override
+  String get taskProjectLoadError => 'Projektien lataaminen epäonnistui.';
+
+  @override
+  String get taskProjectPartial =>
+      'Joitakin tehtäviä ei voitu siirtää. Tarkista, että projektilla ja tehtävillä on sama tavoite.';
+
+  @override
+  String get taskProjectArchived => 'Arkistoitu';
+
+  @override
+  String get taskProjectMismatch => 'Valitse avoin projekti, jolla on sama tavoite.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'Lisätty projektiin $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed => 'Uutta projektia ei voitu luoda. Tällä tehtävällä voi jo olla projekti.';
+
+  @override
+  String get projectCreateAction => 'Luo projekti';
+
+  @override
+  String get projectFirstTask => 'Ensimmäinen tehtävä';
+
+  @override
+  String get projectChooseTask => 'Valitse olemassa oleva tehtävä';
+
+  @override
+  String get projectNoProjects => 'Ei vielä projekteja';
+
+  @override
+  String get projectEmptyHint => 'Ryhmitä aiheeseen liittyvät tehtävät projektiin, jotta ne pysyvät yhdessä.';
+
+  @override
+  String get projectAlreadyExists => 'Projekti tällä nimellä on jo olemassa.';
+
+  @override
+  String get projectArchivedHint => 'Palauta tämä projekti ennen tehtävien lisäämistä.';
+
+  @override
+  String get projectSavedTaskRetry => 'Tehtävä tallennettiin. Yritä uudelleen viimeistelläksesi projektin luomisen.';
+
+  @override
+  String get projectUseTask => 'Käytä tätä tehtävää';
+
+  @override
+  String get projectChooseTitle => 'Valitse tehtävä';
+
+  @override
+  String get projectCreatedFeedback => 'Projekti luotiin';
+
+  @override
+  String get taskProjectPickerTitle => 'Projekti';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Odottaa lataamista';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Vain laitteella';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream siistii tiliäsi taustalla. Se korjaa keskusteluistasi kirjoitusvirheet ja väärin kuullut nimet, yhdistää kaksoiskappaleet sekä muuttaa puheenaiheesi muistoiksi ja ehdotetuiksi tehtäviksi.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'Jokainen suoritus on yksi kierros: yksi tarkistus siitä, mitä tililläsi on muuttunut edellisestä. Dreamin tekemät muutokset voit kumota kohdasta Viimeaikaiset muutokset.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'Tehtäväsi synkronoituvat Google Tasks -tilillesi. Google Tasks säilyttää eräpäivän, mutta ei kellonaikaa, joten Omin omat muistutukset silti hälyttävät sinua asettamallasi hetkellä.';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'Laitteen tallenteet';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'Valitse tallenteet, jotka transkriboidaan pilvessä. Mitään ei lähetetä, ennen kuin vahvistat.';
+
+  @override
+  String get phoneRecordingsSearch => 'Hae päivän tai ajan mukaan';
+
+  @override
+  String get phoneRecordingFromOmi => 'Omilta';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count tallennetta valittu',
+      one: '1 tallenne valittu',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return 'Lähetä $duration pilveen';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Lähetetäänkö $count tallennetta pilveen?',
+      one: 'Lähetetäänkö 1 tallenne pilveen?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'Tallennettujen keskustelujen varmuuskopiot';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'Keskustelusi on jo tallennettu. Näiden puhelinkopioiden poistaminen vapauttaa tilaa, mutta lyhyitä aukkoja, jotka laitteella tehty transkriptio ohitti, ei voi palauttaa.';
+
+  @override
+  String get storageDeleteBackups => 'Poista tämän puhelimen varmuuskopiot';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return 'Poistetaanko $duration keskustelujen varmuuskopioita?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'Tallennetut keskustelusi säilyvät. Lyhyitä aukkoja, jotka laitteella tehty transkriptio ohitti, ei voi jälkikäteen palauttaa näistä kopioista. Synkronointi pysähtyy poiston ajaksi.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'Poistaa myös $duration tallennettujen keskustelujen varmuuskopioita. Lyhyitä aukkoja, jotka laitteella tehty transkriptio ohitti, ei voi jälkikäteen palauttaa.';
+  }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Yhteyshistoria ei ole käytettävissä';
+
+  @override
+  String get beeAudioKeyTitle => 'Bee-ääniavain';
+
+  @override
+  String get beeAudioKeyIntro =>
+      'Bee-laiteohjelmisto 0.6.1 ja uudemmat salaavat äänen. Omi purkaa salauksen tässä puhelimessa rannekkeesi avaimella. Ranneke, jolla on jo avain, ei hyväksy uutta, joten Omi tarvitsee avaimen, jota ranneke jo käyttää. Hae se Bee-kirjautumisellasi tai liitä se, jos sinulla on se. Avain haetaan vain kerran, ja sen jälkeen sitä käytetään uudelleen.';
+
+  @override
+  String get beeAudioKeyStoredNone => 'Tälle rannekkeelle ei ole tallennettu avainta';
+
+  @override
+  String get beeAudioKeyStoredToken => 'Tallennettu: täydellinen Bee-avaintunniste';
+
+  @override
+  String get beeAudioKeyStoredBareKey => 'Tallennettu: 16-tavuinen ääniavain';
+
+  @override
+  String beeAudioKeyLastConnection(String status) {
+    return 'Viimeisin yhteys: $status';
+  }
+
+  @override
+  String get beeAudioKeyFetchTitle => 'Hae avain Bee-kirjautumisella';
+
+  @override
+  String get beeAudioKeyFetchBody =>
+      'Omi tekee samat pyynnöt kuin Bee-sovellus. Liitä istuntotunnuksesi (x-bee-token-otsake Bee-sovelluksen pyynnöstä) ja palautuslauseesi, tai saman pyynnön x-bee-proof- ja x-bee-secret-arvot. Ne lähetetään vain Been palvelimille, eikä niitä tallenneta. Vain haettu avain säilytetään tämän puhelimen suojatussa tallennustilassa.';
+
+  @override
+  String get beeAudioKeyConnectFirst => 'Yhdistä ranneke ensin, jotta Omi voi lukea sen laitetunnuksen.';
+
+  @override
+  String get beeAudioKeySessionTokenLabel => 'Istuntotunnus (x-bee-token)';
+
+  @override
+  String get beeAudioKeyPassphraseLabel => 'Palautuslause';
+
+  @override
+  String get beeAudioKeyOrProofSecret => 'Tai palautuslauseen sijaan:';
+
+  @override
+  String get beeAudioKeyProofLabel => 'Todiste (x-bee-proof)';
+
+  @override
+  String get beeAudioKeySecretLabel => 'Salaisuus (x-bee-secret)';
+
+  @override
+  String get beeAudioKeyFetchButton => 'Hae avain';
+
+  @override
+  String get beeAudioKeyFetching => 'Haetaan...';
+
+  @override
+  String get beeAudioKeyPasteTitle => 'Liitä avain, joka sinulla jo on';
+
+  @override
+  String get beeAudioKeyPasteBody =>
+      'Liitä 16-tavuinen ääniavain tai täydellinen 108-tavuinen Bee-avaintunniste hex- tai base64-muodossa. Myös koko avaimen asennuskehys käy, alussa oleva 18 C0 poistetaan automaattisesti.';
+
+  @override
+  String get beeAudioKeyPasteLabel => 'Avain tai avaintunniste';
+
+  @override
+  String get beeAudioKeyInvalid =>
+      'Odotettiin 16-tavuista avainta tai 108-tavuista Bee-avaintunnistetta hex- tai base64-muodossa.';
+
+  @override
+  String get beeAudioKeyWrongBracelet => 'Tämä avaintunniste on myönnetty toiselle rannekkeelle.';
+
+  @override
+  String get beeAudioKeySave => 'Tallenna avain';
+
+  @override
+  String get beeAudioKeyReplace => 'Korvaa avain';
+
+  @override
+  String get beeAudioKeyCopy => 'Kopioi avain';
+
+  @override
+  String get beeAudioKeyRemove => 'Poista avain';
+
+  @override
+  String get beeAudioKeyRemoveTitle => 'Poistetaanko Bee-ääniavain?';
+
+  @override
+  String get beeAudioKeyRemoveBody =>
+      'Omi ei voi purkaa tämän rannekkeen äänen salausta, ennen kuin lisäät avaimen uudelleen. Rannekkeen avain ei muutu. Kopioi avain ensin, jos haluat säilyttää sen.';
+
+  @override
+  String get beeAudioKeySaved =>
+      'Avain tallennettu. Katkaise rannekkeen yhteys ja yhdistä se uudelleen, jotta avain otetaan käyttöön.';
+
+  @override
+  String get beeAudioKeyCopied => 'Avain kopioitu. Säilytä se yksityisessä paikassa.';
+
+  @override
+  String get beeAudioKeySaveFailed => 'Avainta ei voitu tallentaa.';
+
+  @override
+  String get beeAudioKeyFetchFailed => 'Avainta ei voitu hakea. Yritä uudelleen.';
+
+  @override
+  String get beeFetchSessionRejected => 'Bee ei hyväksynyt istuntotunnusta. Kopioi uusi ja yritä uudelleen.';
+
+  @override
+  String get beeFetchRecoveryNotFound => 'Bee ei palauttanut palautusavainta tälle tilille.';
+
+  @override
+  String get beeFetchWrongPassphrase => 'Palautuslause ei täsmännyt. Tarkista sanat ja yritä uudelleen.';
+
+  @override
+  String get beeFetchCredentialsRejected => 'Bee ei hyväksynyt todistetta ja salaisuutta.';
+
+  @override
+  String get beeFetchUnreadableResponse => 'Been vastauksessa ei ollut avaintunnistetta tälle rannekkeelle.';
+
+  @override
+  String get beeFetchNetwork => 'Been palvelimiin ei saatu yhteyttä. Tarkista yhteys ja yritä uudelleen.';
+
+  @override
+  String get beeFetchServerError => 'Been palvelin palautti virheen. Yritä myöhemmin uudelleen.';
+
+  @override
+  String get beeEncryptionReady => 'Salattu ääni toimii.';
+
+  @override
+  String get beeEncryptionAwaitingAudio => 'Avain asetettu. Odotetaan rannekkeen ääntä sen vahvistamiseksi.';
+
+  @override
+  String get beeEncryptionOpus => 'Ranneke lähettää Opus-ääntä, jota Omi ei vielä dekoodaa Beeltä.';
+
+  @override
+  String get beeEncryptionNoSecureIds => 'Ranneke ei vastannut suojatun tunnuksen pyyntöön.';
+
+  @override
+  String get beeEncryptionSealedNoKey =>
+      'Rannekkeella on jo avain. Hae tai liitä se tähän ja yhdistä sitten uudelleen.';
+
+  @override
+  String get beeEncryptionNeedsFullToken =>
+      'Rannekkeella ei ole vielä avainta, ja se tarvitsee täydellisen 108-tavuisen Bee-avaintunnisteen. Hae se Bee-kirjautumisellasi.';
+
+  @override
+  String get beeEncryptionInstallNoReply => 'Ranneke ei vastannut avaimen asennukseen.';
+
+  @override
+  String get beeEncryptionInstallRejected => 'Ranneke hylkäsi avaintunnisteen.';
+
+  @override
+  String get beeEncryptionNoSessionNonce => 'Ranneke ei lähettänyt istunnon noncea.';
+
+  @override
+  String get beeEncryptionKeyDoesNotDecrypt =>
+      'Ääntä tulee, mutta sen salaus ei purkaudu. Tallennettu avain ei luultavasti kuulu tälle rannekkeelle.';
+
+  @override
+  String get beeEncryptionSetupFailed =>
+      'Salatun äänen määritys epäonnistui. Yhdistä uudelleen yrittääksesi uudelleen.';
+
+  @override
+  String beeFirmwareNeedsKey(String name, String version) {
+    return '$name käyttää laiteohjelmistoa v$version, joka salaa äänen.\n\nOmi voi purkaa sen, kun sillä on rannekkeen ääniavain: avaa Laitteen asetukset, napauta Bee-ääniavain, hae avain Bee-kirjautumisellasi tai liitä jo olemassa oleva avain ja yhdistä sitten uudelleen.\n\nEnnen kuin avain on lisätty, äänen tallennus ei toimi tällä laiteohjelmistolla.';
+  }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'Kopioidaanko avain?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'Kuka tahansa, jolla on tämä avain, voi purkaa rannekkeesi äänen salauksen, ja muut sovellukset voivat lukea leikepöytää. Liitä se heti yksityiseen paikkaan. Omi tyhjentää leikepöydän 1 minuutin kuluttua.';
+
+  @override
+  String get restoreNoPlanHint =>
+      'Aktiivista pakettia ei löytynyt. Sisältikö ostuksesi Pro:n? Etsi linkki tai koodi tilauksen sähköpostista.';
+
+  @override
+  String get restoreEnterCode => 'Syötä koodi';
+
+  @override
+  String get shopifyClaimUsed => 'Tämä tarjous on jo lunastettu.';
+
+  @override
+  String get shopifyClaimHasPlan => 'Sinulla on jo aktiivinen paketti.';
+
+  @override
+  String get shopifyClaimRevoked => 'Tämä tarjous ei ole enää saatavilla.';
+
+  @override
+  String get shopifyClaimInvalid => 'Tämä linkki ei kelpaa. Etsi alkuperäinen linkki tilauksen sähköpostista.';
+
+  @override
+  String get shopifyClaimFailed => 'Omi Pro:n lunastus epäonnistui. Yritä uudelleen.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro on voimassa $date asti.';
+  }
+
+  @override
+  String get playRestoreOtherSignInTitle => 'Löysimme Omi Pro -ostoksesi';
+
+  @override
+  String get playRestoreUnavailableTitle => 'Palautus ei valmistunut';
+
+  @override
+  String get summaryReadingTranscript => 'Luetaan litterointia…';
+
+  @override
+  String get summaryGeneratingTitle => 'Luodaan otsikkoa…';
+
+  @override
+  String get summarySafeToLeave => 'Toimii taustalla · voit poistua rauhassa';
+
+  @override
+  String get summaryStageTranscriptReady => 'Litterointi valmis';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Otsikko ja tehtävät';
+
+  @override
+  String get freePlanPhoneOnlyDesc =>
+      'Ilmainen tilisi litteroi puhelimellasi. Päivitä, jotta voit litteroida pilvessä.';
+
+  @override
+  String get cloudHeldAudioBodyFree =>
+      'Jokainen painallus muuttaa yhden tallenteen litteroinniksi ilman tiivistelmää ja käyttää tämän kuukauden minuutteja.';
+
+  @override
+  String get phoneKeptAudioLinkedSubtitle =>
+      'Tämä ääni kuuluu tallennettuihin keskusteluihin, joten puhelimesi ei voi litteroida sitä. Päivitä Omi Pro -tilaukseen, jotta voit litteroida pilvessä.';
+
+  @override
+  String phoneKeptAudioMixedSubtitle(String freeAmount, String linkedAmount) {
+    return 'Puhelimesi litteroi $freeAmount ilmaiseksi latauksen aikana. Loput $linkedAmount kuuluvat tallennettuihin keskusteluihin ja vaativat Omi Pron.';
+  }
+
+  @override
+  String get continueOnThisPhone => 'Jatka tällä puhelimella';
+
+  @override
+  String cloudTranscriptionEndsOn(String date) {
+    return 'Pilvilitterointi päättyy $date';
+  }
+
+  @override
+  String cloudTranscriptionThrough(String date) {
+    return 'Pilvilitterointi voimassa $date asti';
+  }
+
+  @override
+  String get cloudWindowPaywallBody =>
+      'Säilytä välittömät pilvilitteroinnit Omi Pro:lla. Muuten Omi siirtyy rajattomaan ilmaiseen litterointiin laitteella — automaattisesti yöllä puhelimen latautuessa tai milloin tahansa pyynnöstä (kuluttaa akkua).';
+
+  @override
+  String cloudWindowPaywallUnsupportedBody(String date) {
+    return 'Tämä puhelin ei pysty litteroimaan laitteessa. Päivitä Omi Pro -tilaukseen, jotta voit jatkaa litterointia $date jälkeen.';
+  }
+
+  @override
+  String get phoneHelpUnsupportedTitle => 'Miksi tämä puhelin ei voi litteroida';
+
+  @override
+  String get phoneHelpAndroid17Body =>
+      'Offline-litterointi on väliaikaisesti keskeytetty Android 17:ssä kaatumisten estämiseksi. Tallenteesi pysyvät turvallisesti puhelimellasi — tai päivitä Omi Pro -tilaukseen saadaksesi välittömän pilvilitteroinnin.';
+
+  @override
+  String get phoneHelpProcessorBody =>
+      'Laitteessa tapahtuva litterointi vaatii tuetun 64-bittisen puhelinprosessorin. Tallenteesi pysyvät turvallisesti puhelimellasi — tai päivitä Omi Pro -tilaukseen saadaksesi välittömän pilvilitteroinnin.';
+
+  @override
+  String get phoneHelpUnavailableBody =>
+      'Litterointi laitteessa ei ole vielä käytettävissä tällä puhelimella tai tällä kielellä. Tallenteesi pysyvät turvallisesti puhelimellasi — tai päivitä Omi Pro -tilaukseen saadaksesi välittömän pilvilitteroinnin.';
+
+  @override
+  String get phoneHelpLinkedTitle => 'Miksi puhelimesi ei voi litteroida tätä';
+
+  @override
+  String get phoneHelpLinkedBody =>
+      'Tämä ääni on lisäpuhetta keskusteluille, jotka on jo tallennettu pilveen. Sen litteroiminen puhelimellasi loisi keskusteluista kaksoiskappaleita. Päivitä Omi Pro -tilaukseen, jotta se yhdistetään automaattisesti tallennettuihin keskusteluihisi.';
+
+  @override
+  String get phoneHelpHowTitle => 'Miten puhelinlitterointi toimii';
+
+  @override
+  String get phoneHelpChargingTitle => 'Ilmainen yöllä latauksen aikana';
+
+  @override
+  String get phoneHelpChargingBody =>
+      'Omi litteroi säilytetyt tallenteet automaattisesti latauksen aikana (Wi-Fi-yhteys tarvitaan kerran äänimallin lataamiseen).';
+
+  @override
+  String get phoneHelpOnDemandTitle => 'Pyynnöstä milloin tahansa';
+
+  @override
+  String phoneHelpOnDemandBody(String button) {
+    return 'Napauta $button käsitelläksesi heti (kuluttaa akkua).';
+  }
+
+  @override
+  String get phoneHelpProTitle => 'Välitön Omi Pro:lla';
+
+  @override
+  String get phoneHelpProBody =>
+      'Päivitä saadaksesi reaaliaikaisia pilvilitterointeja ja puhujien tunnisteita ilman latauksen odottamista.';
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name ei ole vielä määrittänyt ääntä. Kopioi tämä kehote ja liitä se agentille $name, jotta se voi vastata riipuksen painallukseen.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'Kopioi äänen käyttöönoton kehote';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'Lähetetty: $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'Lähetetty: $name · Toimitettu';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'Lähetetty: $name · Jonossa';
+  }
+
+  @override
+  String get personaSourcesTitle => 'Anna personasi käyttää yksityisiä tietoja?';
+
+  @override
+  String get personaSourcesPublishTitle => 'Muuta personasi julkiseksi?';
+
+  @override
+  String personaSourcesPublicBody(String name) {
+    return '”$name” on julkinen. Sen kanssa keskustelevat voivat oppia kaikesta, mitä se käyttää.';
+  }
+
+  @override
+  String get personaSourcesNow =>
+      'Tällä hetkellä siihen voi kuulua yksityisiä muistojasi ja viimeaikaisia keskustelujasi.';
+
+  @override
+  String personaSourcesPublishBody(String name) {
+    return 'Kun ”$name” on julkinen, sen kanssa keskustelevat voivat oppia kaikesta, mitä se käyttää. Valitse, mitä siihen kuuluu.';
+  }
+
+  @override
+  String get personaSourcesPublicOnly => 'Käytä vain julkisia tietoja';
+
+  @override
+  String get personaSourcesPublicOnlyDetail =>
+      'Vain julkisiksi merkityt muistot ja yhdistetyt X-julkaisusi. Omi kirjoittaa personasi ja sen kuvauksen sen mukaisesti uudelleen.';
+
+  @override
+  String get personaSourcesAllow => 'Salli yksityiset tiedot';
+
+  @override
+  String get personaSourcesAllowDetail =>
+      'Myös yksityiset muistosi ja viimeaikaiset keskustelusi. Muut voivat saada tietää, mitä ne sisältävät.';
+
+  @override
+  String get personaSourcesLater =>
+      'Mikään ei muutu, ennen kuin valitset. Voit vastata tai muuttaa tätä asetuksissa kohdassa Tiedot ja yksityisyys.';
+
+  @override
+  String get personaSourcesChangeLater => 'Voit muuttaa tätä myöhemmin asetuksissa kohdassa Tiedot ja yksityisyys.';
+
+  @override
+  String get personaSourcesSavedPublicOnly => 'Tallennettu. Omi kirjoittaa personasi uudelleen.';
+
+  @override
+  String get personaSourcesSavedAllowed => 'Tallennettu. Personasi voi käyttää yksityisiä tietoja.';
+
+  @override
+  String get personaSourcesSetting => 'Julkinen persona';
+
+  @override
+  String get personaSourcesSettingDetail => 'Mitä ihmiset voivat oppia personastasi';
+
+  @override
+  String get personaSourcesStatePublicOnly => 'Käyttää vain julkisia muistoja ja X-julkaisuja';
+
+  @override
+  String get personaSourcesStateAllowed => 'Voi käyttää yksityisiä muistoja ja keskusteluja';
+
+  @override
+  String get personaSourcesStateUnanswered => 'Ei vielä valittu. Voi käyttää viimeaikaisia keskusteluja';
+
+  @override
+  String get freshNoOmiGetOne => 'Eikö sinulla ole Omia? Hanki omasi';
+
+  @override
+  String get freshKickerPrivacy => 'Tietosuoja';
+
+  @override
+  String get freshDataEncrypted => 'Salattu';
+
+  @override
+  String get freshDataEncryptedDetail => 'Siirron ja tallennuksen aikana';
+
+  @override
+  String get freshDataOpenSource => 'Avoin lähdekoodi';
+
+  @override
+  String get freshDataOpenSourceDetail => 'Kuka tahansa voi tarkistaa, mitä se tekee';
+
+  @override
+  String get freshDataDelete => 'Poista milloin vain';
+
+  @override
+  String get freshDataDeleteDetail => 'Yksittäinen keskustelu tai kaikki tietosi';
+
+  @override
+  String get freshKickerImportant => 'Tärkeää';
+
+  @override
+  String get freshPermissionsTitle => 'Ota ilmoitukset ja sijainti käyttöön';
+
+  @override
+  String get freshPermissionsNoteIphone => 'iPhonesi kysyy kummastakin erikseen.';
+
+  @override
+  String get freshPermissionsNotePhone => 'Puhelimesi kysyy kummastakin erikseen.';
+
+  @override
+  String get freshSampleNotification => 'Keskustelu Samin kanssa: 3 jatkotoimea';
+
+  @override
+  String get freshSamplePlace => 'Kahvilla Samin kanssa';
+
+  @override
+  String get freshSamplePlaceDetail => 'Keskusta · 10.30';
+
+  @override
+  String get freshNotificationsOffTitle => 'Ilmoitukset ovat pois päältä';
+
+  @override
+  String get freshNotificationsOffBody => 'Et saa tietää, kun yhteenveto tai tehtävä on valmis.';
+
+  @override
+  String get freshLocationOffTitle => 'Sijainti on pois päältä';
+
+  @override
+  String get freshLocationOffBody => 'Keskusteluissasi ei näy, missä ne käytiin.';
+
+  @override
+  String get freshTurnOnInSettings => 'Ota käyttöön asetuksissa';
+
+  @override
+  String get freshContinueWithout => 'Jatka ilman';
+
+  @override
+  String get freshMoreLanguages => 'Lisää kieliä';
+
+  @override
+  String get freshRedLightReady => 'Punainen valo tarkoittaa, että Omi on valmis yhdistettäväksi.';
+
+  @override
+  String get freshKickerTour => 'Esittely';
+
+  @override
+  String get freshTourBody => 'Nopea esittely, jossa pääset kokeilemaan itse. Noin 2 minuuttia.';
+
+  @override
+  String get freshKickerAsk => 'Kysy';
+
+  @override
+  String get freshAskTitle => 'Omi voi vastata kysymyksiisi';
+
+  @override
+  String get freshOneShortPress => 'Yksi lyhyt painallus';
+
+  @override
+  String get freshAskOutLoud => 'Kysy ääneen mitä vain';
+
+  @override
+  String get freshPressAgain => 'Paina painiketta uudelleen, kun olet valmis';
+
+  @override
+  String get freshVoiceOffDetail => 'Vastaukset näkyvät vain näytöllä';
+
+  @override
+  String get freshVoiceHeadphonesDetail => 'Yksityisesti, vain sinun korviisi';
+
+  @override
+  String get freshVoiceAlwaysDetail => 'Puhelimen kaiutin, kun kuulokkeita ei ole';
+
+  @override
+  String get freshKickerPower => 'Virta';
+
+  @override
+  String get freshTurnOffTitle => 'Opetellaan sammuttamaan Omi';
+
+  @override
+  String get freshTurnOffDetail => 'Valo sammuu ja Omi menee pois päältä';
+
+  @override
+  String get freshTurnOnTitle => 'Opetellaan käynnistämään Omi';
+
+  @override
+  String get freshTurnOnPress => 'Paina painiketta kerran';
+
+  @override
+  String get freshTurnOnDetail => 'Omi värisee ja alkaa taas tallentaa';
+
+  @override
+  String get freshLightBlue => 'Sininen';
+
+  @override
+  String get freshLightRed => 'Punainen';
+
+  @override
+  String get freshLightNone => 'Ei valoa';
+
+  @override
+  String get freshLightReady => 'Valmis yhdistettäväksi';
+
+  @override
+  String get freshDoubleTapTitle => 'Valitse, mitä kaksoisnapautus tekee';
+
+  @override
+  String get freshMuteDetail => 'Keskeytä tallennus, kun haluat yksityisyyttä';
+
+  @override
+  String get freshEndDetail => 'Tallenna keskustelu ja aloita uusi';
+
+  @override
+  String get freshStarDetail => 'Merkitse tärkeäksi';
+
+  @override
+  String get freshAskSummary => 'Paina, puhu, paina uudelleen';
+
+  @override
+  String get freshVoiceAnswers => 'Äänivastaukset';
+
+  @override
+  String get freshHoldButton => 'Pidä painiketta pohjassa';
+
+  @override
+  String get freshReplay => 'Voit katsoa esittelyn uudelleen milloin vain asetuksissa.';
+
+  @override
+  String get freshKickerFirstRecording => 'Ensimmäinen tallennus';
+
+  @override
+  String get freshWorkTitle => 'Mitä teet työksesi?';
+
+  @override
+  String get freshWorkFounder => 'Perustaja';
+
+  @override
+  String get freshWorkManager => 'Esihenkilö';
+
+  @override
+  String get freshWorkEngineer => 'Insinööri';
+
+  @override
+  String get freshWhyTitle => 'Miksi Omi?';
+
+  @override
+  String get freshChooseAny => 'Valitse yksi tai useampi';
+
+  @override
+  String get freshWhyMeetings => 'Kokoukset';
+
+  @override
+  String get freshWhyStudying => 'Opiskelu';
+
+  @override
+  String get freshKickerOneQuestion => 'Yksi kysymys';
+
+  @override
+  String get freshKickerAiTools => 'Tekoälytyökalut';
+
+  @override
+  String get freshAiToolsTitle => 'Anna tekoälyllesi korvat';
+
+  @override
+  String freshAiToolsConnect(String app) {
+    return 'Yhdistä $app';
+  }
+
+  @override
+  String get freshKickerAlmostThere => 'Melkein valmista';
+
+  @override
+  String get freshUseOnMac => 'Käytä Omia Macilla';
+
+  @override
+  String get freshWhileYouWait => 'Odottaessasi';
+
+  @override
+  String get freshTrialReminder => 'Muistutamme sinua ennen kokeilujakson päättymistä.';
+
+  @override
+  String get doubleTapAskOmi => 'Kysy Omilta (yksittäisnapautus pois käytöstä)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'Yhteenveto muuttui, joten muokkaustasi ei tallennettu. Näet tekstisi kaksoisnapauttamalla yhteenvetoa.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'Valintasi on tallennettu, mutta $appName ei vielä saa tehtäviäsi.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName ei vahvistanut päivityksen valmistumista. Odota hetki ja tarkista versio yrittämällä uudelleen.';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi on edelleen keskeytetty';
+
+  @override
+  String get phoneCallNumberInvalid => 'Tämä puhelinnumero ei vaikuta oikealta. Tarkista se tai lisää maakoodi.';
+
+  @override
+  String get planChangedNowMessage => 'Uusi tilauksesi on nyt aktiivinen.';
+
+  @override
+  String get planChangedAfterTrialMessage => 'Ilmaiskokeesi jatkuu. Uusi tilauksesi alkaa, kun se päättyy.';
+
+  @override
+  String get planChangeScheduledMonthlyMessage =>
+      'Vaihto ajastettu! Vuositilauksesi jatkuu laskutuskautesi loppuun asti ja vaihtuu sen jälkeen automaattisesti kuukausitilaukseksi.';
+
+  @override
+  String get transcriptLineChanged => 'Tämä rivi muuttui, kun muokkasit sitä. Avaa se uudelleen korjataksesi sen.';
+
+  @override
+  String get aiGenIconFailedSendAgain =>
+      'Sovelluksesi on valmis, mutta sen kuvakkeen luonti ei onnistunut. Lähetä kehote uudelleen yrittääksesi vain kuvaketta.';
+
+  @override
+  String get summaryTranscriptionFailedTitle => 'Transkribointi epäonnistui';
+
+  @override
+  String get tasksLoadFailed => 'Tehtävien lataaminen epäonnistui.';
+
+  @override
+  String get couldNotLoadTask => 'Tämän tehtävän lataaminen epäonnistui';
+
+  @override
+  String get homeLockedProcess => 'Käsittele napauttamalla';
+
+  @override
+  String get processingLimitReached => 'Kuukausiraja täynnä';
+
+  @override
+  String processingConfirmTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Käsitelläänkö $count tallennetta?',
+      one: 'Käsitelläänkö $count tallenne?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutMinutes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Noin $count minuuttia',
+      one: 'Noin $count minuutti',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutHours(num count, String hours) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Noin $hours tuntia',
+      one: 'Noin $hours tunti',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get waitingForSound => 'Odotetaan ääntä';
+
+  @override
+  String get agentHandoffNotDelivered => 'Ei toimitettu';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'Ei vahvistettu';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name on ehkä jo saanut tämän. Tarkista $name ennen kuin pyydät uudelleen.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name on saavuttanut rajansa';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name ei ole yhdistetty';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Ei lähetetty. Omi ei voi tehdä tätä itse.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'Myös viimeisimmät keskusteluviestit lähetetään.';
+
+  @override
+  String get agentHandoffIncluded => 'Sisällytetty myöhempään pyyntöön.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Ensi kerralla Omi lähettää heti, tarvittaessa viimeisimpien viestien kanssa.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name vastaa myös riipuksen painallukseen Omin sijaan. Voit muuttaa tämän kohdassa Integraatiot.';
+  }
+
+  @override
+  String get pendantButtonTitle => 'Riipuksen painike';
+
+  @override
+  String get pendantButtonOmiDetail => 'Vastaa riipuksen painallukseen';
+
+  @override
+  String pendantButtonPressOnce(String name) {
+    return 'Paina kerran puhuaksesi agentille $name';
+  }
+
+  @override
+  String get pendantButtonNeedsSetup => 'Ääniasetus puuttuu';
+
+  @override
+  String get pendantButtonSendTest => 'Lähetä testi';
+
+  @override
+  String get pendantButtonTestDelivered => 'Toimitettu';
+
+  @override
+  String pendantButtonTestDeliveredIn(int latencyMs) {
+    return 'Toimitettu $latencyMs ms aikana';
+  }
+
+  @override
+  String get pendantButtonTestNotConfigured => 'Äänipostilaatikkoa ei ole vielä määritetty';
+
+  @override
+  String get pendantButtonTestNotListening => 'Agentti ei kuuntele juuri nyt';
+
+  @override
+  String get pendantButtonTestWakeUnavailable => 'Herätyspalvelu ei ole käytettävissä — yritä uudelleen';
+
+  @override
+  String get pendantButtonTestTimeout => 'Aikakatkaisu webhookia odotettaessa';
+
+  @override
+  String get pendantButtonTestUrlRejected => 'Webhook-URL hylättiin';
+
+  @override
+  String pendantButtonTestStatus(String code) {
+    return 'Webhook palautti $code';
+  }
+
+  @override
+  String get pendantButtonTestRateLimited => 'Liian monta testausta. Odota minuutti ja yritä uudelleen.';
+
+  @override
+  String get pendantButtonTestFailed => 'Testin lähettäminen epäonnistui. Yritä uudelleen.';
+
+  @override
+  String get updatePaymentMethod => 'Päivitä maksutapa';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'Ääni ilman vahvistettua varmuuskopiota ($duration) voi kadota pysyvästi.';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi ei voinut sisällyttää kaikkia tietojasi. Tiedostoa ei jaettu.';
+
+  @override
+  String get exportSaveFailed =>
+      'Vientiä ei voitu tallentaa tälle laitteelle. Tarkista käytettävissä oleva tallennustila ja yritä uudelleen.';
+
+  @override
+  String get syncInvalidFile => 'Omi ei voinut ladata tiedostoa tällaisessa muodossa. Ota yhteyttä tukeen.';
+
+  @override
+  String get transcriptReadUnavailable => 'Tätä litterointia ei voi ladata juuri nyt.';
+
+  @override
+  String get connectDotStepPaste => 'Liitä kopioitu viesti Dotiisi';
+
+  @override
+  String get connectDotSetUp => 'Määritä Dotissa';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'Offline · Päivitetty $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'Päivitys ei onnistunut · Päivitetty $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'Viimeksi päivitetty $time';
+  }
+
+  @override
+  String get batteryAfterFirstCharge => 'Akun varaustila näkyy ensimmäisen latauksen jälkeen (~20–30 min)';
+
+  @override
+  String get batteryChargingFirstReading => 'Akku latautuu · lukema noin 20–30 min kuluttua';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Akun lukema';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'Omin akun prosenttilukema muuttuu luotettavaksi ensimmäisen latauksen jälkeen. Sitä ennen piilotamme sen, ettet näkisi epätarkkaa lukua.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'Luotettava lukema';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Noin 20–30 minuuttia laturissa';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'Täysi lataus';
+
+  @override
+  String get batteryFirstChargeFullValue => 'Noin 45–60 minuuttia';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'Latauksen aikana lukema voi pysyä piilotettuna, kunnes irrotat Omin hetkeksi laturista.';
+
+  @override
+  String get useLocationInChat => 'Käytä sijaintia chatissa';
+
+  @override
+  String get useLocationInChatDesc =>
+      'Jaa sijaintisi Omi chatin ja verkkohaun kanssa, jotta saat paikallisia vastauksia, kuten sään ja lähipaikkoja.';
+
+  @override
+  String get pairingTurnBluetoothOn => 'Ota Bluetooth käyttöön';
+
+  @override
+  String get pairingAndroidBluetoothOff => 'Bluetooth on pois päältä. Ota se käyttöön, jotta löydät Omi-laitteesi.';
+
+  @override
+  String get pairingBluetoothWaiting => 'Omi aloittaa haun heti, kun Bluetooth on valmis.';
+
+  @override
+  String get pairingBluetoothUnavailable => 'Tarkista puhelimen Bluetooth-asetukset ja yritä uudelleen.';
+
+  @override
+  String get pairingNearbyDevices => 'Salli lähellä olevat laitteet';
+
+  @override
+  String get pairingNearbyReason => 'Omi tarvitsee tämän luvan löytääkseen ja yhdistääkseen puettavaan laitteeseesi.';
+
+  @override
+  String get pairingLocationReason => 'Tämä Android-versio tarvitsee sijainnin käyttöluvan löytääkseen Omi-laitteesi.';
+
+  @override
+  String get pairingNearbySettings =>
+      'Napauta Asetuksissa Käyttöoikeudet-kohtaa ja salli Omin lähellä olevat laitteet.';
+
+  @override
+  String get pairingLocationSettings =>
+      'Napauta Asetuksissa Käyttöoikeudet-kohtaa ja salli Omin sijainnin käyttö sovelluksen käytön aikana.';
+
+  @override
+  String get pairingBluetoothOffTitle => 'Ota Bluetooth käyttöön';
+
+  @override
+  String get pairingBluetoothWaitingTitle => 'Odotetaan Bluetoothia';
+
+  @override
+  String get pairingBluetoothUnavailableTitle => 'Bluetooth ei ole käytettävissä';
 }

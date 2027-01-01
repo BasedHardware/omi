@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from utils.action_item_visibility import visible_projection
 from uuid import uuid4
 import hashlib
 import json
@@ -36,6 +37,7 @@ from database.read_boundary import parse_payload_strict, parse_snapshot_or_none,
 from models.action_item import ActionItemResponse, TaskOwner, TaskPriority, TaskStatus
 from models.candidate import CandidateRecord, CandidateResolutionReceipt, CandidateStatus, CandidateSubjectKind
 from models.goal import GoalResponse, GoalStatus
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from models.task_intelligence import TaskWorkflowControl
 from models.workstream import (
     ArtifactDescriptor,
@@ -88,10 +90,25 @@ def _snapshot_dict(snapshot: Any) -> dict[str, Any]:
     return cast(dict[str, Any], payload) if isinstance(payload, dict) else {}
 
 
-def _task_responses_from_snapshots(snapshots: Any, *, context: str) -> list[ActionItemResponse]:
+def _task_responses_from_snapshots(snapshots: Any, *, context: str, uid: str, client: Any, events):
     del context  # The shared boundary logs a structural summary and document path instead.
-    active_snapshots = (snapshot for snapshot in snapshots if not _snapshot_dict(snapshot).get('deleted'))
-    return parse_snapshots(ActionItemResponse, active_snapshots, document_id_field='id')
+    active_snapshots = [
+        snapshot
+        for snapshot in snapshots
+        if not (row := _snapshot_dict(snapshot)).get('deleted') and not is_pre_pairing_quarantined(row)
+    ]
+    rows = [dict(_snapshot_dict(snapshot), id=snapshot.id) for snapshot in active_snapshots]
+    shown, events, incomplete = visible_projection(uid, rows, events, client=client)
+    visible = {row['id'] for row in shown}
+    return (
+        parse_snapshots(
+            ActionItemResponse,
+            [snapshot for snapshot in active_snapshots if snapshot.id in visible],
+            document_id_field='id',
+        ),
+        events,
+        incomplete,
+    )
 
 
 def _user_ref(uid: str, *, firestore_client: Any = None):
@@ -573,12 +590,16 @@ def get_goal_detail(uid: str, goal_id: str, *, firestore_client: Any = None) -> 
     task_snapshots = (
         user_ref.collection(ACTION_ITEMS_COLLECTION).where(filter=FieldFilter('goal_id', '==', goal_id)).stream()
     )
-    tasks = _task_responses_from_snapshots(task_snapshots, context='goal_detail')
+    events = goals_db.list_goal_progress_events(uid, goal_id, firestore_client=client)
+    tasks, events, incomplete = _task_responses_from_snapshots(
+        task_snapshots, context='goal_detail', uid=uid, client=client, events=events
+    )
     return GoalDetailProjection(
         goal=GoalResponse.model_validate(goals_db.ensure_released_goal_aliases(goal)),
         active_threads=list_workstreams_for_goal(uid, goal_id, firestore_client=client),
         tasks=tasks,
-        progress_events=goals_db.list_goal_progress_events(uid, goal_id, firestore_client=client),
+        progress_events=events,
+        incomplete=incomplete,
     )
 
 
@@ -598,7 +619,15 @@ def get_workstream_detail(
         .where(filter=FieldFilter('workstream_id', '==', workstream_id))
         .stream()
     )
-    tasks = _task_responses_from_snapshots(task_snapshots, context='workstream_detail')
+    events = list_workstream_events(
+        uid,
+        workstream_id,
+        after_sequence=max(0, workstream.latest_event_sequence - 100),
+        firestore_client=client,
+    )
+    tasks, events, incomplete = _task_responses_from_snapshots(
+        task_snapshots, context='workstream_detail', uid=uid, client=client, events=events
+    )
     return WorkstreamDetailProjection(
         workstream=workstream,
         # The journal is contiguous: every append sets sequence to
@@ -607,12 +636,8 @@ def get_workstream_detail(
         # ascending order the response already promises. The default
         # after_sequence=0 always returned sequences 1..100, so a thread past
         # 100 events never showed its newest changes.
-        recent_events=list_workstream_events(
-            uid,
-            workstream_id,
-            after_sequence=max(0, workstream.latest_event_sequence - 100),
-            firestore_client=client,
-        ),
+        recent_events=events,
+        incomplete=incomplete,
         tasks=tasks,
         artifacts=list_artifact_descriptors(uid, workstream_id, firestore_client=client),
         checkpoints=list_continuation_checkpoints(uid, workstream_id, firestore_client=client),

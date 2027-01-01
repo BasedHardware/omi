@@ -262,44 +262,13 @@ def test_reconcile_reduces_to_tier_shares_for_the_cut_list():
     assert sum(result["reads_by_tier"].values()) == result["instrumented"]
 
 
-def test_missing_projection_pump_snapshot_makes_the_day_incomplete():
-    """SCA-3120: the pump is a required ledger service before its flag turns on."""
-    assert "backend-projection-pump" in reconcile_module.REQUIRED_SERVICES
-    assert "backend-projection-pump" in reconcile_module.HOT_SERVICES
-    day = "2026-11-23"  # after REQUIRED_FROM; earlier days do not require the pump
-
-    def on_day(rows, stale_pump=False):
-        for row in rows:
-            row["day"] = day
-            late = row["service"] == "backend-projection-pump" and stale_pump
-            row["emitted_at"] = "2026-11-23T20:00:00+00:00" if late else "2026-11-23T23:58:00+00:00"
-        return rows
-
-    missing = on_day(
-        _records(instrumented=99, services=reconcile_module.REQUIRED_SERVICES - {"backend-projection-pump"})
-    )
-    assert reconcile_module.reconcile(day, 100, missing)["outcome"] == "incomplete"
-    # A pump that stopped reporting early in the day leaves later reads unaccounted.
-    stale = on_day(_records(instrumented=99), stale_pump=True)
-    assert reconcile_module.reconcile(day, 100, stale)["outcome"] == "incomplete"
-    assert reconcile_module.reconcile(day, 100, on_day(_records(instrumented=99)))["outcome"] == "healthy"
-
-
-def test_projection_pump_is_required_only_from_its_first_full_ledger_day():
-    """#25966 panel F2: the D-2 cron must not score pre-pump days red."""
-    assert reconcile_module.REQUIRED_FROM == {"backend-projection-pump": "2026-11-22"}
-    before = "2026-11-20"
-    others = reconcile_module.REQUIRED_SERVICES - {"backend-projection-pump"}
-    rows = _records(instrumented=99, services=others)
-    for row in rows:
-        row["day"] = before
-        row["emitted_at"] = "2026-11-20T23:59:00+00:00"
-    assert reconcile_module.reconcile(before, 100, rows)["outcome"] == "healthy"
-    after = "2026-11-22"
-    for row in rows:
-        row["day"] = after
-        row["emitted_at"] = "2026-11-22T23:59:00+00:00"
-    assert reconcile_module.reconcile(after, 100, rows)["outcome"] == "incomplete"
+def test_retired_projection_pump_is_out_of_the_ledger_service_sets():
+    """SCA-8585: Cloud Run backend-projection-pump was deleted 2026-12-11; a deliberate return re-adds it here."""
+    assert "backend-projection-pump" not in reconcile_module.SHIPPED_SERVICES
+    assert "backend-projection-pump" not in reconcile_module.REQUIRED_SERVICES
+    assert "backend-projection-pump" not in reconcile_module.HOT_SERVICES
+    assert "backend-projection-pump" not in reconcile_module.COMPLETENESS_EXCLUDED
+    assert "backend-projection-pump" not in reconcile_module.REQUIRED_FROM
 
 
 def test_billing_table_prefers_env_and_refuses_predecessor(monkeypatch):
@@ -317,3 +286,59 @@ def test_billing_table_without_env_or_config_raises(monkeypatch):
         monkeypatch.delenv(var, raising=False)
     with pytest.raises(reconcile_module.finops_config.ConfigError):
         reconcile_module.billing_table()
+
+
+@pytest.mark.parametrize(
+    "aggregate,status,exit_code",
+    [
+        ((100, 24, 24), "ready", 0),
+        ((0, 0, 0), "export_lag", 4),
+        ((100, 20, 20), "export_lag", 4),
+        ((0, 24, 0), "no_matching_reads", 4),
+        ((100, 24, 19), "partial_reads", 4),
+        ((0, 24, 24), "zero_usage", 4),
+    ],
+)
+def test_billing_coverage_controls_scoring(monkeypatch, capsys, aggregate, status, exit_code):
+    monkeypatch.setattr(reconcile_module, "fetch_billing", lambda start: aggregate)
+    monkeypatch.setattr(reconcile_module, "fetch_ledger", lambda start: _records(instrumented=100))
+    assert reconcile_module.main(["--day", DAY]) == exit_code
+    result = json.loads(capsys.readouterr().out)
+    assert result["billing_status"] == status
+    assert result["outcome"] == ("healthy" if exit_code == 0 else "incomplete")
+    assert (result["billed"], result["project_hours"], result["read_hours"]) == aggregate
+
+
+def test_billing_query_includes_named_and_regional_databases(monkeypatch, capsys):
+    import io
+
+    import google.auth
+
+    class Credentials:
+        token = "test"
+
+        def refresh(self, request):
+            pass
+
+    queries = []
+
+    def query(request, timeout):
+        queries.append(json.loads(request.data)["query"])
+        return io.BytesIO(b'{"jobComplete":true,"rows":[{"f":[{"v":"100"},{"v":"24"},{"v":"24"}]}]}')
+
+    monkeypatch.setattr(google.auth, "default", lambda **kwargs: (Credentials(), None))
+    monkeypatch.setattr(reconcile_module, "billing_table", lambda: "test.billing.export")
+    monkeypatch.setattr(reconcile_module.urllib.request, "urlopen", query)
+    monkeypatch.setattr(reconcile_module, "fetch_ledger", lambda start: _records(instrumented=100))
+    assert reconcile_module.main(["--day", DAY]) == 0
+    assert json.loads(capsys.readouterr().out)["billed"] == 100
+    assert "sku.description LIKE 'Cloud Firestore Read Ops%'" in queries[0]
+    assert "usage.unit = 'requests'" in queries[0]
+    assert "service.description = 'App Engine'" in queries[0]
+
+    # A missing aggregate is a malformed response, not an empty export.
+    monkeypatch.setattr(
+        reconcile_module.urllib.request, "urlopen", lambda *a, **kw: io.BytesIO(b'{"jobComplete":true}')
+    )
+    assert reconcile_module.main(["--day", DAY]) == 4
+    assert json.loads(capsys.readouterr().out)["billing_status"] == "query_failed"

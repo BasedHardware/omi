@@ -62,6 +62,7 @@ struct FeedbackView: View {
   @State private var showSuccess: Bool = false
   @State private var savedReportPath: String?
   @State private var savedReportIncludesDiagnostics = false
+  @State private var diagnosticsSaveFailed = false
 
   init(userEmail: String?, onDismiss: @escaping () -> Void) {
     self.userEmail = userEmail
@@ -133,6 +134,11 @@ struct FeedbackView: View {
           "Redacted diagnostics will be included automatically. Notes, name, and email stay on this device for privacy; save a diagnostics file to share them manually."
         )
         .inkStyle(.statusLabel, color: Ink.secondary)
+
+        if diagnosticsSaveFailed {
+          Text("Diagnostics could not be saved. Try a different location.")
+            .inkStyle(.statusLabel, color: Ink.errorRed)
+        }
 
         TextEditor(text: $feedbackText)
           .font(.body)
@@ -313,19 +319,21 @@ struct FeedbackView: View {
     panel.canCreateDirectories = true
 
     guard panel.runModal() == .OK, let url = panel.url else { return }
+    diagnosticsSaveFailed = false
 
     // Building the bundle reads the log, serializes snapshots, and writes the
     // file — keep it off the main thread so a large log can't hang the UI. The
-    // panel already returned; reveal in Finder back on main.
-    DispatchQueue.global(qos: .userInitiated).async {
-      let saved = DesktopDiagnosticsManager.shared.writeLocalDiagnosticsBundle(to: url)
-      DispatchQueue.main.async {
-        if saved {
-          NSWorkspace.shared.activateFileViewerSelecting([url])
-          log("Saved local diagnostics bundle to a user-chosen location")
-        } else {
-          log("Failed to save local diagnostics bundle")
-        }
+    // panel already returned; reveal in Finder (or surface the failure) on main.
+    Task {
+      let saved = await Task.detached(priority: .userInitiated) {
+        DesktopDiagnosticsManager.shared.writeLocalDiagnosticsBundle(to: url)
+      }.value
+      if saved {
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+        log("Saved local diagnostics bundle to a user-chosen location")
+      } else {
+        logError("Failed to save local diagnostics bundle")
+        diagnosticsSaveFailed = true
       }
     }
   }

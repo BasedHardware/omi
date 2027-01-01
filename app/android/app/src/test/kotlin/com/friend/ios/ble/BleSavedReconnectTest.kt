@@ -10,6 +10,32 @@ class BleSavedReconnectTest {
         assertTrue(matchesManagedDevice("first", null))
     }
 
+    @Test fun appUpdateRestoresOnlyASavedPendantTheServiceMayOutliveTheAppFor() {
+        fun restore(persistent: Boolean = true, disconnected: Boolean = false, granted: Boolean = true, saved: String? = "AA:BB|true") =
+            savedDeviceToRestore(persistent, disconnected, granted, saved)
+
+        assertEquals("AA:BB" to true, restore())
+        assertEquals("AA:BB" to false, restore(saved = "AA:BB|false"))
+        // Background Mode and Transcribe Later off: the pendant disconnects with the app.
+        assertNull(restore(persistent = false))
+        assertNull(restore(disconnected = true))
+        assertNull(restore(granted = false))
+        assertNull(restore(saved = null))
+        assertNull(restore(saved = "AA:BB"))
+        assertNull(restore(saved = "|true"))
+    }
+
+    @Test fun appUpdateReceiverIsRegisteredForItsOwnPackageOnly() {
+        val manifest = generateSequence(java.io.File("").absoluteFile) { it.parentFile }
+            .map { java.io.File(it, "src/main/AndroidManifest.xml") }
+            .first { it.isFile }
+            .readText()
+        val receiver = Regex("<receiver[^>]*AppUpdatedReceiver[\\s\\S]*?</receiver>").find(manifest)?.value
+        assertNotNull(receiver)
+        assertTrue(receiver!!.contains("android.intent.action.MY_PACKAGE_REPLACED"))
+        assertTrue(receiver.contains("android:exported=\"false\""))
+    }
+
     @Test fun manualDisconnectBlocksQueuedStartsUntilExplicitManage() {
         val policy = BleSavedReconnect()
         policy.setEnabled("aa:bb", true)

@@ -120,6 +120,21 @@ class UserEndTimingTest(unittest.TestCase):
                 runpy.run_path(str(HERE / "dashboard_end.py"), run_name="__main__")
             self.assertEqual(json.loads((Path(tmp) / "later.json").read_text())["days"], data["days"])
 
+    def test_after_end_clamps_post_cutover_previous_refresh_at_dec_6(self):
+        dec5 = int(end.datetime(2026, 12, 5, tzinfo=end.NY).timestamp())
+        dec6 = int(end.datetime(2026, 12, 6, tzinfo=end.NY).timestamp())
+        previous = {"cutoff": dec5 + 17 * 3600, "days": {str(dec5): {"ended": 1, "cells": [{"Card and transcript": 2.0}]}}}
+        start = end.end_window_start(end.datetime(2026, 12, 8, tzinfo=end.NY), 7, previous)
+        self.assertEqual(start, dec6)
+        merged = end.merged_days(previous, {str(dec6): {"ended": 3, "cells": []}}, start)
+        self.assertEqual(set(merged), {str(dec5), str(dec6)})
+        self.assertEqual(merged[str(dec5)]["ended"], 1)
+        # Pre-cutover runs remain unclamped.
+        self.assertEqual(
+            end.end_window_start(end.datetime(2025, 1, 19, tzinfo=end.NY), 7, {"cutoff": 1, "days": {}}),
+            int(end.datetime(2025, 1, 12, tzinfo=end.NY).timestamp()),
+        )
+
     def test_tile_query_reads_the_columns_the_view_publishes(self):
         query = (HERE / "queries" / "after-end-stage-times.hogql").read_text()
         self.assertIn("FROM conversation_user_end_latency", query)

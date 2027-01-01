@@ -1,10 +1,14 @@
-"""Only explicit provider namespace absence is a successful delete no-op."""
+"""Provider errors and namespace migration markers."""
 
 import json
 from typing import Any
 from uuid import uuid4
 
 BARRIER_ID = '__omi_partition_freshness_v1'
+
+
+class ActionItemQueryThrottled(Exception):
+    """The related-task vector query exhausted its provider read budget."""
 
 
 def barrier_record(dimension: int) -> dict:

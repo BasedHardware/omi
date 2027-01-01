@@ -1,8 +1,10 @@
-# Mobile Standard pendant batch lane
+# Mobile local-preview audio journal
 
-Default off. Scope: Omi pendant Opus and explicit phone microphone Opus on the ordinary Omi STT path. Explicit
-Transcribe Later, OpenGlass, custom/on-device STT, onboarding,
-voice commands and installations with realtime integrations keep existing routing.
+Omi pendant and explicit phone microphone Opus can use this journal when
+the socket declares local preview and Listen grants it. Both `local_preview`
+and `mobile_standard_batch` must be true on ready or renewal. A standalone
+grant from an older server does not authorize journaling. Transcribe Later,
+custom STT, on-device-only audio and onboarding keep their own routing.
 No UI or localization changes. ONNX Runtime requires iOS 15.1, so the deployment
 minimum advances from 15.0 to 15.1; flag rollback does not undo that binary minimum.
 
@@ -43,12 +45,10 @@ Training use remains subject to existing consent; retention is not training opt-
 
 ## Routing, durability and bounds
 
-The same `ListenClientState` that emits `{foreground, transcript_visible}` selects
-routing at the BLE packet boundary. A batch-owned packet goes to neither the live
-socket nor the ordinary streaming safety WAL. Showing the transcript seals the
-batch and sends only subsequent frames live; hiding it admits subsequent frames
-back to batch. There is no replay of earlier batch audio into live STT. Existing
-streamed safety copies keep their current server-evidence reconciliation. Socket
+A journaled packet bypasses both the live socket and the streaming safety
+WAL. Transcript visibility never transfers ownership. The opened-app vendor
+experiment may seal the file when the transcript opens. A refused packet
+continues through normal safety WAL and socket delivery. Socket
 transcript expectations pause during batch ownership and restart with a fresh
 deadline on live handback; BLE ingress recovery remains active.
 
@@ -67,7 +67,7 @@ engine is absent keeps the existing capture/recovery route; this does not introd
 an independently authorized native batch recorder. A restarted engine reloads the
 journal and gets a fresh server authorization before batching again.
 
-Raw chunks seal at 60 audio-seconds, on visible/realtime demand, and after a
+Raw chunks seal at the file cap (60 audio-seconds by default) and after a
 speech-to-silence transition with 2s hangover. A 500ms pre-roll is inherently
 preserved because all frames are kept. Backend VAD/word-end assignment, not local
 chunk edges, owns the existing 120s conversation silence boundary. Chunk files
@@ -96,33 +96,126 @@ DYLD_LIBRARY_PATH=/opt/homebrew/lib backend/.venv/bin/python app/tool/benchmark_
 probe passed 60s of Opus and recurrent inference at 24.38 elapsed ms/audio-second. These are host baselines,
 not physical-phone recall, power, thermal or suspension evidence.
 
-For workspace `battery-hillclimb`, compare flag-off versus this UID cohort on the
+For workspace `battery-hillclimb`, compare ordinary and preview capture on the
 same pendant/phone: CPU/audio-second (decode + inference), wakeups, BLE delivery,
 network bytes, disk writes, upload latency, missed words and battery/hour. Include
 speech/noise and screen-off traces. `inferenceTime`/`vadAudioSamples` expose wrapper
 cost; the native-core benchmark separates model cost from Dart/platform overhead.
 Physical iOS/Android power and noisy-speech recall qualification must precede ramps.
 
-## Release and rollback (lead-owned)
+## Release and rollback
 
-1. Deploy this PR's backend-sync raw archive acceptance first; verify that silence
-   is retained and a simulated archive failure leaves the phone's WAL retryable.
-2. Deploy backend-listen capability handling. New clients on old listen servers
-   remain live: a missing capability is false. Keep flags off during binary review.
-3. On listen, `MOBILE_STANDARD_BATCH_ENABLED=true` plus
-   `MOBILE_STANDARD_BATCH_UIDS=<dogfood-uids>` authorizes dogfood. Empty/default
-   allowlist and `MOBILE_STANDARD_BATCH_PERCENT=0` authorize nobody. The percentage
-   uses stable salted UID hashing; malformed percentages fail closed.
-4. Admission also requires private-cloud sync and no enabled apps, audio webhook,
-   developer realtime-transcript webhook or custom STT. Authorization renews via
-   existing client-state control records every 60s; inventory reads are bounded to
-   once/30s. Missing renewal expires client permission after 2min. The server can
-   revoke on the next heartbeat; transcript visibility takes effect per packet.
-5. Lead ramps to **at most 5%**, waits **at least 12h**, checks capture integrity,
-   duplicates, backlog/disk, VAD recall and physical-phone battery, then expands.
-6. Rollback: set `MOBILE_STANDARD_BATCH_ENABLED=false` (percent 0, clear allowlist).
-   Existing batch files still archive/process through sync; retain the archive
-   handler while any released clients can upload them. Never delete pending local
-   files or permanent raw audio to perform a routing rollback.
+The [Listen admission change](../../backend/docs/listen_pusher_pipeline/changes/2026-12-17-preview-journal.md)
+retires the separate cohort. Older builds can still have files from that rollout.
+Deploy backend-sync archive acceptance before Listen advertises permission.
+Verify original silence and speech bytes and retry after a failed archive.
+Listen renews the socket grant via client state every 60 seconds. The lease
+expires after two minutes without renewal. Revocation seals the open file.
+On rollback keep the archive handler and recovery path available for all
+pending uploads, including files written by older builds.
 
-No merge, deployment, release or App Store submission is performed by this lane.
+## Quiet upload trial (SCA-9362)
+
+Keep `mobile-batch-silence-release` off until Battery signs off on paired
+measurements. It applies only with `mobile-batch-upload-hold` enabled. On the
+existing two-second VAD seal, schedule that recording's held files for release
+15 seconds after the last speech frame in foreground (including preview) and
+25 seconds in background. Explicit Finish releases immediately. Wire labels
+remain `fg60`, `fg_preview300` and `bg300`. Speech resuming cancels the shorter
+deadline. The normal audio and age caps still apply. No new polling, model,
+seal, or Finish signal. A late index commit wakes on publication. OS suspension,
+offline retry, parked radio windows and busy drains can delay send or receipt.
+Release does not authorize deletion.
+
+### Battery and rollback
+
+The fake-clock test uses ten 30 s files with last speech at 0, 30, …, 270 s,
+sealed two seconds later. Background control wakes once at 272 s, treatment
+ten times at 25, 55, …, 295 s. For one isolated instantaneous transmission per
+wake with equal total payload (300 kB), `tool/perf/power_proxy_scorer.py`
+radio_budget over 310 s with a 12 s tail gives 12 vs 120 active seconds
+(3 vs 30 modeled radio mWh). This stress case assumes no other traffic or
+parking. It excludes flag traffic, retransmits and CPU. Treat it as a risk,
+not a phone measurement. A seven-frame replay verifies identical payload
+order and seven VAD calls, with three edge notifications.
+
+1. Pin build SHA and both flags on matched internal iOS and Android phones.
+   Replay continuous speech, short pauses, the stress case, offline/reconnect
+   and parked/unparked capture on Wi-Fi and cellular. Compare screen-off
+   energy/hour, wakes/hour, requests and bytes/audio-hour using
+   `tool/perf/POWER_README.md`. Compare 120 Hz foreground preview frame
+   overruns and p95 build/raster times using `tool/perf_gate.sh`.
+   Verify phone files survive disconnection until confirmed receipt.
+2. Require Battery approval before Release tries 1%. Hold for missing evidence,
+   energy or frame regression, or missing arm attribution. Stop on any custody
+   regression, lost-unit share over 0.2% in either arm, or unrecovered 5xx spike.
+3. Set only `mobile-batch-silence-release` false. Verify refreshed clients return
+   to the 300 s background/preview and 60 s foreground caps. Replay the rollback
+   test (no wake at 299 s, one at 300 s). Already released files continue
+   normally. Keep the journal, retries, receipt checks and base flag intact.
+
+### Read-only production checks
+
+Compare matched before/after windows in GMP. Run quantiles at 0.50 and 0.95.
+The hold labels identify the original policy, not the trial arm. Inspect both
+release and send wait, and compare five-minute error counts with baseline.
+
+```promql
+histogram_quantile(0.95, sum by (le,hold_state) (increase(omi_batch_pipeline_upload_hold_duration_seconds_bucket{recovered="false"}[24h])))
+histogram_quantile(0.95, sum by (le,hold_state) (increase(omi_batch_pipeline_upload_post_release_wait_seconds_bucket{recovered="false"}[24h])))
+histogram_quantile(0.95, sum by (le) (increase(omi_batch_pipeline_admitted_to_text_seconds_bucket{arrival="on_time"}[24h])))
+histogram_quantile(0.95, sum by (le) (increase(omi_conversations_v3_end_to_summary_seconds_bucket{end="auto"}[24h])))
+sum by (direction) (increase(omi_batch_pipeline_upload_recovery_label_mismatch_total[24h]))
+sum by (response_code) (increase(run_googleapis_com:request_count{monitored_resource="cloud_run_revision",service_name="backend-sync",response_code=~"5.."}[5m]))
+```
+
+Automatic summaries include backlog. Require a separate fresh-only readback
+(p50 <60 s, p95 <180 s). Recovery label mismatches require investigation
+even if latency improves.
+
+### Settled loss by silence arm
+
+At the hold decision each sealed file gets the cached boolean assignment.
+Only a resolved false is control. Missing identity, a missing flag and
+non-boolean variants are unknown. Enabling the flag later cannot shorten a
+control hold. Disabling can cancel a treatment deadline without changing
+its original assignment. The phone stores the answer separately from the WAL
+index in local preferences keyed by the unique file name. Retries and
+restarts reuse it. Capture initialization prunes stamps for deleted files.
+Include this extra preferences write per assigned file in paired power tests.
+
+The app separates upload batches by assignment. The only values sent in
+`X-Omi-Batch-Silence-Arm` are `control` and `treatment`. Sync identifies Standard
+uploads by file name even with no header. Missing, invalid, duplicate or
+mixed-arm evidence produces `unknown`. Python batch admission stamps
+`silence_arm` and `silence_admitted_at` on newly created non-shadow jobs in
+the original transaction. Retries and duplicate acknowledgements do not
+change those fields.
+
+After confirming that the instrumented sync and admission path serves the
+cohort, use the read-only production environment with `GCP_AGENT_TIER=ro-prod`.
+From `backend/`, set `START` to the first fully served Unix second and rerun
+the same half-open 24-hour window after outstanding recoveries settle.
+
+```bash
+.venv/bin/python -m scripts.rollout.silence_loss \
+  --project based-hardware --database omi-uc1 --namespace batch_pipeline_prod \
+  --start "${START:?set first fully served Unix second}" --end "$((START + 86400))"
+```
+
+The denominator is distinct admitted job document IDs in that interval.
+The numerator is the subset still terminally unrecovered at readback, using
+the server's terminal hold and assignment hold predicates. Measured terminal
+empty speech is settled without loss. The query joins current projection
+receipts by segment ID even after the admission window. It reads up to one
+job and one result per unit per pass and emits only aggregate counts.
+The read budget allows two passes a day. A full 8,000th page (two million
+units) aborts the readback without a verdict. Never use a partial scan.
+
+Stop on `TRIP` (strictly above 0.002 in any arm). `HOLD` means missing arm
+coverage, unknown assignments or pending outcomes. Incomplete arms have no
+settled fraction. Both outcomes exit nonzero. Never drop unknowns to obtain
+a pass. Legacy clients can contribute unknowns. Cross-check admission coverage
+before using this result, since uninstrumented writers have no admission
+stamp and cannot be counted. Also require CLEAN from the separate T2
+speech-duration check in `backend/scripts/rollout/batch_quality_gate.py`.

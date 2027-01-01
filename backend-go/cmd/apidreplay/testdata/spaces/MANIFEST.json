@@ -1,0 +1,43 @@
+{
+  "cases": [
+    {
+      "id": "spaces-cursors-foreign",
+      "sha256": "5201c2486121b2315665e83281919959a055c7ca03948df5cd7072d88d8aa111"
+    },
+    {
+      "id": "spaces-cursors",
+      "sha256": "87c8cde3e21eeed4487923b5aebdd9229900d1c9943f7ec886340e5bf799596b"
+    },
+    {
+      "id": "spaces-mutations-foreign",
+      "sha256": "90df7ad4521c735387d9604274d7179e04869f5ca9166d73839e0ac0546aac92"
+    },
+    {
+      "id": "spaces-mutations",
+      "sha256": "1188e02f7bdbfc6a86aca01e09de4b22f10d2564edea67ad2529af6d2796df36"
+    },
+    {
+      "id": "spaces-snapshot-foreign",
+      "sha256": "6feb23fcb05f7e0b89de2706661c5239467d08979a743b3def7d9132abbbf676"
+    },
+    {
+      "id": "spaces-snapshot-owner",
+      "sha256": "d955e30a936b131a6f97d175e915e149866105ca46d8782ea3e5d87687109852"
+    },
+    {
+      "id": "spaces-snapshot",
+      "sha256": "7dc6e7056d4b025eebfac8f3899607ad06274fb1f33625cf096a38b6918fdc56"
+    }
+  ],
+  "python": {
+    "commit": "69b67993062728fb07afadb9241b30b4f06fc3ae",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/config/spaces_sync_api.py": "25232d641779c8262564bd66c40129b2e97e1d4d056ca6ca96bfca19c732ea8e",
+    "backend/models/space_sync.py": "c97890a475c607c231a268efa7c6c27883bbc43f42fa0f05eae9536b8256ab44",
+    "backend/routers/spaces.py": "04e6221c45e76b3bb6a427c89c1a3edb2715e21854ba7ddd2c9b8bd0747bddf0"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "spaces"
+}

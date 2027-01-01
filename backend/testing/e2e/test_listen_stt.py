@@ -274,7 +274,7 @@ def test_listen_client_conversation_id_never_resumes_global_conversation(client,
     def stale_global_lookup(_uid):
         raise AssertionError(f"identified listen must not resume stale global conversation {stale_conversation['id']}")
 
-    monkeypatch.setattr(listen_conversations, "retrieve_in_progress_conversation", stale_global_lookup)
+    monkeypatch.setattr(listen_conversations, "conversation_to_resume", stale_global_lookup)
 
     with client.websocket_connect(
         "/v4/web/listen?"

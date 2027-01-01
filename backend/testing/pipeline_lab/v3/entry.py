@@ -11,7 +11,9 @@ conversations, contract shape). Overlay ``model_config.v3`` tunes the replay:
 ``{"arrival": "production"|"finish", "arrival_lag_seconds": 60, "tail_hours": 2, "sweeps": true,
 "partial_step_seconds": 60, "partial_lag_seconds": 60, "clock": "sim"|"tick"}``. ``partial_step_seconds: 0``
 turns partial updates off (each recording then lands whole at its arrival, as before 2026-11-19).
-``clock`` picks the replay clock (``v3/run.py``); ``sim`` is the default.
+``clock`` picks the replay clock (``v3/run.py``); ``sim`` is the default. Production's stored speaker
+labels go on the recordings first (``v3/corpus.apply_stored_speaker_labels``); ``"stored_speaker_labels":
+false`` replays the recordings' own labels.
 
 Outputs: see ``v3/run.py``; then ``baseline.json`` against production's v3 conversations and
 ``chain_entry.json`` (this summary). Exit 0 when the day ran (even partially), 2 otherwise.
@@ -67,10 +69,12 @@ def drop_start_conversations(state: Any, prefixes: Any) -> int:
 
 
 def run(root: Path, run_id: str, engine: str) -> dict[str, Any]:
-    from testing.pipeline_lab.baseline.build import build_baseline
+    from testing.pipeline_lab.baseline.build import build_baseline, load_production
     from testing.pipeline_lab.seed.corpus import DayWindow, load_start_state
     from testing.pipeline_lab.store import Store, atomic_write_json, ensure_private_dir, read_jsonl
-    from testing.pipeline_lab.v3.corpus import read_day_recordings
+    from testing.pipeline_lab.quality_metrics import write_day_quality
+    from testing.pipeline_lab.v3.corpus import apply_stored_speaker_labels, read_day_derived, read_day_recordings
+    from testing.pipeline_lab.v3.feed import apply_stt_cassette
 
     store = Store(root=ensure_private_dir(Path(root)), verdicts_root=Path(os.devnull))
     record = store.read_run(run_id)
@@ -84,6 +88,22 @@ def run(root: Path, run_id: str, engine: str) -> dict[str, Any]:
         raise RuntimeError('no LLM proxy for this run (pass --llm-upstream or --llm-mode replay)')
     overlay = _overlay()
     options = v3_options(overlay)
+    model_config = overlay.model_config or {}
+    v3_config = model_config.get('v3') or {}
+    speaker_labels = (
+        apply_stored_speaker_labels(recordings, read_day_derived(store, day.day_id))
+        if v3_config.get('stored_speaker_labels', True)
+        else None
+    )
+    transcripts = apply_stt_cassette(recordings, run_dir, v3_config.get('stt_cassette', bool(model_config.get('stt'))))
+    if transcripts['replayed'] == 0 and v3_config.get('stt_cassette'):
+        raise ValueError('v3 STT cassette override matched no recordings with playable transcripts')
+    sequence_mode = os.environ.get('OMI_PIPELINE_LAB_SEQUENCE_STEP')
+    if sequence_mode not in (None, 'first', 'continue'):
+        raise ValueError('unknown day sequence step')
+    if sequence_mode is not None and engine != 'product':
+        raise ValueError('day sequence requires the product engine')
+    desktop_rows = []
     if engine == 'fake':
         from testing.pipeline_lab.v3.fake import replay_v3_fake
 
@@ -107,13 +127,23 @@ def run(root: Path, run_id: str, engine: str) -> dict[str, Any]:
             print(
                 f'v3: left {dropped} start-state row(s) out of the seed ({len(excluded)} prefix(es))', file=sys.stderr
             )
+        baseline_dir = store.baseline_dir(day.day_id)
+        desktop_rows = [
+            row
+            for row in read_jsonl(baseline_dir / 'raw_conversations.jsonl')
+            if row.get('source') == 'desktop' and not row.get('v3_derived') and not row.get('recording')
+        ]
         spec = V3RunSpec(
             run_dir=run_dir,
             day_start=window.start,
             day_end=window.end,
             recordings=recordings,
             production=production,
+            desktop_rows=desktop_rows,
+            desktop_memories=list(read_jsonl(baseline_dir / 'memories.jsonl')) if desktop_rows else (),
+            desktop_actions=list(read_jsonl(baseline_dir / 'action_items.jsonl')) if desktop_rows else (),
             start_state=start_state,
+            continue_sequence=sequence_mode == 'continue',
             overlay=overlay,
             embedder=embedder,
             vector_index=index,
@@ -130,11 +160,23 @@ def run(root: Path, run_id: str, engine: str) -> dict[str, Any]:
             )
     else:
         raise ValueError(f'unknown v3 engine {engine!r}')
-    view = build_baseline(run_dir, store.baseline_dir(day.day_id), conversations_file=V3_BASELINE)
+    baseline_dir = store.baseline_dir(day.day_id)
+    desktop_ids = {row['id'] for row in desktop_rows}
+    desktop_baseline = (
+        [
+            {**row, 'source': 'desktop', 'lane': 'desktop'}
+            for row in load_production(baseline_dir)
+            if row['id'] in desktop_ids
+        ]
+        if desktop_ids
+        else []
+    )
+    view = build_baseline(run_dir, baseline_dir, conversations_file=V3_BASELINE, extra_conversations=desktop_baseline)
     summary = {
         'engine': engine,
         'pipeline': 'v3',
-        'transcripts': {'stored': len(recordings), 'replayed': 0},
+        'transcripts': transcripts,
+        'speaker_labels': speaker_labels,
         'plan': result.get('plan'),
         'admission': result.get('admission'),
         'driver': result.get('driver'),
@@ -147,6 +189,7 @@ def run(root: Path, run_id: str, engine: str) -> dict[str, Any]:
         'seed': {k: (result.get('seed') or {}).get(k) for k in ('written', 'skipped', 'cleared', 'timings')},
         'warnings': result.get('warnings') or [],
     }
+    summary['quality'] = write_day_quality(run_dir, store.day_dir(day.day_id))
     atomic_write_json(run_dir / 'chain_entry.json', summary)
     return summary
 

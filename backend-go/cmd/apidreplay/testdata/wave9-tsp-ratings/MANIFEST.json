@@ -1,0 +1,18 @@
+{
+  "cases": [
+    {
+      "id": "wave9-tsp-ratings-rate",
+      "sha256": "025c84704117439fd6b978d51230c81cb38ebb3fbad85d65651bc7d55760192c"
+    }
+  ],
+  "python": {
+    "commit": "42d46efe991c7680d751ac15114299527be6b6e4",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/csat.py": "16315284852b11eb1f8cad962f2ea06d28a4dd59cf7e9960259c6d0dc84b6f61",
+    "backend/routers/csat.py": "fa0ff47632ab79f71bc6d4847ec0f49bfbbeb80048067e1aa237dfb43729712a"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave9-tsp-ratings"
+}

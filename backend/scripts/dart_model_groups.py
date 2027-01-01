@@ -129,26 +129,6 @@ SCHEMA_GROUPS = {
             'EntitiesResponse',
         ),
     },
-    'frame_requests': {
-        'output': DEFAULT_OUTPUT_DIR / 'frame_requests_wire.g.dart',
-        'schemas': (
-            'FrameRequest',
-            'CreateFrameRequest',
-            'FrameRequestStateUpdate',
-            'FrameRequestPromotion',
-            'FrameRequestEnvelope',
-            'FrameRequestBatch',
-        ),
-    },
-    'screen_activity': {
-        'output': DEFAULT_OUTPUT_DIR / 'screen_activity_wire.g.dart',
-        'schemas': (
-            'ScreenActivityRow',
-            'FrameRequestDelivery',
-            'ScreenActivitySyncRequest',
-            'ScreenActivitySyncResponse',
-        ),
-    },
     'screen_frames': {
         'output': DEFAULT_OUTPUT_DIR / 'screen_frames_wire.g.dart',
         'schemas': (
@@ -335,11 +315,16 @@ SCHEMA_GROUPS = {
     'api_keys': {
         'output': DEFAULT_OUTPUT_DIR / 'api_keys_wire.g.dart',
         'schemas': (
+            'ButtonAgentSetup',
             'ConnectorAccess',
             'DevApiKey',
             'DevApiKeyCreated',
+            'HandoffRetryResponse',
+            'HostedAgent',
+            'LeadAgentResponse',
             'McpApiKey',
             'McpApiKeyCreated',
+            'VoiceInboxStatus',
         ),
     },
     'phone_calls': {
@@ -393,6 +378,7 @@ SCHEMA_GROUPS = {
         'schemas': (
             'ImportJobResponse',
             'IntegrationResponse',
+            'CalendarOnboardingStatusResponse',
             'OAuthUrlResponse',
             'ReadableCalendar',
             'CalendarSelection',
@@ -456,6 +442,8 @@ SCHEMA_GROUPS = {
             'AppSelectOption',
             'AppCapabilityAction',
             'AppCapabilityResponse',
+            'PersonaSources',
+            'PersonaSourcesUpdate',
             'AppThumbnailUploadResponse',
             'AppMutationResponse',
             'AppCreateResponse',
@@ -551,6 +539,8 @@ SCHEMA_GROUPS = {
             'HeldAudioSummary',
             'ProcessingBacklog',
             'PaymentIssueMonthlySwitch',
+            'PaymentIssueAutoMonthly',
+            'MonthlyMove',
             'PaymentIssue',
             'PlayBasePlan',
             'PlayBillingConfig',
@@ -558,6 +548,7 @@ SCHEMA_GROUPS = {
             'UserSubscriptionResponse',
             'PlayPurchaseResponse',
             'RedeemPrepaidCodeResponse',
+            'ShopifyGrantClaimResponse',
             'UsageStats',
             'UsageHistoryPoint',
             'UserUsageResponse',
@@ -607,7 +598,14 @@ SCHEMA_GROUPS = {
             'PaymentUpgradeSubscriptionResponse',
             'CustomerPortalSessionResponse',
             'RetentionOfferResponse',
+            'CancelFlowOfferResponse',
+            'CancelFlowOfferRequest',
+            'PaidRenewalOfferResponse',
+            'PaidRenewalOfferRequest',
             'YearlySwitchResponse',
+            'NewOwnerOfferResponse',
+            'PaywallDeclineOfferResponse',
+            'OnboardingPaywallTestsResponse',
             'PlanLimits',
             'routers__payment__PricingOption',
             'AvailablePlansResponse',
@@ -625,6 +623,10 @@ SCHEMA_GROUPS = {
             'MemoryEditResponse',
             'MemoryRevertRequest',
         ),
+    },
+    'experiments': {
+        'output': DEFAULT_OUTPUT_DIR / 'experiments_wire.g.dart',
+        'schemas': ('ExperimentAssignment', 'ExperimentAssignmentsResponse'),
     },
     'flags': {
         'output': DEFAULT_OUTPUT_DIR / 'flags_wire.g.dart',

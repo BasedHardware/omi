@@ -231,7 +231,7 @@ def test_mcp_post_to_private_address_is_refused(monkeypatch):
     monkeypatch.setattr(mcp_client.httpx, 'AsyncClient', _NoNetwork)
 
     with pytest.raises(UnsafeWebhookURLError):
-        asyncio.run(mcp_client._mcp_post('http://mcp.example/', {'jsonrpc': '2.0', 'method': 'x'}))
+        asyncio.run(mcp_client._mcp_post('http://mcp.example/', {'jsonrpc': '2.0', 'method': 'x'}, uid='owner'))
 
 
 def test_mcp_token_endpoint_from_metadata_is_guarded(monkeypatch):
@@ -239,14 +239,22 @@ def test_mcp_token_endpoint_from_metadata_is_guarded(monkeypatch):
     monkeypatch.setattr(mcp_client.httpx, 'AsyncClient', _NoNetwork)
 
     with pytest.raises(UnsafeWebhookURLError):
-        asyncio.run(mcp_client.exchange_oauth_code('http://idp.example/token', 'code', 'https://cb', 'client'))
+        asyncio.run(
+            mcp_client.exchange_oauth_code('http://idp.example/token', 'code', 'https://cb', 'client', uid='owner')
+        )
 
 
 def test_oauth_metadata_redirect_to_private_address_is_not_followed(monkeypatch):
     answers = {'mcp.example': '93.184.216.34', 'internal.example': '10.0.0.9'}
+    resolved_hosts = []
+
+    def resolve(host, port):
+        resolved_hosts.append(host)
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, '', (answers[host], 0))]
+
     monkeypatch.setattr(
         'utils.http_client.socket.getaddrinfo',
-        lambda host, port: [(socket.AF_INET, socket.SOCK_STREAM, 6, '', (answers[host], 0))],
+        resolve,
     )
     requested = []
 
@@ -261,8 +269,15 @@ def test_oauth_metadata_redirect_to_private_address_is_not_followed(monkeypatch)
 
     monkeypatch.setattr(mcp_client.httpx, 'AsyncClient', _Client)
 
-    assert asyncio.run(mcp_client.discover_oauth_metadata('https://mcp.example/mcp')) is None
-    assert requested == ['https://93.184.216.34/.well-known/oauth-authorization-server']
+    assert asyncio.run(mcp_client.discover_oauth_metadata('https://mcp.example/mcp', uid='owner')) is None
+    assert requested == [
+        'https://93.184.216.34/.well-known/oauth-authorization-server',
+        'https://93.184.216.34/mcp',
+        'https://93.184.216.34/.well-known/oauth-protected-resource/mcp',
+        'https://93.184.216.34/.well-known/oauth-protected-resource',
+    ]
+    assert all(url.startswith('https://93.184.216.34/') for url in requested)
+    assert resolved_hosts.count('internal.example') == 3
 
 
 # --- upload staging paths ----------------------------------------------------------

@@ -27,8 +27,10 @@ names and `same`/`changed` only.
 ## Change a private value (audited operation, not a deploy)
 
 Who: the owner of the value's ruling, with a human or `prod-operator` login that
-holds `secretmanager.versions.add` on `LISTEN_PRIVATE_ENV`. Off-peak for listen
-(the restart reconnects every live stream: before 13:00Z or after 22:00Z).
+holds `secretmanager.versions.add` on `LISTEN_PRIVATE_ENV`. Arrange the restart
+with Release before changing the value. Follow the [audio fleet procedure](audio-fleet.md)
+to verify a traffic-free window or qualify an admission-only drain. The hour
+of the restart gives no assurance about active streams.
 
 1. Write the whole new document as a new version, from a file that never lands in
    Git or a log (`umask 077`; delete it afterwards):
@@ -38,8 +40,10 @@ holds `secretmanager.versions.add` on `LISTEN_PRIVATE_ENV`. Off-peak for listen
 2. Sync it into the cluster (refresh interval is 0, so nothing moves until you do):
    `kubectl -n prod-omi-backend annotate externalsecret prod-omi-backend-listen-private-env force-sync=$(date +%s) --overwrite`
    and wait for `Ready=True` with a new `status.syncedResourceVersion`.
-3. Restart listen so every pod reads the same value (new pods would otherwise
-   mix with old ones only after an HPA scale-up):
+3. Have Release confirm the traffic-free window still holds or complete the
+   qualified drain on all affected pods. Keep new admission stopped until
+   active sockets reach zero and finalization completes. If this cannot be
+   verified, stop. Release then restarts Listen so every pod reads the same value.
    `kubectl -n prod-omi-backend rollout restart deploy/prod-omi-backend-listen`
    then `kubectl -n prod-omi-backend rollout status deploy/prod-omi-backend-listen --timeout=4200s`.
 4. Record the change (who, ruling, version number, time) on the owning tracker.

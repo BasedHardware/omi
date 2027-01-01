@@ -141,6 +141,8 @@ class ListenPusherSessionConfig:
     # boundary). The pusher must acknowledge capability before v2 audio is sent.
     audio_timeline_v2: bool = False
     audio_timeline_spans: bool = False
+    pushd_url: str | None = None
+    mirror_url: str | None = None
 
 
 @dataclass
@@ -194,6 +196,7 @@ class ListenPusherSession:
         self.config = config
         self.deps = deps
         self.pusher_ws: Optional[WebSocketClientProtocol] = None
+        self._ever_connected = False
         self.pusher_connect_lock = asyncio.Lock()
         self.transcript_flush_lock = asyncio.Lock()
         self.audio_flush_lock = asyncio.Lock()
@@ -295,11 +298,34 @@ class ListenPusherSession:
         }
         self.pending_request_event.set()
 
+    async def send_external_finalization_notice(
+        self, conversation_id: str, job_id: str | None = None, dispatch_generation: int | None = None
+    ) -> bool:
+        """Send the ordered recording-close notice without registering a pending result."""
+        socket = self.pusher_ws
+        if not self.pusher_connected or socket is None:
+            return False
+        payload: Dict[str, Any] = {'conversation_id': conversation_id, 'finalization_route': 'external'}
+        if job_id and dispatch_generation is not None:
+            # An old Python pusher sees a platform-key request and must use the same durable claim.
+            payload.update(finalization_job_id=job_id, dispatch_generation=dispatch_generation)
+        try:
+            async with asyncio.timeout(RECORD_CLOSE_ATTEMPT_SECONDS), self.audio_flush_lock:
+                await self._audio_bytes_flush(lock_held=True)
+                if socket is not self.pusher_ws or not self.pusher_connected or self.audio_total_size:
+                    return False  # Let the existing rollover/socket-end path close the retained tail.
+                await socket.send(struct.pack('<I', 104) + json.dumps(payload).encode('utf-8'))
+        except (TimeoutError, ConnectionClosed):
+            return False
+        return True
+
     async def request_conversation_processing(
         self,
         conversation_id: str,
         finalization_job_id: Optional[str] = None,
         dispatch_generation: Optional[int] = None,
+        *,
+        background_rollover: bool = False,
     ):
         """Request pusher to process a conversation through its durable lease."""
         terminal = self.terminal_conversation_requests.get(conversation_id)
@@ -337,6 +363,9 @@ class ListenPusherSession:
                 payload['finalization_job_id'] = pending['finalization_job_id']
                 payload['dispatch_generation'] = pending.get('dispatch_generation') or 1
                 payload['finalization_result_protocol'] = FINALIZATION_RESULT_PROTOCOL
+                # Reconnect and retry frames default to realtime.
+                if background_rollover and not payload['byok_keys']:
+                    payload['background_rollover'] = True
             data.extend(bytes(json.dumps(payload), "utf-8"))
             await self.pusher_ws.send(cast(bytes, data))
             logger.info(f"Sent process_conversation request to pusher: {conversation_id} {self.uid} {self.session_id}")
@@ -1314,6 +1343,10 @@ class ListenPusherSession:
                 'is_active': self.deps.is_active,
                 'client_kind': self.config.client_kind,
             }
+            if self.config.pushd_url is not None:
+                connect_kwargs['pushd_url'] = self.config.pushd_url
+            elif self.config.mirror_url:
+                connect_kwargs.update(mirror_url=self.config.mirror_url, reconnect=self._ever_connected)
             wants_timeline = self.config.audio_timeline_v2 or self.config.audio_timeline_spans
             self.record_close_supported = False
             self.record_close_abort_supported = False
@@ -1382,6 +1415,7 @@ class ListenPusherSession:
                     logger.info(
                         f"Pusher did not acknowledge audio timeline v2; replaced socket with v1 audio {self.uid} {self.session_id}"
                     )
+            self._ever_connected = True
             self.pusher_connected = True
             self.reconnect_state = PusherReconnectState.CONNECTED
             self.reconnect_attempts = 0

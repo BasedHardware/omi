@@ -1,0 +1,5 @@
+{
+  "changes": [
+    "Voice messages stay in the chat when older messages finish loading."
+  ]
+}

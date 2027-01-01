@@ -8,9 +8,11 @@ import stripe
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from tests.unit.fixtures.subscription_mutation import subscription_locks  # noqa: F401
 from config.plan_catalog import get_plan_definition
 from models.users import PlanType, Subscription, SubscriptionStatus
 from routers import payment
+from tests.support.billing_stripe import stub_billing_stripe
 from utils import billing_currency
 from utils.subscription import is_purchasable_price_id
 
@@ -35,7 +37,8 @@ def price(pid, amount, interval, currency):
 
 
 @pytest.fixture
-def case(monkeypatch):
+def case(subscription_locks, monkeypatch):
+    stub_billing_stripe(monkeypatch)
     prices = {}
     for plan, month, year, amount in [
         ('PLUS', PLUS_MONTH, PLUS_YEAR, 1800),

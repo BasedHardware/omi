@@ -10,6 +10,7 @@ from config.refactor_modes import serving_for, shadow_or_serve
 from utils.owner_voice_evidence import pool_owner_vectors
 from utils.stt.voiceprints import usable_person_voiceprint
 from utils.speakers import policy
+from utils.speakers.auto_enroll import MODEL as SPEAKER_EMBEDDING_MODEL
 from utils.speakers.refinement import unit
 from utils.observability.fallback import record_fallback
 from utils.observability.reasons import PersonVoiceQualityReason, ReasonFamily, reason_label
@@ -17,6 +18,7 @@ from utils.observability.reasons import PersonVoiceQualityReason, ReasonFamily, 
 MAX_CONTRIBUTIONS = 5
 POOL_KEY = 'person_voice_confirmations'
 BASE_KEY = 'person_voice_base'
+HELD_KEY = 'held_voice_samples'
 logger = logging.getLogger(__name__)
 QUALITY = Counter('omi_speaker_evidence_person_sample_total', 'Pooled person sample quality', ['outcome'])
 
@@ -29,6 +31,11 @@ def reject(reason: str) -> NoReturn:
     QUALITY.labels(outcome=reason_label(ReasonFamily.SPEAKER_EVIDENCE, reason, PersonVoiceQualityReason)).inc()
     logger.info('event=refactor_shadow lane=L2 check=person_sample_quality outcome=disagree')
     raise PersonVoiceQualityError(reason)
+
+
+def voiceprint_fields(embedding: Sequence[float]) -> dict[str, Any]:
+    """A stored voiceprint and the model that produced it."""
+    return {'speaker_embedding': embedding, 'speaker_embedding_model_version': SPEAKER_EMBEDDING_MODEL}
 
 
 def shadow_profile(uid, person, profile):
@@ -126,6 +133,10 @@ def pool_profile(person: Mapping, profile: Mapping) -> tuple[dict, list[str]]:
     )
     entries = entries[-MAX_CONTRIBUTIONS:]
     update = {**profile, **_materialize(base, entries)}
+    if existing is not None and person.get('speaker_embedding_model_version') != profile.get(
+        'speaker_embedding_model_version'
+    ):
+        update['speaker_embedding_model_version'] = None  # the pool mixes a vector whose model is not known to match
     QUALITY.labels(outcome='accepted').inc()
     removed = [path for path in person.get('speech_samples') or [] if path not in update['speech_samples']]
     return update, removed
@@ -152,6 +163,39 @@ def retract_profile(
         return {}, []
     update = _materialize({} if retract_base else base, kept)
     return update, [p for p in person.get('speech_samples') or [] if p not in update['speech_samples']]
+
+
+def held_samples(person: Mapping, update: Mapping) -> list[dict[str, Any]]:
+    """What ``update`` takes out of a person, whole, for a legal hold. No answer to the user carries HELD_KEY."""
+    if person.get(POOL_KEY) is None:
+        taken = [
+            {
+                'embedding': person.get('speaker_embedding'),
+                'samples': person.get('speech_samples') or [],
+                'transcripts': person.get('speech_sample_transcripts') or [],
+                'source': person.get('speech_sample_source'),
+            }
+        ]
+    else:
+        base = person.get(BASE_KEY) or {}
+        taken = [base] if base and not update[BASE_KEY] else []
+        taken += [
+            {
+                'embedding': entry['embedding'],
+                'samples': [entry['sample_path']],
+                'transcripts': [entry['transcript']],
+                'source': entry['source'],
+            }
+            for entry in person[POOL_KEY]
+            if entry not in update[POOL_KEY]
+        ]
+    model = person.get('speaker_embedding_model_version')
+    return [*(person.get(HELD_KEY) or []), *({**sample, 'speaker_embedding_model_version': model} for sample in taken)]
+
+
+def held_from(person: Mapping, conversation_id: str) -> list[dict[str, Any]]:
+    """The samples of this conversation that a legal hold kept."""
+    return [s for s in person.get(HELD_KEY) or [] if (s.get('source') or {}).get('conversation_id') == conversation_id]
 
 
 def remove_sample(person: Mapping, sample_path: str) -> dict:

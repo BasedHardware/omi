@@ -22,6 +22,8 @@ from utils.conversations.deterministic_minimum import build_deterministic_minimu
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.v3 import summary as v3_summary
 
+pytestmark = pytest.mark.usefixtures('no_deletion_markers')
+
 NOW = datetime(2026, 11, 18, 12, 0, tzinfo=timezone.utc)
 
 
@@ -204,7 +206,7 @@ def test_global_cap_zero_disables_the_counter(monkeypatch):
 
 def test_budget_denial_is_402_and_spends_no_slot(monkeypatch):
     gates = Gates(monkeypatch, _row())
-    gates.compute.side_effect = HTTPException(status_code=402, detail={'error': 'usage_budget_exhausted'})
+    gates.compute.side_effect = HTTPException(status_code=402, detail={'error': 'cloud_admission_refused'})
     assert _refusal().status_code == 402
     assert gates.reserved == [] and gates.released == []
     gates.process.assert_not_called()
@@ -244,7 +246,7 @@ def test_refusals_never_spend_the_owners_hourly_or_daily_slots(monkeypatch, refu
     if refusal == 'byok':
         monkeypatch.setattr(hs.users_db, 'is_byok_active', lambda uid: True)
     elif refusal == 'budget':
-        gates.compute.side_effect = HTTPException(status_code=402, detail={'error': 'usage_budget_exhausted'})
+        gates.compute.side_effect = HTTPException(status_code=402, detail={'error': 'cloud_admission_refused'})
     elif refusal == 'attempts':
         gates.limits[hs.ATTEMPTS_POLICY] = False
     else:
@@ -485,3 +487,20 @@ def test_foreign_historical_row_defers_without_claiming_a_slot(monkeypatch):
     assert not gates.reserved
     gates.claim.assert_not_called()
     gates.process.assert_not_called()
+
+
+def test_recording_at_second_read_releases_claim_before_generation(monkeypatch):
+    gates = Gates(monkeypatch, _row())
+    gates.reread = _row(recording=True)
+    assert _refusal().status_code == 404
+    gates.process.assert_not_called()
+    assert gates.finished == ['failed'] and set(gates.reserved) == set(gates.released)
+
+
+def test_recording_refusal_is_local_to_the_claim(monkeypatch):
+    gates = Gates(monkeypatch, _row())
+    gates.reread = _row(recording=True)
+    monkeypatch.setattr(hs, '_read', gates._read)
+    assert _refusal().status_code == 404
+    gates.process.assert_not_called()
+    assert gates.finished == ['failed']

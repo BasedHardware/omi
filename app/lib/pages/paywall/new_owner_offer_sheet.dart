@@ -6,7 +6,9 @@ import 'package:clock/clock.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/models/new_owner_offer.dart';
+import 'package:omi/pages/paywall/offer_sheet_code_entry.dart';
 import 'package:omi/pages/paywall/paywall_checkout.dart';
+import 'package:omi/pages/paywall/paywall_pacing.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/billing_price.dart';
@@ -34,6 +36,7 @@ abstract final class NewOwnerCloseOffer {
   }) async {
     if (!context.mounted) return null;
     final usage = context.read<UsageProvider>();
+    if (usage.codePending) return null;
     if (offer == null && !usage.mayOfferNewOwnerPrice) return null;
     NewOwnerOffer? known = offer ?? usage.newOwnerOffer;
     if (known == null) {
@@ -63,33 +66,51 @@ abstract final class NewOwnerCloseOffer {
     required String source,
     Future<PaywallCheckoutOutcome> Function(BuildContext context, NewOwnerOffer offer)? checkout,
   }) async {
+    var redeemed = false;
     final claimed = await showOmiSheet<bool>(
       context: context,
       showCloseButton: false,
-      builder: (_) => NewOwnerOfferSheet(offer: offer),
+      builder: (_) => NewOwnerOfferSheet(offer: offer, onCodeRedeemed: () => redeemed = true),
     );
-    if (claimed != true || !context.mounted) return false;
-    final outcome = await (checkout?.call(context, offer) ??
-        PaywallCheckout.start(
-          context,
-          priceId: offer.priceId!,
-          plan: 'unlimited_v2',
-          interval: 'year',
-          source: source,
-          currency: offer.currency,
-          promotionCode: offer.promotionCode,
-        ));
-    return outcome == PaywallCheckoutOutcome.purchased;
+    // A Pro code redeemed from the sheet: the reader is Pro now, as after a purchase, with no checkout.
+    if (redeemed) return true;
+    if (claimed == true && context.mounted) {
+      final outcome = await (checkout?.call(context, offer) ?? startCheckout(context, offer, source: source));
+      if (outcome == PaywallCheckoutOutcome.purchased) return true;
+    }
+    PaywallPacing.markOfferDeclined();
+    return false;
   }
+
+  /// The yearly checkout at this offer's price (the server applies the coupon only while the window is open).
+  static Future<PaywallCheckoutOutcome> startCheckout(BuildContext context, NewOwnerOffer offer,
+          {required String source}) =>
+      PaywallCheckout.start(
+        context,
+        priceId: offer.priceId!,
+        plan: 'unlimited_v2',
+        interval: 'year',
+        source: source,
+        currency: offer.currency,
+        promotionCode: offer.promotionCode,
+      );
 }
 
 /// "Before you go": one headline, the price on its own card with the date it ends, one button, and the
 /// charge and renewal terms beside it (App Store 3.1.2). Built from the app theme (surfaces, type
 /// scale, pill button), so it follows light and dark like every other sheet.
 class NewOwnerOfferSheet extends StatelessWidget {
-  const NewOwnerOfferSheet({super.key, required this.offer});
+  const NewOwnerOfferSheet(
+      {super.key, required this.offer, this.claimEnabled = true, this.claimPending = false, this.onCodeRedeemed});
 
   final NewOwnerOffer offer;
+  final bool claimEnabled;
+  final bool claimPending;
+
+  /// Set: a reader who can redeem a Pro code from an Omi order (SCA-9589) gets the code entry in the
+  /// sheet's top corner, and a redeemed code calls this, then closes the sheet with true. Unset (a
+  /// decline-moment arm, whose page has its own code entry): no code entry.
+  final VoidCallback? onCodeRedeemed;
 
   /// "US$199.00" reads as "US$199" on the card when it has no cents; the terms keep the exact amount.
   static String _whole(int amountMinor, String currency) {
@@ -105,7 +126,7 @@ class NewOwnerOfferSheet extends StatelessWidget {
     final regular = formatBillingPrice(offer.regularAmountMinor!, currency);
     // The date never breaks across lines ("Nov" / "23").
     final until = OmiDateFormat.of(context).monthDay(offer.expiresAt!.toLocal()).replaceAll(' ', '\u00A0');
-    return SingleChildScrollView(
+    final sheet = SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(OmiSpacing.lg, OmiSpacing.xs, OmiSpacing.lg, OmiSpacing.md),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -166,7 +187,8 @@ class NewOwnerOfferSheet extends StatelessWidget {
           OmiButton(
             key: const Key('new_owner_offer_accept'),
             label: l10n.newOwnerOfferCta,
-            onPressed: () => Navigator.of(context).pop(true),
+            isLoading: claimPending,
+            onPressed: claimEnabled ? () => Navigator.of(context).pop(true) : null,
             expand: true,
             pill: true,
             maxLines: null,
@@ -189,6 +211,16 @@ class NewOwnerOfferSheet extends StatelessWidget {
           ),
         ],
       ),
+    );
+    final redeemed = onCodeRedeemed;
+    return OfferSheetCodeEntry(
+      enabled:
+          redeemed != null && context.select<UsageProvider?, bool>((usage) => usage?.canRedeemPrepaidCode ?? false),
+      onRedeemed: () {
+        redeemed!();
+        Navigator.of(context).pop(true);
+      },
+      child: sheet,
     );
   }
 }

@@ -46,7 +46,7 @@ Pending; the primary instance keeps queue sampling and the HPA. */}}
 {{- end -}}
 {{- if lt (int .Values.t4Fallback.replicas) 0 -}}{{- fail "t4Fallback.replicas must be >= 0" -}}{{- end -}}
 {{- if gt (int .Values.t4Fallback.processes) 2 -}}{{- fail "t4Fallback.processes must be in [1,2]: three model chains are not qualified on 16 GB of T4 VRAM" -}}{{- end -}}
-{{- $instances = append $instances (dict "name" (printf "%s-t4" .Release.Name) "nodeSelector" (mergeOverwrite (deepCopy .Values.nodeSelector) (dict "cloud.google.com/gke-nodepool" $t4)) "fixedReplicas" (int .Values.t4Fallback.replicas) "processes" (int .Values.t4Fallback.processes) "pipelineDepth" (int .Values.t4Fallback.pipelineDepth) "preserveLiveEnv" (.Values.t4Fallback.preserveLiveEnv | default list)) -}}
+{{- $instances = append $instances (dict "name" (printf "%s-t4" .Release.Name) "nodeSelector" (mergeOverwrite (deepCopy .Values.nodeSelector) (dict "cloud.google.com/gke-nodepool" $t4)) "imageDigest" .Values.t4Fallback.imageDigest "fixedReplicas" (int .Values.t4Fallback.replicas) "processes" (int .Values.t4Fallback.processes) "pipelineDepth" (int .Values.t4Fallback.pipelineDepth) "preserveLiveEnv" (.Values.t4Fallback.preserveLiveEnv | default list)) -}}
 {{- end -}}
 {{- with .Values.borrowedNodePools -}}
 {{- if .enabled -}}
@@ -108,6 +108,35 @@ replica count, an extra pod label and its selector (its own instance name). */ -
     "liveEnvFrom" $primary.name
     "preserveLiveEnv" ($primary.preserveLiveEnv | default list)) -}}
 {{- end -}}
+{{- if and .Release.IsUpgrade (not .Values.phraseBoostCanary.enabled) (eq .Release.Name "prod-omi-batch-pipeline-worker") -}}
+{{- $pb := lookup "apps/v1" "Deployment" .Release.Namespace (printf "%s-pb" .Release.Name) -}}
+{{- if and $pb (or (gt (int $pb.spec.replicas) 0) (gt (int (dig "status" "replicas" 0 $pb)) 0)) -}}
+{{- fail "drain the phrase boost canary and restore its HPA before a primary upgrade" -}}
+{{- end -}}
+{{- end -}}
+{{- if .Values.phraseBoostCanary.enabled -}}
+{{- if not (regexMatch "^[1-9][0-9]{9}$" (toString .Values.phraseBoostCanary.startedAt)) -}}
+{{- fail "phraseBoostCanary requires startedAt as ten-digit Unix seconds" -}}
+{{- end -}}
+{{- $a := .Values.autoscaling -}}
+{{- if or (not $a.enabled) $a.balancedPools.enabled .Values.cpuCanary.enabled .Values.borrowedNodePools.enabled (lt $min 2) (lt (int .Values.replicaCount) 2) -}}
+{{- fail "phraseBoostCanary needs a single primary HPA with a control and a reserved slot" -}}
+{{- end -}}
+{{- if not (and $a.useClaimableReady $a.claimableExcludesDeep $a.useGpuStageBusy $a.scheduledFloor (eq $readyTarget 41) (eq $chainTarget 0.56)) -}}
+{{- fail "phraseBoostCanary requires the reviewed foreground (41), GPU stage (0.56) and scheduled floor adapter rules" -}}
+{{- end -}}
+{{- if .Release.IsUpgrade -}}
+{{- fail "phraseBoostCanary requires an ordered reserve/drain/start, never a one-shot Helm upgrade" -}}
+{{- end -}}
+{{- $primary := first $instances -}}
+{{- $_ := set $primary "baselineReplicas" (sub (int .Values.replicaCount) 1) -}}
+{{- $_ := set $primary "minReplicas" (sub $min 1) -}}
+{{- $_ := set $primary "maxReplicas" (sub $max 1) -}}
+{{- $_ := set $primary "fleetMax" $max -}}
+{{- $instances = append $instances (dict "name" (printf "%s-pb" .Release.Name)
+    "nodeSelector" $primary.nodeSelector "fixedReplicas" (ternary 0 1 .Values.phraseBoostCanary.reserved) "pinnedReplicas" true
+    "phraseBoost" true "podLabels" (dict "canary" "pb")) -}}
+{{- end -}}
 {{- toYaml $instances -}}
 {{- end -}}
 
@@ -123,7 +152,7 @@ the HPA instances serves them all. Empty (uncapped) when autoscaling is off. */}
 {{- $cap := 0 -}}
 {{- range (include "batch-pipeline-worker.instances" . | fromYamlArray) -}}
 {{- if not (hasKey . "fixedReplicas") -}}
-{{- $cap = max $cap (mul 2 (int .maxReplicas) (int .capacityTarget)) -}}
+{{- $cap = max $cap (mul 2 (int (.fleetMax | default .maxReplicas)) (int .capacityTarget)) -}}
 {{- end -}}
 {{- end -}}
 {{- if gt (int $cap) 0 }}{{ $cap }}{{ end -}}

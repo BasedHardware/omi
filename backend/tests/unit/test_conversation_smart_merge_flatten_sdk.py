@@ -176,6 +176,31 @@ def test_sync_commit_aborted_by_real_absorb_retries_into_survivor(sdk_world):
     assert len(ids) == len(expected)
 
 
+@pytest.mark.parametrize('deleted', ['n', 'p'])
+def test_absorb_commit_aborted_by_a_delete_reads_the_deletion_record_again(sdk_world, deleted):
+    """Both deletion records are read under the absorb transaction, so a delete racing its commit wins the retry."""
+    test = sdk_world
+    world = test.world
+    record = ('users', UID, 'deleted_conversations', deleted)
+    test.state.compete = lambda: world.store.rows.update({record: {'conversation_id': deleted}})
+    before = {cid: world.transcript(cid) for cid in ('p', 'n')}
+
+    assert world.finish('n') is False
+
+    assert test.state.aborted
+    names = [
+        (request['transaction'], name)
+        for call in test.api.batch_get_documents.call_args_list
+        for request in [call.kwargs['request']]
+        for name in request['documents']
+        if '/deleted_conversations/' in name
+    ]
+    assert {name.rsplit('/', 1)[1] for _, name in names} == {'n', 'p'} and all(txn for txn, _ in names)
+    assert not any('deleted' in write.update.fields for write in _committed_writes(test))
+    assert {cid: world.transcript(cid) for cid in ('p', 'n')} == before
+    assert _visible(world) == ['n', 'p']
+
+
 def test_absorb_commit_aborted_by_real_sync_rejects_then_converges(sdk_world):
     """A real sync append landing mid-absorb fences the stale plan, then replay converges.
 
@@ -352,3 +377,32 @@ def test_admitted_bridge_observation_only_after_assignment_commit(sdk_bridge_wor
     lines = [r.message for r in caplog.records if 'stage=bridge' in r.message]
     assert len(lines) == 1 and 'operation=assignment' in lines[0]
     assert 'outcome=bridge_clear' in lines[0]
+
+
+@pytest.mark.parametrize('prepared', [False, True])
+def test_sync_commit_skips_only_a_home_receipt_its_transaction_read_as_dirty(sdk_world, prepared):
+    """The real SDK transaction id carries the hint from the transactional read to the Commit boundary."""
+    from uuid import uuid4
+
+    from database.batch_privacy_write_fence import augment_commit
+
+    test = sdk_world
+    version = uuid4().hex
+    test.world.raw('n')['home_source_version'] = version
+    if prepared:
+        test.world.raw('n').update(home_prepared=True, home_prepared_source_version=version)
+    original = test.api.commit.side_effect
+    names = []
+
+    def commit(*, request, **kwargs):
+        boundary, _ = augment_commit(request)
+        names.extend(write.update.name.split('/documents/', 1)[1] for write in boundary.writes)
+        return original(request=request, **kwargs)
+
+    test.api.commit.side_effect = commit
+    result, created, _ = _sdk_assign(test, _chunk('wal-receipt', 26), target_id='n')
+
+    assert result['id'] == 'n' and not created
+    assert f'users/{UID}/conversations/n' in names
+    assert f'users/{UID}/episode_links/home_feed_control' in names
+    assert (f'users/{UID}/episode_links/n' in names) is prepared

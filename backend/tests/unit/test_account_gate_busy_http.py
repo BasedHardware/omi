@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
+from google.api_core.exceptions import Aborted
 
 from database.legal_holds import DestructiveGateTakeover, DestructiveOperationInProgress, LegalHoldAuthorityUnavailable
 from utils.other.account_gate_http import (
@@ -14,6 +15,7 @@ from utils.other.account_gate_http import (
 from utils.stt.outcomes import is_destructive_operation_in_progress
 import utils.memory.canonical_memory_adapter as canonical_adapter
 from utils.memory import memory_service
+from utils.other.account_gate_app import register_account_gate_handlers
 
 
 def test_account_gate_busy_http_exception_is_409_with_short_retry_after():
@@ -196,6 +198,7 @@ def test_conversation_delete_route_maps_takeover_to_409(monkeypatch, conversatio
     monkeypatch.setattr(conversation_routes, "delete_owner_prompt_embedding_cache", lambda *args: None)
     monkeypatch.setattr(conversation_routes, "retraction_can_be_skipped", lambda *args, **kwargs: False)
     app = FastAPI()
+    register_account_gate_handlers(app)
     app.include_router(conversation_routes.router)
     app.dependency_overrides[conversation_routes.auth.get_current_user_uid] = lambda: "uid"
     response = TestClient(app).delete("/v1/conversations/conv?cascade=true")
@@ -219,6 +222,7 @@ def test_review_resolve_route_maps_takeover_to_409(monkeypatch):
     )
     monkeypatch.setattr(memory_routes, "review_queue", review_queue_stub)
     app = FastAPI()
+    register_account_gate_handlers(app)
     app.include_router(memory_routes.router)
     app.dependency_overrides[memory_routes.auth.get_current_user_uid] = lambda: "uid"
     response = TestClient(app).post("/v3/memories/review-queue/review-1/resolve", json={"decision": "reject"})
@@ -287,6 +291,7 @@ def test_conversation_assign_speaker_route_maps_real_transaction_fence_to_retrya
 
     monkeypatch.setattr(conversation_routes.conversations_db, "assign_conversation_speaker", actual_fenced_assignment)
     app = FastAPI()
+    register_account_gate_handlers(app)
     app.include_router(conversation_routes.router)
     app.dependency_overrides[conversation_routes.auth.get_current_user_uid] = lambda: "uid"
     response = TestClient(app).patch(
@@ -312,6 +317,7 @@ def test_review_answer_route_maps_destructive_gate_to_retryable_503(monkeypatch)
     )
     monkeypatch.setattr(review_routes.review, "answer_item", blocked)
     app = FastAPI()
+    register_account_gate_handlers(app)
     app.include_router(review_routes.router)
     app.dependency_overrides[review_routes.auth.get_current_user_uid] = lambda: "uid"
     response = TestClient(app).post("/v2/review/items/same_person:toy/answer", json={"not_sure": True})
@@ -332,6 +338,7 @@ def person_delete_route(monkeypatch):
     monkeypatch.setattr(users_router, "delete_person", writes.delete_person)
     monkeypatch.setattr(users_router, "delete_user_person_speech_samples", writes.delete_user_person_speech_samples)
     app = FastAPI()
+    register_account_gate_handlers(app)
     app.include_router(users_router.router)
     app.dependency_overrides[users_router.auth.get_current_user_uid] = lambda: "uid"
     with TestClient(app, raise_server_exceptions=False) as client:
@@ -350,6 +357,37 @@ def test_person_delete_route_maps_destructive_gate_to_409(person_delete_route, e
     assert response.status_code == 409
     assert response.json() == {"detail": "account_gate_busy"}
     assert response.headers["Retry-After"] == "2"
+    writes.delete_person.assert_called_once_with("uid", "person-1")
+    writes.delete_user_person_speech_samples.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        Aborted("cross-transaction contention"),
+        ValueError("Failed to commit transaction in 5 attempts."),
+    ],
+)
+def test_person_delete_route_maps_firestore_contention_to_409(person_delete_route, error):
+    client, writes = person_delete_route
+    writes.delete_person.side_effect = error
+
+    response = client.delete("/v1/users/people/person-1")
+
+    assert response.status_code == 409
+    assert response.json() == {"detail": "account_gate_busy"}
+    assert response.headers["Retry-After"] == "2"
+    writes.delete_person.assert_called_once_with("uid", "person-1")
+    writes.delete_user_person_speech_samples.assert_not_called()
+
+
+def test_person_delete_route_keeps_unrelated_value_error_as_500(person_delete_route):
+    client, writes = person_delete_route
+    writes.delete_person.side_effect = ValueError("person record is malformed")
+
+    response = client.delete("/v1/users/people/person-1")
+
+    assert response.status_code == 500
     writes.delete_person.assert_called_once_with("uid", "person-1")
     writes.delete_user_person_speech_samples.assert_not_called()
 

@@ -6,17 +6,21 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"golang.org/x/net/idna"
+
 	"github.com/BasedHardware/omi/backend-go/internal/integrationfanout"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/httpx"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/safehttp"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
@@ -28,6 +32,7 @@ const (
 
 // Sender posts directly to public webhook endpoints under a bounded request timeout.
 type Sender struct {
+	lookup func(context.Context, string, string) ([]netip.Addr, error)
 	client *http.Client
 	clock  clock.Clock
 }
@@ -41,12 +46,22 @@ func NewSender(timeout time.Duration, c clock.Clock) (*Sender, error) {
 	dialer := &net.Dialer{}
 	resolver := &net.Resolver{}
 	transport := &http.Transport{
-		DialContext:       publicDial(resolver, dialer),
+		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+			_, port, err := net.SplitHostPort(address)
+			if err != nil {
+				return nil, safehttp.ErrUnsafeAddress
+			}
+			ips, ok := ctx.Value(resolvedAddresses{}).([]netip.Addr)
+			if !ok {
+				return nil, safehttp.ErrUnsafeAddress
+			}
+			return safehttp.DialPublic(ctx, dialer, network, port, ips)
+		},
 		ForceAttemptHTTP2: true,
 		MaxIdleConns:      32,
 		IdleConnTimeout:   30 * time.Second,
 	}
-	return &Sender{client: newClient(timeout, transport), clock: c}, nil
+	return &Sender{lookup: resolver.LookupNetIP, client: newClient(timeout, transport), clock: c}, nil
 }
 
 func newClient(timeout time.Duration, transport http.RoundTripper) *http.Client {
@@ -62,6 +77,8 @@ func newClient(timeout time.Duration, transport http.RoundTripper) *http.Client 
 // Close releases idle connections.
 func (s *Sender) Close() { s.client.CloseIdleConnections() }
 
+type resolvedAddresses struct{}
+
 // Send makes one delivery attempt. The status acknowledges delivery even when
 // the optional response body is unreadable.
 func (s *Sender) Send(ctx context.Context, g queue.Guarded, d integrationfanout.Delivery) (integrationfanout.Result, error) {
@@ -73,6 +90,34 @@ func (s *Sender) Send(ctx context.Context, g queue.Guarded, d integrationfanout.
 	if request == nil {
 		return invalidDestination(developer), nil
 	}
+	// Resolve before the final read, including on pooled connections.
+	// Only the validated answer can be dialed. Keep the URL host for TLS.
+	// Each step has its own limit: a name server that hangs is the
+	// receiver's failure, never a failed read or a shorter request.
+	host, ok := lookupHost(request.URL.Hostname())
+	if !ok {
+		slog.InfoContext(ctx, "webhook host name cannot be converted")
+		return invalidDestination(developer), nil
+	}
+	lookup, endLookup := context.WithTimeout(ctx, s.client.Timeout)
+	ips, lookupErr := s.lookup(lookup, "ip", host)
+	endLookup()
+	read, endRead := context.WithTimeout(ctx, s.client.Timeout)
+	deleted, err := d.Conversations.ConversationDeleted(read, g, d.ConversationID)
+	endRead()
+	if err != nil {
+		return integrationfanout.Result{}, err
+	}
+	if deleted {
+		return integrationfanout.Result{Disposition: integrationfanout.Suppressed}, nil
+	}
+	if lookupErr != nil {
+		return transportFailure(lookupErr), nil
+	}
+	if errors.Is(safehttp.ValidateAddresses(ips), safehttp.ErrUnsafeAddress) {
+		return invalidDestination(developer), nil
+	}
+	request = request.WithContext(context.WithValue(ctx, resolvedAddresses{}, ips))
 	resp, err := s.client.Do(request)
 	switch {
 	case err == nil:
@@ -81,11 +126,23 @@ func (s *Sender) Send(ctx context.Context, g queue.Guarded, d integrationfanout.
 		return result, nil
 	case ctx.Err() != nil:
 		return integrationfanout.Result{}, ctx.Err()
-	case errors.Is(err, errUnsafeAddress):
+	case errors.Is(err, safehttp.ErrUnsafeAddress):
 		return invalidDestination(developer), nil
 	default:
 		return transportFailure(err), nil
 	}
+}
+
+// lookupHost gives the name net/http would dial: ASCII as written, anything
+// else in its ASCII form.
+func lookupHost(host string) (string, bool) {
+	for i := range len(host) {
+		if host[i] >= utf8.RuneSelf {
+			converted, err := idna.Lookup.ToASCII(host)
+			return converted, err == nil
+		}
+	}
+	return host, true
 }
 
 func invalidDestination(developer bool) integrationfanout.Result {
@@ -149,68 +206,9 @@ func ownerQuery(query, owner string) string {
 	return strings.Join(append(parts, "uid="+url.QueryEscape(owner)), "&")
 }
 
-// developerQuery mirrors Python's ordered parse_qsl and urlencode, including
-// repeated keys, blank values, and bare flags.
+// developerQuery mirrors Python's _append_query_params for the owner's uid.
 func developerQuery(query, owner string) string {
-	var parts []string
-	for part := range strings.SplitSeq(query, "&") {
-		if part == "" {
-			continue
-		}
-		name, value, _ := strings.Cut(part, "=")
-		name = decodeQueryField(name)
-		if name != "uid" {
-			parts = append(parts, url.QueryEscape(name)+"="+url.QueryEscape(decodeQueryField(value)))
-		}
-	}
-	return strings.Join(append(parts, "uid="+url.QueryEscape(owner)), "&")
-}
-
-func decodeQueryField(field string) string {
-	// Python keeps malformed percent escapes literal before re-encoding them.
-	var decoded strings.Builder
-	for len(field) > 0 {
-		switch {
-		case field[0] == '+':
-			decoded.WriteByte(' ')
-		case field[0] == '%' && len(field) >= 3:
-			if value, err := strconv.ParseUint(field[1:3], 16, 8); err == nil {
-				decoded.WriteByte(byte(value))
-				field = field[3:]
-				continue
-			}
-			decoded.WriteByte('%')
-		default:
-			decoded.WriteByte(field[0])
-		}
-		field = field[1:]
-	}
-	return replaceInvalidQueryUTF8(decoded.String())
-}
-
-// Python emits one replacement per invalid UTF-8 subsequence. When a valid
-// leading prefix is cut short, consume the prefix and leave the next byte.
-func replaceInvalidQueryUTF8(field string) string {
-	if utf8.ValidString(field) {
-		return field
-	}
-	var decoded strings.Builder
-	for len(field) > 0 {
-		width := 1
-		for width < len(field) && !utf8.FullRuneInString(field[:width]) {
-			width++
-		}
-		r, size := utf8.DecodeRuneInString(field[:width])
-		if r == utf8.RuneError && size == 1 {
-			size = width
-			if utf8.FullRuneInString(field[:width]) {
-				size = max(1, width-1)
-			}
-		}
-		decoded.WriteRune(r)
-		field = field[size:]
-	}
-	return decoded.String()
+	return safehttp.AppendQueryParams(query, safehttp.QueryParam{Name: "uid", Value: owner})
 }
 
 func resultForStatus(status int, retryAfter string, developer bool, now time.Time) integrationfanout.Result {

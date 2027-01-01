@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:ffi' as ffi;
 import 'package:path_provider/path_provider.dart';
-import 'package:disk_space_2/disk_space_2.dart';
+import 'package:omi/utils/free_disk_space.dart';
+import 'package:omi/services/agent_connect/lead_agent_state.dart';
+import 'package:omi/services/capture/lead_agent_voice_capture.dart';
+import 'package:omi/services/wals/silence_arm.dart';
 import 'package:omi/services/wals/mobile_batch_buffer.dart';
 import 'package:omi/services/wals/mobile_batch_upload_hold.dart';
 import 'package:omi/services/wals/mobile_batch_vad.dart';
@@ -45,10 +47,12 @@ import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart' show AnalyticsManager;
 import 'package:omi/utils/analytics/app_foreground_time.dart';
 import 'package:omi/utils/audio/foreground.dart';
+import 'package:omi/utils/boot_clock.dart';
 import 'package:omi/utils/enums.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/experiments/capture_end_marker.dart';
+import 'package:omi/services/experiments/locked_uplink_park_gate.dart';
 import 'package:omi/services/experiments/mobile_batch_file_cap_gate.dart';
 import 'package:omi/services/experiments/mobile_batch_upload_hold_gate.dart';
 import 'package:omi/services/capture/capture_end.dart';
@@ -169,10 +173,8 @@ CaptureProvider composeProductionCaptureProvider({
   if (Platform.environment.containsKey('FLUTTER_TEST') || const bool.fromEnvironment('FLUTTER_TEST')) {
     throw UnsupportedError('composeProductionCaptureProvider refuses FLUTTER_TEST');
   }
-  if (Platform.isAndroid && ForegroundUtil.lazyAndroidLocationEnabled) {
-    // Retire a surviving legacy task even if location permission was revoked
-    // and Home never requests its old foreground hold.
-    unawaited(ForegroundUtil.startForegroundTask());
+  if (Platform.isAndroid) {
+    unawaited(ForegroundUtil.stopForegroundTask(onlyIfUnowned: true));
   }
   final provider = CaptureProvider(
     calendarGapMonitor: CalendarCaptureGapMonitor(
@@ -189,13 +191,7 @@ CaptureProvider composeProductionCaptureProvider({
     ),
     sessionOwner: CaptureSessionOwner(
       coordinator: RecordingTransferCoordinator.instance,
-      startForeground: () async {
-        if (!Platform.isAndroid) {
-          return;
-        }
-        await ForegroundUtil.startForegroundTask();
-      },
-      startMicrophoneForeground: ForegroundUtil.startMicrophoneTask,
+      startForeground: ForegroundUtil.startMicrophoneTask,
       stopForeground: ForegroundUtil.stopForegroundTask,
     ),
     localSegmentStore: localSegmentStore ?? LocalSegmentStore.appSupport(),
@@ -204,6 +200,7 @@ CaptureProvider composeProductionCaptureProvider({
     omiCallState: PhoneCallProvider.callStateListenable,
   );
   unawaited(_installMobileStandardBatch(provider));
+  provider.leadAgentVoice = LeadAgentVoiceCapture(leadAgentActive: () => LeadAgentState.instance.isActive);
   final livePreview = composeLivePreview();
   if (livePreview != null) provider.installLivePreview(livePreview);
   final liveWords = livePreview == null ? null : _composeLiveWords(provider, livePreview);
@@ -222,6 +219,8 @@ CaptureProvider composeProductionCaptureProvider({
   foregroundTime.start(initialLifecycle);
   if (initialLifecycle != null && initialLifecycle != AppLifecycleState.resumed) {
     provider.onAppLifecycleChanged(initialLifecycle);
+  } else {
+    LockedUplinkParkGate.refreshIfDue();
   }
   if (Platform.isIOS) {
     // Presentation failure must never stop capture.
@@ -254,7 +253,13 @@ LiveWordsCoordinator _composeLiveWords(CaptureProvider provider, LivePreviewCont
   );
   void onFrame(List<int> payload) => vendor.onCaptureFrame(payload, provider.pendantTapCodec);
   provider.addCaptureFrameListener(onFrame);
-  final coordinator = LiveWordsCoordinator(capture: provider, preview: livePreview, vendor: vendor)..start();
+  final coordinator = LiveWordsCoordinator(
+    capture: provider,
+    preview: livePreview,
+    vendor: vendor,
+    visibility: ListenClientState.instance,
+    fallbackActive: () => provider.liveWordsFallbackActive,
+  )..start();
   // Reliability experiment live_words_cascade: an End cuts the live words and takes them for its request.
   provider.liveWordsOnEnd = coordinator.onEnd;
   provider.liveWordsOnEndAccepted = coordinator.onEndAccepted;
@@ -321,14 +326,21 @@ Future<void> _installMobileStandardBatch(CaptureProvider provider) async {
     // One wake for a phone file that is ready, held or not. In the background the coordinator drops a
     // periodic wake that arrives while a pass runs; the last file of a recording then waited for the watchdog.
     void wakeReady() => unawaited(coordinator.wake(WakeTrigger.mobileBatchReady));
+    unawaited(SilenceArm.prune(directory));
     final hold = MobileBatchUploadHold(
+      rememberArm: SilenceArm.remember,
       enabled: MobileBatchUploadHoldGate.enabled,
+      silenceEnabled: MobileBatchSilenceReleaseGate.enabled,
       foreground: coordinator.foregroundState.value,
       wake: wakeReady,
+      transferInFlight: () => coordinator.hasInFlight,
       refreshFlags: MobileBatchUploadHoldGate.refresh,
     );
     final buffer = MobileBatchBuffer(
         directory: directory,
+        // The budget bounds audio the server has not acknowledged; synced copies kept by retention don't count.
+        pendingPublishedUsage:
+            phone is LocalWalSyncImpl ? () => phone.fleetInventoryReady ? phone.unacknowledgedBatchUsage : null : null,
         onSealed: hold.sealed,
         onPublishFailed: hold.forget,
         publish: (wal) async {
@@ -346,11 +358,9 @@ Future<void> _installMobileStandardBatch(CaptureProvider provider) async {
     final lane = MobileStandardBatch(
       buffer: buffer,
       loadVad: SileroMobileBatchVad.load,
+      onSilenceChanged: hold.silenceChanged,
       hasCommittedIndexedEndPrefix: phone is LocalWalSyncImpl ? phone.hasCommittedIndexedEndPrefix : (_) => false,
-      freeDiskBytes: () async {
-        final mb = await DiskSpace.getFreeDiskSpaceForPath(directory.path);
-        return mb == null ? null : (mb * 1024 * 1024).round();
-      },
+      freeDiskBytes: () => FreeDiskSpace.instance.bytes(directory.path),
       visibility: ListenClientState.instance,
       ownerUid: () => SharedPreferencesUtil().uid,
       now: DateTime.now,
@@ -411,15 +421,8 @@ Future<void> _installMobileStandardBatch(CaptureProvider provider) async {
     });
     provider.installMobileStandardBatch(lane);
     if (Platform.isIOS) {
-      final clock =
-          ffi.DynamicLibrary.process().lookupFunction<ffi.Uint64 Function(ffi.UnsignedInt), int Function(int)>(
-        'clock_gettime_nsec_np',
-        isLeaf: true,
-      );
-      // Darwin CLOCK_MONOTONIC_RAW includes time spent in device sleep.
-      const monotonicRaw = 4;
       provider.homeRowTelemetry = HomeRowTelemetry(
-        elapsedMs: () => clock(monotonicRaw) ~/ 1000000,
+        elapsedMs: () => sinceBoot()!.inMilliseconds,
         appState: () => switch (WidgetsBinding.instance.lifecycleState) {
           AppLifecycleState.resumed || AppLifecycleState.inactive => preview?.phase == LivePreviewPhase.streaming
               ? HomeRowClockStartedSurface.foregroundPreviewOn

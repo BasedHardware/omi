@@ -174,9 +174,14 @@ def test_policy_reload_preserves_outcome_counts():
 
     hold.record('ready')
     before = REGISTRY.get_sample_value('omi_sync_processing_hold_total', {'outcome': 'ready'})
-    importlib.reload(hold)
-    hold.record('ready')
-    assert REGISTRY.get_sample_value('omi_sync_processing_hold_total', {'outcome': 'ready'}) == before + 1
+    original = dict(vars(hold))
+    try:
+        importlib.reload(hold)
+        hold.record('ready')
+        assert REGISTRY.get_sample_value('omi_sync_processing_hold_total', {'outcome': 'ready'}) == before + 1
+    finally:
+        # Modules already loaded catch the first ProcessingDeferred; a second class would escape them in later tests.
+        vars(hold).update(original)
 
 
 def test_merged_held_piece_transfers_to_parent_without_full_run(state, monkeypatch):
@@ -265,60 +270,20 @@ def test_completion_receipt_is_revision_fenced_and_preserves_late_budget(monkeyp
     assert world.raw('parent')[hold.FIELD]['late_runs'] == 1
 
 
-@pytest.mark.parametrize(
-    ('existing_pending', 'expected_pending'),
-    [
-        ({}, 121.25),
-        ({'summary_due_at': 205.5}, 121.25),
-        ({'summary_due_at': None}, 121.25),
-        ({'summary_first_pending_at': 75.5, 'summary_due_at': 195.5}, 75.5),
-        ({'summary_first_pending_at': 120.5, 'summary_due_at': 240.5}, 121.25),
-    ],
-)
-def test_go_hold_transfer_binds_first_pending_clock(monkeypatch, existing_pending, expected_pending):
+def test_python_settlement_clears_a_retired_go_candidate_marker(monkeypatch):
     from database import conversations as conversations_db
-    from utils.conversations.summary_delivery import ACCEPT_CONTEXT, summary_deadline_seconds
 
     world = World(monkeypatch)
-    state = {'pending_since': 120, 'last_content_at': 300, 'held': True, hold.GO_CANDIDATE: True}
-    world.add(
-        'parent',
-        0,
-        5,
-        structured={'title': 'Minimum'},
-        sync_content_revision=2,
-        **{hold.FIELD: state},
-        **existing_pending,
-    )
-    before = deepcopy(world.raw('parent'))
-    token = ACCEPT_CONTEXT.set(121.25)
-    try:
-        assert not conversations_db.complete_sync_processing_hold(
-            'user-1', 'parent', 1, None, go_hold=state, firestore_client=world.store
-        )
-        assert world.raw('parent') == before
-        assert conversations_db.complete_sync_processing_hold(
-            'user-1', 'parent', 2, None, go_hold=state, firestore_client=world.store
-        )
-    finally:
-        ACCEPT_CONTEXT.reset(token)
+    state = {'pending_since': 100, 'last_content_at': 100, 'held': True, 'go_admission_candidate': True}
+    world.add('parent', 0, 5, sync_content_revision=2, **{hold.FIELD: state})
 
-    transferred = deepcopy(world.raw('parent'))
-    assert transferred['summary_first_pending_at'] == expected_pending
-    assert transferred['summary_due_at'] == existing_pending.get(
-        'summary_due_at', 121.25 + summary_deadline_seconds(before)
-    )
-    assert transferred['finalization_engine'] == 'pending' and transferred['finalization_owner_epoch'] == 1
-    assert not transferred[hold.FIELD]['held'] and transferred[hold.FIELD]['pending_since'] is None
-    assert hold.GO_CANDIDATE not in transferred[hold.FIELD]
-    token = ACCEPT_CONTEXT.set(400)
-    try:
-        assert not conversations_db.complete_sync_processing_hold(
-            'user-1', 'parent', 2, None, go_hold=state, firestore_client=world.store
-        )
-    finally:
-        ACCEPT_CONTEXT.reset(token)
-    assert world.raw('parent') == transferred
+    assert not conversations_db.complete_sync_processing_hold('user-1', 'parent', 1, None, firestore_client=world.store)
+    assert world.raw('parent')[hold.FIELD]['go_admission_candidate'] is True
+    assert conversations_db.complete_sync_processing_hold('user-1', 'parent', 2, None, firestore_client=world.store)
+    settled = world.raw('parent')
+    assert 'go_admission_candidate' not in settled[hold.FIELD]
+    assert not settled[hold.FIELD]['held'] and settled[hold.FIELD]['pending_since'] is None
+    assert 'finalization_engine' not in settled
 
 
 def test_first_summary_repair_cannot_bypass_a_stored_hold(monkeypatch):
@@ -626,12 +591,13 @@ def test_lazy_effects_near_deadline_wait_for_late_hold_receipt(state, monkeypatc
     # Prior effects are due at 3540; late content arrived ten seconds before it.
     current[hold.FIELD] = dict(pending_since=3530, last_content_at=3530, held=True)
     monkeypatch.setattr(lazy_enrichment.conversations_db, 'get_conversation', lambda *_: current)
+    monkeypatch.setattr(lazy_enrichment, 'deleted_ids', lambda uid, ids: set())
     apply = Mock()
     checkpoint = Mock()
     monkeypatch.setattr(processor, 'apply_settled_enrichment', apply)
     monkeypatch.setattr(lazy_enrichment.conversations_db, 'record_demand_enrichment_checkpoint', checkpoint)
     monkeypatch.setenv('DEMAND_PROCESSING_ENABLED', 'true')
-    monkeypatch.setenv('DEMAND_PROCESSING_PERCENT', '100')
+    monkeypatch.setenv('DEMAND_PROCESSING_UID_ALLOWLIST', 'user-1')
     from utils.conversations import demand_processing
 
     monkeypatch.setattr(demand_processing, 'admit', lambda *_a, **_k: True)
@@ -735,8 +701,6 @@ def test_rollback_processing_settles_hold_before_lazy_effects(monkeypatch):
 
 
 def test_non_cohort_hold_keeps_the_python_completion_receipt(monkeypatch):
-    from utils.sync import go_finalization
-
     world = World(monkeypatch)
     world.add(
         'parent',
@@ -753,8 +717,6 @@ def test_non_cohort_hold_keeps_the_python_completion_receipt(monkeypatch):
     monkeypatch.setattr(callback, 'repair_fenced', lambda _: False)
     monkeypatch.setattr(callback, 'claim_from_snapshot', lambda *_: True)
     monkeypatch.setattr(callback, 'get_firestore_client', lambda: world.store)
-    allow = Mock(side_effect=AssertionError('non-cohort hold performed a rollout lookup'))
-    monkeypatch.setattr(go_finalization, 'allow_new_source', allow)
     process = Mock(return_value=callback.deserialize_conversation(current))
     monkeypatch.setattr(callback, 'process_conversation', process)
     token = PROCESS_CONTEXT.set({'owner': 'worker', 'lease_until': 1000, 'first_pending_at': 100, 'sync_hold': True})
@@ -762,7 +724,6 @@ def test_non_cohort_hold_keeps_the_python_completion_receipt(monkeypatch):
         callback.enrich_conversation('user-1', 'parent', 'en')
     finally:
         PROCESS_CONTEXT.reset(token)
-    allow.assert_not_called()
     process.assert_called_once()
     assert world.raw('parent') == expected
 

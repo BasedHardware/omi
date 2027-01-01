@@ -146,7 +146,7 @@ def test_entrypoint_logs_terminal_probe_totals_on_success_and_error(monkeypatch,
     from database.firestore_document_probe import FIRESTORE_BILLED_READS_BY_CALLER
 
     async def run():
-        FIRESTORE_BILLED_READS_BY_CALLER.labels('other', 'lookup', 'tests:x_terminal').inc(3)
+        FIRESTORE_BILLED_READS_BY_CALLER.labels('other', 'lookup', 'tests:x_terminal', 'other', 'other').inc(3)
         if fail:
             raise RuntimeError('synthetic job failure')
         return {'users': 0, 'synced': 0, 'failed': 0, 'errors': []}

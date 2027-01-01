@@ -47,9 +47,7 @@ UserSubscriptionResponse _backlogSubscription(
       transcriptionSecondsUsed: 0,
       transcriptionSecondsLimit: 0,
       wordsTranscribedUsed: 0,
-      wordsTranscribedLimit: 0,
       insightsGainedUsed: 0,
-      insightsGainedLimit: 0,
       processingBacklog: ProcessingBacklog(
         state: state,
         heldAudioCount: 2,
@@ -317,7 +315,7 @@ void main() {
         final confirm = find.descendant(
           of: find.byWidgetPredicate((widget) => widget is AlertDialog || widget is CupertinoAlertDialog),
           matching: find.ancestor(
-            of: find.text('Process waiting recordings'),
+            of: find.text('Process'),
             matching: find.byWidgetPredicate((widget) => widget is TextButton || widget is CupertinoDialogAction),
           ),
         );
@@ -329,6 +327,8 @@ void main() {
           findsOneWidget,
           reason: 'the action is reachable from Processing history',
         );
+        expect(find.text('2 recordings waiting'), findsOneWidget);
+        expect(find.text("About 15 minutes, 5% of this month's time."), findsOneWidget);
         expect(attempts, isEmpty);
 
         await tester.tap(process);
@@ -369,7 +369,13 @@ void main() {
           reason: 'a changed estimate requires another confirmation',
         );
         expect(confirm, findsOneWidget);
-        expect(find.textContaining('0.5'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byWidgetPredicate((widget) => widget is AlertDialog || widget is CupertinoAlertDialog),
+            matching: find.textContaining('About 30 minutes'),
+          ),
+          findsOneWidget,
+        );
 
         usage.debugSetSubscription(
           _backlogSubscription('waiting_choice', hours: 0.501),

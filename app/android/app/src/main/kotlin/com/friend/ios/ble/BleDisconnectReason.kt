@@ -7,6 +7,7 @@ internal object BleDisconnectReason {
         isManual -> "manual"
         status == OmiBleManager.CCCD_TIMEOUT_STATUS && !retrying -> "cccd_timeout_exhausted"
         status == OmiBleManager.CCCD_TIMEOUT_STATUS -> "cccd_timeout"
+        status == OmiBleManager.DISCOVERY_TIMEOUT_STATUS -> "discovery_timeout"
         status == 137 -> "pairing_lost"
         status != 0 -> "gatt_status_$status"
         else -> null
@@ -18,6 +19,7 @@ internal object BleDisconnectReason {
         19 -> "remote_device_terminated"
         -1 -> "app_closed"
         OmiBleManager.CCCD_TIMEOUT_STATUS -> "cccd_ack_timeout"
+        OmiBleManager.DISCOVERY_TIMEOUT_STATUS -> "discovery_timeout"
         // 0x16 is local termination; 0x3e is failed establishment, not Instant Passed (0x28).
         // Keep their codes without inventing a cause outside the existing reason vocabulary.
         else -> "gatt_error_$status"

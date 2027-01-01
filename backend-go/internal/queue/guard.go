@@ -7,7 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"sync/atomic"
-	"testing"
+
+	"github.com/BasedHardware/omi/backend-go/internal/queue/internal/testguard"
 )
 
 // Guarded proves that a call is running inside Run.Guard. A port method that reaches
@@ -96,21 +97,12 @@ func (a Admitting) Err() error {
 // Tenant returns the tenant being admitted for.
 func (a Admitting) Tenant() string { return a.tenant }
 
-// GuardedForTest returns a live Guarded for an adapter's own tests, valid until the test
-// ends. Production code gets one only from Run.Guard.
-func GuardedForTest(tb testing.TB, tenant, key string) Guarded {
-	tb.Helper()
-	open := &atomic.Bool{}
-	open.Store(true)
-	tb.Cleanup(func() { open.Store(false) })
-	return Guarded{open: open, lease: lease{tenant: tenant, key: key, token: 1}}
+// GuardedForTest binds a synthetic guard to a queuetest lifetime.
+func GuardedForTest(life testguard.Lifetime, tenant, key string) Guarded {
+	return Guarded{open: life.Open(), lease: lease{tenant: tenant, key: key, token: 1}}
 }
 
-// AdmittingForTest returns a live Admitting for an adapter's own tests.
-func AdmittingForTest(tb testing.TB, tenant string) Admitting {
-	tb.Helper()
-	open := &atomic.Bool{}
-	open.Store(true)
-	tb.Cleanup(func() { open.Store(false) })
-	return Admitting{open: open, tenant: tenant}
+// AdmittingForTest binds a synthetic admission to a queuetest lifetime.
+func AdmittingForTest(life testguard.Lifetime, tenant string) Admitting {
+	return Admitting{open: life.Open(), tenant: tenant}
 }

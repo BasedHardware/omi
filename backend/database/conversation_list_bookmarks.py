@@ -42,6 +42,7 @@ from google.cloud import firestore
 from prometheus_client import REGISTRY, Counter
 
 from config.firestore_read_levers import lever_enabled
+from database.conversation_markers import ConversationMarkersUnavailable
 from database.firestore_retry import FIRESTORE_NO_RETRY
 from database.redis_connection import create_bounded_redis_client
 from utils.conversation_page_cursor import BookmarkDict, query_scope
@@ -395,6 +396,8 @@ def fill_offset_page(conversations_ref, page_fill, bookmarks, *, offset, limit, 
     try:
         _fill_in_snapshot(fill, bookmarks, snapshot, offset_query, ordered, position, offset, limit, budget)
         return fill
+    except ConversationMarkersUnavailable:
+        raise
     except Exception as error:
         if fill.consume is not None and fill.rows:
             # Rows already reached on_prepared, and the route returns them at its deadline. A re-read

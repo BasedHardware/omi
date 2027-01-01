@@ -116,7 +116,7 @@ abstract final class LegacyPauseWindowStore {
   static final Map<String, int> _pendingStartSeqs = <String, int>{};
   static final Map<String, int> _pendingEndSeqs = <String, int>{};
 
-  static int _nowSeconds() => clock().millisecondsSinceEpoch ~/ 1000;
+  static int nowSeconds() => clock().millisecondsSinceEpoch ~/ 1000;
 
   static List<LegacyPauseWindow> loadWindows(SharedPreferences? prefs) {
     if (prefs == null) return const [];
@@ -203,7 +203,7 @@ abstract final class LegacyPauseWindowStore {
     _pendingStartSeqs.clear();
     _pendingEndSeqs.clear();
     if (prefs == null) return;
-    final nowSec = _nowSeconds();
+    final nowSec = nowSeconds();
     final windows = loadWindows(prefs);
     if (muted) {
       if (windows.any((w) => w.end == null)) return;
@@ -231,7 +231,7 @@ abstract final class LegacyPauseWindowStore {
   /// Must run serialized on `_capturePolicyQueue`.
   static Future<void> recordPolicyTransition(SharedPreferences? prefs, {required bool muted}) async {
     if (prefs == null) return;
-    final nowSec = _nowSeconds();
+    final nowSec = nowSeconds();
     final windows = List<LegacyPauseWindow>.of(loadWindows(prefs));
     if (muted) {
       _pendingEndSeqs.clear();
@@ -320,7 +320,7 @@ abstract final class LegacyPauseWindowStore {
       final merged = Map<String, LegacyPauseSeqRange>.of(open.seqRanges)
         ..[deviceId] = LegacyPauseSeqRange(start: writeSeq);
       windows[openIdx] = open.copyWith(seqRanges: merged);
-      await _saveWindows(prefs, windows, _nowSeconds());
+      await _saveWindows(prefs, windows, nowSeconds());
     } else {
       _pendingStartSeqs[deviceId] = writeSeq;
     }
@@ -342,7 +342,7 @@ abstract final class LegacyPauseWindowStore {
       return;
     }
     if (_sealOpenSeqRanges(windows, deviceId, writeSeq, closedWindowsOnly: true)) {
-      await _saveWindows(prefs, windows, _nowSeconds());
+      await _saveWindows(prefs, windows, nowSeconds());
     }
   }
 
@@ -358,7 +358,7 @@ abstract final class LegacyPauseWindowStore {
     if (prefs == null || deviceId.isEmpty || writeSeq < 0) return;
     final windows = List<LegacyPauseWindow>.of(loadWindows(prefs));
     if (_sealOpenSeqRanges(windows, deviceId, writeSeq, closedWindowsOnly: true)) {
-      await _saveWindows(prefs, windows, _nowSeconds());
+      await _saveWindows(prefs, windows, nowSeconds());
     }
   }
 
@@ -446,17 +446,20 @@ class LegacyPauseRingFilter {
   int droppedRecords = 0;
   int keptRecords = 0;
   final List<(int, int)> _droppedRanges = [];
+  int? _firstMatchedWindowStart;
+  int? _lastMatchedWindowEnd;
+  bool _matchedOpenWindow = false;
 
   bool shouldDropRecord({
     required int seq,
     required int rawTs,
     required bool recordTimePlausible,
   }) {
-    var drop = false;
+    LegacyPauseWindow? matched;
     if (_rtcValid && recordTimePlausible) {
       for (final w in _windows) {
         if (w.containsRecordTime(rawTs)) {
-          drop = true;
+          matched = w;
           break;
         }
       }
@@ -466,22 +469,31 @@ class LegacyPauseRingFilter {
         if (range == null) continue;
         final allowOpen = w.end == null && _currentlyMuted;
         if (range.containsSeq(seq, allowOpen: allowOpen)) {
-          drop = true;
+          matched = w;
           break;
         }
       }
     }
-    if (drop) {
+    if (matched != null) {
       droppedRecords++;
+      if (_firstMatchedWindowStart == null || matched.start < _firstMatchedWindowStart!) {
+        _firstMatchedWindowStart = matched.start;
+      }
+      if (matched.end == null) {
+        _matchedOpenWindow = true;
+      } else if (_lastMatchedWindowEnd == null || matched.end! > _lastMatchedWindowEnd!) {
+        _lastMatchedWindowEnd = matched.end;
+      }
       if (_droppedRanges.isNotEmpty && _droppedRanges.last.$2 == seq) {
         _droppedRanges[_droppedRanges.length - 1] = (_droppedRanges.last.$1, seq + 1);
       } else {
         _droppedRanges.add((seq, seq + 1));
       }
+      return true;
     } else {
       keptRecords++;
+      return false;
     }
-    return drop;
   }
 
   /// Advance [provenSeq] past any contiguous dropped-because-paused sequence
@@ -499,9 +511,14 @@ class LegacyPauseRingFilter {
   void logSummary() {
     if (droppedRecords == 0) return;
     DebugLogManager.logEvent('legacy_pause_ring_drop', {
+      'reason': 'user_paused_on_legacy_firmware_without_hardware_mute',
       'dropped_records': droppedRecords,
       'kept_records': keptRecords,
       'rtc_valid': _rtcValid,
+      'currently_muted': _currentlyMuted,
+      if (_firstMatchedWindowStart != null) 'pause_window_start_sec': _firstMatchedWindowStart,
+      if (_lastMatchedWindowEnd != null) 'pause_window_end_sec': _lastMatchedWindowEnd,
+      if (_matchedOpenWindow) 'pause_window_open': true,
     });
   }
 }

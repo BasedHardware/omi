@@ -8,6 +8,7 @@ from typing import Any, Awaitable, Callable, Protocol, cast
 
 from starlette.websockets import WebSocketState
 
+from utils.ws_drain import listen_restart_started
 from models.message_event import MessageServiceStatusEvent
 from utils.metrics import OMI_LIVE_STT_MISALIGNED_FRAMES_TOTAL
 from utils.metrics import OMI_LISTEN_STT_UNAVAILABLE_TOTAL
@@ -652,6 +653,8 @@ async def send_live_stt_audio(
         OMI_LIVE_STT_MISALIGNED_FRAMES_TOTAL.labels(provider=bounded_provider(provider), stage='buffer').inc()
 
     async def _recoverable_failure(reason: str) -> None:
+        if listen_restart_started(websocket):
+            return
         if session_recovery_enabled(getattr(session, 'receiver', None)):
             # A synchronous enqueue can latch capacity_full before returning
             # False. Preserve that local cause rather than benching a healthy
@@ -664,7 +667,7 @@ async def send_live_stt_audio(
             return
         if attempt_failover is not None and await attempt_failover():
             return
-        if outcome is not None and outcome.owner_closing:
+        if listen_restart_started(websocket) or (outcome is not None and outcome.owner_closing):
             return  # Client teardown can win while replacement admission awaits.
         receiver = getattr(session, 'receiver', None)
         if session_recovery_enabled(receiver):

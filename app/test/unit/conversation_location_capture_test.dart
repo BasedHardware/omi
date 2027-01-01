@@ -4,11 +4,127 @@ import 'package:clock/clock.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/geolocation.dart';
 import 'package:omi/services/capture/conversation_location_capture.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(() async {
+    SharedPreferences.setMockInitialValues({});
+    await SharedPreferencesUtil.init();
+  });
+
+  for (final refusal in [LocationPermission.denied, LocationPermission.deniedForever]) {
+    for (final grant in [LocationPermission.whileInUse, LocationPermission.always]) {
+      test('remembers $refusal across starts and restart until Settings grants $grant', () async {
+        var permission = LocationPermission.denied;
+        var requests = 0;
+        ConversationLocationCapture create() => ConversationLocationCapture(
+              isLocationServiceEnabled: () async => true,
+              checkPermission: () async => permission,
+              requestPermission: () async {
+                requests++;
+                return refusal;
+              },
+              getLastKnownPosition: () async => _position(latitude: 1, longitude: 2, timestamp: DateTime.now()),
+              upload: (_) async => true,
+            );
+
+        final first = create();
+        expect(await first.capture(promptIfDenied: false), isNull);
+        expect(requests, 0);
+        expect(await first.capture(), isNull);
+        expect(await first.captureAndUpload(), isNull);
+        SharedPreferences.resetStatic();
+        await SharedPreferencesUtil.init();
+        final restarted = create();
+        expect(await restarted.capture(), isNull);
+        expect(requests, 1);
+
+        permission = grant;
+        expect(await restarted.captureAndUpload(promptIfDenied: false), isNotNull);
+        expect(requests, 1);
+        permission = LocationPermission.denied;
+        expect(await create().capture(), isNull);
+        expect(requests, 2, reason: 'observing a grant clears the refusal');
+      });
+    }
+  }
+
+  test('overlapping starts share the permission request and remember its refusal', () async {
+    final response = Completer<LocationPermission>();
+    var requests = 0;
+    final capture = ConversationLocationCapture(
+      isLocationServiceEnabled: () async => true,
+      checkPermission: () async => LocationPermission.denied,
+      requestPermission: () {
+        requests++;
+        return response.future;
+      },
+    );
+    final first = capture.capture();
+    final second = capture.captureAndUpload();
+    await Future<void>.delayed(Duration.zero);
+    response.complete(LocationPermission.deniedForever);
+    expect(await first, isNull);
+    expect(await second, isNull);
+    expect(requests, 1);
+    expect(await capture.capture(), isNull);
+    expect(requests, 1);
+  });
+
+  test('a failed request can be retried and a shared grant runs the hook once', () async {
+    var requests = 0;
+    var grants = 0;
+    ConversationLocationCapture create() => ConversationLocationCapture(
+          isLocationServiceEnabled: () async => true,
+          checkPermission: () async => LocationPermission.denied,
+          requestPermission: () async {
+            if (++requests == 1) throw StateError('no activity');
+            return LocationPermission.whileInUse;
+          },
+          onNewlyGranted: () async {
+            grants++;
+          },
+          getLastKnownPosition: () async => _position(latitude: 1, longitude: 2, timestamp: DateTime.now()),
+        );
+
+    final capture = create();
+    expect(await capture.capture(), isNull);
+    final results = await Future.wait([capture.capture(), create().capture()]);
+    expect(results, everyElement(isNotNull));
+    expect(requests, 2);
+    expect(grants, 1);
+  });
+
+  test('an unanswered permission dialog times out without blocking later asks', () async {
+    var requests = 0;
+    final unanswered = Completer<LocationPermission>();
+    ConversationLocationCapture create() => ConversationLocationCapture(
+          isLocationServiceEnabled: () async => true,
+          checkPermission: () async => LocationPermission.denied,
+          requestPermission: () {
+            if (++requests == 1) return unanswered.future;
+            return Future.value(LocationPermission.whileInUse);
+          },
+          getLastKnownPosition: () async => _position(latitude: 3, longitude: 4, timestamp: DateTime.now()),
+          permissionRequestTimeout: const Duration(milliseconds: 50),
+        );
+
+    final first = create();
+    final second = create();
+    final timedOut = await Future.wait([first.capture(), second.capture()]);
+    expect(timedOut, [isNull, isNull]);
+    expect(requests, 1);
+
+    final recovered = await create().capture();
+    expect(recovered?.latitude, 3);
+    expect(requests, 2);
+  });
+
   test('capture without upload defers the compatibility write', () async {
     var uploads = 0;
     final capture = ConversationLocationCapture(

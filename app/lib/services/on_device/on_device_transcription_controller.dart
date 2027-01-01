@@ -9,6 +9,7 @@ import 'package:omi/backend/schema/conversation.dart';
 
 import 'package:omi/services/experiments/on_device_overflow_gate.dart';
 import 'package:omi/services/experiments/on_device_runner_gate.dart';
+import 'package:omi/services/live_preview/live_preview_setup.dart';
 import 'package:omi/services/on_device/on_device_model.dart';
 import 'package:omi/services/on_device/on_device_overflow_intake.dart';
 import 'package:omi/services/on_device/on_device_provenance.dart';
@@ -38,6 +39,7 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
     Future<bool> Function()? readGate,
     Future<bool> Function()? readStorefrontGate,
     Future<bool> Function()? readPhoneFirstGate,
+    Future<LivePreviewPermission> Function()? speechPermission,
     this.canSummarizeOnPhone = false,
     this.manageNativeCustody = true,
     DateTime Function()? clock,
@@ -48,6 +50,7 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
         _readGate = readGate ?? OnDeviceRunnerGate.enabled,
         _readStorefrontGate = readStorefrontGate ?? OnDeviceOverflowGate.read,
         _readPhoneFirstGate = readPhoneFirstGate ?? PhoneFirstGate.enabled,
+        _speechPermission = speechPermission ?? LivePreviewSetup.instance.permission,
         _clock = clock ?? DateTime.now;
 
   static OnDeviceTranscriptionController _instance = OnDeviceTranscriptionController();
@@ -63,6 +66,7 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
   final Future<bool> Function() _readGate;
   final Future<bool> Function() _readStorefrontGate;
   final Future<bool> Function() _readPhoneFirstGate;
+  final Future<LivePreviewPermission> Function() _speechPermission;
   final DateTime Function() _clock;
   bool _storefront = false;
   bool _phoneFirst = false;
@@ -75,9 +79,16 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
   /// The phone can honour a `kept_on_device` answer: phone-first is active and this phone can run
   /// a speech engine. Only then does sync advertise [PhoneFirst.header].
   bool get phoneFirstCapable =>
-      phoneFirstActive && model.engineResolved && !model.detectionFailed && model.status.isSupported;
+      phoneFirstActive && model.engineResolved && !model.detectionFailed && model.status.isSupported && !_speechBlocked;
+
+  /// Speech Recognition is denied or restricted and this phone's engine is Apple's older
+  /// recogniser, the only one that needs it.
+  bool _speechBlocked = false;
+  Future<bool> _readSpeechBlocked() async =>
+      model.engine == 'sfspeech' && await _speechPermission() == LivePreviewPermission.blocked;
 
   Future<void> _syncPhoneFirstCapability() async {
+    _speechBlocked = await _readSpeechBlocked();
     if (!manageNativeCustody) return;
     PhoneFirst.update(active: phoneFirstActive, capable: phoneFirstCapable);
   }
@@ -85,6 +96,18 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
   /// The runner is on and the held storefront flag is on too: the at-cap offer, the held-audio
   /// phone choices and the Plus meter shortcut.
   bool get storefrontActive => _runnerOn && _storefront;
+
+  /// Settings › Transcription shows the On-Device Transcription row: the held storefront is on,
+  /// the reader chose on-device speech, or phone-first has audio waiting or a downloaded model on
+  /// this phone. The last two give readers whose audio is transcribed here the schedule and Remove
+  /// model without the storefront flag; the overflow opt-in stays behind [storefrontActive].
+  bool get settingsEntryVisible {
+    if (!_runnerOn) return false;
+    if (_storefront || SharedPreferencesUtil().onDeviceSttSelected) return true;
+    if (!_phoneFirst) return false;
+    final downloaded = model.engineResolved && !model.isOsManaged && model.status.isInstalled;
+    return downloaded || pendingSeconds > 0;
+  }
 
   /// Whether this phone can summarize with its built-in model (iPhone 15 Pro or later). False until
   /// the Apple Foundation Models bridge lands; summaries then come from Omi Cloud.
@@ -188,7 +211,10 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
 
   /// Reads the gate once; when on, loads settings and checks the model. Safe to call from every
   /// surface's initState.
-  Future<void> ensureLoaded() => _loading ??= _load();
+  Future<void> ensureLoaded() async {
+    await (_loading ??= _load());
+    await _syncPhoneFirstCapability();
+  }
 
   Future<void> _load() async {
     if (!await _readGate()) {
@@ -252,6 +278,7 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
       now: _clock(),
       transcribeNowRequested: transcribeNow,
       isForeground: foreground,
+      isHot: power.isHot,
     ));
     if (decision != _decision) {
       _decision = decision;
@@ -260,10 +287,15 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
     return decision;
   }
 
+  /// Whether the phone reports serious thermal pressure right now. A run asks between recordings
+  /// so a long queue stops once the phone gets hot, not only before it starts.
+  Future<bool> phoneIsHot() async => (await _power.read()).isHot;
+
   void _onModelChanged() => unawaited(_syncPhoneFirstCapability());
 
   /// Re-reads the phone-first kill (cached ten minutes) so a kill reaches a running app: the
   /// header stops at once. Kept recordings stay on the phone and still transcribe.
+  /// Also re-reads the speech permission, which the reader can change in iOS Settings.
   Future<void> refreshPhoneFirst() async {
     if (!_runnerOn) return;
     bool next;
@@ -272,7 +304,7 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
     } catch (_) {
       return;
     }
-    if (next == _phoneFirst) return;
+    if (next == _phoneFirst && await _readSpeechBlocked() == _speechBlocked) return;
     _phoneFirst = next;
     notifyListeners();
     await _syncNativeCustody();
@@ -309,8 +341,10 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
   }
 
   /// Called by the on-device runner around a batch.
-  void markRun({required bool running}) {
-    if (!running) _lastRunAt = _clock();
+  /// [completed] is false for a run cut short by heat: it must not start the "Every few hours"
+  /// interval, or the rest of the queue would wait hours after the phone cools.
+  void markRun({required bool running, bool completed = true}) {
+    if (!running && completed) _lastRunAt = _clock();
     if (_isTranscribing == running) return;
     _isTranscribing = running;
     notifyListeners();

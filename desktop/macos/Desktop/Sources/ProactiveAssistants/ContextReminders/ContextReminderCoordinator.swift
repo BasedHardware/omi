@@ -22,6 +22,7 @@ final class ContextReminderCoordinator {
     @MainActor (
       _ id: String, _ ownerID: String, _ authorization: RuntimeOwnerAuthorizationSnapshot
     ) async -> Void
+  typealias ActionItemClosedCheck = @MainActor (_ id: String) async -> Bool
 
   private let store: ContextReminderStore
   private let contextProvider: ContextProvider
@@ -32,6 +33,7 @@ final class ContextReminderCoordinator {
   private let ownerIDProvider: () -> String?
   private let createActionItem: ActionItemCreator
   private let completeActionItem: ActionItemCompleter
+  private let isActionItemClosed: ActionItemClosedCheck
 
   private var deliveredInCurrentContext: Set<String> = []
   private var lastObservedIdentity: String?
@@ -46,7 +48,8 @@ final class ContextReminderCoordinator {
     calendar: Calendar = .current,
     ownerIDProvider: @escaping () -> String? = { RuntimeOwnerIdentity.currentOwnerId() },
     createActionItem: @escaping ActionItemCreator = ContextReminderCoordinator.liveActionItemCreator,
-    completeActionItem: @escaping ActionItemCompleter = ContextReminderCoordinator.liveActionItemCompleter
+    completeActionItem: @escaping ActionItemCompleter = ContextReminderCoordinator.liveActionItemCompleter,
+    isActionItemClosed: @escaping ActionItemClosedCheck = ContextReminderCoordinator.liveActionItemClosedCheck
   ) {
     self.store = store
     self.contextProvider = contextProvider
@@ -57,6 +60,7 @@ final class ContextReminderCoordinator {
     self.ownerIDProvider = ownerIDProvider
     self.createActionItem = createActionItem
     self.completeActionItem = completeActionItem
+    self.isActionItemClosed = isActionItemClosed
   }
 
   func start() {
@@ -117,6 +121,16 @@ final class ContextReminderCoordinator {
       guard lastObservedIdentity == identity else { return }
       for reminder in due where !deliveredInCurrentContext.contains(reminder.id) {
         guard let ownerID = ownerIDProvider() else { return }
+        // Its task may have been completed or deleted on the Tasks page or the phone.
+        if let actionItemID = reminder.actionItemID {
+          let closed = await isActionItemClosed(actionItemID)
+          guard ownerIDProvider() == ownerID, lastObservedIdentity == identity else { return }
+          if closed {
+            _ = try await store.markDone(id: reminder.id, at: now())
+            guard lastObservedIdentity == identity else { return }
+            continue
+          }
+        }
         if presenter(ownerID, reminder) {
           deliveredInCurrentContext.insert(reminder.id)
         }
@@ -300,12 +314,25 @@ final class ContextReminderCoordinator {
     }
   }
 
+  /// Reads this Mac's copy; a task it does not know counts as open.
+  static let liveActionItemClosedCheck: ActionItemClosedCheck = { id in
+    guard let task = try? await ActionItemStorage.shared.getLocalActionItem(byBackendId: id) else { return false }
+    return task.completed || task.isRetired
+  }
+
   static let liveActionItemCompleter: ActionItemCompleter = { id, ownerID, authorization in
-    _ = try? await APIClient.shared.updateActionItem(
-      id: id,
-      completed: true,
-      expectedOwnerId: ownerID,
-      authorizationSnapshot: authorization)
+    do {
+      // The reminder is done either way, so its task closes here and is sent on reconnect.
+      try await TasksStore.shared.finishTask(id: id, keepsUnsent: true, authorizationSnapshot: authorization) {
+        _ = try await APIClient.shared.updateActionItem(
+          id: id,
+          completed: true,
+          expectedOwnerId: ownerID,
+          authorizationSnapshot: authorization)
+      }
+    } catch {
+      logError("ContextReminderCoordinator: task completion not sent", error: error)
+    }
     await TasksStore.shared.refreshDashboardTasksFromServer(
       expectedOwnerID: ownerID,
       authorizationSnapshot: authorization)

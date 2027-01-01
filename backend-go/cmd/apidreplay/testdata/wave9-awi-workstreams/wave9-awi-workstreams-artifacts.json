@@ -1,0 +1,272 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-w1/workstreams/a": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "0"
+          },
+          "created_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          },
+          "latest_event_sequence": {
+            "integerValue": "3"
+          },
+          "objective": {
+            "stringValue": "Write report"
+          },
+          "status": {
+            "stringValue": "open"
+          },
+          "title": {
+            "stringValue": "Draft a"
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          },
+          "workstream_id": {
+            "stringValue": "a"
+          }
+        }
+      },
+      "users/uid-test-w1/workstreams/b": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "0"
+          },
+          "created_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          },
+          "latest_event_sequence": {
+            "integerValue": "3"
+          },
+          "objective": {
+            "stringValue": "Write report"
+          },
+          "status": {
+            "stringValue": "open"
+          },
+          "title": {
+            "stringValue": "Draft b"
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          },
+          "workstream_id": {
+            "stringValue": "b"
+          }
+        }
+      },
+      "users/uid-test-w1/workstreams/b/artifact_refs/a": {
+        "fields": {
+          "artifact_id": {
+            "stringValue": "a"
+          },
+          "content_hash": {
+            "stringValue": "0123456789abcdef"
+          },
+          "created_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          },
+          "kind": {
+            "stringValue": "document"
+          },
+          "logical_key": {
+            "stringValue": "plan-a"
+          },
+          "status": {
+            "stringValue": "draft"
+          },
+          "uri": {
+            "stringValue": "https://example.test/a"
+          },
+          "version": {
+            "integerValue": "1"
+          },
+          "workstream_id": {
+            "stringValue": "b"
+          }
+        }
+      },
+      "users/uid-test-w1/workstreams/b/artifact_refs/b": {
+        "fields": {
+          "artifact_id": {
+            "stringValue": "b"
+          },
+          "content_hash": {
+            "stringValue": "0123456789abcdef"
+          },
+          "created_at": {
+            "timestampValue": "2025-12-30T02:00:00Z"
+          },
+          "kind": {
+            "stringValue": "document"
+          },
+          "logical_key": {
+            "stringValue": "plan-b"
+          },
+          "status": {
+            "stringValue": "draft"
+          },
+          "uri": {
+            "stringValue": "https://example.test/b"
+          },
+          "version": {
+            "integerValue": "1"
+          },
+          "workstream_id": {
+            "stringValue": "b"
+          }
+        }
+      },
+      "users/uid-test-w1/workstreams/b/artifact_refs/c": {
+        "fields": {
+          "artifact_id": {
+            "stringValue": "c"
+          },
+          "content_hash": {
+            "stringValue": "0123456789abcdef"
+          },
+          "created_at": {
+            "timestampValue": "2025-12-30T03:00:00Z"
+          },
+          "kind": {
+            "stringValue": "document"
+          },
+          "logical_key": {
+            "stringValue": "plan-c"
+          },
+          "status": {
+            "stringValue": "draft"
+          },
+          "uri": {
+            "stringValue": "https://example.test/c"
+          },
+          "version": {
+            "integerValue": "1"
+          },
+          "workstream_id": {
+            "stringValue": "b"
+          }
+        }
+      },
+      "users/uid-test-w1/workstreams/c": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "0"
+          },
+          "created_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          },
+          "latest_event_sequence": {
+            "integerValue": "3"
+          },
+          "objective": {
+            "stringValue": "Write report"
+          },
+          "status": {
+            "stringValue": "open"
+          },
+          "title": {
+            "stringValue": "Draft c"
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          },
+          "workstream_id": {
+            "stringValue": "c"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave9-awi-workstreams-artifacts",
+  "normalize": [],
+  "python": {
+    "commit": "b2fed48c3d57e724085f7ae548f3e86da67d535c",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave9-awi-workstreams.artifacts"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": [
+      {
+        "artifact_id": "c",
+        "content_hash": "0123456789abcdef",
+        "created_at": "2025-12-30T03:00:00Z",
+        "evidence_event_ids": [],
+        "evidence_refs": [],
+        "kind": "document",
+        "logical_key": "plan-c",
+        "source_run_id": null,
+        "status": "draft",
+        "supersedes_artifact_id": null,
+        "uri": "https://example.test/c",
+        "version": 1,
+        "workstream_id": "b"
+      },
+      {
+        "artifact_id": "b",
+        "content_hash": "0123456789abcdef",
+        "created_at": "2025-12-30T02:00:00Z",
+        "evidence_event_ids": [],
+        "evidence_refs": [],
+        "kind": "document",
+        "logical_key": "plan-b",
+        "source_run_id": null,
+        "status": "draft",
+        "supersedes_artifact_id": null,
+        "uri": "https://example.test/b",
+        "version": 1,
+        "workstream_id": "b"
+      },
+      {
+        "artifact_id": "a",
+        "content_hash": "0123456789abcdef",
+        "created_at": "2025-12-30T01:00:00Z",
+        "evidence_event_ids": [],
+        "evidence_refs": [],
+        "kind": "document",
+        "logical_key": "plan-a",
+        "source_run_id": null,
+        "status": "draft",
+        "supersedes_artifact_id": null,
+        "uri": "https://example.test/a",
+        "version": 1,
+        "workstream_id": "b"
+      }
+    ],
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 6,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "wave9-awi-workstreams",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/workstreams/b/artifacts",
+    "query": []
+  }
+}

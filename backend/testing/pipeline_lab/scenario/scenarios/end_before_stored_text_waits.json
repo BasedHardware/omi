@@ -1,6 +1,6 @@
 {
   "name": "end_before_stored_text_waits",
-  "description": "The same story as end_before_stored_text_live_words for an End whose live words do not reach the server (end_open_conversation alone, live_words_cascade off, so live_tail is dropped unread): the baseline. The End is stored and nothing is written until the stored transcript lands 150 s later; then the builder writes the ended conversation from it. The pair shows what the live words change (the wait) and what they must not change (one conversation, the same stored words, notes written).",
+  "description": "Without live words, the End is stored and the conversation first appears when its transcript lands 150 s later. Both scenarios finish with one conversation holding the stored words and notes.",
   "env": {
     "OMI_RELIABILITY_EXPERIMENTS": "end_open_conversation"
   },

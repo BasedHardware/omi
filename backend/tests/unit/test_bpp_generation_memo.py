@@ -14,7 +14,6 @@ from config import firestore_read_levers as levers
 from database import batch_pipeline_privacy as privacy, batch_pipeline_store as storage
 from database.batch_privacy_attempt import batch_privacy_attempt, current_attempt
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreDocument
-from utils.sync import completed_status
 from utils.batch_pipeline import serving, projection_followup
 from utils.executors import db_executor, run_blocking
 
@@ -91,46 +90,6 @@ def test_real_store_transactions_100_to_43_and_retry_scope_reset(monkeypatch, re
         assert store.run(lambda view: view.check_privacy(UID, ['source'], 7)) == 7
     assert len(reads) == 53
     assert current_attempt() is None
-
-
-def test_actual_sync_durable_status_path_counts_and_identical_results(monkeypatch, reads):
-    monkeypatch.setenv('SYNC_DURABLE_STATUS_RECONCILIATION', 'true')
-    results, counts = [], []
-    for on in (False, True):
-        enabled(monkeypatch, on)
-        db = database()
-        db.rows[('users', UID, completed_status.collection_name('sync_content_ledger'), 'content')] = {
-            'status': 'completed',
-            'job_id': 'job',
-            'result': {
-                'total_segments': 1,
-                'failed_segments': 0,
-                'errors': [],
-                'new_memories': ['source'],
-                'updated_memories': [],
-            },
-        }
-        monkeypatch.setattr(completed_status, 'get_firestore_client', lambda: db)
-        reads.clear()
-        with batch_privacy_attempt():
-            outputs = [
-                completed_status.get_completed_legacy_status(
-                    'job',
-                    UID,
-                    {
-                        'uid': UID,
-                        'job_id': 'job',
-                        'content_id': 'content',
-                        'status': 'running',
-                    },
-                )
-                for _ in range(20)
-            ]
-        assert all(value and value['status'] == 'completed' for value in outputs)
-        counts.append(len(reads))
-        results.append(json.dumps(outputs, sort_keys=True))
-    assert counts == [120, 63]  # 20 unchanged ledger reads, privacy 100 -> 43.
-    assert results[0] == results[1]
 
 
 def test_owner_candidates_ship_on_but_missing_admission_never_enforces(monkeypatch):
@@ -418,6 +377,31 @@ def test_missing_or_malformed_server_revision_never_reuses_token(monkeypatch, re
     assert len(reads) == 10
 
 
+@pytest.mark.parametrize('on', [False, True])
+def test_native_subscription_export_uses_exactly_the_existing_protection_reads(monkeypatch, reads, on):
+    from utils.batch_pipeline import retention
+
+    enabled(monkeypatch, on)
+    monkeypatch.setattr(retention, 'lever_enabled', lambda *a: on)
+    item = SimpleNamespace(owner_id=UID, conversation_id='source', privacy_generation=7)
+    sequences = []
+    for export in (False, True):
+        db = database()
+        store = SimpleNamespace(client=db)
+        reads.clear()
+        with batch_privacy_attempt():
+            for plan in ('plus', 'basic'):
+                db.rows['users', UID]['subscription'] = {'plan': plan}
+                subscription = {} if export else None
+                retention.batch_artifact_authorize(store, item, subscription_out=subscription)
+                if export:
+                    assert subscription == {'plan': plan}
+        sequences.append(list(reads))
+    assert sequences[0] == sequences[1]
+    # A cold decision-only memo also reads the owner in the privacy walk before the protection read.
+    assert sequences[1].count(('users', UID)) == (3 if on else 2)
+
+
 @pytest.mark.parametrize('export_snapshots', [False, True])
 def test_actual_artifact_authorize_path_read_counts_and_exact_off_order(monkeypatch, reads, export_snapshots):
     from types import SimpleNamespace
@@ -650,3 +634,42 @@ async def test_serving_attempt_second_commit_reads_token_and_marker_and_mutation
     assert len({id(tx) for tx in token_transactions}) == 4
     assert current_attempt() is None
     assert all(attempt._closed for attempt in attempts)
+
+
+@pytest.mark.parametrize('value', [False, None, 0])
+def test_disabled_marker_rechecks_live_account_after_a_cached_decision(monkeypatch, reads, value):
+    enabled(monkeypatch)
+    db = database()
+    db.rows[('users', UID)]['private_cloud_sync_enabled'] = value
+    with batch_privacy_attempt():
+        assert check(db, ids=()) == 7
+        with pytest.raises(privacy.BatchPrivacyBlocked, match='recording_privacy_changed') as caught:
+            check(db)
+        assert caught.value.account_sync_disabled is (value is False)
+
+
+@pytest.mark.parametrize(
+    'user, authority, passing',
+    [
+        ({'migration_status': {'status': 'in_progress'}}, {}, True),
+        ({}, {'purging': True}, True),
+        ({'migration_status': {'status': 'in_progress'}, 'data_protection_level': 'e2ee'}, {}, False),
+        ({}, {'purging': True, 'blocked': True}, False),
+        ({}, {'purging': True, 'go_deleting': True}, False),
+        ({}, {'generation': 8}, False),
+    ],
+)
+def test_upload_waits_out_a_protection_change_but_not_a_refusal(user, authority, passing):
+    """A phone never sends a file again after the 409, so a state that ends by itself answers 503."""
+    from utils.batch_pipeline import live_upload
+    from utils.sync.admission_responses import privacy_blocked_response
+
+    db = database()
+    db.rows[('users', UID)].update(user)
+    db.rows[TOKEN_PATH].update(authority)
+    with pytest.raises(privacy.BatchPrivacyBlocked) as refused:
+        check(db)
+    answers = [privacy_blocked_response(refused.value), live_upload._privacy_blocked(refused.value)]
+    assert [answer.status_code for answer in answers] == ([503, 503] if passing else [409, 409])
+    if passing:
+        assert all('retry-after' in answer.headers for answer in answers)

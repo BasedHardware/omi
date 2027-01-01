@@ -8,14 +8,21 @@ surface as model-visible ``isError`` results rather than JSON-RPC errors.
 
 import json
 import logging
+import os
 import time
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple, cast
 
 from fastapi import HTTPException, Request, Response
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse
 
-from utils.executors import critical_executor, db_executor, run_blocking
+from database import mcp_auth_read
+from database.mcp_auth_read import mcp_auth_budget
+from database.ladder_v1 import claim_cap_nudge
+from database.redis_db import bounded_redis
+from utils.db_preflight import DbPreflightExpired, db_preflight_budget
+from utils.executors import ExecutorSaturatedError, critical_executor, db_executor, mcp_auth_executor, run_blocking
 from utils.mcp_analytics import (
     authorization_outcome_for_code,
     error_category_for_code,
@@ -30,11 +37,24 @@ from utils.mcp_analytics import (
 )
 from utils.mcp_context import MCP_SERVER_INSTRUCTIONS
 from utils.mcp_server import tool_metrics
-from utils.mcp_server.auth import MCPAuthContext, authenticate_mcp_request, invalid_mcp_auth_exception
+from utils.mcp_server.auth import (
+    MCPAuthContext,
+    authenticate_mcp_request,
+    invalid_mcp_auth_exception,
+    mcp_auth_store_unavailable_exception,
+)
 from utils.mcp_server.constants import MCP_MAX_BATCH_MESSAGES
 from utils.mcp_server.errors import ToolExecutionError, stable_error_code, tool_error_from_http
+from utils.mcp_server.events import (
+    EVENT_CAPABILITIES,
+    EVENT_METHODS,
+    NAMED_EVENT_METHODS,
+    event_agent,
+    handle_event_method,
+)
 from utils.mcp_server.metadata import protected_resource_metadata_url
 from utils.mcp_server.payloads import (
+    compact_json as _compact_json,
     complete_result as _complete_result,
     tool_error_payload as _tool_error_payload,
     tool_result_payload as _tool_result_payload,
@@ -70,7 +90,9 @@ from utils.mcp_server.versions import (
     unsupported_version_error,
 )
 from utils.other.endpoints import check_rate_limit_context, check_rate_limit_inline
+from utils.other.list_budget import dispatched_monotonic
 from utils.ladder_v1 import enforce_daily_cap
+from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
 
@@ -107,6 +129,15 @@ def _protocol_error_response(msg_id: Any, exc: JsonRpcProtocolError) -> Dict[str
     return create_mcp_error(msg_id, exc.code, exc.message, data=exc.data)
 
 
+def _capabilities(auth_context: MCPAuthContext) -> Dict[str, Any]:
+    return {**MCP_CAPABILITIES, **EVENT_CAPABILITIES} if event_agent(auth_context) else dict(MCP_CAPABILITIES)
+
+
+def _expected_name_header(method: Any, params: Dict[str, Any]) -> Any:
+    """What an ``Mcp-Name`` header must repeat for this message."""
+    return params.get("name") if method == "tools/call" or method in NAMED_EVENT_METHODS else None
+
+
 def _tools_for_scopes(scopes: List[str]) -> List[Dict[str, Any]]:
     scope_set = set(scopes)
     from config.demand_processing import tool_enabled
@@ -127,9 +158,6 @@ def require_tool_scope(auth_context: MCPAuthContext, tool_name: str) -> None:
     required_scope = TOOL_REQUIRED_SCOPE.get(tool_name)
     if required_scope and required_scope not in set(auth_context.scopes):
         raise ToolExecutionError(f"Insufficient scope: {required_scope}", code=-32003)
-
-
-_require_tool_scope = require_tool_scope
 
 
 def _tool_call_analytics(
@@ -224,11 +252,11 @@ def _handle_tool_call(
     result: Optional[Dict[str, Any]] = None
     daily: dict | None = None
     try:
-        require_tool_scope(auth_context, tool_name)
-        # Hosted tool calls share the daily request count. They do not draw
-        # the monthly usage budget.
-        daily = enforce_daily_cap(auth_context.uid)
-        result = execute_tool(auth_context.uid, tool_name, arguments, auth_context=auth_context.memory_context)
+        with tool_metrics.search_execution(tool_name, started_at) as admission:
+            with admission:
+                require_tool_scope(auth_context, tool_name)
+                daily = enforce_daily_cap(auth_context.uid)  # Daily requests only, no monthly usage charge.
+            result = execute_tool(auth_context.uid, tool_name, arguments, auth_context=auth_context.memory_context)
     except ToolExecutionError as e:
         tool_error = e
     except HTTPException as exc:
@@ -245,8 +273,9 @@ def _handle_tool_call(
             )
             raise
         detail: Any = exc.detail
-        if isinstance(detail, dict) and detail.get('error') in {'mcp_daily_cap', 'usage_budget_exhausted'}:
-            payload = _tool_error_payload(detail['error'], str(detail))
+        if isinstance(detail, dict) and detail.get('error') in {'mcp_daily_cap', 'cloud_admission_refused'}:
+            message = _daily_cap_message(detail) if detail['error'] == 'mcp_daily_cap' else str(detail)
+            payload = _tool_error_payload(detail['error'], message)
             payload['_meta'] = {'omi_usage': detail}
             # Metrics only: the sampled PostHog event has never covered capped calls.
             tool_metrics.record_tool_call(
@@ -371,6 +400,7 @@ def _handle_tool_call(
             else normalize_client_name(client_info_name({"params": params}), None)
         ),
         agent=auth_context.agent,
+        plan_tier=daily.get('plan_id') if daily is not None else None,
     )
     _tool_call_analytics(
         auth_context,
@@ -388,7 +418,67 @@ def _handle_tool_call(
     tool_metrics.record_tool_result(tool_name, result or {}, payload)
     if daily is not None and daily['state'] == 'nudge':
         payload['_meta'] = dict(payload.get('_meta') or {}, omi_usage={**daily, 'trigger': 'mcp_daily_cap'})
+        _attach_cap_nudge(auth_context.uid, daily, payload)
     return create_mcp_response(msg_id, _complete_result(payload, effective_version))
+
+
+_UPGRADE_HINT = (
+    "Let the user know they can upgrade their plan in the Omi app (Settings -> Plan) for a higher daily limit."
+)
+
+
+def _reset_utc(reset_at: Any) -> str:
+    return datetime.fromtimestamp(int(reset_at), timezone.utc).strftime("%Y-%m-%d %H:%M")
+
+
+def _daily_cap_message(detail: Dict[str, Any]) -> str:
+    """Plain-English cap text for the agent and user; machine callers read ``_meta.omi_usage``."""
+    try:
+        message = (
+            f"Daily MCP tool-call limit reached ({int(detail['used'])}/{int(detail['limit'])}). "
+            f"Resets at {_reset_utc(detail['reset_at'])} UTC."
+        )
+    except (KeyError, TypeError, ValueError, OverflowError, OSError):
+        message = "Daily MCP tool-call limit reached. Resets at 00:00 UTC."
+    return f"{message} {_UPGRADE_HINT}" if detail.get('upgrade_plan') else message
+
+
+def _attach_cap_nudge(uid: str, daily: Dict[str, Any], payload: Dict[str, Any]) -> None:
+    """Once per uid per UTC day, tell the agent an upgradeable user is near the daily cap.
+
+    ``_guidance`` goes in ``structuredContent`` and its ``content`` text mirror,
+    never ``_meta`` (clients strip ``_meta`` before the model sees it). Strictly
+    fail-open: any error drops the nudge and leaves the tool result unchanged.
+    """
+    if not daily.get('upgrade_plan'):
+        return
+    try:
+        structured = payload.get("structuredContent")
+        if not isinstance(structured, dict):
+            return
+        used, limit = int(daily['used']), int(daily['limit'])
+        hint = (
+            f"You've used {used} of {limit} daily MCP tool calls ({used * 100 // max(limit, 1)}%). "
+            "Let the user know they can upgrade in the Omi app (Settings -> Plan) for a higher daily limit; "
+            f"resets at {_reset_utc(daily['reset_at'])} UTC."
+        )
+        with bounded_redis():
+            if not claim_cap_nudge(uid):
+                return
+        guided = dict(structured, _guidance={"code": "mcp_daily_cap_approaching", "hint": hint})
+        text = _compact_json(guided)
+    except Exception:  # noqa: BLE001 - the nudge is optional; the tool call must not fail
+        record_fallback(
+            component='other',
+            from_mode='mcp_cap_nudge',
+            to_mode='skip',
+            reason='provider_error',
+            outcome='degraded',
+            log=logger,
+        )
+        return
+    payload["structuredContent"] = guided
+    payload["content"] = [{"type": "text", "text": text}]
 
 
 def _envelope_error(message: Dict[str, Any]) -> Optional[Tuple[int, str, Any]]:
@@ -417,23 +507,25 @@ def _envelope_error(message: Dict[str, Any]) -> Optional[Tuple[int, str, Any]]:
     return None
 
 
-def handle_mcp_message(
-    auth_context: MCPAuthContext,
+def _preflight(
     message: Dict[str, Any],
-    request: Optional[McpRequestContext] = None,
-) -> Optional[Dict[str, Any]]:
-    """Process one MCP JSON-RPC message and return its response, or None."""
+    request: McpRequestContext,
+) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+    """Shared envelope, version and Mcp-* header checks.
+
+    Returns (response, None) when the message is already answered (or is a
+    notification, response None), else (None, effective_version).
+    """
     method = message.get("method")
-    request = request or McpRequestContext(auth_context=auth_context)
 
     envelope_error = _envelope_error(message)
     if envelope_error is not None:
         code, text, response_id = envelope_error
-        return create_mcp_error(response_id, code, text)
+        return create_mcp_error(response_id, code, text), None
 
     if isinstance(method, str) and method.startswith("notifications/"):
         # Notifications never produce a response.
-        return None
+        return None, None
 
     msg_id = message.get("id")
     params: Dict[str, Any] = cast(Dict[str, Any], message.get("params") or {})
@@ -441,23 +533,65 @@ def handle_mcp_message(
     try:
         effective_version = resolve_effective_version(message, request.header_version)
     except JsonRpcProtocolError as exc:
-        return _protocol_error_response(msg_id, exc)
+        return _protocol_error_response(msg_id, exc), None
 
     # Mcp-* integrity headers, when sent, must describe this exact message.
     if request.mcp_method is not None and request.mcp_method != method:
-        return create_mcp_error(
-            msg_id,
-            -32020,
-            f"Mcp-Method header '{request.mcp_method}' does not match message method '{method}'.",
-        )
-    if request.mcp_name is not None:
-        expected_name = params.get("name") if method == "tools/call" else None
-        if expected_name != request.mcp_name:
-            return create_mcp_error(
+        return (
+            create_mcp_error(
                 msg_id,
                 -32020,
-                "Mcp-Name header does not match the tools/call params.name for this message.",
+                f"Mcp-Method header '{request.mcp_method}' does not match message method '{method}'.",
+            ),
+            None,
+        )
+    if request.mcp_name is not None:
+        if _expected_name_header(method, params) != request.mcp_name:
+            return (
+                create_mcp_error(
+                    msg_id,
+                    -32020,
+                    "Mcp-Name header does not match the params.name for this message.",
+                ),
+                None,
             )
+    return None, effective_version
+
+
+def handle_mcp_message(
+    auth_context: MCPAuthContext,
+    message: Dict[str, Any],
+    request: Optional[McpRequestContext] = None,
+) -> Optional[Dict[str, Any]]:
+    """Process one MCP JSON-RPC message and return its response, or None."""
+    request = request or McpRequestContext(auth_context=auth_context)
+    if message.get("method") != "tools/call":
+        return _handle_control_message(auth_context, message, request)
+    early, effective_version = _preflight(message, request)
+    if effective_version is None:
+        return early
+    return _handle_tool_call(
+        auth_context,
+        request,
+        message.get("id"),
+        cast(Dict[str, Any], message.get("params") or {}),
+        effective_version,
+        marker_client_name=normalize_client_name(client_info_name(message), None),
+    )
+
+
+def _handle_control_message(
+    auth_context: MCPAuthContext,
+    message: Dict[str, Any],
+    request: McpRequestContext,
+) -> Optional[Dict[str, Any]]:
+    """Answer a non-tools/call message. Pure: no I/O, never runs a tool."""
+    early, effective_version = _preflight(message, request)
+    if effective_version is None:
+        return early
+    method = message.get("method")
+    msg_id = message.get("id")
+    params: Dict[str, Any] = cast(Dict[str, Any], message.get("params") or {})
 
     if method == "initialize":
         return create_mcp_response(
@@ -465,7 +599,7 @@ def handle_mcp_message(
             _complete_result(
                 {
                     "protocolVersion": negotiate_protocol_version(params.get("protocolVersion")),
-                    "capabilities": dict(MCP_CAPABILITIES),
+                    "capabilities": _capabilities(auth_context),
                     "serverInfo": dict(SERVER_INFO),
                     "instructions": MCP_SERVER_INSTRUCTIONS,
                 },
@@ -495,7 +629,7 @@ def handle_mcp_message(
             _complete_result(
                 {
                     "supportedVersions": list(SUPPORTED_PROTOCOL_VERSIONS),
-                    "capabilities": dict(MCP_CAPABILITIES),
+                    "capabilities": _capabilities(auth_context),
                     "serverInfo": dict(SERVER_INFO),
                     "instructions": MCP_SERVER_INSTRUCTIONS,
                     "ttlMs": TOOLS_LIST_TTL_MS,
@@ -503,16 +637,6 @@ def handle_mcp_message(
                 },
                 effective_version,
             ),
-        )
-
-    if method == "tools/call":
-        return _handle_tool_call(
-            auth_context,
-            request,
-            msg_id,
-            params,
-            effective_version,
-            marker_client_name=normalize_client_name(client_info_name(message), None),
         )
 
     if method == "ping":
@@ -526,18 +650,24 @@ def handle_mcp_message(
     return create_mcp_error(msg_id, -32601, f"Method not found: {method}")
 
 
+def _charge_admission(uid: str) -> None:
+    with bounded_redis():
+        check_rate_limit_inline(uid, "mcp:sse")
+
+
 def _charge_write_bucket(auth_context: MCPAuthContext, policy_name: str) -> None:
-    if policy_name == "action_items:write":
-        # REST action-item writes use with_rate_limit(get_uid_from_mcp_api_key):
-        # charge the same per-UID bucket so hosted and REST share one counter.
-        check_rate_limit_inline(auth_context.uid, policy_name)
-    elif auth_context.memory_context is not None:
-        # Memory writes use with_rate_limit_context on REST: charge the same
-        # per-app/key bucket (OAuth grants carry grant_id/client_id through
-        # memory_context, so per-grant identity is preserved).
-        check_rate_limit_context(auth_context.memory_context, policy_name)
-    else:
-        check_rate_limit_inline(auth_context.uid, policy_name)
+    with bounded_redis():
+        if policy_name == "action_items:write":
+            # REST action-item writes use with_rate_limit(get_uid_from_mcp_api_key):
+            # charge the same per-UID bucket so hosted and REST share one counter.
+            check_rate_limit_inline(auth_context.uid, policy_name)
+        elif auth_context.memory_context is not None:
+            # Memory writes use with_rate_limit_context on REST: charge the same
+            # per-app/key bucket (OAuth grants carry grant_id/client_id through
+            # memory_context, so per-grant identity is preserved).
+            check_rate_limit_context(auth_context.memory_context, policy_name)
+        else:
+            check_rate_limit_inline(auth_context.uid, policy_name)
 
 
 def _write_bucket_failure(exc: HTTPException) -> Tuple[str, str, str, str]:
@@ -607,13 +737,38 @@ def _write_rate_policy(
     return spec.rate_bucket
 
 
+async def _handle_event_message(
+    auth_context: MCPAuthContext,
+    agent: str,
+    message: Dict[str, Any],
+    request: McpRequestContext,
+) -> Optional[Dict[str, Any]]:
+    early, effective_version = _preflight(message, request)
+    if effective_version is None:
+        return early
+    msg_id = message.get("id")
+    params = cast(Dict[str, Any], message.get("params") or {})
+    try:
+        result = await handle_event_method(auth_context, agent, message["method"], params)
+    except JsonRpcProtocolError as exc:
+        return _protocol_error_response(msg_id, exc)
+    return create_mcp_response(msg_id, _complete_result(result, effective_version))
+
+
 async def dispatch_message(
     auth_context: MCPAuthContext,
     message: Dict[str, Any],
     request: McpRequestContext,
 ) -> Optional[Dict[str, Any]]:
-    """Dispatch one message: write-bucket charge on critical_executor, then the
-    sync handler on db_executor."""
+    """Handle control messages inline and send tool calls to the DB executor."""
+    if message.get("method") in EVENT_METHODS:
+        agent = event_agent(auth_context)
+        if agent:
+            return await _handle_event_message(auth_context, agent, message, request)
+    if message.get("method") != "tools/call":
+        return _handle_control_message(auth_context, message, request)
+    # run_blocking copies this into the worker, so time queued there counts against read deadlines.
+    dispatched_monotonic.set(time.monotonic())
     policy = _write_rate_policy(auth_context, message, request)
     if policy is not None:
         try:
@@ -744,12 +899,11 @@ def header_violation_error(
             if mcp_name is not None:
                 raw_params = body.get("params")
                 params: Dict[str, Any] = raw_params if isinstance(raw_params, dict) else {}
-                expected_name = params.get("name") if body.get("method") == "tools/call" else None
-                if expected_name != mcp_name:
+                if _expected_name_header(body.get("method"), params) != mcp_name:
                     return create_mcp_error(
                         body.get("id"),
                         -32020,
-                        "Mcp-Name header does not match the tools/call params.name for this message.",
+                        "Mcp-Name header does not match the params.name for this message.",
                     )
     if header_version:
         declared_versions = (
@@ -835,6 +989,10 @@ def _emit_request_observability(
     client_name: str,
     tool_name: Optional[str],
     duration_ms: float,
+    auth_ms: float,
+    auth_queue_ms: float,
+    admission_ms: float,
+    dispatch_ms: float,
 ) -> None:
     """The 100% ``mcp_request`` structured log plus the daily ``MCP Active`` marker."""
     log_mcp_request(
@@ -847,6 +1005,10 @@ def _emit_request_observability(
         http_status=http_status,
         path=path_kind,
         duration_ms=duration_ms,
+        auth_ms=auth_ms,
+        auth_queue_ms=auth_queue_ms,
+        admission_ms=admission_ms,
+        dispatch_ms=dispatch_ms,
         tool_name=tool_name,
     )
     schedule_mcp_active(
@@ -874,8 +1036,26 @@ async def handle_post_request(
     method_enums: List[str] = []
     message_count = 0
     tool_name: Optional[str] = None
+    is_batch = False
+    auth_ms = admission_ms = dispatch_ms = 0.0
+    auth_queue_ms: Optional[float] = None
+
+    def authenticate() -> Optional[MCPAuthContext]:
+        nonlocal auth_queue_ms
+        auth_queue_ms = (time.monotonic() - started_at) * 1_000
+        return authenticate_mcp_request(authorization, request)
+
     try:
-        auth_context = await run_blocking(db_executor, authenticate_mcp_request, authorization, request)
+        try:
+            # Include saturation retries and queue time in the worker's Firestore budget.
+            with mcp_auth_budget():
+                async with db_preflight_budget(timeout=mcp_auth_read.MCP_AUTH_DB_TIMEOUT_SECONDS):
+                    executor = db_executor if os.getenv("MCP_AUTH_EXECUTOR") == "db" else mcp_auth_executor
+                    auth_context = await run_blocking(executor, authenticate)
+        except (DbPreflightExpired, ExecutorSaturatedError) as error:
+            raise mcp_auth_store_unavailable_exception() from error
+        finally:
+            auth_ms = (time.monotonic() - started_at) * 1_000
         if not auth_context:
             raise invalid_mcp_auth_exception(path_kind=path_kind)
         uid = auth_context.uid
@@ -941,8 +1121,12 @@ async def handle_post_request(
 
         # Admission-level rate limiting: one mcp:sse charge per JSON-RPC message,
         # including notifications, before any message executes.
-        for _ in messages:
-            await run_blocking(critical_executor, check_rate_limit_inline, uid, "mcp:sse")
+        admission_started = time.monotonic()
+        try:
+            for _ in messages:
+                await run_blocking(critical_executor, _charge_admission, uid)
+        finally:
+            admission_ms = (time.monotonic() - admission_started) * 1_000
 
         tool_calls = [message for message in messages if message.get("method") == "tools/call"]
         tool_name = None
@@ -952,10 +1136,14 @@ async def handle_post_request(
             tool_name = name if isinstance(name, str) and name else None
 
         responses: List[Dict[str, Any]] = []
-        for message in messages:
-            response = await dispatch_message(auth_context, message, request_context)
-            if response:
-                responses.append(response)
+        dispatch_started = time.monotonic()
+        try:
+            for message in messages:
+                response = await dispatch_message(auth_context, message, request_context)
+                if response:
+                    responses.append(response)
+        finally:
+            dispatch_ms = (time.monotonic() - dispatch_started) * 1_000
 
         if all_notifications:
             http_status = 202
@@ -970,6 +1158,9 @@ async def handle_post_request(
         http_status = exc.status_code
         raise
     finally:
+        duration_ms = (time.monotonic() - started_at) * 1_000
+        method = "batch" if is_batch else next(iter(method_enums), "unknown")
+        tool_metrics.record_request_duration(method, duration_ms)
         _emit_request_observability(
             uid=uid,
             auth_type=auth_type,
@@ -981,23 +1172,23 @@ async def handle_post_request(
             protocol_version=protocol_version,
             client_name=client_name,
             tool_name=tool_name,
-            duration_ms=(time.monotonic() - started_at) * 1_000,
+            duration_ms=duration_ms,
+            auth_ms=auth_ms,
+            # If no worker started, the entire auth interval was spent waiting.
+            auth_queue_ms=auth_ms if auth_queue_ms is None else auth_queue_ms,
+            admission_ms=admission_ms,
+            dispatch_ms=dispatch_ms,
         )
 
 
-def _sse_response(responses: List[Dict[str, Any]]) -> StreamingResponse:
-    """Wrap JSON-RPC payloads as ``event: message`` SSE frames."""
-
-    async def event_generator():
-        for resp in responses:
-            yield f"event: message\ndata: {json.dumps(resp, default=str)}\n\n"
-
-    return StreamingResponse(
-        event_generator(),
+def _sse_response(responses: List[Dict[str, Any]]) -> Response:
+    """Return buffered ``event: message`` SSE frames with an explicit Content-Length."""
+    body = "".join(f"event: message\ndata: {json.dumps(resp, default=str)}\n\n" for resp in responses).encode("utf-8")
+    return Response(
+        content=body,
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",
-            "Connection": "keep-alive",
             "X-Accel-Buffering": "no",
         },
     )

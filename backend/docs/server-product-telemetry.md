@@ -25,11 +25,35 @@ present invalid value such as `disabled` keeps the mark off even where a product
 key exists. GKE listen and pusher need no new setting: they admit the mark
 through their product token.
 
+Server experiments use `POSTHOG_EXPERIMENT_CAPTURE_TOKEN` ahead of product keys.
+On the Cloud Run `backend` service it admits only the five `Subscription Auto Monthly`
+events below. The notifications job uses the same experiment transport for deferred
+notices and skips. It also records `$feature_flag_called`, `First Week Silence Day Recorded`,
+`First Week Recording Days`, `Skip Day Silence Day Recorded`, `Skip Day Recording Days`,
+`Wear Morning Push Experiment Result`, `Wear Reactivation Push Result` and
+`Wear Reactivation Recorded`. PostHog keeps `$feature_flag_called` in full; an event that is
+not on the keep list of `contracts/analytics/posthog.json` (the three `Wear` events are not) is
+stored for the stable 2% per-account sample only, so their full counts are read from the job's
+pass lines.
+The silence experiments require successful synchronous capture before sending a push.
+The yearly decline experiment never gates payment or notice behavior on analytics.
+
+| Event suffix | Properties | Source |
+|---|---|---|
+| Assigned | arm | First successful arm write for either group. Stable event UUID per account and experiment. |
+| Notice Sent | deferred | Accepted notification, immediate or deferred. |
+| Paid | attempt | Confirmed monthly move. |
+| Declined | decline_class | Declined monthly move. |
+| Skipped | reason | Skipped move or unavailable notice. |
+
+These five events carry `experiment=yearly-decline-step-down`. Only the app reports
+the payment row impression. See the [experiment protocol](../../product/experiments/yearly-decline-step-down.md).
+
 Each SDK retains its own construction-time key; no capture mutates credentials
 or holds a process-wide lock over network I/O. Key rotation requires a process
 restart. Flag SDKs stay read-only with their separate admission contracts.
-Billing alone uses synchronous capture, in its existing post-response worker:
-its durable webhook delivery record must observe capture acceptance/failure
+Billing uses synchronous capture in its existing post-response worker.
+Its durable webhook delivery record must observe capture acceptance/failure
 before settling or retrying. Its deterministic insert ID and timestamp remain
 unchanged. Product and MCP queued acceptance is not proof of ingestion; queues
 are best effort and can lose pending events on process termination.
@@ -96,7 +120,9 @@ takes the 2% default.
 
 ## Hosted MCP success
 
-`MCP Tool Use Succeeded` schema **2** emits on **every** authenticated,
+The server no longer emits `MCP Tool Use Succeeded` (MCP-RAW-100); the
+`MCP Daily Activity` rollup below is the PostHog record, and historical raw rows
+remain. The rollup counts what that event did: schema **2** covered **every** authenticated,
 authorized application-successful registered `tools/call`, unsampled. Empty
 successful reads and registered list tools count. Protocol initialize,
 `tools/list`, notifications, validation/auth/rate-limit errors, JSON-RPC failures
@@ -153,8 +179,16 @@ and a `ZADD NX` on the day's dirty set `mcp:roll:dirty:{YYYYMMDD}`). A
 managed task on each API-serving process sweeps every 60 seconds on the DB
 executor and is cancelled during backend shutdown. It emits a cumulative
 `MCP Daily Activity` snapshot (schema 1, `$process_person_profile: false`) at
-most once per 30 minutes per key, plus a final one for every key still dirty
-after its day ends. Redis reads and claims a snapshot atomically. A rejected
+most once per 30 minutes per key through the first snapshot with at least two
+qualifying calls. The setup and activation funnels use day presence. The wall
+uses two calls for daily qualification and reads the largest cumulative snapshot.
+After that claim, new dirty cycles wait two hours unless that would reach the
+next UTC day, in which case they keep the 30-minute delay. Repeat call times
+and cadence reclassification can lag by this interval plus sweep time.
+Every key still dirty after its day ends flushes regardless of its deadline.
+
+Set `MCP_ROLLUP_COALESCE_ENABLED=false` to restore 30 minutes for new cycles.
+Pending deadlines drain normally. Leave `MCP_DAILY_ROLLUP_ENABLED` on. Redis reads and claims a snapshot atomically. A rejected
 capture is requeued. Redis and scheduling failures emit the shared
 `omi_fallback_total` signal with `component="mcp_daily_rollup"`.
 
@@ -162,14 +196,13 @@ capture is requeued. Redis and scheduling failures emit the shared
 more qualifying calls (raw on a tie; the largest snapshot by `raw_calls`). The
 counts and the UTC day match the raw stream (the day comes from the success
 time). Gaps use Redis TIME, one clock ordered across instances, so they can
-differ from the raw event clock by queue delay; the first full day's comparison
-against the raw reader gates switching the raw event off.
+differ from the raw event clock by queue delay.
 
 Kill switch: `MCP_DAILY_ROLLUP_ENABLED` (on unless `0`/`false`/`off`/`no`).
-Redis errors fail open and never touch the raw event. The server keeps emitting
-the raw event. `contracts/analytics/posthog.json` already drops it at ingestion;
-the release owner applies that only after the first full UTC day of snapshots
-matches the raw-row reader.
+Redis errors fail open. With the rollup on, the server does not emit the raw event;
+`contracts/analytics/posthog.json` also drops it at ingestion for replicas that
+still run older code. With the rollup off, the server falls back to the raw event:
+re-enable it at ingestion first, or MCP DAU/WAU/MAU go blind.
 
 From `web/admin`, use the existing read-only PostHog credential and set
 `OMI_TV_MCP_RECONCILE_DAY` to the first UTC date served by the rollup from

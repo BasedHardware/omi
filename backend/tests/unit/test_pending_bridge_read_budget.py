@@ -25,6 +25,7 @@ def test_count_without_pending_reads_only_limit_one_probe(monkeypatch):
 
 
 def test_offset_page_refills_at_most_the_hidden_row_cap(monkeypatch):
+    monkeypatch.setattr(db.conversation_markers, 'deleted_ids', lambda *a, **kw: set())
     monkeypatch.setattr(db, '_conversation_list_cursor_enabled', lambda _: False)
     monkeypatch.setattr(bridge_pending, 'current_time', lambda: 100)
     calls = []

@@ -9,7 +9,10 @@ class BatchAudioEnergyTest < Minitest::Test
     ios_root = File.expand_path('..', __dir__)
     sources = %w[
       Runner/SafeFoundationSinks.swift
+      Runner/Ble/OmiCaptureHealth.swift
+      Runner/Ble/OmiBleCaptureSession.swift
       Runner/Batch/BaseBatchAudioWriter.swift
+      Runner/Batch/OmiLockedParkUploader.swift
       Runner/Batch/BatchAudioWriter.swift
       test/batch_audio_energy_test.swift
     ].map { |path| File.join(ios_root, path) }

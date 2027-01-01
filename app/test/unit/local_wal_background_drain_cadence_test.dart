@@ -17,6 +17,8 @@ import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/utils/wal_file_manager.dart';
 
+import '../support/capture/virtual_capture_time.dart';
+
 /// SCA-7171: in the background, the pendant tail drains every 30 s instead of 10 s, but only while
 /// the pendant's firmware ring holds every live frame until ADVANCE.
 class _MockListener implements IWalSyncListener {
@@ -118,22 +120,26 @@ void main() {
   });
 
   group('background pendant-tail drain cadence', () {
-    late List<({Duration period, void Function(Timer) tick})> timers;
+    late List<({Duration period, void Function(Timer) tick, Timer timer})> timers;
     late LocalWalSyncImpl sync;
     var nextCounter = 0;
 
     Timer capturePeriodic(Duration period, void Function(Timer) tick) {
-      timers.add((period: period, tick: tick));
-      return Timer(const Duration(days: 365), () {});
+      final timer = Timer(const Duration(days: 365), () {});
+      timers.add((period: period, tick: tick, timer: timer));
+      return timer;
     }
 
-    Future<LocalWalSyncImpl> startSync(PendantRingCustody custody, {String deviceId = _pendant}) async {
+    Future<LocalWalSyncImpl> startSync(PendantRingCustody custody,
+        {String deviceId = _pendant, ManualScheduler? scheduler}) async {
       timers = [];
       nextCounter = 0;
       sync = LocalWalSyncImpl(
         _MockListener(),
         custody: custody,
         periodic: capturePeriodic,
+        once: scheduler?.once,
+        now: scheduler?.clock.now,
         freeDiskBytes: () async => 1 << 40,
         persistWals: (wals) async {
           expect(await WalFileManager.saveWals(wals), isTrue);
@@ -145,7 +151,9 @@ void main() {
       return sync;
     }
 
-    tearDown(() => sync.stop());
+    tearDown(() async {
+      await sync.stop();
+    });
 
     void emit(int count) {
       for (var i = 0; i < count; i++) {
@@ -155,12 +163,13 @@ void main() {
       }
     }
 
-    Future<void> settle() => Future<void>.delayed(const Duration(milliseconds: 60));
+    Future<void> settle() => sync.testWalIoQuiescent;
 
     Future<void> tick() async {
-      final pendantTimers = timers.where((t) => t.period == LocalWalSyncImpl.pendantDrainInterval).toList();
+      final pendantTimers =
+          timers.where((t) => t.period == LocalWalSyncImpl.pendantDrainInterval && t.timer.isActive).toList();
       expect(pendantTimers, hasLength(1));
-      pendantTimers.single.tick(Timer(Duration.zero, () {}));
+      pendantTimers.single.tick(pendantTimers.single.timer);
       await settle();
     }
 
@@ -173,28 +182,25 @@ void main() {
       expect(sync.testFrames, isEmpty);
     });
 
-    test('background under firmware ring custody drains every third tick (30 s)', () async {
+    test('battery-RC4 the first protected frame uses the lock deadline and silence arms nothing', () async {
+      final clock = VirtualClock(DateTime.now());
+      final scheduler = ManualScheduler(clock: clock);
       final custody = await custodyWithLivePersist();
-      await startSync(custody);
-      emit(5);
+      await startSync(custody, scheduler: scheduler);
       sync.didChangeAppLifecycleState(AppLifecycleState.paused);
       await settle();
-      expect(sync.testFrames, isEmpty, reason: 'the pause-lifecycle seal still runs at once');
-      expect(sync.pendantTailDrainInterval, LocalWalSyncImpl.backgroundRingCustodyDrainInterval);
-
+      expect(scheduler.hasPendingTimers, isFalse);
+      scheduler.elapse(const Duration(seconds: 11));
       emit(5);
-      await tick();
-      expect(sync.testFrames, hasLength(5), reason: '10 s');
+      scheduler.elapse(const Duration(seconds: 18));
       emit(5);
-      await tick();
-      expect(sync.testFrames, hasLength(10), reason: '20 s');
-      expect(custody.livePersistActive(_pendant), isTrue, reason: 'the frames kept custody evidence intact');
-      await tick();
-      expect(sync.testFrames, isEmpty, reason: '30 s');
-
-      emit(1);
-      await tick();
-      expect(sync.testFrames, hasLength(1), reason: 'the 30 s count restarts after a drain');
+      expect(scheduler.pendingTimers, hasLength(1));
+      expect(sync.testFrames, hasLength(10));
+      scheduler.elapse(const Duration(seconds: 1));
+      expect(scheduler.hasInFlightIo, isTrue);
+      await scheduler.waitForCallbackIo();
+      expect(sync.testFrames, isEmpty);
+      expect(scheduler.hasPendingTimers, isFalse);
     });
 
     test('background without live persist (legacy firmware) keeps the 10 s drain', () async {
@@ -220,15 +226,17 @@ void main() {
       await startSync(custody);
     });
 
-    test('custody breaking in the background returns to the 10 s drain on the next tick', () async {
+    test('battery-RC4 custody loss restores the 10 s safety drain', () async {
       final custody = await custodyWithLivePersist();
       await startSync(custody);
       sync.didChangeAppLifecycleState(AppLifecycleState.paused);
       await settle();
       emit(5);
-      await tick();
-      expect(sync.testFrames, hasLength(5));
+      expect(timers.where((t) => t.period == LocalWalSyncImpl.pendantDrainInterval && t.timer.isActive), isEmpty);
+      final before = timers.length;
       custody.setLivePersistEnabled(_pendant, 1, false);
+      expect(timers, hasLength(before + 1));
+      expect(timers.last.period, LocalWalSyncImpl.pendantDrainInterval);
       await tick();
       expect(sync.testFrames, isEmpty);
     });

@@ -1,0 +1,144 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-w1/screen_activity/a": {
+        "fields": {
+          "appName": {
+            "stringValue": "Mail"
+          },
+          "ocrText": {
+            "stringValue": "hello"
+          },
+          "timestamp": {
+            "stringValue": "2026-01-01 01:00:00.000"
+          },
+          "windowTitle": {
+            "stringValue": "a"
+          }
+        }
+      },
+      "users/uid-test-w1/screen_activity/b": {
+        "fields": {
+          "appName": {
+            "stringValue": "Mail"
+          },
+          "ocrText": {
+            "stringValue": "hello"
+          },
+          "timestamp": {
+            "stringValue": "2026-01-01 01:00:00.000"
+          },
+          "windowTitle": {
+            "stringValue": "b"
+          }
+        }
+      },
+      "users/uid-test-w1/screen_activity/c": {
+        "fields": {
+          "appName": {
+            "stringValue": "Other"
+          },
+          "ocrText": {
+            "stringValue": "hello"
+          },
+          "timestamp": {
+            "stringValue": "2026-01-01 01:00:00.000"
+          },
+          "windowTitle": {
+            "stringValue": "c"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {
+      "dev_api_key:cc0a9d14acfcd3eb8b9f85cbd2d31cc9a8cf10132ca7b7d61498b854f011a399": "{\"user_id\": \"uid-test-w1\", \"app_id\": \"developer_api\", \"scopes\": [\"screen_activity:read\"], \"key_id\": \"key-uid-test-w1\", \"auth_context_version\": 1}"
+    }
+  },
+  "id": "developer-reads-screen-activity-filtered",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "a7a07b91de1719f62397f3393d2630a1aa1728d9",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "developer.screen-activity.filtered"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "has_more": false,
+      "next_cursor": null,
+      "screen_activity": [
+        {
+          "app_name": "Mail",
+          "id": "a",
+          "ocr_text": "hello",
+          "timestamp": "2026-01-01 01:00:00.000",
+          "window_title": "a"
+        },
+        {
+          "app_name": "Mail",
+          "id": "b",
+          "ocr_text": "hello",
+          "timestamp": "2026-01-01 01:00:00.000",
+          "window_title": "b"
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "redis_changed": {
+      "rl:dev:conversations_read:dev:uid-test-w1:developer_api:key-uid-test-w1": {
+        "ttl": 3600,
+        "type": "string",
+        "value": "1"
+      }
+    },
+    "status": 200
+  },
+  "unit": "developer-reads",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer omi_dev_1d79d300cfd4d2255ae1644b69e57093"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/dev/user/screen-activity",
+    "query": [
+      [
+        "app",
+        "Mail"
+      ],
+      [
+        "start_date",
+        "2026-01-01"
+      ],
+      [
+        "end_date",
+        "2026-01-01"
+      ],
+      [
+        "limit",
+        "1000"
+      ]
+    ]
+  }
+}

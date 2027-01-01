@@ -132,10 +132,12 @@ def build_stt_callbacks(receiver: Any) -> Tuple[Any, Any, Optional[ProviderEpoch
             translated = epoch.translate(segments)
             if not translated:
                 return
-            if epoch.replay_origin_sample is not None:
-                epoch.stitch_replayed_timestamps(translated)
-            elif receiver.vad_gate is not None and not passthrough:
-                receiver.vad_gate.remap_segments(translated)
+            gated = receiver.vad_gate is not None and not passthrough
+            epoch.place_visible_times(
+                translated,
+                receiver.vad_gate.remap_segments if gated else None,
+                wall_anchored=gated and getattr(receiver.vad_gate, 'mode', None) == 'active',
+            )
             receiver._enqueue_clock_positioned_segments(
                 translated, provider=epoch.provider_label, speaker_epoch=stream_epoch
             )
@@ -147,6 +149,22 @@ def build_stt_callbacks(receiver: Any) -> Tuple[Any, Any, Optional[ProviderEpoch
         receiver._loop_hop(clock_only(True)),
         epoch,
     )
+
+
+def attach_clock_owners(receiver: Any, segments: List[Dict[str, Any]]) -> None:
+    """Resolve ownership before the clock-only path consumes the sample bounds."""
+    checkpoint = getattr(receiver, '_checkpoint_observed', False)
+    voting = getattr(getattr(receiver.host, 'language_profile', None), 'conversation', None)
+    if not checkpoint and not voting:
+        return
+    for segment in segments:
+        start, end = segment.get('_capture_start_sample'), segment.get('_capture_end_sample')
+        if checkpoint and end is not None:
+            segment['_checkpoint_owner'] = receiver._owner_for_sample(max(0, end - 1))
+        if voting and start is not None and end is not None and end > start:
+            # The last sample alone cannot prove a word didn't straddle a cut.
+            # Never set _conversation_id here: that also controls persistence.
+            segment['_language_owner'] = receiver._proven_send_owner(start, end - start)
 
 
 def attach_legacy_capture_window(segment: Dict[str, Any], timeline: CaptureTimeline) -> None:

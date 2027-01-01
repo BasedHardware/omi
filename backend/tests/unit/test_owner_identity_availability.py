@@ -8,6 +8,7 @@ import pytest
 import yaml
 
 from database import owner_identity_availability as storage
+from models.transcript_segment import TranscriptSegment
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils.observability import owner_recognition as metrics, owner_recognition_diagnostics as diagnostics
 from utils.conversations import speaker_resolution as stage
@@ -134,6 +135,13 @@ def test_processing_membership_fence_rejects_late_append_and_rebased_merge(monke
     )
 
 
+def test_membership_reads_a_stored_whole_second_as_the_model_does():
+    stored = dict(id='one', text='Synthetic speech.', start=0, end=6, audio_capture_start=0, audio_capture_end=6)
+    model = TranscriptSegment(**stored, is_user=False)
+    assert transcript_membership([stored]) == transcript_membership([model])
+    assert transcript_membership([{**stored, 'end': 7}]) != transcript_membership([model])
+
+
 def test_labels_are_closed_and_denominators_use_direct_gmp():
     for value in ('synthetic-user-id', 'gs://synthetic/private', 'PRIVATE words'):
         before = list(diagnostics.PROOF_REFUSALS.collect())[0].samples
@@ -147,10 +155,16 @@ def test_labels_are_closed_and_denominators_use_direct_gmp():
             'omi_owner_recognition_identity_observed_at_seconds',
             'omi_owner_recognition_batch_embeddings_total',
             'omi_owner_recognition_proof_refusals_total',
+            'omi_owner_recognition_line_checks_total',
             'omi_owner_recognition_final_pass_availability_total',
         }
     )
-    for profile in ('cloud_run_gmp_sidecar.yaml', 'cloud_run_gmp_sync.yaml'):
+    for profile in (
+        'cloud_run_gmp_sidecar.yaml',
+        'cloud_run_gmp_sync.yaml',
+        'cloud_run_gmp_backend_sync.yaml',
+        'cloud_run_gmp_backend_integration.yaml',
+    ):
         config = yaml.safe_load((root / 'deploy' / profile).read_text())
         rules = config['spec']['endpoints'][0]['metricRelabeling']
 
