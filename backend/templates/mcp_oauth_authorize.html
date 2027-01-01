@@ -161,6 +161,7 @@
 
         let idToken = null;
         let signedInEmail = null;
+        let ui = null;
         const emailSignInForm = document.getElementById('email-sign-in-form');
         const emailInput = document.getElementById('email-input');
         const passwordInput = document.getElementById('password-input');
@@ -195,14 +196,26 @@
             consentRetry.hidden = false;
         }
 
+        function showSignInOptions() {
+            emailSignInForm.style.display = 'grid';
+            socialSignInDivider.style.display = 'flex';
+            firebaseUiContainer.style.display = 'block';
+            // FirebaseUI removes its buttons once a sign-in succeeds. Bring them back so
+            // the person can pick another account.
+            if (ui && !firebaseUiContainer.childElementCount) {
+                showProviders([{ provider: 'google.com', customParameters: { prompt: 'select_account' } }, 'apple.com']);
+            }
+        }
+
         function showError(error) {
-            errorText.textContent = error.message || String(error);
+            errorText.textContent = (error && error.message) || String(error);
             errorMessage.classList.add('is-visible');
             setLoading(false);
             if (idToken) {
                 showConsentRetry();
             } else {
                 consentRetry.hidden = true;
+                showSignInOptions();
             }
         }
 
@@ -216,6 +229,60 @@
             firebaseUiContainer.style.display = 'none';
         }
 
+        function explainProviderError(code) {
+            if (code === 'auth/cancelled-popup-request') {
+                return; // A newer sign-in window replaced this one.
+            }
+            if (code === 'auth/popup-closed-by-user' || code === 'auth/user-cancelled') {
+                showError(new Error('Sign-in was not finished. Choose Google or Apple to try again.'));
+            } else if (code === 'auth/account-exists-with-different-credential') {
+                showError(new Error('This email already signs in to Omi another way. Use the way you signed in before.'));
+            } else if (code === 'auth/web-storage-unsupported' || code === 'auth/operation-not-supported-in-this-environment') {
+                showError(new Error('Google and Apple sign-in do not work in this browser. Open this page in another browser.'));
+            } else {
+                showError(new Error('Sign-in failed. Please try again.'));
+            }
+        }
+
+        // FirebaseUI stays silent when a popup is closed or when a redirect return loses its
+        // session (e.g. blocked third-party storage across authDomain), causing the authorize
+        // page to loop without an error. Surface a clear message instead.
+        function explainProviderErrors(returningFromRedirect) {
+            if (!firebase.auth.Auth || !firebase.auth.Auth.prototype) {
+                return;
+            }
+            const auth = firebase.auth.Auth.prototype;
+            const signInWithPopup = auth.signInWithPopup;
+            const getRedirectResult = auth.getRedirectResult;
+            if (typeof signInWithPopup === 'function') {
+                auth.signInWithPopup = function (provider) {
+                    clearError();
+                    return signInWithPopup.call(this, provider).catch(function (error) {
+                        if (error && error.code === 'auth/popup-blocked') {
+                            throw error;
+                        }
+                        explainProviderError(error && error.code);
+                        throw { code: 'auth/popup-closed-by-user' };
+                    });
+                };
+            }
+            if (typeof getRedirectResult === 'function') {
+                auth.getRedirectResult = function () {
+                    return getRedirectResult.call(this).then(function (result) {
+                        if (returningFromRedirect && (!result || !result.user)) {
+                            showError(new Error('Sign-in was not finished. Allow pop-ups for this page and try again, or open it in another browser.'));
+                        }
+                        return result;
+                    }, function (error) {
+                        explainProviderError(error && error.code);
+                        return { user: null, credential: null };
+                    }).finally(function () {
+                        returningFromRedirect = false;
+                    });
+                };
+            }
+        }
+
         function submitConsent() {
             clearError();
             setLoading(true);
@@ -226,8 +293,7 @@
             fetch('/authorize', { method: 'POST', body: formData, redirect: 'manual' })
                 .then(response => {
                     if (response.type === 'opaqueredirect' || response.status === 0) {
-                        window.location.reload();
-                        return null;
+                        throw new Error('Authorization was interrupted before it could finish. Please try again.');
                     }
                     if (response.status >= 300 && response.status < 400) {
                         const location = response.headers.get('Location');
@@ -235,15 +301,27 @@
                             window.location.href = location;
                             return null;
                         }
+                        throw new Error('Authorization was interrupted before it could finish. Please try again.');
                     }
                     if (!response.ok) {
-                        return response.json().then(err => { throw new Error(err.error_description || err.detail || 'Authorization failed'); });
+                        return response.json().catch(() => ({})).then(err => {
+                            const detail = typeof err.error_description === 'string'
+                                ? err.error_description
+                                : (typeof err.detail === 'string' ? err.detail : 'We could not complete authorization. Please try again.');
+                            if (response.status === 401 || response.status === 403) {
+                                idToken = null;
+                                signedInEmail = null;
+                            }
+                            throw new Error(detail);
+                        });
                     }
                     return response.json();
                 })
                 .then(data => {
                     if (data && data.redirect_uri) {
                         window.location.href = data.redirect_uri;
+                    } else if (data !== null) {
+                        throw new Error('We could not complete authorization. Please try again.');
                     }
                 })
                 .catch(showError);
@@ -286,24 +364,38 @@
                 });
         });
 
-        connectButton.addEventListener('click', submitConsent);
-        const ui = new firebaseui.auth.AuthUI(firebase.auth());
-        ui.start('#firebaseui-auth-container', {
-            signInFlow: 'popup',
-            signInOptions: signInOptions,
-            callbacks: {
-                signInSuccessWithAuthResult: function (authResult) {
-                    finishSignIn(authResult.user, false);
-                    return false;
-                },
-                signInFailure: function (error) {
-                    showError(error);
-                },
-                uiShown: function () {
-                    setLoading(false);
+        function showProviders(providers) {
+            ui.start('#firebaseui-auth-container', {
+                signInFlow: 'popup',
+                signInSuccessUrl: null,
+                signInOptions: providers,
+                callbacks: {
+                    signInSuccessWithAuthResult: function (authResult) {
+                        finishSignIn(authResult.user, false);
+                        return false;
+                    },
+                    signInFailure: function (error) {
+                        showError(error);
+                    },
+                    uiShown: function () {
+                        setLoading(false);
+                    }
                 }
-            }
-        });
+            });
+        }
+
+        connectButton.addEventListener('click', submitConsent);
+        ui = new firebaseui.auth.AuthUI(firebase.auth());
+        explainProviderErrors(typeof ui.isPendingRedirect === 'function' && ui.isPendingRedirect());
+        showProviders(signInOptions);
+
+        if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+            window.addEventListener('pageshow', function (event) {
+                if (event.persisted) {
+                    window.location.reload();
+                }
+            });
+        }
     </script>
 </body>
 
