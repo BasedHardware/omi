@@ -6122,6 +6122,26 @@ for _entry in (
         neutrals={'sure': (True, 'what an unclear answer means, after the same lookup')},
     ),
     DriverEntry(
+        'database.merge_bridge_retry.has_route',
+        base={'owner': ref_document(f'users/{UID}'), 'tx': ref_transaction(), 'cid': 'conv-1'},
+    ),
+    *(
+        DriverEntry(
+            f'database.merge_bridge_retry.{name}',
+            base={
+                'owner': ref_document(f'users/{UID}'),
+                'tx': ref_transaction(),
+                'client': CLIENT,
+                'missing': {'donor': ('conv-1', False)},
+                'sources': {'conv-1': {'private_cloud_sync_enabled': False}},
+                'verified': True,
+            },
+            setup=_seed(f'users/{UID}', {'private_cloud_sync_enabled': False}),
+            patchers=(lambda client: unittest.mock.patch.dict(os.environ, {'OMI_ENV_STAGE': 'prod'}),),
+        )
+        for name in ('plan', '_plan')
+    ),
+    DriverEntry(
         'database.conversation_merge_jobs.merged_away',
         base={'uid': UID, 'conversation_id': 'conv-1'},  # No source row: only then does it query the jobs.
     ),
