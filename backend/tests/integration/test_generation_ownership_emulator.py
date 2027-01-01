@@ -1,6 +1,7 @@
 """Check the temporary ownership of speech during a manual merge and subsequent generation."""
 
 import asyncio
+from threading import Event, get_ident
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -9,6 +10,7 @@ from google.cloud.firestore_v1.client import Client
 from google.cloud.firestore_v1.query import Query
 
 from database import conversation_merge_jobs, conversations
+from database.conversation_effect_fence import ConversationEffectSourceChanged
 from database.conversation_markers import ConversationMarkersUnavailable
 from models.conversation import Conversation
 from models.structured import ActionItem, Structured
@@ -17,7 +19,8 @@ from tests.integration.test_generation_rechecks_emulator import source, sync
 from tests.integration.test_merge_own_audio_firestore import world
 from tests.integration.test_smart_merge_deleted_marker_emulator import NEWER, pair
 from utils.conversations import generation_disclosure as disclosure, lazy_enrichment, merge_conversations_job
-from utils.conversations import process_conversation as processing
+from utils.conversations import merge_conversations, process_conversation as processing
+from utils.llms import memory
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.recovery import RecoveryStructureUnavailableError
 
@@ -44,11 +47,11 @@ def outputs(monkeypatch):
     sent = []
     tasks = []
     delayed = []
-    controls = dict(later=False, before=lambda: None)
+    controls = dict(later=False, before=lambda cid: None, submit=processing.submit_with_context)
 
     def notes(uid, language, conversation, *args, revision_checkpoint, **kwargs):
         revision_checkpoint('relevance')
-        controls['before']()
+        controls['before'](conversation.id)
         revision_checkpoint('notes')
         sent.append([line.text for line in conversation.transcript_segments])
         action = ActionItem(description='Send the report')
@@ -111,16 +114,34 @@ def test_notes_and_held_tasks_straddle_claim_transfer(world, outputs, kind, late
         assert sent == [sent[0], sent[0]]
 
 
-@pytest.mark.parametrize('key', ['first', 'second', 'right'])
-@pytest.mark.parametrize('change', ['deleted_spans', 'send_blocked_spans', 'marker', 'v3_recording_text_erased'])
+ERASURES = ['is_deleted', 'v3_owner_deleted', 'v3_text_erased', 'v3_recording_text_erased']
+
+
+@pytest.mark.parametrize('key', ['first', 'second', 'right', 'target'])
+@pytest.mark.parametrize(
+    'change',
+    [
+        *ERASURES,
+        'deleted',
+        'v3_audio_erased',
+        'v3_audio_purge_pending',
+        'deleted_spans',
+        'send_blocked_spans',
+        'marker',
+        'gone',
+    ],
+)
 def test_pending_claim_does_not_authorize_withdrawn_speech(world, outputs, key, change):
     prepare(world, 'mixed')
     sent, tasks, _, controls = outputs
 
-    def withdraw():
-        ref = world.documents.document(key)
-        if change == 'marker':
-            world.documents.parent.collection('deleted_conversations').document(key).set({'erases_voice_samples': True})
+    def withdraw(target):
+        cid = target if key == 'target' else key
+        ref = world.documents.document(cid)
+        if change == 'gone':
+            ref.delete()
+        elif change == 'marker':
+            world.documents.parent.collection('deleted_conversations').document(cid).set({'erases_voice_samples': True})
         elif change.endswith('spans'):
             row = ref.get().to_dict()
             ref.update({change: [dict(start=row['started_at'], end=row['finished_at'], conversation_id='second')]})
@@ -193,3 +214,96 @@ def test_backing_recording_withdrawals_across_prompt_sizes(pair, count, change):
     facts = [fact(cid) for cid in ids]
     expected = facts if change == 'discarded' else facts[1:]
     assert disclosure.sourced(pair.uid, facts, released=True) == expected
+
+
+@pytest.mark.parametrize('kind', ['plain', 'mixed', 'both'])
+def test_held_task_runs_on_worker_during_cleanup(world, outputs, monkeypatch, kind):
+    prepare(world, kind)
+    _, tasks, _, controls = outputs
+    submitter = None
+    finished, worker_started = Event(), Event()
+    futures = []
+    read_inputs = merge_conversations._checked_inputs
+    reconcile = processing.action_item_refresh_db.reconcile
+
+    def checked(*args, **kwargs):
+        if submitter is not None and get_ident() != submitter:
+            # Reproduce a source read overtaken by deletion, without relying on scheduler timing.
+            worker_started.set()
+            assert finished.wait(15)
+        return read_inputs(*args, **kwargs)
+
+    def write(*args, **kwargs):
+        assert submitter is not None and get_ident() != submitter
+        worker_started.set()
+        return reconcile(*args, **kwargs)
+
+    def submit(executor, fn, *args, **kwargs):
+        nonlocal submitter
+        if fn is processing._save_action_items:
+            submitter = get_ident()
+        future = controls['submit'](executor, fn, *args, **kwargs)
+        futures.append(future)
+        if fn is processing._save_action_items:
+            worker_started.wait(15)
+        return future
+
+    monkeypatch.setattr(merge_conversations, '_checked_inputs', checked)
+    monkeypatch.setattr(processing.action_item_refresh_db, 'reconcile', write)
+    monkeypatch.setattr(processing, 'submit_with_context', submit)
+    try:
+        target, outcome = run(world)
+    finally:
+        finished.set()
+        for future in futures:
+            future.result(timeout=15)
+    assert outcome == 'completed' and worker_started.is_set()
+    assert [(item['conversation_id'], item['description']) for item in tasks] == [(target, 'Send the report')]
+
+
+@pytest.mark.parametrize('change', [*ERASURES, 'marker', 'deleted', 'is_locked'])
+def test_sealed_target_still_checks_withdrawals(world, outputs, monkeypatch, change):
+    prepare(world, 'mixed')
+    sent, tasks, _, _ = outputs
+    withdrawn = []
+
+    def submit(executor, fn, *args, **kwargs):
+        if fn is processing._save_action_items:
+            target = args[1].id
+            if change == 'marker':
+                world.documents.parent.collection('deleted_conversations').document(target).set(
+                    {'erases_voice_samples': True}
+                )
+            else:
+                world.documents.document(target).update({change: True})
+            withdrawn.append(target)
+        fn(*args, **kwargs)
+
+    monkeypatch.setattr(processing, 'submit_with_context', submit)
+    target, _ = run(world)
+    assert withdrawn == [target] and sent and not tasks
+
+
+@pytest.mark.parametrize('count', [3, 9, 10, 40])
+def test_recording_erasure_blocks_every_generation_reader(pair, monkeypatch, count):
+    ids = [f'card-{i}' for i in range(count)]
+    for cid in ids:
+        pair.add(cid, 0, status='completed', structured={})
+        source(pair, cid)
+    rows = [pair.read(cid) for cid in ids]
+    ref = pair.row('source-' + ids[0])
+    original = ref.get().to_dict()
+    monkeypatch.setitem(memory._prompt_data_cache, pair.uid, ('Owner', [], [], [fact(cid) for cid in ids]))
+    assert memory.get_prompt_memories(pair.uid)[1].count('Example') == count
+    assert disclosure.whole(pair.uid, rows[0]) and disclosure.context(pair.uid, rows) == rows
+    notes = Mock(side_effect=AssertionError('erased recording reached notes'))
+    monkeypatch.setattr(processing.v3_policy, 'full_notes', notes)
+    for flag in ERASURES:
+        ref.set({**original, flag: True})
+        rendered = memory.get_prompt_memories(pair.uid)[1]
+        assert 'Example card-0' not in rendered and rendered.count('Example') == count - 1
+        assert disclosure.context(pair.uid, rows) == rows[1:]
+        assert not disclosure.whole(pair.uid, rows[0])
+        with pytest.raises(ConversationEffectSourceChanged):
+            processing.get_structured(pair.uid, 'en', Conversation(**rows[0]), conversation_id=ids[0])
+    notes.assert_not_called()

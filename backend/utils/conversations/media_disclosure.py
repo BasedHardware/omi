@@ -499,7 +499,14 @@ def _load(client: Any, user: Any, ids: list[str], *, generation=False, **limits:
         for doc in snapshots
     }
     found = [(ref.id, rows[ref.path], rows[marker.path]) for ref, marker in pairs]
-    return {rid: (row, marker is not None and (marker.get('sync_merged_into') or True)) for rid, row, marker in found}
+    return {
+        rid: (
+            row,
+            (marker is not None and (marker.get('sync_merged_into') or True))
+            or (generation and any((row or {}).get(key) for key in _ERASURE_FIELDS)),
+        )
+        for rid, row, marker in found
+    }
 
 
 _ERASURE_FIELDS = ('is_deleted', 'v3_owner_deleted', 'v3_recording_text_erased', 'v3_text_erased')
@@ -1028,8 +1035,8 @@ def mergeable(uid, row, *, firestore_client=None):
     )
 
 
-def projected_merge_claims(uid, target, stub, inputs):
-    """Check the persisted target as it will read after transfer. Return the claims the seal must still see."""
+def verify_merge_target(uid, target, stub):
+    """Check the target itself, including withdrawals during source cleanup."""
     if (
         not target
         or target.get('owner_uid', uid) != uid
@@ -1046,6 +1053,11 @@ def projected_merge_claims(uid, target, stub, inputs):
         or not _same_lines(target, stub)
     ):
         raise ValueError('Changed merge target')
+
+
+def projected_merge_claims(uid, target, stub, inputs):
+    """Check the persisted target as it will read after transfer. Return the claims the seal must still see."""
+    verify_merge_target(uid, target, stub)
     cid = target['id']
     if not target.get('v3_recording_ids'):
         return {}
@@ -1056,7 +1068,7 @@ def projected_merge_claims(uid, target, stub, inputs):
     expected = {}
     neighbours = set()
     for rid, (source, marker) in recordings.items():
-        if not source or marker or any(source.get(k) for k in _ERASURE_FIELDS):
+        if not source or marker:
             raise ValueError('Missing recording')
         expected[rid] = source.get('claims', [])
         claims = []
@@ -1245,7 +1257,9 @@ def read_card(
         if ids and page is None:
             if firestore_client is None:
                 firestore_client = get_firestore_client()
-            sources = _load(firestore_client, firestore_client.collection('users').document(uid), ids)
+            sources = _load(
+                firestore_client, firestore_client.collection('users').document(uid), ids, generation=require_sources
+            )
         if owner and page is None and for_search:
             # Match page reads. A donor's claims live on its redirect target.
             # _resolve_source still checks cycles, reciprocal lineage and removal.
@@ -1254,7 +1268,12 @@ def read_card(
                 if not targets:
                     break
                 sources.update(
-                    _load(firestore_client, firestore_client.collection('users').document(uid), list(targets))
+                    _load(
+                        firestore_client,
+                        firestore_client.collection('users').document(uid),
+                        list(targets),
+                        generation=require_sources,
+                    )
                 )
             if not require_sources:
                 _owner_source_locks(sources, allow_claimed_sources=True)
@@ -1524,6 +1543,9 @@ def visible_cards(
     client = firestore_client if firestore_client is not None else get_firestore_client()
     user = client.collection('users').document(uid)
     markers = user.collection('deleted_conversations')
+    # List projections do not include all erasure fields required for generation.
+    if require_sources:
+        listed_sources = None
     sources: dict[str, _Source] = {}
     if copy_sources is ...:
         if for_search and load:
@@ -1630,7 +1652,11 @@ def visible_cards(
         while wanted := wanted - sources.keys():
             reused = wanted.intersection(listed_sources or {})
             try:
-                loaded = _load_page(client, user, list(wanted - reused), budget) if wanted - reused else {}
+                loaded = (
+                    _load_page(client, user, list(wanted - reused), budget, generation=require_sources)
+                    if wanted - reused
+                    else {}
+                )
                 if listed_sources is not None:
                     # Owner reads only need marker presence. Redirect lineage still comes from the source.
                     loaded.update({rid: (listed_sources[rid], False) for rid in reused})

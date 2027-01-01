@@ -559,7 +559,7 @@ def perform_merge_async(
                     raise ValueError('Merge source changed')
             return fresh
 
-        pending = True
+        pending, sealed = True, False
 
         def verify_pending(owner, cid):
             # Until transfer the target can only be read through this job's still-live direct sources.
@@ -567,6 +567,14 @@ def perform_merge_async(
                 return False
             if owner != uid or cid != new_conversation_id:
                 raise ValueError('Unexpected merge target')
+            if sealed:
+                # Held tasks run alongside claim transfer and source deletion. The seal verified
+                # the inputs, and only the target is stable throughout cleanup.
+                if conversation_tombstones.is_deleted(uid, cid, live_only=True):
+                    raise ValueError('Merge target removed')
+                target = read_product_conversation(conversations_db.get_conversation, uid, cid)
+                media_disclosure.verify_merge_target(uid, target, merged_stub)
+                return True
             checkpoint()
             fresh = unchanged_inputs(merge_job_id)
             target = read_product_conversation(conversations_db.get_conversation, uid, cid)
@@ -634,6 +642,7 @@ def perform_merge_async(
             failure_phase = MergeFailurePhase.SOURCE_DELETION_STARTED
 
         checking_inputs = False
+        sealed = True
         # Before the held effects write its tasks, so that they repeat none of the owner's. Twice: a source can hold
         # a task equal to one that only a later source brings.
         for conv in sorted_convs * 2:
@@ -664,7 +673,6 @@ def perform_merge_async(
             from database.conversations_v3 import transfer_claims
 
             transfer_claims(uid, sorted_convs, merged_stub)
-        pending = False
         for conv in sorted_convs:
 
             def mark_source_deletion_started() -> None:
@@ -685,6 +693,8 @@ def perform_merge_async(
                 merged_into=new_conversation_id,
                 **({('merge_claim' if enforce_audio else 'cleanup'): claim} if claim else {}),
             )
+
+        pending = False
 
         # 10. Send FCM notification
         dispatch_merge_completed(uid, new_conversation_id, conversation_ids)
@@ -721,6 +731,9 @@ def perform_merge_async(
             merged_conversation_id=new_conversation_id,
             failure_phase=failure_phase,
         )
+    finally:
+        # Recovery may take over after a partial cleanup. No deferred task keeps this job's authority.
+        pending = False
 
 
 def _release_stopped_merge(job_id: str, epoch: int) -> None:
