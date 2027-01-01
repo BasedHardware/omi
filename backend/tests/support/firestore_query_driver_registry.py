@@ -514,6 +514,14 @@ def _range_page(client, combo, trial):
 
 _add(
     DriverEntry(
+        'database.generation_sources.clean_account',
+        base={'uid': UID, 'client': CLIENT},
+        domains={'markers_checked': [True, False]},
+        neutrals={'budget': _BUDGET},
+    )
+)
+_add(
+    DriverEntry(
         'database.generation_sources.flagged', base={'uid': UID, 'client': CLIENT}, domains={'tasks': [True, False]}
     )
 )

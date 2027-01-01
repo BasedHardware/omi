@@ -200,9 +200,11 @@ def _get_valid_action_item(uid: str, action_item_id: str) -> dict:
     if not action_item:
         raise HTTPException(status_code=404, detail="Action item not found")
 
-    if action_item.get('deleted', False) or not visible_action_items(uid, [action_item]):
+    shown = visible_action_items(uid, [action_item], owner=True)
+    if action_item.get('deleted', False) or not shown:
         raise HTTPException(status_code=404, detail="Action item not found")
 
+    action_item = shown[0]
     if action_item.get('is_locked', False):
         raise HTTPException(status_code=402, detail="A paid plan is required to access this action item.")
 
@@ -566,7 +568,7 @@ def _serve_action_items_list_from_cache(
         return None
     body = entry['body']
     rows = body['action_items']
-    visible = _without_provenance(visible_action_items(uid, rows, budget=budget))
+    visible = _without_provenance(visible_action_items(uid, rows, budget=budget, owner=True))
     if budget is not None and budget.truncated:
         # A partial recheck cannot validate the cached ETag, even for If-None-Match: *.
         partial = JSONResponse(
@@ -701,7 +703,7 @@ def get_action_items(
         )
 
     has_lookahead = len(action_items) > limit
-    action_items = visible_action_items(uid, action_items[:limit], budget=budget)
+    action_items = visible_action_items(uid, action_items[:limit], budget=budget, owner=True)
     truncated = budget.truncated
     # A lookahead-derived has_more cannot report complete when the budget ended
     # the aggregate scan before the lookahead resolved.
@@ -761,7 +763,7 @@ def search_action_items(
 
     action_items = action_items_db.get_action_items_by_ids(uid, action_item_ids)
     action_items = [item for item in action_items if not item.get('is_locked', False)]
-    action_items = visible_action_items(uid, action_items)
+    action_items = visible_action_items(uid, action_items, owner=True)
     return {"action_items": _safe_action_item_responses(action_items, uid=uid)}
 
 
@@ -800,7 +802,7 @@ def list_action_item_ids(
             uid, completed=completed, budget=budget, extra_fields=TASK_SOURCE_FIELDS
         )
         if not budget.truncated:
-            refs = visible_action_items(uid, refs, budget=budget)
+            refs = visible_action_items(uid, refs, budget=budget, owner=True)
         result = {"ids": [ref['id'] for ref in refs], "completed_scope": completed}
     finish_list_budget(response, budget)
     if budget.truncated:

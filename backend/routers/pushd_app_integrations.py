@@ -169,6 +169,10 @@ async def _run_accepted(owner: RequestOwner, payload: RealtimeIntegrationsReques
     failed = False
     try:
         await owner.check()
+        from utils.conversations.outgoing import allow_live_batch
+
+        if not await allow_live_batch(payload.uid, payload.conversation_id):
+            return
         await trigger_realtime_integrations(
             payload.uid,
             payload.segments,

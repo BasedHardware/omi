@@ -31,7 +31,7 @@ from models.conversation import Conversation
 from models.transcript_segment import transcript_segment_for_client
 from models.users import WebhookType, webhook_url_from_setting
 from utils import voice_inbox
-from utils.conversations.outgoing import as_sent, ask_again_if_unread, transcript_current
+from utils.conversations.outgoing import as_sent, ask_again_if_unread
 from utils.conversations.render import populate_speaker_names, populate_folder_names
 from utils.conversations.render import conversation_to_dict, redact_conversation_for_integration
 from utils.executors import db_executor, run_blocking
@@ -640,8 +640,6 @@ async def realtime_transcript_webhook(
             return
 
         def payload():
-            if conversation_id is not None and not transcript_current(uid, conversation_id, segments):
-                raise _SourceRemoved()
             return {'segments': [transcript_segment_for_client(s) for s in segments], 'session_id': uid}
 
         try:

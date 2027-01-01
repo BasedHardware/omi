@@ -31,7 +31,7 @@ PATHS = ['/v1/dev/user/conversations', '/v1/dev/user/memories', '/v1/dev/user/ac
 
 
 @pytest.fixture
-def routes(monkeypatch):
+def routes(monkeypatch, source_documents):
     monkeypatch.setattr(developer, 'has_markers', lambda uid, **kwargs: False)
     monkeypatch.setattr(media_disclosure, 'visible_cards', lambda uid, rows, **kwargs: rows)
     # Legacy cache contract; the transcription gate has independent time-dependent responses.
@@ -722,7 +722,7 @@ def test_transcription_gate_projects_developer_list_and_bypasses_cache(routes, m
 
 
 @pytest.mark.parametrize('path,origin', [(PATHS[0], 'cards'), (PATHS[1], 'memories'), (PATHS[3], 'mcp_memories')])
-def test_warm_cache_rechecks_sources_before_returning_a_page(routes, monkeypatch, path, origin):
+def test_warm_cache_rechecks_sources_before_returning_a_page(routes, monkeypatch, path, origin, source_documents):
     client, state, calls, _ = routes
     state.rows = [
         {
@@ -737,8 +737,9 @@ def test_warm_cache_rechecks_sources_before_returning_a_page(routes, monkeypatch
     ]
     assert client.get(path).json()[0]['id'] == 'synthetic'
     assert client.get(path).json()[0]['id'] == 'synthetic'
-    # Only an empty conversation or memory page can be served without reading the sources again.
-    reads = 2
+    # A clean account authorizes reuse of a memory page. Conversation pages recheck individual cards.
+    reads = 2 if path == PATHS[0] else 1
+    source_documents['users/owner/deleted_conversations/withdrawn'] = {'deleted': True}
     assert getattr(calls, origin).call_count == reads
     state.rows = []
     monkeypatch.setattr(developer, 'has_markers', lambda uid, **kwargs: True)
@@ -775,3 +776,21 @@ def test_cached_developer_tasks_recheck_every_source(routes, monkeypatch, intact
     removed.add('source')
     assert client.get(PATHS[2], headers=headers).json() == []
     assert calls.actions.call_count == 1
+
+
+@pytest.mark.parametrize('field', ['is_locked', 'v3_text_erased', 'send_blocked_spans'])
+def test_memory_page_reuses_clean_bytes_until_source_changes(routes, monkeypatch, field):
+    client, state, calls, _ = routes
+    now = datetime(2026, 10, 18, tzinfo=timezone.utc)
+    state.rows = [dict(id='example', content='first', category='work', created_at=now)]
+    from database import generation_sources
+
+    flags = {}
+    monkeypatch.setattr(generation_sources, 'clean_account', lambda *a, **kw: not flags, raising=False)
+    assert client.get(PATHS[1]).json()[0]['content'] == 'first'
+    assert client.get(PATHS[1]).json()[0]['content'] == 'first'
+    assert calls.memories.call_count == 1
+    state.rows = []
+    flags[field] = True
+    assert client.get(PATHS[1]).json() == []
+    assert calls.memories.call_count == 2

@@ -308,6 +308,17 @@ def _ack_peer_departed(exc: Exception, websocket: Any) -> bool:
 async def _dispatch_transcript_item(
     uid: str, segments: List[Dict[str, Any]], memory_id: Optional[str], client_kind: ClientKind = 'unknown'
 ) -> None:
+    from database.conversation_markers import ConversationMarkersUnavailable
+    from utils.conversations.outgoing import allow_live_batch
+
+    try:
+        if not await allow_live_batch(uid, memory_id):
+            return
+    except ConversationMarkersUnavailable:
+        # Refuse this batch without terminating the socket's transcript consumer.
+        logger.warning('Live transcript visibility unavailable')
+        return
+
     async def run(sink: str, call: Awaitable[Any]) -> None:
         try:
             await call

@@ -209,18 +209,31 @@ def prior(
     )
     budget.check()
     for row, shared, keys in matches:
-        # This projection deliberately has no transcript. Do not infer a
-        # complete view when verifying it would require the missing lines.
+        if not removed.isdisjoint(keys):
+            continue
         if (
-            not removed.isdisjoint(keys)
-            or row.get('v3_recording_ids')
+            row.get('v3_recording_ids')
             or row.get('claims')
             or row.get('has_sync_speech')
             or row.get('sync_content_revision')
             or row.get('sync_live_target') is False
-            or not generation_disclosure.whole(uid, row, client=firestore_client)
         ):
+            from database import conversations
+
+            # Only hydrate matched receipts. Verify the fresh row and use its current title.
+            cid = row['id']
+            full = conversations.get_conversation_raw_snapshot(
+                uid, cid, firestore_client=firestore_client, timeout=budget.reserve(1)
+            )
+            if not full or full.get('id', cid) not in keys or not live(full) or full.get('discarded'):
+                continue
+            row = dict(full, id=cid)
+            row['transcript_segments'] = conversations.decode_transcript_segments_verified(
+                uid, full.get('transcript_segments', []), bool(full.get('transcript_segments_compressed'))
+            )
+        if not generation_disclosure.whole(uid, row, client=firestore_client):
             continue
+        budget.check()
         at = utc(row.get('started_at'))
         structured = row.get('structured') or {}
         result.append(

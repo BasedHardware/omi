@@ -309,7 +309,7 @@ def test_product_search_endpoint_keeps_expired_unadjudicated_short_term_and_excl
     response = memory_product.search_product_memory(query='coffee', limit=25, offset=0, uid='u1')
 
     assert db_client.document_paths == [_global_read_gate_path(), 'users/u1/memory_control/state']
-    assert db_client.collection_paths == ['users/u1/memory_items', 'users']
+    assert db_client.collection_paths == ['users/u1/memory_items', 'users', 'users']
     assert [item['memory_id'] for item in response['items']] == [
         'fresh-short-term',
         'long-term',
@@ -595,7 +595,7 @@ def test_archive_search_endpoint_requires_explicit_intent_and_server_capability_
     response = memory_product.search_archive_memory(query='coffee', limit=25, offset=0, include_archive=True, uid='u1')
 
     assert db_client.document_paths == [_global_read_gate_path(), 'users/u1/memory_control/state']
-    assert db_client.collection_paths == ['users/u1/memory_items', 'users']
+    assert db_client.collection_paths == ['users/u1/memory_items', 'users', 'users']
     assert [item['memory_id'] for item in response['items']] == ['archive']
     assert response['policy']['consumer'] == 'omi_chat'
     assert response['policy']['archive_capability'] is True

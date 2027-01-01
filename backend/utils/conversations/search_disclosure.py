@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from database import conversations
+from database import conversations, generation_sources
 from database.conversation_revisions import SnapshotRow
 from database.conversation_markers import ConversationMarkersUnavailable
 from utils.conversations import media_disclosure, recording_intervals
@@ -53,6 +53,14 @@ def cards(
                 and (view := row if preserve_owner_title and row.get('is_locked') else single(uid, row, budget=budget))
                 is not None
             ]
+        # Folder rows already have current markers and decoded content.
+        if (
+            preserve_owner_title
+            and checked
+            and len(rows) >= 10
+            and generation_sources.clean_account(uid, client=firestore_client, budget=budget, markers_checked=True)
+        ):
+            return [row for row in rows if media_disclosure.is_visible(uid, row.get('id'), row, marked=False)]
         views = media_disclosure.visible_cards(
             uid,
             rows,
@@ -68,7 +76,16 @@ def cards(
         )
         if unreadable and not views and checked and not allow_all_unreadable:
             raise media_disclosure.CardUnreadable
-        return [evidence(view) for view in views]
+        titles = {
+            row['id']: (row.get('structured') or {}).get('title', '')
+            for row in rows
+            if preserve_owner_title and row.get('is_locked')
+        }
+        result = [evidence(view) for view in views]
+        for view in result:
+            if view.get('is_locked') and view.get('id') in titles:
+                view['structured']['title'] = titles[view['id']]
+        return result
     except (media_disclosure.CardUnreadable, *media_disclosure.READ_ERRORS) as exc:
         raise ConversationMarkersUnavailable('Conversation visibility unavailable') from exc
 

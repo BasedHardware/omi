@@ -504,3 +504,14 @@ def intact_conversation_sources(monkeypatch):
     from database import conversation_sources
 
     monkeypatch.setattr(conversation_sources, 'withheld_sources', lambda uid, ids, **kwargs: set())
+
+
+@pytest.fixture
+def source_documents(monkeypatch):
+    """Firestore for task tests with independently stored conversation and marker documents."""
+    from database import _client
+    from tests.unit.test_external_list_nested_budget import Store
+
+    store = Store({})
+    monkeypatch.setattr(_client, '_firestore_client', store)
+    return store.rows

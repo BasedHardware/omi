@@ -2233,5 +2233,55 @@
     "policy": "conversations",
     "disclosure": "shared_read_rule",
     "reason": "Only whole conversations may contribute to generation or derived content."
+  },
+  "backend/database/conversation_finalization_jobs.py:photos": {
+    "policy": "storage",
+    "disclosure": "storage_metadata_only",
+    "reason": "Internal photo availability and lifecycle checks for frame or conversation processing."
+  },
+  "backend/database/conversation_sources.py:_chat_views": {
+    "policy": "conversations",
+    "disclosure": "shared_read_rule",
+    "reason": "Project current speech and source markers before returning linked conversation evidence."
+  },
+  "backend/database/conversation_terminal_title.py:photos": {
+    "policy": "storage",
+    "disclosure": "storage_metadata_only",
+    "reason": "Internal photo availability and lifecycle checks for frame or conversation processing."
+  },
+  "backend/database/conversations.py:photos": {
+    "policy": "conversations",
+    "disclosure": "shared_read_rule",
+    "reason": "Photo storage and retrieval, with customer-facing access checked by the owning conversation route."
+  },
+  "backend/database/frame_requests.py:photos": {
+    "policy": "storage",
+    "disclosure": "storage_metadata_only",
+    "reason": "Internal photo availability and lifecycle checks for frame or conversation processing."
+  },
+  "backend/scripts/listen_lifecycle_emulator_test.py:photos": {
+    "policy": "operator",
+    "disclosure": "operator_private",
+    "reason": "Private maintenance or emulator inspection of conversation photo documents."
+  },
+  "backend/scripts/repair_recovery_dead_letter_untitled.py:photos": {
+    "policy": "operator",
+    "disclosure": "operator_private",
+    "reason": "Private maintenance or emulator inspection of conversation photo documents."
+  },
+  "backend/utils/conversations/outgoing.py:get_conversation_raw_snapshot": {
+    "policy": "conversations",
+    "disclosure": "shared_read_rule",
+    "reason": "Check the live conversation and deletion marker once before transcript fanout."
+  },
+  "backend/utils/memory/required_source_admission.py:document_path": {
+    "policy": "storage",
+    "disclosure": "storage_metadata_only",
+    "reason": "Read source eligibility and revision for memory admission without returning source text."
+  },
+  "backend/utils/summary_context/composer_default_context_io.py:get_conversation_raw_snapshot": {
+    "policy": "conversations",
+    "disclosure": "shared_read_rule",
+    "reason": "Check the matched prior meeting with whole generation disclosure before rendering its notes."
   }
 }

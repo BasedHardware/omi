@@ -2,7 +2,7 @@
 
 from database import conversation_markers, conversation_sources
 from utils.action_item_visibility import task_sources, task_visible
-from utils.conversations import generation_disclosure
+from utils.conversations import generation_disclosure, media_disclosure
 from utils.conversations.layer import read_live_product
 from models.agent_refs import base_ref
 from datetime import datetime, timedelta, timezone
@@ -66,18 +66,32 @@ def rank_review_items(items: Sequence[ReviewItem | ReviewItemV2], remaining: int
     return sorted(items, key=lambda item: (-value(item), item.created_at, item.item_id))[: min(3, max(0, remaining))]
 
 
-def _review_conversation(uid, cid):
+def _review_conversation(uid, cid, status=None):
+    try:
+        return _current_conversation(uid, cid)
+    except (
+        conversation_markers.ConversationMarkersUnavailable,
+        media_disclosure.CardUnreadable,
+        *media_disclosure.READ_ERRORS,
+    ):
+        if status is None:
+            raise
+        status['incomplete'] = True
+        return None
+
+
+def _current_conversation(uid, cid):
     if not conversation_markers.valid_marker_id(cid):
         return None
     row = read_live_product(conversations.get_conversation, uid, cid, include_transcript_decode_status=True)
     if not row or not conversations.is_visible_conversation(row):
         return None
     row.setdefault('id', cid)
-    return row if generation_disclosure.whole(uid, row) else None
+    return row if generation_disclosure.whole(uid, row, raise_on_unavailable=True) else None
 
 
-def _speaker_item(uid: str, prompt: SpeakerTagPrompt) -> ReviewItem | None:
-    conversation = _review_conversation(uid, prompt.conversation_id)
+def _speaker_item(uid: str, prompt: SpeakerTagPrompt, status=None) -> ReviewItem | None:
+    conversation = _review_conversation(uid, prompt.conversation_id, status)
     if not conversation:
         return None
     segments = conversation.get('transcript_segments') or []
@@ -116,7 +130,7 @@ def _speaker_item(uid: str, prompt: SpeakerTagPrompt) -> ReviewItem | None:
     )
 
 
-def _task_item(uid: str, candidate) -> ReviewItem:
+def _task_item(uid: str, candidate, status=None) -> ReviewItem:
     payload = candidate.task_change
     workstream = (
         store.user(uid).collection('workstreams').document(candidate.workstream_id).get().to_dict()
@@ -127,7 +141,7 @@ def _task_item(uid: str, candidate) -> ReviewItem:
     for ref in candidate.evidence_refs:
         if ref.kind.value != 'conversation':
             continue
-        conversation = _review_conversation(uid, ref.id)
+        conversation = _review_conversation(uid, ref.id, status)
         if not conversation:
             continue
         segments = conversation.get('transcript_segments') or []
@@ -165,7 +179,7 @@ def _sources(uid: str, *, status=None) -> list[tuple[ReviewItem | ReviewItemV2, 
 
     result = []
     for prompt in speakers.get_prompts(uid).prompts:
-        item = _speaker_item(uid, prompt)
+        item = _speaker_item(uid, prompt, status)
         if item:
             source = prompt.model_dump(mode='python')
             result.append((item, source, store.fingerprint(source)))
@@ -205,7 +219,7 @@ def _sources(uid: str, *, status=None) -> list[tuple[ReviewItem | ReviewItemV2, 
                 if not removed.isdisjoint(group):
                     refs = [ref for ref in candidate.evidence_refs if ref.id not in removed]
                     candidate = candidate.model_copy(update={'evidence_refs': refs})
-                result.append((_task_item(uid, candidate), source, store.fingerprint(source)))
+                result.append((_task_item(uid, candidate, status), source, store.fingerprint(source)))
     show_dream = dream_visible(uid)
     for proposal in store.list_proposals(uid):
         item = ReviewItemV2.model_validate(proposal['item'])
@@ -229,7 +243,7 @@ def get_items(uid: str, *, include_agent_proposals: bool = False):
                 continue
             ref = base_ref(item.source_ref or '')
             if item.spelling and ref.startswith('conversations/'):
-                current = _review_conversation(uid, ref.partition('/')[2])
+                current = _review_conversation(uid, ref.partition('/')[2], status)
                 if not current:
                     continue
                 # A queued context can contain lines withdrawn since it was offered.

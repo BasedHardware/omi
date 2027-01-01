@@ -76,7 +76,7 @@ class Query:
 
 
 @pytest.fixture
-def installed(monkeypatch):
+def installed(monkeypatch, source_documents):
     monkeypatch.setattr(conversation_markers, 'deleted_ids', lambda uid, ids, **kw: set())
     fake = Redis()
     reads = [0]

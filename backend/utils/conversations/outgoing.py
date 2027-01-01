@@ -136,6 +136,48 @@ def stored_row(uid: str, conversation_id: str) -> dict[str, Any] | None:
     return row
 
 
+def live_transcript_allowed(uid: str, conversation_id: str) -> bool:
+    """Listen can publish before the first write and merges adjacent utterances in storage."""
+    from utils.conversations import media_disclosure, recording_intervals
+
+    if not conversation_id or '/' in conversation_id:
+        return False
+    with ask_again_if_unread():
+        row = conversations_db.get_conversation_raw_snapshot(uid, conversation_id, timeout=2.0)
+        if deleted_ids(uid, [conversation_id]):
+            return False
+        if row is None:
+            return True
+        if (
+            not row
+            or row.get('is_locked')
+            or row.get('_v3_unreadable')
+            or row.get('_recovery_transcript_decoded') is False
+            or row.get('sync_merged_into')
+            or row.get('v3_claims_transferred_to')
+            or row.get('owner_uid', uid) != uid
+            or row.get('id', conversation_id) != conversation_id
+            or row.get('deleted_spans')
+            or row.get('send_blocked_spans')
+            or not media_disclosure.is_visible(uid, conversation_id, row, marked=False, strict=True)
+        ):
+            return False
+        if not (row.get('v3_recording_ids') or row.get('claims') or recording_intervals.needs_evidence(row)):
+            return True
+        row['id'] = conversation_id
+        row['transcript_segments'] = conversations_db.decode_transcript_segments_verified(
+            uid, row.get('transcript_segments', []), bool(row.get('transcript_segments_compressed'))
+        )
+        views = media_disclosure.visible_cards(uid, [row], for_search=True, require_sources=True)
+        return bool(views) and views[0] is row
+
+
+async def allow_live_batch(uid, conversation_id):
+    from utils.executors import db_executor, run_blocking
+
+    return conversation_id is None or await run_blocking(db_executor, live_transcript_allowed, uid, conversation_id)
+
+
 def transcript_current(uid: str, conversation_id: str, segments: list[dict]) -> bool:
     """A queued transcript can outlive its source or a particular version of a line."""
     if not conversation_id or '/' in conversation_id:

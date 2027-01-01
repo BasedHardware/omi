@@ -2561,7 +2561,10 @@ def _mutation_view(uid: str, conversation_id: str) -> dict:
     if card.view is None:
         raise HTTPException(status_code=404, detail='Conversation not found')
     with retry_if_unreadable('card_sources'):
-        return search_disclosure.evidence(card.view)
+        view = search_disclosure.evidence(card.view)
+        if isinstance(row.get('user_title'), str):
+            view['structured']['title'] = view['user_title'] = row['user_title']
+        return view
 
 
 @router.patch(

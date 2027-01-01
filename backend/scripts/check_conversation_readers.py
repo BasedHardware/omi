@@ -16,6 +16,7 @@ REGISTRY = ROOT / 'backend/docs/conversations-v3-readers.json'
 POLICIES = {'conversations', 'both', 'storage', 'operator'}
 DISCLOSURES = {'shared_read_rule', 'storage_metadata_only', 'operator_private', 'export_reader', 'retiring'}
 READERS = {
+    '_chat_views',
     'get_mcp_conversation_cards',
     'get_mcp_conversation_cards_page',
     'get_mcp_conversation_ingest_page',
@@ -68,45 +69,84 @@ def _paths(node, constants):
             yield constants[node.id]
         elif node.id in ('conversations_collection', 'CONVERSATIONS_COLLECTION'):
             yield 'conversations'
-    elif isinstance(node, ast.Attribute) and node.attr in ('conversations_collection', 'CONVERSATIONS_COLLECTION'):
-        yield 'conversations'
+    elif isinstance(node, ast.Attribute):
+        if node.attr in ('conversations_collection', 'CONVERSATIONS_COLLECTION'):
+            yield 'conversations'
+        elif ast.unparse(node) in constants:
+            yield constants[ast.unparse(node)]
     elif isinstance(node, ast.Constant) and isinstance(node.value, str):
         yield node.value
-    elif isinstance(node, (ast.JoinedStr, ast.BinOp)):
+    elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in {'format', 'join'}:
+        yield from _paths(node.func.value, constants)
+        for arg in node.args:
+            yield from _paths(arg, constants)
+    elif isinstance(node, (ast.JoinedStr, ast.BinOp, ast.List, ast.Tuple, ast.FormattedValue)):
         for child in ast.iter_child_nodes(node):
             yield from _paths(child, constants)
 
 
-def _operations(tree):
+def _callable(node, aliases):
+    if isinstance(node, ast.Name):
+        return aliases.get(node.id, node.id)
+    if isinstance(node, ast.Attribute):
+        return node.attr
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == 'getattr':
+        if len(node.args) >= 2 and isinstance(node.args[1], ast.Constant):
+            return node.args[1].value
+    return None
+
+
+def _operations(tree, exports):
     aliases = {}
     constants = {}
     nodes = list(ast.walk(tree))
     for node in nodes:
-        if isinstance(node, ast.ImportFrom) and node.module in (
-            'database.conversations',
-            'conversations',
-            'database.mcp_conversation_pages',
-        ):
-            aliases.update({a.asname or a.name: a.name for a in node.names if a.name in OPERATIONS})
-        if isinstance(node, (ast.Assign, ast.AnnAssign)) and isinstance(node.value, ast.Constant):
-            if isinstance(node.value.value, str) and 'conversations' in node.value.value:
-                for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
-                    if isinstance(target, ast.Name):
-                        constants[target.id] = node.value.value
+        if isinstance(node, ast.ImportFrom):
+            for item in node.names:
+                local = item.asname or item.name
+                if item.name in OPERATIONS:
+                    aliases[local] = item.name
+                if item.name in ('conversations_collection', 'CONVERSATIONS_COLLECTION'):
+                    constants[local] = 'conversations'
+                module = node.module or ''
+                if item.name in exports.get(module, {}):
+                    constants[local] = exports[module][item.name]
+                for name, value in exports.get(module + '.' + item.name, {}).items():
+                    constants[local + '.' + name] = value
+        if isinstance(node, ast.Import):
+            for item in node.names:
+                for name, value in exports.get(item.name, {}).items():
+                    constants[(item.asname or item.name) + '.' + name] = value
+    for node in nodes:
+        if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
+            for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
+                if not isinstance(target, ast.Name):
+                    continue
+                method = _callable(node.value, aliases)
+                if method in FIRESTORE:
+                    aliases[target.id] = method
+                for value in _paths(node.value, constants):
+                    if {'conversations', 'photos'}.intersection(value.split('/')):
+                        constants[target.id] = value
+                        break
     for node in nodes:
         if isinstance(node, ast.Attribute) and node.attr in READERS and isinstance(node.ctx, ast.Load):
             yield node.attr, node.lineno
-        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id in aliases:
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and aliases.get(node.id) in READERS:
             yield aliases[node.id], node.lineno
         elif isinstance(node, ast.Call):
-            name = getattr(node.func, 'attr', None)
-            if name is None and isinstance(node.func, ast.Name) and node.func.id in READERS:
-                if node.func.id not in aliases:
-                    yield node.func.id, node.lineno
+            if isinstance(node.func, ast.Name) and node.func.id in READERS and node.func.id not in aliases:
+                yield node.func.id, node.lineno
+            if (method := _callable(node, aliases)) in READERS:
+                yield method, node.lineno
+            name = _callable(node.func, aliases)
             if name not in FIRESTORE:
                 continue
             args = [*node.args, *(kw.value for kw in node.keywords)]
-            if any('conversations' in part.split('/') for arg in args for part in _paths(arg, constants)):
+            parts = {item for arg in args for path in _paths(arg, constants) for item in path.split('/')}
+            if 'photos' in parts:
+                yield 'photos', node.lineno
+            if 'conversations' in parts:
                 yield 'document_path' if name == 'document' else name, node.lineno
 
 
@@ -118,14 +158,30 @@ def references(root=ROOT):
             d for d in dirs if not d.startswith('.') and d not in {'node_modules', 'tests', 'testing', '__pycache__'}
         ]
         paths.extend(Path(directory) / name for name in files if name.endswith('.py'))
+    exports = {}
+    for path in paths:
+        source = path.read_text()
+        if not any(word in source for word in ('conversations', 'photos')):
+            continue
+        module = '.'.join(path.relative_to(backend).with_suffix('').parts)
+        for node in ast.parse(source, filename=str(path)).body:
+            if isinstance(node, (ast.Assign, ast.AnnAssign)) and isinstance(node.value, ast.Constant):
+                value = node.value.value
+                if isinstance(value, str) and {'conversations', 'photos'}.intersection(value.split('/')):
+                    for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
+                        if isinstance(target, ast.Name):
+                            exports.setdefault(module, {})[target.id] = value
     for path in sorted(paths):
         relative = path.relative_to(backend)
         if relative.as_posix() == 'scripts/check_conversation_readers.py':
             continue
         source = path.read_text()
-        if 'conversation' not in source.lower():
+        if not any(
+            word in source.lower()
+            for word in ('conversation', 'collection', 'document', 'photos', '_chat_views', 'getattr')
+        ):
             continue
-        for operation, line in _operations(ast.parse(source, filename=str(relative))):
+        for operation, line in _operations(ast.parse(source, filename=str(relative)), exports):
             yield path.relative_to(root).as_posix(), operation, line
 
 

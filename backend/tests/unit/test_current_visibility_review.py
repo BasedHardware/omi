@@ -32,7 +32,7 @@ def suggestion(monkeypatch, intact_conversation_sources):
 )
 def test_a_remaining_source_keeps_the_suggestion(monkeypatch, suggestion, marked, merged, quoted):
     suggestion.evidence_refs = [EvidenceRef(kind='conversation', id=key, scope='canonical') for key in 'cd']
-    monkeypatch.setattr(review, '_task_item', lambda uid, item: [ref.id for ref in item.evidence_refs])
+    monkeypatch.setattr(review, '_task_item', lambda uid, item, status: [ref.id for ref in item.evidence_refs])
     found = merged
 
     def visibility(uid, keys, *, merged):

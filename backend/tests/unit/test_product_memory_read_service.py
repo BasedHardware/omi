@@ -145,7 +145,7 @@ def test_fetch_default_product_memory_search_reads_authoritative_items_and_filte
         db_client=db_client,
     )
 
-    assert db_client.collection_paths == ['users/u1/memory_items', 'users']
+    assert db_client.collection_paths == ['users/u1/memory_items', 'users', 'users']
     assert [item['memory_id'] for item in response['items']] == [
         'fresh-short-term',
         'long-term',
@@ -510,6 +510,6 @@ def test_product_search_reserves_visibility_reads_under_production_scan_cap(monk
         budget=allowance,
     )
     assert [item['memory_id'] for item in result['items']] == ['m0001', 'm0002']
-    # 499 candidates and one probe. Reserve 499 marker reads, billed in 17 groups of up to 30.
-    assert allowance.truncated and allowance.docs_scanned == 999
-    assert store.physical == 499 + 1 + 17
+    # Reserve space for both markers and fallback snapshots. Clean accounts pay only for the sparse probes.
+    assert allowance.truncated and allowance.docs_scanned == 759
+    assert store.physical == 499 + 1 + 9 + 9

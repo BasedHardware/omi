@@ -79,6 +79,9 @@ class Query:
 
     def where(self, *args, **kwargs):
         query = copy.copy(self)
+        if self.path.endswith('/conversations') and not any(key.startswith(self.path + '/') for key in self.store.rows):
+            # No source documents can match any sparse visibility predicate.
+            return query
         field_filter = kwargs.get('filter')
         constraint = (field_filter.field_path, field_filter.op_string, field_filter.value) if field_filter else args
         query.filters = self.filters + [constraint]
@@ -142,7 +145,7 @@ class Query:
             rows = rows[index + 1 :]
         selected = rows[self.skip : self.skip + self.n]
         self.store.physical += min(self.skip, len(rows)) + len(selected)
-        if self.path.endswith('/deleted_conversations') and not selected:
+        if self.path.endswith(('/deleted_conversations', '/conversations')) and not selected:
             self.store.physical += 1
         self.store.windows.append((self.path, self.orders, self.n, len(selected)))
         return iter(Snapshot(path, data) for path, data in selected)

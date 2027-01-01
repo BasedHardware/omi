@@ -21,7 +21,7 @@ def delivery(monkeypatch):
     app = Mock(id='app', enabled=True)
     app.external_integration.webhook_url = URL
     monkeypatch.setattr(webhook_delivery, 'account_deletion_blocks_user_work', lambda *a, **kw: False)
-    monkeypatch.setattr(realtime_webhooks, 'try_claim_batch_realtime_webhook_delivery', lambda *_: True)
+    monkeypatch.setattr(realtime_webhooks, 'try_claim_batch_realtime_webhook_delivery', Mock(return_value=True))
     monkeypatch.setattr(realtime_webhooks, '_has_realtime_app', lambda *_: True)
     monkeypatch.setattr(app_integrations, 'get_available_apps', lambda *a, **kw: [app])
     monkeypatch.setattr(app_integrations, 'account_deletion_blocks_user_work', lambda *_: False)
@@ -72,3 +72,101 @@ async def test_queued_transcript(world, delivery, sink, field):
         world.documents.document('note').update({field: [span(0, 6)] if field.endswith('spans') else True})
     await deliver()
     post.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_live_fragments_before_and_after_storage(world, delivery):
+    from datetime import datetime, timezone, timedelta
+    from database import conversations
+    from models.transcript_segment import TranscriptSegment, transcript_segment_for_client
+    from routers.pusher import _dispatch_transcript_item
+    from testing.firestore_read_budget import snapshot_reads, delta_reads
+
+    app, post = delivery
+    app.uid = world.uid
+    now = datetime.now(timezone.utc) - timedelta(seconds=30)
+    doc = world.documents.document('live')
+    doc.set(
+        dict(
+            id='live',
+            status='in_progress',
+            source='omi',
+            language='en',
+            created_at=now,
+            started_at=now,
+            finished_at=now,
+            transcript_segments=[],
+            structured={'title': '', 'overview': ''},
+            discarded=False,
+            data_protection_level='standard',
+        )
+    )
+    for index, text in enumerate(('First words', 'and a continuation.', ' Another speaker.')):
+        segment = TranscriptSegment(
+            id=str(index),
+            text=text,
+            speaker='SPEAKER_01' if index == 2 else 'SPEAKER_00',
+            is_user=False,
+            start=index * 2,
+            end=index * 2 + 1.5,
+        )
+        sent = [transcript_segment_for_client(segment.model_dump())]
+        conversations.update_conversation_segments(
+            world.uid, 'live', [], live_segments=[segment.model_dump()], finished_at=datetime.now(timezone.utc)
+        )
+        post.reset_mock()
+        before = snapshot_reads()
+        await _dispatch_transcript_item(world.uid, sent, 'live')
+        assert post.await_count == 2
+        assert all(call.kwargs['json']['segments'][0]['text'] == text for call in post.await_args_list)
+        assert delta_reads(before).reads <= 2
+    post.reset_mock()
+    await _dispatch_transcript_item(world.uid, sent, 'pending')
+    assert post.await_count == 2
+    post.reset_mock()
+    world.documents.parent.collection('deleted_conversations').document('pending').set({'deleted': True})
+    await _dispatch_transcript_item(world.uid, sent, 'pending')
+    post.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'field', ['deleted_spans', 'send_blocked_spans', 'is_locked', 'v3_text_erased', 'pre_pairing_quarantined', 'marker']
+)
+async def test_live_withdrawal(world, delivery, field):
+    from routers.pusher import _dispatch_transcript_item
+
+    app, post = delivery
+    app.uid = world.uid
+    sent = save(world)['transcript_segments']
+    if field == 'marker':
+        world.documents.parent.collection('deleted_conversations').document('note').set({'deleted': True})
+    else:
+        world.documents.document('note').update({field: [span(0, 6)] if field.endswith('spans') else True})
+    await _dispatch_transcript_item(world.uid, sent, 'note')
+    post.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_retry_before_claim(world, delivery, monkeypatch):
+    from database import conversations
+    from database.conversation_markers import ConversationMarkersUnavailable
+    from google.api_core.exceptions import ServiceUnavailable
+
+    monkeypatch.setenv('DEV_WEBHOOK_RETRY_DELAYS', '')
+    claim = realtime_webhooks.try_claim_batch_realtime_webhook_delivery
+    sent = save(world)['transcript_segments']
+    monkeypatch.setattr(conversations, 'get_conversation', Mock(side_effect=ServiceUnavailable('offline')))
+    with pytest.raises(ConversationMarkersUnavailable):
+        await realtime_webhooks._deliver(
+            uid=world.uid,
+            conversation_id='note',
+            segments=sent,
+            segment_id='batch',
+            part_index=0,
+            source=None,
+            client_kind='unknown',
+            has_dev_webhook=True,
+            has_enabled_apps=False,
+        )
+    claim.assert_not_called()

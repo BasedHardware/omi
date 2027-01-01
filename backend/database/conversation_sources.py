@@ -249,7 +249,7 @@ def visible_records(uid: str, rows: list[T], *, client, budget=None, summaries: 
     return [row for row, linked in zip(rows, refs) if linked.isdisjoint(removed)]
 
 
-def withheld_sources(uid, ids, *, client=None, budget=None):
+def withheld_sources(uid, ids, *, client=None, budget=None, locked=None):
     """Check marker-cleared references before serving an unbounded quote or derivative.
 
     A released record can outlive its source. Only an explicit absent snapshot
@@ -257,18 +257,24 @@ def withheld_sources(uid, ids, *, client=None, budget=None):
     """
     if not ids:
         return set()
+    from database.generation_sources import clean_account
     from database.transcript_pointer import TranscriptPointerError
 
+    if budget is not None and (budget.exhaustion_reason or not budget.remaining_documents):
+        budget.mark_partial()
+        return set(ids)
     client = client if client is not None else _client.get_firestore_client()
     keys = sorted(ids)
     withheld = set()
     batch_size = 250
 
     try:
+        if len(ids) >= 10 and clean_account(uid, client=client, budget=budget, markers_checked=True):
+            return set()
         for start in range(0, len(keys), batch_size):
             batch = set(keys[start : start + batch_size])
             absent = set()
-            views, reduced = _chat_views(uid, batch, client, budget, absent=absent, derivatives=True)
+            views, reduced = _chat_views(uid, batch, client, budget, absent=absent, derivatives=True, locked=locked)
             withheld.update(batch - absent - (views.keys() - reduced))
     except (GoogleAPICallError, RetryError, TimeoutError, ListReadBudgetExhausted, TranscriptPointerError) as exc:
         raise ConversationMarkersUnavailable('Referenced conversations unavailable') from exc
@@ -346,7 +352,9 @@ def _source_removed(uid: str, named: set[str], mentioned: set[str], *, client) -
     return False
 
 
-def _chat_views(uid, ids, client, budget, *, absent=None, owner_history=False, derivatives=False):
+def _chat_views(
+    uid, ids, client, budget, *, absent=None, owner_history=False, derivatives=False, locked=None, seen=frozenset()
+):
     if not ids:
         return {}, set()
     refs = client.collection('users').document(uid).collection('conversations')
@@ -360,12 +368,54 @@ def _chat_views(uid, ids, client, budget, *, absent=None, owner_history=False, d
         docs = list(docs)
         if {doc.id for doc in docs} != set(ids) or any(type(doc.exists) is not bool for doc in docs):
             raise ConversationMarkersUnavailable('Incomplete conversation batch')
-    return _project_snapshots(
-        uid, docs, client, budget, absent=absent, owner_history=owner_history, derivatives=derivatives
-    )
+    if not derivatives:
+        return _project_snapshots(uid, docs, client, budget, absent=absent, owner_history=owner_history)
+    # A sync redirect retains its own deleted flag. Verify both ends, including
+    # each hop's marker. A missing target cannot stand in for a released row.
+    from database.conversation_disclosure import withdrawn
+
+    redirects = {}
+    direct = []
+    for doc in docs:
+        row = doc.to_dict() or {} if doc.exists else {}
+        target = row.get('sync_merged_into')
+        if not target:
+            direct.append(doc)
+        elif (
+            isinstance(target, str)
+            and names_a_document(target)
+            and target not in seen
+            and row.get('owner_uid', uid) == uid
+            and row.get('id', doc.id) == doc.id
+            and not (
+                withdrawn(row)
+                or is_pre_pairing_quarantined(row)
+                or row.get('deleted_spans')
+                or row.get('send_blocked_spans')
+                or row.get('is_locked')
+                or row.get('v3_claims_transferred_to')
+            )
+        ):
+            redirects[doc.id] = target
+    views, reduced = _project_snapshots(uid, direct, client, budget, absent=absent, derivatives=True, locked=locked)
+    if redirects and len(seen) < 16:
+        targets = set(redirects.values())
+        targets -= deleted_ids(uid, targets, client=client, budget=budget)
+        target_locks = set() if locked is not None else None
+        survivors, partial = _chat_views(
+            uid, targets, client, budget, derivatives=True, locked=target_locks, seen=seen | frozenset(redirects)
+        )
+        for donor, target in redirects.items():
+            if target in survivors and target not in partial:
+                views[donor] = survivors[target]
+                if locked is not None and target_locks and target in target_locks:
+                    locked.add(donor)
+    return views, reduced
 
 
-def _project_snapshots(uid, docs, client, budget, *, absent=None, owner_history=False, public=False, derivatives=False):
+def _project_snapshots(
+    uid, docs, client, budget, *, absent=None, owner_history=False, public=False, derivatives=False, locked=None
+):
     search_disclosure = import_module('utils.conversations.search_disclosure')
     rows = []
     placeholders = {}
@@ -379,7 +429,10 @@ def _project_snapshots(uid, docs, client, budget, *, absent=None, owner_history=
         raw = search_disclosure.conversations.document_data_with_revision(doc)
         if not raw:
             continue
-        if raw.get('is_locked') or raw.get('recording'):
+        if derivatives and raw.get('is_locked') and locked is not None:
+            locked.add(doc.id)
+            raw['is_locked'] = False
+        if raw.get('is_locked') or (not derivatives and raw.get('recording')):
             if owner_history and search_disclosure.media_disclosure.is_visible(
                 uid, doc.id, raw, marked=False, anchors=anchors
             ):
@@ -393,12 +446,7 @@ def _project_snapshots(uid, docs, client, budget, *, absent=None, owner_history=
                 )
             continue
         if derivatives:
-            if (
-                raw.get('processing_deferred')
-                or raw.get('sync_merged_into')
-                or raw.get('v3_claims_transferred_to')
-                or raw.get('owner_uid', uid) != uid
-            ):
+            if raw.get('sync_merged_into') or raw.get('v3_claims_transferred_to') or raw.get('owner_uid', uid) != uid:
                 continue
             stored = raw.get('id')
             if stored and stored != doc.id:

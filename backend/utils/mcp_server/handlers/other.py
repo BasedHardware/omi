@@ -213,11 +213,11 @@ def get_people(
 ) -> Dict[str, Any]:
     people = list(users_db.get_people(uid))
 
-    # A single teaching receipt cannot authorize a list of unrelated older samples.
+    from database.generation_sources import clean_account
+
     def source(person):
         receipt = person.get('speech_sample_source')
-        samples = person.get('speech_sample_transcripts')
-        if isinstance(receipt, dict) and isinstance(samples, list) and len(samples) == 1:
+        if isinstance(receipt, dict):
             cid = receipt.get('conversation_id')
             if isinstance(cid, str) and cid and '/' not in cid:
                 return cid
@@ -226,9 +226,20 @@ def get_people(
     ids = {cid for person in people if (cid := source(person))}
     try:
         whole = recap_cards.whole_ids(uid, sorted(ids), lambda row: not row.get('is_locked'))
+        # Only the last sample has a receipt. Older quotes need an account-wide proof.
+        pooled = any(len(p.get('speech_sample_transcripts') or []) > 1 for p in people)
+        clean = pooled and clean_account(uid)
     except ConversationMarkersUnavailable as exc:
         raise ToolExecutionError('People temporarily unavailable.', code=-32009, http_status=503) from exc
-    return {"people": [clean_person(person, allow_sample=source(person) in whole) for person in people]}
+    result = []
+    for person in people:
+        samples = person.get('speech_sample_transcripts') or []
+        if len(samples) > 1 and not clean:
+            person = {**person, 'speech_sample_transcripts': samples[-1:]}
+        cid = source(person)
+        allow = cid in whole if cid else clean and len(samples) > 1 and not person.get('speech_sample_source')
+        result.append(clean_person(person, allow_sample=allow))
+    return {'people': result}
 
 
 def _required_person_id(arguments: Dict[str, Any]) -> str:

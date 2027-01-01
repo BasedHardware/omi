@@ -51,10 +51,22 @@ def visible_action_items(
     *,
     budget: ListReadBudget | None = None,
     include_evidence: bool = False,
+    owner: bool = False,
     client=None,
 ) -> list[dict[str, Any]]:
     """Check the source owner's live markers before projecting or copying task descriptions."""
+    # An unlinked paywall record still has to participate in mutation and
+    # share checks (402). Carry no description or other content beyond them.
     groups = [task_sources(row) for row in rows]
+    if not owner:
+        rows = [
+            (
+                {'id': row.get('id'), 'completed': row.get('completed', False), 'is_locked': True, 'description': ''}
+                if not group and row.get('is_locked')
+                else row
+            )
+            for row, group in zip(rows, groups)
+        ]
     invalid = {key for group in groups for key in group if not conversation_markers.valid_marker_id(key)}
     ids = [key for group in groups for key in group if key not in invalid]
     if not ids:
@@ -77,14 +89,36 @@ def visible_action_items(
         raise HTTPException(status_code=503, detail='Action items temporarily unavailable') from exc
     remaining = {key for group in groups[: len(rows)] for key in group} - invalid - removed
     try:
-        withheld = conversation_sources.withheld_sources(uid, remaining, client=client, budget=budget)
+        locked: set[str] = set()
+        options = {'locked': locked} if owner else {}
+        withheld = conversation_sources.withheld_sources(uid, remaining, client=client, budget=budget, **options)
     except conversation_markers.ConversationMarkersUnavailable as exc:
         raise HTTPException(status_code=503, detail='Action items temporarily unavailable') from exc
-    return [
-        row
-        for row, group in zip(rows, groups)
-        if invalid.isdisjoint(group) and withheld.isdisjoint(group) and task_visible(row, removed, merged)
-    ]
+    visible = []
+    for row, group in zip(rows, groups):
+        if not invalid.isdisjoint(group) or not task_visible(row, removed, merged):
+            continue
+        primary = row.get('conversation_id')
+        if primary in withheld or (not primary and not withheld.isdisjoint(group)):
+            continue
+        if group and not owner and row.get('is_locked'):
+            continue
+        hidden = withheld | locked | (removed if primary else set())
+        if not hidden.isdisjoint(group):
+            row = row.copy()
+            if primary in locked:
+                row['is_locked'] = True
+            if row.get('source_conversation_id') in hidden:
+                row.pop('source_conversation_id', None)
+            for field in ('provenance', 'evidence_refs'):
+                if isinstance(row.get(field), list):
+                    row[field] = [
+                        r
+                        for r in row[field]
+                        if not (isinstance(r, dict) and r.get('kind') == 'conversation' and r.get('id') in hidden)
+                    ]
+        visible.append(row)
+    return visible
 
 
 def task_visible(row, removed, merged):

@@ -21,6 +21,7 @@ from google.cloud.firestore_v1.base_query import FieldFilter
 
 from database import action_items, conversations, knowledge_graph, review_queries, review_store as store, users
 from database import conversation_markers, transcript_multipart
+from database import generation_sources
 from database.conversation_sources import memory_conversation_ids, visible_records
 from database.firestore_read_scope import request_read_budget
 from models.entity_pages import ConversationRef, EntityPage, Fact, FactSource, TaskRef
@@ -330,10 +331,12 @@ def _entity_page_conversation_page(uid: str) -> tuple[dict[str, dict], set[str]]
         if conversations.is_visible_conversation(conversation):
             result[snapshot.id] = conversation
     removed = conversation_markers.deleted_ids(uid, [key for cid in result for key in ids[cid]], client=store.client())
+    clean = len(result) >= 10 and generation_sources.clean_account(uid, client=store.client(), markers_checked=True)
     kept = {
         cid: conversation
         for cid, conversation in result.items()
-        if removed.isdisjoint(ids[cid]) and generation_disclosure.whole(uid, conversation, client=store.client())
+        if removed.isdisjoint(ids[cid])
+        and (clean or generation_disclosure.whole(uid, conversation, client=store.client()))
     }
     for cid in result.keys() - kept.keys():
         withheld |= ids[cid]

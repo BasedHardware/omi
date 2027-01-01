@@ -218,7 +218,6 @@ sys.modules["utils.apps"].get_available_apps = MagicMock(return_value=[])
 sys.modules["utils.notifications"].send_notification = MagicMock()
 sys.modules["utils.notifications"].send_notification_async = AsyncMock()
 sys.modules["utils.conversations.factory"].deserialize_conversations = MagicMock(return_value=[])
-sys.modules["utils.conversations.outgoing"].transcript_current = lambda *_: True
 sys.modules["utils.conversations.outgoing"].as_sent = lambda uid, conversation, **_: conversation
 sys.modules["utils.conversations.search"].keyword_search_conversation_ids = MagicMock(return_value=[])
 setattr(sys.modules["utils.conversations.search_disclosure"], "cards", MagicMock(return_value=[]))

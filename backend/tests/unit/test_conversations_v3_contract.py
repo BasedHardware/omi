@@ -1469,3 +1469,27 @@ def test_live_overview_is_only_the_encrypted_gist_for_current_words(monkeypatch,
     source['sync_content_revision'] = 1
     row['sync_content_revision'] = 2
     assert read()['structured'] == {'title': 'Launch'}
+
+
+@pytest.mark.parametrize(
+    'source,operation',
+    [
+        ("getattr(store, 'get_conversation')(uid, key)", 'get_conversation'),
+        ("getattr(db, 'collection')('conversations')", 'collection'),
+        ("db.document('users/{}/conversations/{}'.format(uid, key))", 'document_path'),
+        ("db.document('/'.join(['users', uid, 'conversations', key]))", 'document_path'),
+        ("from names import ROOT as path\ndb.collection(path)", 'collection'),
+        ("import names as aliases\ndb.collection_group(aliases.ROOT)", 'collection_group'),
+        ("coll = db.collection\ncoll('conversations')", 'collection'),
+        ("ref.collection('photos').stream()", 'photos'),
+        ("from database.conversation_sources import _chat_views as views\nviews(uid, ids)", '_chat_views'),
+    ],
+)
+def test_indirect_reader_inventory(tmp_path, source, operation):
+    guard = load_reader_guard()
+    root = tmp_path / 'backend'
+    root.mkdir()
+    (root / 'names.py').write_text("ROOT = 'conversations'")
+    (root / 'consumer.py').write_text(source)
+    assert [op for _, op, _ in guard.references(tmp_path)] == [operation]
+    assert guard.check({}, root=tmp_path) == 1
