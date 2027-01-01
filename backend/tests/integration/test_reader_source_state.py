@@ -617,7 +617,7 @@ def test_owner_list_checks_recordings_across_batches(world, api):
     assert {row['id'] for row in page.json()['action_items']} == expected
 
 
-def test_unreadable_deletion_evidence_only_withholds_dependent_memories(world):
+def test_unreadable_deletion_evidence_only_permits_partial_task_display(world):
     user = world.documents.parent
     user.collection('deleted_conversations').document('part').set({'deleted_at': DAY})
     synced = store(world, 'phone')
@@ -641,8 +641,9 @@ def test_unreadable_deletion_evidence_only_withholds_dependent_memories(world):
     safe = {'conversation_id': 'other'}
     rows = [safe, {'conversation_id': 'phone'}, dict(safe, evidence=[{'conversation_id': 'phone'}])]
     client = get_firestore_client()
-    with pytest.raises(ConversationMarkersUnavailable, match='Conversation sources unavailable'):
-        conversation_sources.visible_records(world.uid, rows, client=client)
-    budget = ListReadBudget.for_request(None, route='memories')
-    assert conversation_sources.visible_records(world.uid, rows, client=client, budget=budget) == [safe]
+    for budget in (None, ListReadBudget.for_request(None, route='memories')):
+        with pytest.raises(ConversationMarkersUnavailable, match='Conversation sources unavailable'):
+            conversation_sources.visible_records(world.uid, rows, client=client, budget=budget)
+    budget = ListReadBudget.for_request(None, route='action-items')
+    assert visible_action_items(world.uid, [safe, rows[1]], client=client, budget=budget, owner=True) == [safe]
     assert budget.truncated

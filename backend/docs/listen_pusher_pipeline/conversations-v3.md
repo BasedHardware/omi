@@ -24,7 +24,7 @@ Exports omit deleted spans, require claims for pending sources and set `export_c
 [Apps](changes/2026-12-24-app-reads-deleted-pieces.md), [MCP and the developer API](changes/2026-12-25-mcp-developer-deleted-pieces.md) read only retained intervals.
 A card's delete mark commits with `deleted_spans` on its recordings, or with `send_blocked_spans` while its erasure waits. [Rules](changes/2026-12-24-card-delete-one-commit.md).
 
-[Partial owner lists](changes/2027-01-01-unreadable-owner-sources.md) set `X-Omi-List-Truncated: true`.
+[Partial task lists](changes/2027-01-01-unreadable-owner-sources.md) set `X-Omi-List-Truncated: true`.
 
 ## Correcting an early title from the first notes
 

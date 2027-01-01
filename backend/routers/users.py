@@ -2242,13 +2242,13 @@ def get_daily_summaries(
     offset: int = Query(0, ge=0),
     uid: str = Depends(auth.get_current_user_uid),
     request: Request = None,
-    response: Response = None,
 ):
-    """Get list of daily summaries for the authenticated user.
+    """
+    Get list of daily summaries for the authenticated user.
     Returns summaries in reverse chronological order.
     """
     try:
-        summaries = read_daily_summary_page(uid, limit=limit, offset=offset, request=request, response=response)
+        summaries = read_daily_summary_page(uid, limit=limit, offset=offset, request=request)
         return {'summaries': refresh_recap_learning_refs(uid, summaries)}
     except DailySummaryUnavailable:
         raise HTTPException(status_code=503, detail='Daily recap data is temporarily unavailable') from None

@@ -1,6 +1,7 @@
 """Check explicit conversation references on bounded pages of derived records."""
 
 import json
+import logging
 from importlib import import_module
 import re
 from collections.abc import Mapping
@@ -17,6 +18,7 @@ from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted, bud
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 
 T = TypeVar('T')
+logger = logging.getLogger(__name__)
 
 # A stored tool call keeps its input and output as text that can be cut anywhere, so it cannot be parsed.
 _UUID = r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}'
@@ -592,8 +594,11 @@ def _project_snapshots(
             require_sources=derivatives,
         )
         if derivatives and unreadable:
-            # A reconciliation client deletes local tasks missing from a successful ID census.
-            if not _owner_list(budget) or budget.route == 'action-item-ids':
+            # Released clients replace cached memories and recaps on 200. Missing IDs delete tasks.
+            if not _owner_list(budget):
+                raise ConversationMarkersUnavailable('Conversation sources unavailable')
+            if budget.route != 'action-items':
+                logger.warning('conversation source verification reason=unreadable count=%d', len(unreadable))
                 raise ConversationMarkersUnavailable('Conversation sources unavailable')
             budget.mark_partial()
             record_fallback(
