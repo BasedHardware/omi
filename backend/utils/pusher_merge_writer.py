@@ -4,7 +4,7 @@ import logging
 from uuid import uuid4
 
 from database import listen_audio_writers
-from database._client import firestore_failure_reason
+from utils.other.firestore_contention import failure_fields
 from utils.executors import record_barrier_executor, run_blocking
 
 logger = logging.getLogger(__name__)
@@ -28,9 +28,9 @@ class PusherMergeWriter:
             )
         except Exception as error:
             logger.warning(
-                'event=pusher_audio_writer outcome=registration_uncertain type=%s reason=%s',
+                'event=pusher_audio_writer outcome=registration_uncertain type=%s %s',
                 type(error).__name__,
-                firestore_failure_reason(error),
+                failure_fields(error),
             )
             raise
         if not registered:
@@ -48,7 +48,7 @@ class PusherMergeWriter:
             await run_blocking(record_barrier_executor, listen_audio_writers.settle, self.uid, cid, token)
         except Exception as error:
             logger.warning(
-                'event=pusher_audio_writer outcome=settlement_uncertain type=%s reason=%s',
+                'event=pusher_audio_writer outcome=settlement_uncertain type=%s %s',
                 type(error).__name__,
-                firestore_failure_reason(error),
+                failure_fields(error),
             )

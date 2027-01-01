@@ -16,7 +16,7 @@ from config.audio_archive import admitted
 from config.audio_outbox import enabled as audio_outbox_enabled
 from config.audio_custody import framed_pack
 from config.batch_pipeline_projection_rebuild import enabled as projection_debt_enabled
-from database._client import firestore_failure_reason
+from utils.other.firestore_contention import failure_fields
 from database import conversation_merge_jobs, listen_audio_writers, record_projection_rebuild
 from utils.other.live_privacy_socket import SocketLease
 from utils.other.audio_frame_table import FRAME_SCHEMA, monotonic_frame_start
@@ -143,9 +143,9 @@ class LiveAudioArchive:
             # A fresh generation can carry its token in the ordinary create.
             # An ambiguous commit on the old generation must keep blocking merge.
             logger.warning(
-                'event=listen_audio_writer outcome=registration_uncertain type=%s reason=%s',
+                'event=listen_audio_writer outcome=registration_uncertain type=%s %s',
                 type(error).__name__,
-                firestore_failure_reason(error),
+                failure_fields(error),
             )
             record_fallback(
                 component='other',
@@ -189,9 +189,9 @@ class LiveAudioArchive:
                     )
             except Exception as error:
                 logger.warning(
-                    'event=listen_audio_writer outcome=settlement_uncertain type=%s reason=%s',
+                    'event=listen_audio_writer outcome=settlement_uncertain type=%s %s',
                     type(error).__name__,
-                    firestore_failure_reason(error),
+                    failure_fields(error),
                 )
 
         # The hold registry owns this task. Generic shutdown cancels background work

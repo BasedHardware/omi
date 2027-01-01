@@ -493,7 +493,7 @@ def test_pending_route_alone_blocks_even_after_regional_rollback(recording, monk
 
 
 @pytest.mark.asyncio
-async def test_uncertain_resume_uses_new_recording_and_leaves_old_token(recording, monkeypatch):
+async def test_uncertain_resume_uses_new_recording_and_leaves_old_token(recording, monkeypatch, caplog):
     def ambiguous(uid, cid, token):
         recording.source.update(writers.initial(token))
         raise ServiceUnavailable('commit response lost')
@@ -501,6 +501,8 @@ async def test_uncertain_resume_uses_new_recording_and_leaves_old_token(recordin
     monkeypatch.setattr(writers, 'register', ambiguous)
     archive = LiveAudioArchive(host())
     assert not await archive.resume_writer(CID)
+    assert 'registration_uncertain type=ServiceUnavailable reason=unavailable document=none' in caplog.text
+    assert 'commit response lost' not in caplog.text
     archive.seed_writer(recording.rows[recording.ref.parent.document('other').path])
     await speak(archive, 0, 1, 'other')
     await archive.leave()
