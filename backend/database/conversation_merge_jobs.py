@@ -87,6 +87,47 @@ def merged_away(uid: str, conversation_id: str, *, firestore_client: Any = None)
     return merged and not tombstone.get(timeout=10).exists
 
 
+MERGE_COPIES = 'sync_bridge_copy_versions'
+_COPY_FIELDS = [
+    'deleted',
+    'sync_merged_into',
+    'sync_content_revision',
+    'sync_bridge_cleaned_revision',
+    'sync_bridge_audio_target',
+]
+
+
+def bridge_copy_versions(conversations, transaction, sources, retained) -> dict[str, dict[str, datetime]] | None:
+    """Pin every bridge copy before manual merge and check it again before source cleanup."""
+    copies: dict[str, dict[str, datetime]] = {}
+    for cid, source in sources.items():
+        if cid in retained:
+            # WAL publication validates and moves this entire lineage instead of erasing it.
+            continue
+        try:
+            donors = conversation_tombstones.source_list(source.get('sync_merged_from'))
+        except conversation_tombstones.ConversationDeleteTargetChanged:
+            return None
+        for donor_id in dict.fromkeys(donors):
+            snapshot = conversations.document(donor_id).get(transaction=transaction, field_paths=_COPY_FIELDS)
+            donor = snapshot.to_dict() or {}
+            revision = donor.get('sync_content_revision')
+            if (
+                not donor.get('deleted')
+                or not donor.get('sync_merged_into')
+                or type(revision) is not int
+                or revision <= 0
+                or type(donor.get('sync_bridge_cleaned_revision')) is not int
+                or donor['sync_bridge_cleaned_revision'] != revision
+                or donor.get('sync_bridge_audio_target') != cid
+                or snapshot.update_time is None
+            ):
+                return None
+            # A late append can clear and restore the same target at the same content revision.
+            copies.setdefault(cid, {})[donor_id] = snapshot.update_time
+    return copies
+
+
 def recordings_intact(owner, transaction, rows, expected_claims=None):
     """Bind the backing documents and their markers to the same commit as admission or transfer."""
     recordings = {}
@@ -167,6 +208,9 @@ def admit(uid: str, conversation_ids: list[str], reprocess: bool, *, firestore_c
         if not recordings_intact(refs[0].parent.parent, transaction, inputs):
             return None
         retained = plan_retention(inputs)
+        bridge_copies = bridge_copy_versions(refs[0].parent, transaction, inputs, retained)
+        if bridge_copies is None:
+            return None
         now = _now()
         job: dict[str, Any] = dict(
             kind=KIND,
@@ -189,6 +233,8 @@ def admit(uid: str, conversation_ids: list[str], reprocess: bool, *, firestore_c
             job[writers.REVISIONS] = {ref.id: row.get(writers.REVISION, 0) for ref, row in zip(refs, rows)}
         if retained:
             job[MERGE_PLAN_FIELD] = retained
+        if bridge_copies:
+            job[MERGE_COPIES] = bridge_copies
         stage_queue_rows(transaction, 'conversation_finalization', 'in')
         transaction.create(job_ref, job)
         for ref in refs:

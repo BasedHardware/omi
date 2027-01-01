@@ -20,6 +20,7 @@ from database import (
     raw_live_route_writes,
     raw_live_routes,
     record_audio,
+    sync_bridges,
 )
 from database import conversation_merge_jobs as jobs, listen_audio_writers as writers, recording_sessions
 from database.conversation_merge_policy import UploadPending
@@ -43,10 +44,12 @@ from tests.unit.test_live_audio_hold import (
     until,
 )  # noqa: F401
 from tests.unit.fixtures.listen_merge_routes import CID, UID, route, world as world
+from tests.unit.test_audio_custody_frames import frame
 from utils.executors import drain_background_tasks, start_background_task
-from utils.conversations import merge_conversations, merge_conversations_job as coordinator
+from utils.conversations import merge_conversations, merge_conversations_job as coordinator, smart_merge
 from utils.pusher_merge_writer import PusherMergeWriter
-from utils.other import live_audio_hold, storage
+from utils.other import audio_outbox, live_audio_hold, storage
+from utils.sync import bridge
 from utils.other.live_audio_archive import LiveAudioArchive
 from utils.transcribe_decisions import ConversationLifecycleAction
 
@@ -114,6 +117,118 @@ def recording(world, monkeypatch, drain):
 
     world.admit = admit
     return world
+
+
+@pytest.mark.parametrize('regional', [False, True])
+@pytest.mark.parametrize('smart', [False, True], ids=['sync-late', 'smart'])
+def test_manual_merge_waits_for_bridge_audio(recording, attempt, monkeypatch, drain, regional, smart):
+    drain({})
+    monkeypatch.setenv('AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT', '100' if regional else '0')
+    monkeypatch.setattr(sync_bridges, 'get_firestore_client', lambda: recording.db)
+    monkeypatch.setattr(merge_conversations, 'owner_storage_write_gate', storage.owner_storage_write_gate)
+    monkeypatch.setattr(merge_conversations.conversations_db, 'rebuild_playback_list', lambda *a, **kw: [])
+    monkeypatch.setattr(smart_merge, 'transfer_donor', lambda *a: None)
+    monkeypatch.setattr(smart_merge, 'retract_sync_bridge_source', lambda *a: None)
+
+    def read(uid, cid, **kwargs):
+        return recording.ref.parent.document(cid).get().to_dict()
+
+    monkeypatch.setattr(merge_conversations.conversations_db, 'get_conversation', read)
+    monkeypatch.setattr(merge_conversations.conversations_db, 'get_conversation_raw_snapshot', read)
+    recording.source.update(status='completed', private_cloud_sync_enabled=True, sync_merged_from=['settled', 'donor'])
+    donor = recording.ref.parent.document('donor')
+    # Late sync invalidates the old receipt. Smart merge has never issued one.
+    prior = {} if smart else dict(sync_bridge_cleaned_revision=2, sync_bridge_audio_target=CID)
+    donor.create(dict(id='donor', deleted=True, sync_merged_into=CID, sync_content_revision=2, **prior))
+    # A second donor has already finished. Its receipt cannot stand in for the paused one.
+    recording.ref.parent.document('settled').create(
+        dict(
+            deleted=True,
+            sync_merged_into=CID,
+            sync_content_revision=1,
+            sync_bridge_cleaned_revision=1,
+            sync_bridge_audio_target=CID,
+        )
+    )
+    pcm = b'\x02\x00' * 16000
+    receipt = audio_outbox.commit_pcm_window(UID, pcm, 'donor', 1001.0, 16000, 'root', 0, [frame(pcm, 1001.0)])
+    bucket = recording.regional if regional else recording.private
+    assert receipt.bucket == bucket.name
+    original = b'\x01\x00' * 16000
+    audio_outbox.commit_pcm_window(UID, original, CID, 1000.0, 16000, 'root', 0, [frame(original, 1000.0)])
+    listing = merge_conversations.list_audio_chunks
+
+    def pause_after_listing(uid, cid, **kwargs):
+        chunks = listing(uid, cid, **kwargs)
+        if cid == 'donor':
+            assert chunks and donor.get().to_dict().get('sync_bridge_audio_target') is None
+            # Run the competing transaction after real donor discovery, before its first projection.
+            assert recording.admit() is None
+            assert all('merge_job_id' not in read(uid, source) for source in SOURCES)
+            assert bucket.blob(receipt.path).data
+        return chunks
+
+    with monkeypatch.context() as patch:
+        patch.setattr(merge_conversations, 'list_audio_chunks', pause_after_listing)
+        if smart:
+            smart_merge._cleanup_donor(UID, 'donor', donor.get().to_dict(), CID)
+        else:
+            assert bridge.finish_sync_bridges(UID, CID, audio_source_id='donor') == CID
+    assert donor.get().to_dict()['sync_bridge_audio_target'] == CID
+    recording.expected_pcm = original + pcm
+    assert attempt(jobs.admit(UID, SOURCES, False)) == 'merged'
+
+
+@pytest.mark.parametrize('change', [None, {'sync_bridge_cleaned_revision': 1}, {'sync_bridge_audio_target': CID}])
+def test_bridge_requires_current_copy_on_each_source(recording, change):
+    recording.rows[recording.ref.parent.document('other').path].update(
+        private_cloud_sync_enabled=True, sync_merged_from=['donor']
+    )
+    if change is not None:
+        recording.ref.parent.document('donor').create(
+            dict(
+                deleted=True,
+                sync_merged_into='other',
+                sync_content_revision=2,
+                sync_bridge_cleaned_revision=2,
+                sync_bridge_audio_target='other',
+            )
+            | change
+        )
+    assert recording.admit() is None
+
+
+def test_late_bridge_recopy_after_listing_rolls_back_merge(recording, attempt, monkeypatch):
+    recording.source.update(private_cloud_sync_enabled=True, sync_merged_from=['donor'])
+    recording.ref.parent.document('donor').create(
+        dict(
+            deleted=True,
+            sync_merged_into=CID,
+            sync_content_revision=2,
+            sync_bridge_cleaned_revision=2,
+            sync_bridge_audio_target=CID,
+        )
+    )
+    job = recording.admit()
+    completed = []
+
+    def recopy(uid, target):
+        assert CID in recording.listed
+        for destination in (None, CID):
+            assert sync_bridges.mark_sync_bridge_cleaned(uid, 'donor', 2, destination, firestore_client=recording.db)
+        completed.append(target)
+
+    monkeypatch.setattr(merge_conversations.lifecycle_service, 'complete', recopy)
+    monkeypatch.setattr(coordinator.legal_holds, 'destructive_operation_gate', lambda *a, **kw: nullcontext())
+    monkeypatch.setattr(
+        merge_conversations,
+        'cleanup_failed_merge_target',
+        lambda uid, target, *a, **kw: recording.rows.pop(recording.ref.parent.document(target).path),
+    )
+    assert attempt(job) == 'stopped'
+    assert completed == [job['merge_target_id']]
+    assert not recording.ref.parent.document(job['merge_target_id']).get().exists
+    assert all(recording.ref.parent.document(cid).get().to_dict()['status'] == 'completed' for cid in SOURCES)
 
 
 @pytest.mark.parametrize('fault', ['gate', 'private', 'regional', 'regional_old'])

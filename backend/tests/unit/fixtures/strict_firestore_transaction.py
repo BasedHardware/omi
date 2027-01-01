@@ -589,6 +589,13 @@ class StrictFirestoreDocument:
                 ],
                 # session_audio_purge_jobs.split_sources: the same, and what earlier merges passed on.
                 ['deleted', 'sync_merged_into', 'unresolved_source_ids'],
+                [
+                    'deleted',
+                    'sync_merged_into',
+                    'sync_content_revision',
+                    'sync_bridge_cleaned_revision',
+                    'sync_bridge_audio_target',
+                ],
                 # merged_sources.claim: where a listed merge source now belongs, and which recordings' use it proves.
                 [
                     'claims',
@@ -622,6 +629,10 @@ class StrictFirestoreDocument:
             data = _field_mask(data, field_paths)
         snapshot = StrictFirestoreSnapshot(data)
         snapshot.reference = self
+        if data is not None and field_paths and 'sync_bridge_audio_target' in field_paths:
+            # Bridge checkpoints can clear and restore identical data between two reads.
+            updates = sum(path == self.path for tx in self._database.transactions for path, _ in tx.updates)
+            snapshot.update_time = datetime(2026, 1, 1, tzinfo=timezone.utc) + timedelta(microseconds=updates)
         return snapshot
 
     def create(self, data: dict[str, Any]) -> None:

@@ -144,6 +144,12 @@ def transfer(
             raise store.ReviewConflict('Merge recording changed')
         if sorted(placed) != list(range(len(segments))):
             raise store.ReviewConflict('Merged speech shape changed')
+        if merge_job_id is not None:
+            copies = conversation_merge_jobs.bridge_copy_versions(
+                owner.collection('conversations'), tx, source_rows, retention_plan
+            )
+            if copies is None or copies != job.get(conversation_merge_jobs.MERGE_COPIES, {}):
+                raise store.ReviewConflict('Bridge audio changed during merge')
         retained_updates = publication(tx, owner, source_rows, destination_id, raw_target, retention_plan)
         # The clean-up removes each source's row and its list, so the merged row takes over what they cannot place. A
         # merge that fails before this commit leaves the sources their lists, and one that fails after it goes on.
