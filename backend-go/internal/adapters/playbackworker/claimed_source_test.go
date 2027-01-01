@@ -231,3 +231,19 @@ func TestOrdinaryMarkerRevokesLoadedSnapshot(t *testing.T) {
 		t.Fatal("ordinary marker must invalidate a loaded artifact", err)
 	}
 }
+
+func TestMixedDeferredTasksSkipUnusedGrant(t *testing.T) {
+	row := doc{"v3_recording_ids": []any{"r"}, "external_data": doc{"merge_metadata": doc{"source_details": []any{doc{"speech": "ordinary"}}}}}
+	s := store{Config{OrdinaryAudio: func(docstore.TenantReadTx, string, doc) [][2]time.Time {
+		t.Fatal("unexpected disclosure read for a task that loaded no pieces")
+		return nil
+	}}}
+	for _, version := range []int{2, 1} {
+		if version == 1 {
+			row["recording_pieces"] = []any{}
+		}
+		if got := s.ordinary(t.Context(), nil, job{Version: version}, row); got != nil {
+			t.Fatal(got)
+		}
+	}
+}

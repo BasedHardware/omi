@@ -464,6 +464,9 @@ func (s *Store) discloseOwner(tx docstore.TenantReadTx, budget *viewBudget, owne
 	var err error
 	if row.mixedFields != nil {
 		cards := disclosure.New(speechReader{tx, budget, pageMarkers{}}, owner).WithClaimedSources()
+		if row.hasMalformedEnhancedTranscript() {
+			return mixedMetadata(cards, row, version)
+		}
 		var view readmodel.Row
 		row, view, err = s.mixedStored(cards, owner, row.mixedFields, row)
 		if err != nil {

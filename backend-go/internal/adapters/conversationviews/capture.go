@@ -226,9 +226,6 @@ func (s *Store) listPage(ctx context.Context, call apix.Call, f conversations.Fi
 		if result, mode, err = s.fillUnmarked(ctx, tx, req, mode, &b, &loader); err != nil {
 			return err
 		}
-		if result.Rows, err = s.mixedHome(tx, owner, result.Rows, &b); err != nil {
-			return classify(err)
-		}
 		filled = true
 		admissions, err = s.listAdmissions(tx, result.Rows, &b, &result.Truncated, now)
 		return err

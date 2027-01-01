@@ -263,7 +263,7 @@ func (s store) check(ctx context.Context, c apix.Call, b *build, update doc) err
 }
 
 func (s store) ordinary(ctx context.Context, tx *docstore.Tx, j job, row doc) [][2]time.Time {
-	if s.OrdinaryAudio == nil || !pb.Mixed(row) {
+	if j.Version != 2 || row["recording_pieces"] == nil || s.OrdinaryAudio == nil || !pb.Mixed(row) {
 		return nil
 	}
 	return s.OrdinaryAudio(tx.TenantReader(ctx), j.UID, row)

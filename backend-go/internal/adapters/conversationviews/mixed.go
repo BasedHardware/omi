@@ -3,6 +3,7 @@ package conversationviews
 import (
 	"errors"
 	"maps"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/disclosure"
@@ -10,27 +11,44 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
-// Home prepares full rows, including multipart transcripts, before this
-// checkpoint. Only the checked rows can leave the read transaction.
-func (s *Store) mixedHome(tx docstore.TenantReadTx, uid string, rows []readmodel.Row, b *readmodel.Budget) ([]readmodel.Row, error) {
-	budget := &viewBudget{Budget: *b, clk: s.list.clk}
-	defer func() { *b = budget.Budget }()
+// A refill reuses the same snapshot, origin cache and owner hold. The
+// rejected rows must be hidden during the scan that mints the cursor.
+type homeDisclosure struct {
+	cards    *disclosure.Cards
+	budget   *viewBudget
+	rejected map[string]bool
+}
+
+func (s *Store) homeDisclosure(tx docstore.TenantReadTx, uid string) *homeDisclosure {
+	budget := &viewBudget{clk: s.list.clk}
 	cards := disclosure.OwnerPage(speechReader{tx, budget, pageMarkers{}}, uid).WithClaimedSources()
-	if err := cards.PrepareMixed(rows); err != nil {
-		return nil, err
+	return &homeDisclosure{cards, budget, map[string]bool{}}
+}
+
+func (h *homeDisclosure) project(rows []readmodel.Row, b *readmodel.Budget) (bool, error) {
+	h.budget.Budget = *b
+	defer func() { *b = h.budget.Budget }()
+	if err := h.cards.PrepareMixed(rows); err != nil {
+		return false, err
 	}
-	out := rows[:0]
-	for _, row := range rows {
-		shown, err := mixedView(cards, row)
+	refill := false
+	for i, row := range rows {
+		view, err := mixedView(h.cards, row)
 		if errors.Is(err, ErrMissing) {
+			id, ok := row["id"].(string)
+			if !ok || id == "" || h.rejected[id] {
+				return false, disclosure.ErrUnread
+			}
+			h.rejected[id] = true
+			refill = true
 			continue
 		}
 		if err != nil {
-			return nil, err
+			return false, err
 		}
-		out = append(out, shown)
+		rows[i] = view
 	}
-	return out, nil
+	return refill, nil
 }
 
 func mixedView(cards *disclosure.Cards, row readmodel.Row) (readmodel.Row, error) {
@@ -105,4 +123,21 @@ func (s *Store) listTranscript(st *readmodel.Stored, owner string, capture bool,
 	st.Fields = fields
 	s.list.metrics.captureRanges(result)
 	return t, nil
+}
+
+// Keep the owner's metadata fallback on a malformed sealed transcript. No
+// note, attachment or title may describe speech that could not be verified.
+func mixedMetadata(cards *disclosure.Cards, row storedDetail, version time.Time) (storedDetail, time.Time, error) {
+	allowed, err := cards.Allowed(row.mixedFields)
+	if err != nil {
+		return storedDetail{}, time.Time{}, err
+	}
+	if !allowed {
+		return storedDetail{}, time.Time{}, ErrMissing
+	}
+	if !cards.PreviewAllowed(row.mixedFields) {
+		row.Structured, row.UserTitle = &storedNote{}, ""
+		row.HasPhotos, row.InlinePhotos = false, nil
+	}
+	return row, version, nil
 }
