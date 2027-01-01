@@ -40,6 +40,7 @@ from scripts.diff_prod_adapter import (
     SCHEDULED_FLOOR_RULE_AUTO,
     SCHEDULED_FLOOR_RULE_CLAIMABLE,
     SCHEDULED_FLOOR_RULE_STATIC,
+    SCHEDULED_FLOOR_RULE_STATIC_WORKER_PRESENT,
     compare,
     expected_config,
     hpa_adapter_metric_names,
@@ -947,15 +948,37 @@ def test_scheduled_floor_upgrade_rejects_drift_and_rollback_keeps_consumed_rule(
     assert any('live HPAs consume' in error for error in rollback_errors(target, live, deployment, apiservices, hpas))
 
 
-def test_auto_floor_upgrade_accepts_both_live_forms_and_rolls_back_to_the_static_rule():
-    """The live rule is #29349's static form until the upgrade; both pass the gate, and the
+def test_auto_floor_upgrade_accepts_both_live_forms_and_rolls_back_to_the_static_rule(monkeypatch):
+    """The live rule is #29349's static form until the upgrade; all pinned forms pass the gate,
+    re-enabling SCHEDULED_FLOOR_RULE_AUTO accepts the held static worker_present rule, and the
     prior revision stays a valid rollback while the HPA reads the metric."""
+    from scripts import diff_prod_adapter
+
     name = SCHEDULED_FLOOR_RULE['name']['as']
     assert SCHEDULED_FLOOR_RULE != SCHEDULED_FLOOR_RULE_STATIC
-    for live_rule in (SCHEDULED_FLOOR_RULE_STATIC, SCHEDULED_FLOOR_RULE_CLAIMABLE, SCHEDULED_FLOOR_RULE):
+    for live_rule in (
+        SCHEDULED_FLOOR_RULE_STATIC,
+        SCHEDULED_FLOOR_RULE_CLAIMABLE,
+        SCHEDULED_FLOOR_RULE_STATIC_WORKER_PRESENT,
+        SCHEDULED_FLOOR_RULE_AUTO,
+    ):
         live = _live_config()
         live['externalRules'].append(copy.deepcopy(live_rule))
         assert normalized_config(_values_config()) == expected_config(live)
+
+    # Re-enabling auto-floor after SCA-5987's hold accepts both the held static
+    # worker_present rule and an already-active auto-floor live rule.
+    monkeypatch.setattr(diff_prod_adapter, 'SCHEDULED_FLOOR_RULE', SCHEDULED_FLOOR_RULE_AUTO)
+    auto_expected = _values_config()
+    for rule in auto_expected['externalRules']:
+        if rule['name']['as'] == name:
+            rule.update(copy.deepcopy(SCHEDULED_FLOOR_RULE_AUTO))
+    for live_rule in (SCHEDULED_FLOOR_RULE_STATIC_WORKER_PRESENT, SCHEDULED_FLOOR_RULE_AUTO):
+        live = _live_config()
+        live['externalRules'].append(copy.deepcopy(live_rule))
+        assert normalized_config(auto_expected) == expected_config(live)
+    monkeypatch.undo()
+
     target, live, deployment, apiservices = _rollback_target_without(name)
     for config_map, rule in (
         (target[0], SCHEDULED_FLOOR_RULE_STATIC),

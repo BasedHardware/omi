@@ -346,7 +346,7 @@ SCHEDULED_FLOOR_RULE_AUTO: dict[str, Any] = {
 }
 # Active target while SCA-5987 holds the auto-floor cutover until 2027-01-06T13:00Z:
 # worker_present fleet identity (SCA-7495) with the live 10 / 6 static schedule.
-SCHEDULED_FLOOR_RULE: dict[str, Any] = {
+SCHEDULED_FLOOR_RULE_STATIC_WORKER_PRESENT: dict[str, Any] = {
     **SCHEDULED_FLOOR_RULE_STATIC,
     'seriesQuery': 'omi_batch_pipeline_worker_present{namespace!="",worker_release!=""}',
     'name': {**SCHEDULED_FLOOR_RULE_STATIC['name'], 'matches': '^omi_batch_pipeline_worker_present$'},
@@ -354,6 +354,13 @@ SCHEDULED_FLOOR_RULE: dict[str, Any] = {
         'omi_batch_pipeline_claimable_refreshed_at_seconds', 'omi_batch_pipeline_worker_present'
     ),
 }
+SCHEDULED_FLOOR_RULE: dict[str, Any] = SCHEDULED_FLOOR_RULE_STATIC_WORKER_PRESENT
+SCHEDULED_FLOOR_LIVE_FORMS: tuple[dict[str, Any], ...] = (
+    SCHEDULED_FLOOR_RULE_STATIC,
+    SCHEDULED_FLOOR_RULE_CLAIMABLE,
+    SCHEDULED_FLOOR_RULE_STATIC_WORKER_PRESENT,
+    SCHEDULED_FLOOR_RULE_AUTO,
+)
 # SCA-11819: inputs of the Cohere worker HPA, pinned additions no other HPA reads.
 COHERE_RULES: list[dict[str, Any]] = [
     {
@@ -451,7 +458,7 @@ def expected_config(live):
     floor = [r for r in expected['externalRules'] if r['name']['as'] == SCHEDULED_FLOOR_RULE['name']['as']]
     if not floor:
         expected['externalRules'].append(copy.deepcopy(SCHEDULED_FLOOR_RULE))
-    elif floor in ([SCHEDULED_FLOOR_RULE_STATIC], [SCHEDULED_FLOOR_RULE_CLAIMABLE]):
+    elif len(floor) == 1 and floor[0] in SCHEDULED_FLOOR_LIVE_FORMS:
         floor[0].update(copy.deepcopy(SCHEDULED_FLOOR_RULE))
     elif floor != [SCHEDULED_FLOOR_RULE]:
         raise ValueError('Unexpected live scheduled floor rule: reconcile and review first')
