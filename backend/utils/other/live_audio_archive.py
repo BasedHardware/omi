@@ -940,6 +940,16 @@ class LiveAudioArchive:
             if frames:
                 yield window.model_copy(update={'frames': frames}).to_json()
 
+    def _confirm_original(self, conversation_id, channel, frames) -> None:
+        """Tell pusher this original is stored; optional, so it never affects the commit."""
+        session = getattr(self.host, 'pusher_audio_session', None)
+        if channel != 0 or not conversation_id or getattr(self.host, 'is_multi_channel', False) or session is None:
+            return
+        try:
+            session.confirm_original(conversation_id, frames, self.host.request.sample_rate)
+        except Exception as error:
+            logger.warning('event=original_confirmation outcome=skipped exception_type=%s', type(error).__name__)
+
     async def _payload(self, pack: CapturePack, channel: int) -> tuple[bytes, dict]:
         # Encoding can choose another container under load. A held pack must keep its first
         # bytes and manifest, or a retry would store the same audio under a second name.
@@ -1045,6 +1055,7 @@ class LiveAudioArchive:
                     await run_blocking(db_executor, record_projection_rebuild.mark_due, request.uid, cid)
                 if observed is not None and self._unmarked.get(cid) is observed:
                     del self._unmarked[cid]
+            self._confirm_original(pack.conversation_id, channel, frames)
             if getattr(self.host, 'server_batch_only', False) is True and pack.conversation_id:
                 # Zero-sample originals are retained above, but their arrival
                 # clocks cannot expand or shrink the decoded-audio obligation.

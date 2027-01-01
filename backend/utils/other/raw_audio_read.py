@@ -11,7 +11,8 @@ from datetime import datetime
 from google.api_core.exceptions import NotFound, PreconditionFailed
 from config.record_wal_storage import canonical_regional_bucket, raw_live_regional_bucket
 from database.raw_live_routes import receipt_for_path
-from utils.other.raw_live_source import receipt_bucket, regional_reads
+from utils.other.raw_live_bucket import receipt_bucket
+from utils.other.raw_live_source import regional_reads
 from database.audio_timeline import chunk_span, span_valid
 
 from utils import encryption
@@ -44,7 +45,11 @@ from utils.other.audio_raw_read_metrics import (
     log_failure,
     exclude,
 )
-from config.refactor_modes import inventory_manifest_body_cache_enabled, raw_live_gapped_packs_enabled
+from config.refactor_modes import (
+    inventory_manifest_body_cache_enabled,
+    raw_live_gapped_packs_enabled,
+    raw_pack_fragment_cut_enabled,
+)
 from config.record_drain import RAW_CAPTURE_NO_MANIFEST, UNCOVERED_RAW_INVALID
 
 # A ``skipped`` reason: readable raw audio left out only because other audio has the same time.
@@ -149,7 +154,7 @@ def list_packs(
         )
     )
 
-    def project(source_bucket, blob, receipt):
+    def project(source_bucket, blob, receipt, listed_manifests=None):
         nonlocal manifests
         metadata = blob.metadata or {}
 
@@ -222,7 +227,13 @@ def list_packs(
             if receipt is not None:
                 source['bucket'] = source_bucket.name
                 frames, rate = receipt_frames(
-                    source_bucket, uid, receipt, deadline=deadline, memo=memo, unframed=not framed
+                    source_bucket,
+                    uid,
+                    receipt,
+                    deadline=deadline,
+                    memo=memo,
+                    unframed=not framed,
+                    manifests=listed_manifests,
                 )
                 return entries(frames, rate, source, allow_empty=not framed)
             elif framed:
@@ -304,7 +315,9 @@ def list_packs(
 
     # Playback maps only strict, fresh reads with no shared memo or diagnostics.
     # Reduce in route order to preserve tie-breaking for identical timestamps.
-    reads = regional_reads(bucket, uid, conversation_id, deadline=deadline, timeout=timeout, limit=max_count - count)
+    reads = regional_reads(
+        bucket, uid, conversation_id, deadline=deadline, timeout=timeout, limit=max_count - count, recover=strict_cache
+    )
     for items in regional_map(project_receipt, reads):
         io_timeout(deadline)
         extend(items)
@@ -746,6 +759,18 @@ def uncovered_raw_packs(packs: list[dict], chunks: list[dict]) -> list[dict]:
     return sorted(result, key=lambda item: item['timestamp'])
 
 
+def continuous_fragment(chunk: dict, available: int, sample_rate: int = 16000) -> tuple[int, int]:
+    """Sample offset and count that a listing kept of a pack without a frame table."""
+    span = chunk['span']
+    offset = round((chunk['timestamp'] - chunk['raw_source_start']) * sample_rate)
+    count = round(span['samples'] * sample_rate / span['sample_rate'])
+    # Upsampling ends a pack one sample before its wall span, which _decode_pack
+    # admits, so a cut that reaches the end of that pack ends there too.
+    if offset + count == available + 1 and raw_pack_fragment_cut_enabled():
+        count -= 1
+    return offset, count
+
+
 def select_raw_pcm(pcm: bytes, chunk: dict, sample_rate: int) -> bytes:
     """A listing fragment selects exact samples from the unchanged source pack."""
     if 'raw_source_start' not in chunk and 'raw_offset_samples' not in chunk:
@@ -761,13 +786,12 @@ def select_raw_pcm(pcm: bytes, chunk: dict, sample_rate: int) -> bytes:
         if len(selected) != (end - start) * 2:
             raise ValueError('raw playback fragment has incomplete sample coverage')
         return selected
-    offset = (
-        round(chunk['raw_offset_samples'] * sample_rate / 16000)
-        if 'raw_offset_samples' in chunk
-        else round((chunk['timestamp'] - chunk['raw_source_start']) * sample_rate)
-    ) * 2
-    count = round(span['samples'] * sample_rate / span['sample_rate']) * 2
-    selected = pcm[offset : offset + count]
-    if len(selected) != count:
+    if 'raw_offset_samples' in chunk:
+        offset = round(chunk['raw_offset_samples'] * sample_rate / 16000)
+        count = round(span['samples'] * sample_rate / span['sample_rate'])
+    else:
+        offset, count = continuous_fragment(chunk, len(pcm) // 2, sample_rate)
+    selected = pcm[offset * 2 : (offset + count) * 2]
+    if len(selected) != count * 2:
         raise ValueError('raw playback fragment has incomplete sample coverage')
     return selected

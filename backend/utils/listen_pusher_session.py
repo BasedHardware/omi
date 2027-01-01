@@ -24,6 +24,7 @@ from utils.metrics import (
     PUSHER_CIRCUIT_BREAKER_REJECTIONS,
     PUSHER_SESSION_DEGRADED,
 )
+from utils.other.single_pcm_copy import confirmation_payload
 from utils.other.storage import reconcile_audio_chunk_prefix
 from utils.observability.fallback import record_fallback
 from utils.pusher import PusherCircuitBreakerOpen, connect_to_trigger_pusher
@@ -32,6 +33,7 @@ from utils.pusher_protocol import (
     AUDIO_TIMELINE_PROTOCOL,
     PUSHER_AUDIO_TIMELINE_ACK_OPCODE,
 )
+from config.audio_custody import single_pcm_copy
 from config.audio_outbox import enabled as audio_outbox_enabled
 from config.pusher_record import close_notify_enabled
 from utils.pusher_protocol import PUSHER_RECORD_CLOSE_ACK_OPCODE
@@ -226,6 +228,10 @@ class ListenPusherSession:
         # silently downgraded and never used to terminate the recording.
         self.audio_timeline_active = False
         self.audio_timeline_suspended = False
+        # Committed-original spans awaiting the next flush. Losing one only
+        # sends pusher's window down its own custody path.
+        self.confirms_originals = False
+        self.original_confirmations: Deque[bytes] = deque(maxlen=16)
         self.record_close_supported = False
         self.record_close_abort_supported = False
         self.record_close_unsupported_socket: object = None
@@ -673,8 +679,31 @@ class ListenPusherSession:
             log=logger,
         )
 
+    def confirm_original(self, conversation_id: str, frames: List[Dict[str, Any]], sample_rate: int) -> None:
+        """Queue the spans of one committed original for a pusher that was told to expect them."""
+        if self.confirms_originals:
+            payload = confirmation_payload(conversation_id, frames, sample_rate)
+            if payload is not None:
+                self.original_confirmations.append(payload)
+
+    async def _send_original_confirmations(self) -> None:
+        """Carried in the heartbeat payload, which every pusher without this feature ignores."""
+        socket = self.pusher_ws
+        while self.pusher_connected and socket is not None and self.original_confirmations:
+            try:
+                await socket.send(struct.pack('<I', 100) + self.original_confirmations[0])
+            except ConnectionClosed:
+                if self.pusher_ws is socket:
+                    self._mark_disconnected()
+                return
+            except Exception as e:
+                logger.error(f"Pusher original confirmation send failed: {e} {self.uid} {self.session_id}")
+                return
+            self.original_confirmations.popleft()
+
     async def _audio_bytes_flush(self, *, lock_held: bool = False):
         async with nullcontext() if lock_held else self.audio_flush_lock:
+            await self._send_original_confirmations()
             # Relay delivery never waits for storage. The raw archive retains
             # the original bytes; only its window checkpoint releases WAL.
             current_conversation_id = self.deps.get_current_conversation_id()
@@ -893,7 +922,7 @@ class ListenPusherSession:
     async def audio_bytes_consume(self):
         while self.deps.is_active():
             await self.deps.sleep(1)
-            if self.audio_total_size > 0:
+            if self.audio_total_size > 0 or self.original_confirmations:
                 await self._audio_bytes_flush()
             if close_notify_enabled(self.uid) and self.pending_record_closes is not None:
                 for cid in list(self.pending_record_closes):
@@ -1360,6 +1389,16 @@ class ListenPusherSession:
                 connect_kwargs['record_close_protocol'] = RECORD_CLOSE_VERSION
             if wants_timeline:
                 connect_kwargs['audio_timeline'] = AUDIO_TIMELINE_PROTOCOL
+            self.confirms_originals = (
+                wants_timeline
+                and not self.config.is_multi_channel
+                and self.config.pushd_url is None
+                and self.deps.finish_recording_audio is not None
+                and audio_outbox_enabled()
+                and single_pcm_copy(self.uid)
+            )
+            if self.confirms_originals:
+                connect_kwargs['original_confirmations'] = 1
             self.pusher_ws = await self.deps.connect_to_pusher(self.uid, pusher_sample_rate, **connect_kwargs)
             if self.pusher_ws is None:
                 return
@@ -1396,6 +1435,8 @@ class ListenPusherSession:
                         return
                     self.pusher_ws = None
                     connect_kwargs.pop('audio_timeline', None)
+                    connect_kwargs.pop('original_confirmations', None)
+                    self.confirms_originals = False
                     self.pusher_ws = await self.deps.connect_to_pusher(self.uid, pusher_sample_rate, **connect_kwargs)
                     if self.pusher_ws is None:
                         logger.warning(
