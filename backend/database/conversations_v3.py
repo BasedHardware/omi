@@ -16,6 +16,7 @@ from itertools import islice
 from typing import Any
 
 from google.api_core.exceptions import DeadlineExceeded, InvalidArgument
+from database.batch_privacy_attempt import omit_unchanged_conversation_authority
 from database.conversation_tombstones import DELETE_SCOPE, NOT_BY_PERSON, deletion_metadata, scope_fields
 from database.conversation_queue_flow import stage_conversation_flow
 from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
@@ -3246,6 +3247,7 @@ def commit_projection(
                     update.update(
                         _source_quarantine_patch(recording, observed[rid], update['claims'], rows_by_id, existing)
                     )
+                omit_unchanged_conversation_authority(update, observed[rid])
                 conversation_headroom.make_space(tx, coll.document(rid), uid, observed[rid], update, lane=key)
                 staged['recordings'][rid] = (observed[rid], update)
                 stood_aside += guard_patch(observed[rid], update, f'users/{uid}/conversations/{rid}')
@@ -3274,9 +3276,8 @@ def commit_projection(
             update = {
                 **hold_patch,
                 'claims': claims,
-                # A backfill conversion hides its donor as a recording in the first batch; until the
-                # final batch commits, it keeps a durable obligation so an interrupted run is rebuilt
-                # by the ordinary builder (backfill's loader skips recordings).
+                # Backfill hides donors as recordings. Keep them pending until the final batch
+                # so the ordinary builder can recover an interrupted conversion.
                 'v3_pending': (
                     rid in wakes
                     if final and clear_pending
@@ -3303,9 +3304,8 @@ def commit_projection(
                 # claims: it never arms or cancels an audio purge, so undo can restore every row it touched.
                 update = {'claims': claims}
             elif recording.get(SIZE_HELD):
-                # Held for size (freeze_size_held): the plan saw only its claimed lines, so it cannot say the
-                # recording is done. It stays owed with its stored pending and purge fields, and its claims change
-                # only as the rows it already feeds change. Unchanged claims write nothing to the full document.
+                # Held for size: only claimed lines were loaded. Preserve pending and purge state
+                # and write only changed claims for the rows this recording already feeds.
                 update = {'claims': claims}
             if stopped_ids and not recording.get(SIZE_HELD):
                 # Preserve custody. Only living windows may replace their own claims.
@@ -3316,13 +3316,13 @@ def commit_projection(
                     update['v3_target_deleted'] = stopped_ids
             elif not recording.get('_v3_rederive_live'):
                 update.update(_source_quarantine_patch(recording, observed.get(rid), claims, rows_by_id, existing))
+            omit_unchanged_conversation_authority(update, observed[rid])
             conversation_headroom.make_space(tx, coll.document(rid), uid, observed[rid], update, lane=key)
             staged['recordings'][rid] = (observed.get(rid) or {}, update)
             stood_aside += guard_patch(observed[rid], update, f'users/{uid}/conversations/{rid}')
             update_if_changed(coll.document(rid), observed[rid], update)
         if stood_aside:
-            # Sources Firestore already stores over the size estimate (#27655): their claim updates go to
-            # Firestore to judge instead of parking the owner on the estimate. Counted per attempt.
+            # Let Firestore judge claim updates on sources over the estimate (#27655). Count per attempt.
             record_fallback(
                 component='conversations_v3',
                 from_mode='size_estimate',

@@ -116,7 +116,10 @@ def _changes_answer(write: Any, fields: frozenset[str]) -> bool:
     if not write.update.name or not _proves_existence(write) or not Write.pb(write).HasField('update_mask'):
         return True
     paths = [*write.update_mask.field_paths, *(t.field_path for t in write.update_transforms)]
-    return any(path.split('.', 1)[0].strip('`') in fields for path in paths)
+    # A quoted literal like `is_locked.note` is distinct from `is_locked`.note.
+    return any(
+        (_authority_path(path)[0] if path.startswith('`') else path.partition('.')[0]) in fields for path in paths
+    )
 
 
 def authority_tokens(writes: Any) -> set[str]:
