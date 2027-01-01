@@ -106,3 +106,78 @@ func (s Store) clocks(token row, fields row, seconds float64) (signal, expiry fl
 func lapsed(now, signal, expiry, seconds float64) bool {
 	return signal > 0 && now > expiry && now-signal > seconds
 }
+
+// PodProof is one complete namespace snapshot. At precedes the LIST request.
+type PodProof struct {
+	At      time.Time
+	Present map[string]bool
+}
+
+// Fresh reports whether a nonempty snapshot is still valid for recovery.
+func (p PodProof) Fresh(now time.Time) bool {
+	return len(p.Present) > 0 && !p.At.After(now) && now.Sub(p.At) < 15*time.Second
+}
+
+func (p PodProof) stopped(f row, now time.Time) bool {
+	if !p.Fresh(now) {
+		return false
+	}
+	nested := ledgerField[row](f, "listen_batch_producer")
+	if f["listen_batch_producer"] != nil && nested == nil {
+		return false
+	}
+	if !p.inactive(f) || !p.inactive(nested) {
+		return false
+	}
+	tokens, err := uploadSessions(f)
+	if err != nil {
+		return false
+	}
+	if len(tokens) == 0 {
+		// Streaming producers have no upload token. Require their own identity.
+		if f["record_audio_closed"] == true && f["status"] == "completed" && f["pod"] == nil && nested["pod"] == nil {
+			return true
+		}
+		tokens = row{"stream": f}
+		if nested["pod"] != nil {
+			tokens["stream"] = nested
+		}
+	}
+	for _, v := range tokens {
+		t, ok := v.(row)
+		if !ok || !p.absentProducer(t) || !p.signalsExpired(f) || !p.signalsExpired(t) {
+			return false
+		}
+	}
+	return true
+}
+
+func (p PodProof) inactive(m row) bool {
+	if name, ok := m["pod"].(string); ok && p.Present[name] {
+		return false
+	}
+	return signalsBefore(m, epoch(p.At)-300, "lease_expires_at", "deadline_at", "last_heartbeat_at", "heartbeat_at", "last_signal_at")
+}
+
+func (p PodProof) absentProducer(t row) bool {
+	if t["producer_engine"] != nil && t["producer_engine"] != "pushd" && t["producer_engine"] != "pusher" {
+		return false
+	}
+	pod := ledgerField[string](t, "pod")
+	started := timestamp(t["process_started_at"])
+	return pod != "" && !p.Present[pod] && started > 0 && started < epoch(p.At)
+}
+
+func (p PodProof) signalsExpired(m row) bool {
+	return signalsBefore(m, epoch(p.At)-300, "last_signal_at", "heartbeat_at", "last_heartbeat_at", "server_batch_audio_end") &&
+		signalsBefore(m, epoch(p.At), "lease_expires_at")
+}
+
+func signalsBefore(m row, before float64, keys ...string) bool {
+	for _, key := range keys {
+		if raw := m[key]; raw != nil && (timestamp(raw) <= 0 || timestamp(raw) >= before) {
+			return false
+		}
+	}
+	return true
+}

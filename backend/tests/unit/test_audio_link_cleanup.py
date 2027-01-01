@@ -33,7 +33,7 @@ def test_inline_selection(monkeypatch, enabled):
             metadata = {'conversation_id': owner, 'conversation_ids': json.dumps(ids)}
             item = SimpleNamespace(name=f'{prefix}/owner/{index}', metadata=metadata, delete=Mock())
             items.append(item)
-            if (owner == 'c' or 'c' in ids) and not (keep and ('n' in ids or owner == 'n')):
+            if (owner == 'c' or 'c' in ids) and not ('n' in ids or owner == 'n'):
                 expected.add(item.name)
         bucket = Mock()
         bucket.list_blobs.side_effect = lambda prefix, **kw: [i for i in items if i.name.startswith(prefix)]
@@ -43,9 +43,8 @@ def test_inline_selection(monkeypatch, enabled):
         matches = any(
             i.metadata['conversation_id'] == 'c' or 'c' in json.loads(i.metadata['conversation_ids']) for i in items
         )
-        assert lookup.call_count == int(enabled and matches)
-    if not enabled:
-        purge.jobs.owe_originals.assert_not_called()
+        assert lookup.call_count == int(matches)
+    purge.jobs.owe_originals.assert_called_with('owner', 'c', 'shared')
 
 
 @pytest.mark.parametrize(

@@ -6,7 +6,8 @@ the no-egress guard. This wrapper only
 
 * turns ``/u/<uid>/...`` into an authenticated request, because the phone strips
   Authorization from an overridden base URL;
-* logs each phone request, with virtual time, status and refusal code;
+* logs each phone request, with virtual time, status, refusal code, the SHA-256
+  of each uploaded file and the answer's job and audio receipt;
 * offers ``POST /__phone/<op>`` so a scenario can seed owners and conversations,
   flip server settings and put a load balancer answer in front of the app.
 
@@ -15,6 +16,7 @@ An answer from ``edge`` is injected, not produced by the server. The log marks i
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import time
@@ -257,7 +259,10 @@ async def app(scope, receive, send):
     if _edge and _edge_matches(scope):
         body = await _read(receive)
         names += _filenames(body)
-        entry.update(status=_edge['status'], code=_code(_edge.get('body', '').encode()), injected=True)
+        reply = _edge.get('body', '').encode()
+        entry.update(
+            status=_edge['status'], code=_code(reply), injected=True, digests=_digests(body), **_receipt(reply)
+        )
         return await _reply(send, _edge['status'], _edge.get('body', '').encode(), _edge.get('headers'))
 
     seen = b''
@@ -269,6 +274,7 @@ async def app(scope, receive, send):
             seen += message.get('body', b'')
             if not message.get('more_body'):
                 names.extend(_filenames(seen))
+                entry['digests'] = _digests(seen)
                 seen = b''
         return message
 
@@ -287,6 +293,9 @@ async def app(scope, receive, send):
             answer += message.get('body', b'')
             if not message.get('more_body'):
                 entry['code'] = _code(answer)
+                entry.update(_receipt(answer))
+                if scope['method'] == 'GET':
+                    entry['job'] = entry['path'].rsplit('/', 1)[-1]
         await send(message)
 
     await api(scope, spy_receive, spy_send)
@@ -294,6 +303,35 @@ async def app(scope, receive, send):
 
 def _filenames(body: bytes) -> list[str]:
     return [part.split(b'"', 1)[0].decode() for part in body.split(b'filename="')[1:]]
+
+
+def _digests(body: bytes) -> list[str]:
+    """The SHA-256 of each file part. The body starts with its own multipart boundary."""
+    boundary = b'\r\n' + body.split(b'\r\n', 1)[0]
+    parts = (b'\r\n' + body).split(boundary)
+    files = [part.split(b'\r\n\r\n', 1) for part in parts if b'filename="' in part.split(b'\r\n\r\n', 1)[0]]
+    return [hashlib.sha256(content).hexdigest() for _, content in files]
+
+
+def _receipt(body: bytes) -> dict[str, Any]:
+    """The job, its status and the audio receipt. ``None`` when the two places that carry one disagree."""
+    if body[:2] == b'\x1f\x8b':
+        body = zlib.decompressobj(31).decompress(body)
+    try:
+        value = json.loads(body)
+    except ValueError:
+        return {}
+    if not isinstance(value, dict):
+        return {}
+    result = value.get('result')
+    places = [value, result] if isinstance(result, dict) else [value]
+    receipts = {place['audio_disposition'] for place in places if place.get('audio_disposition') is not None}
+    failed = any(place.get('failed_segments') for place in places)
+    return {
+        'job': value.get('job_id'),
+        'job_status': value.get('status'),
+        'receipt': receipts.pop() if len(receipts) == 1 and not failed else None,
+    }
 
 
 def _code(body: bytes) -> str | None:

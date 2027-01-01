@@ -1,0 +1,34 @@
+{
+  "cases": [
+    {
+      "id": "wave11n-desktop-appcast-xml",
+      "sha256": "2d62c2cf90f79e7faa1f291d0eafd8cba06021cd2c5d37bfa8547aec6475e47f"
+    },
+    {
+      "id": "wave11n-desktop-download-beta",
+      "sha256": "bff835e69a3bdfa9d328960faea0bec8e6e44e29ef41245e2ae7b1cc82025909"
+    },
+    {
+      "id": "wave11n-desktop-download-latest",
+      "sha256": "e594d2f8dc0bca52ae7839a1d2fe25312ad7c080b906eb9cf6396ecf25c17711"
+    },
+    {
+      "id": "wave11n-desktop-download-windows",
+      "sha256": "8728ed056ca23bbf688ddcbdc99b4121aba8681762365cc5a1cd3e43ca66f2b6"
+    },
+    {
+      "id": "wave11n-desktop-update-feed-windows",
+      "sha256": "74c94f23da2ac8315845ccb23b767750e88364f7fe1a8e47aa5007441fbb8f81"
+    }
+  ],
+  "python": {
+    "commit": "4afc02c2643f6c461f1ede43641ec5d1fc8242e6",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/routers/updates.py": "f072d4f2b0830c548fe380e82eb9536096d1e0ac8b930b27aaf20c7d0c6e6ed7",
+    "backend/utils/github_releases.py": "57141b97e46e91dd0bc6dca3f6c9b1f8cbe615c6425858763f1e1aa36d12149e"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave11n-desktop"
+}

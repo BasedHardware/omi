@@ -170,9 +170,10 @@ if __name__ == "__main__":
     parser.add_argument("--utc-offset", type=parse_offset, default=None,
                         help="use calendar dates at this offset (e.g. +09:00); default: this computer's time zone")
     args = parser.parse_args()
-    zone = args.utc_offset or datetime.now().astimezone().tzinfo
+    # None lets astimezone() apply this computer's offset in force at each
+    # timestamp, so a July deadline is never written with the winter offset.
     try:
-        written, undated = convert(args.source, args.destination, zone)
+        written, undated = convert(args.source, args.destination, args.utc_offset)
     except (OSError, ValueError) as exc:
         sys.exit(f"todo.txt export failed: {exc}")
     print(f"{written} task(s) written, {undated} without a due date")
@@ -190,7 +191,8 @@ are kept and counted, not dropped. Each line carries the creation date, a
 `due:` tag when the item has a due date, and an `omi:` tag with the Omi item
 ID, so you can find an item again with `omi action-item get`. Completed items
 start with `x` and their completion date. todo.txt dates have no time zone, so
-the dates are the calendar days in this computer's time zone; pass
+the dates are the calendar days in this computer's time zone, at the offset
+in force at each timestamp (daylight saving included); pass
 `--utc-offset +09:00` (for example) to choose another offset. Descriptions are
 collapsed to one line, and words that todo.txt would otherwise read as a
 project (`+word`), a context (`@word`), a `due:`/`omi:`-style tag, a priority

@@ -101,7 +101,6 @@ class OnDeviceCapabilityTelemetry {
   @visibleForTesting
   static OnDeviceCapabilityObservedBlockedReason deviceBlockedReason(AsrDevice device) {
     if (device.androidSdk == null) return OnDeviceCapabilityObservedBlockedReason.osUnknown;
-    if (device.androidSdk == 37) return OnDeviceCapabilityObservedBlockedReason.android17;
     if (!device.arm64) return OnDeviceCapabilityObservedBlockedReason.notArm64;
     return OnDeviceCapabilityObservedBlockedReason.engineUnavailable;
   }

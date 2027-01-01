@@ -7,8 +7,11 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import AwareDatetime, BaseModel, Field, ValidationInfo, ValidatorFunctionWrapHandler, field_validator
+from starlette.responses import JSONResponse
 
-from database import conversations_v3 as store, early_name_budget
+from database import conversations_v3 as store, conversations_v3_leases as leases, early_name_budget
+from database.conversation_effect_fence import ConversationEffectSourceChanged
+from database.conversation_revisions import SyncConversationPersistenceFenced
 from database.conversations_v3_fence import ProcessingPersistenceFenced
 from database.firestore_write_probe import count_delivery_writes
 from utils.cloud_tasks import verify_cloud_tasks_oidc
@@ -32,6 +35,7 @@ from utils.executors import db_executor, llm_executor, run_blocking
 from utils.llm.gateway_client import is_gateway_model_not_found
 from utils.observability.fallback import record_fallback
 from utils.observability.reasons import RetryReason
+from utils.other.firestore_transient import is_firestore_transient
 from utils.workers.retry import exhausted_transaction_retry_class, retry_response
 from utils.llm.gateway_error_contract import (
     is_retryable_processing_http_exception,
@@ -41,6 +45,7 @@ from config.conversations_v3 import backfill_enabled, live_title_enabled, settle
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
+_SOURCE_FENCES = (SyncConversationPersistenceFenced, ConversationEffectSourceChanged)
 # Accepted only for owners #26771 is on for (ReconcileRequest keeps main's trigger type for everyone else).
 SETTLEMENT_DEADLINE: str = 'settlement_deadline'
 
@@ -101,6 +106,13 @@ def _refuse(seen: dict, reason: RetryReason):
     return retry_response(reason)
 
 
+async def chase_recording(uid, cid):
+    if not await run_blocking(db_executor, leases.go_chase_allowed, uid, cid):
+        return JSONResponse({'status': 'held'})
+    result = await _builder_task(ReconcileRequest(uid=uid))
+    return JSONResponse(result) if isinstance(result, dict) else result
+
+
 async def _builder_task(body: ReconcileRequest, seen: dict | None = None):
     seen = {} if seen is None else seen
     if body.stage == 'outline_open':
@@ -154,8 +166,11 @@ async def early_name(body: EarlyNameRequest, _retry: int = Depends(verify_cloud_
         return {}
     args = body.uid, body.cid, [body.revision, body.due]
     try:
-        claim = await run_blocking(db_executor, store.update_early_name, *args, retry=retried)
-        if 'wake' in claim:
+        rewrites = await run_blocking(db_executor, early_name_budget.rewrites_allowed)
+        claim = await run_blocking(db_executor, store.update_early_name, *args, retry=retried, rewrites=rewrites)
+        if claim.get('held'):
+            metrics.safe_metric(lambda: metrics.EARLY_NAME_TASKS.labels('rewrite_held').inc())
+        elif 'wake' in claim:
             await run_blocking(db_executor, triggers.enqueue_early_name, body.uid, body.cid, claim['wake'])
         elif 'attempt' in claim and live_title_enabled():
             try:
@@ -177,8 +192,10 @@ async def early_name(body: EarlyNameRequest, _retry: int = Depends(verify_cloud_
                     metrics.safe_metric(lambda: metrics.EARLY_NAME_DELAY.observe(saved['delay']))
                     outcome = 'first' if saved['first'] else 'rewrite'
                     metrics.safe_metric(lambda: metrics.EARLY_NAME_TASKS.labels(outcome).inc())
-    except Exception:
+    except Exception as error:
         metrics.safe_metric(lambda: metrics.EARLY_NAME_TASKS.labels('retry').inc())
+        if is_firestore_transient(error):
+            return retry_response(RetryReason.DEPENDENCY_WARMING)
         raise HTTPException(status_code=500, detail='early_name_unavailable') from None
     return {}
 
@@ -276,13 +293,18 @@ async def _reconcile(body: ReconcileRequest, request: Request, _retry: int, seen
                 seen['outcome'] = 'retry'
                 return _refuse(seen, RetryReason.DEPENDENCY_WARMING)
             raise
+        if is_firestore_transient(error):
+            seen['outcome'] = 'retry'
+            return _refuse(seen, RetryReason.DEPENDENCY_WARMING)
         if os.getenv('CONVERSATIONS_V3_RECONCILE_RETRY_RESPONSE', 'on').strip().lower() != 'off':
             retry_class = exhausted_transaction_retry_class(error)
             reason = RetryReason.DEPENDENCY_WARMING
             if isinstance(error, ProcessingPersistenceFenced):
                 retry_class = 'v3_processing_not_completed'
                 reason = RetryReason.PERSISTENCE_FENCED
-            elif isinstance(error, Conflict) and str(error) == 'processing_source_changed':
+            elif isinstance(error, _SOURCE_FENCES) or (
+                isinstance(error, Conflict) and str(error) == 'processing_source_changed'
+            ):
                 retry_class = 'processing_source_changed'
                 reason = RetryReason.PERSISTENCE_FENCED
             if retry_class is not None:
@@ -315,6 +337,9 @@ async def extract_memory(body: MemoryRequest, request: Request, _retry: int = De
             outcome = await memory.run_task(body.uid, body.cid)
     except pass_budget.PassBudgetSpent:
         return retry_response(RetryReason.POLICY_DEFER)
+    except _SOURCE_FENCES:
+        metrics.safe_metric(lambda: metrics.RACES.labels('processing_source_changed').inc())
+        return retry_response(RetryReason.PERSISTENCE_FENCED)
     except Exception as error:
         # Contract (d): a task target answers an expected retry with 409, never 503. Cloud Tasks
         # slows the whole queue's dispatch rate on 503, so a provider fault or a busy owner must

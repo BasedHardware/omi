@@ -99,7 +99,7 @@ func serializeHook(o *obj, out *jobj) error {
 			out.pop("processing_deferred")
 		}
 		for _, name := range []string{"live_summary", "home_step", "transcription_wait", "transcription_admission", "lock_reason",
-			"processing_tier", "summary_on_open"} {
+			"processing_tier", "summary_on_open", "audio_status"} {
 			if o.vals[name] == nil {
 				out.pop(name)
 			}

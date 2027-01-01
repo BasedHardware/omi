@@ -381,7 +381,7 @@ async def test_reconcile_route_uses_real_processing_persistence_outcome(processi
         monkeypatch.setattr(db.pipeline_ledger, 'record_summary', lambda *a, **kw: None)
         monkeypatch.setattr(db, 'invalidate_people_stats_cache', lambda *_: None)
     monkeypatch.setattr(v3, 'backoff_state', lambda *_: (None, None))
-    monkeypatch.setattr(v3, 'load', lambda _uid, *, lease_token: ({}, {}, []))
+    monkeypatch.setattr(v3, 'load', lambda _uid, *, lease_token, **kwargs: ({}, {}, []))
     monkeypatch.setattr(service.context, 'outline_sources', lambda *_: ({}, [], []))
     monkeypatch.setattr(service, '_commit', lambda *a, **kw: set())
     original_pending_processing = service.pending_processing
@@ -437,9 +437,9 @@ async def test_reconcile_route_uses_real_processing_persistence_outcome(processi
         if outcome == 'transient':
             assert after_row['v3_process_retry_after'] > datetime.now(timezone.utc)
         enqueued = []
-        monkeypatch.setattr(service, 'enqueue', enqueued.append)
+        monkeypatch.setattr(service, 'enqueue', lambda uid, *, source: enqueued.append((uid, source)))
         await service.sweep()
-        assert user.id not in enqueued
+        assert not enqueued
         if outcome == 'transient':
             token = leases.acquire(user.id, 'summary-capture')
             assert token is not None
@@ -447,7 +447,7 @@ async def test_reconcile_route_uses_real_processing_persistence_outcome(processi
             leases.release(user.id, 'summary-capture', token)
             coll.document(row['id']).update({'v3_process_retry_after': now - timedelta(seconds=1)})
             await service.sweep()
-            assert enqueued == [user.id]
+            assert enqueued == [(user.id, 'sweep')]
     assert counter._value.get() == before + (outcome == 'stale_revision')
     assert skipped._value.get() == skipped_before + (outcome in {'deleted', 'capture_group'})
     assert not leases.held(user.id, 'summary-capture')

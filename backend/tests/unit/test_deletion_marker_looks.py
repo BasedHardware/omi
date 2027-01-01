@@ -90,8 +90,9 @@ class TestMemoryModelGuard:
         with pytest.raises(ConversationEffectSourceChanged):
             check()
 
-    def test_an_unreadable_marker_does_not_lose_the_memories(self, guard):
-        assert guard(UndeletedConversation(CID), TimeoutError('down'))() is None
+    def test_an_unreadable_marker_stops_the_call_for_retry(self, guard):
+        with pytest.raises(TimeoutError):
+            guard(UndeletedConversation(CID), TimeoutError('down'))()
 
     def test_a_revision_bound_run_is_retried_by_its_caller(self, guard):
         with pytest.raises(TimeoutError):

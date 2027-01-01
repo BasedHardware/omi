@@ -122,6 +122,11 @@ def _firestore_with_doc(doc: dict | None) -> MagicMock:
     client.collection.return_value.document.return_value.collection.return_value.document.return_value.get.return_value = (
         snapshot
     )
+    user = client.collection.return_value.document.return_value
+    documents = user.collection.return_value
+    markers = MagicMock()
+    markers.document.return_value.get.return_value.exists = False
+    user.collection.side_effect = lambda name: markers if name == 'deleted_conversations' else documents
     return client
 
 
@@ -669,6 +674,8 @@ class TestConversationWriteWiring:
         db.collection.side_effect = lambda name: open_account if name == "account_deletions" else users
         monkeypatch.setattr(conversations_db, "db", db)
         monkeypatch.setattr(conversations_db.firestore, "transactional", lambda fn: fn)
+        monkeypatch.setattr(conversations_db, "get_firestore_client", lambda: db)
+        conversation_ref._snapshot.update_time = None
         return sync, delete, conversation_ref
 
     def test_discard_marks_and_syncs(self, wired):
@@ -744,11 +751,119 @@ class TestConversationWriteWiring:
 
         sync.assert_called_once_with(UID, CONVERSATION_ID)
 
+    @pytest.mark.parametrize(
+        "exists,payload,expect_hooks",
+        [
+            pytest.param(False, {"status": "in_progress", "recording": True}, False, id="fresh-in-progress-recording"),
+            pytest.param(True, {"status": "in_progress", "recording": True}, True, id="existing-in-progress-recording"),
+            pytest.param(False, {"status": "in_progress", "recording": False}, True, id="fresh-non-recording"),
+            pytest.param(False, {"status": "completed", "recording": True}, True, id="fresh-completed-recording"),
+        ],
+    )
+    def test_upsert_with_lifecycle_fresh_recording_hook_guard(self, wired, monkeypatch, exists, payload, expect_hooks):
+        sync, _, ref = wired
+        ref._snapshot = _Snapshot({"data_protection_level": "standard"} if exists else None)
+        ref._snapshot.update_time = None
+        stop_quiet = MagicMock()
+        invalidate_stats = MagicMock()
+        emit = MagicMock()
+        monkeypatch.setattr(conversations_db, "stop_quiet_check_for_conversation", stop_quiet)
+        monkeypatch.setattr(conversations_db, "invalidate_people_stats_cache", invalidate_stats)
+        monkeypatch.setattr(conversations_db.summary_delivery, "emit_result", emit)
+
+        conversations_db.upsert_conversation_with_lifecycle(UID, {"id": CONVERSATION_ID, **payload})
+
+        emit.assert_called_once()
+        if expect_hooks:
+            stop_quiet.assert_called_once()
+            invalidate_stats.assert_called_once_with(UID)
+            sync.assert_called_once_with(UID, CONVERSATION_ID)
+        else:
+            stop_quiet.assert_not_called()
+            invalidate_stats.assert_not_called()
+            sync.assert_not_called()
+
+    def test_upsert_with_lifecycle_resets_fresh_recording_on_transaction_retry(self, wired, monkeypatch):
+        sync, _, ref = wired
+        stop_quiet = MagicMock()
+        invalidate_stats = MagicMock()
+        monkeypatch.setattr(conversations_db, "stop_quiet_check_for_conversation", stop_quiet)
+        monkeypatch.setattr(conversations_db, "invalidate_people_stats_cache", invalidate_stats)
+
+        attempts = {"count": 0}
+
+        def retry_once(fn):
+            def run(tx):
+                attempts["count"] += 1
+                ref._snapshot = _Snapshot(None)
+                ref._snapshot.update_time = None
+                fn(tx)
+                # Simulate a contention retry where the row now exists on attempt 2.
+                attempts["count"] += 1
+                ref._snapshot = _Snapshot({"data_protection_level": "standard"})
+                ref._snapshot.update_time = None
+                return fn(tx)
+
+            return run
+
+        monkeypatch.setattr(conversations_db.firestore, "transactional", retry_once)
+
+        conversations_db.upsert_conversation_with_lifecycle(
+            UID, {"id": CONVERSATION_ID, "status": "in_progress", "recording": True}
+        )
+
+        assert attempts["count"] == 2
+        stop_quiet.assert_called_once()
+        invalidate_stats.assert_called_once_with(UID)
+        sync.assert_called_once_with(UID, CONVERSATION_ID)
+
     def test_create_if_absent_syncs_on_create(self, wired):
         sync, _, ref = wired
         ref._snapshot = _Snapshot(None)
 
         assert conversations_db.create_conversation_if_absent_with_lifecycle(UID, {"id": CONVERSATION_ID}) is True
+
+        sync.assert_called_once_with(UID, CONVERSATION_ID)
+
+    @pytest.mark.parametrize(
+        "payload,expect_hooks",
+        [
+            pytest.param({"status": "in_progress", "recording": True}, False, id="fresh-in-progress-recording"),
+            pytest.param({"status": "in_progress", "recording": False}, True, id="fresh-non-recording"),
+            pytest.param({"status": "completed", "recording": True}, True, id="fresh-completed-recording"),
+        ],
+    )
+    def test_create_if_absent_fresh_recording_hook_guard(self, wired, monkeypatch, payload, expect_hooks):
+        sync, _, ref = wired
+        ref._snapshot = _Snapshot(None)
+        invalidate_stats = MagicMock()
+        emit = MagicMock()
+        monkeypatch.setattr(conversations_db, "invalidate_people_stats_cache", invalidate_stats)
+        monkeypatch.setattr(conversations_db.summary_delivery, "emit_result", emit)
+
+        assert (
+            conversations_db.create_conversation_if_absent_with_lifecycle(UID, {"id": CONVERSATION_ID, **payload})
+            is True
+        )
+
+        emit.assert_called_once()
+        if expect_hooks:
+            invalidate_stats.assert_called_once_with(UID)
+            sync.assert_called_once_with(UID, CONVERSATION_ID)
+        else:
+            invalidate_stats.assert_not_called()
+            sync.assert_not_called()
+
+    def test_create_if_absent_syncs_on_already_exists_even_for_recording(self, wired):
+        sync, _, ref = wired
+        ref.written = "EXISTS"
+
+        assert (
+            conversations_db.create_conversation_if_absent_with_lifecycle(
+                UID, {"id": CONVERSATION_ID, "status": "in_progress", "recording": True}
+            )
+            is False
+        )
 
         sync.assert_called_once_with(UID, CONVERSATION_ID)
 
@@ -767,14 +882,35 @@ class TestConversationWriteWiring:
 
         sync.assert_called_once_with(UID, CONVERSATION_ID)
 
-    def test_persist_processing_result_deletes_for_absent_owner(self, wired):
+    @pytest.mark.parametrize(
+        "row,reason",
+        [
+            pytest.param(None, "missing", id="missing"),
+            pytest.param({"deleted": True}, "deleted", id="deleted"),
+            pytest.param(
+                {"is_locked": True, "transcript_segments": {"format": conversations_db.transcript_multipart.FORMAT}},
+                "unknown",
+                id="locked",
+            ),
+            pytest.param({}, "unknown", id="fenced"),
+        ],
+    )
+    def test_persist_processing_result_delete_reason(self, wired, mock_typesense, monkeypatch, row, reason):
+        from database import conversations_v3_fence
+
         sync, delete, ref = wired
-        ref._snapshot = _Snapshot(None)
+        ref._snapshot = _Snapshot(row)
+        if row == {}:
+            monkeypatch.setattr(conversations_v3_fence, "permits", lambda *args, **kwargs: False)
+        delete.side_effect = delete_conversation_index_doc
+        counter = typesense_index.CONVERSATION_TYPESENSE_DELETE.labels(reason=reason, result="zero")
+        before = next(iter(counter.collect())).samples[0].value
 
         assert conversations_db.persist_processing_result_with_lifecycle(UID, {"id": CONVERSATION_ID}) is False
 
         sync.assert_not_called()
         delete.assert_called_once_with(UID, CONVERSATION_ID)
+        assert next(iter(counter.collect())).samples[0].value == before + 1
 
 
 class TestLifecycleWiring:

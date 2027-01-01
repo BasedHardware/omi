@@ -9,7 +9,7 @@ import (
 )
 
 // PlaybackRow applies the recording and claim checks in the same snapshot as the owner read.
-func PlaybackRow(docs *docstore.Store, allows func(docstore.TenantReadTx, string, map[string]any) (bool, error)) func(context.Context, apix.Call, string, bool) (map[string]any, error) {
+func PlaybackRow(docs *docstore.Store, allows func(docstore.TenantReadTx, string, map[string]any) (bool, error), onDamage func()) func(context.Context, apix.Call, string, bool) (map[string]any, error) {
 	return func(ctx context.Context, c apix.Call, id string, trim bool) (map[string]any, error) {
 		if !validConversation(id) {
 			return nil, nil
@@ -31,9 +31,7 @@ func PlaybackRow(docs *docstore.Store, allows func(docstore.TenantReadTx, string
 			if err != nil || !visible {
 				return err
 			}
-			if err := audiospans.Expand(data); err != nil {
-				return err
-			}
+			audiospans.ForPlayback(data, onDamage)
 			data["id"] = id
 			row = data
 			return nil

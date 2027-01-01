@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from config import batch_pipeline_projection_rebuild, record_seal_repair
 from database._client import get_firestore_client
+from models.playback_spans import DAMAGED
 from omi_logging import configure_logging
 from utils import record_projection_rebuild as projection
 from utils.batch_pipeline.record_seal_budget import BudgetExhausted, SweepBudget
@@ -53,6 +54,9 @@ def main(mode):
     report['document_reads'] = projection.billed_reads() - started
     logger.info('%s', json.dumps(report, sort_keys=True))
     registry = CollectorRegistry()
+    if mode == 'consume':
+        registry.register(projection.jobs.PACK_MISMATCH)
+        registry.register(DAMAGED)
     if mode == 'consume' and 'gauges' in report:
         for metric in (
             projection.BACKLOG,

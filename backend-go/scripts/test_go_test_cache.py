@@ -1,8 +1,10 @@
 """A cached Go pass may only be replayed for a package whose every input the go command sees."""
 
 from pathlib import Path
+import posixpath
 import re
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -11,6 +13,10 @@ import content_mtimes
 import package_sets
 
 MODULE = Path(__file__).resolve().parents[1]
+REPO = MODULE.parent
+sys.path.insert(0, str(REPO / ".github/scripts"))
+from go_port_tasks import GO_TEST_INPUTS  # noqa: E402
+
 SERVICE_HELPERS = (
     "internal/platform/pgtest",
     "internal/platform/docstore/docstoretest",
@@ -104,6 +110,57 @@ class Classification(unittest.TestCase):
             "internal/b/b_test.go": "package b",
         }
         self.assertEqual(self.fresh(files), ["internal/a"])
+
+
+def external_inputs(text, package, tracked):
+    """Tracked files outside backend-go that a package's source names, except Python.
+
+    A name is a literal, or literals passed together to filepath.Join. It is read
+    from the package directory, the repository root, or an outside directory the
+    same source names, which is how tests join a file onto a root variable.
+    """
+    names = {quoted or raw for quoted, raw in package_sets.STRING.findall(text)}
+    for call in re.findall(r'\bJoin\(([^()]*)\)', text):
+        names.add("/".join(re.findall(r'"([^"]*)"', call)))
+    names = {name for name in names if name and "\n" not in name}
+    home = posixpath.join("backend-go", package)
+    bases = {home}
+    for name in names:
+        path = posixpath.normpath(posixpath.join(home, name))
+        if name.startswith("..") and not path.startswith(("..", "backend-go")):
+            bases.add(path)
+    found = {posixpath.normpath(posixpath.join(base, name)) for base in bases for name in names}
+    # From the repository root only with a directory: a bare "README.md" is any README.
+    found |= {name for name in names if "/" in name}
+    return {path for path in found & tracked if not path.startswith("backend-go/") and not path.endswith(".py")}
+
+
+class ExternalInputs(unittest.TestCase):
+    """A change to a file the Go tests read must select the Go checks."""
+
+    def test_every_file_a_go_test_reads_is_in_go_scope(self):
+        listed = subprocess.run(
+            ["git", "-C", str(REPO), "ls-files", "-z"], capture_output=True, text=True, check=True
+        ).stdout
+        tracked = set(listed.split("\0"))
+        read = set()
+        for package, (source, tests) in package_sets.load().items():
+            if tests:
+                read |= external_inputs(source + tests, package, tracked)
+        self.assertEqual(sorted(read - set(GO_TEST_INPUTS)), [], "add these to GO_TEST_INPUTS in go_port_tasks.py")
+        self.assertEqual(sorted(set(GO_TEST_INPUTS) - read), [], "no Go test reads these; remove them")
+
+    def test_the_spellings_go_tests_use(self):
+        tracked = {"contracts/a.json", "backend/b.json", "backend/c.py", "backend-go/d.json"}
+        for text, want in (
+            ('os.ReadFile("../../../contracts/a.json")', {"contracts/a.json"}),
+            ('filepath.Join("..", "..", "..", "contracts", "a.json")', {"contracts/a.json"}),
+            ('const root = "../../../backend"; filepath.Join(root, "b.json")', {"backend/b.json"}),
+            ('repo(t, "contracts/a.json")', {"contracts/a.json"}),
+            ('os.ReadFile("../../../backend/c.py"); os.ReadFile("../../d.json")', set()),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(external_inputs(text, "cmd/x", tracked), want)
 
 
 class ContentMtimes(unittest.TestCase):

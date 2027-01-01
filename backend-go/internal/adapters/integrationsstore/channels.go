@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"sync"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/entitlements/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/integrations"
@@ -44,10 +45,12 @@ func channelConfig(clk clock.Clock, lookup func(string) (string, bool)) (channel
 func channelPolicy(name string, raw json.RawMessage) integrations.ChannelPolicy {
 	var row map[string]json.RawMessage
 	var off integrations.ChannelPolicy
-	if json.Unmarshal(raw, &row) != nil || string(row["enabled"]) != "true" {
+	// Disabled channels can still have occupied seats to release on unlink.
+	var enabled *bool
+	if json.Unmarshal(raw, &row) != nil || json.Unmarshal(row["enabled"], &enabled) != nil || enabled == nil {
 		return off
 	}
-	p := integrations.ChannelPolicy{Enabled: true}
+	p := integrations.ChannelPolicy{Enabled: *enabled}
 	cohort, exists := row["cohort"]
 	p.AllOwners = string(cohort) == `"*"`
 	if exists && !p.AllOwners && !stringList(cohort, &p.Owners) {
@@ -108,7 +111,34 @@ func (p channelPlans) Plan(_ context.Context, tx *docstore.Tx, owner string) (in
 }
 
 func (u unit) membership(tx *docstore.Tx, owner string) (map[string]any, bool) {
-	switch u.channels.stage {
+	return u.channels.membership(owner, func() (map[string]any, error) {
+		return get(tx, "rollout_cohorts", owner)
+	})
+}
+
+// SessionCohort applies config.messaging.cohort_enabled(uid) in the listing snapshot.
+// Link visibility is independent of the plan and seat checks used for new links.
+func SessionCohort(lookup func(string) (string, bool)) func(docstore.TenantReadTx, string) bool {
+	_, cfg := channelConfig(clock.System{}, lookup)
+	return func(tx docstore.TenantReadTx, owner string) bool {
+		membership := sync.OnceValues(func() (map[string]any, bool) {
+			return cfg.membership(owner, func() (map[string]any, error) {
+				var row map[string]any
+				_, err := tx.RolloutCohorts(&row)
+				return row, err
+			})
+		})
+		for _, name := range channelNames() {
+			if cfg.resolve(name, membership).AllowsOwner(owner) {
+				return true
+			}
+		}
+		return false
+	}
+}
+
+func (cfg ChannelConfig) membership(owner string, read func() (map[string]any, error)) (map[string]any, bool) {
+	switch cfg.stage {
 	case "local", "offline", "dev", "prod":
 	default:
 		return nil, false
@@ -116,7 +146,7 @@ func (u unit) membership(tx *docstore.Tx, owner string) (map[string]any, bool) {
 	if len(owner) > 256 || strings.HasPrefix(owner, "_ramp") || strings.TrimSpace(owner) != owner {
 		return nil, false
 	}
-	row, err := get(tx, "rollout_cohorts", owner)
+	row, err := read()
 	if err != nil || row == nil {
 		return nil, err == nil
 	}
@@ -135,7 +165,7 @@ func (u unit) membership(tx *docstore.Tx, owner string) (map[string]any, bool) {
 			}
 		}
 	}
-	flags, ok := cohorts[u.channels.stage].(map[string]any)
+	flags, ok := cohorts[cfg.stage].(map[string]any)
 	if !ok {
 		return nil, true
 	}

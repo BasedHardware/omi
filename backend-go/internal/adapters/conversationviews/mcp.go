@@ -20,7 +20,7 @@ type mcpDoc = map[string]any
 
 // The initial scan reads card fields and their visibility inputs. Only
 // mcpCard selects fields for the response. Lines are loaded separately.
-const mcpCardMask = "id created_at started_at finished_at arrival_at clock status language discarded deleted dream_duplicate_of sync_merged_into pre_pairing_quarantined recording kind home_hidden home_hidden_reason summary_covers_through structured.title structured.overview structured.category structured.emoji is_locked data_protection_level user_title source is_call call_platform calendar_event_id sync_bridge_pending relevance_decision sync_relevance_user_kept has_photos starred folder_user_set v3_recording_ids v3_derived v3_audio_erased v3_audio_purge_pending capture_time_trust manual_end early_recording_opened client_device_id device_key capture_device_key"
+const mcpCardMask = "id created_at started_at finished_at arrival_at clock status language discarded deleted dream_duplicate_of sync_merged_into pre_pairing_quarantined recording kind home_hidden home_hidden_reason summary_covers_through structured.title structured.overview structured.category structured.emoji is_locked data_protection_level user_title source is_call call_platform calendar_event_id sync_bridge_pending relevance_decision sync_relevance_user_kept has_photos starred folder_user_set external_data.merge_metadata merge_target_job_id sync_live_target sync_content_revision record_lane_owner server_batch_only server_batch_audio_start has_sync_speech deleted_spans send_blocked_spans claims v3_recording_ids v3_derived v3_audio_erased v3_audio_purge_pending capture_time_trust manual_end early_recording_opened client_device_id device_key capture_device_key"
 
 func mcpScan(uid string, q *mcpoauth.ReadQuery) (docstore.GroupScan, mcpDoc, error) {
 	scan := docstore.GroupScan{Collection: "conversations", Fields: strings.Fields(mcpCardMask),
@@ -222,6 +222,10 @@ func mcpRevision(card mcpDoc) string {
 	if err != nil {
 		return ""
 	}
+	return spacedDigest(raw)[:16]
+}
+
+func spacedDigest(raw []byte) string {
 	var b strings.Builder
 	quoted, escaped := false, false
 	for _, r := range string(raw) {
@@ -234,7 +238,7 @@ func mcpRevision(card mcpDoc) string {
 		}
 		escaped = !escaped && r == '\\'
 	}
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(b.String())))[:16]
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(b.String())))
 }
 
 func selectMCPFields(card mcpDoc, fields []string) (mcpDoc, error) {

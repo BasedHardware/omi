@@ -20,7 +20,6 @@ scope = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(scope)
 TEXT = WORKFLOW.read_text(encoding="utf-8")
 EMULATOR = WORKFLOW.with_name("backend-emulator-proofs.yml").read_text(encoding="utf-8")
-EMULATOR_PATHS = scope.EMULATOR_PROOF_PATHS
 
 
 def gh(files, code=0):
@@ -106,40 +105,12 @@ class Scope(unittest.TestCase):
         self.assertTrue(self.decide([], event="merge_group", group_files=None)[0])  # missing diff fails closed
         self.assertFalse(self.decide([], event="merge_group", group_files=["README.md"] * scope.FILE_LIMIT)[0])
 
-    def test_emulator_group_uses_existing_paths(self):
-        self.assertIsNotNone(EMULATOR_PATHS)
-        self.assertIn("backend/testing/replay_harness/**", EMULATOR_PATHS)
-        self.assertEqual(scope.PATH_PRESETS["emulator-proofs"], EMULATOR_PATHS)
-        for paths, expected in (
-            (["firebase.json"], True),
-            (["backend/database/users.py", "archive/users.py"], True),
-            (["backend/utils/new_module.py"], True),
-            (["backend/unrelated/data.txt", "README.md"], False),
-            ([], False),
-            (None, True),
-        ):
-            with self.subTest(paths=paths):
-                applies, _ = scope.decide("merge_group", EMULATOR, "", "", merge_group_files=paths,
-                                          merge_group_filter="pull_request", path_patterns=EMULATOR_PATHS)
-                self.assertEqual(applies, expected)
-
-    def test_emulator_pull_request_scope_publishes_the_check_decision(self):
-        # The proof workflow has no `paths` trigger, so the pull request scope is
-        # decided from the same list the merge group reads.
+    def test_emulator_proofs_check_reports_on_every_pull_request(self):
+        # The check is required, so a `paths` trigger would leave it absent.
         self.assertNotIn("paths:", EMULATOR[EMULATOR.index("\n  pull_request:"):EMULATOR.index("\n  merge_group:")])
-        for paths, expected in (
-            (["backend/database/users.py"], True),
-            (["app/lib/pages/home/page.dart", "README.md"], False),
-            (["backend/utils/workers/a.py"], True),
-        ):
-            with self.subTest(paths=paths):
-                applies, _ = scope.decide("pull_request", EMULATOR, "BasedHardware/omi", "7",
-                                          path_patterns=EMULATOR_PATHS, pull_request_files=paths)
-                self.assertEqual(applies, expected)
 
-    def test_an_empty_policy_fails_closed(self):
-        applies, reason = scope.decide("pull_request", EMULATOR, "BasedHardware/omi", "7",
-                                       path_patterns=(), pull_request_files=["README.md"])
+    def test_a_workflow_without_paths_fails_closed(self):
+        applies, reason = scope.decide("pull_request", "", "BasedHardware/omi", "7", pull_request_files=["README.md"])
         self.assertTrue(applies)
         self.assertIn("no paths found", reason)
 

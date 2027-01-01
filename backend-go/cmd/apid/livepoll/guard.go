@@ -84,13 +84,18 @@ func hidden(tx docstore.TenantReadTx, e convwrite.Edit, payload string, data map
 	return client == historygate.ClientReady || historygate.OwnerHasApp(tx, rule)
 }
 
-func renderCard(data map[string]any, now time.Time, hold bool) (json.RawMessage, error) {
+type cardRenderer struct {
+	onDamage func()
+	home     readmodel.HomeConfig
+}
+
+func (r cardRenderer) renderCard(data map[string]any, now time.Time, hold bool) (json.RawMessage, error) {
 	if hold {
-		if err := homeproject.CardHold(data, now); err != nil {
+		if err := homeproject.CardHold(data, now, r.home); err != nil {
 			return nil, err
 		}
 	}
-	return convwire.Encode(readmodel.Served(data))
+	return convwire.Encode(readmodel.Served(data), r.onDamage)
 }
 func stageEdit(tx *docstore.Tx, uid, id string, fields map[string]any, version time.Time) error {
 	ref, err := docstore.Doc("users", uid, "conversations", id)

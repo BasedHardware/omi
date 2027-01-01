@@ -139,10 +139,8 @@ class _PhoneSetupVerifyPageState extends State<PhoneSetupVerifyPage> with Single
                 OmiButton(
                   label: context.l10n.phoneTryAgain,
                   expand: true,
-                  onPressed: () {
-                    OmiHaptics.medium();
-                    _retry();
-                  },
+                  haptic: OmiHaptic.medium,
+                  onPressed: _retry,
                 ),
                 const SizedBox(height: OmiSpacing.xxl),
               ],

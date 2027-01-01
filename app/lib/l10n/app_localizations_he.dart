@@ -583,6 +583,34 @@ class AppLocalizationsHe extends AppLocalizations {
       'פעולה זו תבטל את זיווג המכשיר כדי שניתן יהיה להתחברות אותו לטלפון אחר. תצטרך לעבור להגדרות > Bluetooth ולשכוח את המכשיר כדי להשלים את התהליך.';
 
   @override
+  String get deviceLastKnownLocation => 'המיקום האחרון הידוע';
+
+  @override
+  String get deviceApproximateLocation => 'מיקום אחרון משוער';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'נראה לאחרונה $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'נראה לאחרונה ממש עכשיו';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'המיקום נשמר $when, לפני ההתנתקות';
+  }
+
+  @override
+  String get openInMaps => 'פתח במפות';
+
+  @override
+  String get deviceSaveLastLocation => 'שמור מיקום אחרון';
+
+  @override
+  String get deviceSaveLastLocationDesc => 'אפשר גישה למיקום כדי לראות היכן המכשיר שלך מתנתק בפעם הבאה.';
+
+  @override
   String get deviceNotConnected => 'מכשיר לא מחובר';
 
   @override
@@ -15759,7 +15787,7 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'Omi מתעד איפה כל שיחה התקיימה, כדי שתוכלו למצוא אותה בהמשך לפי המקום. אפשר לשנות זאת בכל עת בהגדרות.';
+      'Omi משתמש במיקום שלך כדי לציין היכן התקיימו שיחות ולתת תשובות מקומיות בצ\'אט (כמו מזג אוויר ומקומות בסביבה) באמצעות AI וחיפוש באינטרנט. אפשר לשנות זאת בכל עת בהגדרות.';
 
   @override
   String get permissionPrimingLocationCta => 'אישור גישה למיקום';
@@ -15784,6 +15812,15 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get pairingConnected => 'מחובר';
+
+  @override
+  String get pairingEmptyWake => 'אין אור? לחץ פעם אחת על הכפתור של Omi. עדיין כבוי? טען אותו.';
+
+  @override
+  String get pairingEmptyBlue => 'אור כחול? נתק את Omi מהטלפון השני שלך.';
+
+  @override
+  String get pairingEmptyRed => 'אור אדום קבוע או מהבהב? החזק את Omi קרוב לאייפון שלך.';
 
   @override
   String get pairingClosedCheckLight => 'אין אור? לחצו פעם אחת על הכפתור כדי להדליק אותו.';
@@ -17275,6 +17312,118 @@ class AppLocalizationsHe extends AppLocalizations {
   String get cancelOfferConfirmKeep => 'השארת התוכנית שלי';
 
   @override
+  String get cancelTrialTitle30 => 'קבלו 30 ימים בחינם';
+
+  @override
+  String get cancelTrialTitle45 => 'קבלו עוד 15 ימים בחינם';
+
+  @override
+  String get cancelTrialSub30 => 'שבוע עובר מהר. כל החודש עלינו.';
+
+  @override
+  String get cancelTrialSub45 => 'עוד לא בטוחים? קחו את הזמן, זה עלינו.';
+
+  @override
+  String get cancelTrialBadge => 'הצעה חד-פעמית';
+
+  @override
+  String get cancelTrialWas7 => '7 ימים';
+
+  @override
+  String get cancelTrialWas30 => '30 ימים';
+
+  @override
+  String get cancelTrialFree30 => '30 ימים\nבחינם';
+
+  @override
+  String get cancelTrialFree45 => '45 ימים\nבחינם';
+
+  @override
+  String get cancelTrialUnit => 'של Omi Pro';
+
+  @override
+  String get cancelTrialToday => '\$0 היום';
+
+  @override
+  String get cancelTrialTodayBody => 'כל מה שב-Pro נשאר פתוח.';
+
+  @override
+  String get cancelTrialReminder => 'בלי הפתעות';
+
+  @override
+  String get cancelTrialReminderBody => 'נזכיר לכם 3 ימים לפני הסיום.';
+
+  @override
+  String cancelTrialTermsYear(String date, String price) {
+    return 'חינם עד $date, ואז $price לשנה. אפשר לבטל בכל עת לפני כן.';
+  }
+
+  @override
+  String cancelTrialTermsMonth(String date, String price) {
+    return 'חינם עד $date, ואז $price לחודש. אפשר לבטל בכל עת לפני כן.';
+  }
+
+  @override
+  String get cancelTrialAccept30 => 'קבלת 30 ימים בחינם';
+
+  @override
+  String get cancelTrialAccept45 => 'קבלת 15 ימים נוספים בחינם';
+
+  @override
+  String cancelPaidTitleMonth(String price) {
+    return 'החודש הבא שלך ב־$price';
+  }
+
+  @override
+  String get cancelPaidTitleYear => 'חצי מהשנה הבאה עלינו';
+
+  @override
+  String get cancelPaidSubtitle => 'אפשר להמשיך עם Omi Pro ולשמור על כל ההטבות שלך.';
+
+  @override
+  String cancelPaidAcceptMonth(String price) {
+    return 'לקבל חודש ב־$price';
+  }
+
+  @override
+  String get cancelPaidAcceptYear => 'לקבל 6 חודשים בחינם';
+
+  @override
+  String get cancelPaidFreeYear => '6 חודשים\nבחינם';
+
+  @override
+  String get cancelPaidUnitYear => 'בשנת המינוי הבאה שלך';
+
+  @override
+  String get cancelPaidUnitMonth => 'לחודש שלם של Omi Pro';
+
+  @override
+  String cancelPaidTodayYear(String date) {
+    return 'המינוי שלך בתוקף עד $date.';
+  }
+
+  @override
+  String cancelPaidTodayMonth(String price, String date) {
+    return 'החודש שלך במחיר $price מתחיל ב־$date.';
+  }
+
+  @override
+  String get cancelPaidFact => 'כל התכונות נשארות זמינות';
+
+  @override
+  String get cancelPaidFactBody => 'כל היתרונות של Omi Pro נשארים אצלך.';
+
+  @override
+  String cancelPaidTermsMonth(String price, String date, String renewal, String renewalDate) {
+    return '$price ב־$date, ואחר כך $renewal לחודש החל מ־$renewalDate. אפשר לבטל בכל עת.';
+  }
+
+  @override
+  String cancelPaidTermsYear(String price, String date, String renewal, String renewalDate) {
+    return '$price לשנה ב־$date, ואחר כך $renewal לשנה החל מ־$renewalDate. אפשר לבטל בכל עת.';
+  }
+
+  @override
   String get deviceCalendarTitle => 'יומן המכשיר';
 
   @override
@@ -18316,5 +18465,97 @@ class AppLocalizationsHe extends AppLocalizations {
   String get syncInvalidFile => 'Omi לא הצליח להעלות קובץ בפורמט הזה. פנה לתמיכה לקבלת עזרה.';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => 'אנחנו לא מצליחים לטעון את התמלול הזה כרגע.';
+
+  @override
+  String get connectDotStepPaste => 'הדבק את ההודעה שהועתקה ב-Dot שלך';
+
+  @override
+  String get connectDotSetUp => 'הגדר ב-Dot';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'לא מקוון · עודכן $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'לא ניתן לרענן · עודכן $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'עודכן לאחרונה $time';
+  }
+
+  @override
+  String get batteryAfterFirstCharge => 'הסוללה מוצגת לאחר הטעינה הראשונה (כ־20–30 דקות)';
+
+  @override
+  String get batteryChargingFirstReading => 'סוללה בטעינה · קריאה בעוד כ־20–30 דקות';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'קריאת סוללה';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'אחוז הסוללה של ה־Omi שלך הופך אמין לאחר הטעינה הראשונה. עד אז נסתיר אותו כדי שלא תראה מספר לא מדויק.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'קריאה אמינה';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'כ־20–30 דקות על המטען';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'טעינה מלאה';
+
+  @override
+  String get batteryFirstChargeFullValue => 'כ־45–60 דקות';
+
+  @override
+  String get batteryFirstChargeUnplugTip => 'בזמן טעינה, ייתכן שהקריאה תישאר מוסתרת עד שתוציא לרגע את ה־Omi מהמטען.';
+
+  @override
+  String get useLocationInChat => 'שימוש במיקום בצ\'אט';
+
+  @override
+  String get useLocationInChatDesc =>
+      'שתף את המיקום שלך עם הצ\'אט של Omi ועם חיפוש באינטרנט כדי לקבל תשובות מקומיות כמו מזג אוויר ומקומות בסביבה.';
+
+  @override
+  String get pairingTurnBluetoothOn => 'הפעלת Bluetooth';
+
+  @override
+  String get pairingAndroidBluetoothOff => 'ה-Bluetooth כבוי. הפעל אותו כדי למצוא את ה-Omi שלך.';
+
+  @override
+  String get pairingBluetoothWaiting => 'ברגע שה-Bluetooth יהיה מוכן, Omi יתחיל לחפש.';
+
+  @override
+  String get pairingBluetoothUnavailable => 'בדוק את הגדרות ה-Bluetooth בטלפון שלך ונסה שוב.';
+
+  @override
+  String get pairingNearbyDevices => 'אפשר מכשירים בקרבת מקום';
+
+  @override
+  String get pairingNearbyReason => 'Omi זקוק להרשאה הזו כדי למצוא את המכשיר הלביש שלך ולהתחבר אליו.';
+
+  @override
+  String get pairingLocationReason => 'הגרסה הזו של Android דורשת גישה למיקום כדי למצוא את ה-Omi שלך.';
+
+  @override
+  String get pairingNearbySettings => 'בהגדרות, הקש על הרשאות ואפשר מכשירים בקרבת מקום עבור Omi.';
+
+  @override
+  String get pairingLocationSettings => 'בהגדרות, הקש על הרשאות ואפשר גישה למיקום עבור Omi בזמן השימוש באפליקציה.';
+
+  @override
+  String get pairingBluetoothOffTitle => 'הפעלת ה-Bluetooth';
+
+  @override
+  String get pairingBluetoothWaitingTitle => 'ממתין ל-Bluetooth';
+
+  @override
+  String get pairingBluetoothUnavailableTitle => 'ה-Bluetooth אינו זמין';
 }

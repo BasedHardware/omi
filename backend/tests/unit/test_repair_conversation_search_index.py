@@ -164,7 +164,11 @@ def test_live_source_is_written_never_removed(tmp_path, phase, stored):
     index = Typesense(stored=stored)
     firestore = source(items)
     totals = run(items, firestore, index, tmp_path)
-    assert firestore.reads == ['users/user-a', 'users/user-a/conversations/conv-0']
+    assert firestore.reads == [
+        'users/user-a',
+        'users/user-a/conversations/conv-0',
+        'users/user-a/deleted_conversations/conv-0',
+    ]
     assert index.calls == [('retrieve', 'conv-0')] * (phase == 1) + [('upsert', 'conv-0')]
     # The index requires a category, so a conversation without one is stored as "other".
     assert index.stored['conv-0']['structured'] == {'title': 'Standup', 'category': 'other'}
@@ -179,7 +183,11 @@ def test_cleanup_unclear_owner_uses_live_source(tmp_path, doc):
     firestore = source(items)
     totals = run(items, firestore, index, tmp_path)
     assert (totals.upserted, totals.already_gone) == (1, 0)
-    assert firestore.reads == ['users/user-a', 'users/user-a/conversations/conv-0']
+    assert firestore.reads == [
+        'users/user-a',
+        'users/user-a/conversations/conv-0',
+        'users/user-a/deleted_conversations/conv-0',
+    ]
     assert index.calls == [('retrieve', 'conv-0'), ('upsert', 'conv-0')]
 
 
@@ -388,7 +396,7 @@ def test_resume_continues_without_repeating_writes(tmp_path):
     items = make_items(10)
     path = tmp_path / 'checkpoint'
     first = Typesense()
-    stopped = run(items, source(items), first, tmp_path, limits=repair.Limits(max_firestore_reads=8))
+    stopped = run(items, source(items), first, tmp_path, limits=repair.Limits(max_firestore_reads=12))
     assert (stopped.stop_reason, stopped.processed) == ('firestore_read_cap', 4)
     assert 'user-a' not in path.read_text() and 'conv-' not in path.read_text()
 
@@ -447,7 +455,7 @@ def test_dry_run_is_the_default_and_writes_nothing(tmp_path, monkeypatch, capsys
         'would_upsert': 1,
         'errors': 0,
         'timeouts': 0,
-        'firestore_reads': 4,
+        'firestore_reads': 5,
         'firestore_reads_before': 0,
         'stop_reason': 'complete',
     }
@@ -534,7 +542,7 @@ def test_firestore_read_cap_is_never_exceeded(tmp_path, apply, cap):
     firestore = source(items)
     limits = repair.Limits(max_firestore_reads=cap)
     totals = run(items, firestore, Typesense(), tmp_path, apply=apply, limits=limits)
-    assert len(firestore.reads) == totals.firestore_reads == cap // 2 * 2
+    assert len(firestore.reads) == totals.firestore_reads == cap // 3 * 3
     assert totals.stop_reason == 'firestore_read_cap'
     if apply:
         # The cap covers the whole job, not each restart.
@@ -546,16 +554,16 @@ def test_firestore_read_cap_is_never_exceeded(tmp_path, apply, cap):
 @pytest.mark.parametrize('stage', ['read', 'write'])
 def test_interrupted_items_stay_charged_against_the_read_cap(tmp_path, stage):
     items = make_items(5)
-    limits = repair.Limits(max_firestore_reads=6)
+    limits = repair.Limits(max_firestore_reads=9)
     interrupt = KeyboardInterrupt()
     firestore = source(items, interrupt if stage == 'read' else LIVE)
     index = Typesense(fail=lambda n: interrupt if stage == 'write' else None)
     for attempt in range(3):
         totals = run(items, firestore, index, tmp_path, limits=limits)
-        assert (totals.stop_reason, totals.firestore_reads_before) == ('interrupted', attempt * 2)
+        assert (totals.stop_reason, totals.firestore_reads_before) == ('interrupted', attempt * 3)
     totals = run(items, firestore, index, tmp_path, limits=limits)
-    assert (totals.stop_reason, totals.firestore_reads_before) == ('firestore_read_cap', 6)
-    assert len(firestore.reads) == 6
+    assert (totals.stop_reason, totals.firestore_reads_before) == ('firestore_read_cap', 9)
+    assert len(firestore.reads) == (6 if stage == 'read' else 9)
 
 
 def test_reservation_is_durable_before_the_first_read(tmp_path):
@@ -578,7 +586,17 @@ def test_reservation_is_durable_before_the_first_read(tmp_path):
             return read(self, field_paths)
 
     assert run(items, Watching(firestore.docs), Typesense(), tmp_path).upserted == 1
-    assert json.loads(seen[0]) == {'item': items[0].key, 'reserved': 2}
+    assert json.loads(seen[0]) == {'item': items[0].key, 'reserved': 3}
+
+
+def test_legacy_reservation_keeps_its_original_charge(tmp_path):
+    items = make_items(1)
+    run(items, source(items), Typesense(), tmp_path)
+    checkpoint = tmp_path / 'checkpoint'
+    header, reservation, outcome = map(json.loads, checkpoint.read_text().splitlines())
+    reservation['reserved'] = outcome['reads'] = 2
+    checkpoint.write_text(''.join(json.dumps(entry) + '\n' for entry in (header, reservation, outcome)))
+    assert run(items, source(items), Typesense(), tmp_path).firestore_reads_before == 2
 
 
 def test_settled_reservation_charges_only_the_reads_made(tmp_path):
@@ -764,3 +782,19 @@ def test_missing_search_latency_is_idle_only_without_search_calls(monkeypatch, c
 def test_index_client_makes_one_attempt():
     client = repair.build_typesense_client(5.0)
     assert (client.config.num_retries, client.config.retry_interval_seconds) == (0, 0)
+
+
+def test_inline_encoded_replay_stays_within_three_reads(tmp_path):
+    from database import conversations
+
+    items = make_items(1, phase=2)
+    row = conversations.encode_conversation_for_write(
+        'user-a',
+        dict(LIVE, id='conv-0', transcript_segments=[dict(text='Hello', start=0, end=1)]),
+        'standard',
+        allow_offload=False,
+    )
+    assert row['transcript_segments_compressed']
+    firestore = source(items, row)
+    result = run(items, firestore, Typesense(), tmp_path)
+    assert (result.upserted, result.errors, result.firestore_reads) == (1, 0, 3)

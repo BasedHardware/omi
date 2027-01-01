@@ -21,10 +21,19 @@ type marker struct {
 	readAt  time.Time
 }
 
+// CurrentDeleting bypasses the process cache for live catalog projections.
+func (s *Store) CurrentDeleting(ctx context.Context, call apix.Call, uids []string) (map[string]bool, error) {
+	return s.deleting(ctx, call, uids, true)
+}
+
 // Deleting reports, per creator, whether the account-deletion marker blocks access. A
 // marker is remembered for MarkerTTL. One that cannot be read is reported as blocking for
 // this call and not remembered: absence of an answer is never read as "not deleting".
 func (s *Store) Deleting(ctx context.Context, call apix.Call, uids []string) (map[string]bool, error) {
+	return s.deleting(ctx, call, uids, false)
+}
+
+func (s *Store) deleting(ctx context.Context, call apix.Call, uids []string, fresh bool) (map[string]bool, error) {
 	if err := call.Err(); err != nil {
 		return nil, err
 	}
@@ -33,7 +42,7 @@ func (s *Store) Deleting(ctx context.Context, call apix.Call, uids []string) (ma
 	var unknown []string
 	s.markersMu.Lock()
 	for _, uid := range uids {
-		if known, held := s.markers[uid]; held && now.Sub(known.readAt) < MarkerTTL {
+		if known, held := s.markers[uid]; !fresh && held && now.Sub(known.readAt) < MarkerTTL {
 			blocked[uid] = known.blocked
 		} else {
 			unknown = append(unknown, uid)
@@ -41,17 +50,31 @@ func (s *Store) Deleting(ctx context.Context, call apix.Call, uids []string) (ma
 	}
 	s.markersMu.Unlock()
 	read := make(map[string]marker, len(unknown))
+	var valid []string
 	for _, uid := range unknown {
-		fields, err := s.docs.ReadDeletionMarker(ctx, uid)
+		if !docstore.StorableID(uid) {
+			blocked[uid] = true
+			continue
+		}
+		valid = append(valid, uid)
+	}
+	for start := 0; start < len(valid); start += 100 {
+		chunk := valid[start:min(start+100, len(valid))]
+		markers, err := s.docs.ReadDeletionMarkers(ctx, chunk)
 		if err != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return nil, ctxErr
 			}
-			blocked[uid] = true
+			for _, uid := range chunk {
+				blocked[uid] = true
+			}
 			continue
 		}
-		blocked[uid] = docstore.Blocks(fields != nil, fields[markerStatusField])
-		read[uid] = marker{blocked: blocked[uid], readAt: now}
+		for _, uid := range chunk {
+			fields := markers[uid]
+			blocked[uid] = docstore.Blocks(fields != nil, fields[markerStatusField])
+			read[uid] = marker{blocked: blocked[uid], readAt: now}
+		}
 	}
 	s.remember(read, now)
 	return blocked, nil

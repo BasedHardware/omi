@@ -34,11 +34,13 @@ func (l tenantLive) AdmissionFenced() bool { return admittedAtGate(l.Live) }
 func (s *Store) ReadTenant(ctx context.Context, live Live, fn func(TenantReadTx) error) error {
 	owner := live.Tenant()
 	return s.FencedRead(ctx, tenantLive{Live: live, owner: owner}, owner, func(tx *Tx) error {
-		return fn(tx.tenantReader(ctx))
+		return fn(tx.TenantReader(ctx))
 	})
 }
 
-func (tx *Tx) tenantReader(ctx context.Context) TenantReadTx {
+// TenantReader exposes owner-scoped reads inside an existing fenced transaction.
+// Like tx, the reader must not escape its callback.
+func (tx *Tx) TenantReader(ctx context.Context) TenantReadTx {
 	count := func(parent Ref, collection string, orders []ScanOrder, filters []Filter) (int64, error) {
 		return tx.countOrdered(ctx, parent, collection, orders, filters)
 	}
@@ -65,7 +67,7 @@ func (s *Store) ReadForOffer(ctx context.Context, live Live, project func(Tenant
 			checked = writeErr == nil
 			return writeErr
 		}
-		if projectErr := project(tx.tenantReader(ctx), write); projectErr != nil {
+		if projectErr := project(tx.TenantReader(ctx), write); projectErr != nil {
 			return projectErr
 		}
 		if !checked {

@@ -70,7 +70,8 @@ void main() {
         }) async {
           uploads++;
           return UploadFilesResult.done(
-            SyncLocalFilesResponse(newConversationIds: const [], updatedConversationIds: const []),
+            SyncLocalFilesResponse(
+                audioDisposition: 'covered', newConversationIds: const [], updatedConversationIds: const []),
           );
         },
       ),

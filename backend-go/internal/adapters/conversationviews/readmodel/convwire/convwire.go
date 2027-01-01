@@ -18,9 +18,11 @@
 package convwire
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
@@ -41,9 +43,9 @@ func unproven(format string, args ...any) error {
 }
 
 // Encode writes one row as the response_model=Conversation body.
-func Encode(s readmodel.Served) (json.RawMessage, error) {
+func Encode(s readmodel.Served, onDamage func()) (json.RawMessage, error) {
 	var b strings.Builder
-	if err := newEncoder().encodeRow(&b, s); err != nil {
+	if err := newEncoder(onDamage).encodeRow(&b, s); err != nil {
 		return nil, err
 	}
 	return json.RawMessage(b.String()), nil
@@ -51,8 +53,8 @@ func Encode(s readmodel.Served) (json.RawMessage, error) {
 
 // EncodePreview applies the detail model and serializers before selecting the
 // display fields allowed on a transcript_unavailable failure.
-func EncodePreview(s readmodel.Served) (json.RawMessage, error) {
-	o, err := newEncoder().validateModel("Conversation", map[string]any(s))
+func EncodePreview(s readmodel.Served, onDamage func()) (json.RawMessage, error) {
+	o, err := newEncoder(onDamage).validateModel("Conversation", map[string]any(s))
 	if err != nil {
 		return nil, err
 	}
@@ -74,8 +76,8 @@ func EncodePreview(s readmodel.Served) (json.RawMessage, error) {
 
 // EncodeList writes rows as the response_model=List[Conversation] body. One bad row fails the
 // whole page, as it does in Python.
-func EncodeList(rows []readmodel.Served) (json.RawMessage, error) {
-	return encodeList(rows, false)
+func EncodeList(rows []readmodel.Served, onDamage func()) (json.RawMessage, error) {
+	return encodeList(rows, false, onDamage)
 }
 
 // EncodeCompactList writes rows as get_conversations answers X-Omi-Home-List-Transcript: 1
@@ -84,13 +86,13 @@ func EncodeList(rows []readmodel.Served) (json.RawMessage, error) {
 // without transcript_segments omits transcript_segments and transcript_segments_compressed,
 // and floats are written as json.dumps writes them. It refuses a row carrying
 // home_list_transcript_evidence, which only Python's certified-owner read attaches.
-func EncodeCompactList(rows []readmodel.Served) (json.RawMessage, error) {
-	return encodeList(rows, true)
+func EncodeCompactList(rows []readmodel.Served, onDamage func()) (json.RawMessage, error) {
+	return encodeList(rows, true, onDamage)
 }
 
-func encodeList(rows []readmodel.Served, compact bool) (json.RawMessage, error) {
+func encodeList(rows []readmodel.Served, compact bool, onDamage func()) (json.RawMessage, error) {
 	var b strings.Builder
-	e := newEncoder()
+	e := newEncoder(onDamage)
 	b.WriteByte('[')
 	for i, row := range rows {
 		if i > 0 {
@@ -107,12 +109,13 @@ func encodeList(rows []readmodel.Served, compact bool) (json.RawMessage, error) 
 // encoder holds each model table once per Encode or EncodeList call: the tables are built
 // by functions, because the package keeps no globals.
 type encoder struct {
+	onDamage func()
 	models   map[string]*model
 	defaults map[string]any
 }
 
-func newEncoder() *encoder {
-	return &encoder{models: map[string]*model{}, defaults: map[string]any{}}
+func newEncoder(onDamage func()) *encoder {
+	return &encoder{onDamage: onDamage, models: map[string]*model{}, defaults: map[string]any{}}
 }
 
 // defaultValue decodes a field default once per call. Defaults are never mutated after
@@ -254,7 +257,7 @@ func (e *encoder) validateModel(name string, raw any) (*obj, error) {
 			return nil, unproven("hook %s.%s", name, hook)
 		}
 	}
-	data, err := beforeModel(name, data)
+	data, err := beforeModel(name, data, e.onDamage)
 	if err != nil {
 		return nil, err
 	}
@@ -342,4 +345,42 @@ func decodeDefault(text string) (any, error) {
 		return nil, unproven("dict default %q", text)
 	}
 	return v, nil
+}
+
+// EncodeMedia validates standalone owner media with the same nested models
+// as detail. Provider rows are sorted stably, including ties across pages.
+func EncodeMedia(rows []map[string]any, photos bool) ([]json.RawMessage, error) {
+	modelName := "TranscriptSegment"
+	if photos {
+		modelName = "ConversationPhoto"
+	}
+	e := newEncoder(nil)
+	models := make([]*obj, 0, len(rows))
+	for _, row := range rows {
+		o, err := e.validateModel(modelName, row)
+		if err != nil {
+			return nil, err
+		}
+		models = append(models, o)
+	}
+	if !photos {
+		slices.SortStableFunc(models, func(a, b *obj) int {
+			x, _ := number(a.vals["start"])
+			y, _ := number(b.vals["start"])
+			return cmp.Compare(x, y)
+		})
+	}
+	result := make([]json.RawMessage, 0, len(models))
+	for _, o := range models {
+		tree, err := serializeModel(o)
+		if err != nil {
+			return nil, err
+		}
+		var b strings.Builder
+		if err := writeJSON(&b, tree); err != nil {
+			return nil, err
+		}
+		result = append(result, json.RawMessage(b.String()))
+	}
+	return result, nil
 }

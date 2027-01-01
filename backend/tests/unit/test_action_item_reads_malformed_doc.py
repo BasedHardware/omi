@@ -1,21 +1,18 @@
-"""A partial stored action item must not 500 the single-item and shared-task reads.
+"""A partial stored action item must not 500 the single-item read or spread through a share.
 
 The list endpoints already skip a record that fails `ActionItemResponse` validation
-(`_safe_action_item_responses`), but two reads of the same record did not:
+(`_safe_action_item_responses`), but two other uses of the same record did not handle it:
 
   * `GET /v1/action-items/{id}` built `ActionItemResponse(**item)` directly, so an item
     stored with a null or missing `description` raised `ValidationError`;
-  * the public `GET /v1/action-items/shared/{token}` preview used
-    `item.get('description', '')`, which keeps an explicit `None`, so response
-    validation of `SharedActionItemPreview.description: str` failed. Accepting the same
-    share copied that `None` into the recipient's new task.
+  * `POST /v1/action-items/accept` used `original.get('description', '')`, which keeps an
+    explicit `None`, and copied it into the recipient's new task.
 """
 
 from unittest.mock import patch
 
 import pytest
-from fastapi import FastAPI, HTTPException
-from fastapi.testclient import TestClient
+from fastapi import HTTPException
 
 from database.action_items import prepare_action_item_for_read
 from routers import action_items as action_items_router
@@ -55,22 +52,6 @@ def test_a_valid_single_item_is_still_returned():
     item = _get_single({'id': 'a1', 'description': 'Ship it', 'completed': False})
 
     assert item.id == 'a1' and item.description == 'Ship it'
-
-
-def _shared_preview(stored):
-    app = FastAPI()
-    app.include_router(action_items_router.router)
-    with patch.object(action_items_router.redis_db, 'get_task_share', return_value=dict(SHARE)), patch.object(
-        action_items_router.action_items_db, 'get_action_item', return_value=dict(stored)
-    ):
-        return TestClient(app, raise_server_exceptions=False).get('/v1/action-items/shared/token')
-
-
-def test_the_shared_preview_renders_a_null_description_as_empty():
-    response = _shared_preview({'id': 't1', 'description': None, 'completed': False})
-
-    assert response.status_code == 200
-    assert response.json()['tasks'] == [{'description': '', 'due_at': None}]
 
 
 def test_accepting_a_share_does_not_copy_a_null_description():

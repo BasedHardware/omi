@@ -2,6 +2,8 @@
 
 from collections import Counter
 from functools import lru_cache
+from hashlib import sha256
+from zipfile import ZipFile
 from unittest.mock import Mock
 import os
 from pathlib import Path
@@ -21,26 +23,15 @@ def test_transaction_and_lifecycle_proofs_are_in_the_emulator_ci_lane():
         'backend/tests/integration/test_record_custody_append_emulator.py',
         'backend/tests/unit/test_record_seal_nojob_emulator.py',
     ]
-    # The proof scope list lives with the scope resolver, not in the trigger.
-    import importlib.util
-
-    spec = importlib.util.spec_from_file_location(
-        'backend_unit_scope', ROOT / '.github/actions/ci-tier/backend_unit_scope.py'
-    )
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    paths = list(module.PATH_PRESETS['emulator-proofs'])
     assert 'paths' not in events['pull_request']  # the scope job decides; a filter would drop the required check
     for path in files:
         assert path.removeprefix('backend/') in runner
-        assert path in paths
     assert 'push' not in events
     assert '"$PYTHON" -m testing.lifecycle_sim.run' in runner
     assert '--extra-test-module testing/lifecycle_properties/test_properties.py' in runner
     # These proofs must execute before the long legacy corpus consumes the
     # existing advisory job's deadline; keep its runner and timeout unchanged.
     assert runner.index('"$PYTHON" -m testing.lifecycle_sim.run') < runner.index('run_proof "sync/live overlap')
-    assert 'backend/testing/lifecycle_properties/**' in paths
     steps = workflow['jobs']['emulator-proofs']['steps']
     assert any('redis-server' in step.get('run', '') and 'ffmpeg' in step.get('run', '') for step in steps)
     assert any('run-emulator-proofs.sh' in step.get('run', '') for step in steps)
@@ -55,14 +46,93 @@ def test_lifecycle_cache_skips_both_snapshot_steps_but_always_verifies():
     assert save['with'] == restore['with']
     assert "github.ref == 'refs/heads/main'" in save['if']
     by_name = {step.get('name'): step for step in steps}
+    release = next(step for step in steps if step.get('id') == 'lifecycle-release')
     refresh = by_name['Refresh lifecycle package indexes']
     download = by_name['Download lifecycle packages']
     install = by_name['Install lifecycle local services']
     verify = by_name['Verify lifecycle dependencies']
-    assert refresh['if'] == download['if'] == "steps.lifecycle-cache.outputs.cache-hit != 'true'"
-    assert 'if' not in install and 'if' not in verify
-    assert steps.index(restore) < steps.index(refresh) < steps.index(download) < steps.index(install)
-    assert steps.index(install) < steps.index(verify) < steps.index(save)
+    hashes = by_name['Verify lifecycle archives against the signed APT plan']
+    assert release['if'] == "steps.lifecycle-cache.outputs.cache-hit != 'true'"
+    assert refresh['if'] == download['if'] == release['if'] + " && steps.lifecycle-release.outputs.hit != 'true'"
+    assert download['timeout-minutes'] == release['timeout-minutes'] == 6
+    assert all('if' not in step for step in (hashes, install, verify))
+    assert steps.index(restore) < steps.index(release) < steps.index(refresh) < steps.index(download)
+    assert steps.index(download) < steps.index(hashes) < steps.index(install) < steps.index(verify) < steps.index(save)
+    stage = next(step for step in steps if step.get('id') == 'stage-lifecycle')
+    assert steps.index(verify) < steps.index(stage)
+    assert "matrix.slice == 'timing'" in stage['if'] and "github.ref == 'refs/heads/main'" in stage['if']
+
+
+def test_only_main_nightly_can_publish_lifecycle_packages():
+    workflow = _workflow('backend-emulator-proofs.yml')
+    assert workflow['permissions'] == {'contents': 'read'}
+    jobs = workflow['jobs']
+    assert [key for key, job in jobs.items() if job.get('permissions', {}).get('contents') == 'write'] == [
+        'publish-lifecycle'
+    ]
+    publish = jobs['publish-lifecycle']
+    assert "github.ref == 'refs/heads/main'" in publish['if'] and "inputs.nightly_main_sha != ''" in publish['if']
+    assert publish['needs'] == 'emulator-proofs'
+    assert not any('checkout' in step.get('uses', '') for step in publish['steps'])
+    assert '--prerelease --latest=false' in publish['steps'][-1]['run']
+
+
+def test_lifecycle_release_round_trip_checks_the_exact_apt_plan(tmp_path):
+    steps = _workflow('backend-emulator-proofs.yml')['jobs']['emulator-proofs']['steps']
+    scripts = {step['name']: step['run'] for step in steps if 'run' in step}
+    verify = scripts['Verify lifecycle archives against the signed APT plan']
+    archives = tmp_path / 'lifecycle-archives'
+    archives.mkdir()
+    bundle = tmp_path / 'lifecycle-bundle'
+    env = dict(os.environ, RUNNER_TEMP=str(tmp_path), GITHUB_OUTPUT=str(tmp_path / 'outputs'), TAG='test')
+    packages = {'redis_5%3a8.deb': b'redis', 'ffmpeg_7%3a8.deb': b'ffmpeg'}
+
+    def run(script, **extra):
+        return subprocess.run(
+            ['bash', '-eo', 'pipefail', '-c', script], env={**env, **extra}, capture_output=True, text=True
+        )
+
+    # Model a cold start. The real downloader takes the filename and expected hash from apt-get.
+    plan = ''.join(
+        f"'{name}' {name} {len(data)} SHA256:{sha256(data).hexdigest()}\n" for name, data in packages.items()
+    )
+    for name, data in packages.items():
+        (tmp_path / name).write_bytes(data)
+    download = scripts['Download lifecycle packages'].replace('/usr/lib/apt/apt-helper', 'copy_fixture')
+    stubs = """apt-get() { printf '%s' "$PLAN"; }
+    copy_fixture() { cp "$RUNNER_TEMP/${@: -3:1}" "${@: -2:1}"; }
+    export -f copy_fixture
+    """
+    result = run(stubs + download, PLAN=plan, LIFECYCLE_PACKAGES='redis ffmpeg')
+    assert result.returncode == 0, result.stderr
+    assert run(verify, RESTORED='false').returncode == 0
+    assert (bundle / 'SHA256SUMS').read_text().splitlines() == [
+        f'{sha256(packages[name]).hexdigest()}  {name}' for name in sorted(packages)
+    ]
+    assert run(scripts['Stage verified lifecycle release on main']).returncode == 0
+
+    # A release hit after cache eviction must work without apt-get or a mirror.
+    for archive in archives.iterdir():
+        archive.unlink()
+    bundle.rename(tmp_path / 'lifecycle-release')
+    release = scripts['Restore lifecycle packages from GitHub Releases']
+    assert run('gh() { return 1; }\n' + release).returncode == 0
+    assert 'hit=true' not in (tmp_path / 'outputs').read_text()
+    result = run('gh() { return 0; }\n' + release)
+    assert result.returncode == 0 and 'hit=true' in (tmp_path / 'outputs').read_text()
+    assert run(verify, RESTORED='true').returncode == 0
+
+    for bad in (
+        {**packages, 'redis_5%3a8.deb': b'replaced'},
+        {'redis_5%3a8.deb': b'redis'},
+        {**packages, 'extra.deb': b'extra'},
+    ):
+        for archive in archives.iterdir():
+            archive.unlink()
+        with ZipFile(bundle / 'lifecycle.zip', 'w') as replacement:
+            for name, data in bad.items():
+                replacement.writestr(name, data)
+        assert run(verify, RESTORED='true').returncode != 0
 
 
 @pytest.mark.parametrize('case', ['full', 'protected', 'affected', 'empty-deals'])

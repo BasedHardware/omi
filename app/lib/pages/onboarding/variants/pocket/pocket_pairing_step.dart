@@ -93,6 +93,7 @@ class _PocketPairingStepState extends State<PocketPairingStep> {
     // A connect that settles after the reader left (Back, Not now) must not advance twice.
     if (_done || !mounted) return;
     _done = true;
+    if (connected && _view != _PairingView.accessory) unawaited(OmiHaptics.success());
     PlatformManager.instance.analytics
         .track('Onboarding Device Choice', properties: {'choice': connected ? 'connected' : 'skipped'});
     widget.onDone(connected);

@@ -9,6 +9,7 @@ import 'package:omi/providers/user_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/alerts/app_snackbar.dart';
 import 'package:omi/utils/l10n_extensions.dart';
+import 'package:omi/utils/primary_language.dart';
 
 /// Asks for the primary language (the one language setting; docs/ux-contract.md §12).
 ///
@@ -61,6 +62,8 @@ class _PrimaryLanguagePickerState extends State<_PrimaryLanguagePicker> {
   // Preset the selected language if the user has one
   late String? _selected =
       widget.homeProvider.userPrimaryLanguage.isNotEmpty ? widget.homeProvider.userPrimaryLanguage : null;
+  String? get _selectedCode =>
+      primaryLanguageOption(widget.homeProvider.availableLanguages, _selected ?? '')?.value ?? _selected;
   late String? _selectedName = _selected != null ? widget.homeProvider.getLanguageName(_selected!) : null;
 
   @override
@@ -76,7 +79,8 @@ class _PrimaryLanguagePickerState extends State<_PrimaryLanguagePicker> {
   }
 
   void _scrollToSelected() {
-    final index = _filtered.indexWhere((lang) => lang.value == _selected);
+    final code = _selectedCode;
+    final index = _filtered.indexWhere((lang) => lang.value == code);
     if (index == -1 || !_scrollController.hasClients) return;
     _scrollController.animateTo(
       (index * 56.0).clamp(0, _scrollController.position.maxScrollExtent), // Approximate row height
@@ -86,14 +90,8 @@ class _PrimaryLanguagePickerState extends State<_PrimaryLanguagePicker> {
   }
 
   void _filter(String query) {
-    final q = query.toLowerCase();
     setState(() {
-      // A filtered list keeps the original (popularity) order.
-      _filtered = q.isEmpty
-          ? _languages
-          : _languages
-              .where((lang) => lang.key.toLowerCase().contains(q) || lang.value.toLowerCase().contains(q))
-              .toList();
+      _filtered = _languages.where((lang) => matchesPrimaryLanguage(lang, query)).toList();
     });
   }
 
@@ -121,6 +119,7 @@ class _PrimaryLanguagePickerState extends State<_PrimaryLanguagePicker> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
+    final selectedCode = _selectedCode;
     final form = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -163,7 +162,7 @@ class _PrimaryLanguagePickerState extends State<_PrimaryLanguagePicker> {
                   itemCount: _filtered.length,
                   itemBuilder: (context, index) {
                     final language = _filtered[index];
-                    final isSelected = _selected == language.value;
+                    final isSelected = selectedCode == language.value;
                     return ListTile(
                       title: Text(language.key, style: OmiType.body),
                       trailing: isSelected ? Icon(Icons.check_circle, color: OmiColors.textPrimary) : null,

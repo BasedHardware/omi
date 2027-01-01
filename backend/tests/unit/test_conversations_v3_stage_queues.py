@@ -35,7 +35,7 @@ from database.account_deletion_marker import ACCOUNT_DELETION_COLLECTION  # noqa
 from database.conversation_markers import ConversationMarkersUnavailable  # noqa: E402
 from database.conversation_tombstones import COLLECTION as TOMBSTONES  # noqa: E402
 from models.memory_contracts import MemoryExtractionError  # noqa: E402
-from utils.conversations import processing_retry  # noqa: E402
+from utils.conversations import media_disclosure, processing_retry  # noqa: E402
 from routers import conversations_v3_tasks as route  # noqa: E402
 from utils.conversations import finalizer, lifecycle, process_conversation as processor  # noqa: E402
 from utils.conversations.processing_metrics import RETRYABLE_PROCESSING_RESPONSES_TOTAL  # noqa: E402
@@ -1264,6 +1264,39 @@ async def test_memory_route_rechecks_deletion_after_a_claim(monkeypatch, stage, 
 
 
 @pytest.mark.asyncio
+async def test_memory_route_retries_revision_change_after_claim(monkeypatch, stage, request_, caplog):
+    stage.rows[C] = derived(
+        **writers.memory_patch('h1'),
+        created_at=AT,
+        started_at=AT,
+        v3_recording_ids=['recording'],
+        transcript_segments=[dict(text='A conversation about the project plan.', is_user=True, start=0, end=12)],
+    )
+
+    def generation_page(uid, cid, evidence, fields, client):
+        assert evidence['sync_content_revision'] == 1
+        assert stage.rows[C]['v3_memory_claim_until'] is not None
+        stage.rows[C]['sync_content_revision'] = 2
+        return stage.rows[C], {}
+
+    monkeypatch.setattr(memory, '_extract', stage.real_extract)
+    monkeypatch.setattr(media_disclosure, 'get_firestore_client', store.get_firestore_client)
+    monkeypatch.setattr(media_disclosure, 'generation_page', generation_page)
+    extract = MagicMock()
+    monkeypatch.setattr(processor, '_extract_memories_inner', extract)
+
+    response = await route.extract_memory(route.MemoryRequest(uid=UID), request_, _retry=0)
+
+    assert response.status_code == 409
+    assert json.loads(response.body) == {'status': 'retry', 'reason': 'persistence_fenced'}
+    extract.assert_not_called()
+    assert stage.rows[C]['v3_memory_pending'] is True
+    assert stage.rows[C]['v3_memory_claim_until'] is None
+    assert UID not in stage.locks
+    assert not any(record.exc_info for record in caplog.records)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize('marker_path, marker', DELETION_MARKERS)
 async def test_memory_route_rechecks_deletion_at_model_dispatch(monkeypatch, stage, request_, marker_path, marker):
     stage.rows[C] = derived(
@@ -1726,3 +1759,37 @@ async def test_the_memory_stage_takes_a_quiet_repair_once(stage):
     assert await memory.run_task(UID, 'c') == 'done'
     assert await memory.run_task(UID, 'c') == 'done'
     assert stage.extracted == [('c', 1)] and stage.rows[C]['v3_memory_pending'] is False
+
+
+@pytest.mark.asyncio
+async def test_direct_summary_settles_quiet_repair_past_sweep_limit(monkeypatch, request_, strict):
+    from utils.conversations.v3 import quiet_late
+
+    off(monkeypatch)
+    now = datetime.now(timezone.utc)
+    end = now - quiet_late.SWEEP_MAX_AGE - timedelta(days=1)
+    row = owed_row(v3_quiet_repair=True, finished_at=end, v3_speech_landed_at=end)
+    row['started_at'] = row['created_at'] = end - timedelta(minutes=5)
+    assert quiet_late.sweep_age(row, now) > quiet_late.SWEEP_MAX_AGE
+    key = ('users', UID, 'conversations', row['id'])
+    strict.rows[key] = row
+    monkeypatch.setattr(live_tail, 'for_conversation', lambda *_: ('', None, None))
+    monkeypatch.setattr(summary_wake, 'publish', lambda *_: None)
+    monkeypatch.setattr(service, 'enqueue_memory', MagicMock())
+    monkeypatch.setattr(created, 'deliver', AsyncMock())
+    effects = MagicMock()
+
+    def notes(uid, language, conversation, *, persistence_observer, trigger, **kwargs):
+        assert trigger is processor.ProcessingTrigger.CAPTURE_END
+        assert conversation.v3_quiet_repair is True
+        processor.apply_settled_enrichment(uid, conversation, step=effects)
+        persistence_observer(True)
+        return conversation
+
+    monkeypatch.setattr(processor, 'process_conversation', notes)
+    body = route.ReconcileRequest(uid=UID, stage='summary', cid=row['id'])
+    assert await route.reconcile(body, request_, _retry=0) == {'outcome': 'done'}
+    saved = strict.rows[key]
+    assert saved['v3_notes_written'] and not saved['v3_process_pending']
+    assert saved['v3_quiet_repair'] and not saved.get('v3_created_pending')
+    effects.assert_not_called()

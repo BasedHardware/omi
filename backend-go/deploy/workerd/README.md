@@ -262,6 +262,70 @@ and `/metrics`. Verify that the `PodMonitoring` targets are healthy and both
 
 If workerd needs Firestore, set `firestoreServiceAccount` to its provisioned Google service account. Move the existing identity from `intake.firestoreServiceAccount` to this value when upgrading from the private intake chart.
 
+#### Flag snapshot access
+
+The receipt callback uses `edgestore.Flags.WorkerSnapshot`. It reads
+`omi_flags_meta/state` with BatchGetDocuments and scans `omi_flags` with RunQuery.
+[Firestore permissions](https://docs.cloud.google.com/firestore/native/docs/security/iam)
+for those calls are `datastore.entities.get` and `datastore.entities.list`. No
+transaction or write is involved. The [database condition](https://docs.cloud.google.com/firestore/native/docs/manage-databases#configure_per-database_access_permissions)
+covers **all documents in omi-flags**, including rules other than `receipt_long_poll`.
+
+Before approval, check the worker's effective access, including inherited grants.
+Stop if it already has access or the diagnosis is unresolved. Compare the live
+role and binding with the commands below. Require exactly get and list, the
+same title and equality expression, no description, and an absent worker member.
+Record the current members for comparison. Leave the existing role and the
+worker's separate `omi-uc1` grants alone.
+
+```sh
+gcloud iam roles describe apidFlagsRead --project=based-hardware --format=json
+gcloud projects get-iam-policy based-hardware --format=json |
+  jq '.bindings[] | select(.role=="projects/based-hardware/roles/apidFlagsRead")'
+```
+
+**Permission test.** From `backend-go`, run the local regression with
+`TEST_FIRESTORE_REQUIRED=1 ./scripts/with-firestore.sh go test -count=1 ./internal/adapters/edgestore -run '^TestWorkerFlagPermissions$'`.
+A proxy enforces the RPC and database limits before the emulator. Verify Cloud IAM
+separately with an isolated, pre-provisioned fixture in `based-hardware-dev`:
+
+- A fixture maintainer seeds `workerd-iam-flags` with `omi_flags_meta/state`
+  (`version: 17`) and `omi_flags/receipt_long_poll` (`active: true`). Leave
+  `omi_flags/write_probe` absent. Confirm `workerd-iam-other` also exists.
+- Run with the fixture reader's application default credentials and no emulator.
+  Verify this non-owner has only get and list conditioned on
+  `resource.name=="projects/based-hardware-dev/databases/workerd-iam-flags"`
+  for Firestore. Use `TEST_WORKERD_FLAGS_IAM=1 go test -count=1 -v ./internal/adapters/edgestore -run '^TestWorkerFlagCloudIAM$'`.
+  Require a loaded snapshot and PermissionDenied for create and both unrelated
+  database reads. A skip is inconclusive. If create succeeds, have the fixture
+  maintainer remove the probe and investigate the excess permission.
+
+**Manual grant only after the fixture passes, panel SHIP and joint approval
+by Pipeline and Release.** Merging this runbook changes no access.
+
+```sh
+gcloud projects add-iam-policy-binding based-hardware \
+  --member='serviceAccount:workerd-runtime@based-hardware.iam.gserviceaccount.com' \
+  --role='projects/based-hardware/roles/apidFlagsRead' \
+  --condition='expression=resource.name=="projects/based-hardware/databases/omi-flags",title=apid-omi-flags-read'
+```
+
+Repeat the policy read and verify the sole difference is the additional member.
+Record the serving digest, first `loaded=true` per ready pod and zero refresh
+failures for an hour after the last first load on the issue. If the reader
+still fails, investigate the classified error before considering any other access.
+
+**Rollback** only the membership added above. Repeat the policy read to verify
+other members remain. Revocation stops future reads once propagated. Processes
+retain their cached snapshots, so revocation does not immediately disable a rule.
+
+```sh
+gcloud projects remove-iam-policy-binding based-hardware \
+  --member='serviceAccount:workerd-runtime@based-hardware.iam.gserviceaccount.com' \
+  --role='projects/based-hardware/roles/apidFlagsRead' \
+  --condition='expression=resource.name=="projects/based-hardware/databases/omi-flags",title=apid-omi-flags-read'
+```
+
 ### First ordinary finalization cohort
 
 Parallel full finalization can duplicate document writes, integrations and paid calls.

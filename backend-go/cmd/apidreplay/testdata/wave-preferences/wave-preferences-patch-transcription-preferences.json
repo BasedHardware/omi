@@ -1,0 +1,121 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-three": {
+        "fields": {
+          "language": {
+            "stringValue": "es"
+          },
+          "name": {
+            "stringValue": "uid-test-three"
+          }
+        }
+      },
+      "users/uid-test-two": {
+        "fields": {
+          "language": {
+            "stringValue": "es"
+          },
+          "name": {
+            "stringValue": "uid-test-two"
+          }
+        }
+      },
+      "users/uid-test-w1": {
+        "fields": {
+          "language": {
+            "stringValue": "es"
+          },
+          "name": {
+            "stringValue": "uid-test-w1"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave-preferences-patch-transcription-preferences",
+  "normalize": [],
+  "python": {
+    "commit": "a27b176a4c5ddafddbb0b1fad3e4fe752139f668",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave-preferences.patch"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "message": null,
+      "status": "ok"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-w1": {
+        "fields": {
+          "language": {
+            "stringValue": "es"
+          },
+          "name": {
+            "stringValue": "uid-test-w1"
+          },
+          "transcription_preferences": {
+            "mapValue": {
+              "fields": {
+                "single_language_mode": {
+                  "booleanValue": true
+                },
+                "vocabulary": {
+                  "arrayValue": {
+                    "values": [
+                      {
+                        "stringValue": "Omi"
+                      },
+                      {
+                        "stringValue": "Tokyo"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "wave-preferences",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "json": {
+      "single_language_mode": true,
+      "vocabulary": [
+        "Omi",
+        "Tokyo"
+      ]
+    },
+    "method": "PATCH",
+    "path": "/v1/users/transcription-preferences",
+    "query": []
+  }
+}

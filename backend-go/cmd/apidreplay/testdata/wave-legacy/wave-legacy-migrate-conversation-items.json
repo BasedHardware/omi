@@ -1,0 +1,56 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave-legacy-migrate-conversation-items",
+  "normalize": [],
+  "python": {
+    "commit": "5b15a34bae0bfcd089991df7bc67efab8d97262e",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave-legacy.migrate-conversation-items"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "deleted": 0,
+      "has_more": false,
+      "migrated": 0,
+      "next_cursor": null,
+      "restored": 0,
+      "skipped_existing": 0,
+      "status": "ok"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "wave-legacy",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "method": "POST",
+    "path": "/v1/staged-tasks/migrate-conversation-items",
+    "query": []
+  }
+}

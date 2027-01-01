@@ -59,7 +59,18 @@ func TestRouteMetrics(t *testing.T) {
 	if _, found := gather()[prefix+"pending/gpu"]; found {
 		t.Fatal("a scrape before the first pass must omit the depth")
 	}
+	const units = "omi_go_batch_foreground_claimable_ready_units"
+	const refreshed = "omi_go_batch_foreground_claimable_refreshed_at_seconds"
+	if _, ok := gather()[units]; ok {
+		t.Fatal("foreground sample before refresh")
+	}
+	if err := gpu.routes.refreshForeground(ctx); err != nil {
+		t.Fatal(err)
+	}
 	before := read()
+	if n, ok := before[units]; !ok || n != 0 || before[refreshed] <= 0 {
+		t.Fatalf("empty foreground sample: %v", before)
+	}
 	for _, route := range []string{"soniox", "modulate", "gpu"} {
 		if before[prefix+"chunks_total/admitted/"+route] != 1 || before[prefix+"pending/"+route] != 1 {
 			t.Fatalf("admission/depth %v", before)
@@ -111,8 +122,41 @@ func TestRouteMetrics(t *testing.T) {
 	if held := gather(); held[prefix+"pending/gpu"] != 1 {
 		t.Fatalf("scrape read the database: %v", held)
 	}
+	// Losing the index must leave the last successful pair untouched.
+	if _, err := pool.Exec(ctx, "DROP INDEX session_claim_priority"); err != nil {
+		t.Fatal(err)
+	}
+	gpu.routes.now = func() time.Time { return time.Now().Add(time.Minute) }
+	if err := gpu.routes.refreshForeground(ctx); err == nil || gather()[refreshed] != before[refreshed] {
+		t.Fatalf("failed sample changed freshness: %v", err)
+	}
 	gpu.routes.now = func() time.Time { return time.Now().Add(ageFresh + time.Second) }
+	if _, ok := gather()[units]; ok {
+		t.Fatal("stale foreground sample")
+	}
 	if _, found := gather()[prefix+"pending/gpu"]; found {
 		t.Fatal("a stale sample must be withdrawn")
 	}
+}
+
+func TestForegroundFreshness(t *testing.T) {
+	now := time.Unix(1000, 0)
+	desc := prometheus.NewDesc("units", "units", nil, nil)
+	c := routeCollector{leader: &leader{held: true}, now: func() time.Time { return now },
+		units: desc, refreshed: prometheus.NewDesc("timestamp", "timestamp", nil, nil),
+		sampled: now, foreground: 7}
+	check := func(want int) {
+		t.Helper()
+		ch := make(chan prometheus.Metric, 2)
+		c.Collect(ch)
+		if len(ch) != want {
+			t.Fatalf("got %d foreground metrics, want %d", len(ch), want)
+		}
+	}
+	check(2)
+	c.leader.held = false
+	check(0)
+	c.leader.held = true
+	now = now.Add(ageFresh)
+	check(0)
 }

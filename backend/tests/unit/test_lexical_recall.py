@@ -51,6 +51,11 @@ def _client(*hits):
 
 
 def _serve(monkeypatch, client):
+    monkeypatch.setattr(
+        search.conversations_db,
+        'get_conversations_by_id_without_photos',
+        lambda uid, ids, **kwargs: [{'id': cid} for cid in ids],
+    )
     monkeypatch.setattr(search, '_get_typesense_search_client', lambda read_budget: client)
 
 

@@ -25,19 +25,56 @@ enum BatteryHideReason {
   unconfirmed,
 }
 
-/// Where readings judged stuck are remembered across reconnects and app restarts.
+/// Emitted once when a previously withheld Omi battery reading resolves to a believable one.
+class BatteryReadingReveal {
+  const BatteryReadingReveal({
+    required this.reason,
+    required this.elapsed,
+    required this.firstCharge,
+    required this.wasCharging,
+  });
+
+  final BatteryHideReason reason;
+  final Duration elapsed;
+  final bool firstCharge;
+  final bool wasCharging;
+}
+
+/// Where readings judged stuck, pending first-charge flags, and hidden-since timestamps
+/// are remembered across reconnects and app restarts.
 abstract class BatteryStuckStore {
   /// Device id -> (percent, when it was judged stuck).
   Map<String, (int, DateTime)> load();
   void save(Map<String, (int, DateTime)> readings);
+
+  /// Device id -> when first pairing started waiting for a believable reading.
+  Map<String, DateTime> loadFirstChargePending() => {};
+  void saveFirstChargePending(Map<String, DateTime> pending) {}
+
+  /// Device id -> (initial hide reason, when first hidden, was awaiting first charge).
+  Map<String, (BatteryHideReason, DateTime, bool)> loadHiddenSince() => {};
+  void saveHiddenSince(Map<String, (BatteryHideReason, DateTime, bool)> hidden) {}
 }
 
 class InMemoryBatteryStuckStore implements BatteryStuckStore {
   Map<String, (int, DateTime)> _readings = {};
+  Map<String, DateTime> _firstChargePending = {};
+  Map<String, (BatteryHideReason, DateTime, bool)> _hiddenSince = {};
+
   @override
   Map<String, (int, DateTime)> load() => Map.of(_readings);
   @override
   void save(Map<String, (int, DateTime)> readings) => _readings = Map.of(readings);
+
+  @override
+  Map<String, DateTime> loadFirstChargePending() => Map.of(_firstChargePending);
+  @override
+  void saveFirstChargePending(Map<String, DateTime> pending) => _firstChargePending = Map.of(pending);
+
+  @override
+  Map<String, (BatteryHideReason, DateTime, bool)> loadHiddenSince() => Map.of(_hiddenSince);
+  @override
+  void saveHiddenSince(Map<String, (BatteryHideReason, DateTime, bool)> hidden) => _hiddenSince = Map.of(hidden);
 }
 
 /// Decides whether an Omi battery reading is believable enough to show.
@@ -73,6 +110,12 @@ class BatteryDisplayPolicy {
   /// How long a stuck reading is remembered for the same device.
   static const stuckMemory = Duration(days: 7);
 
+  /// How long a pending first-charge hint stays active before expiring on its own.
+  static const firstChargeMemory = Duration(days: 7);
+
+  /// How long a hidden-since timestamp stays valid for measuring reveal latency.
+  static const hiddenMemory = Duration(days: 7);
+
   final DateTime Function() _clock;
   final BatteryStuckStore _store;
 
@@ -100,6 +143,24 @@ class BatteryDisplayPolicy {
   /// This device's remembered stuck reading, loaded once per connection.
   (int, DateTime)? _remembered;
 
+  /// When this device's first pairing started waiting for a believable reading.
+  DateTime? _firstChargePendingAt;
+
+  /// When this device's current hidden-reading episode began, for reveal telemetry.
+  (BatteryHideReason, DateTime, bool)? _hiddenSince;
+
+  /// Whether the connected Omi pendant is still awaiting its first believable reading.
+  bool get awaitingFirstCharge => awaitingFirstChargeFor(_deviceId);
+
+  /// Whether [deviceId] is still awaiting its first believable reading.
+  bool awaitingFirstChargeFor(String? deviceId) {
+    if (!enabled || deviceId == null) return false;
+    if (_firstPairing.contains(deviceId)) return true;
+    if (deviceId != _deviceId) return false;
+    final pendingAt = _firstChargePendingAt;
+    return pendingAt != null && _clock().difference(pendingAt) <= firstChargeMemory;
+  }
+
   /// Starts a new connection to [deviceId]. A charge in progress is not carried over: the
   /// app did not observe the gap, so it cannot count toward a long charge.
   void beginConnection(String deviceId) {
@@ -109,11 +170,25 @@ class BatteryDisplayPolicy {
     _flatLevel = null;
     _flatSince = null;
     _confirmedDrain = false;
+    final now = _clock();
     _remembered = _store.load()[deviceId];
+    final pendingAt = _store.loadFirstChargePending()[deviceId];
+    _firstChargePendingAt = pendingAt != null && now.difference(pendingAt) <= firstChargeMemory ? pendingAt : null;
+    final hidden = _store.loadHiddenSince()[deviceId];
+    _hiddenSince = hidden != null && now.difference(hidden.$2) <= hiddenMemory ? hidden : null;
   }
 
-  /// Marks [deviceId] as being paired for the first time.
-  void markFirstPairing(String deviceId) => _firstPairing.add(deviceId);
+  /// Marks [deviceId] as being paired for the first time and persists that state until
+  /// the pendant produces its first believable reading.
+  void markFirstPairing(String deviceId) {
+    final now = _clock();
+    _firstPairing.add(deviceId);
+    if (deviceId == _deviceId) _firstChargePendingAt = now;
+    final pending = _store.loadFirstChargePending()
+      ..removeWhere((_, at) => now.difference(at) > firstChargeMemory)
+      ..[deviceId] = now;
+    _store.saveFirstChargePending(pending);
+  }
 
   /// Records a charging-status reading from the pendant.
   void onCharging(String deviceId, bool charging) {
@@ -145,20 +220,28 @@ class BatteryDisplayPolicy {
     final id = _deviceId;
     if (level == 0) {
       // A real 0% ends any remembered stuck value (a stuck filter never reads 0).
-      if (id != null) _forgetStuck(id);
+      if (id != null) {
+        _forgetStuck(id);
+        if (!charging) _clearFirstChargePending(id);
+      }
     } else if (level > nearEmpty) {
-      // A believable reading: the pendant is past any stuck state.
+      // A reading above the near-empty band clears stuck memory; first-charge calibration
+      // clears only once the reading is actually believable (not while charging <20%, and not
+      // on an opening <20% sample taken before charging status is known).
       _confirmedDrain = false;
       if (id != null) {
-        _firstPairing.remove(id);
         _longChargeEndedAt.remove(id);
         _forgetStuck(id);
+        if (level >= lowWhileCharging || (!charging && !opening)) _clearFirstChargePending(id);
       }
     } else if (!charging && _drainBase >= 0 && level < _drainBase && _drainBase - level <= maxDrainStep) {
       // A small off-charger step into or within the near-empty band on this connection: a stuck
       // filter never moves, and a stale opening or pre-charge value does not count as the step's start.
       _confirmedDrain = true;
-      if (id != null) _forgetStuck(id);
+      if (id != null) {
+        _forgetStuck(id);
+        _clearFirstChargePending(id);
+      }
     }
     if (_flatLevel != level) {
       _flatLevel = level;
@@ -174,7 +257,7 @@ class BatteryDisplayPolicy {
     // 0% is never stuck: the old firmware filter only clamps a nonzero value.
     if (level == 0 || level > nearEmpty || _confirmedDrain) return null;
     final id = _deviceId;
-    if (id != null && _firstPairing.contains(id)) return BatteryHideReason.firstPairing;
+    if (id != null && awaitingFirstCharge) return BatteryHideReason.firstPairing;
     final ended = id == null ? null : _longChargeEndedAt[id];
     if (ended != null && _clock().difference(ended) <= longChargeMemory) return BatteryHideReason.longCharge;
     final since = _flatSince;
@@ -187,6 +270,61 @@ class BatteryDisplayPolicy {
       return BatteryHideReason.flat;
     }
     return BatteryHideReason.unconfirmed;
+  }
+
+  /// Updates persisted hidden-episode tracking and returns a [BatteryReadingReveal] once
+  /// a previously hidden reading resolves to a believable one.
+  BatteryReadingReveal? noteDisplayState({
+    required int level,
+    required bool charging,
+    required BatteryHideReason? reason,
+    required bool recordHide,
+  }) {
+    final id = _deviceId;
+    if (!enabled || id == null) return null;
+    final now = _clock();
+    if (reason != null) {
+      rememberIfStuck(level, charging: charging);
+      if (recordHide && _hiddenSince == null) {
+        final entry = (reason, now, awaitingFirstCharge);
+        _hiddenSince = entry;
+        final hidden = _store.loadHiddenSince()
+          ..removeWhere((_, value) => now.difference(value.$2) > hiddenMemory)
+          ..[id] = entry;
+        _store.saveHiddenSince(hidden);
+      }
+      return null;
+    }
+    if (level < 0 || level > 100) return null;
+    final wasFirstCharge = awaitingFirstCharge;
+    if (recordHide) _clearFirstChargePending(id);
+    final hidden = _hiddenSince;
+    if (hidden == null) return null;
+    _forgetHiddenSince(id);
+    final elapsed = now.difference(hidden.$2);
+    if (elapsed > hiddenMemory) return null;
+    return BatteryReadingReveal(
+      reason: hidden.$1,
+      elapsed: elapsed.isNegative ? Duration.zero : elapsed,
+      firstCharge: hidden.$3 || wasFirstCharge,
+      wasCharging: charging,
+    );
+  }
+
+  void _clearFirstChargePending(String id) {
+    final removedMem = _firstPairing.remove(id);
+    final hadPending = id == _deviceId && _firstChargePendingAt != null;
+    if (id == _deviceId) _firstChargePendingAt = null;
+    if (!removedMem && !hadPending) return;
+    final pending = _store.loadFirstChargePending();
+    if (pending.remove(id) != null) _store.saveFirstChargePending(pending);
+  }
+
+  void _forgetHiddenSince(String id) {
+    if (_hiddenSince == null) return;
+    _hiddenSince = null;
+    final hidden = _store.loadHiddenSince();
+    if (hidden.remove(id) != null) _store.saveHiddenSince(hidden);
   }
 
   /// Remembers [level] for the current device when it is proven stuck (flat, or near empty

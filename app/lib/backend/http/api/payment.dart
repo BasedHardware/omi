@@ -226,11 +226,13 @@ Future<NewOwnerOffer?> startNewOwnerOffer() => _newOwnerOffer('POST', 'v1/paymen
 /// enrolls an eligible reader when an active rule says so (onboarding only); false reads a stored arm.
 /// An older backend without this route has no experiments. Null means the read failed.
 /// `paywall_plan=true` says this build places and locks the onboarding paywall as the answer tells
-/// it; the server assigns the hard/soft, start/end test only to builds that say so.
-Future<OnboardingPaywallTestsAnswer?> getOnboardingPaywallTests({required bool assign}) async {
+/// it. Only builds that also send `paywall_after_connect` can show it after pairing.
+Future<OnboardingPaywallTestsAnswer?> getOnboardingPaywallTests(
+    {required bool assign, required bool paywallPlan}) async {
   try {
     final response = await makeApiCall(
-      url: '${Env.apiBaseUrl}v1/payments/onboarding-paywall-tests?assign=$assign&paywall_plan=true',
+      url: '${Env.apiBaseUrl}v1/payments/onboarding-paywall-tests?assign=$assign&paywall_plan=$paywallPlan'
+          '&paywall_after_connect=true',
       headers: {},
       method: 'POST',
       body: '',
@@ -353,6 +355,37 @@ Future<bool> acceptCancelFlowOffer(String? reason) async {
     return response != null && response.statusCode == 200;
   } catch (_) {
     return false;
+  }
+}
+
+/// Only clients with the paid renewal step call this endpoint. No price is sent back.
+Future<wire.GeneratedPaidRenewalOfferResponse?> getPaidRenewalOffer() => _paidRenewal();
+
+Future<bool> acceptPaidRenewalOffer(String quoteId) async {
+  if (quoteId.trim().isEmpty) return false;
+  final applied = await _paidRenewal(quoteId: quoteId);
+  return applied != null &&
+      applied.experiment == 'cancel-paid-renewal' &&
+      applied.arm == 'offer' &&
+      applied.quoteId == quoteId;
+}
+
+Future<wire.GeneratedPaidRenewalOfferResponse?> _paidRenewal({String? quoteId}) async {
+  final request = quoteId == null ? null : wire.GeneratedPaidRenewalOfferRequest(quoteId: quoteId);
+  try {
+    final response = await makeApiCall(
+      url: '${Env.apiBaseUrl}v1/payments/paid-renewal-offer',
+      headers: {},
+      method: request == null ? 'GET' : 'POST',
+      body: request == null ? '' : jsonEncode(request.toJson()),
+      shareGet: false,
+      retries: 0,
+      timeout: Duration(seconds: request == null ? 8 : 30),
+    );
+    if (response == null || response.statusCode != 200) return null;
+    return wire.GeneratedPaidRenewalOfferResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
+  } catch (_) {
+    return null;
   }
 }
 
