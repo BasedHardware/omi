@@ -143,7 +143,7 @@ def test_repetition_loops_rejected_even_when_aligned_while_normal_speech_passes(
         timed_words({'text': aligned_loop_text, 'words': aligned_loop_rows}, 20.0)
     assert exc.value.reason == 'word_clock'
 
-    # Legitimate natural repetitions and numbers must not trigger loop detection.
+    # Legitimate natural repetitions, numbers, and structured schedules must not trigger loop detection.
     for legit in [
         'はい、はい、はい、わかりました。明日の会議の件ですよね。',
         'no no no wait let me check that again please',
@@ -152,11 +152,21 @@ def test_repetition_loops_rejected_even_when_aligned_while_normal_speech_passes(
     ]:
         assert repetition_loop_kind(legit) is None
 
+    schedule = ''.join(f'{i}日の会議は午後{i % 5 + 1}時からです。' for i in range(1, 16))
+    schedule_tokens = alignment_text(schedule).split()
+    schedule_rows = [row(tok, i * 0.14, i * 0.14 + 0.12) for i, tok in enumerate(schedule_tokens)]
+    assert len(timed_words({'text': schedule, 'words': schedule_rows}, 30.0)) == len(schedule_tokens)
+
 
 def test_temperature_retry_breaks_greedy_loop_without_retrying_empty(monkeypatch):
     monkeypatch.setenv('BATCH_PIPELINE_COHERE2_VLLM_URL', ENDPOINT)
     client = Mock()
     monkeypatch.setattr(httpx, 'Client', Mock(return_value=client))
+    fallbacks = []
+    monkeypatch.setattr(
+        'diarizer.cohere2_vllm.record_fallback',
+        lambda **kwargs: fallbacks.append(kwargs),
+    )
     provider = CohereVLLMWords()
     samples = np.zeros(16000 * 2, np.float32)
 
@@ -173,8 +183,9 @@ def test_temperature_retry_breaks_greedy_loop_without_retrying_empty(monkeypatch
     (recovered,) = provider.transcribe_batch([samples])
     assert seen_temps == ['0', '0.2']
     assert recovered == [{'word': '東', 'timestamp': [0.1, 0.3]}, {'word': '京', 'timestamp': [0.3, 0.5]}]
+    assert len(fallbacks) == 1 and fallbacks[-1]['outcome'] == 'recovered'
 
-    # 2. Clean empty window at T=0 returns [] immediately with zero retries.
+    # 2. Clean empty window at T=0 returns [] immediately with zero retries and no fallback event.
     seen_temps.clear()
 
     def reply_empty(url, data, files):
@@ -185,8 +196,9 @@ def test_temperature_retry_breaks_greedy_loop_without_retrying_empty(monkeypatch
     (empty,) = provider.transcribe_batch([samples])
     assert seen_temps == ['0']
     assert empty == []
+    assert len(fallbacks) == 1
 
-    # 3. Persistent loop across all temperatures returns BatchValidationError(word_clock).
+    # 3. Persistent loop across all temperatures records exhausted fallback and returns word_clock.
     seen_temps.clear()
 
     def reply_stuck(url, data, files):
@@ -197,6 +209,7 @@ def test_temperature_retry_breaks_greedy_loop_without_retrying_empty(monkeypatch
     (stuck,) = provider.transcribe_batch([samples])
     assert seen_temps == ['0', '0.2', '0.4']
     assert isinstance(stuck, BatchValidationError) and stuck.reason == 'word_clock'
+    assert len(fallbacks) == 2 and fallbacks[-1]['outcome'] == 'exhausted'
 
 
 def test_fleurs_ja_00_punctuation_alignment_and_timed_words_regression():

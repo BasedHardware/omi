@@ -15,6 +15,7 @@ import numpy as np
 
 from utils.batch_pipeline.cohere_text import alignment_text
 from utils.batch_pipeline.word_validation import BatchValidationError, ValidationReason, validate_words
+from utils.observability.fallback import record_fallback
 
 ENDPOINT = 'http://127.0.0.1:8000/v1/audio/transcriptions'
 # Cohere 2B encoder subsampling stride (80 ms). vLLM's CTC aligner reports
@@ -25,6 +26,9 @@ FRAME_DURATION_SECONDS = 0.08
 RETRY_TEMPERATURES = ('0', '0.2', '0.4')
 _COMPRESSION_MIN_BYTES = 160
 _COMPRESSION_RATIO_LIMIT = 2.8
+_EXTREME_COMPRESSION_MIN_BYTES = 240
+_EXTREME_COMPRESSION_RATIO_LIMIT = 6.5
+_RUNAWAY_LETTERS_PER_SECOND = 18.0
 _CHAR_NGRAM_MAX_SIZE = 24
 _CHAR_NGRAM_MIN_REPEATS = 6
 _CHAR_NGRAM_MIN_SPAN = 24
@@ -94,20 +98,30 @@ def _has_repeated_word_ngram(text: str) -> bool:
     return False
 
 
-def repetition_loop_kind(text: str) -> str | None:
-    """Detect runaway decoder repetition loops without rejecting normal speech."""
+def repetition_loop_kind(text: str, *, aligned: bool = False, duration: float | None = None) -> str | None:
+    """Detect runaway decoder repetition loops without rejecting normal speech.
+
+    Exact back-to-back n-gram and punctuation loops are rejected regardless of
+    alignment. Moderate compression alone is only rejected when corroborated by
+    missing alignment, impossible speaking rate, or extreme compression so
+    legitimate structured speech (e.g. schedules/lists) is preserved.
+    """
     stripped = text.strip()
     if not stripped:
         return None
-    if not _letters(stripped) and len(stripped) > _STRAY_PUNCTUATION_MAX_CHARS:
+    letters = _letters(stripped)
+    if not letters and len(stripped) > _STRAY_PUNCTUATION_MAX_CHARS:
         return 'punctuation_loop'
     if _has_repeated_char_ngram(stripped) or _has_repeated_word_ngram(stripped):
         return 'ngram_loop'
-    if (
-        len(stripped.encode('utf-8')) >= _COMPRESSION_MIN_BYTES
-        and _compression_ratio(stripped) > _COMPRESSION_RATIO_LIMIT
-    ):
-        return 'compression_loop'
+    raw_len = len(stripped.encode('utf-8'))
+    if raw_len >= _COMPRESSION_MIN_BYTES:
+        ratio = _compression_ratio(stripped)
+        if ratio > _COMPRESSION_RATIO_LIMIT:
+            extreme = raw_len >= _EXTREME_COMPRESSION_MIN_BYTES and ratio > _EXTREME_COMPRESSION_RATIO_LIMIT
+            runaway_rate = duration is not None and len(letters) / max(duration, 1.0) > _RUNAWAY_LETTERS_PER_SECOND
+            if not aligned or extreme or runaway_rate:
+                return 'compression_loop'
     return None
 
 
@@ -137,7 +151,7 @@ def timed_words(response, duration):
         # Empty ASR for one window is valid; chunk-level assembly fails only if every window is empty.
         return []
     expected_letters = _letters(stripped)
-    loop_kind = repetition_loop_kind(stripped)
+    loop_kind = repetition_loop_kind(stripped, aligned=bool(rows), duration=duration)
     if loop_kind is not None:
         _reject(
             ValidationReason.WORD_CLOCK,
@@ -285,6 +299,16 @@ class CohereVLLMWords:
                         duration,
                         len(words),
                     )
+                    try:
+                        record_fallback(
+                            component='stt_prerecorded',
+                            from_mode='cohere2_vllm_greedy',
+                            to_mode='cohere2_vllm_temperature_retry',
+                            reason='other',
+                            outcome='recovered',
+                        )
+                    except Exception:
+                        pass  # Observability cannot alter transcription output.
                 return words
             except _RetryableWindowError as error:
                 last_error = error
@@ -294,6 +318,16 @@ class CohereVLLMWords:
             except (httpx.HTTPError, ValueError, KeyError, TypeError, OverflowError):
                 # No raw response, transcript or transport exception crosses the worker boundary.
                 return BatchValidationError(ValidationReason.WORD_SHAPE)
+        try:
+            record_fallback(
+                component='stt_prerecorded',
+                from_mode='cohere2_vllm_greedy',
+                to_mode='cohere2_vllm_temperature_retry',
+                reason='other',
+                outcome='exhausted',
+            )
+        except Exception:
+            pass
         assert last_error is not None
         return last_error
 
