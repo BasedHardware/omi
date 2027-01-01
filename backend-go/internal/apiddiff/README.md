@@ -1,4 +1,9 @@
-# Local read-only parity
+# Local parity
+
+The default mode sends approved reads to two servers and compares the answers. [Shared-state
+mode](#shared-state-parity) also allows mutations and compares what each server stored.
+
+## Read-only parity
 
 Run from `backend-go` with two isolated local servers and synthetic data.
 
@@ -53,3 +58,87 @@ Add a concrete synthetic request with each eligible route. Invalid, excluded
 or missing cases fail the gate. This mode accepts no origins or JSON report,
 opens no sockets and reports `covered` without claiming a response match.
 Use the two-origin command above or `scripts/parity/run.sh` for wire parity.
+
+## Shared-state parity
+
+`--shared-state` stores the same state before each request, sends it to Python, stores the state
+again, sends it to Go, and compares the answers and the stored results. Use it for a port that
+writes, or whose answer depends on account, row or kill-switch state. Without the flag such cases
+and flags are refused before any request (`TestReadOnlyModeRefusesSharedState`).
+
+```sh
+# Starts private Postgres, Redis, Firestore, apid and the Python app, then runs the cases.
+scripts/parity/shared-state.sh users,conversations,budget-choice scripts/parity/shared-state.jsonl \
+  scripts/parity/shared-state.env.json scripts/parity/shared-state.baseline.json
+```
+
+To use servers you start yourself, start `apiddiff` first. It waits for them (`--wait-servers`).
+
+```sh
+go run ./cmd/apid --dump-routes --mode=all > /tmp/routes.json
+apiddiff --shared-state --manifest /tmp/routes.json --cases cases.jsonl \
+  --firestore-emulator 127.0.0.1:8085 --firestore-proxy 127.0.0.1:8086 --firestore-project demo-port \
+  --python-base http://127.0.0.1:8000 --go-base http://127.0.0.1:8080 [--redis 127.0.0.1:6399]
+```
+
+Start both servers with `FIRESTORE_EMULATOR_HOST` set to the **proxy** address. The proxy counts
+commits and injects faults. A server that reaches the emulator directly fails every `atomic` and
+`after_admission` case.
+
+**The project and the Redis database are erased before every request.** Only loopback addresses, a
+`demo-*` project and a Redis database that starts empty are accepted
+(`TestSharedStateRefusals`, `TestSharedStateRedis`).
+
+### Cases
+
+A case is a request as above, with any method the manifest marks mountable, plus:
+
+| Field | Meaning |
+| --- | --- |
+| `python_status` | Required. The status Python answers. It proves the case reached its behavior: two servers that both answer 401 also agree. |
+| `state.owner` | Required. The account acted on. Servers cache account state in memory, so each case needs its own. |
+| `state.firestore`, `state.redis` | Documents as `{path: {"fields": ...}}` in the REST `Value` encoding of `parity/port_goldens`, and string keys. |
+| `state.redis_observe` | Redis keys to compare after the request. Other keys are not compared. |
+| `state.profile` | A built-in state, below. |
+| `body` | One of `{"json": ...}`, `{"base64": "...", "content_type": "..."}` (any bytes, such as an encrypted envelope) or `{"multipart": [{"name", "value"} or {"name", "filename", "content_type", "base64"}]}`. Parts keep their order and the boundary is fixed. |
+| `atomic` | Document paths that one logical mutation writes together. A `*` segment matches any id. |
+| `volatile` | Difference pointers whose values may differ while their types agree, such as `/id` or `state/firestore/users~1u1/fields/nonce/stringValue`. A `*` segment matches one segment. |
+
+| Profile | State | Catches |
+| --- | --- | --- |
+| `deleting_account` | The owner's `account_deletions` marker | A missing deletion check |
+| `deleting_account` with `after_admission` | The marker lands just after the server first reads it | A check made only on admission |
+| `locked_row` | `is_locked` on `document` | A locked row served or changed |
+| `hidden_row` | `marker`: `home_hidden_reason` or `pre_pairing_quarantined` | A hidden row served or changed |
+| `merged_row` | `marker`: `sync_merged_into`, `v3_owner_deleted`, `deleted_spans` or `send_blocked_spans` | A merged, deleted or cut row served or changed |
+| `kill_switch_off` | `switch`: `{"env", "off"}`, or `{"document", "field", "off"}` | A port that ignores the switch |
+
+A row profile sets one marker per case, so a port that misses one of several is caught.
+
+A running server's environment cannot be changed per case. An `env` switch is checked against
+`--server-env`, the JSON file `shared-state.sh` starts both servers with, and the case is refused
+if they differ. Give a switch something to hold back: if a cohort also denies the request, a port
+that ignores the switch still matches. Put such process-cached global documents in `--baseline`,
+which is stored before the servers start and under every case.
+
+### What is checked
+
+- **Answer.** As in read-only mode, and `python_status`.
+- **Stored state.** Every Firestore document, as `state/firestore/<path>/fields/...`, and the
+  observed Redis keys, as `state/redis/...`, Python first. Redis expiries may differ by five seconds.
+- **Times.** An instant produced during the request matches one produced during the other. Its
+  precision and offset form must still match, except in a `timestampValue`. A time the server failed
+  to update does not match. List a time it computes ahead, such as an expiry, in `volatile`.
+- **Atomicity.** Go must write the `atomic` documents in one commit. Python may use more. Then each
+  of Go's commits is failed in turn, once for good (`atomic/precondition/N`) and once with a
+  retryable abort (`atomic/contention/N`). The documents must be as they were or as the successful
+  run left them, and a success answer may not hide a lost write.
+- **Deletion after admission.** Go must answer 403 and store nothing. This is a rule for Go and not
+  a comparison, as some Python reads check the marker only on admission.
+
+`TestSharedState` runs every row of both tables against a correct Go side and against one with that
+rule broken.
+
+Limits: an id the server generates differs between runs and is reported, so pass ids in the request
+where the route allows. Object storage is not compared. Ciphertext written with a random nonce needs
+`volatile`, which hides a plaintext difference. Cases run one at a time.

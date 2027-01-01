@@ -1,0 +1,12 @@
+{
+  "rollout_cohorts/held-content": {
+    "fields": {
+      "environment": {
+        "stringValue": "local"
+      },
+      "tokens": {
+        "stringValue": "all"
+      }
+    }
+  }
+}
