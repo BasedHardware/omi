@@ -7,10 +7,15 @@ from unittest.mock import Mock
 import pytest
 from fastapi import BackgroundTasks, HTTPException
 
-from database import conversation_merge_jobs as jobs, conversation_tombstones, conversations
+from database import conversation_merge_jobs as jobs, conversation_tombstones, conversations, review_transcript_changes
 from database._client import get_firestore_client
 from models.conversation import MergeConversationsRequest
 from routers import conversations as routes
+from tests.integration.test_generation_ownership_emulator import (
+    outputs as outputs,
+    prepare as prepare_sources,
+    run as run_with_notes,
+)
 from tests.integration.test_merge_own_audio_firestore import world as world
 from tests.integration.test_recording_intervals_emulator import client_for, exported
 from tests.unit.test_merge_own_audio import AT
@@ -47,6 +52,26 @@ def run_merge(w, ids):
     assert all(not w.documents.document(cid).get().exists for cid in ids)
     assert job.merged_conversation_id
     return job.merged_conversation_id
+
+
+@pytest.mark.parametrize('kind', ['plain', 'mixed', 'both'])
+@pytest.mark.parametrize('side', ['first', 'second'])
+def test_merge_preserves_owner_correction_and_task(world, outputs, monkeypatch, kind, side):
+    monkeypatch.setenv('REVIEW_SURFACE_MODE', 'on')
+    monkeypatch.setattr(review_transcript_changes, 'sync_conversations', Mock())
+    monkeypatch.setattr(review_transcript_changes, 'sync_transcript_chunks', Mock())
+    prepare_sources(world, kind)
+    sent, tasks, _, _ = outputs
+    correction = 'Corrected by the owner.'
+    assert review_transcript_changes.edit_user_segment(world.uid, side, f'{side}-line', correction) == 'ok'
+
+    target, outcome = run_with_notes(world)
+    assert outcome == 'completed'
+    expected = [correction if key == side else f'Synthetic line {key}.' for key in ('first', 'second')]
+    assert sent == [expected]
+    row = conversations.get_conversation(world.uid, target)
+    assert [line['text'] for line in row['transcript_segments']] == expected
+    assert [(item['conversation_id'], item['description']) for item in tasks] == [(target, 'Send the report')]
 
 
 @pytest.mark.parametrize('ids', ORDERS)

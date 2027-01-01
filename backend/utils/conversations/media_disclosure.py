@@ -1035,6 +1035,12 @@ def mergeable(uid, row, *, firestore_client=None):
     )
 
 
+def _stored_lines(card):
+    from utils.agent_capabilities.transcripts import originals
+
+    return {'transcript_segments': originals(card.get('transcript_segments') or [])}
+
+
 def verify_merge_target(uid, target, stub):
     """Check the target itself, including withdrawals during source cleanup."""
     if (
@@ -1050,7 +1056,8 @@ def verify_merge_target(uid, target, stub):
             for k in ('id', 'merge_target_job_id', 'started_at', 'finished_at', 'v3_recording_ids')
         )
         or merge_speech.metadata(target) != merge_speech.metadata(stub)
-        or not _same_lines(target, stub)
+        # An owner's correction is a read-time overlay. The seal moves it, so compare the stored words.
+        or not _same_lines(_stored_lines(target), _stored_lines(stub))
     ):
         raise ValueError('Changed merge target')
 
