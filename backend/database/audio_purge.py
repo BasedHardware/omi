@@ -65,7 +65,7 @@ def _shared(metadata, conversation_id, *, finished=False):
     return any(link != conversation_id for link in [*links, owner or conversation_id])
 
 
-def _names(metadata):
+def original_names(metadata):
     """Every conversation an original names: where it was sent and where its words went. None if that cannot be read."""
     raw, owner = metadata.get('conversation_ids'), metadata.get('conversation_id')
     try:
@@ -78,6 +78,9 @@ def _names(metadata):
     if owner in (None, '', 'unknown') or owner == 'multiple' and len(links) > 1:
         return names  # Not a conversation: none was known, or the list has them all.
     return names | {owner}
+
+
+_names = original_names
 
 
 def _uncertain(blob, metadata, names):
@@ -491,7 +494,7 @@ def delete_linked_originals(
                 or isinstance(links, list)
                 and conversation_id in links
             )
-            names = _names(metadata) if follow else None
+            names = original_names(metadata) if follow else None
             unread |= names is None
             if names is not None:
                 own = own or conversation_id in names
@@ -756,3 +759,27 @@ def reconcile(storage_client, buckets, *, firestore_client=None):
             holds.settle_stuck_remote_erasure(uid, kind=holds.AUDIO_GATE_KIND, token=token, firestore_client=client)
         except Exception as error:
             logger.error('event=audio_gate_recovery_failed error_type=%s', type(error).__name__)
+
+
+def delete_controlled_generation(client, uid, token, blob, item, fence):
+    """No retries or legacy replay. An unanswered call pins the account gate."""
+    generation, meta = item['generation'], item['metageneration']
+    _check_target(uid, blob.name, generation, meta)
+    if (blob.bucket.name, blob.name, int(blob.generation)) != (item['bucket'], item['path'], generation):
+        raise ValueError('controlled audio scope changed')
+    # This gate has no audio_recover_at. Never hand the legacy replay worker
+    # a target it could erase after stop or expiry.
+    owner = dict(kind=holds.AUDIO_GATE_KIND, token=token, firestore_client=client, unit='controlled', target='receipt')
+    acknowledgement = holds.begin_controlled_erasure(client, uid, token)
+    try:
+        fence()
+    except BaseException:
+        holds.mark_remote_erasure(uid, **owner, inflight=False)
+        raise
+    try:
+        _delete(blob, generation, meta)
+    except BaseException as error:
+        if holds.remote_outcome_known(error):
+            holds.mark_remote_erasure(uid, **owner, inflight=False)
+        raise
+    return acknowledgement

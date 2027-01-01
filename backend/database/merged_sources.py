@@ -140,6 +140,8 @@ def listed_by_a_living(
     charge: Any = None,
     cleanup=None,
     former=(),
+    released_by=None,
+    first_pages=None,
     **limits: Any
 ) -> bool:
     """Whether a conversation that lives on names this source. Raises while a merge can still change the answer.
@@ -154,9 +156,26 @@ def listed_by_a_living(
         if source != besides and source not in named_by(parent):
             raise tombstones.SourcesUndecided('merge source changed')
         exempt, into = cleanup.job_id, cleanup.target
+    conversations = client.collection('users').document(uid).collection('conversations')
+
+    def listing(field):
+        query = conversations.where(
+            filter=firestore.FieldFilter(
+                field, 'array_contains_any' if isinstance(source, list) else 'array_contains', source
+            )
+        )
+        return query.select(['deleted', 'sync_merged_into', 'merge_job_id']).limit(_LISTING_PAGE)
+
+    # Only the controlled proof overlaps independent first pages. They
+    # share the caller's transaction and the same pagination limits.
+    pending = {}
+    if first_pages is not None:
+        if charge or released_by is None or tx is None:
+            raise ValueError('invalid parallel listing scope')
+        for field in lists:
+            pending[field] = first_pages.submit(list, listing(field).stream(transaction=tx, **limits))
     if _open_merge(client, uid, source, tx, cleanup=exempt, **limits):
         raise tombstones.SourcesUndecided('a merge of the source is open')
-    conversations = client.collection('users').document(uid).collection('conversations')
 
     def read(cid: str) -> dict[str, Any]:
         if charge:
@@ -166,16 +185,11 @@ def listed_by_a_living(
         return {'deleted': False, **(found.to_dict() or {})} if found.exists else {}
 
     for field in lists:
-        query = conversations.where(
-            filter=firestore.FieldFilter(
-                field, 'array_contains_any' if isinstance(source, list) else 'array_contains', source
-            )
-        )
-        query = query.select(['deleted', 'sync_merged_into', 'merge_job_id']).limit(_LISTING_PAGE)
+        query = listing(field)
         for _ in range(_LISTING_PAGES):
             if charge:
                 charge(_LISTING_PAGE)
-            page = list(query.stream(transaction=tx, **limits))
+            page = pending.pop(field).result() if field in pending else list(query.stream(transaction=tx, **limits))
             if charge:
                 # Release unused capacity. An empty query still costs one read.
                 charge(max(1, len(page)) - _LISTING_PAGE)
@@ -183,6 +197,12 @@ def listed_by_a_living(
                 row = {'deleted': False, **(snapshot.to_dict() or {})}
                 if snapshot.id in (source, besides, into):
                     continue
+                # Controlled releases must account even for a deleted listing.
+                # A broken redirect cannot establish who owns its words.
+                if released_by is not None and (
+                    snapshot.id not in released_by or row.get('sync_merged_into') or row.get('merge_job_id')
+                ):
+                    return True
                 # A Go redirect repointed directly at the recording supersedes the intermediate
                 # recording's old source list. Other lists and active merges still protect it.
                 if field == 'sync_merged_from' and snapshot.id in former and not row.get('merge_job_id'):

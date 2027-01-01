@@ -3271,9 +3271,14 @@ def reconcile_audio_purges():
     audio_purge.reconcile(_get_storage_client, buckets - {None, ''})
 
 
-def audio_purge_gate(uid: str):
+def recording_purge_bucket(name: str) -> Any:
+    """Reuse the same storage transport for inventory and conditional erasure."""
+    return _get_storage_client().bucket(name)
+
+
+def audio_purge_gate(uid: str, *, controlled=False):
     return destructive_operation_gate(
-        uid, kind='audio_conversation_deletion', recoverable_audio=audio_purge.recoverable()
+        uid, kind='audio_conversation_deletion', recoverable_audio=not controlled and audio_purge.recoverable()
     )
 
 

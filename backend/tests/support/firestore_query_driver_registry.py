@@ -573,6 +573,20 @@ _add(
     )
 )
 
+_add(DriverEntry('database.recording_purge_queries.receipts', base={'client': CLIENT, 'slot': 'approved'}))
+_add(
+    DriverEntry(
+        'database.recording_purge_queries.pending',
+        base={'client': CLIENT, 'limit': 1000, 'tx': ref_transaction()},
+        domains={'cursor': [None, ref_document('users/u/conversations/c')]},
+    )
+)
+_add(
+    DriverEntry(
+        'database.recording_purge_queries.dependencies',
+        base={'client': CLIENT, 'tx': ref_transaction(), 'uid': UID, 'rid': 'recording'},
+    )
+)
 _add(DriverEntry('database.audio_purge.reconcile', base={'storage_client': None, 'buckets': []}))
 _add(
     CoveredByEntry(
@@ -697,6 +711,12 @@ _add(
     )
 )
 _add(DriverEntry('database.privacy_check_metrics.observe_merge_cleanup', base={'now': T0}))
+_add(
+    DriverEntry(
+        'database.session_audio_purge_jobs.delayed_delete_exists',
+        base={'client': CLIENT, 'tx': ref_transaction(), 'uid': UID, 'cid': 'root'},
+    )
+)
 _add(DriverEntry('database.session_audio_purge_jobs.shared_originals', base={'uid': UID}))
 _add(DriverEntry('database.session_audio_purge_jobs.shared_page', base={'now': T0}))
 # Deletes that still owe their erasure: one single-field ``accepted_at`` range in their queue.
@@ -6058,6 +6078,7 @@ for _entry in (
     DriverEntry(
         'database.archive_links.open_paths',
         base={'uid': UID},
+        domains={'tx': [None, ref_transaction()], 'empty_only': [False, True]},
         patchers=(lambda client: unittest.mock.patch.dict(os.environ, {'OMI_ENV_STAGE': 'prod'}),),
     ),
     DriverEntry(
@@ -6099,6 +6120,8 @@ for _entry in (
             'charge': _BUDGET,
             'cleanup': (None, 'Point reads validate the lease. _open_merge drives both limits.'),
             'former': ((), 'Filters returned rows only.'),
+            'released_by': (None, 'Restricts returned listing evidence only.'),
+            'first_pages': (None, 'Overlaps identical first-page reads within the transaction.'),
         },
         domains={
             'tx': [None, ref_transaction()],

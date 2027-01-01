@@ -4,6 +4,8 @@ from unittest.mock import Mock
 
 import pytest
 
+from database import recording_purge_proof as release_proof
+
 from database import session_audio_purge_jobs as jobs
 from database._client import get_firestore_client
 from tests.integration.test_merged_original_proof_emulator import merged, world  # noqa: F401
@@ -77,3 +79,11 @@ def test_source_redirects_after_a_restart(merged, monkeypatch, row_target, mark_
     assert blob.exists() == (row_target is not None)
     if row_target is not None:
         assert not jobs._erasable(client, merged.uid, 'go', 'r')
+
+
+def test_controlled_proof_excludes_go_and_redirect_fanout(merged):
+    get_firestore_client().collection('users').document(merged.uid).set({'deleted': False}, merge=True)
+    root, blob = _source(merged)
+    with pytest.raises(release_proof.Refused, match='fanout'):
+        release_proof.precheck(get_firestore_client(), merged.uid, 'r')
+    assert blob.exists() and root.get().get('v3_audio_purge_pending')
