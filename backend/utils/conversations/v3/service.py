@@ -21,6 +21,7 @@ from database import conversations_v3_rederive as rederive_store
 import asyncio
 from collections.abc import Collection
 import logging
+import os
 import re
 import time
 from datetime import datetime, timedelta, timezone, tzinfo
@@ -2727,6 +2728,10 @@ def _commit(
         raise
 
 
+def reconcile_retry_response_enabled() -> bool:
+    return os.getenv('CONVERSATIONS_V3_RECONCILE_RETRY_RESPONSE', 'on').strip().lower() != 'off'
+
+
 async def _process_leased(uid, row, token, lane=handoff.BACKGROUND):
     args = (uid, row, token) if lane == handoff.BACKGROUND else (uid, row, token, lane)
     worker = asyncio.create_task(run_blocking(postprocess_executor, _process, *args))
@@ -3061,6 +3066,14 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
             models.BackfillNotesDeletionBlocked,
             models.BackfillNotesAdmissionTimeout,
         ) as error:
+            # Keep the live charge against begin_processing's per-content limit. The backfill
+            # drain parks its live charge and counts the refusal in settle_backfill_processing.
+            if (
+                isinstance(error, ConversationMarkersUnavailable)
+                and not row.get('v3_backfill_process_pending')
+                and reconcile_retry_response_enabled()
+            ):
+                raise
             if backfill_prior is not None:
                 writers.park_backfill_processing(uid, row['id'], token, backfill_prior)
             elif isinstance(error, (pass_budget.PassBudgetSpent, ConversationMarkersUnavailable)):

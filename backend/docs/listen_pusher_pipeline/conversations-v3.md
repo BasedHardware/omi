@@ -353,9 +353,10 @@ rewritable rows keep it:
 `CONVERSATIONS_V3_COMMIT_LEASE_RENEWAL` defaults to on: a multi-batch projection commit renews the pass's lease (`builder`, or
 `backfill-builder` for a derive pass) before each batch after the first; `off` restores the single renewal before the commit. [Lease renewal](./changes/2026-11-26-v3-locked-closure-allowance.md).
 
-`POST /v1/conversations-v3/reconcile` returns HTTP 409 with `{"status":"retry","reason":"dependency_warming"}` for exhausted Firestore
-contention, expiry, or retry deadlines; confirmed processing fences use `persistence_fenced`. `CONVERSATIONS_V3_RECONCILE_RETRY_RESPONSE`
-defaults to on; `off` on backend-sync restores the prior HTTP error mapping. [Retry](./changes/2026-11-25-v3-reconcile-retry-contract.md).
+`POST /v1/conversations-v3/reconcile` returns 409 `dependency_warming` on exhausted Firestore retries and
+`persistence_fenced` on confirmed [races](changes/2026-11-25-v3-reconcile-retry-contract.md). It and `/memory` return
+409 `dependency_warming` for [unavailable markers](changes/2027-01-01-v3-marker-retries.md).
+`CONVERSATIONS_V3_RECONCILE_RETRY_RESPONSE=off` restores prior errors and refunds.
 
 An explicit detail open that finds the builder lease busy can queue a scoped outline recovery with `stage: outline_open` and the target
 conversation's `cid`. It answers 409 `locked` while the lease is held. [Recovery](./changes/2026-12-10-v3-outline-recovery-retry.md). Its deliveries use `name_class="outline_open"` in the [delivery
