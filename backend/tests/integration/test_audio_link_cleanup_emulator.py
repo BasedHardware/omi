@@ -1220,5 +1220,5 @@ def test_controlled_inventory_rejects_shared_upload_before_any_delete(plane, buc
     own = original(plane, bucket)
     shared = original(plane, bucket, name='shared', conversation_ids='["c","other"]')
     with pytest.raises(release_proof.Refused, match='shared'):
-        purge_manifest.inventory(plane.client, plane.uid, 'c')
+        purge_manifest.inventory(plane.client, plane.uid, 'c', protected={'c'})
     assert own.exists() and shared.exists()

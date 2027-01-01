@@ -5,6 +5,10 @@ from google.cloud.firestore_v1 import FieldFilter
 RECEIPTS = 'recording_purge_receipts'
 
 
+class IntakeLimit(Exception):
+    """A sixth completed row makes evidence incomplete."""
+
+
 def receipts(client, slot):
     query = client.collection_group(RECEIPTS).where(filter=FieldFilter('slot', '==', slot))
     return list(query.limit(2).stream(timeout=5, retry=None))
@@ -38,6 +42,8 @@ def dependencies(client, tx, uid, rid):
         for i, doc in enumerate(query.limit(6).stream(transaction=tx)):
             row = doc.to_dict()
             states = [row[k] for k in ('state', 'status') if k in row]
-            if i == 5 or not states or any(state != 'completed' for state in states):
+            if not states or any(state != 'completed' for state in states):
                 return True
+            if i == 5:
+                raise IntakeLimit
     return False

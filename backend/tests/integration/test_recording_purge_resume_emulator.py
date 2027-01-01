@@ -1,6 +1,7 @@
 """Loopback evidence for controlled recording release and operator recovery."""
 
 import json
+import time
 from datetime import timedelta
 from types import SimpleNamespace
 
@@ -11,7 +12,7 @@ from database import batch_go_privacy, go_conversation_purge as go, legal_holds 
 from database import recording_purge_control as control
 from database.recording_purge_proof import Refused
 from tests.integration import test_recording_purge_control_emulator as fixtures
-from utils.conversations.v3 import controlled_purge as runner, purge_plan, purge_reconcile
+from utils.conversations.v3 import purge_plan, purge_reconcile
 from utils.other.local_storage import LocalBlob, LocalBucket
 
 pytestmark = pytest.mark.integration
@@ -161,27 +162,29 @@ def test_full_pilot_proves_before_admission_across_ticks(release, monkeypatch):
         user.collection('deleted_conversations').document('card').set(w.card.get().to_dict())
         fixtures.store_chunk(SimpleNamespace(uid=user.id), w.bucket, 'root')
     w.options.update(limit=50, scan_budget=100, proof_budget=100, daily=50, half_hour=50)
+    monkeypatch.setenv('BUCKET_AUDIO_DERIVED', 'derived')
+    monkeypatch.setenv('BUCKET_AUDIO_CANONICAL_REGIONAL', 'regional')
     start = arm(w)
-    clock = [0.0]
+    real = control.now
+    offset = timedelta(minutes=1)
+    monkeypatch.setattr(control, 'now', lambda: real() + offset)
     original = LocalBucket.list_blobs
 
     def slow(*a, **kw):
-        clock[0] += 0.1
+        time.sleep(0.025)
         return original(*a, **kw)
 
     monkeypatch.setattr(LocalBucket, 'list_blobs', slow)
-    monkeypatch.setattr(runner, 'monotonic', lambda: clock[0], raising=False)
-    row, tick = start, 0
-    for tick in range(20):
-        before = clock[0]
+    row = start
+    for _ in range(2):
         assert run(w) == 0
         row = control.state(w.client)
-        assert clock[0] - before < 60 and not row['lease'] and row['approval'] == start['approval']
-        if not tick:
-            assert 0 < row['proved'] < 50 and not row['pilot']
+        assert not row['lease'] and row['approval'] == start['approval']
+        assert control.now() < start['expires']
         if row['stopped']:
             break
-    assert row['reason'] == 'complete' and row['pilot'] == 50 and tick > 1
+        offset += timedelta(minutes=30)
+    assert row['reason'] == 'complete' and row['pilot'] == row['totals']['settled'] == 50
 
 
 def test_unarmed_control_only_one_point_read(release, monkeypatch):

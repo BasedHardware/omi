@@ -8,14 +8,15 @@ from google.cloud import firestore
 from google.api_core.exceptions import Aborted
 
 from database import go_conversation_purge as go, legal_holds, recording_purge_queries as queries
-from database.recording_purge_proof import digest, inspect, owner_active, require
+from database.recording_purge_proof import MAX_OBJECTS, digest, inspect, owner_active, require
 
 CONTROL = 'rollout_controls/recording_purge'
 PILOT = 50
-MAX_DAILY = 3000
+MAX_DAILY = 100
 MAX_PERIOD = 65
 MAX_BATCH = 100
 LEASE = timedelta(seconds=55)
+START_WINDOW = LEASE + timedelta(seconds=5)
 
 
 def now():
@@ -104,7 +105,7 @@ def arm(client, plan, approval):
     require(mode in ('pilot', 'daily') and 0 < len(entries) <= (PILOT if mode == 'pilot' else MAX_BATCH))
     require(len({e['uid'] for e in entries}) == len(entries))
     require(plan['revision'] and 0 < plan['seconds'] <= (3600 if mode == 'pilot' else 86400))
-    require(all(e['manifest']['objects'] and len(str(e).encode()) <= 700000 for e in entries))
+    require(all(0 < len(e['manifest']['objects']) <= MAX_OBJECTS and len(str(e).encode()) <= 700000 for e in entries))
 
     require(sum(len(str(e).encode()) for e in entries) <= 7500000)
 
@@ -126,6 +127,10 @@ def arm(client, plan, approval):
             cursor=0,
             stopped=False,
             proved=0,
+            quarantined=0,
+            confirmed=0,
+            abandoned=0,
+            wiped=0,
             owners=[digest([plan['epoch'], e['uid']]) for e in entries],
             batch_epoch=plan['epoch'],
             readback=None,
@@ -179,6 +184,7 @@ def read_entry(ref, tx, row, index):
     slot = row['slots'][index]
     require(
         data
+        and 0 < len(data['entry']['manifest']['objects']) <= MAX_OBJECTS
         and data['slot'] == slot == digest([data['epoch'], data['entry']])
         and data['approval'] == row['approval']
         and data['binding'] == row['binding'] == binding(row)
@@ -216,7 +222,10 @@ def reserve(client, previous, ref, revision):
         require(data['epoch'] == row['epoch'] and data['state'] in ('approved', 'retry'))
         entry = data['entry']
         require(inspect(client, tx, entry['uid'], entry['rid']) == entry['proof'])
-        row['lease'] = {'token': token, 'until': min(at + LEASE, row['expires']), 'slot': data['slot']}
+        at = now()
+        if at + START_WINDOW > row['expires'] or allowance(row, at) <= 0:
+            return None
+        row['lease'] = {'token': token, 'until': at + LEASE, 'slot': data['slot']}
         row['heartbeat'] = at
         row['day_used'] += 1
         row['period_used'] += 1
@@ -332,7 +341,7 @@ def tick(client, revision):
             latch(row, 'unknown')
             count(row, 'unknown')
             count(row, 'failed')
-        elif at >= row['expires']:
+        elif not row['lease'] and at + START_WINDOW > row['expires']:
             latch(row, 'expired')
         elif not live(row, revision, at):
             latch(row, 'fence')

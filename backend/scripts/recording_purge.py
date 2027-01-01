@@ -54,6 +54,7 @@ def run(client, args):
                 'oldest',
                 'delayed',
                 'confirmed',
+                'quarantined',
                 'proved',
                 'cursor',
                 'abandoned',

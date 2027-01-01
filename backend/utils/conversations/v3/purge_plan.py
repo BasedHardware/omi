@@ -10,6 +10,7 @@ from google.cloud import firestore
 from config.conversations_v3 import released_audio_purge_paused
 from config.rollout_cohorts import valid_uid
 from database import recording_purge_control as control, recording_purge_queries as queries
+from database import conversation_tombstones as marks
 from database.conversation_sources import names_a_document
 from database.recording_purge_proof import Refused, digest, precheck, require
 from utils.conversations.v3 import purge_manifest
@@ -47,6 +48,40 @@ def exclusions(filename):
         return result
     except (OSError, TypeError, ValueError, Refused):
         raise Refused('exclusions') from None
+
+
+def redirect_exclusions(client, tx, denied):
+    """Map each reached path to its original private exclusions, following both branches."""
+    reached = {}
+    edges = {}
+    require(len(denied) <= 512, 'exclusions')
+    for origin in sorted(denied):
+        if not origin.startswith('users/'):
+            continue
+        uid = origin.split('/')[1]
+        pending = [origin]
+        seen = set()
+        while pending:
+            path = pending.pop()
+            if path in seen:
+                continue
+            require(len(seen) < 32, 'exclusions')
+            seen.add(path)
+            reached.setdefault(path, set()).add(origin)
+            if path not in edges:
+                require(len(edges) < 1024, 'exclusions')
+                cid = path.split('/')[-1]
+                edges[path] = set()
+                for source in (path, f'users/{uid}/{marks.COLLECTION}/{cid}'):
+                    row = client.document(source).get(transaction=tx, timeout=5, retry=None).to_dict() or {}
+                    for key in ('sync_merged_into', marks.ERASED_WITH):
+                        target = row.get(key)
+                        if target is None:
+                            continue
+                        require(isinstance(target, str) and names_a_document(target), 'exclusions')
+                        edges[path].add(f'users/{uid}/conversations/{target}')
+            pending.extend(edges[path])
+    return reached
 
 
 def candidates(client, cutoff, budget, denied, counts, tx=None, matched=None):
@@ -135,14 +170,17 @@ def _plan(
         matched.update(hits)
         require(not hits, 'private')
 
-    def exclude(owner, names):
-        reject(f'users/{owner}/conversations/{name}' for name in names if name)
-
     @firestore.transactional
     def scan(tx):
-        return candidates(client, cutoff, scan_budget, denied, counts, tx, matched)
+        redirects = redirect_exclusions(client, tx, denied)
+        return redirects, candidates(client, cutoff, scan_budget, denied, counts, tx, matched)
 
-    due, oldest = scan(client.transaction(read_only=True, max_attempts=1))
+    redirects, (due, oldest) = scan(client.transaction(read_only=True, max_attempts=1))
+
+    def exclude(owner, names):
+        protected.update(name for name in names if name)
+        reject(origin for name in protected for origin in redirects.get(f'users/{owner}/conversations/{name}', ()))
+
     selected = []
     owners = set()
     for _, uid, rid in due:
@@ -152,16 +190,17 @@ def _plan(
         if counts['screened'] >= proof_budget:
             raise Refused('proof_budget')
         counts['screened'] += 1
+        protected = set()
         try:
             proof = precheck(client, uid, rid, exclude=exclude)
-            manifest = purge_manifest.inventory(client, uid, rid)
+            manifest = purge_manifest.inventory(client, uid, rid, protected)
             require(manifest['objects'], 'empty')
             reject(f"gs://{o['bucket']}/{o['path']}" for o in manifest['objects'])
         except Refused as error:
             counts['excluded_' + str(error)] += 1
             continue
         owners.add(uid)
-        selected.append(dict(uid=uid, rid=rid, proof=proof, manifest=manifest))
+        selected.append(dict(uid=uid, rid=rid, proof=proof, manifest=manifest, protected=sorted(protected)))
         if len(selected) == limit:
             break
     require(len(selected) == limit, 'coverage')

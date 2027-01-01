@@ -58,12 +58,6 @@ def execute(client, row, cancelled):
             return False
         token, entry = reservation
         uid, rid = entry['uid'], entry['rid']
-        try:
-            purge_manifest.check(client, entry)
-        except ServiceUnavailable:
-            # Only a positively read-only error can be retried without reconciliation.
-            control.finish(client, ref, token, revision(), None, retry=True)
-            return False
         with storage.audio_purge_gate(uid, controlled=True) as gate:
 
             def guard(tx):
@@ -74,7 +68,12 @@ def execute(client, row, cancelled):
                 require(not cancelled.is_set())
                 control.progress(client, ref, token, revision(), gate, removed)
 
-            purge_manifest.check(client, entry)
+            try:
+                purge_manifest.check(client, entry)
+            except ServiceUnavailable:
+                # A confirmed read-only failure before close may spend a new attempt.
+                control.finish(client, ref, token, revision(), gate, retry=True)
+                return False
             closed = set()
             if go.workerd_url():
                 from google.cloud import firestore

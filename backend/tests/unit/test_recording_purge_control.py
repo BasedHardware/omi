@@ -1,6 +1,8 @@
 """The sweep cannot gain authority from the shared pause or a partial plan."""
 
+import json
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -9,7 +11,7 @@ from google.api_core.exceptions import PreconditionFailed
 
 from config import conversations_v3 as flags
 from database import recording_purge_control as control, audio_purge, legal_holds
-from database.recording_purge_proof import Refused
+from database.recording_purge_proof import MAX_OBJECTS, Refused
 from utils.conversations.v3 import purge_plan
 
 
@@ -33,6 +35,25 @@ def test_exclusions_fail_closed(tmp_path, raw, capsys):
     with pytest.raises(Refused, match='exclusions'):
         purge_plan.exclusions(filename)
     assert capsys.readouterr() == ('', '')
+
+
+def test_recording_collection_planning_budgets():
+    manifest = Path(__file__).resolve().parents[3] / '.github' / 'firestore-collection-budgets.json'
+    with manifest.open() as stream:
+        budgets = {item['collection']: item for item in json.load(stream)['budgets']}
+    reads = 2 * MAX_OBJECTS + 80
+    total = 0
+    for name, multiplier in (
+        ('rollout_controls', 1),
+        ('recording_purge_receipts', 1),
+        ('batch_pipeline_prod_intakes', 9 * 6),
+        ('batch_pipeline_dev_intakes', 9 * 6),
+    ):
+        assert budgets[name]['reads_per_unit_budget'] == reads * multiplier
+        daily = budgets[name]['reads_per_day_budget']
+        assert daily == reads * multiplier * control.MAX_DAILY + 48000
+        total += daily
+    assert total < 10_000_000
 
 
 def test_utc_allowances_cannot_refund_pilot():

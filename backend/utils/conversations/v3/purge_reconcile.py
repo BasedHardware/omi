@@ -23,6 +23,7 @@ def reconcile(client, *, wiped_owners=()):
     owners = {digest([row['batch_epoch'], uid]): uid for uid in wiped_owners}
     wiped = {}
     abandoned = []
+    quarantined = 0
     settled = 0
     waiting = 0
     try:
@@ -43,12 +44,21 @@ def reconcile(client, *, wiped_owners=()):
                 continue
             done = data['state'] == 'settled'
             require(done == (index < row['cursor']))
-            require(data['removed'] == (len(entry['manifest']['objects']) if done else 0))
-            require(precheck(client, entry['uid'], entry['rid'], claimed=done, settled=done) == entry['proof'])
+            partial = data['state'] == 'quarantined'
+            if partial:
+                require(0 <= data['removed'] < len(entry['manifest']['objects']) and data['gate'])
+                quarantined += 1
+            else:
+                require(data['removed'] == (len(entry['manifest']['objects']) if done else 0))
+            require(
+                precheck(client, entry['uid'], entry['rid'], claimed=done or partial, settled=done) == entry['proof']
+            )
             purge_manifest.check(client, entry, data['removed'])
             if done:
                 settled += 1
                 waiting += int(control.now() < data['settled_at'] + jobs.PASSES[-1])
+            elif partial:
+                continue
             elif data['state'] == 'reserved':
                 require(row['lease'] and row['lease']['slot'] == slot and row['lease']['until'] <= control.now())
             else:
@@ -84,7 +94,12 @@ def reconcile(client, *, wiped_owners=()):
         for ref in abandoned:
             tx.update(ref, {'state': 'abandoned'})
         latest.update(
-            wiped=len(wiped), abandoned=len(abandoned), readback=control.now(), confirmed=settled, delayed=waiting
+            quarantined=quarantined,
+            wiped=len(wiped),
+            abandoned=len(abandoned),
+            readback=control.now(),
+            confirmed=settled,
+            delayed=waiting,
         )
         if not waiting:
             latest['reconciled'] = row['approval']
@@ -92,6 +107,7 @@ def reconcile(client, *, wiped_owners=()):
 
     confirm(client.transaction())
     return {
+        'quarantined': quarantined,
         'wiped': len(wiped),
         'abandoned': len(abandoned),
         'settled': settled,
@@ -101,7 +117,7 @@ def reconcile(client, *, wiped_owners=()):
 
 
 def settle(client):
-    """Read back an unanswered last delete. Never resend a storage operation."""
+    """Read back an interrupted serial delete. Never resend a storage operation."""
     row = control.state(client)
     lease = row['lease']
     require(row['stopped'] and lease and lease['until'] <= control.now())
@@ -111,21 +127,26 @@ def settle(client):
     entry = data['entry']
     uid, rid = entry['uid'], entry['rid']
     versions = entry['manifest']['objects']
+    removed = data['removed']
+    require(0 <= removed <= len(versions))
+    # Serial issue and acknowledgement mean at most one extra version can
+    # have disappeared. Resolve that RPC independently of the whole batch.
+    missing = removed < len(versions) and purge_manifest.version_absent(versions[removed])
+    if missing:
+        authority = dict(
+            kind=legal_holds.AUDIO_GATE_KIND,
+            token=data['gate'],
+            target='receipt',
+            unit='controlled',
+            claim=uuid4().hex,
+            firestore_client=client,
+        )
+        if legal_holds.claim_stuck_remote_erasure(uid, **authority, lease=60):
+            require(legal_holds.settle_claimed_remote_erasure(uid, **authority, release=True))
+    confirmed = removed + int(missing)
+    remaining = len(versions) - confirmed
     require(precheck(client, uid, rid, claimed=True) == entry['proof'])
-    observed = purge_manifest.inventory(client, uid, rid)
-    if observed != {**entry['manifest'], 'objects': []} or len(versions) - data['removed'] not in (0, 1):
-        # A present version does not rule out a late RPC. Keep the gate pinned.
-        return {'quarantined': 1, 'settled': 0}
-    authority = dict(
-        kind=legal_holds.AUDIO_GATE_KIND,
-        token=data['gate'],
-        target='receipt',
-        unit='controlled',
-        claim=uuid4().hex,
-        firestore_client=client,
-    )
-    if legal_holds.claim_stuck_remote_erasure(uid, **authority, lease=60):
-        require(legal_holds.settle_claimed_remote_erasure(uid, **authority, release=True))
+    purge_manifest.check(client, entry, confirmed)
 
     @firestore.transactional
     def confirm(tx):
@@ -133,16 +154,33 @@ def settle(client):
         require(latest == row and control.read_entry(ref, tx, row, row['cursor']) == data)
         legal_holds.assert_no_destructive_operation_transaction(tx, client, uid=uid)
         require(inspect(client, tx, uid, rid, claimed=True) == entry['proof'])
-        root = client.collection('users').document(uid).collection('conversations').document(rid)
-        if data['removed'] < len(versions):
+        if missing:
             control.count(latest, 'generations')
-            control.count(latest, 'bytes', versions[-1]['bytes'])
-        control.count(latest, 'settled')
-        latest.update(cursor=row['cursor'] + 1, lease=None)
-        go.arm(tx, client, uid, rid, {}, owner_deleted=True)
-        tx.update(root, {'v3_audio_purge_pending': False, 'audio_files': []})
-        tx.update(ref, {'state': 'settled', 'settled_at': control.now(), 'removed': len(versions)})
+            control.count(latest, 'bytes', versions[removed]['bytes'])
+        latest['lease'] = None
+        if remaining:
+            # No new deletion authority. Keep the tombstone, pending root,
+            # remaining manifest and a distinct, durable incomplete receipt.
+            control.count(latest, 'quarantined')
+            latest['quarantined'] = 1
+            tx.update(ref, {'state': 'quarantined', 'removed': confirmed, 'quarantined_at': control.now()})
+        else:
+            control.count(latest, 'settled')
+            latest['cursor'] += 1
+            root = client.collection('users').document(uid).collection('conversations').document(rid)
+            go.arm(tx, client, uid, rid, {}, owner_deleted=True)
+            tx.update(root, {'v3_audio_purge_pending': False, 'audio_files': []})
+            tx.update(ref, {'state': 'settled', 'settled_at': control.now(), 'removed': confirmed})
         tx.set(client.document(control.CONTROL), latest)
 
-    confirm(client.transaction())
-    return {'quarantined': 0, 'settled': 1}
+    try:
+        confirm(client.transaction())
+    except legal_holds.DestructiveOperationInProgress:
+        # A present version cannot rule out a late request. Keep both fences.
+        return {'quarantined': 1, 'settled': 0, 'unresolved': True, 'remaining': remaining}
+    return {
+        'quarantined': int(bool(remaining)),
+        'settled': int(not remaining),
+        'unresolved': False,
+        'remaining': remaining,
+    }

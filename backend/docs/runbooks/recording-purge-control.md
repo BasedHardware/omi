@@ -37,10 +37,18 @@ private. Commands below assume the operator has selected the correct project and
   batch stays incomplete. Missing receipts, partial mutations and unknown RPCs
   require incident review. Keep the gate and outstanding obligations intact.
 
-* `settle` inspects a stopped, expired reservation after a lost response. It never
-  sends a delete. It can confirm the final version only with unchanged evidence
-  and no remaining target versions. Otherwise the lease stays quarantined.
-  A definite storage rejection releases the owner gate and stops the epoch.
+* For an interrupted delete, run `settle` after stop and lease expiry, then
+  `reconcile`. Neither command sends a delete. A definite HTTP error releases
+  the owner gate immediately. For a lost response, the gate can be released
+  once the exact in-flight generation is proven absent. If that version still
+  exists and the request is unresolved, retain the gate and lease.
+  Check the returned remaining count and unresolved flag. Only an unchanged
+  proof and an empty target inventory can confirm completion. An exact partial
+  remainder with no outstanding request is recorded as quarantined. The root
+  stays pending, the owner receipt preserves progress and no notice is armed.
+  Reconciliation counts it as incomplete and allows a separately approved
+  batch after the required readbacks. It cannot retry that prior claim.
+  A changed remainder or proof blocks reconciliation. Escalate for review.
 
 Both planning commands require `--mode pilot|daily`, `--revision`, `--cutoff` (UTC ISO time),
 `--limit`, `--scan-budget` (pending rows including the final probe), `--proof-budget`
@@ -48,12 +56,18 @@ Both planning commands require `--mode pilot|daily`, `--revision`, `--cutoff` (U
 `--exclusions` and `--approval-file`. The exclusion file is a nonempty JSON array of
 exact `users/{owner}/conversations/{recording}` paths or `gs://{bucket}/{object}` URLs.
 Object exclusions cover every generation. Missing or malformed input blocks planning.
+Each scan follows redirects and erasure links from excluded rows and deletion marks.
+Allow at most 512 distinct exclusions and 32 reached paths per origin, with 1024
+distinct conversation paths overall (up to 2048 point reads). Incomplete coverage
+blocks planning.
 Budget additional reads for each proof, including reverse listings and open upload links.
 The approval file contains only a digest. Review aggregate counts and unmatched exclusions privately.
 Backlog counts and oldest age are observations outside the approval digest. Never copy inputs or object paths into tickets or logs.
 
 The pilot has a lifetime ceiling of 50 starts and expires within one hour. Daily mode
 requires separate review, a fresh digest and explicit arming. It expires within a day.
+The daily ceiling is 100 attempts. Each start requires 60 seconds remaining
+for a full 55-second lease and a five-second margin.
 Every attempt spends allowance before work, including retries. UTC windows do not
 reset the pilot counter or daily failure history. Execution is serial. No lost
 acknowledgement grants another slot. One pilot failure, two consecutive daily
@@ -71,13 +85,23 @@ intakes and canonical rewrites stay excluded. A configured Go worker must close
 the unbound root after reservation and before claim. A wait spends the attempt
 and leaves the recording owed. Only settlement arms the root notice.
 
-Direct prefixes are recording-scoped. Both upload families share a ceiling of
-4096 versions per account inventory. Each manifest permits up to 512 target
-versions. A batch must also fit the atomic publication budget. Conditional deletes
-use both version checks without transport retries. No delayed check grants
-erasure authority. Plan for two proof fences per version. Each proof checks up
-to nine subjects and six intake rows per namespace per subject. Exceeding the
-bounded evidence window prevents admission. Budget all planning and rechecks.
+Inventory mirrors the recording eraser. Seven direct families in each private
+and derived bucket, three in a distinct regional bucket and two account-wide
+private upload prefixes give at most 19 distinct prefixes. Read-only listings
+can overlap. Both upload families share a ceiling of 4096 versions. Ignore only
+certain, readable links disjoint from the protected recording and its history.
+Each manifest permits up to 128 target versions and the batch must fit atomic
+publication limits. Check the full inventory before and after the delete loop.
+Fence each version and condition every delete on generation and metageneration
+without transport retries. No delayed check grants erasure authority.
+
+The four collection estimates allow two proof fences per version plus 80
+additional checks per attempt. Each intake namespace has up to nine subjects
+and six rows per subject per proof. A sixth completed intake excludes the
+recording. At 100 attempts, including a further 48,000 reads per collection
+for planning and idle ticks, this budgets 3,888,000 reads per day. These are
+planning estimates. Budget pending scans, exclusions and other proof reads
+separately. Measure retries and actual wall time before sizing a daily batch.
 
 On a safety stop, excess deletion, allowance breach or missing pilot readback, page
 Release and privacy. Operations investigates stale observations, stuck reservations,

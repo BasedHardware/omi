@@ -14,6 +14,8 @@ from database import legal_holds, merged_sources, recording_purge_queries as que
 from database.account_deletion_marker import ACCOUNT_DELETION_COLLECTION
 from database.conversation_sources import names_a_document
 
+MAX_OBJECTS = 128
+
 
 class Refused(RuntimeError):
     """Only bounded reasons may be counted or displayed."""
@@ -84,6 +86,7 @@ def simple_release(row, rid, now):
     spans = row.get('deleted_spans')
     require(isinstance(spans, list) and 0 < len(spans) <= 8, 'interval')
     for span in spans:
+        require(isinstance(span, dict), 'interval')
         cid = span.get('conversation_id')
         require(isinstance(cid, str) and names_a_document(cid) and cid != rid, 'interval')
         require(
@@ -125,8 +128,11 @@ def references(rid, row):
     """Include stale links as well as the live custody fields in private exclusions."""
     yield rid
     for field in ('deleted_spans', 'claims'):
-        for span in row.get(field) or ():
-            yield span.get('conversation_id')
+        values = row.get(field, [])
+        require(isinstance(values, list), 'interval')
+        for span in values:
+            require(isinstance(span, dict) and isinstance(span.get('conversation_id'), str), 'interval')
+            yield span['conversation_id']
     for field in (
         *merged_sources.LISTS,
         store.AUDIO_PURGE_DONORS_FIELD,
@@ -210,6 +216,8 @@ def precheck(client, uid, rid, **options):
 
     try:
         return read(client.transaction(read_only=True, max_attempts=1))
+    except queries.IntakeLimit:
+        raise Refused('intake_limit') from None
     except legal_holds.LegalHoldActive:
         raise Refused('hold') from None
     except (marks.SourcesUndecided, archive_links.UnresolvedRedirect):
