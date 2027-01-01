@@ -3,6 +3,7 @@
 import json
 from collections import Counter
 from datetime import timedelta
+from threading import Event
 
 import pytest
 from google.api_core.exceptions import ServiceUnavailable
@@ -71,6 +72,42 @@ def test_expiry_before_full_lease_does_not_spend_attempt(release, monkeypatch):
     current = control.state(w.client)
     assert not current['pilot'] and not current['lease'] and w.audio.exists()
     assert not w.root.get().to_dict().get('deleted')
+
+
+@pytest.mark.parametrize('change', ['hold', 'listing', 'intake', 'history'])
+def test_reservation_rechecks_proof_between_ticks(release, monkeypatch, change):
+    w = release
+    row = arm(w)
+    assert fixtures.runner.prove_batch(w.client, row, Event())
+    later = control.now() + timedelta(minutes=30)
+    monkeypatch.setattr(control, 'now', lambda: later)
+    if change == 'hold':
+        ref = w.client.document(f'legal_holds/{w.uid}')
+        ref.set(dict(schema_version='legal_hold.v1', active=True, issuer='admin'))
+    elif change == 'listing':
+        ref = fixtures.row_for(w, 'live')
+        ref.set({'v3_recording_ids': ['root']})
+    elif change == 'intake':
+        ref = w.client.document('batch_pipeline_prod_intakes/queued')
+        ref.set({'conversation_id': 'root', 'state': 'queued'})
+    else:
+        ref = w.card
+        ref.update({'created_at': later - timedelta(days=2)})
+
+    with pytest.raises(RuntimeError, match='controlled recording purge stopped'):
+        run(w)
+    stopped = control.state(w.client)
+    assert stopped['stopped'] and not stopped['lease'] and not stopped['pilot']
+    assert control.receipt(w.client, row['slots'][0]).get().get('attempts') == 0
+    assert w.audio.exists() and not w.root.get().to_dict().get('deleted')
+    assert purge_reconcile.reconcile(w.client)['abandoned'] == 1
+
+    if change != 'history':
+        ref.delete()
+    plan = purge_plan.plan(w.client, **w.options)
+    control.arm(w.client, plan, control.approval_digest(plan))
+    fresh = control.state(w.client)
+    assert not fresh['stopped'] and fresh['epoch'] > stopped['epoch']
 
 
 @pytest.mark.parametrize('lost', [True, False])

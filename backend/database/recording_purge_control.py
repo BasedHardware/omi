@@ -235,6 +235,7 @@ def reserve(client, previous, ref, revision):
         current = root.get(transaction=tx).to_dict() or {}
         require(not current.get('deleted') and not current.get('v3_audio_erased'))
         simple_release(current, entry['rid'], at)
+        require(inspect(client, tx, entry['uid'], entry['rid']) == entry['proof'])
         at = now()
         if at + START_WINDOW > row['expires'] or allowance(row, at) <= 0:
             return None

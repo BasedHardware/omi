@@ -56,6 +56,7 @@ private. Commands below assume the operator has selected the correct project and
    for a stopped epoch and an outstanding reservation. Wait for worker exit,
    the full 55-second reservation and the 10-second client delete timeout
    measured from the last send. Neither timeout proves server completion.
+   A lost acknowledgement of the in-flight mark pins the owner gate until recovery, even if no delete was sent.
 2. Run `python -m scripts.recording_purge settle`. A claim interrupted before
    gate binding can be quarantined only with zero recorded removals, an
    intact manifest, matching claimed history and no active account operation.
