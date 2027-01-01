@@ -109,7 +109,11 @@ func (s *Store) projectFolder(ctx context.Context, tx docstore.TenantReadTx, own
 	if !ok {
 		return nil
 	}
-	if err = homeproject.CardHold(row, opts.now); err != nil {
+	row, err = mixedView(opts.cards, row)
+	if err != nil {
+		return err
+	}
+	if err = homeproject.CardHold(row, opts.now, s.CardHome); err != nil {
 		return folderProjectionError(err)
 	}
 	if p.history != nil && historygate.Old(p.history.Settings, row, opts.now) {
@@ -124,7 +128,7 @@ func (s *Store) projectFolder(ctx context.Context, tx docstore.TenantReadTx, own
 	if err != nil {
 		return folderProjectionError(err)
 	}
-	raw, err := convwire.Encode(served)
+	raw, err := convwire.Encode(served, s.ObserveDamage)
 	if err != nil {
 		return folderProjectionError(err)
 	}

@@ -8,7 +8,8 @@ admitted. Each name is one rule in the Omi flag store (``kind: posthog`` rows in
 
     python scripts/omi_flags.py --project <project> set fast_end_feedback --active --allow <uid> --reason "..."
 
-No rule, an inactive rule, an unreadable store or no account id all read as off.
+No rule, an inactive rule, an unreadable store or no account id all read as off. So does an experiment
+whose registry row has reached ``expires_at``: it stops by itself, whatever its rule still says.
 
 ``OMI_RELIABILITY_EXPERIMENTS`` is a development override for a local stack, where there is no flag
 store: a comma list of names (or ``all``) that are on for every account. No deployed environment sets
@@ -24,7 +25,10 @@ calls ``await warm(uid)`` first.
 from __future__ import annotations
 
 import os
+from datetime import date, datetime, timezone
 from typing import Any, Awaitable, Callable
+
+from config.shadow_expiry import EXPERIMENT_EXPIRES
 
 ENV = 'OMI_RELIABILITY_EXPERIMENTS'
 
@@ -462,13 +466,19 @@ def _check(name: str) -> None:
         raise KeyError(f'unregistered reliability experiment: {name}')
 
 
+def _expired(name: str) -> bool:
+    """True from the UTC date the registry row of a backend experiment ends (config/shadow_expiry.py)."""
+    expires = EXPERIMENT_EXPIRES.get(name)
+    return expires is not None and datetime.now(timezone.utc).date() >= date.fromisoformat(expires)
+
+
 def enabled(name: str, uid: str | None = None) -> bool:
     """True when ``name`` is on for ``uid``: its flag store rule admits the account, or the local override names it."""
     _check(name)
     names = selected()
     if name in names or 'all' in names:
         return True
-    if not uid or _resolver is None:
+    if not uid or _resolver is None or _expired(name):
         return False
     try:
         return _resolver(name, uid) is True
@@ -484,7 +494,7 @@ def enabled_for_everyone(name: str) -> bool:
     names = selected()
     if name in names or 'all' in names:
         return True
-    if _everyone is None:
+    if _everyone is None or _expired(name):
         return False
     try:
         return _everyone(name) is True
@@ -500,7 +510,7 @@ def payload_for_everyone(name: str) -> str | None:
     a rule, so it carries no payload."""
     _check(name)
     names = selected()
-    if name in names or 'all' in names or _everyone_payload is None:
+    if name in names or 'all' in names or _everyone_payload is None or _expired(name):
         return None  # The override's interval is the default, whatever a reachable flag store holds.
     try:
         payload = _everyone_payload(name)
@@ -516,7 +526,7 @@ def running(name: str) -> bool:
     names = selected()
     if name in names or 'all' in names:
         return True
-    if _rule_active is None:
+    if _rule_active is None or _expired(name):
         return False
     try:
         return _rule_active(name) is True

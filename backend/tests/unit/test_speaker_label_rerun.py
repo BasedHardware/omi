@@ -399,6 +399,12 @@ def _stored(**extra):
 
 @pytest.fixture
 def stored(on, monkeypatch):
+    from database import conversation_markers
+
+    monkeypatch.setattr(conversation_markers, 'deleted_ids', lambda *a, **kw: set())
+    from utils.conversations import recording_intervals
+
+    monkeypatch.setattr(recording_intervals, 'evidence', lambda *a, **kw: {})
     rows = {'c1': _stored()}
     monkeypatch.setattr(conversations_db, 'get_conversation', lambda uid, cid: rows.get(cid))
     writes = []
@@ -763,6 +769,11 @@ def _cas_world(monkeypatch, *, level='standard', extra=None, resolver=None):
     from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreSnapshot
     from utils.conversations.v3 import triggers
 
+    from database import conversation_markers
+    from utils.conversations import recording_intervals
+
+    monkeypatch.setattr(conversation_markers, 'deleted_ids', lambda *a, **kw: set())
+    monkeypatch.setattr(recording_intervals, 'evidence', lambda *a, **kw: {})
     store = StrictFirestore()
     updated_at = datetime(2026, 12, 13, 20, tzinfo=timezone.utc)
     revision = [updated_at]

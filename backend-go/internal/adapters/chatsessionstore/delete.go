@@ -9,7 +9,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
-// Delete cascades the owner's session and its messages.
+// Delete unlinks attachments before cascading the owner's session and messages.
 func (s *Store) Delete(ctx context.Context, call apix.Call, id string) (chatsessions.Status, error) {
 	owner := call.Tenant()
 	parent, err := docstore.Doc("users", owner)
@@ -24,35 +24,58 @@ func (s *Store) Delete(ctx context.Context, call apix.Call, id string) (chatsess
 		Collection: messages, Filters: []docstore.Filter{equal("chat_session_id", id)},
 		Fields: []string{"id"}, Limit: 500,
 	}
+	providerAvailable := s.DeleteProviderFile != nil
 	for {
+		var pending []attachment
 		done := false
 		err := s.docs.Fenced(ctx, call, owner, func(tx *docstore.Tx) error {
-			var header map[string]any
-			exists, err := tx.Get(ref, &header)
-			if err != nil || !exists {
-				done = !exists
-				return err
-			}
-			rows, err := tx.ScanChildren(parent, scan)
-			if err != nil {
-				return err
-			}
-			if err := deleteRows(tx, owner, rows); err != nil {
-				return err
-			}
-			done = len(rows) < scan.Limit
-			if done {
-				return tx.Delete(ref)
-			}
-			return nil
+			var batchErr error
+			pending, done, batchErr = deleteSessionBatch(tx, owner, id, parent, ref, scan)
+			return batchErr
 		})
 		if err != nil {
 			return chatsessions.Status{}, storageError(err)
+		}
+		if len(pending) != 0 && providerAvailable {
+			var cleanupErr error
+			providerAvailable, cleanupErr = s.cleanupFiles(ctx, call, pending)
+			if cleanupErr != nil {
+				return chatsessions.Status{}, storageError(cleanupErr)
+			}
 		}
 		if done {
 			return chatsessions.Status{Status: "ok"}, nil
 		}
 	}
+}
+
+func deleteSessionBatch(tx *docstore.Tx, owner, sessionID string, parent, ref docstore.Ref, scan docstore.GroupScan) ([]attachment, bool, error) {
+	var header map[string]any
+	exists, err := tx.Get(ref, &header)
+	if err != nil || !exists {
+		return nil, !exists, err
+	}
+	if ids, ok := header["file_ids"].([]any); ok && len(ids) > 0 {
+		held, holdErr := attachmentsHeld(tx, owner)
+		if holdErr != nil {
+			return nil, false, holdErr
+		}
+		if !held {
+			pending, unlinkErr := unlinkAttachments(tx, owner, sessionID, parent, ref, ids)
+			return pending, false, unlinkErr
+		}
+	}
+	rows, err := tx.ScanChildren(parent, scan)
+	if err != nil {
+		return nil, false, err
+	}
+	if err := deleteRows(tx, owner, rows); err != nil {
+		return nil, false, err
+	}
+	if len(rows) == scan.Limit {
+		return nil, false, nil
+	}
+	return nil, true, tx.Delete(ref)
 }
 
 func deleteRows(tx *docstore.Tx, owner string, rows []docstore.ScanRow) error {

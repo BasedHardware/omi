@@ -21,7 +21,7 @@ from datetime import datetime, timezone
 from typing import Any, Literal, Optional
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
 
 import database.vector_db as vector_db
@@ -244,7 +244,10 @@ def search_conversation_chunks(
             "Transcript excerpt search is unavailable. Use conversation search for title and summary matches.",
         )
     rows = vector_db.search_transcript_chunks(uid, body.query, limit=body.limit)
-    rows = hydrate_chunk_texts(uid, rows, clock=clock_for_uid(uid))
+    try:
+        rows = hydrate_chunk_texts(uid, rows, clock=clock_for_uid(uid))
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail='Transcript excerpts temporarily unavailable') from exc
     if not rows:
         return _ok("search_conversation_chunks", f"No transcript excerpts found matching '{body.query}'.")
     parts = []

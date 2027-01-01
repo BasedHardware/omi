@@ -1,6 +1,6 @@
 -- PostHog HogQL. What Apple's accessory picker found per pick, on iOS 26.1+ builds where the app lists
 -- the finds itself (omi#27313). Use complete UTC days and compare builds within one app namespace.
--- Both events are kept in full: Connect Accessory Picker by the keep list, the onboarding one by its name.
+-- Both picker events are explicitly kept in full. Weight historical sampled rows below.
 -- An empty sheet with found_count 0 means no descriptor matched the advertisement.
 SELECT
     event,

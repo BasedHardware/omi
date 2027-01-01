@@ -126,7 +126,7 @@ def test_scoped_dispatch_wiring_is_pinned():
     inputs = workflow['on']['workflow_dispatch']['inputs']
     steps = workflow['jobs']['provision']['steps']
 
-    assert inputs['scope']['options'] == ['full', 'census', 'device-signals', 'conversations-v3']
+    assert inputs['scope']['options'] == ['full', 'census', 'device-signals', 'conversations-v3', 'cleanup']
     assert inputs['scope']['default'] == 'full'
 
     refusal = step_by_name(steps, 'Refuse a scoped dispatch outside production')
@@ -368,9 +368,15 @@ def run_alert_validation(cwd, **overrides):
         {'ALERT_OPERATION': 'restore'},
     ],
 )
-@pytest.mark.parametrize('scope', ['device-signals', 'conversations-v3'])
-def test_alert_only_scopes_reject_other_alert_modes_or_targets(override, scope):
-    inputs = {'ALERT_SCOPE': 'all', 'MONITORING_SCOPE': scope, **override}
+@pytest.mark.parametrize('scope', ['device-signals', 'conversations-v3', 'cleanup'])
+def test_scopes_reject_other_alert_modes_or_targets(override, scope):
+    inputs = {
+        'ALERT_SCOPE': 'all',
+        'MONITORING_SCOPE': scope,
+        'CLEANUP_OPERATION': 'plan',
+        'SOURCE_SHA': '',
+        **override,
+    }
     assert run_alert_validation(WORKFLOW.parents[2], **inputs).returncode != 0
 
 
@@ -539,3 +545,30 @@ def test_retry_cap_validation_compares_the_pin_with_the_dispatch_commit_definiti
         '--rules-file retry-cap-source/backend/charts/monitoring/alert-rules.json \\',
         '--dispatch-rules-file backend/charts/monitoring/alert-rules.json',
     ]
+
+
+def test_cleanup_is_dispatch_only_and_upload_precedes_writes():
+    workflow = load_workflow()
+    assert workflow['on']['workflow_dispatch']['inputs']['cleanup_operation']['default'] == 'plan'
+    steps = workflow['jobs']['provision']['steps']
+    prepare = step_by_name(steps, 'Plan cleanup and capture affected dashboards')
+    upload = step_by_name(steps, 'Upload dashboard backup before cleanup or restore')
+    commit = step_by_name(steps, 'Recheck and commit dashboard cleanup or restore')
+    assert steps.index(prepare) < steps.index(upload) < steps.index(commit)
+    assert upload['with']['if-no-files-found'] == 'error'
+    assert commit['if'] == upload['if'] == prepare['if'] + " && inputs.cleanup_operation != 'plan'"
+    assert "inputs.scope == 'cleanup'" in prepare['if']
+    assert (
+        "inputs.scope != 'cleanup'" in step_by_name(steps, 'Apply production alert definitions and check drift')['if']
+    )
+    assert 'cleanup_grafana_dashboards' not in str(workflow['jobs']['provision-prod-ops-dashboards'])
+    for mode in ('plan', 'apply', 'restore'):
+        result = run_alert_validation(
+            WORKFLOW.parents[2],
+            MONITORING_SCOPE='cleanup',
+            CLEANUP_OPERATION=mode,
+            ALERT_SCOPE='all',
+            SOURCE_RUN_ID='123' if mode == 'restore' else '',
+            SOURCE_SHA='a' * 40 if mode == 'restore' else '',
+        )
+        assert result.returncode == 0, result.stderr

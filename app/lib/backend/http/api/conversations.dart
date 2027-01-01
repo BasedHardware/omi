@@ -1287,7 +1287,8 @@ class UploadFilesResult {
   factory UploadFilesResult.queued(String jobId,
           {int pollAfterMs = 20000, Map<String, String> sentDigests = const {}}) =>
       UploadFilesResult._(jobId, null, pollAfterMs, sentDigests: sentDigests);
-  factory UploadFilesResult.done(SyncLocalFilesResponse result) => UploadFilesResult._(null, result, 0);
+  factory UploadFilesResult.done(SyncLocalFilesResponse result, {Map<String, String> sentDigests = const {}}) =>
+      UploadFilesResult._(null, result, 0, sentDigests: sentDigests);
   factory UploadFilesResult.kept() => const UploadFilesResult._(null, null, 0, keptOnDevice: true);
 
   bool get isQueued => jobId != null;
@@ -1550,22 +1551,18 @@ class SyncUploadIncompleteException implements Exception {
   String toString() => 'SyncUploadIncompleteException(failedSegments=$failedSegments)';
 }
 
-@visibleForTesting
 SyncLocalFilesResponse decodeCompletedSyncUpload(String body) {
-  final result = wire.GeneratedSyncLocalFilesResultResponse.fromJson(jsonDecode(body) as Map<String, dynamic>);
-  if (result.newMemories == null ||
-      result.updatedMemories == null ||
-      result.heldAudio == true ||
-      result.errors?.isNotEmpty == true ||
-      result.failedSegments < 0) {
+  final json = jsonDecode(body) as Map<String, dynamic>;
+  final result = wire.GeneratedSyncLocalFilesResultResponse.fromJson(normalizeAudioDisposition(json));
+  final terminal = !json.containsKey('status') || json['status'] == 'completed';
+  if (!terminal || result.newMemories == null || result.updatedMemories == null) {
     throw SyncUploadIncompleteException(result.failedSegments);
   }
   return requireCompleteSyncUpload(SyncLocalFilesResponse.fromGenerated(result));
 }
 
-@visibleForTesting
 SyncLocalFilesResponse requireCompleteSyncUpload(SyncLocalFilesResponse response) {
-  if (response.hasPartialFailure) {
+  if (!response.canAcknowledge) {
     throw SyncUploadIncompleteException(response.failedSegments);
   }
   return response;
@@ -1806,7 +1803,7 @@ Future<UploadFilesResult> uploadLocalFilesV2(
       }
     }
     if (response.statusCode == 200) {
-      // A known empty result ends retries, including a deleted conversation. It proves no audio.
+      // Empty completions need an explicit receipt before clearing retry state.
       final completed = decodeCompletedSyncUpload(response.body);
       if (coverageClaims != null && coverageKey != null) {
         await _walCoverageWaits.clear(owner, coverageClaims, coverageKey);

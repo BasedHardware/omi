@@ -588,6 +588,35 @@ class AppLocalizationsEs extends AppLocalizations {
       'Esto desvinculará el dispositivo para que pueda usarse en otro teléfono. Debes ir a Ajustes > Bluetooth y olvidar el dispositivo para completar el proceso.';
 
   @override
+  String get deviceLastKnownLocation => 'Última ubicación conocida';
+
+  @override
+  String get deviceApproximateLocation => 'Última ubicación aproximada';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'Visto por última vez $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'Visto por última vez justo ahora';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'Ubicación guardada $when, antes de que se desconectara';
+  }
+
+  @override
+  String get openInMaps => 'Abrir en Mapas';
+
+  @override
+  String get deviceSaveLastLocation => 'Guardar última ubicación';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'Permite el acceso a la ubicación para ver dónde se desconecta tu dispositivo la próxima vez.';
+
+  @override
   String get deviceNotConnected => 'Dispositivo no conectado';
 
   @override
@@ -15925,7 +15954,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'Omi anota dónde tuvo lugar cada conversación para que luego puedas encontrarla por el lugar. Puedes cambiarlo en cualquier momento en Ajustes.';
+      'Omi usa tu ubicación para registrar dónde ocurrieron tus conversaciones y para dar respuestas locales en el chat (como el clima y lugares cercanos) mediante IA y búsqueda web. Puedes cambiarlo en cualquier momento en Configuración.';
 
   @override
   String get permissionPrimingLocationCta => 'Permitir ubicación';
@@ -15950,6 +15979,15 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get pairingConnected => 'Conectado';
+
+  @override
+  String get pairingEmptyWake => '¿No hay luz? Pulsa una vez el botón de Omi. ¿Sigue apagado? Cárgalo.';
+
+  @override
+  String get pairingEmptyBlue => '¿Luz azul? Desconecta Omi de tu otro teléfono.';
+
+  @override
+  String get pairingEmptyRed => '¿Rojo fijo o parpadeante? Acerca Omi a tu iPhone.';
 
   @override
   String get pairingClosedCheckLight => '¿No hay luz? Pulsa el botón una vez para encenderlo.';
@@ -17474,6 +17512,118 @@ class AppLocalizationsEs extends AppLocalizations {
   String get cancelOfferConfirmKeep => 'Mantener mi plan';
 
   @override
+  String get cancelTrialTitle30 => '30 días, gratis';
+
+  @override
+  String get cancelTrialTitle45 => '15 días más, gratis';
+
+  @override
+  String get cancelTrialSub30 => 'Una semana pasa volando. Te invitamos al mes completo.';
+
+  @override
+  String get cancelTrialSub45 => '¿Aún no lo tienes claro? Tómate tu tiempo, invitamos nosotros.';
+
+  @override
+  String get cancelTrialBadge => 'Oferta única';
+
+  @override
+  String get cancelTrialWas7 => '7 días';
+
+  @override
+  String get cancelTrialWas30 => '30 días';
+
+  @override
+  String get cancelTrialFree30 => '30 días\ngratis';
+
+  @override
+  String get cancelTrialFree45 => '45 días\ngratis';
+
+  @override
+  String get cancelTrialUnit => 'de Omi Pro';
+
+  @override
+  String get cancelTrialToday => '\$0 hoy';
+
+  @override
+  String get cancelTrialTodayBody => 'Todo lo de Pro sigue disponible.';
+
+  @override
+  String get cancelTrialReminder => 'Sin sorpresas';
+
+  @override
+  String get cancelTrialReminderBody => 'Te avisaremos 3 días antes de que termine.';
+
+  @override
+  String cancelTrialTermsYear(String date, String price) {
+    return 'Gratis hasta el $date, después $price al año. Cancela cuando quieras antes.';
+  }
+
+  @override
+  String cancelTrialTermsMonth(String date, String price) {
+    return 'Gratis hasta el $date, después $price al mes. Cancela cuando quieras antes.';
+  }
+
+  @override
+  String get cancelTrialAccept30 => 'Obtener 30 días gratis';
+
+  @override
+  String get cancelTrialAccept45 => 'Obtener 15 días más gratis';
+
+  @override
+  String cancelPaidTitleMonth(String price) {
+    return 'Tu próximo mes por $price';
+  }
+
+  @override
+  String get cancelPaidTitleYear => 'Te regalamos la mitad del próximo año';
+
+  @override
+  String get cancelPaidSubtitle => 'Sigue con Omi Pro y conserva todo lo que tienes.';
+
+  @override
+  String cancelPaidAcceptMonth(String price) {
+    return 'Quiero un mes por $price';
+  }
+
+  @override
+  String get cancelPaidAcceptYear => 'Quiero 6 meses gratis';
+
+  @override
+  String get cancelPaidFreeYear => '6 meses\ngratis';
+
+  @override
+  String get cancelPaidUnitYear => 'en tu próximo año de suscripción';
+
+  @override
+  String get cancelPaidUnitMonth => 'por un mes completo de Omi Pro';
+
+  @override
+  String cancelPaidTodayYear(String date) {
+    return 'Tu suscripción está pagada hasta el $date.';
+  }
+
+  @override
+  String cancelPaidTodayMonth(String price, String date) {
+    return 'Tu mes por $price empieza el $date.';
+  }
+
+  @override
+  String get cancelPaidFact => 'Todo sigue disponible';
+
+  @override
+  String get cancelPaidFactBody => 'Conserva todas las funciones de Omi Pro.';
+
+  @override
+  String cancelPaidTermsMonth(String price, String date, String renewal, String renewalDate) {
+    return '$price el $date, luego $renewal al mes a partir del $renewalDate. Cancela cuando quieras.';
+  }
+
+  @override
+  String cancelPaidTermsYear(String price, String date, String renewal, String renewalDate) {
+    return '$price por todo el año el $date, luego $renewal al año a partir del $renewalDate. Cancela cuando quieras.';
+  }
+
+  @override
   String get deviceCalendarTitle => 'Calendario del dispositivo';
 
   @override
@@ -18535,5 +18685,99 @@ class AppLocalizationsEs extends AppLocalizations {
       'Omi no pudo subir un archivo en este formato. Contacta con soporte para obtener ayuda.';
 
   @override
-  String get transcriptReadUnavailable => 'We can\'t load this transcript right now.';
+  String get transcriptReadUnavailable => 'No podemos cargar esta transcripción en este momento.';
+
+  @override
+  String get connectDotStepPaste => 'Pega el mensaje copiado en tu Dot';
+
+  @override
+  String get connectDotSetUp => 'Configurar en Dot';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'Sin conexión · Actualizado: $time';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'No se pudo actualizar · Actualizado: $time';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'Última actualización: $time';
+  }
+
+  @override
+  String get batteryAfterFirstCharge => 'La batería se muestra tras la primera carga (~20–30 min)';
+
+  @override
+  String get batteryChargingFirstReading => 'Batería en carga · lectura en ~20–30 min';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Lectura de batería';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'El porcentaje de batería de tu Omi se vuelve fiable tras su primera carga. Hasta entonces, lo ocultamos para que no veas una cifra imprecisa.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'Lectura fiable';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Unos 20–30 minutos en el cargador';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'Carga completa';
+
+  @override
+  String get batteryFirstChargeFullValue => 'Unos 45–60 minutos';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'Mientras se carga, la lectura puede permanecer oculta hasta que retires brevemente Omi del cargador.';
+
+  @override
+  String get useLocationInChat => 'Usar ubicación en el chat';
+
+  @override
+  String get useLocationInChatDesc =>
+      'Comparte tu ubicación con el chat de Omi y la búsqueda web para obtener respuestas locales como el clima y lugares cercanos.';
+
+  @override
+  String get pairingTurnBluetoothOn => 'Activar Bluetooth';
+
+  @override
+  String get pairingAndroidBluetoothOff => 'El Bluetooth está desactivado. Actívalo para encontrar tu Omi.';
+
+  @override
+  String get pairingBluetoothWaiting => 'Omi buscará en cuanto el Bluetooth esté listo.';
+
+  @override
+  String get pairingBluetoothUnavailable => 'Revisa la configuración de Bluetooth de tu teléfono e inténtalo de nuevo.';
+
+  @override
+  String get pairingNearbyDevices => 'Permitir dispositivos cercanos';
+
+  @override
+  String get pairingNearbyReason => 'Omi necesita este permiso para encontrar tu wearable y conectarse a él.';
+
+  @override
+  String get pairingLocationReason => 'Esta versión de Android necesita acceso a la ubicación para encontrar tu Omi.';
+
+  @override
+  String get pairingNearbySettings => 'En Configuración, toca Permisos y permite Dispositivos cercanos para Omi.';
+
+  @override
+  String get pairingLocationSettings =>
+      'En Configuración, toca Permisos y permite la ubicación para Omi mientras usas la app.';
+
+  @override
+  String get pairingBluetoothOffTitle => 'Activar el Bluetooth';
+
+  @override
+  String get pairingBluetoothWaitingTitle => 'Esperando el Bluetooth';
+
+  @override
+  String get pairingBluetoothUnavailableTitle => 'Bluetooth no disponible';
 }

@@ -4,8 +4,6 @@ from config.refactor_switches import default_off as rollout_default_off
 
 import os
 
-from config.policy.batch import cohort_bucket
-
 
 def enabled(uid: str | None = None) -> bool:
     if not rollout_default_off(
@@ -18,19 +16,7 @@ def enabled(uid: str | None = None) -> bool:
     if not uid:
         return False
     allowlist = {item.strip() for item in os.getenv('DEMAND_PROCESSING_UID_ALLOWLIST', '').split(',') if item.strip()}
-    try:
-        percent = max(0, min(100, int(os.getenv('DEMAND_PROCESSING_PERCENT', '0'))))
-    except ValueError:
-        percent = 0
-    return uid in allowlist or cohort_bucket(uid, '', formula='modulo') < percent
-
-
-def lazy_enabled(uid: str | None = None) -> bool:
-    return enabled(uid) and rollout_default_off(
-        'DEMAND_PROCESSING_LAZY_ENABLED',
-        os.getenv('DEMAND_PROCESSING_LAZY_ENABLED', 'false').lower() == 'true',
-        uid=uid,
-    )
+    return uid in allowlist
 
 
 def tool_enabled(uid: str | None = None) -> bool:

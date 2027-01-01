@@ -34,6 +34,7 @@ from utils.batch_pipeline.record_seal_reasons import proof_reason, proof_diagnos
 from utils.other.storage import list_audio_chunks
 from utils.batch_pipeline import record_seal_profile
 from utils.batch_pipeline.record_seal_budget import BudgetExhausted, SweepBudget
+from utils.batch_pipeline.record_seal_downloads import SweepDownloads
 
 LEDGER_OBSERVATION_SECONDS = 3
 
@@ -93,6 +94,8 @@ def plan_digest(value):
 def seal_refusal(
     job, row, *, producer_proof=None, producers_stopped=False, repair_upload_failed=False, repair_closed=False
 ):
+    if row.get('record_seal_engine') == 'go':
+        return 'go_owned'
     if job.get('state') != 'record_pending' or not job.get('record_content_id'):
         return 'not_pending'
     if RETAINED_AT in row:
@@ -142,7 +145,9 @@ def observe_orphan_parked(job, row, refusal, *, seal_path):
             pass
 
 
-def retained_tail_proof(job, row, storage_client, artifacts, *, check_budget=lambda: None, diagnostics=None):
+def retained_tail_proof(
+    job, row, storage_client, artifacts, *, check_budget=lambda: None, diagnostics=None, sweep_budget=None
+):
     """Shared retained-object and frozen/current-finish proof for operator seals."""
     uid, cid = job['owner_id'], job['conversation_id']
     seed = WorkItem(
@@ -174,6 +179,8 @@ def retained_tail_proof(job, row, storage_client, artifacts, *, check_budget=lam
     )
     units = []
     options = {'diagnostics': diagnostics} if diagnostics is not None else {}
+    if sweep_budget is not None:
+        options['sweep_downloads'] = SweepDownloads(storage_client, uid, cid, chunks, sweep_budget)
     iterator = retained_record_units(uid, cid, chunks, storage_client, key, decoded_tail=decoded_tail, **options)
     try:
         for unit in iterator:
@@ -183,6 +190,9 @@ def retained_tail_proof(job, row, storage_client, artifacts, *, check_budget=lam
                 raise ValueError('retained capture unit budget exceeded')
     finally:
         iterator.close()
+        if 'sweep_downloads' in options:
+            options['sweep_downloads'].close()
+            record_seal_profile.enter('proof')
     if not units:
         raise ValueError('retained capture not durable yet')
     validate_repair_tail(units, row.get('finished_at'))
@@ -254,7 +264,10 @@ def plan_seals(
     repair_closed=False,
     wake_admission=False,
     proof_counts=None,
+    sweep_budget=None,
 ):
+    if sweep_budget is not None:
+        check_budget = sweep_budget.check
     entries = []
     for job_id in sorted(job_ids):
         check_budget()
@@ -301,6 +314,7 @@ def plan_seals(
                         artifacts,
                         check_budget=check_budget,
                         diagnostics=diagnostics,
+                        sweep_budget=sweep_budget,
                     )
                 entry.update(disposition='eligible', proof_sha256=proof, **diagnostics)
         except BatchPrivacyBlocked:

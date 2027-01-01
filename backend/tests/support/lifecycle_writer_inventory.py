@@ -44,6 +44,11 @@ FIELD_SITES = {
     'utils/conversations/end_checkpoint_receipt.py': [
         ('receipt', 'status', 'status', ('conversation_id', 'segments', 'status', 'through_s')),
     ],
+    # Under GO_RECORDING_STATE_READS, project Go recording_state into the HTTP response only.
+    # Nothing is stored.
+    'utils/conversations/recording_state.py': [
+        ('project', 'status', "'completed'", ('status', 'tile_state')),
+    ],
     # An End answered while its conversation is still open projects processing into the HTTP response
     # only (flag end_open_conversation). Nothing is stored.
     'utils/conversations/v3/end_answer.py': [
@@ -263,6 +268,7 @@ FIELD_SITES = {
             'status',
             "'completed'",
             (
+                'audio_disposition',
                 'failed_segments',
                 'job_id',
                 'lane',
@@ -886,7 +892,12 @@ FIELD_SITES = {
         )
     ],
     'database/marketplace_drafts.py': [
-        ('moderate.commit', 'status', "'approved'", ('approved', 'baseline_revision', 'has_draft', 'status')),
+        (
+            'moderate.commit',
+            'status',
+            "'approved'",
+            ('approved', 'baseline_revision', 'has_draft', 'legacy_access', 'status'),
+        ),
         ('moderate.commit', 'status', "'rejected'", ('app_id', 'fields', 'revision', 'status', 'uid')),
         ('moderate.commit', 'status', "'rejected'", ('status',)),
         ('resolve', 'status', "app['status']", ('status',)),
@@ -1170,46 +1181,6 @@ FIELD_SITES = {
             "'privacy_blocked'",
             ('lease_until', 'merge_pending', 'privacy_blocked_at', 'state', 'token'),
         ),
-    ],
-    'database/batch_pipeline_shadow.py': [
-        (
-            'ShadowStore._finish',
-            'state',
-            "'settled'",
-            (
-                'class',
-                'created_at',
-                'expires_at',
-                'outcome',
-                'owner_key',
-                'paid_providers',
-                'settled_at',
-                'shadow',
-                'speech_loss_seconds',
-                'speech_seconds',
-                'state',
-                'vad',
-            ),
-        ),
-        ('ShadowStore.handoff.prepare', 'state', "'recovery_ready'", ('state',)),
-        ('ShadowStore.offer.update', 'state', "'closed' if closed else 'idle'", ('state', 'until', 'worker')),
-        ('ShadowStore.ready.publish', 'state', "'ready'", ('item', 'language', 'projection_context', 'state')),
-        ('ShadowStore.ready.publish', 'state', "'ready'", ('state', 'until')),
-        (
-            'ShadowStore.reserve.claim',
-            'state',
-            "'staging'",
-            ('class', 'created_at', 'expires_at', 'owner_key', 'shadow', 'state'),
-        ),
-        ('ShadowStore.reserve.claim', 'state', "'staging'", ('segment', 'state', 'until')),
-        (
-            'ShadowStore.start_recovery.pin_shadow_recovery',
-            'state',
-            "'recovering'",
-            ('expires_at', 'recovery_policy', 'recovery_started_at', 'state'),
-        ),
-        ('ShadowStore.take.claim', 'state', "'closed'", ('state', 'until', 'worker')),
-        ('ShadowStore.take.claim', 'state', "'running'", ('started_at', 'state')),
     ],
     'database/batch_pipeline_speech_redrive.py': [
         (
@@ -1955,6 +1926,14 @@ FIELD_SITES = {
         ('scan_in_progress_conversations', 'status', "'in_progress'", ('finished_before', 'status')),
     ],
     'database/finalization_queue_age.py': [('_walk', 'status', 'status', ('status',))],
+    'database/merge_cleanup.py': [
+        (
+            'reserve',
+            'status',
+            "OWED; literal aliases=[('OWED', ('cleanup_owed',))]",
+            ('cleanup_reason', 'lease_epoch', 'phase', 'reconcile_after_at', 'status', 'updated_at'),
+        ),
+    ],
     'database/conversation_merge_jobs.py': [
         ('admit.commit', 'status', "'merging'", ('merge_job_id', 'status')),
         (
@@ -3346,10 +3325,6 @@ FIELD_SITES = {
         )
     ],
     'utils/apps.py': [('set_app_review', 'status', "'ok'", ('status',))],
-    'utils/batch_pipeline/artifact_policy.py': [
-        ('shadow_result', 'status', "'error'", ('status',)),
-        ('shadow_result', 'status', "'not_eligible'", ('status',)),
-    ],
     'utils/batch_pipeline/artifacts.py': [
         ('ArtifactStore.missing_audio_evidence', 'status', '404', ('generation', 'status', 'uri_sha256', 'verified_at'))
     ],
@@ -3734,6 +3709,19 @@ FIELD_SITES = {
             ('archive_bucket', 'kind', 'original_cleanup_at', 'quota_bytes', 'reservation_id', 'state'),
         ),
     ],
+    # Recording-part custody jobs and their upload response, separate from conversation state.
+    'utils/batch_pipeline/recording_parts.py': [
+        ('cancel', 'state', "'cancelled'", ('review_at', 'state')),
+        (
+            'disposition',
+            'status',
+            "'processing'",
+            ('job_id', 'parts', 'poll_after_ms', 'reason_code', 'status', 'total_files', 'total_segments'),
+        ),
+        ('take', 'state', "'cancelled'", ('state',)),
+        ('take.checked', 'state', "'pending'", ('state',)),
+        ('take.checked', 'state', "'stored'", ('covered_ids', 'proof', 'state')),
+    ],
     'utils/batch_pipeline/retry_policy.py': [
         (
             'quarantine_job',
@@ -3809,14 +3797,6 @@ FIELD_SITES = {
             "'leased'",
             ('attempt', 'lease_until', 'state', 'token'),
         ),
-    ],
-    'utils/batch_pipeline/shadow_projection.py': [
-        ('plan', 'status', "'empty'", ('parts', 'planned_writes', 'reads', 'status')),
-        ('plan', 'status', "'planned'", ('parts', 'planned_writes', 'reads', 'status')),
-        ('run', 'status', "'busy'", ('status',)),
-        ('run', 'status', "'error'", ('status',)),
-        ('run', 'status', "'error'", ('status',)),
-        ('run', 'status', "'not_eligible'", ('status',)),
     ],
     'utils/batch_pipeline/vendor_health.py': [
         ('BreakerRecord.to_raw', 'state', 'self.state', ('opened_at', 'reason', 'state', 'successes'))
@@ -4946,13 +4926,26 @@ FIELD_SITES = {
             "'pending' if retry_epoch else 'unavailable'",
             ('duration', 'id', 'signed_url', 'status'),
         ),
+        ('_get_audio_urls_via_artifacts', 'status', "'unavailable'", ('status',)),
         ('download_audio_file_response', 'status', "'pending'", ('poll_after_ms', 'status')),
+        ('download_audio_file_response', 'status', "'unavailable'", ('poll_after_ms', 'status')),
         ('download_audio_file_response', 'status', "entry['status']", ('poll_after_ms', 'status')),
+        ('get_audio_signed_urls', 'status', "'unavailable'", ('duration', 'id', 'status')),
+        ('get_audio_signed_urls', 'status', "'unavailable'", ('status',)),
+        ('get_audio_signed_urls', 'status', "'unavailable'", ('status',)),
         ('get_audio_signed_urls', 'status', "entry['status']", ('duration', 'id', 'signed_url', 'status')),
+        (
+            'get_audio_signed_urls',
+            'status',
+            "item.get('status', 'unavailable')",
+            ('duration', 'id', 'signed_url', 'status'),
+        ),
         ('precache_audio_files', 'status', "'no_audio'", ('message', 'status')),
         ('precache_audio_files', 'status', "'started'", ('audio_file_count', 'status')),
         ('precache_audio_files', 'status', "'started'", ('audio_file_count', 'status')),
         ('precache_audio_files', 'status', "'started'", ('audio_file_count', 'status')),
+        ('precache_audio_files', 'status', "'unavailable'", ('message', 'status')),
+        ('precache_audio_files', 'status', "'unavailable'", ('message', 'status')),
     ],
     'utils/sync/retired_handle_ack.py': [
         (

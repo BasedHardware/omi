@@ -130,7 +130,7 @@ class AccessoryPairingFlow extends ChangeNotifier {
   bool get listsDevices => _devices != null;
 
   /// Analytics hook: every picker result.
-  final void Function(AccessoryPick pick)? onPick;
+  final void Function(Map<String, Object> properties)? onPick;
   final void Function(ConnectAccessoryListedDeviceOutcome outcome)? onListedConnect;
 
   /// How long a connect runs before [slow] turns on and the screen offers another device.
@@ -178,6 +178,8 @@ class AccessoryPairingFlow extends ChangeNotifier {
   /// when it listed a device or the sheet's finds are not observed (below 26.1).
   bool get nothingFound => _nothingFound;
   bool _nothingFound = false;
+
+  bool get showConnectionGuide => nothingFound && choices.isEmpty && AccessoryPickerSession.current.emptyAttempts > 1;
 
   /// A picked device did not connect: it can be tried again without the picker.
   bool get canRetrySame => _phase == AccessoryPairingPhase.failed && _device != null;
@@ -253,10 +255,7 @@ class AccessoryPairingFlow extends ChangeNotifier {
     if (previous != null && _deviceFresh) await _forget(previous);
     if (_disposed || attempt != _attempt) return;
     _device = null;
-    _set(AccessoryPairingPhase.picking);
-    final pick = await pickNew();
-    if (_disposed || attempt != _attempt) return;
-    await _handlePick(pick, attempt);
+    await _runPicker(pickNew, attempt);
   }
 
   /// Removes a set-up device from the app (Apple's Settings → the app → Accessories), so an old
@@ -303,24 +302,24 @@ class AccessoryPairingFlow extends ChangeNotifier {
       }
       return pairNew();
     }
-    final attempt = ++_attempt;
-    _set(AccessoryPairingPhase.picking);
-    final pick = await _pick(_skipKnown.toList());
-    if (_disposed || attempt != _attempt) return;
-    await _handlePick(pick, attempt);
+    await _runPicker(() => _pick(_skipKnown.toList()), ++_attempt);
   }
 
-  Future<void> _handlePick(AccessoryPick pick, int attempt) async {
-    onPick?.call(pick);
+  Future<void> _runPicker(Future<AccessoryPick> Function() open, int attempt) async {
+    _set(AccessoryPairingPhase.picking);
+    final timer = Stopwatch()..start();
+    final pick = await open();
+    if (_disposed || attempt != _attempt) return;
+    final properties = AccessoryPickerSession.current.record(pick, timer.elapsed);
+    onPick?.call(properties);
     switch (pick.outcome) {
       case AccessoryPickOutcome.cancelled:
-        final discovery = pick.discovery;
-        _nothingFound = discovery != null && discovery.filtered && discovery.rows == 0;
+        _nothingFound = pick.empty;
         _set(AccessoryPairingPhase.cancelled);
         // Apple's sheet hides every device already set up for this app, so a person looking for one of
         // those finds nothing there and closes it: check what is set up and nearby again at once, so a
         // device in hand shows up under "Your devices".
-        if (listsDevices && _choices.isNotEmpty) unawaited(loadChoices());
+        unawaited(loadChoices());
         return;
       case AccessoryPickOutcome.unavailable:
         _set(AccessoryPairingPhase.failed, failure: AccessoryPairingFailure.pickerUnavailable);

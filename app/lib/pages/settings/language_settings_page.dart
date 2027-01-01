@@ -11,6 +11,7 @@ import 'package:omi/providers/locale_provider.dart';
 import 'package:omi/providers/user_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
+import 'package:omi/utils/primary_language.dart';
 
 class LanguageSettingsPage extends StatefulWidget {
   const LanguageSettingsPage({super.key});
@@ -43,14 +44,9 @@ class _LanguageSettingsPageState extends State<LanguageSettingsPage> {
     UserProvider userProvider,
     CaptureProvider captureProvider,
   ) {
-    final languageName = homeProvider.userPrimaryLanguage.isNotEmpty
-        ? homeProvider.availableLanguages.entries
-            .firstWhere(
-              (element) => element.value == homeProvider.userPrimaryLanguage,
-              orElse: () => MapEntry(context.l10n.notSet, ''),
-            )
-            .key
-        : context.l10n.notSet;
+    final languageName =
+        primaryLanguageOption(homeProvider.availableLanguages, homeProvider.userPrimaryLanguage)?.key ??
+            context.l10n.notSet;
 
     final isUpdatingTranslation = userProvider.isUpdatingSingleLanguageMode;
     final isAutoTranslationEnabled = !userProvider.singleLanguageMode;
@@ -115,7 +111,8 @@ class _LanguageSettingsPageState extends State<LanguageSettingsPage> {
   }
 
   void _showLanguageSelectionSheet(HomeProvider homeProvider, CaptureProvider captureProvider) {
-    final currentLanguage = homeProvider.userPrimaryLanguage;
+    final currentLanguage =
+        primaryLanguageOption(homeProvider.availableLanguages, homeProvider.userPrimaryLanguage)?.value;
     showOmiSheet<void>(
       context: context,
       title: context.l10n.selectLanguage,

@@ -2,14 +2,10 @@ package apidreplay
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"strings"
 	"testing"
-
-	"github.com/google/uuid"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/actionitemstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/devapistore"
@@ -34,13 +30,7 @@ func TestDeveloperGoals(t *testing.T) {
 		limits := func(ctx context.Context, _ apix.Call, l apix.RateLimit, key string) (apix.Count, error) {
 			return redisLimiter{e.Redis}.Take(ctx, l, key)
 		}
-		ids := func() string {
-			sum := sha256.Sum256([]byte(fmt.Sprintf("parity-id:%d:4", e.IDSeed)))
-			id := uuid.UUID(sum[:16])
-			id[6] = id[6]&15 | 64
-			id[8] = id[8]&63 | 128
-			return id.String()
-		}
+		ids := func() string { return mutationID(e) }
 		cache := actionitemstore.New(e.Docs, e.Redis, nil, e.Clock, actionitemstore.Config{}).Invalidator()
 		return developer.Goals(goalstore.New(e.Docs, e.Clock, ids, cache), limits, fences)
 	}, func(d *apitest.Deps) { d.Auth = auth })

@@ -160,3 +160,9 @@ func requestListBudget(override, httpGet string) time.Duration {
 func quietSuccess(getenv func(string) string) bool {
 	return getenv("APID_LOG_SUCCESS_REQUESTS") != "on"
 }
+
+// A unit serving only cards does not initialize the conversation list.
+func cardHomeConfig() readmodel.HomeConfig {
+	const reads = "GO_RECORDING_STATE_READS"
+	return readmodel.HomeConfig{reads: os.Getenv(reads)}
+}

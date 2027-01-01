@@ -193,13 +193,9 @@ class _PhoneSetupNumberPageState extends State<PhoneSetupNumberPage> {
               OmiButton(
                 label: context.l10n.phoneContinue,
                 expand: true,
+                haptic: OmiHaptic.medium,
                 isLoading: _isLoading,
-                onPressed: (_isValid && !_isLoading)
-                    ? () {
-                        OmiHaptics.medium();
-                        _onContinue();
-                      }
-                    : null,
+                onPressed: (_isValid && !_isLoading) ? _onContinue : null,
               ),
               const SizedBox(height: 32),
             ],

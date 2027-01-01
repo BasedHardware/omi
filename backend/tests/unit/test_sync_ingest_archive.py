@@ -706,6 +706,9 @@ def test_merged_into_links_owner_packs_before_raw_and_derived_cleanup(monkeypatc
     forward = object()
     monkeypatch.setattr(storage, 'get_canonical_audio_bucket', lambda: forward)
     monkeypatch.setattr(storage, 'destructive_operation_gate', lambda *args, **kwargs: nullcontext())
+    monkeypatch.setattr(storage, 'audio_purge_gate', lambda *args, **kwargs: nullcontext())
+    monkeypatch.setattr(storage.kept_originals, 'leave', lambda *args, **kwargs: None)
+    monkeypatch.setattr(storage.kept_originals, 'check_cleanup', lambda *args, **kwargs: None)
     raw = buckets['canonical'].blob('raw-live/owner/source/a')
     raw.data = b'original'
     cache = buckets['regional'].blob('playback/owner/source/a')

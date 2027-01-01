@@ -101,7 +101,7 @@ class CountingQuery:
 
             return SimpleNamespace(
                 where=where,
-                document=lambda key: SimpleNamespace(id=key),
+                document=lambda key: SimpleNamespace(id=key, path=f'deleted_conversations/{key}'),
                 select=lambda fields: SimpleNamespace(limit=lambda count: SimpleNamespace(stream=probe)),
             )
         return self

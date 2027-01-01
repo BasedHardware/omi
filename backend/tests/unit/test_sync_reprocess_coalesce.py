@@ -353,6 +353,7 @@ def test_ownership_park_releases_only_after_python_decision(state, sweep_query, 
     checkpoint = Mock()
     if effects_only:
         worlds['c'].update(finalization_engine='go', finalization_owner_epoch=1)
+        monkeypatch.setattr(lazy_enrichment, 'conversations_db', conversations)
         monkeypatch.setattr(conversations, 'get_conversation', lambda uid, cid: worlds[cid])
         monkeypatch.setattr(conversations, 'record_demand_enrichment_checkpoint', checkpoint)
         monkeypatch.setattr(
@@ -1176,8 +1177,7 @@ def test_later_summary_keeps_legacy_callback_validation_and_completion(state, mo
 def test_later_revision_retains_settle_and_repeat_work_ceilings(state, monkeypatch, demand, ceiling):
     rows, tasks = state
     monkeypatch.setenv('DEMAND_PROCESSING_ENABLED', str(demand).lower())
-    monkeypatch.setenv('DEMAND_PROCESSING_UID_ALLOWLIST', '')
-    monkeypatch.setenv('DEMAND_PROCESSING_PERCENT', '100')
+    monkeypatch.setenv('DEMAND_PROCESSING_UID_ALLOWLIST', 'u')
     reprocess.mark('u', 'c', 'en', now=0)
     key = reprocess.key('u', 'c')
     output = SimpleNamespace(discarded=False, structured={'overview': 'Completed first summary'})

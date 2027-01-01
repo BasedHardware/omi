@@ -862,6 +862,14 @@ class MobileBatchBuffer {
               (existing.status == WalStatus.uploaded && (existing.jobId?.isEmpty ?? true));
           if (canFoldNativeJob &&
               existing.ownerUid == wal.ownerUid &&
+              wal.status == WalStatus.synced &&
+              existing.jobId == null &&
+              wal.syncedAt > 0) {
+            existing.status = WalStatus.synced;
+            existing.syncedAt = wal.syncedAt;
+            existing.audioEvidence ??= wal.audioEvidence;
+          } else if (canFoldNativeJob &&
+              existing.ownerUid == wal.ownerUid &&
               wal.jobId?.isNotEmpty == true &&
               (existing.jobId == null || existing.jobId == wal.jobId)) {
             existing.jobId = wal.jobId;
@@ -929,7 +937,9 @@ class MobileBatchBuffer {
         wal.totalFrames = frames;
         wal.seconds = (frames / wal.codec.getFramesPerSecond()).ceil();
         wal.storageTotalBytes = offset;
-        wal.status = wal.jobId?.isNotEmpty == true ? WalStatus.uploaded : WalStatus.miss;
+        if (wal.status != WalStatus.synced || wal.syncedAt == 0) {
+          wal.status = wal.jobId?.isNotEmpty == true ? WalStatus.uploaded : WalStatus.miss;
+        }
         wal.storage = WalStorage.disk;
         result.add(wal);
         indexedByName[name] = wal;

@@ -308,7 +308,8 @@ def enqueue(
 
 
 def enqueue_early_name(uid, cid, wake):
-    if not early_name_budget.reserve(early_name_budget.TASK_USD):
+    day = early_name_budget.reserve(early_name_budget.TASK_USD)
+    if not day:
         # The row keeps its wake. The next pass asks again.
         metrics.safe_metric(lambda: metrics.EARLY_NAME_TASKS.labels('budget').inc())
         return
@@ -322,6 +323,9 @@ def enqueue_early_name(uid, cid, wake):
         schedule_at=due,
         timeout=3,
     )
+    if not created:
+        # The task exists and was paid for when it was created.
+        early_name_budget.give_back(day, early_name_budget.TASK_USD)
     metrics.safe_metric(lambda: metrics.EARLY_NAME_TASKS.labels('created' if created else 'duplicate').inc())
 
 

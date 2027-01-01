@@ -1,0 +1,80 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "client_telemetry_dedup/first": {
+        "fields": {
+          "expires_at": {
+            "stringValue": "2026-01-03T00:00:00Z"
+          }
+        }
+      },
+      "client_telemetry_dedup/middle": {
+        "fields": {
+          "expires_at": {
+            "stringValue": "2026-01-01T00:00:00Z"
+          }
+        }
+      },
+      "client_telemetry_dedup/third": {
+        "fields": {
+          "expires_at": {
+            "stringValue": "2026-01-05T00:00:00Z"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave9-tsp-ops-purge",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "06d1bfd6774067591ade4a7a0cbef2fd478454bd",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave9-tsp-ops.purge"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "purged": {
+        "client_telemetry_attempts": 0,
+        "client_telemetry_dedup": 1,
+        "client_telemetry_observations": 0
+      }
+    },
+    "cost": {
+      "firestore_deletes": 1,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "client_telemetry_dedup/middle": null
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "wave9-tsp-ops",
+  "when": {
+    "headers": [
+      [
+        "X-Admin-Key",
+        "apitest-admin-key-0123456789abcdef"
+      ]
+    ],
+    "method": "POST",
+    "path": "/v1/telemetry/client/ops/purge-expired",
+    "query": []
+  }
+}

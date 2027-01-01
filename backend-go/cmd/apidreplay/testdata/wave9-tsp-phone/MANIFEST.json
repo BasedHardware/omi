@@ -1,0 +1,23 @@
+{
+  "cases": [
+    {
+      "id": "wave9-tsp-phone-delete",
+      "sha256": "5211bd3b77b41b0e9b169d1b2f64b8025be12c4af0fd2c8dec0b66459a95f82a"
+    },
+    {
+      "id": "wave9-tsp-phone-list",
+      "sha256": "3390657c47021f27417fd2e9e0782f5683e53f1241431f9ed340f15178429eba"
+    }
+  ],
+  "python": {
+    "commit": "c2b7ff531f9073ee48af79b745e02a3e9c4b6d55",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/phone_calls.py": "ee4595c480d8f7c520b9872ed3f9bd0785517a3ef96a1faa9d641a549235f99a",
+    "backend/routers/phone_calls.py": "fec2045655194524ed777ad89b82dc23f07710559363bb375dc839d76dd487de",
+    "backend/utils/phone_calls.py": "801cad91d87ac327548a129b6edd6d8b413cbe431b6a48e543c97dcc2ee41cbe"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave9-tsp-phone"
+}

@@ -1,0 +1,128 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "announcements/changelog-1.0.6": {
+        "fields": {
+          "active": {
+            "booleanValue": true
+          },
+          "app_version": {
+            "stringValue": "1.0.6"
+          },
+          "content": {
+            "mapValue": {
+              "fields": {
+                "body": {
+                  "stringValue": "text"
+                },
+                "title": {
+                  "stringValue": "changelog-1.0.6"
+                }
+              }
+            }
+          },
+          "created_at": {
+            "timestampValue": "2025-12-01T08:30:00Z"
+          },
+          "id": {
+            "stringValue": "changelog-1.0.6"
+          },
+          "type": {
+            "stringValue": "changelog"
+          }
+        }
+      },
+      "users/uid-test-w1": {
+        "fields": {
+          "name": {
+            "stringValue": "W1 Owner"
+          },
+          "time_zone": {
+            "stringValue": "Europe/Berlin"
+          }
+        }
+      },
+      "users/uid-test-w1/dismissed_announcements/first": {
+        "fields": {
+          "announcement_id": {
+            "stringValue": "first"
+          }
+        }
+      },
+      "users/uid-test-w1/dismissed_announcements/second": {
+        "fields": {
+          "announcement_id": {
+            "stringValue": "second"
+          }
+        }
+      },
+      "users/uid-test-w1/dismissed_announcements/third": {
+        "fields": {
+          "announcement_id": {
+            "stringValue": "third"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave-dismiss-post-dismiss",
+  "normalize": [],
+  "python": {
+    "commit": "f283ba5727b925d123619deb07111d80207d0a7f",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave-dismiss.post"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "message": "Announcement dismissed",
+      "success": true
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-w1/dismissed_announcements/changelog-1.0.6": {
+        "fields": {
+          "cta_clicked": {
+            "booleanValue": true
+          },
+          "dismissed_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "wave-dismiss",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "json": {
+      "cta_clicked": true
+    },
+    "method": "POST",
+    "path": "/v1/announcements/changelog-1.0.6/dismiss",
+    "query": []
+  }
+}

@@ -16,6 +16,8 @@ RECORDING_FIELDS = [
     'client_device_id',
     'capture_time_trust',
     'v3_derived',
+    'deleted',
+    'server_batch_audio_end',
     'audio_files',
 ]
 MARKER_FIELDS = ['deleted_at', 'created_at', 'started_at', 'has_merged_sources']

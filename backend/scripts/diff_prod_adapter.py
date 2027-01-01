@@ -324,11 +324,11 @@ SCHEDULED_FLOOR_RULE_STATIC: dict[str, Any] = {
   {SCHEDULED_FLOOR_STATIC}
 )""",
 }
-# David, 2026-12-22 (event:ev-879da04e1736ae72d5ec): the floor follows 7 days of measured
-# demand (charts/monitoring/batch-cost/auto-floor-recording-rules.yaml). While that series
-# is absent or its last sample is 15 m old, the static schedule above answers. A range is
-# needed for the age check: an instant read drops the 5 m series between evaluations.
-SCHEDULED_FLOOR_RULE: dict[str, Any] = {
+# David, 2026-12-22 (event:ev-879da04e1736ae72d5ec): the measured auto-floor form
+# (charts/monitoring/batch-cost/auto-floor-recording-rules.yaml). Held by SCA-5987
+# until 2027-01-06T13:00Z so prod keeps the live 10 / 6 schedule while Cohere rules
+# ship independently (SCA-11838).
+SCHEDULED_FLOOR_RULE_CLAIMABLE: dict[str, Any] = {
     **SCHEDULED_FLOOR_RULE_STATIC,
     'metricsQuery': f"""{SCHEDULED_FLOOR_ANCHOR}+ scalar(
   max(last_over_time(omi:batch_gpu_auto_floor_replicas[15m]))
@@ -336,6 +336,51 @@ SCHEDULED_FLOOR_RULE: dict[str, Any] = {
   {SCHEDULED_FLOOR_STATIC}
 )""",
 }
+SCHEDULED_FLOOR_RULE_AUTO: dict[str, Any] = {
+    **SCHEDULED_FLOOR_RULE_CLAIMABLE,
+    'seriesQuery': 'omi_batch_pipeline_worker_present{namespace!="",worker_release!=""}',
+    'name': {**SCHEDULED_FLOOR_RULE_STATIC['name'], 'matches': '^omi_batch_pipeline_worker_present$'},
+    'metricsQuery': SCHEDULED_FLOOR_RULE_CLAIMABLE['metricsQuery'].replace(
+        'omi_batch_pipeline_claimable_refreshed_at_seconds', 'omi_batch_pipeline_worker_present'
+    ),
+}
+# Active target while SCA-5987 holds the auto-floor cutover until 2027-01-06T13:00Z:
+# worker_present fleet identity (SCA-7495) with the live 10 / 6 static schedule.
+SCHEDULED_FLOOR_RULE_STATIC_WORKER_PRESENT: dict[str, Any] = {
+    **SCHEDULED_FLOOR_RULE_STATIC,
+    'seriesQuery': 'omi_batch_pipeline_worker_present{namespace!="",worker_release!=""}',
+    'name': {**SCHEDULED_FLOOR_RULE_STATIC['name'], 'matches': '^omi_batch_pipeline_worker_present$'},
+    'metricsQuery': SCHEDULED_FLOOR_RULE_STATIC['metricsQuery'].replace(
+        'omi_batch_pipeline_claimable_refreshed_at_seconds', 'omi_batch_pipeline_worker_present'
+    ),
+}
+SCHEDULED_FLOOR_RULE: dict[str, Any] = SCHEDULED_FLOOR_RULE_STATIC_WORKER_PRESENT
+SCHEDULED_FLOOR_LIVE_FORMS: tuple[dict[str, Any], ...] = (
+    SCHEDULED_FLOOR_RULE_STATIC,
+    SCHEDULED_FLOOR_RULE_CLAIMABLE,
+    SCHEDULED_FLOOR_RULE_STATIC_WORKER_PRESENT,
+    SCHEDULED_FLOOR_RULE_AUTO,
+)
+# SCA-11819: inputs of the Cohere worker HPA, pinned additions no other HPA reads.
+COHERE_RULES: list[dict[str, Any]] = [
+    {
+        'seriesQuery': 'omi_go_batch_route_oldest_runnable_age_seconds{namespace!="",route="cohere"}',
+        'resources': {'overrides': {'namespace': {'resource': 'namespace'}}},
+        'name': {
+            'matches': '^omi_go_batch_route_oldest_runnable_age_seconds$',
+            'as': 'omi_batch_cohere_queue_age_seconds',
+        },
+        'metricsQuery': 'max by (namespace) (omi_go_batch_route_oldest_runnable_age_seconds'
+        '{<<.LabelMatchers>>,route="cohere"})',
+    },
+    {
+        'seriesQuery': 'omi_batch_cohere_stage_seconds_sum{namespace!="",stage="worker_flight"}',
+        'resources': {'overrides': {'namespace': {'resource': 'namespace'}}},
+        'name': {'matches': '^omi_batch_cohere_stage_seconds_sum$', 'as': 'omi_batch_cohere_gpu_busy_seconds'},
+        'metricsQuery': 'sum by (namespace) (max by (namespace, pod) (rate(omi_batch_cohere_stage_seconds_sum'
+        '{<<.LabelMatchers>>,stage="worker_flight"}[5m])))',
+    },
+]
 # Listen HPA request guard: the 101-only form (BasedHardware/omi#27963) served from
 # 2026-12-13, and the SCA-8045 revert restores the all-codes form. Either may be
 # live; the last entry is the reviewed target.
@@ -413,10 +458,16 @@ def expected_config(live):
     floor = [r for r in expected['externalRules'] if r['name']['as'] == SCHEDULED_FLOOR_RULE['name']['as']]
     if not floor:
         expected['externalRules'].append(copy.deepcopy(SCHEDULED_FLOOR_RULE))
-    elif floor == [SCHEDULED_FLOOR_RULE_STATIC]:
+    elif len(floor) == 1 and floor[0] in SCHEDULED_FLOOR_LIVE_FORMS:
         floor[0].update(copy.deepcopy(SCHEDULED_FLOOR_RULE))
     elif floor != [SCHEDULED_FLOOR_RULE]:
         raise ValueError('Unexpected live scheduled floor rule: reconcile and review first')
+    for cohere_rule in COHERE_RULES:
+        found = [r for r in expected['externalRules'] if r['name']['as'] == cohere_rule['name']['as']]
+        if not found:
+            expected['externalRules'].append(copy.deepcopy(cohere_rule))
+        elif found != [cohere_rule]:
+            raise ValueError('Unexpected live Cohere rule: reconcile and review first')
     for slot_b_rule in SLOT_B_LISTEN_RULES:
         name = slot_b_rule['name']['as']
         existing = [rule for rule in expected['externalRules'] if rule['name']['as'] == name]

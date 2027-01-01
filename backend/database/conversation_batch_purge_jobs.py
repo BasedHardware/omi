@@ -34,7 +34,7 @@ from google.api_core.exceptions import GoogleAPICallError, InvalidArgument, Retr
 from google.cloud import firestore
 from prometheus_client import Gauge
 
-from config.conversation_purge_switches import gate_peer_busy_enabled
+from config.conversation_purge_switches import gate_peer_busy_enabled, review_history_enabled
 from database.account_deletion_policy import ACCOUNT_DELETION_INVALID_STATUS
 from database.account_deletion_projection_fence import read_account_deletion_projection_fence
 from database.canonical_apply_errors import (
@@ -48,6 +48,7 @@ from database.privacy_check_metrics import (
     observe_erasures_overdue,
     observe_post_window_pending,
     observe_session_audio_overdue,
+    observe_merge_cleanup,
     observe_session_audio_scan_failure,
 )
 from database._client import get_firestore_client, is_expired_transaction_error
@@ -438,6 +439,7 @@ def due_jobs(
             logger.warning('event=conversation_source_census error_type=%s', type(error).__name__)
     if session_audio:
         observe_session_audio_overdue(queue, now or _now())
+        observe_merge_cleanup(client, now or _now())
     if collection in (ERASURE_COLLECTION, PARTIAL_ERASURE_COLLECTION):
         observe_erasures_overdue(queue, now or _now())
     return rows
@@ -736,8 +738,12 @@ def finish_run(
                 user = client.collection('users').document(row['uid'])
                 marker = user.collection(TOMBSTONES).document(row['conversation_id'])
                 state = marker.get(transaction=transaction).to_dict() or {}
-                if state.get('voice_pending'):
+                merged = state.get('sync_merged_into') or state.get('kept_by_merge')
+                cursor = row.get('review_history_cursor') if state and not merged and review_history_enabled() else None
+                if state.get('voice_pending') or cursor:
                     due = current + _redrive_delay(max(1, int(row.get('attempts') or 0)))
+                    if cursor and cursor.get('resume_at') and not state.get('voice_pending'):
+                        due = cursor['resume_at']
                     transaction.update(ref, {**release, **_schedule(row, due), 'last_outcome': 'rearmed'})
                     return False
                 if (

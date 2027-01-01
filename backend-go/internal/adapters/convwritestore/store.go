@@ -54,6 +54,8 @@ type Store struct {
 	Jobs    convwrite.Lifecycle
 	Erase   Erasure
 	Effects convwrite.Effects
+
+	ObserveDamage func()
 }
 
 func unavailable() *apix.Error {

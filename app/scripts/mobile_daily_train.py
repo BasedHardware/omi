@@ -654,7 +654,10 @@ def ios_phased_release_paused(live_version_id: str) -> bool:
     phased = ios_phased_release(live_version_id)
     if phased is None:
         return False
-    return str(_attributes(phased).get("phasedReleaseState")) == "PAUSED"
+    state = _attributes(phased).get("phasedReleaseState")
+    if state not in ("ACTIVE", "COMPLETE", "PAUSED"):
+        raise TrainError(f"unreadable live phased rollout state: {state}")
+    return state == "PAUSED"
 
 
 def _phased_started_at(phased: dict[str, object]) -> datetime:
@@ -717,10 +720,12 @@ def ios_submit_during_phase(live_version: str, live_build: str | None, candidate
 
 
 def ios_phased_release_action(
-    live_version_id: str, *, now: datetime | None = None, submit_during_phase: bool = False
+    live_version_id: str, *, now: datetime | None = None, submit_during_phase: bool = False,
+    replace_paused: bool = False,
 ) -> tuple[str, str]:
-    """Return (action, reason) for the live iOS phased rollout: complete | pause | hold | none | leave.
+    """Return (action, reason) for the live iOS phased rollout: complete | pause | hold | none | leave | replace.
 
+    `replace` admits a pinned successor without evaluating or changing the paused rollout.
     `leave` exists only for submit_during_phase: nothing but the rollout's age holds, so the caller
     may submit the next version for review and must not touch the rollout.
 
@@ -737,6 +742,8 @@ def ios_phased_release_action(
     attrs = _attributes(phased)
     state = str(attrs.get("phasedReleaseState"))
     if state == "PAUSED":
+        if replace_paused:
+            return "replace", "phased rollout is PAUSED; IOS_SUBMIT_DURING_PHASE allows the pinned successor"
         return "hold", "phased rollout is PAUSED — the operator brake"
     if state != "ACTIVE":
         return ("none" if state == "COMPLETE" else "hold"), f"phased rollout is {state}, not ACTIVE"
@@ -1606,23 +1613,39 @@ def run_ios(
     live_id = _live_version_id(asc, state)
     live_build = ios_version_build_number(live_id)
     live_hold = ios_visibility_hold(state.live_version, live_build, f"{LIVE_STATE} {live_id}")
+    plan = None if advance_only else plan_ios(state)
+    approval = state.pending[0] if plan and plan.action in ("blocked", "leave") else None
+    scoped_blocked = scoped_daily and plan is not None and plan.action == "blocked"
     if scoped_pin is not None:
         selected = (state.candidate.version, str(state.candidate.build_number)) if state.candidate is not None else None
-        _require_candidate_match("TRAIN_PIN_IOS", scoped_pin, selected)
-    plan = None if advance_only else plan_ios(state)
-    if scoped_daily and plan is not None and plan.action == "blocked":
-        # The approval is outside this dispatch's audited scope.
-        return f"ios=hold ({plan.reason})"
+        if approval is not None and approval.version == scoped_pin.version:
+            # TestFlight can move on during review. Only a paused replacement may
+            # validate the pin against the approved binary instead of the latest upload.
+            if selected is None or not scoped_pin.matches(*selected):
+                scoped_blocked = True
+        else:
+            _require_candidate_match("TRAIN_PIN_IOS", scoped_pin, selected)
+    replacing_paused = False
     jump_note = "phased release disabled"
     if PHASED_RELEASE and not urgent:
-        # plan.submit is empty once a version is in review or approved, so this never reaches a release.
+        submitting = plan is not None and plan.submit is not None
         during_phase = (
-            scoped_pin is not None and plan is not None and plan.submit is not None
-            and ios_submit_during_phase(state.live_version, live_build, plan.submit.version)
+            scoped_pin is not None
+            and (submitting or (approval is not None and approval.version == scoped_pin.version))
+            and ios_submit_during_phase(state.live_version, live_build, scoped_pin.version)
         )
         # Any other value, or none, submits without the 20 hours in TestFlight.
         soak_kept = os.environ.get("IOS_SUBMIT_IMMEDIATELY", "").strip().lower() == "false"
-        phased_action, jump_reason = ios_phased_release_action(live_id, submit_during_phase=during_phase and soak_kept)
+        exception = during_phase and soak_kept
+        # A blocked plan may only reach admission to verify a paused replacement against the pin.
+        if scoped_blocked and not exception:
+            return f"ios=hold ({plan.reason})"
+        phased_action, jump_reason = ios_phased_release_action(
+            live_id, submit_during_phase=exception and submitting, replace_paused=exception
+        )
+        replacing_paused = phased_action == "replace"
+        if scoped_blocked and not replacing_paused:
+            return f"ios=hold ({plan.reason})"
         if during_phase and not soak_kept:
             jump_reason += "; IOS_SUBMIT_DURING_PHASE ignored because IOS_SUBMIT_IMMEDIATELY is not false"
         log(f"live phased rollout check: [{phased_action}] {jump_reason}")
@@ -1656,6 +1679,8 @@ def run_ios(
                     log("PostHog pruning deferred: a production review build is unreadable")
                 log("released the live phased rollout to everyone (jump to 100%)")
                 jump_note = "released to everyone (jump to 100%)"
+    elif scoped_blocked:
+        return f"ios=hold ({plan.reason})"
     elif live_hold:
         return live_hold
     if advance_only:
@@ -1676,7 +1701,9 @@ def run_ios(
     if plan.submit is None:
         pending = state.pending[0] if state.pending else None
         if pending is not None and plan.action in ("blocked", "leave") and PHASED_RELEASE:
-            if ios_phased_release_paused(live_id):
+            if ios_phased_release_paused(live_id) != replacing_paused:
+                if replacing_paused:
+                    return "ios=hold (live rollout changed during replacement)"
                 return (
                     f"ios=hold (live {state.live_version} phased rollout is PAUSED — the operator brake; "
                     f"releasing approved {pending.version} is deferred until it is resumed)"
@@ -1685,6 +1712,8 @@ def run_ios(
             if attached is None:
                 return f"ios=hold (exact approved build for {pending.version} is unreadable)"
             pending_build = str(_attributes(attached)["version"])
+            if replacing_paused and not scoped_pin.matches(pending.version, pending_build):
+                return f"ios=hold (approved {pending.version}/{pending_build} does not match TRAIN_PIN_IOS)"
             soak_ok, soak_reason = ios_build_beta_soak_ready(_resource_id(attached))
             if not soak_ok:
                 return f"ios=waiting-beta-soak {pending.version} ({pending_build}) ({soak_reason})"
@@ -1736,7 +1765,9 @@ def run_ios(
             f"TRAIN_PIN_IOS {'none' if pin.is_none else f'{pin.version}/{pin.build}'} does not match the selected "
             f"candidate {candidate.version}/{candidate.build_number}; refusing to release an unaudited build"
         )
-    if PHASED_RELEASE and not urgent and ios_phased_release_paused(live_id):
+    if PHASED_RELEASE and not urgent and ios_phased_release_paused(live_id) != replacing_paused:
+        if replacing_paused:
+            return "ios=hold (live rollout changed during replacement)"
         # Recheck for an operator pause before preparing the submission.
         return (
             f"ios=hold (live {state.live_version} phased rollout is PAUSED — the operator brake; "
@@ -2217,7 +2248,14 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
         # Seed telemetry even when the rollout is parked. A PostHog failure
         # is logged by the sync and must not stop the watch or the auto-brake.
         if len(codes) == 1 and current is not None and 0 < current < 1:
-            _sync_canary_builds(codes, platform="android", dry_run=dry_run, preserve_existing=True)
+            # The sole staged Play release is authoritative, even when halted.
+            # Appending forever keeps a superseded build's health denominators
+            # at full volume. Preserve other entries on ambiguous track reads.
+            ambiguous = any(
+                release is not staged and release.get("status") != "completed"
+                for release in _releases(production, "production")
+            )
+            _sync_canary_builds(codes, platform="android", dry_run=dry_run, preserve_existing=ambiguous)
     retained_base = ()
     if automatic_review:
         releases = _releases(production, "production")

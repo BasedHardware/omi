@@ -1,6 +1,7 @@
 """Shared user-requested edits; domain services remain the mutation authority."""
 
-from utils.conversations import history_gate
+from utils.conversations import history_gate, search_disclosure
+from utils.conversations.retry_unreadable import UNREADABLE
 from utils.conversations.summary_selection import select_primary_summary
 from utils.conversations.layer import read_product as read_product_conversation
 from datetime import datetime, timezone
@@ -80,6 +81,11 @@ def update_conversation(
         return tool_error('conversation_not_found', 'Conversation not found for the authenticated owner.')
     if row.get('is_locked') or history_gate.hides(uid, row):
         return tool_error('conversation_locked', 'Conversation is locked and cannot be edited.')
+    try:
+        if not search_disclosure.whole(uid, conversation_id, row):
+            return tool_error('conversation_unavailable', 'This conversation cannot be edited.')
+    except UNREADABLE:
+        return tool_error('conversation_unavailable', 'Conversation temporarily unavailable. Please retry.')
     # Undo snapshots cover first-party notes only. Editing the hidden overview would leave
     # the displayed app summary unchanged while returning a misleading success receipt.
     if overview is not None and select_primary_summary(row).kind == 'app':
@@ -87,7 +93,10 @@ def update_conversation(
             'app_summary_not_editable',
             'Chat cannot edit this app-generated summary. Offer the rewritten text in the reply instead.',
         )
-    before = cast(Dict[str, Any], chat_edits.snapshot(uid, 'conversation', conversation_id))
+    try:
+        before = cast(Dict[str, Any], chat_edits.snapshot(uid, 'conversation', conversation_id))
+    except UNREADABLE:
+        return tool_error('conversation_unavailable', 'Conversation temporarily unavailable. Please retry.')
     observed = conversations.prepare_conversation_for_read(cast(Dict[str, Any], chat_edits.decode(before)), uid) or {}
     structured = dict(observed.get('structured') or {})
     notes = list(observed.get('user_corrections') or [])
@@ -106,7 +115,10 @@ def update_conversation(
         patch['user_overview'] = overview.strip()
         patch['summary_due_at'] = None
     patch['structured'] = structured
-    after = conversations.update_conversation_chat(uid, conversation_id, before, patch)
+    try:
+        after = conversations.update_conversation_chat(uid, conversation_id, before, patch)
+    except UNREADABLE:
+        return tool_error('conversation_unavailable', 'Conversation temporarily unavailable. Please retry.')
     receipt = 'Title → ' + title.strip() if title is not None else 'Summary updated'
     record_write(uid, 'conversation', conversation_id, envelope(before, 'Conversation'), envelope(after, receipt))
     return receipt

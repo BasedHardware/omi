@@ -117,6 +117,8 @@ def outline_sources(uid, groups):
 
 def outline_block(group, sources, prior=()):
     profile, people, titles = sources
+    if group.get('_restricted'):
+        titles, prior = [], ()
     ids = {line['segment'].get('person_id') for line in group['lines']}
     # People rows were fetched only by this batch's bound IDs; caller supplies IDs
     # alongside hydration to filter them again per stretch.

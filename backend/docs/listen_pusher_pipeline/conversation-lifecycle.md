@@ -4,9 +4,15 @@ Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 
 ## Manual merge and live audio
 
-Listen registers writers before intake. Manual merges keep their existing behavior until
+`MANUAL_CONVERSATION_MERGE_ENABLED` defaults to true. False rejects new authenticated
+`POST /v1/conversations/merge` requests before quota or source lookup with HTTP 409
+`manual_merge_unavailable` and no `Retry-After`. Leave both cards in place. True reopens admission.
+Admitted jobs, recovery, automatic merges, privacy deletion and the audio purge pause are independent.
+
+Listen and Pusher register independent writers before buffering linked originals. Audio checks stay unchanged until
 [Release verifies writer exits and settled uploads](changes/2026-12-23-listen-merge-writers.md).
-Privacy deletion remains independent.
+[Speech checks](changes/2026-12-31-manual-merge-speech.md) run at admission, fetch and correction transfer.
+Mixed cards extend recording claims only with verified ordinary windows.
 
 ## Conditional owner deletion
 
@@ -1033,7 +1039,10 @@ examples and every other input must match. The profile writer can omit a merge w
 an identical unedited predecessor. Observation intake can reuse a fully validated half
 of a failed batch during its existing split retry. The switch changes no stored keys,
 publication deadlines or service tiers. Use the [decision counters](changes/2026-12-19-memory-reuse-readback.md)
-to check coverage and eligibility alongside gateway usage.
+and [per-revision coverage and accounting checks](changes/2026-12-21-memory-reuse-receipts.md)
+to verify eligible units. Memory operations correlate opaque request IDs to gateway
+attempts. The existing ledger write also records the invocation attempt count, Standard
+fallback after Flex and raw usage completeness for these three lanes.
 
 ### Fresh enrichment queue capacity
 
@@ -1090,12 +1099,19 @@ unmarked historical rows or change record-projection completion semantics.
 
 ### Manual merge completion observation
 
-Manual merge admission returns the preallocated, optional `merged_conversation_id` and always uses the durable lifecycle merge job,
-including when the wider lifecycle mode is off/shadow. A mobile client can observe source 404s and the completed target without a completion
-push; legacy clients ignore the additive field. The merge worker/job owns source cleanup, notification dispatch, audio custody and cleanup
-retries. Previously consumed source receipts are refused rather than merged again. See `app/docs/conversation-merge-recovery.md` for
-restart, cache and
-release verification.
+Manual merge always uses a durable job, even in off/shadow mode. Admission returns `job_id` and
+the optional preallocated `merged_conversation_id`. Mobile can observe source 404s and target
+completion without a push. Legacy clients ignore the extra field. The job owns cleanup, retries,
+notification and audio custody. It refuses consumed receipts. See `app/docs/conversation-merge-recovery.md`
+for restart, cache and release verification.
+
+The owner can poll `GET /v1/conversations/merge/{job_id}` even if the source or target rows disappear.
+The response includes `job_id`, `source_conversation_ids`, `merged_conversation_id`, nullable `failure_code`
+and nullable ISO timestamps `updated_at` and `settled_at`. While `state` is `queued` or `running`,
+`terminal` is false and `outcome` is `unknown`. Once terminal, reload the list. The states
+`completed`, `rolled_back`, `held` and `dead_letter` have outcomes `success`, `rolled_back`, `held`
+and `failed` respectively. A hold requires human intervention. Missing, expired, foreign and non-merge
+jobs all return 404. Reload the list then too. See the [change note](changes/2026-12-29-merge-job-status.md).
 
 If the owner deletes the merged card before the merge is over, its sources are deleted with it, also when the merge is
 rolled back or resumed. Under a legal hold they are hidden and kept. While the delete mark can't be read, the sources stay
@@ -1228,3 +1244,18 @@ When Firestore rejects the speaker-retraction source update of a delete for docu
 ## Lost device matches
 
 When a deletion hides a reopened upload, and when it does not: [deletion rule and timing sample](changes/2026-12-23-lost-device-match.md).
+
+## Recording shadow
+
+`GO_RECORDING_SHADOW` defaults on in code; dev pins `false`, while prod enables the `workerd` reader (`#31644`) then producers after migration 028 and `ACTIVE` 7-day `recording_facts.expires_at` TTL (`scripts/batch_pipeline_ttl.py --policy deploy/batch-pipeline/recording-facts-retention.json`, expiry-only index exemption; see [recording owner note](changes/2026-12-29-recording-owner.md)). Producers create immutable
+`users/{uid}/recording_facts/{fact_id}` siblings in the conversation transaction (conversation ID, optional origin, engine, state, expiry). The drain commits the tenant receipt and
+projection before deleting that document version. Go publication
+observes the session revision after commit. Replay reads the projection and computes the
+Home step without affecting serving. V3 backfills do not emit facts. When a builder batch
+exceeds spare Firestore writes, only the open capture emits a fact; closed windows
+keep ordinary notes and batch observations, and the shadow never splits a commit.
+Stop prod producers first on rollback, then the drain; erasure stays enabled.
+
+Keep the reader running while producers are enabled; reads, DSAR exports and gated erasure cover `session-held/owners/{owner_hash}/{chunk_key}/audio` even with shadow off (keep this read-only image for rollback before held copies).
+
+[Activity and retry settings](changes/2026-12-30-recording-activity.md)

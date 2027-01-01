@@ -1,0 +1,159 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-w1/folders/a": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          },
+          "id": {
+            "stringValue": "a"
+          },
+          "name": {
+            "stringValue": "name a"
+          },
+          "order": {
+            "integerValue": "0"
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-w1/folders/b": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          },
+          "id": {
+            "stringValue": "b"
+          },
+          "name": {
+            "stringValue": "name b"
+          },
+          "order": {
+            "integerValue": "1"
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-w1/folders/c": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          },
+          "id": {
+            "stringValue": "c"
+          },
+          "name": {
+            "stringValue": "name c"
+          },
+          "order": {
+            "integerValue": "2"
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "mutation-folder-reorder",
+  "normalize": [],
+  "python": {
+    "commit": "ce5f3bfe752a4f759097e5406479be06a47ec184",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave-goals.detail"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "status": "ok"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 6,
+      "firestore_writes": 2,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-w1/folders/a": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          },
+          "id": {
+            "stringValue": "a"
+          },
+          "name": {
+            "stringValue": "name a"
+          },
+          "order": {
+            "integerValue": "1"
+          },
+          "revision": {
+            "integerValue": "2"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          }
+        }
+      },
+      "users/uid-test-w1/folders/b": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          },
+          "id": {
+            "stringValue": "b"
+          },
+          "name": {
+            "stringValue": "name b"
+          },
+          "order": {
+            "integerValue": "0"
+          },
+          "revision": {
+            "integerValue": "2"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "mutation-folder",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "json": {
+      "folder_ids": [
+        "b",
+        "a"
+      ]
+    },
+    "method": "POST",
+    "path": "/v1/folders/reorder",
+    "query": []
+  }
+}

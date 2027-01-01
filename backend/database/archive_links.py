@@ -44,7 +44,7 @@ LINK_LIMIT = 2000
 _CLOCKS = ('registered', 'since', 'ready_at', 'published_at')
 
 
-def open_paths(uid, *, firestore_client=None):
+def open_paths(uid, *, firestore_client=None, empty_only=False, tx=None):
     """The originals whose words are not all delivered yet, however long ago they were sent. None if that is not sure."""
     work = collection(firestore_client if firestore_client is not None else get_firestore_client())
     paths = set()
@@ -52,8 +52,12 @@ def open_paths(uid, *, firestore_client=None):
     query = (
         work.where(filter=firestore.FieldFilter('owner', '==', uid))
         .where(filter=firestore.FieldFilter('state', 'in', ['waiting', 'ready', 'unresolved']))
-        .limit(LINK_LIMIT)
+        .limit(1 if empty_only else LINK_LIMIT)
     )
+    if empty_only:
+        # An approval transaction needs only a negative proof. The first
+        # unfinished upload blocks the whole recording, regardless of path.
+        return None if list(query.stream(transaction=tx, timeout=2, retry=None)) else set()
     for index, snapshot in enumerate(query.stream(timeout=2, retry=None), 1):
         row = snapshot.to_dict()
         if index == LINK_LIMIT:

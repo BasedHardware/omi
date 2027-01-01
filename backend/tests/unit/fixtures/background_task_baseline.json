@@ -29,6 +29,13 @@
       "why": "Hidden-paywall alert (2026-12-22): counts a new account whose released app version hides the paywall. Detached so a slow read cannot delay or fail GET /v1/users/me/subscription. Losing it at SIGKILL misses at most one telemetry count per account"
     },
     {
+      "path": "utils/batch_pipeline/record_seal_downloads.py",
+      "function": "SweepDownloads.take",
+      "kind": "submit_with_context",
+      "count": 1,
+      "why": "SCA-11858. The hourly sweeper prefetches version-pinned, read-only GCS objects. read_reference waits for each result in order and close cancels or drains unused reads. SIGKILL during planning loses only in-memory reads. No seal or cursor advance has occurred, so a later sweep can retry."
+    },
+    {
       "path": "utils/batch_pipeline/refused_speech.py",
       "function": "_launch",
       "kind": "submit_with_context",
@@ -167,20 +174,6 @@
       "kind": "start_background_task",
       "count": 1,
       "why": "pre-existing; unreviewed; LIVE RISK: startup supervisor (not request-backed) runs reconcile(recover_quarantine=True); QuarantineRecovery.dispatch falls back to inline paid recover() on enqueue failure, and BATCH_PIPELINE_RECOVERY_TASKS_ENABLED=false restores the pre-#22149 shape"
-    },
-    {
-      "path": "utils/batch_pipeline/shadow_intake.py",
-      "function": "offer_upload",
-      "kind": "start_background_task",
-      "count": 3,
-      "why": "reviewed safe (#23003): best-effort shadow reserve, late-reserve drop and staging of private copies; legacy keeps its own paths, ledger and processing, so a loss at SIGKILL drops one shadow sample. A stranded shadow job is settled as error by the worker reaper after 1h and its control rows carry TTLs; copies live in the dying container's temp directory. #23748 adds one tracked pair-only qualification offer, which awaits its pair and cleanup internally: SIGKILL can lose a sample, never serving work, routing, projection or usage. Durable intents prevent repeat spend; occupied slots fail closed after a crash until verified operator drain/reset. Private copies remain only in that container's temp directory. No qualification completeness or automatic slot recovery is promised. Owner astrabatch2/batch lane; lead adfec6 accepts this one task, remove with the temporary qualification mode (review 2026-10-29)."
-    },
-    {
-      "path": "utils/batch_pipeline/shadow_worker.py",
-      "function": "ShadowRunner._run_idle",
-      "kind": "start_background_task",
-      "count": 3,
-      "why": "reviewed safe (#23003): shadow idle take, late-take drop and at-most-once recovery RPC; shadow work never projects, publishes or charges a user, so a loss at SIGKILL drops one sample. The reaper settles stale shadow jobs by created_at (active recovery by recovery_started_at) and paid reservations are counted before the call, so the spend cap stays conservative"
     },
     {
       "path": "utils/batch_pipeline/vendor_health.py",
@@ -433,6 +426,13 @@
       "kind": "submit_with_context",
       "count": 1,
       "why": "Read-only, deadline-bounded context load for the v3 outline prompt (profile, people, earlier titles). The caller waits on it up to the outline deadline and falls back to no context; it writes nothing, so losing it at SIGKILL only drops optional prompt context from a request that is itself lost."
+    },
+    {
+      "path": "utils/conversations/v3/purge_manifest.py",
+      "function": "inventory",
+      "kind": "executor.submit",
+      "count": 2,
+      "why": "Both submissions only list object versions. The result loop consumes the futures and the executor joins all workers before inventory exits, including on error. SIGKILL discards an incomplete read-only inventory without mutating storage or recording state."
     },
     {
       "path": "utils/conversations/v3/renewal.py",

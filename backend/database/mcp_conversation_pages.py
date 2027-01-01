@@ -24,7 +24,7 @@ from fastapi import HTTPException
 from config.firestore_read_levers import lever_enabled
 
 from ._client import get_firestore_client
-from .conversation_markers import MarkerReadUnavailable, PartialMarkerCheck, deleted_ids
+from .conversation_markers import BATCH_READ_SECONDS, MarkerReadUnavailable, PartialMarkerCheck, deleted_ids
 from .conversations import (
     document_data_with_revision,
     prepare_mcp_card_for_read,
@@ -103,6 +103,8 @@ def _checked_cards(
         marker_options: Dict[str, Any] = {'budget': budget} if budget is not None else {}
         if marker_timeout_limit is not None:
             marker_options['timeout_limit'] = marker_timeout_limit
+        elif isinstance(budget, ListReadBudget) and budget.route == 'mcp_conversations':
+            marker_options['query_retry_timeout_limit'] = 2 * BATCH_READ_SECONDS
         try:
             removed = deleted_ids(uid, [doc.id for doc in pending], client=client, **marker_options)
         except PartialMarkerCheck as exc:

@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-battery-first-charge.png",
+      "platform": "mobile-ios",
+      "description": "Device Settings for a newly paired Omi pendant off the charger showing the single-sentence first-charge battery wait line.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-battery-first-charge-charging.png",
+      "platform": "mobile-ios",
+      "description": "Device Settings for a newly paired Omi pendant while charging showing the single-sentence charging time estimate.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-battery-first-charge-sheet.png",
+      "platform": "mobile-ios",
+      "description": "First-charge battery explanation sheet showing reliable-reading (~20-30 min) and full-charge (~45-60 min) estimates.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-battery-first-charge-sheet-3026.png",
+      "platform": "mobile-ios",
+      "description": "First-charge battery explanation sheet on 3.0.26 firmware including the brief undock tip.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

@@ -1,0 +1,170 @@
+{{- /* SCA-11819: a second worker kind for the Go Batch "cohere" route. It is its own Helm release, so nothing
+     here can change the Parakeet Deployment, HPA or node pool. The name label must stay different from
+     batch-pipeline-worker: the Parakeet HPA sums GPU time over every pod that carries that label. */}}
+{{- if .Values.cohereWorker.enabled }}
+{{- $c := .Values.cohereWorker }}
+{{- if .Values.enabled }}
+{{- fail "cohereWorker is a separate release: set enabled false" }}
+{{- end }}
+{{- if or (lt (int $c.minReplicas) 1) (lt (int $c.maxReplicas) (int $c.minReplicas)) (gt (int $c.maxReplicas) 2) }}
+{{- fail "cohereWorker runs 1 to 2 GPUs" }}
+{{- end }}
+{{- if not (regexMatch "^sha256:[a-f0-9]{64}$" .Values.image.digest) }}
+{{- fail "cohereWorker requires a pinned sha256 image digest" }}
+{{- end }}
+{{- $fixed := dict
+    "BATCH_PIPELINE_PYTHON_SCHEDULER_ENABLED" "false"
+    "BATCH_PIPELINE_GO_COMPUTE_ENABLED" "1"
+    "BATCH_PIPELINE_GO_COMPUTE_ROUTE" "cohere"
+    "BATCH_PIPELINE_WORDS_PROVIDER" "cohere2"
+    "BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED" "false" }}
+{{- range $name, $_ := $c.env }}
+{{- if hasKey $fixed $name }}
+{{- fail (printf "cohereWorker.env may not set %s: it keeps this worker off Parakeet work" $name) }}
+{{- end }}
+{{- end }}
+{{- $override := merge (dict) $fixed $c.env }}
+{{- $instance := dict "name" .Release.Name }}
+{{- $shared := include "batch-pipeline-worker.workerEnv" (dict
+    "Values" .Values "Release" .Release "instance" $instance
+    "processes" 1 "liveEmbedding" false "preserveLiveEnv" list "liveSource" dict
+    "privateBinding" false "liveAllowlist" list "configuredAllowlist" dict) | fromYamlArray }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  progressDeadlineSeconds: 3000
+  # The HPA owns the count after the first install.
+  {{- $live := lookup "apps/v1" "Deployment" .Release.Namespace .Release.Name }}
+  replicas: {{ dig "spec" "replicas" (int $c.minReplicas) ($live | default dict) | int }}
+  # No surge GPU. While the one pod restarts, waiting audio goes to its vendor after five minutes.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxSurge: 0, maxUnavailable: 1}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: batch-pipeline-worker-cohere
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: batch-pipeline-worker-cohere
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        service_name: batch-pipeline-worker-cohere
+        omi_image_revision: {{ .Values.image.digest | trimPrefix "sha256:" | trunc 40 | quote }}
+    spec:
+      # workerd admits one compute identity, so both worker kinds run as it. The Parakeet release owns the account.
+      serviceAccountName: {{ required "serviceAccountName required" .Values.serviceAccountName }}
+      terminationGracePeriodSeconds: 480
+      nodeSelector:
+        {{- toYaml (required "nodeSelector must name a pool Parakeet does not use" .Values.nodeSelector) | nindent 8 }}
+      tolerations:
+        {{- toYaml .Values.tolerations | nindent 8 }}
+      containers:
+        # The VRAM alert selects DCGM series by this container name.
+        - name: cohere-worker
+          image: "{{ required "image.repository required" .Values.image.repository }}@{{ .Values.image.digest }}"
+          ports:
+            - {name: http, containerPort: 8080}
+          env:
+            {{- range $item := $shared }}
+            {{- if and (not (hasSuffix "_API_KEY" $item.name)) (not (hasKey $override $item.name)) }}
+            - {{ $item | toJson }}
+            {{- end }}
+            {{- end }}
+            - {name: BATCH_PIPELINE_PYTHON_SCHEDULER_ENABLED, value: "false"}
+            - {name: BATCH_PIPELINE_GO_COMPUTE_ENABLED, value: "1"}
+            - {name: BATCH_PIPELINE_GO_COMPUTE_ROUTE, value: "cohere"}
+            - {name: BATCH_PIPELINE_WORDS_PROVIDER, value: "cohere2"}
+            - {name: BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED, value: "false"}
+            {{- range $name, $value := $c.env }}
+            - {name: {{ $name }}, value: {{ $value | quote }}}
+            {{- end }}
+          startupProbe:
+            httpGet: {path: /ready, port: http}
+            periodSeconds: 10
+            failureThreshold: 120
+          readinessProbe:
+            httpGet: {path: /ready, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 20
+            failureThreshold: 3
+          resources:
+            {{- toYaml $c.resources | nindent 12 }}
+          volumeMounts:
+            - {name: model-cache, mountPath: /cache}
+            - {name: shm, mountPath: /dev/shm}
+      volumes:
+        - name: model-cache
+          emptyDir: {sizeLimit: 30Gi}
+        - name: shm
+          emptyDir: {medium: Memory, sizeLimit: 2Gi}
+{{- if .Values.autoscaling.enabled }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ .Release.Name }}
+  minReplicas: {{ int $c.minReplicas }}
+  maxReplicas: {{ int $c.maxReplicas }}
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 0
+      policies:
+        - {type: Pods, value: 1, periodSeconds: 60}
+    scaleDown:
+      stabilizationWindowSeconds: 1800
+      policies:
+        - {type: Pods, value: 1, periodSeconds: 600}
+  metrics:
+    # Backlog as the age of the oldest waiting chunk, from workerd. An age target does not depend on the
+    # model's throughput. It must stay well below the 150 s at which workerd stops admitting to the lane.
+    - type: External
+      external:
+        metric:
+          name: omi_batch_cohere_queue_age_seconds
+          selector:
+            matchLabels: {namespace: {{ .Release.Namespace }}}
+        target:
+          type: Value
+          value: {{ $c.targetQueueAgeSeconds | quote }}
+    # GPU chain seconds per second, summed over the Cohere pods only.
+    - type: External
+      external:
+        metric:
+          name: omi_batch_cohere_gpu_busy_seconds
+          selector:
+            matchLabels: {namespace: {{ .Release.Namespace }}}
+        target:
+          type: AverageValue
+          averageValue: {{ $c.targetGpuBusyPerWorker | quote }}
+{{- end }}
+{{- if .Values.podMonitoring.enabled }}
+---
+apiVersion: monitoring.googleapis.com/v1
+kind: PodMonitoring
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: batch-pipeline-worker-cohere
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  targetLabels:
+    fromPod:
+      - {from: service_name, to: service_name}
+      - {from: omi_image_revision, to: revision}
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 60s
+{{- end }}
+{{- end }}

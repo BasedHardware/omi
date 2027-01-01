@@ -1,0 +1,32 @@
+--- a/src/vad.rs
++++ b/src/vad.rs
+@@ -65,6 +65,29 @@
+         let w = |name: &str| -> Result<Vec<f32>, &'static str> {
+             let mut key = alloc::string::String::from(pfx);
+             key.push_str(name);
++            // Omi's Silero export folds the LSTM into ONNX W, R and B constants.
++            // Convert ONNX i,o,f,c rows to the i,f,g,o order used below.
++            if name.starts_with("decoder.rnn.") && g.tensor(&key).is_err() {
++                let (index, width, offset) = match name {
++                    "decoder.rnn.weight_ih" => (7, H, 0),
++                    "decoder.rnn.weight_hh" => (8, H, 0),
++                    "decoder.rnn.bias_ih" => (9, 1, 0),
++                    "decoder.rnn.bias_hh" => (9, 1, 4 * H),
++                    _ => return Err("unknown LSTM weight"),
++                };
++                let key = alloc::format!("{pfx}/Unsqueeze_{index}_output_0_subg_96_sub_graph2");
++                let values = g.tensor(&key)?.f32s();
++                let gate = H * width;
++                if values.len() != (if index == 9 { 8 } else { 4 }) * gate {
++                    return Err("unexpected Silero LSTM shape");
++                }
++                let mut rows = Vec::with_capacity(4 * gate);
++                for i in [0, 2, 3, 1] {
++                    let start = offset + i * gate;
++                    rows.extend_from_slice(&values[start..start + gate]);
++                }
++                return Ok(rows);
++            }
+             Ok(g.tensor(&key).map_err(|_| "silero_vad.onnx: weights not found (Silero VAD v5 or v6 expected)")?.f32s())
+         };
+         // a weight of exactly n values

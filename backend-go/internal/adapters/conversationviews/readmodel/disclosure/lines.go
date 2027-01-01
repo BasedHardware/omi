@@ -53,8 +53,7 @@ func vouched(segments any, card window, owned []window) bool {
 	length := seconds(card.start, card.end)
 	for _, line := range lines {
 		at, ok := lineOffsets(line)
-		instant := 0 < at.start && at.start == at.end && at.end < length
-		if !ok || !instant && (at.start < 0 || at.start >= at.end || at.end > length) {
+		if !ok || !fits(at, length) {
 			return false
 		}
 		if !slices.ContainsFunc(owned, func(w window) bool {

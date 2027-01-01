@@ -1,0 +1,200 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-left": {
+        "fields": {
+          "meeting_note_screenshots_enabled": {
+            "booleanValue": true
+          },
+          "name": {
+            "stringValue": "left"
+          }
+        }
+      },
+      "users/uid-test-right": {
+        "fields": {
+          "meeting_note_screenshots_enabled": {
+            "booleanValue": true
+          },
+          "name": {
+            "stringValue": "right"
+          }
+        }
+      },
+      "users/uid-test-w1": {
+        "fields": {
+          "name": {
+            "stringValue": "Owner"
+          },
+          "time_zone": {
+            "stringValue": "Europe/Berlin"
+          }
+        }
+      },
+      "users/uid-test-w1/client_devices/ios_abcde001": {
+        "fields": {
+          "app_version": {
+            "stringValue": "1.0.1"
+          },
+          "platform": {
+            "stringValue": "ios"
+          }
+        }
+      },
+      "users/uid-test-w1/client_devices/ios_abcde002": {
+        "fields": {
+          "app_version": {
+            "stringValue": "1.0.2"
+          },
+          "platform": {
+            "stringValue": "ios"
+          }
+        }
+      },
+      "users/uid-test-w1/client_devices/ios_abcde003": {
+        "fields": {
+          "app_version": {
+            "stringValue": "1.0.3"
+          },
+          "platform": {
+            "stringValue": "ios"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave9-tsp-client-home",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "f283ba5727b925d123619deb07111d80207d0a7f",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave9-tsp-client.home"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "ok": true
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 6,
+      "firestore_writes": 2,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-w1": {
+        "fields": {
+          "last_active_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "last_active_at_mobile": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "last_active_os": {
+            "stringValue": "ios"
+          },
+          "last_active_platform": {
+            "stringValue": "mobile"
+          },
+          "name": {
+            "stringValue": "Owner"
+          },
+          "platforms_used": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "mobile"
+                }
+              ]
+            }
+          },
+          "signup_os": {
+            "stringValue": "ios"
+          },
+          "signup_platform": {
+            "stringValue": "mobile"
+          },
+          "signup_platform_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "time_zone": {
+            "stringValue": "Europe/Berlin"
+          }
+        }
+      },
+      "users/uid-test-w1/client_devices/ios_abcde004": {
+        "fields": {
+          "app_version": {
+            "stringValue": "1.0.8+241"
+          },
+          "device_class": {
+            "stringValue": "mobile"
+          },
+          "first_seen_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "last_seen_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "platform": {
+            "stringValue": "ios"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "redis_changed": {
+      "users:uid-test-w1:client_device_write:ios_abcde004": {
+        "ttl": 600,
+        "type": "string",
+        "value": "1"
+      },
+      "users:uid-test-w1:platform_write:mobile": {
+        "ttl": 600,
+        "type": "string",
+        "value": "1"
+      }
+    },
+    "status": 200
+  },
+  "unit": "wave9-tsp-client",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ],
+      [
+        "X-App-Platform",
+        "iOS"
+      ],
+      [
+        "X-Device-Id-Hash",
+        "abcde004"
+      ],
+      [
+        "X-App-Version",
+        "1.0.8+241"
+      ]
+    ],
+    "json": {
+      "row_count": 500
+    },
+    "method": "POST",
+    "path": "/v1/telemetry/home-rows",
+    "query": []
+  }
+}

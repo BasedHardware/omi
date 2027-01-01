@@ -148,7 +148,10 @@ class DeviceBatteryGroup extends StatelessWidget {
 
 /// Shown instead of the device controls while the device is not connected.
 class DeviceDisconnectedMessage extends StatelessWidget {
-  const DeviceDisconnectedMessage({super.key});
+  const DeviceDisconnectedMessage({super.key, this.message});
+
+  /// Replaces the line asking to connect.
+  final String? message;
 
   @override
   Widget build(BuildContext context) {
@@ -167,7 +170,7 @@ class DeviceDisconnectedMessage extends StatelessWidget {
           Text(context.l10n.deviceNotConnected, style: OmiType.headline, textAlign: TextAlign.center),
           const SizedBox(height: OmiSpacing.xs),
           Text(
-            context.l10n.connectDeviceMessage,
+            message ?? context.l10n.connectDeviceMessage,
             textAlign: TextAlign.center,
             style: OmiType.subhead.copyWith(color: OmiColors.textSecondary, height: 1.4),
           ),

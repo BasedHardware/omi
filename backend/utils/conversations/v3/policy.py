@@ -34,6 +34,10 @@ NAME_EXCLUSIONS = (
     'home_content_invalidated',
     'v3_audio_erased',
     'v3_recording_text_erased',
+    'v3_text_erased',
+    'v3_audio_purge_pending',
+    'deleted_spans',
+    'send_blocked_spans',
     'v3_silent_recovery',
 )
 NAME_SOURCE_FIELDS = [
@@ -171,12 +175,12 @@ def name_input(segments):
     return transcript, text_word_count(transcript)
 
 
-def name_due(words, named):
-    """Name again once speech grew by half since the last saved name, and by the word minimum.
+def name_due(words, named, rewrites=True):
+    """Name again once speech doubled since the last saved name, and grew by the word minimum.
 
     Every name reads the whole conversation, so naming on each small addition pays for it many times over.
     """
-    return words - named >= max(MIN_TASK_WORDS, named / 2)
+    return words - named >= max(MIN_TASK_WORDS, named) and (rewrites or not named)
 
 
 def quiet_deadline(row):
@@ -402,6 +406,17 @@ def created_eligible(row):
     )
 
 
+def confirmed_target_deleted(row, marker):
+    """Both snapshots belong to this owner. Merge redirects can carry deletion flags too."""
+    mark = marker.to_dict() or {}
+    if any(
+        doc.get('sync_merged_into') or doc.get('kept_by_merge') or doc.get('v3_claims_transferred_to')
+        for doc in (row, mark)
+    ):
+        return False
+    return row.get('deleted') is True or marker.exists
+
+
 def builder_eligible(row):
     """A source recording the builder places into stretches (live and backfill passes alike)."""
     return bool(
@@ -545,3 +560,20 @@ def awaiting_end_transcript(row):
 def processing_due(row, now):
     retry_at = row.get('v3_process_retry_after')
     return not isinstance(retry_at, datetime) or retry_at <= now
+
+
+def outline_withheld(row):
+    return is_pre_pairing_quarantined(row) or any(
+        row.get(k)
+        for k in (
+            'deleted',
+            'is_locked',
+            'v3_audio_erased',
+            'v3_audio_purge_pending',
+            'v3_recording_text_erased',
+            'v3_text_erased',
+            'is_deleted',
+            OWNER_DELETED,
+            '_v3_unreadable',
+        )
+    )

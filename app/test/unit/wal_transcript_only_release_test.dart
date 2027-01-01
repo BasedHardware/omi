@@ -75,6 +75,7 @@ void main() {
   late Directory directory;
   late DateTime clock;
   var uploads = 0;
+  String? immediateReceipt;
   int nowSeconds() => clock.millisecondsSinceEpoch ~/ 1000;
   void passDays(num days) =>
       clock = DateTime.fromMillisecondsSinceEpoch((_start + 100 + (days * 86400).round()) * 1000);
@@ -94,6 +95,17 @@ void main() {
           geolocation,
         }) async {
           uploads++;
+          if (immediateReceipt != null) {
+            await files.single.openRead().drain<void>();
+            return UploadFilesResult.done(decodeCompletedSyncUpload(jsonEncode({
+              'new_memories': [],
+              'updated_memories': [],
+              if (immediateReceipt == 'conversation_deleted')
+                'reason_code': immediateReceipt
+              else
+                'audio_disposition': immediateReceipt,
+            })));
+          }
           return UploadFilesResult.done(
             SyncLocalFilesResponse(newConversationIds: const [], updatedConversationIds: const ['conversation']),
           );
@@ -133,6 +145,7 @@ void main() {
     directory = await custodyDirectory();
     await setRefactorFlags({}); // The receipt release flag stays off, as in production.
     uploads = 0;
+    immediateReceipt = null;
     passDays(0);
   });
   tearDown(() async {
@@ -236,6 +249,23 @@ void main() {
   });
 
   for (final batch in [false, true]) {
+    for (final receipt in ['conversation_deleted', 'silence_proved', 'covered', 'unproved']) {
+      test('immediate $receipt stops retries (batch=$batch)', () async {
+        newInstall();
+        immediateReceipt = receipt;
+        final ledger = await openLedger();
+        final wal = _liveWal();
+        await writeWal(directory, wal);
+        ledger.testWals = [wal];
+        await (batch ? ledger.syncAll() : ledger.syncWal(wal: wal));
+        expect(wal.status, WalStatus.synced);
+        expect(fileOf(wal).existsSync(), isTrue);
+        expect(wal.audioEvidence, receipt == 'covered' ? WalAudioEvidence.transcriptOnly : null);
+        await ledger.syncAll();
+        expect(uploads, 1);
+      });
+    }
+
     test('synchronous transcript output stops retries without audio proof (batch=$batch)', () async {
       newInstall();
       final ledger = await openLedger();
@@ -248,6 +278,34 @@ void main() {
       expect(await savedEvidence(wal), isNull);
       passDays(8);
       expect(await ledger.enforceSyncedCopyRetentionForTesting(), 0);
+    });
+  }
+
+  for (final receipt in ['conversation_deleted', 'unproved', 'missing']) {
+    test('empty completed job resolves local file for $receipt', () async {
+      newInstall();
+      final ledger = LocalWalSyncImpl(CustodyListener(),
+          now: () => clock,
+          jobStatusFetcher: (id) async => SyncJobFetch(
+              SyncJobFetchOutcome.ok,
+              SyncJobStatusResponse.fromJson({
+                'job_id': id,
+                'status': 'completed',
+                'total_files': 1,
+                if (receipt == 'conversation_deleted') 'reason_code': receipt,
+                if (receipt == 'unproved') 'audio_disposition': receipt,
+                'result': {'new_memories': [], 'updated_memories': []},
+              })));
+      await ledger.loadForOnDeviceWorker();
+      final wal = _liveWal()
+        ..status = WalStatus.uploaded
+        ..jobId = 'job';
+      await writeWal(directory, wal);
+      ledger.testWals = [wal];
+      await ledger.reconcileUploadedWals();
+      expect(fileOf(wal).existsSync(), isTrue);
+      expect(wal.status, WalStatus.synced);
+      expect(wal.audioEvidence, isNull);
     });
   }
 
@@ -295,6 +353,7 @@ void main() {
                   jobId: id,
                   status: 'completed',
                   reasonCode: 'original_stored',
+                  audioDisposition: 'stored',
                   totalFiles: 1,
                   result: SyncLocalFilesResponse(newConversationIds: [], updatedConversationIds: []))));
       await ledger.loadForOnDeviceWorker();
@@ -328,6 +387,7 @@ void main() {
                 'job_id': id,
                 'status': 'completed',
                 'reason_code': 'original_stored',
+                'audio_disposition': 'stored',
                 if (total > 0) 'total_files': total,
                 'result': {'new_memories': [], 'updated_memories': []},
               })));

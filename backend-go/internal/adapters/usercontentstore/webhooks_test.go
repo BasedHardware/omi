@@ -176,14 +176,14 @@ func TestWebhookConfigurationValidationAndAtomicHealthWrite(t *testing.T) {
 		b.assertRedis(t, healthKey, "", false)
 	}
 
-	// A bad type on the health key must not leave a partially updated configuration.
+	// Health failures do not prevent saving or re-enabling the URL.
 	b.setRedis(t, healthKey, "wrong type")
 	got := emulatorRequest(t, kit, http.MethodPost, path, `{"url":"`+publicURL+`"}`, b.owner)
-	if got.Code != 500 {
+	if got.Code != 200 {
 		t.Fatalf("health type error got %d %s", got.Code, got.Body)
 	}
-	b.assertRedis(t, urlKey, "   ,8", true)
-	b.assertRedis(t, toggleKey, "false", true)
+	b.assertRedis(t, urlKey, publicURL, true)
+	b.assertRedis(t, toggleKey, "true", true)
 	b.assertRedis(t, healthKey, "wrong type", true)
 }
 

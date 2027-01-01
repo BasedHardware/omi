@@ -10,6 +10,24 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/transcriptparts"
 )
 
+func TestActivityReplayRequiresMatchingFieldsAndTypes(t *testing.T) {
+	t.Parallel()
+	row := map[string]any{"appName": "Editor", "accountGeneration": int64(1)}
+	if !sameActivity(row, row) {
+		t.Fatal("identical sync would rewrite the row")
+	}
+	for _, stored := range []map[string]any{
+		{"appName": "Other", "accountGeneration": int64(1)},
+		{"appName": "Editor", "accountGeneration": true},
+		{"appName": "Editor", "accountGeneration": int64(1), "legacy": true},
+		{"appName": []any{}, "accountGeneration": int64(1)},
+	} {
+		if sameActivity(stored, row) {
+			t.Errorf("would skip replacement of %v", stored)
+		}
+	}
+}
+
 func TestTrustedMultipartWindow(t *testing.T) {
 	r := makeRig(t)
 	r.store.Codec = crypt.New(strings.Repeat("f", 32))

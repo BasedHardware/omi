@@ -1,0 +1,45 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "env": {
+      "MCP_AUTHORIZATION_SERVER_URL": "https://issuer.example.test",
+      "MCP_RESOURCE_URL": "https://resource.example.test/v1/mcp/sse/"
+    },
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave9-mcp-metadata-head-issuer",
+  "normalize": [],
+  "python": {
+    "commit": "74fdff5830d426ed4b047e6acecdfc7e1beb9018",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave9-mcp-metadata.head-issuer"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": null,
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 0,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {},
+    "status": 200
+  },
+  "unit": "wave9-mcp-metadata",
+  "when": {
+    "headers": [],
+    "method": "HEAD",
+    "path": "/.well-known/oauth-authorization-server",
+    "query": []
+  }
+}

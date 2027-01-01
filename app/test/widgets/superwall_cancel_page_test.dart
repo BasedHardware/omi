@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -10,6 +12,7 @@ import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/settings/widgets/cancel_flow_offer.dart';
 import 'package:omi/pages/settings/widgets/cancel_subscription_sheet.dart';
+import 'package:omi/pages/settings/widgets/paid_cancel_offer.dart';
 import 'package:omi/pages/settings/widgets/superwall_cancel_page.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/ui/ui.dart';
@@ -17,6 +20,7 @@ import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 
 import '../spine/c7_registry_test.dart' show RecordingAdapter;
+import 'paid_cancel_fixture.dart';
 
 // The cancel flow drawn by Superwall. Superwall only draws: the offer's terms come from our endpoints as text,
 // and take-the-offer, keep and cancel run the same calls and events as the app's own flow. Whenever Superwall
@@ -142,6 +146,8 @@ void main() {
     WidgetTester tester,
     Subscription sub, {
     bool shows = true,
+    LoadPaidOffer? loadPaid,
+    AcceptPaidOffer? acceptPaid,
     bool present = true,
     Duration loadTimeout = const Duration(seconds: 5),
   }) async {
@@ -151,6 +157,8 @@ void main() {
     final harness = _Harness()..usage = (_Usage()..debugSetSubscription(_response(sub)));
     SuperwallCancelPage.showsForTesting = (_) async => shows;
     SuperwallCancelPage.pageForTesting = () => SuperwallCancelPage(
+          loadPaidOffer: loadPaid ?? () async => null,
+          acceptPaidOffer: acceptPaid ?? (_) async => fail('unexpected claim'),
           loadTimeout: loadTimeout,
           loadOffer: () async => harness.live,
           loadTestOffer: (reason) async {
@@ -331,6 +339,176 @@ void main() {
         {'arm': 'control', 'offer': 'none', 'reason': 'other'});
     expect(await ask(tester, harness, SuperwallCancelPage.acceptCallback), isNull, reason: 'nothing to take');
     expect(harness.asked, ['offer:other']);
+  });
+
+  for (final accept in [false, true]) {
+    testWidgets('paid step owns the only offer, ignores duplicate callbacks (accept=$accept)', (tester) async {
+      var claims = 0;
+      final harness = await open(tester, paidSubscription(),
+          loadPaid: () async => paidQuote(yearly: true),
+          acceptPaid: (id) async {
+            expect(id, 'sandbox_quote');
+            claims++;
+            return true;
+          })
+        ..live = _halfOff;
+      expect(await ask(tester, harness, SuperwallCancelPage.offerCallback, {'reason': 'other'}), {'offer': 'none'});
+      final answer = harness.callbacks.onCallback(SuperwallCancelPage.confirmCallback, {'reason': 'other'});
+      expect(await harness.callbacks.onCallback(SuperwallCancelPage.confirmCallback, {'reason': 'other'}), isNull);
+      await tester.pumpAndSettle();
+      expect(harness.asked, ['offer:other']);
+      expect(exposures, [('cancel-paid-renewal', 'offer')]);
+      expect((await events(tester, 'Subscription Cancel Offer Shown')).single,
+          {'arm': 'offer', 'offer': 'paid_year_half', 'reason': 'other'});
+      expect(harness.usage.cancels, isEmpty);
+      await tester.tap(find.byKey(ValueKey(accept ? 'cancel_paid_offer_accept' : 'cancel_paid_offer_cancel')));
+      await tester.pumpAndSettle();
+      expect(await answer, isEmpty);
+      expect(harness.result, !accept);
+      expect(claims, accept ? 1 : 0);
+      expect(harness.usage.refreshes, accept ? 1 : 0);
+      expect(harness.usage.cancels.length, accept ? 0 : 1);
+    });
+  }
+
+  testWidgets('control preserves the live stay offer and direct cancellation', (tester) async {
+    final harness = await open(tester, paidSubscription(), loadPaid: () async => paidControl)
+      ..live = _halfOff;
+    final answer = await ask(tester, harness, SuperwallCancelPage.offerCallback, {'reason': 'other'});
+    expect(answer?['offer'], 'retention');
+    expect(exposures, [('cancel-paid-renewal', 'control'), ('cancel-flow-offer', 'control')]);
+    await ask(tester, harness, SuperwallCancelPage.confirmCallback);
+    await tester.pumpAndSettle();
+    expect(harness.result, isTrue);
+    expect(harness.usage.cancels, [('other', null)]);
+  });
+
+  testWidgets('confirm never waits for a late paid quote and blocks duplicate callbacks', (tester) async {
+    final gate = Completer<wire.GeneratedPaidRenewalOfferResponse>();
+    final harness = await open(tester, paidSubscription(), loadPaid: () => gate.future)
+      ..live = _halfOff;
+    final lookup = harness.callbacks.onCallback(SuperwallCancelPage.offerCallback, {'reason': 'other'});
+    final confirm = harness.callbacks.onCallback(SuperwallCancelPage.confirmCallback, {'details': '  my reason  '});
+    expect(await harness.callbacks.onCallback(SuperwallCancelPage.confirmCallback, null), isNull);
+    await tester.pump();
+    expect(harness.usage.cancels, [('other', 'my reason')]);
+    gate.complete(paidQuote());
+    await tester.pumpAndSettle();
+    expect(await lookup, {'offer': 'none'});
+    expect(exposures, isEmpty);
+    expect(await confirm, isEmpty);
+    expect(harness.usage.cancels, [('other', 'my reason')]);
+  });
+
+  testWidgets('leaving before the offer callback does not count the prefetched quote', (tester) async {
+    var reads = 0;
+    final harness = await open(tester, paidSubscription(), loadPaid: () async {
+      reads++;
+      return paidQuote();
+    });
+    harness.callbacks.onClosed();
+    await tester.pumpAndSettle();
+    expect(reads, 1);
+    expect(exposures, isEmpty);
+    expect(await events(tester, 'Subscription Cancel Offer Shown'), isEmpty);
+  });
+
+  testWidgets('older decisions cannot take over a newer step or report an exposure', (tester) async {
+    final first = Completer<wire.GeneratedPaidRenewalOfferResponse>();
+    var reads = 0;
+    final harness = await open(tester, paidSubscription(), loadPaid: () {
+      reads++;
+      return first.future;
+    })
+      ..test = null;
+    expect(reads, 1);
+    final old = harness.callbacks.onCallback(SuperwallCancelPage.offerCallback, {'reason': 'other'});
+    final current = harness.callbacks.onCallback(SuperwallCancelPage.offerCallback, {'reason': 'battery_drain'});
+    first.complete(paidControl);
+    await tester.pump();
+    expect(reads, 1);
+    expect(await current, {'offer': 'none'});
+    expect(await old, {'offer': 'none'});
+    expect(exposures, [('cancel-paid-renewal', 'control')]);
+    await ask(tester, harness, SuperwallCancelPage.confirmCallback);
+    await tester.pumpAndSettle();
+    expect(harness.usage.cancels, [('battery_drain', null)]);
+  });
+
+  group('longer trial', () {
+    final end = _at(const Duration(days: 28));
+    final longer = wire.GeneratedCancelFlowOfferResponse(
+      experiment: 'cancel-trial-extension',
+      arm: 'extend_offer',
+      offer: 'trial_to_30',
+      group: 'yearly_trial',
+      trialEnd: end,
+      renewalAmount: 26991,
+      chargeDate: end,
+      currency: 'usd',
+    );
+    final step = find.byType(CancelTrialOfferStep);
+
+    Future<(_Harness, Future<Map<String, Object>?>)> openStep(WidgetTester tester) async {
+      final harness = await open(tester, _trial())
+        ..test = longer;
+      expect(await ask(tester, harness, SuperwallCancelPage.offerCallback, {'reason': 'other'}), {'offer': 'none'});
+      expect(exposures, [('cancel-trial-extension', 'offer')]);
+      final answer = harness.callbacks.onCallback(SuperwallCancelPage.confirmCallback, {'reason': 'other'});
+      await tester.pumpAndSettle();
+      expect(step, findsOneWidget);
+      expect(find.textContaining(r'$269.91'), findsOneWidget);
+      expect(harness.usage.cancels, isEmpty);
+      return (harness, answer);
+    }
+
+    testWidgets('Cancel Subscription opens it, and taking it closes the whole flow', (tester) async {
+      final (harness, answer) = await openStep(tester);
+      harness.acceptOk = false;
+      await tester.tap(find.byKey(const ValueKey('cancel_trial_offer_accept')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('cancel_trial_offer_error')), findsOneWidget);
+      harness.acceptOk = true;
+      await tester.tap(find.byKey(const ValueKey('cancel_trial_offer_accept')));
+      await tester.pumpAndSettle();
+      expect(await answer, isEmpty);
+      expect(harness.asked, ['offer:other', 'accept:other', 'accept:other']);
+      expect(harness.result, isFalse);
+      expect(harness.usage.cancels, isEmpty);
+      expect(superwallScreen, findsNothing);
+      expect(step, findsNothing);
+    });
+
+    testWidgets('cancelling from it cancels and closes the whole flow', (tester) async {
+      final (harness, answer) = await openStep(tester);
+      await tester.tap(find.byKey(const ValueKey('cancel_trial_offer_cancel')));
+      await tester.pumpAndSettle();
+      expect(await answer, isEmpty);
+      expect(harness.usage.cancels, [('other', null)]);
+      expect(harness.result, isTrue);
+      expect(superwallScreen, findsNothing);
+    });
+
+    testWidgets('back returns to the Superwall screen with nothing changed', (tester) async {
+      final (harness, answer) = await openStep(tester);
+      Navigator.of(tester.element(step)).pop();
+      await tester.pumpAndSettle();
+      expect(await answer, {'dismissed': true});
+      expect(superwallScreen, findsOneWidget);
+      expect(harness.result, 'open');
+      expect(harness.usage.cancels, isEmpty);
+    });
+
+    testWidgets('control cancels at once', (tester) async {
+      final harness = await open(tester, _trial())
+        ..test =
+            const wire.GeneratedCancelFlowOfferResponse(experiment: 'cancel-trial-extension', arm: 'extend_control');
+      await ask(tester, harness, SuperwallCancelPage.offerCallback, {'reason': 'other'});
+      expect(exposures, [('cancel-trial-extension', 'control')]);
+      expect(await ask(tester, harness, SuperwallCancelPage.confirmCallback, {'reason': 'other'}), isEmpty);
+      expect(harness.usage.cancels, [('other', null)]);
+      expect(step, findsNothing);
+    });
   });
 
   testWidgets('no answer from the server shows no offer and records nothing', (tester) async {

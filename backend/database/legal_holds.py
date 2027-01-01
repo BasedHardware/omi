@@ -591,10 +591,10 @@ def _finish_destructive_operation_transaction(
         raise LegalHoldAuthorityUnavailable("destructive operation gate is already terminal")
     if kind == "account_deletion" and gate.get("remote_inflight"):
         raise LegalHoldAuthorityUnavailable("account deletion remote outcome is unresolved")
-    if kind == AUDIO_GATE_KIND and "audio_recover_at" in gate:
+    if kind == AUDIO_GATE_KIND and (gate.get("remote_unit") or "audio_recover_at" in gate):
         if gate.get("remote_inflight"):
             raise LegalHoldAuthorityUnavailable("audio deletion remote outcome is unresolved")
-        del gate["audio_recover_at"]
+        gate.pop("audio_recover_at", None)
     transaction.set(gate_ref, {**gate, "state": outcome, "finished_at": now})
 
 
@@ -665,7 +665,21 @@ def assert_destructive_operation_transaction(
     hold_ref = _document(client, f"{LEGAL_HOLDS_COLLECTION}/{uid}")
     gate_ref = _document(client, f"{LEGAL_HOLD_DELETION_GATES_COLLECTION}/{uid}")
     _assert_hold_inactive(hold_ref.get(transaction=transaction))
-    gate = _validated_gate(gate_ref.get(transaction=transaction))
+    _assert_gate_owner(gate_ref.get(transaction=transaction), uid, kind, token)
+
+
+def read_under_audio_gate(transaction: Any, client: Any, uid: str, token: str, refs: list[Any]) -> dict[str, Any]:
+    """Read authorization and the protected documents in the same transactional batch."""
+    hold = _document(client, f"{LEGAL_HOLDS_COLLECTION}/{uid}")
+    gate = _document(client, f"{LEGAL_HOLD_DELETION_GATES_COLLECTION}/{uid}")
+    docs = {d.reference.path: d for d in client.get_all([hold, gate, *refs], transaction=transaction)}
+    _assert_hold_inactive(docs[hold.path])
+    _assert_gate_owner(docs[gate.path], uid, AUDIO_GATE_KIND, token)
+    return docs
+
+
+def _assert_gate_owner(snapshot: Any, uid: str, kind: str, token: str) -> None:
+    gate = _validated_gate(snapshot)
     if (
         gate is None
         or gate["state"] != "running"
@@ -1090,6 +1104,24 @@ def _mark_remote_erasure_transaction(
             **identity,
         },
     )
+
+
+def begin_controlled_erasure(client: Any, uid: str, token: str) -> Any:
+    """Pin the owner gate. Only the exact mark may be cleared together with the receipt."""
+    tx = client.transaction()
+    _mark_remote_erasure_transaction(
+        tx, client, uid, AUDIO_GATE_KIND, token, True, datetime.now(timezone.utc), "receipt", "controlled"
+    )
+    (mark,) = tx.write_results
+    if not mark.update_time:
+        raise LegalHoldAuthorityUnavailable("missing remote erasure mark version")
+    batch = client.batch()
+    batch.update(
+        _document(client, f"{LEGAL_HOLD_DELETION_GATES_COLLECTION}/{uid}"),
+        {"remote_inflight": False, "remote_inflight_at": None, "remote_target": None, "remote_unit": None},
+        option=client.write_option(last_update_time=mark.update_time),
+    )
+    return batch
 
 
 def mark_remote_erasure(

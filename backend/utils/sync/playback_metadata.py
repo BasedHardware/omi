@@ -106,7 +106,7 @@ def _refresh(uid: str, cid: str):
     if applied is False:
         raise HTTPException(404, 'Conversation not found')
     row = conversations.get_conversation_raw_snapshot(
-        uid, cid, field_paths=['audio_files', 'deleted', 'is_locked'], timeout=1
+        uid, cid, field_paths=['audio_files', 'deleted', 'is_locked', 'recording'], timeout=1
     )
     if row is None or row.get('deleted'):
         raise HTTPException(404, 'Conversation not found')
@@ -116,7 +116,9 @@ def _refresh(uid: str, cid: str):
     # empty read. Always read back metadata, even if its marker is already gone.
     if not row.get('audio_files') and version is not None and applied != 'too_large':
         raise MetadataPending('input_missing' if applied == 'no_objects' else 'unavailable')
-    if applied in (True, 'too_large'):  # Listing a refused list again finds the same pieces.
+    # The consumer owes a v3 wake for recordings, even when the next rebuild is unchanged.
+    # A final size refusal has already exhausted any eligible packing attempt.
+    if applied == 'too_large' or (applied is True and not row.get('recording')):
         try:
             debt.retire_observed(uid, cid, observed_update_time=version)
         except Exception:

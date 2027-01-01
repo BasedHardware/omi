@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-onboarding-first.png",
+      "platform": "mobile-ios",
+      "description": "Onboarding after the first empty picker",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-onboarding-repeat.png",
+      "platform": "mobile-ios",
+      "description": "Onboarding after a repeated empty picker",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-connect-first.png",
+      "platform": "mobile-ios",
+      "description": "Connect after the first empty picker",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-connect-repeat.png",
+      "platform": "mobile-ios",
+      "description": "Connect after a repeated empty picker",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

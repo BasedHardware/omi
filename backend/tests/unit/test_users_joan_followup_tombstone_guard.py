@@ -17,6 +17,7 @@ os.environ.setdefault('OPENAI_API_KEY', 'sk-test-not-real')
 os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv')
 
 from routers import users as users_routes
+from utils.conversations import media_disclosure
 
 pytestmark = pytest.mark.usefixtures('no_deletion_markers')
 
@@ -156,6 +157,7 @@ class TestJoanFollowupQuestionTombstoneGuard:
             'get_in_progress_conversation',
             lambda uid: _make_conversation(deleted=False, conversation_id='in-progress-1'),
         )
+        monkeypatch.setattr(users_routes, 'get_conversation', lambda uid, mid: _make_conversation(conversation_id=mid))
         prompt.return_value = 'What happened during the conversation?'
 
         result = followup_endpoint(
@@ -187,3 +189,24 @@ class TestJoanFollowupQuestionTombstoneGuard:
         prompt.assert_not_called()
         assert exc_info.value.status_code == 400
         assert exc_info.value.detail == 'No memory in progres'
+
+
+@pytest.mark.parametrize(
+    'error', [media_disclosure.CardUnreadable, TimeoutError, media_disclosure.ConversationMarkersUnavailable]
+)
+def test_unavailable_followup_evidence_is_retryable(monkeypatch, followup_endpoint, prompt, error):
+    monkeypatch.setattr(users_routes, 'get_conversation', lambda uid, mid: _make_conversation(conversation_id=mid))
+    monkeypatch.setattr(media_disclosure, 'read_card', MagicMock(side_effect=error()))
+    with pytest.raises(HTTPException) as raised:
+        followup_endpoint('sample', 'owner')
+    assert raised.value.status_code == 503 and raised.value.headers['Retry-After']
+    prompt.assert_not_called()
+
+
+def test_withdrawal_before_followup_suppresses_dispatch(monkeypatch, followup_endpoint, prompt):
+    row = _make_conversation()
+    monkeypatch.setattr(users_routes, 'get_conversation', MagicMock(side_effect=[row, dict(row, v3_text_erased=True)]))
+    with pytest.raises(HTTPException) as raised:
+        followup_endpoint(row['id'], 'owner')
+    assert raised.value.status_code == 404
+    prompt.assert_not_called()

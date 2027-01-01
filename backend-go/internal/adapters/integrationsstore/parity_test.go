@@ -247,3 +247,16 @@ func (g markerGate) Status(ctx context.Context, owner string) (apix.Marker, erro
 	fields, err := g.docs.ReadDeletionMarker(ctx, owner)
 	return apix.Marker{Exists: fields != nil, Status: fields["wipe_status"]}, err
 }
+
+func TestPendingCancellationOnImportReads(t *testing.T) {
+	const job = `{"job_id":"job","status":"cancelled","cancellation_pending":true,"source_type":null,
+ "total_files":null,"processed_files":null,"conversations_created":null,"conversations_skipped":null,
+ "created_at":"2026-12-01","error":null}`
+	for path, response := range map[string]string{"/v1/import/jobs": "[" + job + "]", "/v1/import/jobs/job": job} {
+		t.Run(path, func(t *testing.T) {
+			runCase(t, fixture{Method: "GET", Path: path, Auth: "user", Docs: map[string]map[string]any{
+				"import_jobs/job": {"uid": owner, "id": "job", "status": "cancelled", "created_at": "2026-12-01", "cancellation_pending": true},
+			}, Status: 200, Reads: 3, Response: json.RawMessage(response)})
+		})
+	}
+}

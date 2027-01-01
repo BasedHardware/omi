@@ -79,6 +79,7 @@ if [ -n "$scratch" ]; then
   else
     printf 'rebuild\n' >>"${FAKE_XCRUN_LOG:?}"
   fi
+  echo "Executed 1 test, with 0 failures (0 unexpected) in 0.001 (0.001) seconds"
 fi
 exit 0
 SH

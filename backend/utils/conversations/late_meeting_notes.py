@@ -8,7 +8,7 @@ from database import conversations as conversations_db
 from database import screen_frames as screen_frames_db
 from database._client import get_firestore_client
 from database.notes_identity import claim_late_evidence
-from utils.conversations import lifecycle
+from utils.conversations import generation_disclosure, lifecycle
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.process_conversation import get_structured
 from utils.conversations.processing_trigger import ProcessingTrigger
@@ -34,7 +34,7 @@ async def refresh_notes_after_evidence(uid: str, conversation_id: str) -> None:
     """
     try:
         raw = await run_blocking(db_executor, conversations_db.get_conversation, uid, conversation_id)
-        if raw is None:
+        if raw is None or not await run_blocking(db_executor, generation_disclosure.whole, uid, raw, checked=False):
             return
         window = trusted_content_window(raw)
         bucket = configured_screen_frames_bucket()
