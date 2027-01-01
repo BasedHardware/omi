@@ -4054,9 +4054,11 @@ def test_read_lever_policy_rejects_evidence_metadata_in_base(tmp_path, key):
 @pytest.mark.parametrize('days', [0, 7])
 def test_read_lever_expiry_accepts_only_matching_bounded_approvals(days):
     expiry = {
-        'surface': {'listen_poll': {'value': 5, 'expires': (date(2026, 11, 11) + timedelta(days=days)).isoformat()}}
+        'surface': {'disclosure_memo': {'value': 5, 'expires': (date(2026, 11, 11) + timedelta(days=days)).isoformat()}}
     }
-    assert read_lever_manifest.expiry_errors({'surface': {'listen_poll': 5}}, expiry, today=date(2026, 11, 11)) == []
+    assert (
+        read_lever_manifest.expiry_errors({'surface': {'disclosure_memo': 5}}, expiry, today=date(2026, 11, 11)) == []
+    )
 
 
 @pytest.mark.parametrize(
@@ -4077,18 +4079,24 @@ def test_read_lever_expiry_accepts_only_matching_bounded_approvals(days):
 )
 def test_read_lever_expiry_rejects_missing_malformed_stale_or_unbounded(entry):
     assert read_lever_manifest.expiry_errors(
-        {'surface': {'listen_poll': 5}}, {'surface': {'listen_poll': entry}}, today=date(2026, 11, 11)
+        {'surface': {'disclosure_memo': 5}}, {'surface': {'disclosure_memo': entry}}, today=date(2026, 11, 11)
     )
 
 
 @pytest.mark.parametrize('expiry', [None, [], {'surface': []}, {'surface': {'dead_lever': {}}}])
 def test_read_lever_expiry_rejects_malformed_map(expiry):
-    assert read_lever_manifest.expiry_errors({'surface': {'listen_poll': 5}}, expiry, today=date(2026, 11, 11))
+    assert read_lever_manifest.expiry_errors({'surface': {'disclosure_memo': 5}}, expiry, today=date(2026, 11, 11))
 
 
 @pytest.mark.parametrize(
     'values',
-    [{'dead_lever': 100}, {'listen_poll': True}, {'listen_poll': -1}, {'listen_poll': 101}, {'listen_poll': 5.5}],
+    [
+        {'dead_lever': 100},
+        {'disclosure_memo': True},
+        {'disclosure_memo': -1},
+        {'disclosure_memo': 101},
+        {'disclosure_memo': 5.5},
+    ],
 )
 def test_read_lever_rejects_unknown_keys_and_invalid_percentages(values):
     with pytest.raises(ValueError):
@@ -4096,11 +4104,11 @@ def test_read_lever_rejects_unknown_keys_and_invalid_percentages(values):
 
 
 def test_read_lever_partial_code_default_cannot_hide_behind_chart_inheritance(monkeypatch):
-    monkeypatch.setitem(read_lever_manifest.DEFAULT_PERCENTAGES, 'listen_poll', 5)
+    monkeypatch.setitem(read_lever_manifest.DEFAULT_PERCENTAGES, 'disclosure_memo', 5)
     sources = {'code/defaults': dict(read_lever_manifest.DEFAULT_PERCENTAGES), 'chart/dev/batch-pipeline-worker': {}}
     errors = read_lever_manifest.expiry_errors(sources, {}, today=date(2026, 11, 11))
-    assert any('code/defaults/listen_poll=5' in error for error in errors)
-    assert any('chart/dev/batch-pipeline-worker/listen_poll=5' in error for error in errors)
+    assert any('code/defaults/disclosure_memo=5' in error for error in errors)
+    assert any('chart/dev/batch-pipeline-worker/disclosure_memo=5' in error for error in errors)
 
 
 @pytest.mark.parametrize(
@@ -4141,7 +4149,7 @@ def test_read_lever_expiry_covers_every_partial_source_surface(read_lever_source
 def test_read_lever_parity_rejects_effective_drift(read_lever_sources, surface):
     policy, sources, expected = read_lever_sources
     changed = copy.deepcopy(sources)
-    changed[surface]['listen_poll'] = 100
+    changed[surface]['disclosure_memo'] = 100
     assert read_lever_manifest.parity_errors(changed, expected, policy)
 
 

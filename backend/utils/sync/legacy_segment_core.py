@@ -536,9 +536,7 @@ def finalize_sync_job_failure_now(
 
 
 @observe_sync_failures
-def _reprocess_conversation_after_update(
-    uid: str, conversation_id: str, language: str, *, user_selected: bool = False, first_week_forced: bool = False
-):
+def _reprocess_conversation_after_update(uid: str, conversation_id: str, language: str, *, user_selected: bool = False):
     """Reassess relevance and regenerate notes after sync appends."""
     from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL
     from models.finalization_owner import FinalizationOwnedElsewhere, NotesHandbackUnavailable, python_owns_finalization
@@ -546,8 +544,9 @@ def _reprocess_conversation_after_update(
     from utils.sync import go_finalization
     from utils.conversations.processing_trigger import REPROCESS_TRIGGERS, reprocess_trigger
 
-    force = user_selected or first_week_forced
-    conversation_data, go_completed, render_title = go_finalization.hold_source(uid, conversation_id, force=force)
+    conversation_data, go_completed, render_title = go_finalization.hold_source(
+        uid, conversation_id, force=user_selected
+    )
     context = PROCESS_CONTEXT.get()
     if go_completed and conversation_data is not None:
         return sync_result('no_op', deserialize_conversation(render_title(conversation_data)))
@@ -609,7 +608,9 @@ def _reprocess_conversation_after_update(
         # it keeps ownership while it can still run.
         return capture_deadline.wait(uid, conversation_id, conversation_data, context)
 
-    if go_finalization.completed_notes_for_current_revision(uid, conversation_id, conversation_data, force=force):
+    if go_finalization.completed_notes_for_current_revision(
+        uid, conversation_id, conversation_data, force=user_selected
+    ):
         return sync_result('no_op', deserialize_conversation(render_title(conversation_data)))
 
     if context is not None and (context.get('sync_hold') or processing_hold.FIELD in conversation_data):
@@ -741,9 +742,8 @@ def _reprocess_conversation_after_update(
                 uid=uid,
                 language_code=language or 'en',
                 conversation=conversation,
-                trigger=reprocess_trigger(user_selected=user_selected, first_week_forced=first_week_forced),
-                defer_derived_effects=silent_redrive or first_week_forced,
-                first_party_only=first_week_forced,
+                trigger=reprocess_trigger(user_selected=user_selected),
+                defer_derived_effects=silent_redrive,
                 user_kept=is_user_curated(conversation_data) or REPAIR_CONTEXT.get() is not None,
                 persistence_observer=_require_current_conversation_persistence,
                 # The raw row retains the prior relevance decision.

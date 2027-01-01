@@ -3119,10 +3119,7 @@ def _process_conversation_steps(
     held_summary = historical_minimum.held_summary(conversation, trigger)  # first-party, summary-only seam
     first_party_only = first_party_only or held_summary
     historical = silent_backfill or historical_tier or v3_backfilled or held_summary
-    backlog_authorized = trigger in {
-        ProcessingTrigger.BACKLOG_CHOICE,
-        ProcessingTrigger.FIRST_WEEK_FORCED_CLOSE,
-    }
+    backlog_authorized = trigger is ProcessingTrigger.BACKLOG_CHOICE
     mode = PROCESSING_MODES[trigger]
     force_process, is_reprocess = mode.run_now, mode.reprocess
     settle_manual_deferral = trigger is ProcessingTrigger.USER_REPROCESS and getattr(conversation, 'deferred', False)
@@ -3253,8 +3250,6 @@ def _process_conversation_steps(
             return conversation
         if waiting:
             conversation.processing_deferred = False
-    if trigger is ProcessingTrigger.FIRST_WEEK_FORCED_CLOSE and getattr(conversation, 'processing_deferred', False):
-        conversation.processing_deferred = False
     # The synthetic release-probe identity (dev pusher release lane) is
     # exempt from the desktop deferral gates below so the probe certifies
     # the full terminal desktop path end to end. New desktop gates must
@@ -3628,7 +3623,6 @@ def _process_conversation_steps(
     if trigger in {
         ProcessingTrigger.SYNC_UPDATE,
         ProcessingTrigger.BACKLOG_CHOICE,
-        ProcessingTrigger.FIRST_WEEK_FORCED_CLOSE,
     }:
         effect_kwargs['effect_source'] = ConversationEffectSource(
             conversation.id, conversation.sync_content_revision, conversation.finalization_owner_epoch
@@ -3772,7 +3766,7 @@ def _process_conversation_steps(
                     'template-only reprocess: keeping derived effects uid=%s conversation=%s', uid, conversation.id
                 )
             memories_ran = False
-            owed = trigger is not ProcessingTrigger.FIRST_WEEK_FORCED_CLOSE and not template_only
+            owed = not template_only
             if owed and defer_memory_extraction and memory_deferred_observer is not None:
                 memory_deferred_observer()  # the caller runs memory extraction as its own stage and owes it now
             if owed and not defer_memory_extraction:
