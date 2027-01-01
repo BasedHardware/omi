@@ -88,7 +88,7 @@ from database.sync_content_documents import sync_content_document
 from utils.batch_pipeline import go_session, speech_steps
 from utils.batch_pipeline.contracts import ProjectionBinding
 from utils.batch_pipeline.go_transport import GoAdmissionRefused, GoAdmissionUnavailable
-from utils.executors import db_executor, run_blocking, storage_executor, sync_executor
+from utils.executors import batch_serving_executor, db_executor, run_blocking, storage_executor
 from utils.subscription import TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS, resolve_transcription_allowance
 
 logger = logging.getLogger(__name__)
@@ -903,7 +903,7 @@ async def _read_fence(store, uid, content):
 
 async def _status(uid, handle):
     try:
-        reply = await run_blocking(sync_executor, go_session.status, uid, handle)
+        reply = await run_blocking(batch_serving_executor(), go_session.status, uid, handle)
     except GoAdmissionUnavailable:
         return 'unavailable', {}
     return (None if reply is None else reply.get('status')), (reply or {})
@@ -1256,16 +1256,17 @@ async def route(
         return await decline('ineligible', 'recording_policy')
     from utils.batch_pipeline.go_session_intake import owner_pin
 
+    executor = batch_serving_executor()
     pin = await run_blocking(db_executor, owner_pin, uid, store)
     enroll = external_evidence is not None and not fence and pin.engine == 'python' and pin.epoch < 2**63 - 1
     declared_server_batch = _server_batch_marked(pending, current)
     if declared_server_batch:
         if not (enroll or pin.admits_go):
             return await decline('pin_not_go')
-        if not await run_blocking(sync_executor, go_session.native_record_ready, uid, declared_server_batch=True):
+        if not await run_blocking(executor, go_session.native_record_ready, uid, declared_server_batch=True):
             return await decline('transport_unconfigured', 'declared_not_ready')
     elif enroll:
-        if not await run_blocking(sync_executor, go_session.native_record_ready, uid):
+        if not await run_blocking(executor, go_session.native_record_ready, uid):
             return await decline('transport_unconfigured', 'native_not_ready')
     elif not pin.admits_go:
         return await decline('pin_not_go')
@@ -1289,7 +1290,7 @@ async def route(
     try:
         try:
             record: dict[str, Any] = {
-                'finish': await run_blocking(sync_executor, finish_evidence, current, revision),
+                'finish': await run_blocking(executor, finish_evidence, current, revision),
                 'byok': byok,
             }
             if retained:
@@ -1298,15 +1299,15 @@ async def route(
                 if meta['language'] in AUTO_LANGUAGES:
                     meta['language'] = 'multi'
                 source = {'revision': revision, 'tail': retained_tail, 'meta': meta}
-                upload = await run_blocking(sync_executor, go_session.RetainedRecord, uid, source, byok)
+                upload = await run_blocking(executor, go_session.RetainedRecord, uid, source, byok)
             else:
-                upload = await run_blocking(sync_executor, go_session.Upload, uid)
+                upload = await run_blocking(executor, go_session.Upload, uid)
                 frames = []
                 for start, _, refs in units:
                     wav = await run_blocking(storage_executor, unit_wav, read, refs)
-                    frames.append(await run_blocking(sync_executor, _wav_frames, wav))
+                    frames.append(await run_blocking(executor, _wav_frames, wav))
                     await run_blocking(
-                        sync_executor,
+                        executor,
                         upload.add,
                         wav,
                         start,
@@ -1370,7 +1371,7 @@ async def route(
             # The cutoff is bound to the lease the claim stored, never to a later clock.
             if isinstance(upload, go_session.RetainedRecord):
                 await run_blocking(
-                    sync_executor,
+                    executor,
                     upload.submit,
                     record=record,
                     send_by=send_deadline(lease_until),
@@ -1378,7 +1379,7 @@ async def route(
                 )
             else:
                 await run_blocking(
-                    sync_executor,
+                    executor,
                     upload.submit,
                     len(units),
                     'fresh',
@@ -1409,7 +1410,7 @@ async def route(
             return {'outcome': 'go_pending', 'job_id': handle}
     finally:
         if isinstance(upload, go_session.Upload):
-            await run_blocking(sync_executor, upload.close)
+            await run_blocking(executor, upload.close)
     if not await run_blocking(db_executor, _submitted, store, uid, content, handle, token, now):
         _observe('fence_lost', content)
         return {'outcome': 'go_fence_lost'}

@@ -143,6 +143,7 @@ def test_integration_gmp_profile_preserves_revision_and_adds_batch_dispatch_coun
     assert shared['spec']['targetLabels']['metadata'] == ['service', 'revision']
     keep = shared['spec']['endpoints'][0]['metricRelabeling'][0]
     keep['regex'] = (
+        'omi_integration_event_loop_(lag_seconds_(bucket|sum|count)|stalls_total)|'
         'omi_mcp_get_conversations_(results|read_failures)_total|'
         'list_read_(requests_total|documents_total|seconds_(bucket|sum|count))|'
         # Only Integration trials the opt-in CPU sampler; the sync profiles drop it.

@@ -324,7 +324,7 @@ async def test_vad_gaps_are_classified_instead_of_inheriting_first_speech_langua
     assert vendor.call_count == 2
 
 
-async def test_slow_network_proof_never_occupies_shared_sync_worker(monkeypatch):
+async def test_slow_network_proof_releases_the_audio_inspection_worker(monkeypatch):
     work, wav, vendor, _ = classifiers(monkeypatch, seconds=2)
     started, release = threading.Event(), threading.Event()
 
@@ -334,13 +334,15 @@ async def test_slow_network_proof_never_occupies_shared_sync_worker(monkeypatch)
         return LanguageDecision('en', 0.99, 'audio_lid', 2)
 
     vendor.side_effect = slow_probe
-    with ThreadPoolExecutor(1) as sync, ThreadPoolExecutor(1) as network:
-        monkeypatch.setattr(record_language, 'sync_executor', sync)
+    with ThreadPoolExecutor(1) as serving, ThreadPoolExecutor(1) as network:
+        select_pool = Mock(return_value=serving)
+        monkeypatch.setattr(record_language, 'batch_serving_executor', select_pool)
         monkeypatch.setattr(record_language, 'record_language_executor', network)
         task = asyncio.create_task(record_language.classify_wav(work, wav, Allowed()))
         try:
             assert await asyncio.to_thread(started.wait, 2)
-            assert await asyncio.wait_for(record_language.run_blocking(sync, lambda: True), 1)
+            select_pool.assert_called_once_with()
+            assert await asyncio.wait_for(record_language.run_blocking(serving, lambda: True), 1)
             assert not task.done()
         finally:
             release.set()
