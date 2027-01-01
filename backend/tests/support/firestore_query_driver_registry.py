@@ -530,6 +530,7 @@ _add(
         neutrals={
             'budget': (None, 'Only limits elapsed time and charges the same documents'),
             'cards': (False, 'Input selection only, same queries for recording references'),
+            'search_cards': (False, 'Input selection only, same queries for recording references'),
             'versions': (None, 'Builder records the selected query bounds and interval state'),
             'transaction': (None, 'Commit repeats the range queries or their bounded fallback'),
             'prefetched': (None, 'Reuses the same bounded cut probes when available'),
