@@ -1,4 +1,9 @@
-from database.conversation_sources import SourceRemoved as SourceRemoved, filter_chat_sources, names_a_document
+from database.conversation_sources import (
+    SourceRemoved as SourceRemoved,
+    filter_chat_sources,
+    model_messages,
+    names_a_document,
+)
 from database.conversation_markers import deleted_in
 from database import legal_holds
 from database.conversation_effect_fence import require_active_account
@@ -369,7 +374,7 @@ def add_summary_message(text: str, uid: str) -> Message:
 
 @prepare_for_read(decrypt_func=_prepare_message_for_read)
 def get_app_messages(
-    uid: str, app_id: str, limit: int = 20, include_conversations: bool = False
+    uid: str, app_id: str, limit: int = 20, include_conversations: bool = False, *, for_model: bool = False
 ) -> List[Dict[str, Any]]:
     """Return an app's newest visible messages, up to ``limit``.
 
@@ -431,27 +436,9 @@ def get_app_messages(
         if len(documents) < batch_limit:
             break
 
-    conversations_id = filter_chat_sources(uid, messages, client=db)
-    if not include_conversations:
-        return messages
-
-    # Fetch all conversations at once
-    conversations: Dict[str, Any] = {}
-    conversations_ref = user_ref.collection('conversations')
-    doc_refs = [conversations_ref.document(str(conversation_id)) for conversation_id in conversations_id]
-    docs = db.get_all(doc_refs)
-    for doc in docs:
-        if doc.exists and not is_pre_pairing_quarantined(conversation := typed_message_document(doc)):
-            conversations[doc.id] = conversation
-
-    # Attach conversations to messages
-    for message in messages:
-        message['memories'] = [
-            conversations[conversation_id]
-            for conversation_id in message.get('memories_id', [])
-            if conversation_id in conversations
-        ]
-
+    if for_model:
+        return model_messages(uid, messages, client=db, attach=include_conversations)
+    filter_chat_sources(uid, messages, client=db, attach=include_conversations)
     return messages
 
 
@@ -465,6 +452,7 @@ def get_messages(
     chat_session_id: Optional[str] = None,
     *,
     budget: Optional[ListReadBudget] = None,
+    for_model: bool = False,
 ) -> List[Dict[str, Any]]:
     """Return a visible chat page with offset counted only in visible rows.
 
@@ -542,26 +530,12 @@ def get_messages(
     # Reaching the scan ceiling without the lookahead does not establish end of history.
     if budget is not None and scanned >= scan_budget and len(messages) < limit:
         raise ListReadBudgetExhausted('documents')
-    conversations_id = filter_chat_sources(uid, messages, client=db, budget=budget)
+    if for_model:
+        messages = model_messages(uid, messages, client=db, budget=budget, attach=include_conversations)
+    else:
+        filter_chat_sources(uid, messages, client=db, budget=budget, attach=include_conversations)
     if not include_conversations:
         return messages
-
-    # Fetch all conversations at once
-    conversations: Dict[str, Any] = {}
-    conversations_ref = user_ref.collection('conversations')
-    doc_refs = [conversations_ref.document(str(conversation_id)) for conversation_id in conversations_id]
-    docs = db.get_all(doc_refs)
-    for doc in docs:
-        if doc.exists and not is_pre_pairing_quarantined(conversation := typed_message_document(doc)):
-            conversations[doc.id] = conversation
-
-    # Attach conversations to messages
-    for message in messages:
-        message['memories'] = [
-            conversations[conversation_id]
-            for conversation_id in message.get('memories_id', [])
-            if conversation_id in conversations
-        ]
 
     # Fetch file chat
     files: Dict[str, Any] = {}

@@ -14,10 +14,10 @@ from google.cloud.firestore_v1 import FieldFilter
 
 from database import transcript_multipart
 from database._client import get_firestore_client
-from database.conversation_markers import ConversationMarkersUnavailable, deleted_ids
+from database.conversation_markers import ConversationMarkersUnavailable
 from database.conversations import document_data_with_revision, is_visible_conversation, prepare_conversation_for_read
 from utils.conversation_page_cursor import BookmarkDict, decode_cursor, encode_cursor, query_scope
-from utils.conversations import media_disclosure
+from utils.conversations import search_disclosure
 from utils.observability.fallback import record_fallback
 from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted, budgeted_stream_list
 
@@ -42,6 +42,14 @@ class TranscriptScanPage:
     rows: list[TranscriptScanRow]
     exhausted: bool
     unreadable: int = 0
+
+
+def _claim_ids(row):
+    claims = row.get('claims')
+    if isinstance(claims, list):
+        for claim in claims:
+            if isinstance(claim, dict) and isinstance(key := claim.get('conversation_id'), str):
+                yield key
 
 
 @transcript_multipart.bounded_read_attempt
@@ -85,29 +93,46 @@ def read_transcript_search_page(
     rows: list[TranscriptScanRow] = []
     ordinary_limit = budget.max_documents
     first_cursor = None
+    recordings = {}
     exhausted = False
     batch: list[TranscriptScanRow] = []
     try:
         while len(rows) < TRANSCRIPT_PAGE_SIZE:
-            size = TRANSCRIPT_PAGE_SIZE
-            if owner_view:
-                # Let the first card use the whole allowance, including any merged recordings.
-                size = min(4 if rows else 1, TRANSCRIPT_PAGE_SIZE - len(rows), budget.remaining_documents)
-                if not size:
-                    raise ListReadBudgetExhausted('documents')
+            # Let the first card use the whole allowance, including any merged recordings.
+            size = min(TRANSCRIPT_PAGE_SIZE - len(rows), budget.remaining_documents // 2) if rows else 1
+            if not size:
+                raise ListReadBudgetExhausted('documents')
             batch = []
             # Charge the whole query, even if a later manifest needs its own page.
             docs = budgeted_stream_list(ref.limit(size), budget)
-            for doc in docs:
-                raw = document_data_with_revision(doc) or {}
+            snapshots = [(doc, document_data_with_revision(doc) or {}) for doc in docs]
+            # Source rows in this query only owe their markers. Unlisted ones
+            # still need both reads. Keep a payable prefix of the larger batch.
+            for doc, raw in snapshots:
+                if raw.get('recording') is True:
+                    recordings[doc.id] = {**raw, 'updated_at': getattr(doc, 'update_time', None)}
+            sources: set[str] = set()
+            markers: set[str] = set()
+            for doc, raw in snapshots:
                 token = encode_cursor(raw['created_at'], doc.id, scope)
                 if first_cursor is None:
                     first_cursor = token
                 conversation = None
                 unreadable = False
-                # Each chat row still owes one deletion-marker read. The owner path checks its own below.
-                markers = 0 if owner_view else sum(1 for entry in batch if entry.conversation) + 1
                 if is_visible_conversation(raw) and not raw.get('is_locked') and not raw.get('processing_deferred'):
+                    ids = raw.get('v3_recording_ids')
+                    if isinstance(ids, list):
+                        for rid in ids:
+                            if isinstance(rid, str) and rid not in sources:
+                                sources.add(rid)
+                                if rid in recordings:
+                                    markers.update(_claim_ids(recordings[rid]))
+                    markers.add(doc.id)
+                    markers.update(_claim_ids(raw))
+                    # A sibling claim needs a marker even if its card is on another page.
+                    cost = len(markers | sources) + 2 * len(sources - recordings.keys())
+                    if batch and cost > budget.remaining_documents:
+                        break
                     try:
                         segments = raw.get('transcript_segments')
                         if transcript_multipart.is_multipart(segments):
@@ -116,47 +141,49 @@ def read_transcript_search_page(
                                 # One validated manifest, at most MAX_PARTS children. Keep the
                                 # ordinary allowance for corrections, sources and visibility.
                                 budget.set_document_limit(ordinary_limit + count)
-                            elif count + len(batch) + 1 > budget.remaining_documents:
+                            elif count + cost > budget.remaining_documents:
                                 # Leave the earlier cards' markers payable. Resume before this row.
                                 break
-                        # Once chat has a row to return, keep time as well as reads for its marker.
-                        with budget.reserve_time(1 if batch and not owner_view else 0), budget.reserve_documents(
-                            markers
-                        ):
-                            raw['id'] = doc.id
+                        raw['id'] = doc.id
+                        with budget.reserve_time(1 if rows and not owner_view else 0):
                             conversation = prepare_conversation_for_read(
                                 raw, uid, firestore_client=client, read_budget=budget
                             )
                             unreadable = conversation is None
                             budget.check()
                     except ListReadBudgetExhausted:
-                        if owner_view or not batch:
-                            raise
-                        # Keep the rows already read. Resume before this one.
-                        break
+                        raise
                     except Exception as error:
                         unreadable = True
                         logger.warning('transcript search could not decode a record (%s)', type(error).__name__)
                 batch.append(TranscriptScanRow(conversation, token, unreadable))
                 bookmark = BookmarkDict({'created_at': raw['created_at'], '__name__': doc.id})
-            if owner_view:
-                # Only publish a cursor after the card, its sources and neighboring claims were checked.
-                candidates = [entry.conversation for entry in batch if entry.conversation]
-                visible = media_disclosure.visible_cards(
-                    uid, candidates, owner=True, budget=budget, allow_claimed_sources=True
+            # Both callers are owners. Only advance past a batch after checking all its sources.
+            candidates = [entry.conversation for entry in batch if entry.conversation]
+            incomplete: set[str] = set()
+            visible = search_disclosure.cards(
+                uid,
+                candidates,
+                budget=budget,
+                firestore_client=client,
+                checked=False,
+                listed_sources=recordings or None,
+                unreadable=incomplete,
+            )
+            budget.check()
+            cards = {row['id']: row for row in visible}
+            rows.extend(
+                TranscriptScanRow(
+                    cards.get((entry.conversation or {}).get('id')),
+                    entry.cursor,
+                    entry.unreadable or (entry.conversation or {}).get('id') in incomplete,
                 )
-                budget.check()
-                cards = {row['id']: row for row in visible}
-                rows.extend(
-                    TranscriptScanRow(cards.get((entry.conversation or {}).get('id')), entry.cursor, entry.unreadable)
-                    for entry in batch
-                )
-                if budget.docs_scanned < ordinary_limit:
-                    budget.set_document_limit(ordinary_limit)
-            else:
-                rows.extend(batch)
+                for entry in batch
+            )
+            if budget.docs_scanned < ordinary_limit:
+                budget.set_document_limit(ordinary_limit)
             exhausted = len(batch) == len(docs) < size
-            if not owner_view or len(batch) < size or budget.docs_scanned >= ordinary_limit:
+            if len(batch) < size or budget.docs_scanned >= ordinary_limit:
                 break
             ref = ref.start_after(bookmark)
     except (ListReadBudgetExhausted, ConversationMarkersUnavailable) as exc:
@@ -176,13 +203,4 @@ def read_transcript_search_page(
             log=logger,
         )
     unreadable_count = sum(entry.unreadable for entry in rows)
-    if owner_view:
-        return TranscriptScanPage(rows, exhausted=exhausted, unreadable=unreadable_count)
-    # Keep the bookmark for every examined row, including a truncated prefix.
-    removed = deleted_ids(
-        uid, [entry.conversation['id'] for entry in rows if entry.conversation], client=client, budget=budget
-    )
-    for index, entry in enumerate(rows):
-        if entry.conversation and entry.conversation['id'] in removed:
-            rows[index] = TranscriptScanRow(None, entry.cursor)
     return TranscriptScanPage(rows, exhausted=exhausted, unreadable=unreadable_count)

@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional
 
 import database.conversations as conversations_db
 from database.firestore_read_metrics import FirestoreReadSite
-from utils.conversations import history_gate
+from utils.conversations import history_gate, search_disclosure
 from utils.model_text import DisplayClock, format_instant, format_span
 from utils.speakers.display import display_participants
 
@@ -93,7 +93,7 @@ def hydrate_chunk_texts(
     chunks_by_conv: Dict[str, Dict[int, str]] = {}
     meta_by_conv: Dict[str, Dict[str, Any]] = {}
     clock = clock or DisplayClock.utc()
-    for c in conversations:
+    for c in search_disclosure.cards(uid, [c for c in conversations if not c.get('is_locked')]):
         segs: List[Dict[str, Any]] = c.get('transcript_segments') or []
         started = c.get('started_at') or c.get('created_at')
         chunks_by_conv[c['id']] = {

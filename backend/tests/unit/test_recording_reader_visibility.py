@@ -621,7 +621,9 @@ def test_shared_and_owner_views_require_live_reciprocal_sources(store, monkeypat
         with pytest.raises(HTTPException) as err:
             routes.get_shared_conversation_by_id('visible', Response())
         assert err.value.status_code == refused
-        with pytest.raises(shared_chat.SharedConversationUnavailable):
+        # An incomplete batch or a timeout is retryable in public chat too.
+        error = media_disclosure.CardUnreadable if refused == 503 else shared_chat.SharedConversationUnavailable
+        with pytest.raises(error):
             shared_chat.resolve_shared_public_conversation('visible')
     assert calls == [2, 2, 2]
 
