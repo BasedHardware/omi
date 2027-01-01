@@ -1,6 +1,7 @@
 """Check explicit conversation references on bounded pages of derived records."""
 
 import json
+import logging
 from importlib import import_module
 import re
 from collections.abc import Mapping
@@ -12,10 +13,12 @@ from google.api_core.exceptions import DeadlineExceeded, GoogleAPICallError, Ret
 from database import _client, rpc_deadline
 from database.conversation_markers import BATCH_READ_SECONDS, ConversationMarkersUnavailable, deleted_ids
 from database.firestore_retry import FIRESTORE_NO_RETRY
+from utils.observability.fallback import record_fallback
 from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted, budgeted_get_all
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 
 T = TypeVar('T')
+logger = logging.getLogger(__name__)
 
 # A stored tool call keeps its input and output as text that can be cut anywhere, so it cannot be parsed.
 _UUID = r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}'
@@ -257,7 +260,7 @@ def sources_to_check(uid, ids, *, client=None, budget=None):
 
 
 def visible_records(uid: str, rows: list[T], *, client, budget=None, summaries: bool = False) -> list[T]:
-    """Keep unlinked rows. Suppress only records with a known removed source."""
+    """Keep unlinked rows and suppress any record linked to a withheld source."""
     sources = _summary_sources if summaries else memory_conversation_ids
     refs = [{cid for cid in sources(row) if isinstance(cid, str) and cid} for row in rows]
     ids = set().union(*refs)
@@ -344,6 +347,9 @@ def withheld_sources(uid, ids, *, client=None, budget=None, locked=None):
     from database.transcript_pointer import TranscriptPointerError
 
     if budget is not None and (budget.exhaustion_reason or not budget.remaining_documents):
+        # A marker read can spend the last document before we verify the source itself.
+        if _owner_list(budget) and budget.route != 'action-items':
+            raise ConversationMarkersUnavailable('Referenced conversations unavailable')
         budget.mark_partial()
         return set(ids)
     client = client if client is not None else _client.get_firestore_client()
@@ -519,6 +525,7 @@ def _project_snapshots(
     placeholders = {}
     anchors = {}
     aliases = {}
+    unreadable: set[str] = set()
     for doc, raw in docs:
         if derivatives and _owner_list(budget):
             budget.check()
@@ -546,6 +553,10 @@ def _project_snapshots(
             continue
         if derivatives:
             if raw.get('sync_merged_into') or raw.get('v3_claims_transferred_to') or raw.get('owner_uid', uid) != uid:
+                continue
+            # On a plain page cards() uses single(), which raises before reporting the affected ID.
+            if _owner_list(budget) and raw.get('_recovery_transcript_decoded') is False:
+                unreadable.add(doc.id)
                 continue
             stored = raw.get('id')
             if stored and stored != doc.id:
@@ -576,7 +587,6 @@ def _project_snapshots(
         )
     else:
         # A message page can survive even when none of its linked cards can be verified.
-        unreadable = set()
         projected = search_disclosure.cards(
             uid,
             rows,
@@ -587,7 +597,21 @@ def _project_snapshots(
             require_sources=derivatives,
         )
         if derivatives and unreadable:
-            raise ConversationMarkersUnavailable('Conversation sources unavailable')
+            # Released clients replace cached memories and recaps on 200. Missing IDs delete tasks.
+            if not _owner_list(budget):
+                raise ConversationMarkersUnavailable('Conversation sources unavailable')
+            if budget.route != 'action-items':
+                logger.warning('conversation source verification reason=unreadable count=%d', len(unreadable))
+                raise ConversationMarkersUnavailable('Conversation sources unavailable')
+            budget.mark_partial()
+            record_fallback(
+                component='firestore_read',
+                from_mode='source_verification',
+                to_mode='verified_subset',
+                reason='unavailable',
+                outcome='degraded',
+            )
+            projected = [row for row in projected if row['id'] not in unreadable]
     views = {row['id']: row for row in projected}
     return {**views, **placeholders}, set(placeholders) | {
         key for key, view in views.items() if isinstance(view, search_disclosure.media_disclosure.IntervalView)

@@ -10,6 +10,7 @@ from google.api_core.exceptions import ServiceUnavailable
 import pytest
 
 from database import conversation_sources
+from database.conversation_markers import ConversationMarkersUnavailable
 from database._client import get_firestore_client
 from routers import action_items, conversations, folders
 from testing.firestore_read_budget import snapshot_reads, delta_reads
@@ -21,6 +22,7 @@ from utils import entity_pages, review
 from utils.action_item_visibility import visible_action_items
 from utils.conversations import media_disclosure
 from utils.mcp_server.handlers import other
+from utils.other.list_budget import ListReadBudget
 from utils.summary_context import composer_default_context as composer, composer_default_context_io as context
 from utils.sync.assignment import _donor_redirect_patch
 
@@ -613,3 +615,35 @@ def test_owner_list_checks_recordings_across_batches(world, api):
     page = api.get('/v1/action-items?limit=100&completed=false')
     assert page.status_code == 200 and not page.json()['truncated']
     assert {row['id'] for row in page.json()['action_items']} == expected
+
+
+def test_unreadable_deletion_evidence_only_permits_partial_task_display(world):
+    user = world.documents.parent
+    user.collection('deleted_conversations').document('part').set({'deleted_at': DAY})
+    synced = store(world, 'phone')
+    segments = synced['transcript_segments']
+    assert isinstance(segments, list)
+    for segment in segments:
+        segment['speaker_id_scope'] = 'sync:wal-1'
+    world.documents.document('phone').set(synced)
+    store(world, 'other')
+    damaged = recording(
+        'damaged',
+        DAY,
+        3,
+        v3_pending=False,
+        deleted=True,
+        deleted_spans=[span(0, 22)],
+        transcript_segments=b'synthetic',
+        transcript_segments_compressed=True,
+    )
+    world.documents.document('damaged').set(damaged)
+    safe = {'conversation_id': 'other'}
+    rows = [safe, {'conversation_id': 'phone'}, dict(safe, evidence=[{'conversation_id': 'phone'}])]
+    client = get_firestore_client()
+    for budget in (None, ListReadBudget.for_request(None, route='memories')):
+        with pytest.raises(ConversationMarkersUnavailable, match='Conversation sources unavailable'):
+            conversation_sources.visible_records(world.uid, rows, client=client, budget=budget)
+    budget = ListReadBudget.for_request(None, route='action-items')
+    assert visible_action_items(world.uid, [safe, rows[1]], client=client, budget=budget, owner=True) == [safe]
+    assert budget.truncated
