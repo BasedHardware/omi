@@ -1912,13 +1912,13 @@
    "purpose": "debug"
   },
   "Experiment Assignment Reconciled": {
-   "est_events_per_day": 7750,
-   "identified": false,
+   "est_events_per_day": 170,
+   "identified": true,
    "purpose": "product",
    "reader": [
     "omi-workspace/bin/omi-exp-read"
    ],
-   "note": "Upper group average for a manual replay day. Person processing is disabled.",
+   "note": "Lower public group average based on five manual replays over the 14-day experiment window. Existing profiles can incur identified billing even with person processing disabled.",
    "waiver": {
     "by": "David Zhang",
     "date": "2026-12-31",
