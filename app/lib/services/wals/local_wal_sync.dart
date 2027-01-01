@@ -5,7 +5,6 @@ import 'package:omi/utils/wal_sync_upload.dart';
 import 'package:omi/services/telemetry/capture_intervals.dart';
 import 'package:omi/services/telemetry/phone_resource_observations.dart';
 import 'package:omi/services/capture/local_stt_custody.dart';
-import 'package:omi/services/experiments/locked_park_v2.dart';
 import 'package:omi/services/capture/transcription_allowance_cache.dart';
 import 'package:omi/services/capture/stt_mode_resolver.dart';
 import 'dart:async';
@@ -4179,7 +4178,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     _frameSynced.add(false);
     final recovered = !_lastFrameAccepted;
     _lastFrameAccepted = true;
-    if (recovered && _deviceId != null && LockedParkV2.enabled) _custody.notifyCustodyProgress(_deviceId!);
+    if (recovered && _deviceId != null) _custody.notifyCustodyProgress(_deviceId!);
     _lastLiveFrameAt = _now();
     if (_isPendantFrame(frame) && _deviceId != null) {
       RingCustodyDiagnostics.shared.route(

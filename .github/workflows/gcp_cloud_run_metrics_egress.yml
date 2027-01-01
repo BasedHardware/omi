@@ -11,17 +11,17 @@ on:
         options:
           - prod
       scope:
-        description: 'Use sync-exporter only for the isolated production census prefix.'
+        description: 'Use sync-exporter only for the isolated production census prefix, recording-rules only for the two reviewed GMP GlobalRules.'
         type: choice
         default: all
-        options: [all, sync-exporter]
+        options: [all, sync-exporter, recording-rules]
       sync_mode:
-        description: 'Preflight is read-only. Apply and rollback require the same preflight baseline revision.'
+        description: 'Preflight is read-only. For sync-exporter, apply and rollback require the same preflight baseline revision. For recording-rules, rollback deletes both GlobalRules.'
         type: choice
         default: preflight
         options: [preflight, apply, rollback]
       sync_sha:
-        description: 'Full reviewed main SHA required for each sync-exporter dispatch.'
+        description: 'Full reviewed main SHA required for each sync-exporter or recording-rules dispatch.'
         type: string
         default: ''
       sync_revision:
@@ -68,7 +68,7 @@ jobs:
   deploy:
     # workflow_dispatch can be started from any ref in the UI. Only reviewed
     # main configuration may receive deployment credentials.
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.environment == 'prod' && (inputs.scope == 'sync-exporter' || (inputs.pager_only != true && inputs.adapter_only != true && inputs.adapter_rollback_revision == ''))
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.environment == 'prod' && (inputs.scope == 'sync-exporter' || (inputs.scope == 'all' && inputs.pager_only != true && inputs.adapter_only != true && inputs.adapter_rollback_revision == ''))
     environment: prod
     permissions:
       contents: read
@@ -823,3 +823,65 @@ jobs:
           kubectl --context "$PROD_CONTEXT" --namespace prod-omi-backend get hpa prod-omi-backend-listen -o wide
           kubectl --context "$PROD_CONTEXT" --namespace prod-omi-backend describe hpa prod-omi-backend-listen \
             | sed -n '/^Metrics:/,/^Events:/p'
+
+  # Installs the two reviewed GMP GlobalRules with this workflow's existing identity,
+  # so no agent identity needs a cluster-wide GlobalRules grant (SCA-6639, SCA-10633).
+  recording-rules:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.environment == 'prod' && inputs.scope == 'recording-rules' && inputs.pager_only != true && inputs.adapter_only != true && inputs.adapter_rollback_revision == '' && inputs.sync_sha == github.sha && inputs.sync_revision == ''
+    environment: prod
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PROD_CONTEXT: gke_based-hardware_us-central1_prod-omi-gke
+    steps:
+      - name: Checkout reviewed recording rules
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Google Auth (prod WIF)
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
+          service_account: omi-ci-monitoring-prod@based-hardware.iam.gserviceaccount.com
+
+      - name: Get GKE credentials
+        uses: google-github-actions/get-gke-credentials@v3
+        with:
+          cluster_name: ${{ vars.GKE_CLUSTER }}
+          location: us-central1
+          project_id: ${{ vars.GCP_PROJECT_ID }}
+
+      - name: Compare, apply or remove only the two named GlobalRules
+        env:
+          MODE: ${{ inputs.sync_mode }}
+        run: |
+          set -euo pipefail
+          k() { kubectl --context "$PROD_CONTEXT" "$@"; }
+          queue=backend/charts/monitoring/queue-flow/recording-rules.json
+          cost=backend/charts/monitoring/batch-cost/recording-rules.yaml
+          names=(globalrules.monitoring.googleapis.com/omi-queue-flow globalrules.monitoring.googleapis.com/omi-batch-firestore-cost)
+          # The files may hold these two objects and nothing else.
+          found="$(k create --dry-run=client -o name -f "$queue" -f "$cost")"
+          if [[ "$found" != "$(printf '%s\n' "${names[@]}")" ]]; then
+            echo "HOLD: manifests must contain exactly ${names[*]}; found: $found" >&2
+            exit 1
+          fi
+          case "$MODE" in
+            preflight)
+              # kubectl diff exits 1 for a difference and above 1 for an error.
+              k diff -f "$queue" -f "$cost" || [[ $? == 1 ]]
+              ;;
+            apply)
+              k apply -f "$queue" -f "$cost"
+              k get "${names[@]}"
+              ;;
+            rollback)
+              k delete --ignore-not-found "${names[@]}"
+              ;;
+            *) exit 1 ;;
+          esac

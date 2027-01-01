@@ -41,7 +41,7 @@ const (
 // sourceFields is media_disclosure._SOURCE_FIELDS: a recording's transcript is never read here.
 func sourceFields() []string {
 	return []string{
-		"id", "recording", "owner_uid", "deleted", "v3_audio_erased", "v3_audio_purge_pending",
+		"id", "recording", "owner_uid", "deleted", "v3_pending", "v3_recording_ids", "send_blocked_spans", "v3_audio_erased", "v3_audio_purge_pending",
 		"v3_claims_transferred_to", "sync_merged_into", "sync_merged_from", "is_locked", "claims", "deleted_spans",
 		"pre_pairing_quarantined", "home_hidden_reason", "capture_time_trust", "v3_derived", "manual_end",
 		"client_device_id", "device_key", "capture_device_key", "started_at", "finished_at",
@@ -52,6 +52,7 @@ func sourceFields() []string {
 // Reader is the owner's request snapshot; docstore.TenantReadTx implements it. The recordings
 // and markers are read in the snapshot the card was read in, so a deletion is never half seen.
 type Reader interface {
+	HoldClear() (bool, error)
 	Get(path []string, dst any) (bool, error)
 	GetMany(collection string, ids []string) ([]docstore.Snapshot, error)
 	GetMasked(collection string, ids, fields []string) ([]docstore.Snapshot, error)
@@ -59,6 +60,10 @@ type Reader interface {
 
 // Cards answers for one owner within one snapshot.
 type Cards struct {
+	photoCuts           map[string][]window
+	copyCuts            map[string]readmodel.Row
+	holdRead, held      bool
+	origins             map[string]source
 	ownerPage           bool
 	allowClaimedSources bool
 	read                Reader
@@ -70,13 +75,14 @@ type Cards struct {
 
 // source is a stored recording (nil fields: none) and whether its own deletion marker exists.
 type source struct {
-	fields map[string]any
-	marked bool
+	fields   map[string]any
+	redirect string
+	marked   bool
 }
 
 // New returns the owner's disclosure rules over one snapshot.
 func New(read Reader, owner string) *Cards {
-	return &Cards{read: read, owner: owner, sources: map[string]source{}, removed: map[string]bool{}}
+	return &Cards{origins: map[string]source{}, read: read, owner: owner, sources: map[string]source{}, removed: map[string]bool{}}
 }
 
 // WithClaimedSources opts detail and public links into visible sources.
@@ -131,14 +137,21 @@ func (c *Cards) project(row readmodel.Row, owner bool, load func() ([]any, error
 	raw := row["v3_recording_ids"]
 	list, isList := raw.([]any)
 	if raw == nil || isList && len(list) == 0 {
-		return row, false, nil
+		return c.standalone(row, owner, load)
 	}
 	cid, _ := validID(row["id"])
 	ids := recordingIDs(cid, list)
 	if len(ids) == 0 {
 		return nil, false, ErrHidden
 	}
-	claims, err := c.gather(cid, ids, owner)
+	mixed := Mixed(row)
+	var claims *claims
+	var err error
+	if mixed {
+		claims, err = c.mixedClaims(row, owner)
+	} else {
+		claims, err = c.gather(cid, ids, owner, nil)
+	}
 	if err != nil {
 		return nil, false, err
 	}
@@ -147,7 +160,7 @@ func (c *Cards) project(row readmodel.Row, owner bool, load func() ([]any, error
 		return nil, false, ErrHidden
 	}
 	// A line can extend beyond the card's timestamps.
-	if load != nil && len(claims.removed) > 0 {
+	if load != nil && (mixed || len(claims.removed) > 0) {
 		lines, loadErr := load()
 		if loadErr != nil {
 			return nil, false, loadErr
@@ -155,18 +168,16 @@ func (c *Cards) project(row readmodel.Row, owner bool, load func() ([]any, error
 		row = maps.Clone(row)
 		row["transcript_segments"] = lines
 	}
-	if c.ownerPage && claims.clear(row) {
+	if mixed {
+		if err := c.copyEvidence(row); err != nil {
+			return nil, false, err
+		}
+	}
+	if !mixed && c.ownerPage && claims.clear(row) {
 		return row, false, nil
 	}
 	c.removed[cid] = len(claims.removed) > 0
-	if claims.uncertain {
-		if !owner {
-			return nil, false, ErrHidden
-		}
-		card, err := claims.ownerText(row)
-		return card, true, err
-	}
-	return claims.project(row)
+	return claims.present(row, owner, mixed)
 }
 
 func recordingIDs(cid string, list []any) []string {
@@ -194,27 +205,39 @@ func (c *claims) clear(row readmodel.Row) bool {
 
 // gather reads the card's recordings, then the deletion marker of every other card that claims
 // part of one.
-func (c *Cards) gather(cid string, ids []string, owner bool) (*claims, error) {
+func (c *Cards) gather(cid string, ids []string, owner bool, mixed readmodel.Row) (*claims, error) {
 	if err := c.load(ids); err != nil {
 		return nil, err
 	}
 	out := &claims{others: map[string][]map[string]any{}}
+	if mixed != nil {
+		if err := out.localClaims(mixed); err != nil {
+			return nil, err
+		}
+	}
 	for _, id := range ids {
 		src, blocked, err := c.resolve(id, cid)
 		if err != nil {
 			return nil, err
 		}
-		if err := out.add(cid, src, blocked); err != nil {
+		if err := out.add(cid, src, blocked || mixed != nil && truthy(src["v3_pending"]), mixed != nil); err != nil {
 			return nil, err
 		}
 	}
 	if len(out.others) == 0 {
 		return out, nil
 	}
+	return c.neighbours(out, owner, mixed != nil)
+}
+
+func (c *Cards) neighbours(out *claims, owner, mixed bool) (*claims, error) {
 	others := slices.Sorted(maps.Keys(out.others))
 	found, err := c.read.GetMany(markers, others)
 	if err != nil {
 		return nil, unread(err)
+	}
+	if len(found) != len(others) {
+		return nil, ErrUnread
 	}
 	for i, id := range others {
 		if found[i].Exists {
@@ -222,6 +245,9 @@ func (c *Cards) gather(cid string, ids []string, owner bool) (*claims, error) {
 		}
 		if !owner && !found[i].Exists {
 			out.elsewhere = append(out.elsewhere, out.others[id]...)
+			continue
+		}
+		if mixed && !found[i].Exists {
 			continue
 		}
 		if err := out.neighbour(out.others[id], found[i].Exists); err != nil {
@@ -244,6 +270,9 @@ func (c *Cards) load(ids []string) error {
 	marked, err := c.read.GetMany(markers, ids)
 	if err != nil {
 		return unread(err)
+	}
+	if len(rows) != len(ids) || len(marked) != len(ids) {
+		return ErrUnread
 	}
 	for i, id := range ids {
 		src := source{marked: marked[i].Exists}
@@ -317,7 +346,7 @@ func (c *Cards) recording(id string) (fields map[string]any, blocked bool, err e
 // time, or gave its claims elsewhere, vouches for nothing.
 func mergedInto(fields map[string]any) (string, bool) {
 	next, ok := validID(fields["sync_merged_into"])
-	return next, ok && truthy(fields["deleted"]) && !truthy(fields["deleted_spans"]) &&
+	return next, ok && truthy(fields["deleted"]) && !truthy(fields["deleted_spans"]) && !truthy(fields["send_blocked_spans"]) &&
 		field(fields, "v3_claims_transferred_to", next) == any(next)
 }
 
@@ -350,7 +379,7 @@ func unread(err error) error {
 // ReviewFields includes sourceFields because a card named by one change
 // can itself be the recording of another change on the page.
 func ReviewFields() []string {
-	return append(sourceFields(), "v3_recording_ids", "transcript_segments", "transcript_segments_compressed", "data_protection_level")
+	return append(sourceFields(), "external_data.merge_metadata", "merge_target_job_id", "transcript_segments", "transcript_segments_compressed", "data_protection_level")
 }
 
 // Review keeps the reduction decision as well as the lazily selected lines.
@@ -413,4 +442,19 @@ func (c *Cards) reviewDependencies(pending, neighbours map[string]bool) map[stri
 		}
 	}
 	return next
+}
+
+func (c *claims) present(row readmodel.Row, owner, mixed bool) (readmodel.Row, bool, error) {
+	if c.uncertain {
+		if !owner {
+			return nil, false, ErrHidden
+		}
+		card, err := c.ownerText(row)
+		return card, true, err
+	}
+	card, reduced, err := c.project(row)
+	if mixed && owner && reduced && err == nil && c.clear(row) {
+		restoreSpeakers(card, row)
+	}
+	return card, reduced, err
 }

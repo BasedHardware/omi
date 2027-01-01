@@ -18582,4 +18582,40 @@ class AppLocalizationsTh extends AppLocalizations {
   @override
   String get useLocationInChatDesc =>
       'แชร์ตำแหน่งของคุณกับแชทของ Omi และการค้นหาเว็บ เพื่อรับคำตอบเกี่ยวกับพื้นที่ของคุณ เช่น สภาพอากาศและสถานที่ใกล้เคียง';
+
+  @override
+  String get pairingTurnBluetoothOn => 'เปิด Bluetooth';
+
+  @override
+  String get pairingAndroidBluetoothOff => 'Bluetooth ปิดอยู่ เปิดขึ้นมาเพื่อค้นหา Omi ของคุณ';
+
+  @override
+  String get pairingBluetoothWaiting => 'Omi จะเริ่มค้นหาทันทีที่ Bluetooth พร้อม';
+
+  @override
+  String get pairingBluetoothUnavailable => 'ตรวจสอบการตั้งค่า Bluetooth ของโทรศัพท์แล้วลองใหม่อีกครั้ง';
+
+  @override
+  String get pairingNearbyDevices => 'อนุญาตอุปกรณ์ใกล้เคียง';
+
+  @override
+  String get pairingNearbyReason => 'Omi ต้องใช้สิทธิ์นี้เพื่อค้นหาและเชื่อมต่อกับอุปกรณ์สวมใส่ของคุณ';
+
+  @override
+  String get pairingLocationReason => 'Android เวอร์ชันนี้ต้องการสิทธิ์เข้าถึงตำแหน่งเพื่อค้นหา Omi ของคุณ';
+
+  @override
+  String get pairingNearbySettings => 'ในการตั้งค่า แตะสิทธิ์ แล้วอนุญาตอุปกรณ์ใกล้เคียงสำหรับ Omi';
+
+  @override
+  String get pairingLocationSettings => 'ในการตั้งค่า แตะสิทธิ์ แล้วอนุญาตให้ Omi เข้าถึงตำแหน่งขณะใช้แอป';
+
+  @override
+  String get pairingBluetoothOffTitle => 'เปิด Bluetooth';
+
+  @override
+  String get pairingBluetoothWaitingTitle => 'กำลังรอ Bluetooth';
+
+  @override
+  String get pairingBluetoothUnavailableTitle => 'Bluetooth ใช้งานไม่ได้';
 }

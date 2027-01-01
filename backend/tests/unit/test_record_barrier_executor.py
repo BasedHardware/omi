@@ -67,7 +67,8 @@ class HeldExecutor(Executor):
         self.pending.clear()
 
 
-async def test_saturated_barrier_does_not_block_real_transcript_or_audio_consumers(env, monkeypatch):
+async def test_saturated_barrier_does_not_block_real_transcript_or_audio_consumers(env, monkeypatch, source_documents):
+    monkeypatch.setattr('database.conversations.get_conversation_raw_snapshot', lambda *a, **kw: None)
     """Keep a barrier call pending while a separate real pusher session drains both queues."""
     held = HeldExecutor()
     monkeypatch.setattr(barrier_module, 'record_barrier_executor', held)

@@ -12,6 +12,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/convwire"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/disclosure"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/storedcodec"
 	"github.com/BasedHardware/omi/backend-go/internal/api/conversations"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
@@ -29,14 +30,14 @@ func (s *Store) readMedia(ctx context.Context, call apix.Call, q conversations.D
 	owner := call.Tenant()
 	return s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
 		path := []string{"conversations", q.ID}
-		if err := s.checkMediaAccess(tx, owner, q.ID, path, allowRecording, history); err != nil {
+		if err := s.checkMediaAccess(ctx, tx, owner, q.ID, path, allowRecording, history); err != nil {
 			return err
 		}
 		return read(tx, path)
 	})
 }
 
-func (s *Store) checkMediaAccess(tx docstore.TenantReadTx, owner, id string, path []string, allowRecording bool, history *historyRule) error {
+func (s *Store) checkMediaAccess(ctx context.Context, tx docstore.TenantReadTx, owner, id string, path []string, allowRecording bool, history *historyRule) error {
 	var row map[string]any
 	exists, err := tx.Get(path, &row)
 	if err != nil {
@@ -56,10 +57,8 @@ func (s *Store) checkMediaAccess(tx docstore.TenantReadTx, owner, id string, pat
 		return ErrMissing
 	}
 	if allowRecording {
-		if visible, err := disclosure.WholeRecording(row, tx.DeletedConversations); err != nil {
+		if err := s.checkRecordingAccess(ctx, tx, owner, row); err != nil {
 			return err
-		} else if !visible {
-			return ErrMissing
 		}
 	}
 	if truthy(row["is_locked"]) {
@@ -82,7 +81,7 @@ func (s *Store) Photos(ctx context.Context, call apix.Call, q conversations.Deta
 	return photos, err
 }
 
-func readPhotos(tx docstore.TenantReadTx, parent []string, limit int) ([]conversations.Photo, error) {
+func readPhotos(tx docstore.TenantReadTx, parent []string, limit int, allowed func(time.Time) bool) ([]conversations.Photo, error) {
 	if limit <= 0 {
 		return nil, readmodel.ErrBudgetExhausted
 	}
@@ -101,6 +100,11 @@ func readPhotos(tx docstore.TenantReadTx, parent []string, limit int) ([]convers
 	}
 	photos := make([]conversations.Photo, 0, len(rows))
 	for _, row := range rows {
+		if allowed != nil {
+			if at, ok := row.Fields["created_at"].(time.Time); !ok || !allowed(at) {
+				continue
+			}
+		}
 		photo, err := decodePhoto(row.Fields)
 		if err != nil {
 			return nil, err
@@ -274,6 +278,36 @@ func (s *Store) prepareMediaChild(fields map[string]any, photos bool) error {
 	fields["original_text"] = fields["text"]
 	if !truthy(fields["id"]) {
 		fields["id"] = uuid.NewString()
+	}
+	return nil
+}
+
+func (s *Store) checkRecordingAccess(ctx context.Context, tx docstore.TenantReadTx, owner string, row readmodel.Row) error {
+	if disclosure.Mixed(row) {
+		partCtx, cancel, budget := s.viewContext(ctx)
+		defer cancel()
+		var spent error
+		parts := s.parts(partCtx, tx, mcpValue[string](row["id"]), &budget.Budget, &spent)
+		decoded := storedcodec.Transcript(s.codec, owner, row, parts)
+		if spent != nil {
+			return errors.Join(disclosure.ErrUnread, spent)
+		}
+		if decoded.Outcome != "ok" {
+			return ErrMissing
+		}
+		row["transcript_segments"] = decoded.Segments
+		_, reduced, err := disclosure.New(speechReader{tx, budget, pageMarkers{}}, owner).WithClaimedSources().Project(row)
+		if errors.Is(err, disclosure.ErrHidden) || err == nil && reduced {
+			return ErrMissing
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if visible, err := disclosure.WholeRecording(row, tx.DeletedConversations); err != nil {
+		return err
+	} else if !visible {
+		return ErrMissing
 	}
 	return nil
 }

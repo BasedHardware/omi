@@ -13031,5 +13031,17 @@
     "batteryFirstChargeFullValue": "حدود ۴۵ تا ۶۰ دقیقه",
     "batteryFirstChargeUnplugTip": "هنگام شارژ، ممکن است نمایش پنهان بماند تا زمانی که Omi را برای لحظه‌ای از شارژر بردارید.",
     "useLocationInChat": "استفاده از موقعیت مکان در گفتگو",
-    "useLocationInChatDesc": "موقعیت مکان خود را با گفتگوی Omi و جستجوی وب به اشتراک بگذارید تا پاسخ‌های محلی مانند آب‌وهوا و مکان‌های نزدیک دریافت کنید."
+    "useLocationInChatDesc": "موقعیت مکان خود را با گفتگوی Omi و جستجوی وب به اشتراک بگذارید تا پاسخ‌های محلی مانند آب‌وهوا و مکان‌های نزدیک دریافت کنید.",
+    "pairingTurnBluetoothOn": "روشن کردن بلوتوث",
+    "pairingAndroidBluetoothOff": "بلوتوث خاموش است. برای یافتن Omi خود آن را روشن کنید.",
+    "pairingBluetoothWaiting": "Omi به محض آماده شدن بلوتوث جستجو را شروع می‌کند.",
+    "pairingBluetoothUnavailable": "تنظیمات بلوتوث گوشی خود را بررسی کنید و دوباره تلاش کنید.",
+    "pairingNearbyDevices": "اجازه دستگاه‌های نزدیک",
+    "pairingNearbyReason": "Omi برای یافتن و اتصال به دستگاه پوشیدنی شما به این مجوز نیاز دارد.",
+    "pairingLocationReason": "این نسخه از اندروید برای یافتن Omi شما به دسترسی به موقعیت مکانی نیاز دارد.",
+    "pairingNearbySettings": "در تنظیمات، روی مجوزها ضربه بزنید و دستگاه‌های نزدیک را برای Omi مجاز کنید.",
+    "pairingLocationSettings": "در تنظیمات، روی مجوزها ضربه بزنید و موقعیت مکانی را برای Omi هنگام استفاده از اپلیکیشن مجاز کنید.",
+    "pairingBluetoothOffTitle": "بلوتوث را روشن کنید",
+    "pairingBluetoothWaitingTitle": "در انتظار بلوتوث",
+    "pairingBluetoothUnavailableTitle": "بلوتوث در دسترس نیست"
 }

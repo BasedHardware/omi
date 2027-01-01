@@ -11,6 +11,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/edgestore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/privacywindow"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/syncreceipts"
 	edgerules "github.com/BasedHardware/omi/backend-go/internal/api/edge/rules"
@@ -47,7 +48,7 @@ func (r *receiptConfig) read(lookup lookupEnv) error {
 // flagSnapshot reads the flag rules this replica holds. Nil means the deployment names no flag store.
 type flagSnapshot func(context.Context) edgerules.FlagSnapshot
 
-func openReceiptWakes(ctx context.Context, cfg config, store *sessionstore.Store, registry *prometheus.Registry, logger *slog.Logger) (flagSnapshot, func(), error) {
+func openReceiptWakes(ctx context.Context, cfg config, store *sessionstore.Store, primary *docstore.Store, registry *prometheus.Registry, logger *slog.Logger) (flagSnapshot, func(), error) {
 	r := cfg.session.receipts
 	if r.host == "" {
 		return nil, func() {}, nil
@@ -66,6 +67,7 @@ func openReceiptWakes(ctx context.Context, cfg config, store *sessionstore.Store
 		}
 		return nil, nil, errors.New("cannot open session receipt flag store")
 	}
+	primary.OnPrivacyCommits(privacywindow.New(redis, clock.System{}, cfg.firestoreProject, cfg.firestoreDatabase).Invalidate)
 	flags := edgestore.NewFlags(edgestore.FlagsConfig{Docs: docs, Redis: redis, VersionKey: edgestore.FlagsVersionKey}, clock.System{}, logger)
 	outcomes := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_go_batch_receipt_wakes_total",
 		Help: "Best-effort Go Batch receipt wake outcomes after commit."}, []string{"outcome"})

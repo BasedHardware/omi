@@ -1,7 +1,7 @@
 import json
 from collections import Counter
 from copy import deepcopy
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from types import SimpleNamespace as Obj
 from unittest.mock import Mock
 
@@ -11,7 +11,8 @@ from database import audio_timeline
 from database.batch_pipeline_privacy import privacy_owner_key
 from scripts import repair_live_archive as tool
 from scripts import repair_go_late_audio_dead_letters as quiet
-from tests.unit.fixtures.live_archive_repair import (  # noqa: F401
+from tests.unit.fixtures import live_archive_repair
+from tests.unit.fixtures.live_archive_repair import (
     CARD,
     COMMON,
     JOB,
@@ -23,14 +24,14 @@ from tests.unit.fixtures.live_archive_repair import (  # noqa: F401
     USER,
     Ref,
     blob,
-    cli,
     fail_commit,
     failed_card,
     heard,
-    setup,
     word,
 )
 from utils.conversations.finalizer import _record_registration_required
+
+setup, cli = live_archive_repair.setup, live_archive_repair.cli
 
 
 @pytest.mark.parametrize('group', ['A', 'B'])
@@ -119,7 +120,7 @@ def test_refusal_inside_transaction(setup, phase, path, change, monkeypatch):
 
 
 @pytest.mark.parametrize('written', [True, False])
-def test_card(setup, written):
+def test_card(setup, written, cli):
     setup.db.rows[ROW]['claims'] = [dict(conversation_id='card', start=START, end=COMMON['finished_at'])]
     setup.db.rows[CARD] = dict(
         **COMMON,
@@ -130,6 +131,10 @@ def test_card(setup, written):
         transcript_segments=[],
     )
     setup.run()
+    if written:
+        setup.item().finish(True, True)
+        flag = '--reapply-undone'
+        cli('apply', flag, '--execute', '--approve', cli('plan', flag)['approval'])
     card = setup.db.rows[CARD]
     assert card['v3_quiet_repair'] and card['v3_process_pending'] and not quiet.policy.created_eligible(card)
     assert heard(tool.segments('secret', card)) == [word()]
@@ -367,6 +372,8 @@ def test_waits_for_other_recording(setup, failure):
         item.repair(setup.mod, setup.storage, apply)
         assert item.report['card_waits_for_other_recording'] == 1
         assert item.report['cards_getting_words'] == 1 and not item.report['cards_to_release']
+    setup.preflight.assert_not_called()
+    setup.enqueue.assert_not_called()
     assert rows[CARD]['v3_process_failed'] and not rows[CARD].get('v3_process_pending')
     assert heard(tool.segments('secret', rows[CARD]))[0] == word()
     assert setup.item().finish(False, True) == 'settled_without_full_notes'
@@ -454,7 +461,11 @@ def test_lost_stage_never_retries(setup, monkeypatch):
     assert setup.paid.call_count == 1
 
 
-def test_job_renderer_uses_serving_digest_and_only_validated_args(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    'action,count',
+    [('plan', 1), ('plan', 2), ('apply', 2), ('apply', 3), ('apply', 4), ('apply', 5), ('retry-summaries', 1)],
+)
+def test_job_renderer_uses_serving_digest_and_only_validated_args(tmp_path, monkeypatch, action, count):
     import os
     from pathlib import Path
     import subprocess
@@ -485,23 +496,48 @@ case "$2 $3" in
   'services describe') echo '{"status":{"traffic":[{"percent":100,"revisionName":"backend-sync-test"}]}}' ;;
   'revisions describe') echo "$REVISION" ;;
   'jobs replace') cat ;;
-  'jobs execute') echo "$*" ;;
+  'jobs execute')
+    for arg in "$@"; do
+      if [[ $arg == --args=* ]]; then
+        args=${arg#--args=}
+        [[ -z $(echo "$args" | tr ',' '\n' | sort | uniq -d) ]] || exit 2
+        echo "$args"
+        exit 0
+      fi
+    done
+    exit 1 ;;
   *) exit 1 ;;
 esac
 """)
     fake.chmod(0o700)
     monkeypatch.setenv('PATH', str(tmp_path) + ':' + os.environ['PATH'])
     monkeypatch.setenv('REVISION', json.dumps(revision))
-    cmd = ['bash', str(Path(tool.__file__).with_name('run_live_archive_repair.sh')), 'plan', '--pick']
-    assert subprocess.run(cmd + ['secret'], capture_output=True).returncode
-    result = subprocess.run(cmd + [PICK], capture_output=True, text=True, check=True)
+    cmd = ['bash', str(Path(tool.__file__).with_name('run_live_archive_repair.sh'))]
+    assert subprocess.run(cmd + [action, '--pick', 'secret'], capture_output=True).returncode
+    picks = [PICK] + [PICK[:-16] + f'{i:016x}' for i in range(1, count)]
+    original = [action] + [arg for pick in picks for arg in ('--pick', pick)]
+    if action in ('plan', 'apply') and count == 2:
+        original.insert(1, '--reapply-undone')
+    assert subprocess.run(cmd + [action, '--reapply-undone'], capture_output=True, check=False).returncode
+    if action == 'apply':
+        original.extend(['--execute', '--approve', 'b' * 64])
+    result = subprocess.run(cmd + original, capture_output=True, text=True, check=True)
     spec, args = result.stdout.strip().rsplit('\n', 1)
     execution = json.loads(spec)['spec']['template']['spec']
     task = execution['template']['spec']
     assert execution['taskCount'] == execution['parallelism'] == 1 and task['maxRetries'] == 0
     assert task['serviceAccountName'] == revision['spec']['serviceAccountName']
     assert task['containers'][0]['image'] == app['image'] and task['containers'][0]['env'] == app['env']
-    assert PICK not in spec and args.endswith('scripts.repair_live_archive,plan,--pick,' + PICK)
+    assert all(pick not in spec for pick in picks) and 'b' * 64 not in spec
+    module_flag, module, *emitted = args.split(',')
+    assert (module_flag, module) == ('-m', 'scripts.repair_live_archive')
+    prefix = [action] + (['--reapply-undone'] if '--reapply-undone' in original else [])
+    assert emitted[: count + len(prefix)] == [*prefix, *(f'--pick={pick}' for pick in picks)]
+
+    run = Mock(return_value=None)
+    monkeypatch.setattr(tool, 'run', run)
+    assert tool.main(original) == tool.main(emitted) == 0
+    assert run.call_args_list[0].args[0] == run.call_args_list[1].args[0]
 
 
 def test_errors_do_not_log_or_print_private_data(setup, cli, caplog):
@@ -707,3 +743,121 @@ def test_upload_size_is_checked_before_the_claim(setup, monkeypatch, limit, fits
         return
     with pytest.raises(tool.Refused, match='upload_size'):
         tool.prepare(mod, None, 'secret', 'rec', parts)
+
+
+def test_summary_preflight_before_claim(setup, cli):
+    before = deepcopy(setup.db.rows)
+    approval = cli('plan')['approval']
+    setup.preflight.assert_not_called()
+    setup.preflight.side_effect = ValueError('secret')
+    result = cli('apply', '--execute', '--approve', approval, code=1)
+    assert result['totals']['summary_preflight'] == 1 and setup.db.rows == before
+    setup.paid.assert_not_called()
+    setup.enqueue.assert_not_called()
+
+
+def test_summary_retry_after_commit(setup, cli):
+    approval = cli('plan')['approval']
+    setup.enqueue.assert_not_called()
+    setup.enqueue.side_effect = RuntimeError('secret')
+    result = cli('apply', '--execute', '--approve', approval, code=1)
+    assert result['totals']['summary_tasks_failed'] == result['totals']['failed_closed'] == 1
+    rows = setup.db.rows
+    assert rows[ROW][tool.MARK]['state'] == 'completed'
+    setup.enqueue.assert_called_once_with('secret', rows[CARD], source='summary_handoff', user_ended=False)
+    before = deepcopy(rows)
+    setup.enqueue.side_effect = None
+    for created, key in [(True, 'summary_tasks_created'), (False, 'summary_tasks_deduped')]:
+        setup.enqueue.reset_mock()
+        setup.enqueue.return_value = created
+        dry = cli('retry-summaries')
+        assert dry['totals']['summaries_pending'] == 1
+        setup.enqueue.assert_not_called()
+        assert cli('retry-summaries', '--execute', '--approve', dry['approval'])['totals'][key] == 1
+        setup.enqueue.assert_called_once()
+        assert rows == before and setup.paid.call_count == 1
+    setup.db.times[CARD] = datetime.now(UTC)
+    assert cli('retry-summaries')['totals']['changed'] == 1
+    rows[CARD]['v3_process_pending'] = False
+    assert cli('retry-summaries')['totals']['summaries_pending'] == 0
+
+
+@pytest.mark.parametrize('purged', [False, True])
+def test_reapply_only_with_explicit_undone_pick(setup, cli, purged):
+    rows = setup.db.rows
+    setup.run()
+    old = rows[ROW][tool.MARK]['token']
+    assert setup.item().finish(True, True) == 'undone'
+    if purged:
+        cli('purge', '--execute', '--approve', cli('purge')['approval'])
+    else:
+        rows[LEDGER]['expires_at'] -= tool.RETENTION + timedelta(days=1)
+    assert 'approval' not in cli('plan')
+    assert 'approval' not in cli('retry-summaries')
+    flag = '--reapply-undone'
+    approval = cli('plan', flag)['approval']
+    cli('apply', '--execute', '--approve', approval, code=1)
+    start = datetime.now(UTC)
+    result = cli('apply', flag, '--execute', '--approve', approval)
+    assert result['totals']['summary_tasks_created'] == 1
+    assert rows[ROW][tool.MARK]['token'] != old and setup.paid.call_count == 2
+    assert rows[LEDGER]['expires_at'] >= start + tool.RETENTION
+    assert cli('settle')['totals']['waiting'] == 1
+    rows[LEDGER]['expires_at'] -= timedelta(days=6.9)
+    assert cli('purge')['totals']['not_settled'] == 1
+    rows[LEDGER]['expires_at'] -= timedelta(days=0.2)
+    assert cli('purge')['totals']['would_purge'] == 1
+    assert setup.item().finish(True, True) == 'undone'
+    cli('purge', '--execute', '--approve', cli('purge')['approval'])
+    assert LEDGER not in rows and rows[ROW][tool.MARK]['state'] == 'undone'
+    assert setup.enqueue.call_count == 2
+
+
+def test_reapply_rejects_missing_pick_and_active_intent(setup, cli, capsys):
+    flag = '--reapply-undone'
+    assert tool.main(['plan', flag]) == 1
+    assert json.loads(capsys.readouterr().out)['totals']['reapply_requires_pick'] == 1
+    assert cli('plan', flag, code=1)['totals']['not_undone']
+    setup.run()
+    for state in ('completed', 'claimed'):
+        setup.db.rows[ROW][tool.MARK]['state'] = state
+        assert cli('plan', flag, code=1)['totals']['not_undone']
+    setup.db.rows[ROW][tool.MARK]['state'] = 'undone'
+    assert cli('plan', flag, code=1)['totals']['prior_intent']
+    del setup.db.rows[ROW][tool.MARK]
+    assert cli('plan')['totals']['prior_intent']
+    assert setup.paid.call_count == 1
+
+
+def test_plain_with_existing_notes_needs_no_queue(setup):
+    row = setup.db.rows[ROW]
+    row.update(id='rec', created_at=START, structured={'title': 'Original', 'overview': 'Existing notes'})
+    del row['claims']
+    setup.db.rows.pop(CARD)
+    assert setup.run() == 'words'
+    setup.preflight.assert_not_called()
+    setup.enqueue.assert_not_called()
+
+
+def test_new_release_after_staging_requires_checked_resume(setup, monkeypatch):
+    rows = setup.db.rows
+    rows[CARD]['v3_recording_ids'].append('other')
+    other = USER + '/conversations/other'
+    rows[other] = {'status': 'failed'}
+    commit = tool.Recording.commit
+
+    def unblock(self, step, patches):
+        commit(self, step, patches)
+        if step == 'staged':
+            rows[other] = dict(COMMON)
+
+    monkeypatch.setattr(tool.Recording, 'commit', unblock)
+    with pytest.raises(tool.Refused, match='changed'):
+        setup.run()
+    setup.preflight.assert_not_called()
+    setup.enqueue.assert_not_called()
+    assert setup.run(False) == 'resume_staged'
+    assert setup.run() == 'words'
+    setup.preflight.assert_called_once()
+    setup.enqueue.assert_called_once()
+    setup.paid.assert_called_once()

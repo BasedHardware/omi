@@ -99,7 +99,9 @@ def _bounded_gapic(name: str, call: Callable[..., Any]) -> Callable[..., Any]:
         if left is None:
             return call(*args, **kwargs)
         kwargs['retry'] = None
-        kwargs['timeout'] = left
+        # Keep tighter per-attempt limits. GAPIC also accepts a non-numeric default sentinel.
+        timeout = kwargs.get('timeout')
+        kwargs['timeout'] = min(timeout, left) if isinstance(timeout, (int, float)) else left
         return call(*args, **kwargs)
 
     return bounded

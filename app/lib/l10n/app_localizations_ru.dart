@@ -18733,4 +18733,43 @@ class AppLocalizationsRu extends AppLocalizations {
   @override
   String get useLocationInChatDesc =>
       'Делитесь своим местоположением с чатом Omi и веб-поиском, чтобы получать локальные ответы, например о погоде и местах рядом.';
+
+  @override
+  String get pairingTurnBluetoothOn => 'Включить Bluetooth';
+
+  @override
+  String get pairingAndroidBluetoothOff => 'Bluetooth выключен. Включите его, чтобы найти свой Omi.';
+
+  @override
+  String get pairingBluetoothWaiting => 'Omi начнёт поиск, как только Bluetooth будет готов.';
+
+  @override
+  String get pairingBluetoothUnavailable => 'Проверьте настройки Bluetooth на телефоне и попробуйте снова.';
+
+  @override
+  String get pairingNearbyDevices => 'Разрешить доступ к устройствам поблизости';
+
+  @override
+  String get pairingNearbyReason =>
+      'Omi нужно это разрешение, чтобы найти ваше носимое устройство и подключиться к нему.';
+
+  @override
+  String get pairingLocationReason => 'Этой версии Android нужен доступ к местоположению, чтобы найти ваш Omi.';
+
+  @override
+  String get pairingNearbySettings =>
+      'В настройках нажмите «Разрешения» и разрешите приложению Omi доступ к устройствам поблизости.';
+
+  @override
+  String get pairingLocationSettings =>
+      'В настройках нажмите «Разрешения» и разрешите приложению Omi доступ к местоположению во время использования приложения.';
+
+  @override
+  String get pairingBluetoothOffTitle => 'Включите Bluetooth';
+
+  @override
+  String get pairingBluetoothWaitingTitle => 'Ожидание Bluetooth';
+
+  @override
+  String get pairingBluetoothUnavailableTitle => 'Bluetooth недоступен';
 }

@@ -27,7 +27,9 @@ import database.redis_db as redis_db
 import database.screen_frames as screen_frames_db
 import database.users as users_db
 from models.conversation_enums import ConversationStatus, ConversationVisibility
+from utils.conversations import generation_disclosure
 from utils.conversations.media_disclosure import pairing_allows, project_card
+from utils.conversations.retry_unreadable import retry_if_unreadable
 from models.screen_frame import (
     ConversationScreenFrameSet,
     ScreenFrameAdjudicationRequest,
@@ -361,6 +363,9 @@ def adjudicate_screen_frames(
 def get_conversation_screenshots(conversation_id: str, uid: str = Depends(auth.get_current_user_uid)):
     conversation = _get_owned_conversation(uid, conversation_id)
     history_gate.require_readable(uid, conversation)
+    with retry_if_unreadable('card_sources'):
+        if not generation_disclosure.whole(uid, conversation, raise_on_unavailable=True):
+            return EMPTY_FRAME_SET
     window = _trusted_content_window(conversation)
     trusted = {'trusted_selection_fingerprint': _selection_fingerprint(*window) if window else None}
     # Opportunistic, bounded: bytes the other environment recorded as undeletable in this
@@ -456,6 +461,7 @@ def get_shared_conversation_screenshots(conversation_id: str):
     try:
         if (
             conversation_tombstones.is_deleted(uid, conversation_id)
+            or not generation_disclosure.whole(uid, conversation, raise_on_unavailable=True)
             or project_card(uid, conversation_id, conversation) is not conversation
         ):
             return EMPTY_FRAME_SET

@@ -18724,4 +18724,42 @@ class AppLocalizationsMs extends AppLocalizations {
   @override
   String get useLocationInChatDesc =>
       'Kongsi lokasi anda dengan sembang Omi dan carian web untuk jawapan tempatan seperti cuaca dan tempat berdekatan.';
+
+  @override
+  String get pairingTurnBluetoothOn => 'Hidupkan Bluetooth';
+
+  @override
+  String get pairingAndroidBluetoothOff => 'Bluetooth dimatikan. Hidupkannya untuk mencari Omi anda.';
+
+  @override
+  String get pairingBluetoothWaiting => 'Omi akan mencari sebaik sahaja Bluetooth sedia.';
+
+  @override
+  String get pairingBluetoothUnavailable => 'Semak tetapan Bluetooth telefon anda dan cuba lagi.';
+
+  @override
+  String get pairingNearbyDevices => 'Benarkan Peranti Berdekatan';
+
+  @override
+  String get pairingNearbyReason =>
+      'Omi memerlukan kebenaran ini untuk mencari dan menyambung ke peranti boleh dipakai anda.';
+
+  @override
+  String get pairingLocationReason => 'Versi Android ini memerlukan akses Lokasi untuk mencari Omi anda.';
+
+  @override
+  String get pairingNearbySettings => 'Dalam Tetapan, ketik Kebenaran dan benarkan Peranti Berdekatan untuk Omi.';
+
+  @override
+  String get pairingLocationSettings =>
+      'Dalam Tetapan, ketik Kebenaran dan benarkan Lokasi untuk Omi semasa menggunakan aplikasi.';
+
+  @override
+  String get pairingBluetoothOffTitle => 'Hidupkan Bluetooth';
+
+  @override
+  String get pairingBluetoothWaitingTitle => 'Menunggu Bluetooth';
+
+  @override
+  String get pairingBluetoothUnavailableTitle => 'Bluetooth tidak tersedia';
 }

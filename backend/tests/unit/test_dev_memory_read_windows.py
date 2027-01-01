@@ -122,6 +122,9 @@ def test_marker_retry_shares_deadline_and_never_replays_scan(monkeypatch, recove
 
     def timed_read(refs, *, timeout, **kwargs):
         nonlocal clock
+        if all('/conversations/' in ref.path for ref in refs):
+            assert timeout == 0.5
+            return get_all(refs, **kwargs)
         timeouts.append(timeout)
         if recovers and len(timeouts) == 2:
             return get_all(refs, **kwargs)
@@ -137,7 +140,7 @@ def test_marker_retry_shares_deadline_and_never_replays_scan(monkeypatch, recove
         with pytest.raises(ConversationMarkersUnavailable):
             service.read('owner', limit=2, budget=allowance)
     assert timeouts == [0.5, 0.25]
-    assert allowance.docs_scanned == 4
+    assert allowance.docs_scanned == (5 if recovers else 4)
 
 
 @pytest.mark.parametrize('offset', [0, 1])

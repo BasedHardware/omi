@@ -21,6 +21,7 @@ from database import conversations_v3_rederive as rederive_store
 import asyncio
 from collections.abc import Collection
 import logging
+import os
 import re
 import time
 from datetime import datetime, timedelta, timezone, tzinfo
@@ -30,7 +31,7 @@ from uuid import NAMESPACE_URL, uuid5
 
 from google.cloud.firestore_v1 import FieldFilter
 
-from utils.conversations.v3 import recovery_sweep, sweep_delivery, unopened
+from utils.conversations.v3 import controlled_purge, recovery_sweep, sweep_delivery, unopened
 from utils.conversations import recording_intervals
 from utils.conversations import end_checkpoint, media_disclosure, pre_pairing_quarantine, speaker_budget
 from config import historical_tier, reliability_experiments
@@ -42,6 +43,7 @@ from config.conversations_v3 import (
     bounded_pending_enabled,
     outline_tail_bleed_guard_enabled,
     outline_policy,
+    controlled_recording_purge,
     released_audio_purge_paused,
     DEFAULT_BOUNDARY_SECONDS,
     HISTORICAL_SITDOWN_TIMING,
@@ -374,6 +376,7 @@ async def _derive_outline(
 ):
     keyed = {'key': key} if key != 'builder' else {}
     source_ids = tuple(dict.fromkeys(line['conversation_id'] for line in group.get('lines', ())))
+    ranges = {'expected_ranges': group['_ranges']} if group.get('_ranges') else {}
     background_attempt = False
 
     def record_attempt(route):
@@ -389,7 +392,7 @@ async def _derive_outline(
             return 0
         await end_priority.before_model_call(end_watch)
         background_attempt = await run_blocking(
-            db_executor, store.outline_attempt, uid, token, fingerprint, source_ids, preemptible=True
+            db_executor, store.outline_attempt, uid, token, fingerprint, source_ids, preemptible=True, **ranges
         )
         if not background_attempt:
             return 0
@@ -417,7 +420,7 @@ async def _derive_outline(
                     report['outline_cache_hits'] = report.get('outline_cache_hits', 0) + 1
                     return repeated, {'replay_only': True}
         # The preference only goes to a new call. Existing outlines and replay keys stay valid.
-        if ownership and group.get('lines'):
+        if ownership and group.get('lines') and not group.get('_restricted'):
             owner = ownership.owner_of(group['lines'][0])
             title = (owner.get('structured') or {}).get('title') if owner else None
             if title and owner.get(policy.LIVE_TITLE_STATE) == 'published' and policy.live_title_candidate(owner):
@@ -444,7 +447,9 @@ async def _derive_outline(
                 route = 'claim_refused'
         if content is None:
             await end_priority.before_model_call(end_watch)
-            if not await run_blocking(db_executor, store.outline_attempt, uid, token, fingerprint, source_ids, **keyed):
+            if not await run_blocking(
+                db_executor, store.outline_attempt, uid, token, fingerprint, source_ids, **keyed, **ranges
+            ):
                 return [{**entry, '_outline_failed': True} for entry in outline.fallback(group)], {}
             record_attempt(route)
             content = await leased_work(uid, key, token, llm_executor, models.outline, uid, messages)
@@ -923,7 +928,7 @@ async def _outlines_by_lines(
             evidence.visited(False)
             continue
         messages = outline.messages(group, tz, cohesion=cohesion, silence_gap=silence_gap)
-        previous = outlines[-1][-1] if outlines and not group.get('_restricted') else None
+        previous = outline.preceding(groups, outlines, group)
         preceding = (
             [('human', 'Preceding conversation: ' + previous['title'] + '\n' + previous['line'])] if previous else []
         )
@@ -965,7 +970,7 @@ async def _outlines_by_lines(
             pass_budget.admit_expensive_work(models.OUTLINE_DEADLINE_SECONDS)
             if sources is None:
                 sources = await run_blocking(db_executor, context.outline_sources, uid, groups)
-            titles = [entry['title'] for entries in outlines for entry in entries]
+            titles = outline.earlier_titles(groups, outlines)
             messages = [*messages, ('human', context.outline_block(group, sources, titles)), *preceding]
             short = planner.word_count(group['lines']) < MIN_TASK_WORDS
             with margin_attribution.observe(input_size='short_transcript' if short else 'other_transcript'):
@@ -1032,6 +1037,7 @@ async def _outlines_by_lines(
     partial = preserve_open_cache or _keeps_unselected_outlines(custom_timing, on_open, unlocked_page)
     if partial or not derive:
         cache = outline.with_unvisited(cached, cache, scoped_preview_keys | consumed_previews, every=partial)
+    outline.separate_restricted(groups, outlines)
     return outlines, outline_replay.retain(prior_rows, cache) if replay else cache
 
 
@@ -1131,7 +1137,7 @@ async def _reconcile_outlines(
             evidence.visited(False)
             continue
         messages = outline.messages(group, tz, cohesion=cohesion, silence_gap=silence_gap)
-        previous = outlines[-1][-1] if outlines and not group.get('_restricted') else None
+        previous = outline.preceding(groups, outlines, group)
         # Resume evidence is part of the cache key too.
         preceding = (
             [('human', 'Preceding conversation: ' + previous['title'] + '\n' + previous['line'])] if previous else []
@@ -1143,7 +1149,7 @@ async def _reconcile_outlines(
         if hit is None and not (every_row_keyed and not (group['outline_ready'] or on_open or preview_key)):
             if sources is None:
                 sources = await run_blocking(db_executor, context.outline_sources, uid, groups)
-            titles = [entry['title'] for entries in outlines for entry in entries]
+            titles = outline.earlier_titles(groups, outlines)
             messages = [*messages, ('human', context.outline_block(group, sources, titles)), *preceding]
             fingerprint = context.cache_key(group, messages)
             hit = saved.get(fingerprint)
@@ -1219,6 +1225,7 @@ async def _reconcile_outlines(
     partial = preserve_open_cache or _keeps_unselected_outlines(custom_timing, on_open, unlocked_page)
     if partial or keep_stored:
         cache = outline.with_unvisited(cached, cache, scoped_preview_keys | consumed_previews, every=partial)
+    outline.separate_restricted(groups, outlines)
     return outlines, cache
 
 
@@ -1980,7 +1987,10 @@ async def _select_outline_groups(groups, recordings, eligible, existing, convers
     for group in groups:
         if any(historical_tier.is_historical(recordings.get(line['conversation_id'])) for line in group['lines']):
             group['_v3_historical'] = True
-    if any(recording_intervals.has_sync(r) or recording_intervals.cut_windows(r) for r in eligible):
+    if any(
+        policy.outline_withheld(r) or recording_intervals.has_sync(r) or recording_intervals.shows_deletion(r)
+        for r in eligible
+    ):
         return await run_blocking(
             db_executor, outline.selected_groups, groups, recordings, copies, existing, existing.get(conversation_id)
         )
@@ -2718,6 +2728,10 @@ def _commit(
         raise
 
 
+def reconcile_retry_response_enabled() -> bool:
+    return os.getenv('CONVERSATIONS_V3_RECONCILE_RETRY_RESPONSE', 'on').strip().lower() != 'off'
+
+
 async def _process_leased(uid, row, token, lane=handoff.BACKGROUND):
     args = (uid, row, token) if lane == handoff.BACKGROUND else (uid, row, token, lane)
     worker = asyncio.create_task(run_blocking(postprocess_executor, _process, *args))
@@ -3052,6 +3066,14 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
             models.BackfillNotesDeletionBlocked,
             models.BackfillNotesAdmissionTimeout,
         ) as error:
+            # Keep the live charge against begin_processing's per-content limit. The backfill
+            # drain parks its live charge and counts the refusal in settle_backfill_processing.
+            if (
+                isinstance(error, ConversationMarkersUnavailable)
+                and not row.get('v3_backfill_process_pending')
+                and reconcile_retry_response_enabled()
+            ):
+                raise
             if backfill_prior is not None:
                 writers.park_backfill_processing(uid, row['id'], token, backfill_prior)
             elif isinstance(error, (pass_budget.PassBudgetSpent, ConversationMarkersUnavailable)):
@@ -3400,6 +3422,8 @@ async def _sweep_processing(client, now, users, attempted=None):
 
 async def _sweep_audio_purges(client, now):
     """Run due audio purges. A failed one keeps its own durable retry, so it is not a sweep failure."""
+    if released_audio_purge_paused():
+        return await controlled_purge.sweep(client) if controlled_recording_purge() else 0
     cursor = None
     while True:
         query = (
@@ -3465,7 +3489,7 @@ async def sweep():
         ('transcript_parts', partial(recovery_sweep.retire_parts, now)),
         ('memory', partial(memory.redrive_pending, client, now)),
     ):
-        if phase == 'audio_purges' and released_audio_purge_paused():
+        if phase == 'audio_purges' and released_audio_purge_paused() and not controlled_recording_purge():
             recovery_sweep.paused(phase)
             continue
         failures += await recovery_sweep.run_phase(phase, run)
@@ -3653,17 +3677,26 @@ def purge_audio(uid, rid):
     # The storage helpers' own audio gate nests in this one (same uid and kind) rather than releasing it.
     try:
         with storage.audio_purge_gate(uid):
+            claim = store.claim_audio_purge(uid, rid, go_closed=go_sources, verify=claim)
+            if not claim:
+                return
             for source in claim.go_source_ids:
                 storage.delete_conversation_chunks(uid, source)
             # A merge target's retained donors served only this recording, as a user delete erases them:
             # each donor's own prefixes, then their canonical packs with the recording's.
             for donor in claim.donor_ids:
-                storage.delete_conversation_audio_files(uid, donor)
+                storage.delete_conversation_audio_files(uid, donor, source_of=rid)
             packs: dict[str, Any] = {'source_ids': list(claim.donor_ids)} if claim.donor_ids else {}
-            storage.delete_privacy_conversation_audio(uid, rid, **packs)
+            storage.delete_privacy_conversation_audio(uid, rid, recording_purge=True, **packs)
     except legal_holds.LegalHoldActive:
         metrics.AUDIO_PURGES.labels('held').inc()
         raise
+    if claim.blocked:
+        conversations_db.update_conversation(
+            uid, rid, {'v3_audio_purge_retry_after': datetime.now(timezone.utc) + timedelta(days=1)}
+        )
+        metrics.AUDIO_PURGES.labels('blocked').inc()
+        return
     done = {'v3_audio_purge_pending': False, 'audio_files': []}
     if claim.donor_ids:
         # The donor list is the last identifier the erase needed; it goes with the pending bit.

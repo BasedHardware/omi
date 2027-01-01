@@ -74,11 +74,12 @@ def test_retry_filters_tombstone_and_returns_only_verified_summary(reads):
         DeadlineExceeded('first attempt'),
         [SimpleNamespace(id='first', exists=True)],
         [SimpleNamespace(id='second', exists=False)],
+        [SimpleNamespace(id='second', exists=False)],
     ]
     query.count.return_value.get.return_value = [[SimpleNamespace(value=0)]]
     result = other.get_daily_summaries('u', {**DAY, 'fields': ['id']})
     assert result == {'daily_summaries': [{'date': '2026-01-02', 'id': 'second'}]}
-    assert markers.call_count == 3
+    assert markers.call_count == 4
     assert query.count.return_value.get.call_args.kwargs['retry'] is FIRESTORE_NO_RETRY
 
 
@@ -90,6 +91,8 @@ def test_second_day_uses_remaining_time_and_failure_discards_verified_day(monkey
     monkeypatch.setattr(other, 'ListReadBudget', MagicMock(return_value=budget))
 
     def verify(*args, **kwargs):
+        if markers.call_count == 2:
+            return [SimpleNamespace(id='first', exists=False)]
         if now[0] == 0:
             now[0] += 2
             return [SimpleNamespace(id='first', exists=False)]
@@ -99,7 +102,7 @@ def test_second_day_uses_remaining_time_and_failure_discards_verified_day(monkey
     markers.side_effect = verify
     _assert_retry(monkeypatch, WINDOW)
     assert [call.kwargs['timeout'] for call in query.stream.call_args_list] == [4, 2]
-    assert [call.kwargs['timeout'] for call in markers.call_args_list] == [2, 1, 0.5]
+    assert [call.kwargs['timeout'] for call in markers.call_args_list] == [2, 2, 1, 0.5]
 
 
 def test_exhausted_budget_stops_before_next_day(monkeypatch, reads):

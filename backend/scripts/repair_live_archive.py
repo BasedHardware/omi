@@ -6,7 +6,7 @@ import re
 import secrets
 from collections import Counter
 from contextlib import nullcontext, redirect_stderr, redirect_stdout
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 import hashlib
 from functools import cache
 from heapq import merge
@@ -485,6 +485,8 @@ def has_notes(row):
 
 
 class Recording:
+    reapply_undone = False
+
     def __init__(self, db, jid, totals, report):
         self.db, self.jid, self.totals, self.report = db, jid, totals, report
         self.job_ref = db.collection(JOBS).document(jid)
@@ -538,6 +540,13 @@ class Recording:
         protected(uid, row)
         docs, self.actions = {rid: source}, {}
         self.open_ledger(get, job_snap, source.reference, uid)
+        if self.reapply_undone:
+            require((row.get(MARK) or {}).get('state') == 'undone', 'not_undone')
+            require(not self.version[1] or self.history.get('undo') is True, 'prior_intent')
+            # Keep the ledger version in the approval and claim transaction. Treat the
+            # restored rows as fresh inputs, including deletion and privacy checks.
+            self.history = {}
+            self.expiry = None
         written = self.written()
 
         @cache
@@ -743,7 +752,10 @@ class Recording:
         self.report['group'] = 'B' if old else 'A'
         require(not row.get('v3_pending'), 'builder_pending')
         require(MARK in row or row.get('finalization_status') in ('dead_letter', 'completed'), 'other_job')
-        if MARK in row:
+        releasing = 'release' in self.actions.values()
+        if apply and releasing:
+            self.check_queues()
+        if MARK in row and not self.reapply_undone:
             require(
                 (row[MARK] or {}).get('state') == 'claimed'
                 and 'result' in self.history
@@ -776,6 +788,7 @@ class Recording:
             require(core.server_text_allowed(self.db, uid), 'server_text_off')
             audio = prepare(mod, storage, uid, rid, parts)
             self.commit('claim', {rid: {MARK: {'state': 'claimed', 'token': secrets.token_hex(16)}}})
+            self.reapply_undone = False
             row = self.refresh_stage()
             extra = recognize(audio, self.totals)
             self.history['result'] = extra
@@ -812,10 +825,49 @@ class Recording:
                     display = projection.stamp(uid, {**row, **patch}, 'conversation')
                     patch.update({key: display[key] for key in (projection.DISPLAY, projection.VERSION)})
             require(shown({**row, **patch}) == shown(row), 'would_add_item')
+        # A shared card may become eligible while recognition runs. Keep the
+        # staged result for a fresh plan if this run did not check the queues.
+        require(releasing or 'release' not in self.actions.values(), 'changed')
         self.commit('write', patches)
+        if 'release' in self.actions.values():
+            self.summaries(True, token=row[MARK]['token'])
         if outcome == 'words' and len(patches) == 1 and 'structured' not in patch:
             self.totals['words_only'] += 1
         return outcome
+
+    @staticmethod
+    def check_queues():
+        try:
+            quiet.check_summary_queues()
+        except ValueError:
+            raise Refused('summary_preflight') from None
+
+    def summaries(self, execute, *, token=None):
+        # A retry gets its own approval. Immediately after apply, bind the readback
+        # to this claim instead of the now-obsolete pre-claim approval.
+        row = self.current() if token is None else self.read(None)
+        require('write' in self.history and 'undo' not in self.history and 'settled' not in self.history, 'no_write')
+        require(self.expiry is not None and self.expiry > datetime.now(UTC), 'expired')
+        mark = row.get(MARK) or {}
+        require(mark.get('state') == 'completed' and (token is None or mark.get('token') == token), 'changed')
+        versions = self.history['versions']
+        require(revision(self.docs[self.rid]) == versions[self.rid], 'changed')
+        pending = {}
+        for cid in self.history['write_intent']['inputs']:
+            require(cid in self.docs, 'changed')
+            snap = self.docs[cid]
+            card = snap.to_dict()
+            if card.get('v3_process_pending') is True:
+                require(revision(snap) == versions[cid] and card.get('v3_quiet_repair') is True, 'changed')
+                pending[cid] = card
+        self.report['summaries_pending'] = len(pending)
+        if execute and pending:
+            if token is None:
+                self.check_queues()
+            quiet.dispatch_summaries(self.uid, pending, self.report)
+            require(not any(self.report['outside_' + reason] for reason in quiet.OUTSIDE), 'outside_quiet')
+            require(not self.report['summary_tasks_failed'], 'summary_enqueue')
+        return 'summaries_dispatched' if execute else 'would_dispatch'
 
     def finish(self, undo, apply):
         row = self.current()
@@ -944,6 +996,7 @@ def resolve(db, pick, totals):
 
 def run(args, totals, details):
     action = 'apply' if args.action == 'plan' else args.action
+    require(not args.reapply_undone or (action == 'apply' and args.pick), 'reapply_requires_pick')
     require(not args.execute or args.action not in ('find', 'plan'), 'dry_only')
     require(not args.execute or os.getenv('CLOUD_RUN_JOB') == 'backend-sync-live-archive', 'job_required')
     db = core.firestore.Client(project=core.PROJECT, database=core.operator_firestore_database(core.PROJECT))
@@ -973,10 +1026,11 @@ def run(args, totals, details):
             totals,
             Counter(cards_finished=0, cards_to_release=0, cards_getting_words=0, card_waits_for_other_recording=0),
         )
+        item.reapply_undone = args.reapply_undone
         try:
             row = item.read(None)
             require(item.version[0] == revision(snap), 'changed')
-            if action == 'apply' and MARK not in row:
+            if action == 'apply' and (MARK not in row or args.reapply_undone):
                 item.blobs = listed(storage.bucket(CUSTODY_BUCKET), item.uid, item.rid)
                 generations.append(digest({b.name: [str(b.generation), b.metadata] for b in item.blobs}))
         except Refused as error:
@@ -986,7 +1040,14 @@ def run(args, totals, details):
             raise
         item.approved = item.binding()
         items.append(item)
-    approval = digest(dict(action=action, picks=args.pick, audio=generations, versions=[i.approved for i in items]))
+    approval = digest(
+        dict(
+            action='reapply_undone' if args.reapply_undone else action,
+            picks=args.pick,
+            audio=generations,
+            versions=[i.approved for i in items],
+        )
+    )
     require(not args.execute or args.approve == approval, 'approval')
     ready = True
     for index, item in enumerate(items, 1):
@@ -994,6 +1055,8 @@ def run(args, totals, details):
         try:
             if action == 'apply':
                 outcome = item.repair(mod, storage, args.execute)
+            elif action == 'retry-summaries':
+                outcome = item.summaries(args.execute)
             else:
                 outcome = item.finish(action == 'undo', args.execute)
         except Refused as error:
@@ -1019,8 +1082,12 @@ def run(args, totals, details):
 def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument(
-        'action', nargs='?', default='plan', choices=['find', 'plan', 'apply', 'settle', 'undo', 'purge']
+        'action',
+        nargs='?',
+        default='plan',
+        choices=['find', 'plan', 'apply', 'retry-summaries', 'settle', 'undo', 'purge'],
     )
+    parser.add_argument('--reapply-undone', action='store_true')
     parser.add_argument('--pick', action='append')
     parser.add_argument('--since')
     parser.add_argument('--max-reads', type=int)

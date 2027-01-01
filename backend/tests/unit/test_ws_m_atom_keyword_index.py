@@ -277,7 +277,7 @@ def test_user_rejected_long_term_item_is_not_rebuild_or_vector_eligible():
 
 
 @pytest.fixture(autouse=True)
-def _universal_memory(monkeypatch):
+def _universal_memory(monkeypatch, intact_conversation_sources):
     from tests.unit.universal_memory_test_helpers import configure_universal_memory
 
     atom_index = importlib.import_module("utils.memory.atom_keyword_index")

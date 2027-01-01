@@ -444,7 +444,7 @@ jobs:
                 .status.replicas == .spec.replicas and .status.updatedReplicas == .spec.replicas and
                 .status.readyReplicas == .spec.replicas) |
               .spec.template.spec |
-              select(.serviceAccountName == "prod-omi-workerd" and .automountServiceAccountToken == false and
+              select(.serviceAccountName == "prod-omi-workerd" and (.automountServiceAccountToken | type == "boolean") and
                 (.initContainers | length) == 0 and (.containers | length) == 1 and
                 any(.volumes[]; .name == "summary-cohort" and .downwardAPI != null)) |
               .containers[0] as $c |
@@ -456,7 +456,7 @@ jobs:
                 (.args=["summary-cohort",$start] | .env=$db |
                  del(.envFrom,.volumeMounts,.readinessProbe,.startupProbe,.livenessProbe,.ports,.lifecycle)) |
               {apiVersion:"batch/v1",kind:"Job",metadata:{name:$job},spec:{
-                backoffLimit:0,activeDeadlineSeconds:120,template:{spec:(.restartPolicy="Never")}}}
+                backoffLimit:0,activeDeadlineSeconds:120,template:{spec:(.restartPolicy="Never" | .automountServiceAccountToken=false)}}}
             ' 2>/dev/null | "${k[@]}" create -f - >/dev/null 2>&1
           "${k[@]}" wait --for=condition=complete "job/$job" --timeout=130s >/dev/null 2>&1
           # Never stream raw logs or diagnostics into Actions or the summary.
@@ -1920,8 +1920,8 @@ jobs:
                     .name == "SYNC_PART_CUSTODY" or .name == "SYNC_PART_TRANSCRIBE" or
                     .name == "GO_ALLOWANCE_COLDLINE_COPY_ENABLED" or
                     .name == "GO_RECORDING_STATE_READS" or .name == "GO_OWNER_RETRY" or .name == "GO_OWNER_RETRY_DAILY_HOURS") or
-                   # Admit the disabled sealer on install and rollback without authorizing activation.
-                   . == {name:"GO_RECORD_SEAL",value:"false"} or
+                   # SCA-11601: admit only canonical boolean values matching Helm RBAC/token wiring.
+                   . == {name:"GO_RECORD_SEAL",value:"false"} or . == {name:"GO_RECORD_SEAL",value:"true"} or
                    # SCA-10741: opens the four audio saver routes, and only from the go-playback-saver Secret.
                    . == {name:"GO_BATCH_AUDIO_SAVER_KEY",valueFrom:{secretKeyRef:{name:"go-playback-saver",key:"GO_BATCH_AUDIO_SAVER_KEY"}}} or
                    # SCA-11601: fixed production audio bucket names for retained-record reads, not claim inputs.
@@ -2080,7 +2080,8 @@ jobs:
           values=(-f "$CHART/values-prod.yaml")
           CHART_SOURCE_COMMIT="$(git rev-parse --verify HEAD)"
           # SERVING_REVISION picks what a later install restores, so a worker revision is deployed only once it is ready.
-          [[ "$RELEASE" != prod-omi-workerd ]] || values+=(--wait --timeout 5m)
+          # SCA-10741: the deployer may create the producer-pods Role but not patch it, and server-side apply always patches.
+          [[ "$RELEASE" != prod-omi-workerd ]] || values+=(--wait --timeout 5m --server-side=false)
           [[ -z "$RELEASE_VALUES" ]] || values+=(-f "$RELEASE_VALUES")
           helm upgrade --install "$RELEASE" "$CHART" --namespace "$NAMESPACE" \
             --set-string "chartSourceCommit=$CHART_SOURCE_COMMIT" \

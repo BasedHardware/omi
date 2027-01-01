@@ -497,6 +497,11 @@ def get_available_apps(uid: str, include_reviews: bool = False, *, enabled_only:
     Under the ``PUSHER_CREATOR_FILTER_FIRST`` kill switch the enabled filter runs before the creator
     deletion check, so a realtime frame checks only the creators of its enabled apps (SCA-3508).
     """
+    # A negative install lookup needs only Redis. Avoid loading catalogs or
+    # creator records on every realtime batch for a user without apps.
+    user_enabled: Set[str] = set(get_enabled_apps(uid))
+    if enabled_only and not user_enabled:
+        return []
     memory_cache = get_memory_cache()
 
     tester = is_tester(uid)
@@ -520,7 +525,6 @@ def get_available_apps(uid: str, include_reviews: bool = False, *, enabled_only:
     )
     tester_apps: List[Dict[str, Any]] = cast(List[Dict[str, Any]], user_slice.get('tester_apps', []))
 
-    user_enabled: Set[str] = set(get_enabled_apps(uid))
     public_approved_ids = {app.get('id') for app in public_approved_data if app.get('id')}
     combined_records = (
         [app for app in private_data if app.get('id') not in public_approved_ids]
@@ -1059,11 +1063,8 @@ async def _recent_conversations(uid: str) -> List[Dict[str, Any]]:
     """
     with ask_again_if_unread():
         rows = [row for row in await run_blocking(db_executor, get_conversations, uid, limit=10) if row.get('id')]
-        # The rule leaves a locked row to its caller, so it is asked about each one as if it were not.
-        asked = [{**row, 'is_locked': False} for row in rows]
-        cards = await run_blocking(db_executor, visible_cards, uid, asked, budget=read_budget())
-    locked = {row['id'] for row in rows if row.get('is_locked')}
-    return [{**card, 'is_locked': card['id'] in locked} for card in cards]
+        asked = [row for row in rows if not row.get('is_locked')]
+        return await run_blocking(db_executor, visible_cards, uid, asked, budget=read_budget())
 
 
 async def _persona_sources(
@@ -1086,14 +1087,14 @@ async def _persona_sources(
         return [m.dict() for m in universal_memories if m.visibility == 'public' and not m.is_locked], _NOTHING_SHARED
     unanswered_refresh = refresh and choice is None
     if unanswered_refresh:
-        memories = [m.dict() for m in universal_memories if m.visibility == 'public']
+        memories = [m.dict() for m in universal_memories if m.visibility == 'public' and not m.is_locked]
     else:
         memories = [m.dict() for m in universal_memories if not m.is_locked]
 
     # Get and condense recent conversations
     if recent is None:
         recent = await _recent_conversations(uid)
-    conversations = deserialize_conversations([c for c in recent if unanswered_refresh or not c['is_locked']])
+    conversations = deserialize_conversations([c for c in recent if not c.get('is_locked')])
     conversation_history = conversations_to_string(conversations)
     with track_usage(uid, Features.PERSONA):
         conversation_history = await run_blocking(llm_executor, condense_conversations, [conversation_history])

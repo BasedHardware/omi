@@ -119,7 +119,7 @@ def row(i, **changes):
 
 
 @pytest.fixture
-def endpoint(monkeypatch):
+def endpoint(monkeypatch, source_documents):
     state = SimpleNamespace(rows=[], ledger=[], status=200, uid='fixture')
     db = SimpleNamespace(
         collection=lambda _: SimpleNamespace(

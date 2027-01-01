@@ -7,7 +7,7 @@
 // ownership reducer lives in capture_coordinator.dart; this controller executes
 // (OWNERSHIP.md).
 import 'package:crypto/crypto.dart' show sha256;
-import 'package:omi/services/experiments/locked_park_v2.dart';
+import 'package:omi/services/experiments/locked_uplink_park_gate.dart';
 import 'package:omi/services/telemetry/capture_intervals.dart';
 import 'package:omi/services/telemetry/phone_resource_observations.dart';
 import 'package:omi/services/capture/capture_speaker_assignment.dart';
@@ -841,10 +841,8 @@ class CaptureController extends ChangeNotifier
     if (state == AppLifecycleState.paused) _lockedPark.appPaused();
     if (!_appSuspended) {
       _appSuspended = true;
-      if (LockedParkV2.enabled) {
-        _metrics.setAppActive(false);
-        if (_recordingDevice != null) _syncContinuityWatch();
-      }
+      _metrics.setAppActive(false);
+      if (_recordingDevice != null) _syncContinuityWatch();
       _syncCalendarGapTimer();
       _deferInProgressConversationRefresh();
     }
@@ -858,6 +856,7 @@ class CaptureController extends ChangeNotifier
       if (_recordingDevice != null) _syncContinuityWatch();
     }
     _lockedPark.appResumed();
+    LockedUplinkParkGate.refreshIfDue();
     _syncCalendarGapTimer();
     _resumeInProgressConversationRefresh();
     unawaited(_resumeSilenceLogged());
@@ -2245,7 +2244,7 @@ class CaptureController extends ChangeNotifier
     _localPreview.language = language;
 
     // A connect admitted in front can outlive the debounce while STT or preview flags load.
-    if (_fenceUplinkForSync() || (LockedParkV2.enabled && _lockedPark.holdsUplink())) return null;
+    if (_fenceUplinkForSync() || _lockedPark.holdsUplink()) return null;
     final socket = await openConversationSocket(
       codec: codec,
       sampleRate: sampleRate,

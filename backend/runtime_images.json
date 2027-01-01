@@ -555,6 +555,7 @@
         "backend/utils/pusher_audio_projection.py",
         "backend/utils/pusher_audio_window.py",
         "backend/utils/pusher_finalization.py",
+        "backend/utils/pusher_merge_writer.py",
         "backend/utils/pusher_playback_coordinator.py",
         "backend/utils/pusher_protocol.py",
         "backend/utils/pusher_receive_metrics.py",

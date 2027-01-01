@@ -6,6 +6,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/audiospans"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 // PlaybackRow applies the recording and claim checks in the same snapshot as the owner read.
@@ -56,13 +57,12 @@ func visibleAudio(tx docstore.TenantReadTx, row map[string]any, id string, trim 
 		return false, err
 	}
 	if !trim {
-		if spans, exists := row["deleted_spans"]; exists {
-			if list, ok := spans.([]any); !ok || len(list) > 0 {
-				return false, nil
-			}
+		cuts, valid := playback.RecordingCuts(row, "")
+		if !valid || len(cuts) > 0 {
+			return false, nil
 		}
 	}
-	if !trim && !truth(row["recording"]) {
+	if !trim && !truth(row["recording"]) && !truth(row["claims"]) {
 		return true, nil
 	}
 	return claimsVisible(tx, row, trim)

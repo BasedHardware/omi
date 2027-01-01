@@ -490,6 +490,7 @@ NOT_UNDER_USERS = frozenset(
         'quota',
         'receipts',
         'record_custody_recoveries',
+        'recording_purge_receipts',
         'reservations',
         'retry_accounts',
         'reviews',  # apps

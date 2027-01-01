@@ -3,10 +3,12 @@
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from datetime import datetime, timezone
+import json
 import os
 from unittest.mock import Mock
 from urllib.parse import urlparse
 from uuid import uuid4
+import zlib
 
 from fastapi import FastAPI
 from fastapi.routing import APIRoute
@@ -54,7 +56,10 @@ def harness(monkeypatch):
                     }
                 ],
             },
-            'transcript_segments': b'opaque transcript',
+            'transcript_segments': zlib.compress(
+                json.dumps([{'id': 'segment-1', 'text': 'Send budget', 'start': 0.0, 'end': 1.0}]).encode()
+            ),
+            'transcript_segments_compressed': True,
         }
     )
     for name in ('_dispatch_task_integration', '_sync_task_reminder'):

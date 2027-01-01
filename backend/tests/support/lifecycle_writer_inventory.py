@@ -1926,6 +1926,14 @@ FIELD_SITES = {
         ('scan_in_progress_conversations', 'status', "'in_progress'", ('finished_before', 'status')),
     ],
     'database/finalization_queue_age.py': [('_walk', 'status', 'status', ('status',))],
+    'database/merge_cleanup.py': [
+        (
+            'reserve',
+            'status',
+            "OWED; literal aliases=[('OWED', ('cleanup_owed',))]",
+            ('cleanup_reason', 'lease_epoch', 'phase', 'reconcile_after_at', 'status', 'updated_at'),
+        ),
+    ],
     'database/conversation_merge_jobs.py': [
         ('admit.commit', 'status', "'merging'", ('merge_job_id', 'status')),
         (

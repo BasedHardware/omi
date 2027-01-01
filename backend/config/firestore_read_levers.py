@@ -30,6 +30,8 @@ KNOWN_LEVERS = frozenset(
         'listen_credit_backoff',
         'subscription_cache',
         'deletion_marker_cache',
+        'disclosure_memo_shadow',
+        'disclosure_memo',
         'usage_month_cache',
         'usage_month_total',
         'request_read_dedupe',

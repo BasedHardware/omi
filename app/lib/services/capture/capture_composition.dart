@@ -51,6 +51,7 @@ import 'package:omi/utils/enums.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/experiments/capture_end_marker.dart';
+import 'package:omi/services/experiments/locked_uplink_park_gate.dart';
 import 'package:omi/services/experiments/mobile_batch_file_cap_gate.dart';
 import 'package:omi/services/experiments/mobile_batch_upload_hold_gate.dart';
 import 'package:omi/services/capture/capture_end.dart';
@@ -217,6 +218,8 @@ CaptureProvider composeProductionCaptureProvider({
   foregroundTime.start(initialLifecycle);
   if (initialLifecycle != null && initialLifecycle != AppLifecycleState.resumed) {
     provider.onAppLifecycleChanged(initialLifecycle);
+  } else {
+    LockedUplinkParkGate.refreshIfDue();
   }
   if (Platform.isIOS) {
     // Presentation failure must never stop capture.

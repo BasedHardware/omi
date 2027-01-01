@@ -5557,5 +5557,17 @@
     "batteryFirstChargeFullValue": "Uns 45–60 minuts",
     "batteryFirstChargeUnplugTip": "Mentre es carrega, la lectura pot romandre oculta fins que traieu l'Omi del carregador un moment.",
     "useLocationInChat": "Utilitza la ubicació al xat",
-    "useLocationInChatDesc": "Compartiu la vostra ubicació amb el xat d'Omi i la cerca web per obtenir respostes locals com el temps i llocs propers."
+    "useLocationInChatDesc": "Compartiu la vostra ubicació amb el xat d'Omi i la cerca web per obtenir respostes locals com el temps i llocs propers.",
+    "pairingTurnBluetoothOn": "Activar el Bluetooth",
+    "pairingAndroidBluetoothOff": "El Bluetooth està desactivat. Activeu-lo per trobar el vostre Omi.",
+    "pairingBluetoothWaiting": "L'Omi cercarà tan bon punt el Bluetooth estigui a punt.",
+    "pairingBluetoothUnavailable": "Comproveu la configuració del Bluetooth del telèfon i torneu-ho a provar.",
+    "pairingNearbyDevices": "Permet dispositius propers",
+    "pairingNearbyReason": "L'Omi necessita aquest permís per trobar el vostre dispositiu portàtil i connectar-s'hi.",
+    "pairingLocationReason": "Aquesta versió d'Android necessita accés a la ubicació per trobar el vostre Omi.",
+    "pairingNearbySettings": "A Configuració, toqueu Permisos i permeteu dispositius propers per a l'Omi.",
+    "pairingLocationSettings": "A Configuració, toqueu Permisos i permeteu la ubicació per a l'Omi mentre utilitzeu l'aplicació.",
+    "pairingBluetoothOffTitle": "Activa el Bluetooth",
+    "pairingBluetoothWaitingTitle": "Esperant el Bluetooth",
+    "pairingBluetoothUnavailableTitle": "Bluetooth no disponible"
 }

@@ -1,23 +1,36 @@
 """Manual merge versus active Listen writers. Only synthetic Firestore and storage clients."""
 
 import asyncio
+import logging
+import threading
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from google.api_core.exceptions import ServiceUnavailable
+from google.api_core.exceptions import InvalidArgument, ServiceUnavailable
+from google.cloud import firestore
 
 from config import listen_merge_drain
-from database import _client, conversation_tombstones, go_conversation_purge, raw_live_route_writes, raw_live_routes
+from database import (
+    _client,
+    conversation_tombstones,
+    go_conversation_purge,
+    raw_live_route_writes,
+    raw_live_routes,
+    record_audio,
+    sync_bridges,
+)
 from database import conversation_merge_jobs as jobs, listen_audio_writers as writers, recording_sessions
 from database.conversation_merge_policy import UploadPending
 from database.conversation_batch_purge_jobs import SESSION_AUDIO_COLLECTION
 from database.record_audio import fence_record_audio_removal
+from routers import pusher
 from routers.listen.conversations import _LifecyclePlan
 from tests.unit.fixtures.listen_merge import SOURCES, attempt as attempt
 from tests.unit.fixtures.listen_merge_drain import DATABASE, drain as drain, receipt
-from tests.unit.test_audio_durable_outbox import remote  # noqa: F401
+from tests.unit.test_audio_durable_outbox import Socket, _audio_frames, _window_harness, remote  # noqa: F401
 from tests.unit.test_listen_process_pending_shutdown import _CreateConversationController, _CreateConversationHost
 from tests.unit.test_live_audio_hold import (
     Account,
@@ -31,13 +44,31 @@ from tests.unit.test_live_audio_hold import (
     until,
 )  # noqa: F401
 from tests.unit.fixtures.listen_merge_routes import CID, UID, route, world as world
+from tests.unit.test_audio_custody_frames import frame
 from utils.executors import drain_background_tasks, start_background_task
-from utils.conversations import merge_conversations_job as coordinator
-from utils.other import live_audio_hold, storage
+from utils.conversations import merge_conversations, merge_conversations_job as coordinator, smart_merge
+from utils.pusher_merge_writer import PusherMergeWriter
+from utils.other import audio_outbox, live_audio_hold, storage
+from utils.sync import bridge
 from utils.other.live_audio_archive import LiveAudioArchive
 from utils.transcribe_decisions import ConversationLifecycleAction
 
 DEFAULT_RECEIPT = listen_merge_drain.RECEIPT
+
+
+def test_writer_start_warns_once_per_process_with_stored_identity(monkeypatch, caplog):
+    pids = iter((101, 101, 102, 102))
+    monkeypatch.setattr(writers, 'os', SimpleNamespace(getpid=lambda: next(pids)))
+    processes = set()
+    expected = []
+    with caplog.at_level(logging.INFO, logger=writers.logger.name):
+        for pid in (101, 102):
+            process = writers.initial('first')[writers.WRITERS]['first']
+            assert writers.initial('second')[writers.WRITERS]['second'] == process
+            processes.add(process)
+            expected.append((logging.WARNING, f'event=listen_audio_writer_started process={process} pid={pid}'))
+    assert len(processes) == 2
+    assert [(r.levelno, r.getMessage()) for r in caplog.records if r.name == writers.logger.name] == expected
 
 
 @pytest.fixture
@@ -56,7 +87,9 @@ def recording(world, monkeypatch, drain):
     monkeypatch.setattr(jobs, 'merged_away', lambda uid, cid: not conversations.document(cid).get().exists)
     monkeypatch.setattr(conversation_tombstones, 'db', db)
     monkeypatch.setattr(
-        conversation_tombstones, 'is_deleted', lambda uid, cid: ('users', uid, 'deleted_conversations', cid) in db.rows
+        conversation_tombstones,
+        'is_deleted',
+        lambda uid, cid, **_kw: ('users', uid, 'deleted_conversations', cid) in db.rows,
     )
     now = datetime.now(timezone.utc)
     for cid in SOURCES:
@@ -84,6 +117,211 @@ def recording(world, monkeypatch, drain):
 
     world.admit = admit
     return world
+
+
+@pytest.mark.parametrize('regional', [False, True])
+@pytest.mark.parametrize('smart', [False, True], ids=['sync-late', 'smart'])
+def test_manual_merge_waits_for_bridge_audio(recording, attempt, monkeypatch, drain, regional, smart):
+    drain({})
+    monkeypatch.setenv('AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT', '100' if regional else '0')
+    monkeypatch.setattr(sync_bridges, 'get_firestore_client', lambda: recording.db)
+    monkeypatch.setattr(merge_conversations, 'owner_storage_write_gate', storage.owner_storage_write_gate)
+    monkeypatch.setattr(merge_conversations.conversations_db, 'rebuild_playback_list', lambda *a, **kw: [])
+    monkeypatch.setattr(smart_merge, 'transfer_donor', lambda *a: None)
+    monkeypatch.setattr(smart_merge, 'retract_sync_bridge_source', lambda *a: None)
+
+    def read(uid, cid, **kwargs):
+        return recording.ref.parent.document(cid).get().to_dict()
+
+    monkeypatch.setattr(merge_conversations.conversations_db, 'get_conversation', read)
+    monkeypatch.setattr(merge_conversations.conversations_db, 'get_conversation_raw_snapshot', read)
+    recording.source.update(status='completed', private_cloud_sync_enabled=True, sync_merged_from=['settled', 'donor'])
+    donor = recording.ref.parent.document('donor')
+    # Late sync invalidates the old receipt. Smart merge has never issued one.
+    prior = {} if smart else dict(sync_bridge_cleaned_revision=2, sync_bridge_audio_target=CID)
+    donor.create(dict(id='donor', deleted=True, sync_merged_into=CID, sync_content_revision=2, **prior))
+    if smart:
+        recording.rows[donor.path]['smart_merge'] = dict(role='donor', survivor_id=CID)
+    # A second donor has already finished. Its receipt cannot stand in for the paused one.
+    recording.ref.parent.document('settled').create(
+        dict(
+            deleted=True,
+            sync_merged_into=CID,
+            sync_content_revision=1,
+            sync_bridge_cleaned_revision=1,
+            sync_bridge_audio_target=CID,
+        )
+    )
+    pcm = b'\x02\x00' * 16000
+    receipt = audio_outbox.commit_pcm_window(UID, pcm, 'donor', 1001.0, 16000, 'root', 0, [frame(pcm, 1001.0)])
+    bucket = recording.regional if regional else recording.private
+    assert receipt.bucket == bucket.name
+    original = b'\x01\x00' * 16000
+    audio_outbox.commit_pcm_window(UID, original, CID, 1000.0, 16000, 'root', 0, [frame(original, 1000.0)])
+    listing = merge_conversations.list_audio_chunks
+
+    def pause_after_listing(uid, cid, **kwargs):
+        chunks = listing(uid, cid, **kwargs)
+        if cid == 'donor':
+            assert chunks and donor.get().to_dict().get('sync_bridge_audio_target') is None
+            # Run the competing transaction after real donor discovery, before its first projection.
+            assert recording.admit() is None
+            assert all('merge_job_id' not in read(uid, source) for source in SOURCES)
+            assert bucket.blob(receipt.path).data
+        return chunks
+
+    with monkeypatch.context() as patch:
+        patch.setattr(merge_conversations, 'list_audio_chunks', pause_after_listing)
+        if smart:
+            smart_merge._cleanup_donor(UID, 'donor', donor.get().to_dict(), CID)
+        else:
+            assert bridge.finish_sync_bridges(UID, CID, audio_source_id='donor') == CID
+    assert donor.get().to_dict()['sync_bridge_audio_target'] == CID
+    recording.expected_pcm = original + pcm
+    job = jobs.admit(UID, SOURCES, False)
+    assert attempt(job) == 'merged'
+    if smart:
+        assert donor.get().to_dict()['smart_merge']['survivor_id'] == job['merge_target_id']
+
+
+def test_bridge_allows_repeat_merge_of_manual_go_redirect(recording):
+    recording.source['sync_batch_session_id'] = 'go'
+    job = recording.admit()
+    assert jobs.claim(job['job_id'])
+    recording.rows[(jobs.COLLECTION, job['job_id'])]['phase'] = 'source_cleanup'
+    target = job['merge_target_id']
+    recording.source['transcript_corrections_moved_to'] = target
+    survivor = recording.ref.parent.document(target)
+    survivor.create(dict(id=target, status='completed', merge_target_job_id=job['job_id']))
+    recording.ref.parent.document('third').create(dict(id='third', status='completed'))
+    go_conversation_purge.delete_document(
+        recording.db, recording.ref, UID, CID, target, merge_claim=jobs.CleanupClaim(job['job_id'], 1, target)
+    )
+    assert survivor.get().to_dict()['sync_merged_from'] == [CID]
+    assert 'sync_bridge_audio_target' not in recording.ref.get().to_dict()
+    recording.rows[survivor.path]['merge_target_job_id'] = 'foreign'
+    assert jobs.admit(UID, [target, 'third'], False) is None
+    recording.rows[survivor.path]['merge_target_job_id'] = job['job_id']
+    assert jobs.admit(UID, [target, 'third'], False)[jobs.MERGE_COPIES][target][CID]
+
+
+@pytest.mark.parametrize('regional', [False, True])
+@pytest.mark.parametrize('pause', ['survivor', 'donor'])
+def test_late_bridge_follows_manual_handoff_after_source_cleanup(recording, attempt, monkeypatch, regional, pause):
+    monkeypatch.setenv('AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT', '100' if regional else '0')
+    monkeypatch.setattr(sync_bridges, 'get_firestore_client', lambda: recording.db)
+    monkeypatch.setattr(merge_conversations, 'owner_storage_write_gate', storage.owner_storage_write_gate)
+    recording.source.update(private_cloud_sync_enabled=True, sync_merged_from=['donor'])
+    donor = recording.ref.parent.document('donor')
+    donor.create(
+        dict(
+            id='donor',
+            deleted=True,
+            sync_merged_into=CID,
+            sync_content_revision=2,
+            sync_bridge_cleaned_revision=2,
+            sync_bridge_audio_target=CID,
+        )
+    )
+    original = b'\x01\x00' * 16000
+    late = b'\x02\x00' * 16000
+    for cid, pcm, start in [(CID, original, 1000.0), ('donor', late, 1001.0)]:
+        audio_outbox.commit_pcm_window(UID, pcm, cid, start, 16000, 'root', 0, [frame(pcm, start)])
+    job = recording.admit()
+    target = job['merge_target_id']
+    read = bridge.read_metadata
+    paused = False
+    remove = merge_conversations._delete_conversation_and_related_data
+
+    def cleanup(uid, cid, **kwargs):
+        if cid == CID:
+            assert recording.ref.get().to_dict()['sync_merged_from'] == []
+            assert recording.ref.parent.document(target).get().to_dict()['sync_merged_from'] == ['donor']
+        remove(uid, cid, **kwargs)
+
+    def pause_after_read(db, uid, cid, **kwargs):
+        nonlocal paused
+        row = read(db, uid, cid, **kwargs)
+        if not paused and cid == (CID if pause == 'survivor' else 'donor'):
+            paused = True
+            assert attempt(job) == 'merged'
+            assert not recording.ref.get().exists
+        return row
+
+    monkeypatch.setattr(merge_conversations, '_delete_conversation_and_related_data', cleanup)
+    monkeypatch.setattr(bridge, 'read_metadata', pause_after_read)
+    monkeypatch.setattr(
+        merge_conversations.conversations_db,
+        'get_conversation_raw_snapshot',
+        lambda uid, cid, **kw: recording.ref.parent.document(cid).get().to_dict(),
+    )
+    assert bridge.finish_sync_bridges(UID, CID, audio_source_id='donor') == target
+    assert paused and donor.get().to_dict()['sync_bridge_audio_target'] == target
+    assert not sync_bridges.mark_sync_bridge_cleaned(UID, 'donor', 2, CID)
+    chunks = storage.list_audio_chunks(UID, target)
+    assert (
+        storage.download_audio_chunks_and_merge(
+            UID,
+            target,
+            [chunk['timestamp'] for chunk in chunks],
+            fill_gaps=False,
+            sample_rate=16000,
+            listed_chunks=chunks,
+        )
+        == original + late
+    )
+
+
+@pytest.mark.parametrize('change', [None, {'sync_bridge_cleaned_revision': 1}, {'sync_bridge_audio_target': CID}])
+def test_bridge_requires_current_copy_on_each_source(recording, change):
+    recording.rows[recording.ref.parent.document('other').path].update(
+        private_cloud_sync_enabled=True, sync_merged_from=['donor']
+    )
+    if change is not None:
+        recording.ref.parent.document('donor').create(
+            dict(
+                deleted=True,
+                sync_merged_into='other',
+                sync_content_revision=2,
+                sync_bridge_cleaned_revision=2,
+                sync_bridge_audio_target='other',
+            )
+            | change
+        )
+    assert recording.admit() is None
+
+
+def test_late_bridge_recopy_after_listing_rolls_back_merge(recording, attempt, monkeypatch):
+    recording.source.update(private_cloud_sync_enabled=True, sync_merged_from=['donor'])
+    recording.ref.parent.document('donor').create(
+        dict(
+            deleted=True,
+            sync_merged_into=CID,
+            sync_content_revision=2,
+            sync_bridge_cleaned_revision=2,
+            sync_bridge_audio_target=CID,
+        )
+    )
+    job = recording.admit()
+    completed = []
+
+    def recopy(uid, target):
+        assert CID in recording.listed
+        for destination in (None, CID):
+            assert sync_bridges.mark_sync_bridge_cleaned(uid, 'donor', 2, destination, firestore_client=recording.db)
+        completed.append(target)
+
+    monkeypatch.setattr(merge_conversations.lifecycle_service, 'complete', recopy)
+    monkeypatch.setattr(coordinator.legal_holds, 'destructive_operation_gate', lambda *a, **kw: nullcontext())
+    monkeypatch.setattr(
+        merge_conversations,
+        'cleanup_failed_merge_target',
+        lambda uid, target, *a, **kw: recording.rows.pop(recording.ref.parent.document(target).path),
+    )
+    assert attempt(job) == 'stopped'
+    assert completed == [job['merge_target_id']]
+    assert not recording.ref.parent.document(job['merge_target_id']).get().exists
+    assert all(recording.ref.parent.document(cid).get().to_dict()['status'] == 'completed' for cid in SOURCES)
 
 
 @pytest.mark.parametrize('fault', ['gate', 'private', 'regional', 'regional_old'])
@@ -154,8 +392,37 @@ def test_pending_writer_on_second_source_blocks_all_listing(recording, attempt):
 
 
 @pytest.mark.parametrize('v3_derived', [False, True])
-def test_pending_regional_route_on_second_source_blocks_all_listing_without_a_socket(recording, attempt, v3_derived):
-    recording.rows[recording.ref.parent.document('other').path]['v3_derived'] = v3_derived
+def test_pending_regional_route_on_second_source_blocks_all_listing_without_a_socket(
+    recording, attempt, monkeypatch, v3_derived
+):
+    other = recording.rows[recording.ref.parent.document('other').path]
+    other['v3_derived'] = v3_derived
+    if v3_derived:
+        from unittest.mock import MagicMock
+
+        from utils.conversations import media_disclosure
+
+        start = other['started_at']
+        end = start + timedelta(seconds=10)
+        for cid in SOURCES:
+            recording.rows[recording.ref.parent.document(cid).path]['finished_at'] = end
+        other['v3_recording_ids'] = ['rec-other']
+        other['transcript_segments'] = [{'id': 's1', 'start': 0.0, 'end': 1.0, 'text': 'Synthetic', 'is_user': True}]
+        rec = dict(
+            id='rec-other',
+            owner_uid=UID,
+            recording=True,
+            started_at=start,
+            finished_at=end,
+            claims=[{'conversation_id': 'other', 'start': start, 'end': end}],
+        )
+        recording.ref.parent.document('rec-other').create(rec)
+        monkeypatch.setattr(
+            media_disclosure,
+            '_load',
+            lambda client, user, ids, **limits: {rid: (dict(rec, updated_at=end), False) for rid in ids},
+        )
+        monkeypatch.setattr(media_disclosure, 'get_firestore_client', lambda: MagicMock())
     path = f'raw-live/{UID}/other/pack'
     raw_live_route_writes.reserve(UID, 'other', path, lambda: recording.regional.name)
     assert route(recording)['pending_for'] == 'other'
@@ -328,6 +595,17 @@ def test_legacy_recording_without_tokens_is_mergeable_in_both_stages(recording, 
         {'private': {}},
         {'regional': {'old': {'submitted': 2, 'terminal': 1}}},
         {'uploads_ref': ''},
+        {'serving': ['listen:only'], 'registered': ['listen:only']},
+        {'storage_drain_ref': ''},
+        {'last_exit_at': '2026-12-26T00:00:00Z'},
+        {'regional': receipt()['regional'] | {'scope': 'pending_for'}},
+        {'regional': receipt()['regional'] | {'complete': False}},
+        {'regional': receipt()['regional'] | {'explained': 0}},
+        {'regional': receipt()['regional'] | {'explained': True}},
+        {'private': receipt()['private'] | {'scope': 'all_private_raw_live'}},
+        {'private': receipt()['private'] | {'dispositions_ref': ''}},
+        {'private': receipt()['private'] | {'started_at': '2026-12-25T10:00:00Z'}},
+        {'private': receipt()['private'] | {'matched': 3}},
     ],
 )
 def test_incomplete_drain_keeps_registration_only(recording, drain, change):
@@ -440,7 +718,7 @@ def test_pending_route_alone_blocks_even_after_regional_rollback(recording, monk
 
 
 @pytest.mark.asyncio
-async def test_uncertain_resume_uses_new_recording_and_leaves_old_token(recording, monkeypatch):
+async def test_uncertain_resume_uses_new_recording_and_leaves_old_token(recording, monkeypatch, caplog):
     def ambiguous(uid, cid, token):
         recording.source.update(writers.initial(token))
         raise ServiceUnavailable('commit response lost')
@@ -448,6 +726,8 @@ async def test_uncertain_resume_uses_new_recording_and_leaves_old_token(recordin
     monkeypatch.setattr(writers, 'register', ambiguous)
     archive = LiveAudioArchive(host())
     assert not await archive.resume_writer(CID)
+    assert 'registration_uncertain type=ServiceUnavailable reason=unavailable document=none' in caplog.text
+    assert 'commit response lost' not in caplog.text
     archive.seed_writer(recording.rows[recording.ref.parent.document('other').path])
     await speak(archive, 0, 1, 'other')
     await archive.leave()
@@ -458,3 +738,154 @@ async def test_uncertain_resume_uses_new_recording_and_leaves_old_token(recordin
     assert jobs.claim(job['job_id'])
     with pytest.raises(UploadPending):
         jobs.renew(job['job_id'], 1, phase='target_started')
+
+
+@pytest.fixture
+def relay(recording, monkeypatch):
+    _window_harness(recording.private, monkeypatch, chunk_duration=0)
+    monkeypatch.setenv('PUSHER_RECORD_CLOSE_FAST_PATH_ENABLED', 'false')
+    monkeypatch.setattr(pusher, 'PusherMergeWriter', PusherMergeWriter)
+    monkeypatch.setattr(pusher, 'upload_audio_chunks_batch', lambda *a, **kw: [])
+    monkeypatch.setattr(pusher.PusherAudioProjection, 'refresh', lambda *a, **kw: None)
+    socket = Socket(_audio_frames(CID, [b'\x01\x00' * 16000]))
+    return socket
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('regional', [False, True])
+async def test_pusher_merge_waits_before_reservation_then_copies_settled_audio(
+    recording, relay, attempt, monkeypatch, regional
+):
+    monkeypatch.setenv('AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT', '100' if regional else '0')
+    entered, release = threading.Event(), threading.Event()
+    commit = pusher.commit_pcm_window
+
+    def pending(*args, **kwargs):
+        entered.set()
+        assert release.wait(5)
+        return commit(*args, **kwargs)
+
+    monkeypatch.setattr(pusher, 'commit_pcm_window', pending)
+    task = asyncio.create_task(pusher._websocket_util_trigger(relay, UID, 16000, audio_timeline=2, audio_custody=1))
+    try:
+        await until(entered.is_set)
+        assert recording.source[writers.WRITERS]
+        assert not recording.private.blobs and not recording.regional.blobs
+        assert not any('raw_live_routes' in key for key in recording.rows)
+        job = recording.admit()
+        assert attempt(job) == 'wait'
+    finally:
+        release.set()
+        await asyncio.wait_for(task, 5)
+    assert len(relay.sent) == 2 and not recording.source[writers.WRITERS]
+    expected = recording.regional if regional else recording.private
+    assert route(recording)['bucket'] == expected.name
+    assert expected.list_blobs(f'raw-live/{UID}/{CID}/')
+    recording.expected_pcm = b'\x01\x00' * 16000
+    assert attempt(job) == 'merged'
+
+
+@pytest.mark.asyncio
+async def test_pusher_cannot_attach_to_claimed_source(recording, relay):
+    recording.admit()
+    await pusher._websocket_util_trigger(relay, UID, 16000, audio_custody=1)
+    assert relay.close_code == 1011 and not relay.sent
+    record_audio.seal_record_audio.assert_not_called()
+    assert not recording.private.blobs and not recording.regional.blobs
+
+
+@pytest.mark.asyncio
+async def test_pusher_ambiguous_dispatch_keeps_token(recording, relay, attempt, monkeypatch):
+    def uncertain(*args, **kwargs):
+        raise ServiceUnavailable('lost reply')
+
+    monkeypatch.setattr(pusher, 'commit_pcm_window', uncertain)
+    await pusher._websocket_util_trigger(relay, UID, 16000, audio_custody=1)
+    assert not relay.sent and recording.source[writers.WRITERS]
+    assert attempt(recording.admit()) == 'wait'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('regional', [False, True])
+async def test_listen_revision_changed_after_copy_requires_new_admission(
+    recording, attempt, monkeypatch, stalled, regional
+):
+    monkeypatch.setenv('AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT', '100' if regional else '0')
+    archive = LiveAudioArchive(host())
+    assert await archive.resume_writer(CID)
+    await speak(archive, 0, 1, CID)
+    try:
+        archive.hand_over()
+        await until(lambda: stalled.running == 1)
+        assert not recording.private.blobs and not recording.regional.blobs
+        job = recording.admit()
+        assert attempt(job) == 'wait'
+    finally:
+        stalled.release.set()
+        await until(lambda: not recording.source[writers.WRITERS])
+    assert route(recording)['bucket'] == (recording.regional if regional else recording.private).name
+
+    def change_revision(uid, target):
+        assert storage.list_audio_chunks(uid, target)
+        recording.source[writers.REVISION] += 1
+
+    with monkeypatch.context() as patch:
+        patch.setattr(merge_conversations.lifecycle_service, 'complete', change_revision)
+        patch.setattr(coordinator.legal_holds, 'destructive_operation_gate', lambda *a, **kw: nullcontext())
+        patch.setattr(
+            merge_conversations,
+            'cleanup_failed_merge_target',
+            lambda uid, target, *a, **kw: recording.rows.pop(recording.ref.parent.document(target).path),
+        )
+        assert attempt(job) == 'stopped'
+    assert recording.source[writers.REVISION] > job[writers.REVISIONS][CID]
+    assert all(recording.ref.parent.document(cid).get().to_dict()['status'] == 'completed' for cid in SOURCES)
+    # StrictFirestore stores DELETE_FIELD literally. Apply the verified rollback patch.
+    for cid in SOURCES:
+        assert recording.rows[recording.ref.parent.document(cid).path].pop('merge_job_id') is firestore.DELETE_FIELD
+    recording.expected_pcm = b'\x01\x00' * 16000
+    fresh = jobs.admit(UID, SOURCES, False)
+    assert attempt(fresh) == 'merged'
+
+
+def test_writer_restarts_only_expired_transactions(recording, monkeypatch):
+    factory = recording.db.transaction
+    attempts = []
+
+    def expire_once():
+        tx = factory()
+        attempts.append(tx)
+        if len(attempts) in (1, 3):
+
+            def expired(*args, **kwargs):
+                raise InvalidArgument('The referenced transaction has expired or is no longer valid')
+
+            tx._begin = expired
+        return tx
+
+    monkeypatch.setattr(recording.db, 'transaction', expire_once)
+    assert writers.register(UID, CID, 't')
+    writers.settle(UID, CID, 't')
+    assert len(attempts) == 4 and not recording.source[writers.WRITERS]
+    assert recording.source[writers.REVISION] == 1
+
+    def invalid():
+        attempts.append(None)
+        raise InvalidArgument('invalid document')
+
+    monkeypatch.setattr(recording.db, 'transaction', invalid)
+    with pytest.raises(InvalidArgument, match='invalid document'):
+        writers.register(UID, CID, 'another')
+    assert len(attempts) == 5
+
+
+@pytest.mark.asyncio
+async def test_pusher_switch_settles_old_binding_without_clearing_listen(recording, relay):
+    recording.source.update(writers.initial('listen'))
+    relay.frames.extend(_audio_frames('other', [b'\x01\x00' * 16000]))
+    await pusher._websocket_util_trigger(relay, UID, 16000, audio_timeline=2, audio_custody=1)
+    assert len(relay.sent) == 3
+    assert list(recording.source[writers.WRITERS]) == ['listen']
+    assert recording.source[writers.REVISION] == 2
+    other = recording.ref.parent.document('other').get().to_dict()
+    assert other[writers.REVISION] == 1 and not other[writers.WRITERS]

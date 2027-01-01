@@ -331,6 +331,13 @@ async def _frames(
         ):
             yield 'error: {"detail":"Summary unavailable; poll conversation detail"}\n\n'
             return
+        from database import conversation_markers
+
+        if await run_blocking(
+            db_executor, conversation_markers.deleted_ids, uid, [cid], client=store.get_firestore_client()
+        ):
+            yield 'error: {"detail":"Conversation not found"}\n\n'
+            return
         card = await run_blocking(db_executor, media_disclosure.admit_text, uid, cid, row)
         # run_blocking is awaited by a tracked task and never holds a DB worker
         # while waiting on a model. Request cancellation cannot authorize a write.

@@ -57,7 +57,7 @@ from models.chat import Message
 from models.conversation import Conversation
 from models.transcript_segment import transcript_segment_for_client
 from models.conversation_enums import ConversationSource
-from utils.conversations import history_gate
+from utils.conversations import history_gate, search_disclosure
 from utils.conversations.factory import deserialize_conversations
 from utils.conversations.outgoing import as_sent
 from utils.conversations.render import conversations_to_string
@@ -550,14 +550,13 @@ async def trigger_realtime_integrations(
     source: str | None = None,
     *,
     client_kind: ClientKind = 'unknown',
+    live_check=None,
     ownership=None,
 ):
     logger.debug(f"trigger_realtime_integrations {uid}")
     """REALTIME STREAMING"""
     if ownership is not None:
         await ownership.check()
-    elif await run_blocking(db_executor, account_deletion_blocks_user_work, uid):
-        return {}
     return await _async_trigger_realtime_integrations(
         uid,
         segments,
@@ -565,6 +564,7 @@ async def trigger_realtime_integrations(
         source=source,
         client_kind=bounded_client_kind(client_kind),
         ownership=ownership,
+        live_check=live_check,
     )
 
 
@@ -588,7 +588,7 @@ def _retrieve_contextual_memories(uid: str, user_context):
             return []
         conversation_ids = keyword_search_conversation_ids(uid=uid, query=question, limit=5)
         convos = conversations_db.get_conversations_by_id(uid, conversation_ids) if conversation_ids else []
-        return [c for c in history_gate.apply(uid, convos) if not c.get('is_locked')]
+        return search_disclosure.cards(uid, [c for c in history_gate.apply(uid, convos) if not c.get('is_locked')])
     with generated_compute_scope(uid):
         vector = generate_embedding(question) if isinstance(question, str) and question else [0] * 3072
     logger.info(f"query_vectors vector: {vector[:5]}")
@@ -611,7 +611,7 @@ def _retrieve_contextual_memories(uid: str, user_context):
         dates=filter_list('dates'),
     )
     convos = conversations_db.get_conversations_by_id(uid, memories_id)
-    return [c for c in history_gate.apply(uid, convos) if not c.get('is_locked')]
+    return search_disclosure.cards(uid, [c for c in history_gate.apply(uid, convos) if not c.get('is_locked')])
 
 
 def _hit_proactive_notification_rate_limits(uid: str, app: App):
@@ -774,7 +774,9 @@ def _process_proactive_notification(uid: str, app: App, data, ownership=None):
         # from here, so an unguarded build silently dropped the proactive notification every run
         # until the bad row aged out of the last-10 window. deserialize_many_safe (#8882) is the
         # shared safe-deserialize path for exactly this class.
-        chat_messages = list(reversed(Message.deserialize_many_safe(get_app_messages(uid, app.id, limit=10))))
+        chat_messages = list(
+            reversed(Message.deserialize_many_safe(get_app_messages(uid, app.id, limit=10, for_model=True)))
+        )
 
     # Build prompt with substitutions
     for param in filter_scopes:
@@ -944,6 +946,7 @@ async def _async_trigger_realtime_integrations(
     source: str | None = None,
     *,
     client_kind: ClientKind = 'unknown',
+    live_check=None,
     ownership=None,
 ) -> dict:
     if ownership is not None:
@@ -951,6 +954,11 @@ async def _async_trigger_realtime_integrations(
     apps: List[App] = await run_blocking(db_executor, get_available_apps, uid, enabled_only=True)
     filtered_apps = [app for app in apps if app.triggers_realtime() and app.enabled]
     if not filtered_apps:
+        return {}
+
+    if ownership is None and await run_blocking(db_executor, account_deletion_blocks_user_work, uid):
+        return {}
+    if live_check is not None and not await live_check():
         return {}
 
     results = {}

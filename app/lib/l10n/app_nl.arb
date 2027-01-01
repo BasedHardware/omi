@@ -5557,5 +5557,17 @@
     "batteryFirstChargeFullValue": "Ongeveer 45–60 minuten",
     "batteryFirstChargeUnplugTip": "Tijdens het opladen kan de meting verborgen blijven totdat je Omi kort van de lader haalt.",
     "useLocationInChat": "Locatie gebruiken in chat",
-    "useLocationInChatDesc": "Deel je locatie met de chat van Omi en zoeken op internet voor lokale antwoorden zoals weer en plekken in de buurt."
+    "useLocationInChatDesc": "Deel je locatie met de chat van Omi en zoeken op internet voor lokale antwoorden zoals weer en plekken in de buurt.",
+    "pairingTurnBluetoothOn": "Bluetooth inschakelen",
+    "pairingAndroidBluetoothOff": "Bluetooth is uitgeschakeld. Schakel het in om je Omi te vinden.",
+    "pairingBluetoothWaiting": "Omi gaat zoeken zodra Bluetooth klaar is.",
+    "pairingBluetoothUnavailable": "Controleer de Bluetooth-instellingen van je telefoon en probeer het opnieuw.",
+    "pairingNearbyDevices": "Apparaten in de buurt toestaan",
+    "pairingNearbyReason": "Omi heeft deze toestemming nodig om je draagbare apparaat te vinden en er verbinding mee te maken.",
+    "pairingLocationReason": "Deze versie van Android heeft locatietoegang nodig om je Omi te vinden.",
+    "pairingNearbySettings": "Tik in Instellingen op Machtigingen en sta Apparaten in de buurt toe voor Omi.",
+    "pairingLocationSettings": "Tik in Instellingen op Machtigingen en sta Locatie voor Omi toe terwijl je de app gebruikt.",
+    "pairingBluetoothOffTitle": "Bluetooth inschakelen",
+    "pairingBluetoothWaitingTitle": "Wachten op Bluetooth",
+    "pairingBluetoothUnavailableTitle": "Bluetooth niet beschikbaar"
 }

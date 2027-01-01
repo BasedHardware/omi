@@ -18710,4 +18710,44 @@ class AppLocalizationsLv extends AppLocalizations {
   @override
   String get useLocationInChatDesc =>
       'Kopīgojiet savu atrašanās vietu ar Omi tērzēšanu un tīmekļa meklēšanu, lai iegūtu vietējas atbildes, piemēram, par laikapstākļiem un tuvumā esošām vietām.';
+
+  @override
+  String get pairingTurnBluetoothOn => 'Ieslēgt Bluetooth';
+
+  @override
+  String get pairingAndroidBluetoothOff => 'Bluetooth ir izslēgts. Ieslēdziet to, lai atrastu savu Omi.';
+
+  @override
+  String get pairingBluetoothWaiting => 'Omi sāks meklēt, tiklīdz Bluetooth būs gatavs.';
+
+  @override
+  String get pairingBluetoothUnavailable => 'Pārbaudiet tālruņa Bluetooth iestatījumus un mēģiniet vēlreiz.';
+
+  @override
+  String get pairingNearbyDevices => 'Atļaut tuvumā esošās ierīces';
+
+  @override
+  String get pairingNearbyReason =>
+      'Šī atļauja ir nepieciešama, lai Omi varētu atrast jūsu valkājamo ierīci un izveidot savienojumu ar to.';
+
+  @override
+  String get pairingLocationReason =>
+      'Šai Android versijai, lai atrastu jūsu Omi, ir nepieciešama piekļuve atrašanās vietai.';
+
+  @override
+  String get pairingNearbySettings =>
+      'Iestatījumos pieskarieties „Atļaujas“ un atļaujiet Omi izmantot tuvumā esošās ierīces.';
+
+  @override
+  String get pairingLocationSettings =>
+      'Iestatījumos pieskarieties „Atļaujas“ un atļaujiet Omi izmantot atrašanās vietu, kamēr lietojat lietotni.';
+
+  @override
+  String get pairingBluetoothOffTitle => 'Ieslēdziet Bluetooth';
+
+  @override
+  String get pairingBluetoothWaitingTitle => 'Gaida Bluetooth';
+
+  @override
+  String get pairingBluetoothUnavailableTitle => 'Bluetooth nav pieejams';
 }

@@ -57,6 +57,13 @@ alertmanager:
 
 grafana:
   enabled: true
+  # Disable the 24 bundled kube-prometheus-stack dashboards (AIX, MacOS, GKE-inapplicable etcd,
+  # generic mixins) so Grafana General stays clean for custom operational dashboards.
+  # defaultRules recording rules remain enabled above.
+  defaultDashboardsEnabled: false
+  podAnnotations:
+    # Recreate the sidecar volume after removal of the bundled dashboard ConfigMaps.
+    omi-rollout: sca-11888-dashboard-files
   # Canvas raw SVG field icons require 13.x; match the board owner's tested host.
   image:
     tag: 13.1.3

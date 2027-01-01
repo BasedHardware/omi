@@ -14,8 +14,9 @@ end or change eligibility. The period start cannot establish expiry because
 an annual subscription may have started months ago.
 
 Named and full enrollment apply to Listen, sync and batch funding. Percentage
-enrollment applies to phone-first sync, which passes the renewal decision
-directly to batch. The existing flag and rollout settings are unchanged.
+enrollment gates phone-first sync. Go uses the funded claim. Python batch
+[rechecks renewal at Basic exhaustion](2026-12-31-batch-renewal-grace.md).
+The existing flag and rollout settings are unchanged.
 Sync now asks older clients to retry a definitive 429 after four hours so
 upgrades can take effect sooner.
 

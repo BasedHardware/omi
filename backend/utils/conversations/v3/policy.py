@@ -34,6 +34,10 @@ NAME_EXCLUSIONS = (
     'home_content_invalidated',
     'v3_audio_erased',
     'v3_recording_text_erased',
+    'v3_text_erased',
+    'v3_audio_purge_pending',
+    'deleted_spans',
+    'send_blocked_spans',
     'v3_silent_recovery',
 )
 NAME_SOURCE_FIELDS = [
@@ -556,3 +560,20 @@ def awaiting_end_transcript(row):
 def processing_due(row, now):
     retry_at = row.get('v3_process_retry_after')
     return not isinstance(retry_at, datetime) or retry_at <= now
+
+
+def outline_withheld(row):
+    return is_pre_pairing_quarantined(row) or any(
+        row.get(k)
+        for k in (
+            'deleted',
+            'is_locked',
+            'v3_audio_erased',
+            'v3_audio_purge_pending',
+            'v3_recording_text_erased',
+            'v3_text_erased',
+            'is_deleted',
+            OWNER_DELETED,
+            '_v3_unreadable',
+        )
+    )
