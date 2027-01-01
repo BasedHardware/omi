@@ -6,7 +6,7 @@ import re
 # standalone spoken characters so CTC forced alignment does not drop them.
 _CHARACTER = r'[\u3040-\u309f\u30a1-\u30fa\u30fc-\u30ff\u3400-\u9fff\uf900-\ufaff\uff66-\uff9f\U00020000-\U000323af]'
 _OPEN = r'[\(\[\{\（\「\『\【\《\〈\“\‘]'
-_CLOSE = r'[。、！？；：，,.!?・·\)\]\}\）\」\』\】\》\〉\”\’—…]'
+_CLOSE = r'[。、！？；：，,.!?゠・·\)\]\}\）\」\』\】\》\〉\”\’—…]'
 _TOKEN = rf'({_OPEN}*{_CHARACTER}{_CLOSE}*)'
 _ALIGN = re.compile(_TOKEN)
 # Keep these boundaries in sync with backend-go/internal/batch/rules/assign_join.go.
