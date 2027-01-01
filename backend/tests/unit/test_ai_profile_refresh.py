@@ -453,6 +453,7 @@ def test_collect_sources_formats_lines_and_survives_a_failed_source(monkeypatch)
                 'finished_at': NOW - timedelta(days=7),
                 'updated_at': NOW,
                 'sync_content_revision': 2,
+                'transcript_segments': [],
                 'structured': {'title': 'Standup', 'overview': 'Planned the week'},
             },
             {'structured': {}},
@@ -519,7 +520,12 @@ def test_scheduled_profile_revalidates_trigger_and_actual_inputs(wired, monkeypa
         {
             user: {'ai_user_profile': {}},
             trigger: {'sync_content_revision': 3},
-            sampled: {'sync_content_revision': 2, 'structured': {'title': 'Fixture'}, 'updated_at': NOW},
+            sampled: {
+                'sync_content_revision': 2,
+                'transcript_segments': [],
+                'structured': {'title': 'Fixture'},
+                'updated_at': NOW,
+            },
         }
     )
     original_get = StrictFirestoreDocument.get

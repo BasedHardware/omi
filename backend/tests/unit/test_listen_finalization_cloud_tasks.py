@@ -2453,6 +2453,11 @@ def capture(monkeypatch):
     monkeypatch.setattr(pc.funded_processing, 'enabled', lambda *_: False)
     monkeypatch.setattr(pc.lifecycle_service, 'persist_processed_conversation', persist)
     monkeypatch.setattr(pc.conversations_db, 'get_conversation', lambda *a, **kw: deepcopy(store.rows[_CAPTURE_ROW]))
+    monkeypatch.setattr(
+        pc.search_disclosure.conversations,
+        'get_conversation_raw_snapshot',
+        lambda *a, **kw: deepcopy(store.rows[_CAPTURE_ROW]),
+    )
     monkeypatch.setattr(pc.conversations_db, 'update_conversation', MagicMock())
     for name in (
         'trigger_conversation_apps',

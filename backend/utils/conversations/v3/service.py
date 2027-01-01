@@ -375,6 +375,7 @@ async def _derive_outline(
 ):
     keyed = {'key': key} if key != 'builder' else {}
     source_ids = tuple(dict.fromkeys(line['conversation_id'] for line in group.get('lines', ())))
+    ranges = {'expected_ranges': group['_ranges']} if group.get('_ranges') else {}
     background_attempt = False
 
     def record_attempt(route):
@@ -390,7 +391,7 @@ async def _derive_outline(
             return 0
         await end_priority.before_model_call(end_watch)
         background_attempt = await run_blocking(
-            db_executor, store.outline_attempt, uid, token, fingerprint, source_ids, preemptible=True
+            db_executor, store.outline_attempt, uid, token, fingerprint, source_ids, preemptible=True, **ranges
         )
         if not background_attempt:
             return 0
@@ -418,7 +419,7 @@ async def _derive_outline(
                     report['outline_cache_hits'] = report.get('outline_cache_hits', 0) + 1
                     return repeated, {'replay_only': True}
         # The preference only goes to a new call. Existing outlines and replay keys stay valid.
-        if ownership and group.get('lines'):
+        if ownership and group.get('lines') and not group.get('_restricted'):
             owner = ownership.owner_of(group['lines'][0])
             title = (owner.get('structured') or {}).get('title') if owner else None
             if title and owner.get(policy.LIVE_TITLE_STATE) == 'published' and policy.live_title_candidate(owner):
@@ -445,7 +446,9 @@ async def _derive_outline(
                 route = 'claim_refused'
         if content is None:
             await end_priority.before_model_call(end_watch)
-            if not await run_blocking(db_executor, store.outline_attempt, uid, token, fingerprint, source_ids, **keyed):
+            if not await run_blocking(
+                db_executor, store.outline_attempt, uid, token, fingerprint, source_ids, **keyed, **ranges
+            ):
                 return [{**entry, '_outline_failed': True} for entry in outline.fallback(group)], {}
             record_attempt(route)
             content = await leased_work(uid, key, token, llm_executor, models.outline, uid, messages)
@@ -924,7 +927,7 @@ async def _outlines_by_lines(
             evidence.visited(False)
             continue
         messages = outline.messages(group, tz, cohesion=cohesion, silence_gap=silence_gap)
-        previous = outlines[-1][-1] if outlines and not group.get('_restricted') else None
+        previous = outline.preceding(groups, outlines, group)
         preceding = (
             [('human', 'Preceding conversation: ' + previous['title'] + '\n' + previous['line'])] if previous else []
         )
@@ -966,7 +969,7 @@ async def _outlines_by_lines(
             pass_budget.admit_expensive_work(models.OUTLINE_DEADLINE_SECONDS)
             if sources is None:
                 sources = await run_blocking(db_executor, context.outline_sources, uid, groups)
-            titles = [entry['title'] for entries in outlines for entry in entries]
+            titles = outline.earlier_titles(groups, outlines)
             messages = [*messages, ('human', context.outline_block(group, sources, titles)), *preceding]
             short = planner.word_count(group['lines']) < MIN_TASK_WORDS
             with margin_attribution.observe(input_size='short_transcript' if short else 'other_transcript'):
@@ -1033,6 +1036,7 @@ async def _outlines_by_lines(
     partial = preserve_open_cache or _keeps_unselected_outlines(custom_timing, on_open, unlocked_page)
     if partial or not derive:
         cache = outline.with_unvisited(cached, cache, scoped_preview_keys | consumed_previews, every=partial)
+    outline.separate_restricted(groups, outlines)
     return outlines, outline_replay.retain(prior_rows, cache) if replay else cache
 
 
@@ -1132,7 +1136,7 @@ async def _reconcile_outlines(
             evidence.visited(False)
             continue
         messages = outline.messages(group, tz, cohesion=cohesion, silence_gap=silence_gap)
-        previous = outlines[-1][-1] if outlines and not group.get('_restricted') else None
+        previous = outline.preceding(groups, outlines, group)
         # Resume evidence is part of the cache key too.
         preceding = (
             [('human', 'Preceding conversation: ' + previous['title'] + '\n' + previous['line'])] if previous else []
@@ -1144,7 +1148,7 @@ async def _reconcile_outlines(
         if hit is None and not (every_row_keyed and not (group['outline_ready'] or on_open or preview_key)):
             if sources is None:
                 sources = await run_blocking(db_executor, context.outline_sources, uid, groups)
-            titles = [entry['title'] for entries in outlines for entry in entries]
+            titles = outline.earlier_titles(groups, outlines)
             messages = [*messages, ('human', context.outline_block(group, sources, titles)), *preceding]
             fingerprint = context.cache_key(group, messages)
             hit = saved.get(fingerprint)
@@ -1220,6 +1224,7 @@ async def _reconcile_outlines(
     partial = preserve_open_cache or _keeps_unselected_outlines(custom_timing, on_open, unlocked_page)
     if partial or keep_stored:
         cache = outline.with_unvisited(cached, cache, scoped_preview_keys | consumed_previews, every=partial)
+    outline.separate_restricted(groups, outlines)
     return outlines, cache
 
 
@@ -1981,7 +1986,10 @@ async def _select_outline_groups(groups, recordings, eligible, existing, convers
     for group in groups:
         if any(historical_tier.is_historical(recordings.get(line['conversation_id'])) for line in group['lines']):
             group['_v3_historical'] = True
-    if any(recording_intervals.has_sync(r) or recording_intervals.cut_windows(r) for r in eligible):
+    if any(
+        policy.outline_withheld(r) or recording_intervals.has_sync(r) or recording_intervals.shows_deletion(r)
+        for r in eligible
+    ):
         return await run_blocking(
             db_executor, outline.selected_groups, groups, recordings, copies, existing, existing.get(conversation_id)
         )

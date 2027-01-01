@@ -633,3 +633,19 @@ def test_deletion_while_queued_prevents_the_first_question(written):
     written.rows[MARKER] = {}
     written.run()
     assert not written.asked and not written.log
+
+
+@pytest.mark.parametrize('when', ['before', 'during', 'merged'])
+def test_withdrawal_prevents_spoken_dates_and_delivery(delivery, when):
+    def withdraw():
+        delivery.rows[SOURCE]['v3_text_erased'] = True
+        return json.dumps({'due': [ANSWER]})
+
+    if when == 'during':
+        delivery.answer = withdraw
+    else:
+        withdraw()
+    rows = delivery.saved(task())
+    refresh._deliver('u', 'c', rows, START, conversation(), ask_dates=when != 'merged')
+    assert len(delivery.asked) == int(when == 'during')
+    assert not delivery.log

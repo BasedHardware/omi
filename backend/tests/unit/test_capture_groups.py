@@ -476,7 +476,12 @@ def test_stale_members_are_pruned_when_the_group_is_touched_again(store, gone):
         del store.rows[path('long')]
     else:
         store.rows[path('long')]['capture_group'] = None
-    assert groups_db.join_capture_group(UID, 'frag1', 'desktop', evidence()) == group_id
+    assert (
+        groups_db.join_capture_group(
+            UID, 'frag1', 'desktop', evidence(), join_guard=lambda live, *_: set(live) == {'frag1', 'desktop'}
+        )
+        == group_id
+    )
     record = store.rows[path('desktop')]['capture_group']
     assert {m['id'] for m in record['members']} == {'frag1', 'desktop'}
     assert record['primary_id'] == 'desktop' and record['revision'] == 3

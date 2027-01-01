@@ -320,7 +320,9 @@ def gather(
             if not memories:
                 memories = _list_memories(uid, budget)
             budget.check()
-            block = relevant_memories(members, memories, uid=uid)
+            from utils.conversations import generation_disclosure
+
+            block = relevant_memories(members, generation_disclosure.sourced(uid, memories, budget=budget), uid=uid)
             budget.check()
             return render(), block
         except Exception:

@@ -139,7 +139,7 @@ def test_demand_enrichment_extracts_memories_inside_a_memory_flex_scope(monkeypa
 
     monkeypatch.delenv('LLM_GATEWAY_BACKGROUND_FLEX_RETRY', raising=False)
     finished = datetime.now(timezone.utc)
-    row = {'status': 'completed', 'finished_at': finished}
+    row = {'id': 'c', 'status': 'completed', 'finished_at': finished}
     seen = []
     monkeypatch.setattr(lazy_enrichment, 'read_product_conversation', lambda *a: row)
     monkeypatch.setattr(lazy_enrichment, 'python_owns_finalization', lambda row: True)

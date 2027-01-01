@@ -47,6 +47,7 @@ class Sources(dict):
         self.budget = budget
         self.records = {}
         self.incomplete = False
+        self.unreadable_windows = []
         self.retryable = False
 
     def record(self, cid):
@@ -176,11 +177,11 @@ def overlaps_any(row, sources):
         return True
 
 
-def probe(uid, field, timeout, *, client=None):
+def probe(uid, field, timeout, *, client=None, limit=65):
     client = client if client is not None else get_firestore_client()
     coll = client.collection('users').document(uid).collection('conversations')
     query = coll.where(filter=FieldFilter(field, '!=', []))
-    return list(query.select(_MASK).limit(65).stream(timeout=timeout, retry=None))
+    return list(query.select(_MASK).limit(limit).stream(timeout=timeout, retry=None))
 
 
 def _filter_markers(client, loaded, near, intersecting):
@@ -241,7 +242,8 @@ def evidence(
     versions=None,
     transaction=None,
     prefetched=None,
-    search_cards=False
+    search_cards=False,
+    isolate_windows=False,
 ):
     """Incomplete sources still prove what they hold. Two separate queries include documents that lack the other field."""
     # Search summaries can predate sync hints. Only a current negative hint rules out copies without lines.
@@ -356,10 +358,24 @@ def evidence(
                 if not hits:
                     continue
             except (ValueError, OverflowError):
+                # A malformed interval cannot release speech, but a reliable recording clock
+                # still bounds the affected cards. Keep transaction evidence conservative.
+                if versions is None and transaction is None and raw.get('recording') is True:
+                    left, right = instant(raw.get('started_at')), instant(raw.get('finished_at'))
+                    if left < right:
+                        if any(left < end and right > start for start, end in windows):
+                            if isolate_windows:
+                                loaded.unreadable_windows.append((left, right))
+                            else:
+                                loaded.incomplete = True
+                        continue
                 loaded.incomplete = True
                 continue
             if raw.get('owner_uid', uid) != uid or raw.get('data_protection_level') == 'private':
-                loaded.incomplete = True
+                if isolate_windows:
+                    loaded.unreadable_windows.extend(cuts)
+                else:
+                    loaded.incomplete = True
                 continue
             if versions is not None:
                 if any(
@@ -439,7 +455,10 @@ def evidence(
                     ValueError,
                     OverflowError,
                 ):
-                    loaded.incomplete = True
+                    if isolate_windows and versions is None and transaction is None:
+                        loaded.unreadable_windows.extend(cut_windows(near[doc.id].to_dict()))
+                    else:
+                        loaded.incomplete = True
                 else:
                     if lines:
                         loaded[doc.id] = source
@@ -461,8 +480,28 @@ def evidence(
         return loaded
 
 
+def for_row(sources, row):
+    """Isolate unreadable recordings without repeating the page's probes for every card."""
+    windows = getattr(sources, 'unreadable_windows', ())
+    if not windows:
+        return sources
+    try:
+        start, end = _row_window(row)
+        if any(left < end and right > start for left, right in windows):
+            return sources
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return sources
+    from copy import copy
+
+    subset = copy(sources)
+    subset.unreadable_windows = []
+    return subset
+
+
 def unavailable(sources):
-    return can_retry(sources) or getattr(sources, 'incomplete', False)
+    return (
+        can_retry(sources) or getattr(sources, 'incomplete', False) or bool(getattr(sources, 'unreadable_windows', ()))
+    )
 
 
 def can_retry(sources):

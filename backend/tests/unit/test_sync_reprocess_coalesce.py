@@ -353,6 +353,7 @@ def test_ownership_park_releases_only_after_python_decision(state, sweep_query, 
     checkpoint = Mock()
     if effects_only:
         worlds['c'].update(finalization_engine='go', finalization_owner_epoch=1)
+        monkeypatch.setattr(lazy_enrichment, 'conversations_db', conversations)
         monkeypatch.setattr(conversations, 'get_conversation', lambda uid, cid: worlds[cid])
         monkeypatch.setattr(conversations, 'record_demand_enrichment_checkpoint', checkpoint)
         monkeypatch.setattr(

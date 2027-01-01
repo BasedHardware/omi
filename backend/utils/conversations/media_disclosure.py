@@ -488,17 +488,68 @@ def _stamp(view: dict[str, Any], row: dict[str, Any], reads: list[datetime | Non
         view['updated_at'] = max([own, *(at for at in reads if at)])
 
 
-def _load(client: Any, user: Any, ids: list[str], **limits: Any) -> dict[str, _Source]:
+def _load_options(generation: bool) -> dict[str, bool]:
+    return {'generation': True} if generation else {}
+
+
+def _load(client: Any, user: Any, ids: list[str], *, generation=False, **limits: Any) -> dict[str, _Source]:
     docs, markers = user.collection('conversations'), user.collection('deleted_conversations')
     pairs = [(docs.document(rid), markers.document(rid)) for rid in dict.fromkeys(ids)]
     refs = [ref for pair in pairs for ref in pair]
-    snapshots = client.get_all(refs, field_paths=_SOURCE_FIELDS, **limits)
+    fields = [*_SOURCE_FIELDS, *_ERASURE_FIELDS] if generation else _SOURCE_FIELDS
+    snapshots = client.get_all(refs, field_paths=fields, **limits)
     rows: dict[str, dict[str, Any] | None] = {
         doc.reference.path: {**(doc.to_dict() or {}), 'updated_at': _revision(doc)} if doc.exists else None
         for doc in snapshots
     }
     found = [(ref.id, rows[ref.path], rows[marker.path]) for ref, marker in pairs]
-    return {rid: (row, marker is not None and (marker.get('sync_merged_into') or True)) for rid, row, marker in found}
+    return {
+        rid: (
+            row,
+            (marker is not None and (marker.get('sync_merged_into') or True))
+            or (generation and any((row or {}).get(key) for key in _ERASURE_FIELDS)),
+        )
+        for rid, row, marker in found
+    }
+
+
+_ERASURE_FIELDS = ('is_deleted', 'v3_owner_deleted', 'v3_recording_text_erased', 'v3_text_erased')
+
+
+def generation_page(uid, cid, row, fields, client):
+    """Batch the current card, recordings and markers, then check the live claimants."""
+    user = client.collection('users').document(uid)
+    ids = row['v3_recording_ids']
+    keys = {cid, *ids}
+    refs = [user.collection('conversations').document(key) for key in keys]
+    mask = list(dict.fromkeys([*_SOURCE_FIELDS, *fields]))
+    docs = client.get_all(refs, field_paths=mask, retry=None, timeout=BATCH_READ_SECONDS)
+    found = {doc.id: dict(doc.to_dict() or {}, updated_at=_revision(doc)) for doc in docs if doc.exists}
+    claimants = _ids(row.get('claims', []), 'conversation_id')
+    for key in ids:
+        source = found.get(key)
+        if source is None:
+            continue
+        # A redirect is checked against the live recording and reciprocal lineage in _resolve_source.
+        if (source.get('deleted') and not source.get('sync_merged_into')) or any(
+            source.get(key) for key in ('v3_audio_erased', *_ERASURE_FIELDS)
+        ):
+            return None, None
+        if _reaching(row, cut_windows(source))[0]:
+            return None, None
+        claimants.update(_ids(source.get('claims', []), 'conversation_id'))
+    # Resolve all recording and claimant markers together. On an unmarked account
+    # one empty probe covers the set, including a card with many recordings.
+    removed = deleted_ids(uid, keys | claimants, client=client, compact=True)
+    if removed & keys:
+        return None, None
+    if found.keys() != keys:
+        raise CardUnreadable
+    card = found.pop(cid)
+    sources: dict[str, _Source] = {key: (source, False) for key, source in found.items()}
+    markers = user.collection('deleted_conversations')
+    intents = {markers.document(key).path: key in removed for key in claimants}
+    return card, (sources, intents, {})
 
 
 class SourceBatchReadUnavailable(ConversationMarkersUnavailable):
@@ -507,9 +558,11 @@ class SourceBatchReadUnavailable(ConversationMarkersUnavailable):
     operation = 'source_batch_get'
 
 
-def _load_page(client: Any, user: Any, ids: list[str], budget: ListReadBudget | None = None) -> dict[str, _Source]:
+def _load_page(
+    client: Any, user: Any, ids: list[str], budget: ListReadBudget | None = None, *, generation=False
+) -> dict[str, _Source]:
     """A hundred ids at a time. Charge both sources and markers on each attempt."""
-    limits = dict(retry=None, timeout=BATCH_READ_SECONDS)
+    limits: dict[str, Any] = dict(retry=None, timeout=BATCH_READ_SECONDS)
     sources: dict[str, _Source] = {}
     for start in range(0, len(ids), 100):
         batch = ids[start : start + 100]
@@ -519,7 +572,7 @@ def _load_page(client: Any, user: Any, ids: list[str], budget: ListReadBudget | 
                 limits['timeout'] = min(timeout, budget.rpc_timeout())
                 budget.charge(2 * len(batch))
             try:
-                sources.update(_load(client, user, batch, **limits))
+                sources.update(_load(client, user, batch, **_load_options(generation), **limits))
                 break
             except READ_ERRORS as exc:
                 if attempt:
@@ -568,6 +621,7 @@ def _resolve_source(
     anchors: dict[Any, datetime | None] | None = None,
     *,
     claimant: str | None = None,
+    generation: bool = False,
 ) -> tuple[dict[str, Any] | None, bool, bool]:
     """Follow only same-owner merge donors with reciprocal live lineage.
 
@@ -578,7 +632,7 @@ def _resolve_source(
         if rid in seen:
             raise ValueError
         if rid not in sources:
-            sources.update(_load(client, user, [rid]))
+            sources.update(_load(client, user, [rid], **_load_options(generation)))
         source, marker = sources[rid]
         if source is None and not marker and not seen:
             return None, False, False
@@ -757,6 +811,7 @@ def _source_windows(
     owner: bool,
     owner_notes: bool,
     allow_claimed_sources: bool,
+    generation: bool,
 ) -> _SourceWindows:
     result = _SourceWindows()
     anchors = page[2] if page else None
@@ -766,7 +821,14 @@ def _source_windows(
         result.others.setdefault(claim['conversation_id'], []).append(claim)
     for rid in dict.fromkeys(ids):
         source, blocked, gone = _resolve_source(
-            uid, rid, client, user, sources, anchors, claimant=cid if allow_claimed_sources or owner_notes else None
+            uid,
+            rid,
+            client,
+            user,
+            sources,
+            anchors,
+            claimant=cid if allow_claimed_sources or owner_notes else None,
+            generation=generation,
         )
         if source is None:
             result.uncertain = result.missing = True
@@ -957,7 +1019,13 @@ def _same_lines(view, row):
 
 def mergeable(uid, row, *, firestore_client=None):
     """A destructive writer needs the entire input, including every backing recording."""
-    if unsafe_speech(row) or row.get('deleted') or row.get('is_locked') or row.get('owner_uid', uid) != uid:
+    if (
+        unsafe_speech(row)
+        or any(row.get(k) for k in _ERASURE_FIELDS)
+        or row.get('deleted')
+        or row.get('is_locked')
+        or row.get('owner_uid', uid) != uid
+    ):
         return False
     if (
         bool(row.get('v3_derived')) != bool(row.get('v3_recording_ids'))
@@ -976,10 +1044,20 @@ def mergeable(uid, row, *, firestore_client=None):
     )
 
 
-def projected_merge_claims(uid, target, stub, inputs):
-    """Check the persisted target as it will read after transfer. Return the claims the seal must still see."""
+def _stored_lines(card):
+    from utils.agent_capabilities.transcripts import originals
+
+    return {'transcript_segments': originals(card.get('transcript_segments') or [])}
+
+
+def verify_merge_target(uid, target, stub):
+    """Check the target itself, including withdrawals during source cleanup."""
     if (
         not target
+        or target.get('owner_uid', uid) != uid
+        or target.get('sync_merged_into')
+        or any(target.get(k) for k in _ERASURE_FIELDS)
+        or unsafe_speech(target)
         or target.get('deleted')
         or target.get('is_locked')
         or any(
@@ -987,14 +1065,22 @@ def projected_merge_claims(uid, target, stub, inputs):
             for k in ('id', 'merge_target_job_id', 'started_at', 'finished_at', 'v3_recording_ids')
         )
         or merge_speech.metadata(target) != merge_speech.metadata(stub)
-        or not _same_lines(target, stub)
+        # An owner's correction is a read-time overlay. The seal moves it, so compare the stored words.
+        or not _same_lines(_stored_lines(target), _stored_lines(stub))
     ):
         raise ValueError('Changed merge target')
+
+
+def projected_merge_claims(uid, target, stub, inputs):
+    """Check the persisted target as it will read after transfer. Return the claims the seal must still see."""
+    verify_merge_target(uid, target, stub)
     cid = target['id']
+    if not target.get('v3_recording_ids'):
+        return {}
     client = get_firestore_client()
     user = client.collection('users').document(uid)
     direct = {row['id'] for row in inputs}
-    recordings = _load_page(client, user, target['v3_recording_ids'])
+    recordings = _load_page(client, user, target['v3_recording_ids'], generation=True)
     expected = {}
     neighbours = set()
     for rid, (source, marker) in recordings.items():
@@ -1149,6 +1235,7 @@ def read_card(
     for_notes: bool = False,
     for_merge: bool = False,
     for_search: bool = False,
+    require_sources: bool = False,
     budget: ListReadBudget | None = None,
     ordinary_audio: list[_Window] | None = None,
     origins: _Origins | None = None,
@@ -1186,7 +1273,12 @@ def read_card(
         if ids and page is None:
             if firestore_client is None:
                 firestore_client = get_firestore_client()
-            sources = _load(firestore_client, firestore_client.collection('users').document(uid), ids)
+            sources = _load(
+                firestore_client,
+                firestore_client.collection('users').document(uid),
+                ids,
+                **_load_options(require_sources),
+            )
         if owner and page is None and for_search:
             # Match page reads. A donor's claims live on its redirect target.
             # _resolve_source still checks cycles, reciprocal lineage and removal.
@@ -1195,9 +1287,15 @@ def read_card(
                 if not targets:
                     break
                 sources.update(
-                    _load(firestore_client, firestore_client.collection('users').document(uid), list(targets))
+                    _load(
+                        firestore_client,
+                        firestore_client.collection('users').document(uid),
+                        list(targets),
+                        **_load_options(require_sources),
+                    )
                 )
-            _owner_source_locks(sources, allow_claimed_sources=True)
+            if not require_sources:
+                _owner_source_locks(sources, allow_claimed_sources=True)
         copy_sources = _copy_sources(
             uid, row, ids, sources, copy_sources, firestore_client, for_notes=for_notes, owner_notes=owner_notes
         )
@@ -1241,7 +1339,10 @@ def read_card(
             owner=owner,
             owner_notes=owner_notes,
             allow_claimed_sources=allow_claimed_sources,
+            generation=require_sources,
         )
+        if require_sources and (windows.uncertain or windows.withheld):
+            return CardRead(None, holds_deleted=True)
         if owner and for_search and windows.unclaimed:
             return CardRead(None, holds_deleted=True)
         if for_merge and (
@@ -1440,6 +1541,7 @@ def visible_cards(
     checked_markers: dict[str, bool] | None = None,
     unreadable: set[str] | None = None,
     for_search: bool = False,
+    require_sources: bool = False,
     firestore_client: Any = None,
 ) -> list[dict[str, Any]]:
     """What a reader may see of a page: ``is_visible``, then ``project_card``, with the reads of the page in batches.
@@ -1461,12 +1563,17 @@ def visible_cards(
     client = firestore_client if firestore_client is not None else get_firestore_client()
     user = client.collection('users').document(uid)
     markers = user.collection('deleted_conversations')
+    # List projections do not include all erasure fields required for generation.
+    if require_sources:
+        listed_sources = None
     sources: dict[str, _Source] = {}
     if copy_sources is ...:
         if for_search and load:
-            copy_sources = copies.evidence(uid, rows, client=client, budget=budget, search_cards=True)
+            copy_sources = copies.evidence(
+                uid, rows, client=client, budget=budget, search_cards=True, isolate_windows=require_sources
+            )
         else:
-            copy_sources = copies.evidence(uid, rows, client=client, budget=budget)
+            copy_sources = copies.evidence(uid, rows, client=client, budget=budget, isolate_windows=require_sources)
     listed = {row.get('id'): row for row in rows if owner and 'transcript_segments' not in row}
     cut: set[str] = set()
     needs_lines: set[str] = set()
@@ -1482,19 +1589,20 @@ def visible_cards(
             return locked_search_view(row)
         if locked and not owner:
             return row
+        selected = copies.for_row(copy_sources, row) if require_sources else copy_sources
         if for_search and load and cid in listed and copies.has_sync(row):
-            if copies.unavailable(copy_sources) or (copy_sources and copies.overlaps_any(row, copy_sources)):
+            if copies.unavailable(selected) or (copy_sources and copies.overlaps_any(row, copy_sources)):
                 needs_lines.add(cid)
                 return None
         if (
             for_search
-            and copies.unavailable(copy_sources)
+            and copies.unavailable(selected)
             and copies.needs_evidence(row, cards=True)
             and not (load and cid in listed)
         ):
             incomplete.add(cid)
             return None
-        if load and copies.unavailable(copy_sources) and copies.needs_evidence(row, cards=True):
+        if load and copies.unavailable(selected) and copies.needs_evidence(row, cards=True):
             needs_lines.add(cid)
             return None
         try:
@@ -1506,18 +1614,25 @@ def visible_cards(
                 owner=owner,
                 page=page,
                 for_search=for_search,
+                require_sources=require_sources,
+                for_notes=require_sources,
                 budget=budget,
-                copy_sources=copy_sources,
+                copy_sources=selected,
                 listed=cid in listed,
                 origins=origins,
                 allow_claimed_sources=allow_claimed_sources and not locked,
             )
+            if require_sources and (card.view is not row or card.cut or card.holds_deleted or card.releasing):
+                return None
             view = card.view
             if card.needs_lines:
                 needs_lines.add(cid)
             if card.cut and card.holds_deleted:
                 cut.add(cid)
         except CardUnreadable as error:
+            if require_sources:
+                incomplete.add(cid)
+                return None
             if isinstance(error.__cause__, (*READ_ERRORS, KeyError)):
                 raise error.__cause__
             raise
@@ -1557,13 +1672,17 @@ def visible_cards(
         while wanted := wanted - sources.keys():
             reused = wanted.intersection(listed_sources or {})
             try:
-                loaded = _load_page(client, user, list(wanted - reused), budget) if wanted - reused else {}
+                loaded = (
+                    _load_page(client, user, list(wanted - reused), budget, **_load_options(require_sources))
+                    if wanted - reused
+                    else {}
+                )
                 if listed_sources is not None:
                     # Owner reads only need marker presence. Redirect lineage still comes from the source.
                     loaded.update({rid: (listed_sources[rid], False) for rid in reused})
             except (*READ_ERRORS, KeyError) as exc:
                 raise SourceBatchReadUnavailable('Conversation visibility unavailable') from exc
-            if owner:
+            if owner and not require_sources:
                 _owner_source_locks(loaded, allow_claimed_sources)
             if listed_sources is not None:
                 checked.update({rid: bool(mark) for rid, (_, mark) in loaded.items() if rid not in reused})

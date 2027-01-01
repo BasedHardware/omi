@@ -250,13 +250,17 @@ def _joined_sources(conversations: List[Dict]) -> List[str]:
     return list(ids)[:_MAX_JOINED_IDS]
 
 
-def _checked_inputs(uid: str, ids: List[str]) -> List[Dict]:
+def _checked_inputs(uid: str, ids: List[str], *, pending_job=None, target_id=None) -> List[Dict]:
     if not 2 <= len(ids) <= 100 or len(set(ids)) != len(ids):
         raise ValueError('Invalid merge inputs')
     rows = []
     for cid in ids:
         row = read_product_conversation(conversations_db.get_conversation, uid, cid)
-        if not row or row.get('id') != cid or row.get('owner_uid', uid) != uid or source_has_merge_receipt(row):
+        if not row or row.get('id') != cid or row.get('owner_uid', uid) != uid:
+            raise ValueError('Merge source unavailable')
+        if pending_job and row.get('merge_job_id') != pending_job:
+            raise ValueError('Merge source no longer reserved')
+        if source_has_merge_receipt(row) and row.get('transcript_corrections_moved_to') != target_id:
             raise ValueError('Merge source unavailable')
         if not python_owns_finalization(row):
             raise FinalizationOwnedElsewhere()
@@ -533,6 +537,52 @@ def perform_merge_async(
 
         # 8. Process conversation to generate title, summary, action items, memories, etc.
         # Its tasks, goal progress and created webhook are held until a failure can no longer roll the record back.
+        def unchanged_inputs(pending_job=None):
+            fresh = _checked_inputs(
+                uid, conversation_ids, pending_job=pending_job, target_id=new_conversation_id if pending_job else None
+            )
+            for row in fresh:
+                original = originals[row['id']]
+                if any(
+                    row.get(key) != original.get(key)
+                    for key in (
+                        'started_at',
+                        'finished_at',
+                        'v3_recording_ids',
+                        'v3_derived',
+                        'transcript_segments',
+                        'sync_content_revision',
+                        'sync_live_target',
+                        'has_sync_speech',
+                    )
+                ) or merge_speech.metadata(row) != merge_speech.metadata(original):
+                    raise ValueError('Merge source changed')
+            return fresh
+
+        pending, sealed = True, False
+
+        def verify_pending(owner, cid):
+            # Until transfer the target can only be read through this job's still-live direct sources.
+            if not pending:
+                return False
+            if owner != uid or cid != new_conversation_id:
+                raise ValueError('Unexpected merge target')
+            if sealed:
+                # Held tasks run alongside claim transfer and source deletion. The seal verified
+                # the inputs, and only the target is stable throughout cleanup.
+                if conversation_tombstones.is_deleted(uid, cid, live_only=True):
+                    raise ValueError('Merge target removed')
+                target = read_product_conversation(conversations_db.get_conversation, uid, cid)
+                media_disclosure.verify_merge_target(uid, target, merged_stub)
+                return True
+            checkpoint()
+            fresh = unchanged_inputs(merge_job_id)
+            target = read_product_conversation(conversations_db.get_conversation, uid, cid)
+            if conversation_tombstones.is_deleted(uid, cid, live_only=True):
+                raise ValueError('Merge target removed')
+            media_disclosure.projected_merge_claims(uid, target, merged_stub, fresh)
+            return True
+
         held_effects: List[Callable[[], None]] = []
         if reprocess or new_conversation.manual_end:
             # A failure here raises: the rollback removes this record and gives the sources back.
@@ -542,6 +592,10 @@ def perform_merge_async(
                 # Processing mutates its input and registers callbacks. Publish only the successful attempt's effects.
                 held_effects.clear()
                 attempt = new_conversation.model_copy(deep=True) if merge_job_id else new_conversation
+                if merge_job_id:
+                    attempt._pending_merge_check = verify_pending
+                    if attempt._speech_evidence is not None:
+                        attempt._speech_evidence[TARGET_JOB] = merge_job_id
                 with lifecycle_service.processing_admission_guard(
                     uid, new_conversation_id, rollback_on_failure=False, log_errors=merge_job_id is None
                 ):
@@ -568,23 +622,7 @@ def perform_merge_async(
         ):
             raise RuntimeError('source audio arrived after the merge copied it')
         checking_inputs = True
-        fresh = _checked_inputs(uid, conversation_ids)
-        for row in fresh:
-            original = originals[row['id']]
-            if any(
-                row.get(key) != original.get(key)
-                for key in (
-                    'started_at',
-                    'finished_at',
-                    'v3_recording_ids',
-                    'v3_derived',
-                    'transcript_segments',
-                    'sync_content_revision',
-                    'sync_live_target',
-                    'has_sync_speech',
-                )
-            ) or merge_speech.metadata(row) != merge_speech.metadata(original):
-                raise ValueError('Merge source changed')
+        fresh = unchanged_inputs()
         seal = {}
         if details and v3_merge:
             target = conversations_db.get_conversation(uid, new_conversation_id)
@@ -604,6 +642,7 @@ def perform_merge_async(
             failure_phase = MergeFailurePhase.SOURCE_DELETION_STARTED
 
         checking_inputs = False
+        sealed = True
         # Before the held effects write its tasks, so that they repeat none of the owner's. Twice: a source can hold
         # a task equal to one that only a later source brings.
         for conv in sorted_convs * 2:
@@ -611,6 +650,16 @@ def perform_merge_async(
                 _keep_touched_tasks(uid, conv['id'], new_conversation_id)
             except Exception as e:  # Removing the source below does it again, and stops if it can't.
                 logger.error(f"Error keeping touched tasks of {conv['id']}: {e}")
+
+        if v3_merge:
+            from database.conversations_v3 import transfer_claims
+
+            # Publish the transaction's additions before any worker compares the sealed target.
+            added = transfer_claims(uid, sorted_convs, merged_stub)
+            if added:
+                merged_stub['v3_recording_ids'] = [*merged_stub['v3_recording_ids'], *added]
+                if new_conversation._speech_evidence is not None:
+                    new_conversation._speech_evidence['v3_recording_ids'] = merged_stub['v3_recording_ids']
 
         # transfer() returns only once committed, so failure handling now keeps the merged
         # record; had it raised, the rollback would have deleted it. Announce it only now.
@@ -630,10 +679,6 @@ def perform_merge_async(
             if canonical_intake_is_fenced()
             else None
         )
-        if v3_merge:
-            from database.conversations_v3 import transfer_claims
-
-            transfer_claims(uid, sorted_convs, merged_stub)
         for conv in sorted_convs:
 
             def mark_source_deletion_started() -> None:
@@ -654,6 +699,8 @@ def perform_merge_async(
                 merged_into=new_conversation_id,
                 **({('merge_claim' if enforce_audio else 'cleanup'): claim} if claim else {}),
             )
+
+        pending = False
 
         # 10. Send FCM notification
         dispatch_merge_completed(uid, new_conversation_id, conversation_ids)
@@ -690,6 +737,9 @@ def perform_merge_async(
             merged_conversation_id=new_conversation_id,
             failure_phase=failure_phase,
         )
+    finally:
+        # Recovery may take over after a partial cleanup. No deferred task keeps this job's authority.
+        pending = False
 
 
 def _release_stopped_merge(job_id: str, epoch: int) -> None:

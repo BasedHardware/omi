@@ -802,7 +802,11 @@ async def test_synced_only_build(pair, monkeypatch, case):
         outcome = await service.reconcile(uid, background=False)
         cards = [s for s in arm.coll.stream() if s.to_dict().get('v3_derived')]
     assert outcome == 'committed' and len(cards) == 1
-    assert prompts and all(f'Synthetic line {n} ' in prompts[0] for n in range(3))
+    if case == 'timeout_overdue':
+        # The overdue pass can finish, but elapsed time does not clear the copy check.
+        assert all('Synthetic line' not in prompt for prompt in prompts)
+    else:
+        assert prompts and all(f'Synthetic line {n} ' in prompts[0] for n in range(3))
 
 
 @pytest.mark.parametrize('case', ['distant', 'non_person', 'person', 'skew'])

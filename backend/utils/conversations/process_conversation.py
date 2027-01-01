@@ -45,7 +45,6 @@ from utils.sync.repeat_work_metrics import (
 import database._client as db_client_module
 from database import redis_db
 from database import recording_writes
-from database.conversation_markers import deleted_ids
 from database.conversation_effect_fence import (
     ConversationEffectFenced,
     ConversationEffectSource,
@@ -54,6 +53,7 @@ from database.conversation_effect_fence import (
     require_active_account,
 )
 from database.conversation_markers import ConversationMarkersUnavailable, deleted_ids
+from database.conversation_revisions import SnapshotRow
 from database.conversations_v3_fence import PersistenceDecline, persisted_quietly, record_persistence_outcome
 from database.firestore_read_metrics import FirestoreReadSite
 from database.auth import get_user_name
@@ -82,7 +82,7 @@ from database.vector_db import (
 )
 from database.apps import record_app_usage, get_omi_personas_by_uid_db
 from database.vector_db import upsert_vector2, update_vector_metadata, delete_vector
-from utils.conversations import search_disclosure
+from utils.conversations import generation_disclosure, search_disclosure
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from models.app import App, UsageHistoryType
 from models.memories import MemoryCaptureContext, MemoryDB, Memory, MemoryCategory, SubjectAttribution
@@ -284,7 +284,7 @@ from utils.other.request_deadline import (
 from utils.webhooks import announce_conversation_ready, conversation_created_webhook
 from utils.notifications import send_action_item_data_message, sync_action_item_reminder
 from utils.task_sync import auto_sync_action_items_batch
-from utils.conversations.export_marker import deleted_after_wait, known_deleted, may_send_tasks
+from utils.conversations.export_marker import deleted_after_wait, may_send_tasks
 from utils.conversations.task_export_age import conversation_ended_at, skip_old_creation, skip_old_export
 from utils.task_intelligence import conversation_capture
 from utils.conversations.action_item_refresh import count_left_alone, drop_known
@@ -439,10 +439,16 @@ def _get_structured_steps(
 ) -> Steps[Tuple[Structured, bool]]:
     try:
         require_request_budget()
-        full_v3_notes = v3_policy.full_notes(conversation, trigger)
-        user_kept = user_kept or v3_policy.manual_intent(conversation)
         if is_recovery_trigger(trigger) and not recovery_transcript_decoded:
             return Structured(), False
+        if not generation_disclosure.conversation_allowed(uid, conversation) or (
+            isinstance(conversation, Conversation)
+            and (conversation_id == conversation.id or isinstance(conversation._speech_evidence, SnapshotRow))
+            and not generation_disclosure.current(uid, conversation)
+        ):
+            raise ConversationEffectSourceChanged('speech unavailable')
+        full_v3_notes = v3_policy.full_notes(conversation, trigger)
+        user_kept = user_kept or v3_policy.manual_intent(conversation)
 
         @cache
         def occasion_reason():
@@ -750,7 +756,8 @@ def _get_structured_steps(
             roster, meeting_context_block, desktop_capture, screen_frames, screen_frame_count = None, None, False, [], 0
         else:
             require_request_budget()
-            before_notes(uid, main_conv, trigger, finalization_fence=finalization_fence)
+            if before_notes(uid, main_conv, trigger, finalization_fence=finalization_fence) is False:
+                raise ConversationEffectSourceChanged('donor changed')
             require_request_budget()
             roster, meeting_context_block, desktop_capture, screen_frames, screen_frame_count = rich_notes_inputs(
                 uid,
@@ -1300,6 +1307,12 @@ def extract_memories(
     instead of reading as "extracted, nothing to remember". Its
     ``before_model_call`` runs right before the paid call and may refuse it by raising.
     """
+    if is_pre_pairing_quarantined(conversation):
+        return
+    if not generation_disclosure.conversation_allowed(uid, conversation):
+        if raise_when_extractor_unavailable:
+            raise ConversationEffectSourceChanged('memory speech unavailable')
+        return
     if no_side_calls(conversation) or exclude_from_derived(uid, conversation, consumer='memories'):
         return
     # The deployment-wide capability fence is mandatory even when this
@@ -1801,7 +1814,9 @@ def _extract_memories_canonical(
     )
     source = source_for_conversation(conversation)
     memory_service = MemoryService(db_client=db_client)
-    before_model_call = _memory_model_dispatch_guard(uid, db_client, effect_source, before_model_call)
+    before_model_call = _memory_model_dispatch_guard(
+        uid, db_client, effect_source, before_model_call, conversation=conversation
+    )
 
     language = users_db.get_user_language_preference(uid)
     # With no preference, memories follow the notes' language. The fingerprint below keeps the preference alone: it
@@ -2257,28 +2272,22 @@ def _memory_extraction_client(effect_source: ConversationEffectSource | None) ->
     return getattr(db_client_module, 'db', None)
 
 
-def _memory_model_dispatch_guard(uid, db_client, effect_source, before_model_call=None):
+def _memory_model_dispatch_guard(uid, db_client, effect_source, before_model_call=None, *, conversation=None):
     """Revalidate deletion and source authority at the last boundary before a memory model call."""
     if effect_source is None:
-        return before_model_call
+        if not isinstance(getattr(conversation, '_speech_evidence', None), SnapshotRow):
+            return before_model_call
+        effect_source = UndeletedConversation(conversation.id)
 
     def check():
-        try:
-            require_active_account(None, db_client, uid)
-            effect_source.validate(None, db_client, uid)
-        except ConversationEffectFenced:
-            raise
-        except Exception:
-            # A live conversation keeps its memories: the write transaction reads both documents again.
-            if not isinstance(effect_source, UndeletedConversation):
-                raise
-            record_fallback(
-                component='other',
-                from_mode='deletion_marker_check',
-                to_mode='write_time_check',
-                reason='unavailable',
-                outcome='degraded',
-            )
+        # Leave transient failures retryable. The write fence cannot take back a prompt.
+        require_active_account(None, db_client, uid)
+        effect_source.validate(None, db_client, uid)
+        if conversation is not None and (
+            not generation_disclosure.conversation_allowed(uid, conversation)
+            or not generation_disclosure.current(uid, conversation, client=db_client, check_marker=False)
+        ):
+            raise ConversationEffectSourceChanged('memory speech unavailable')
         if before_model_call is not None:
             before_model_call()
 
@@ -2319,7 +2328,21 @@ def _transcript_artifact_ref(conversation: Conversation) -> Dict[str, Any]:
 
 def _deleted(uid: str, conversation: Conversation) -> bool:
     """Read the deletion marker now. An unreadable one raises: the summary has not started, and its caller retries."""
-    return bool(deleted_ids(uid, [conversation.id]))
+    return bool(deleted_ids(uid, [conversation.id])) or not generation_disclosure.conversation_allowed(
+        uid, conversation
+    )
+
+
+def _withhold_effects(uid: str, conversation: Conversation) -> bool:
+    # Keep the existing short retry window for work after the summary was persisted.
+    return (
+        not generation_disclosure.conversation_allowed(uid, conversation)
+        or deleted_after_wait(uid, conversation.id)
+        or (
+            isinstance(conversation, Conversation)
+            and not generation_disclosure.current(uid, conversation, check_marker=False)
+        )
+    )
 
 
 def _write_action_items(
@@ -2536,6 +2559,8 @@ def _save_action_items(
             count_left_alone(uid, conversation, items)
             return
         if not _proposes_task_candidates(conversation):
+            if trigger is ProcessingTrigger.MERGE and _withhold_effects(uid, conversation):
+                return
             _write_action_items(
                 uid, conversation, trigger, finalization_job_id=finalization_job_id, automatic_retry=automatic_retry
             )
@@ -2549,7 +2574,7 @@ def _save_action_items(
 
 
 def _propose_action_items(uid: str, conversation: Conversation, people: Sequence[Person], *, retryable: bool) -> None:
-    if known_deleted(uid, conversation.id):  # Before the model call; each proposal's write looks again after it.
+    if _withhold_effects(uid, conversation):
         return
     keep_only(conversation, filter_extracted_items(uid, conversation.structured.action_items))
 
@@ -3302,8 +3327,17 @@ def _process_conversation_steps(
 
     yield
     require_request_budget()
+    # An unreadable recovery has no model input. Preserve the terminal empty-structure
+    # disposition without attempting speaker resolution or meeting enrichment.
+    decode_failed = is_recovery_trigger(trigger) and not recovery_transcript_decoded
+    if not is_initial_creation and (
+        deleted_ids(uid, [conversation.id]) if decode_failed else _deleted(uid, conversation)
+    ):
+        record_persistence_outcome(uid, conversation.id, PersistenceDecline('deleted', None))
+        report_persistence(False)
+        return cast(Conversation, conversation)
     meeting_context_override = None
-    if not silent_backfill:
+    if not silent_backfill and not decode_failed:
         meeting_context_override = _enrich_meeting_context(uid, conversation)
     # Everything below reads speaker_id as one voice; capture only guarantees that per piece.
     yield
@@ -3311,7 +3345,7 @@ def _process_conversation_steps(
     with identity_pass(None if already_observed else 'first'):
         speaker_receipt_applied = (
             False
-            if silent_backfill
+            if silent_backfill or decode_failed
             else resolve_speakers_for_processing(uid, conversation, on_persist=final_pass_settlements.append)
         )
     if speaker_receipt_observer is not None:
@@ -3345,7 +3379,9 @@ def _process_conversation_steps(
 
     def before_model(stage: str) -> None:
         # A row that is only being created has no id yet, so nobody can have deleted it.
-        if not is_initial_creation and _deleted(uid, conversation):
+        if not is_initial_creation and (
+            _deleted(uid, conversation) or not generation_disclosure.current(uid, conversation, check_marker=False)
+        ):
             raise ConversationEffectSourceChanged('conversation deleted')
         if revision_checkpoint is not None:
             revision_checkpoint(stage)
@@ -3367,8 +3403,6 @@ def _process_conversation_steps(
         revision_checkpoint=before_model,
     )
     try:
-        if not is_initial_creation and _deleted(uid, conversation):
-            raise ConversationEffectSourceChanged('conversation deleted')
         if recording_writes.admission.get() is not None:
             fields = ['recording', 'deleted']
             current = conversations_db.get_conversation_raw_snapshot(uid, conversation.id, field_paths=fields)
@@ -3611,9 +3645,7 @@ def _process_conversation_steps(
             when_permanent(lambda: context.run(submit_with_context, postprocess_executor, effect, *args, **kwargs))
 
     def derived_effects_steps() -> Steps[None]:
-        # Nothing rebuilds these effects, so an unreadable marker must not raise or return here. What leaves the
-        # account (reminders, task export, the created webhook) has its own look right before it is sent.
-        if known_deleted(uid, conversation.id):
+        if _withhold_effects(uid, conversation):
             return
         assigned_folder_id = None
         if not discarded and not is_reprocess and not conversation.folder_id and not no_side_calls(conversation):
@@ -3677,7 +3709,7 @@ def _process_conversation_steps(
             # selected app's own call: starting it with a spent budget would answer a
             # 502 app failure instead of the retryable budget answer.
             require_request_budget()
-            if known_deleted(uid, conversation.id):
+            if _withhold_effects(uid, conversation):
                 return
             # Late words refresh the Omi notes only. A template summary is the owner's choice, and may hold
             # their edits, so it stays. It then lacks the late words until they run the template again.
@@ -3847,7 +3879,7 @@ def _process_conversation_steps(
 def _scoped_processing_steps(uid, language_code, conversation, *args, **kwargs):
     with funded_processing.processing_usage_scope(uid), spelling_context(), scoped_conversation(
         uid, conversation
-    ), idle_dispatch_scope(uid, conversation):
+    ), idle_dispatch_scope(uid, conversation), generation_disclosure.processing_pass():
         try:
             return (yield from _process_conversation_steps(uid, language_code, conversation, *args, **kwargs))
         except SummaryCapReached:
@@ -3878,6 +3910,6 @@ def retrieve_in_progress_conversation(uid: str) -> Optional[Dict[str, Any]]:
     if not existing:
         existing = conversations_db.get_in_progress_conversation(uid)
     # A delete writes its marker before the row says so. Speech added there would go with it.
-    if existing and deleted_ids(uid, (existing['id'],)):
+    if existing and (deleted_ids(uid, (existing['id'],)) or not generation_disclosure.can_resume(uid, existing)):
         return None
     return existing

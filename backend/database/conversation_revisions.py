@@ -4,6 +4,10 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 
 
+class SyncConversationPersistenceFenced(RuntimeError):
+    """Conversation lifecycle rejected this worker's stale processing result."""
+
+
 def ensure_timezone_aware(value: datetime) -> datetime:
     """Return an aware datetime, treating legacy naive values as UTC."""
     if value.tzinfo is None:
