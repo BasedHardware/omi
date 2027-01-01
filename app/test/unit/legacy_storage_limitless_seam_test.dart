@@ -242,9 +242,13 @@ class _FakeLimitless implements LimitlessDeviceConnection {
   int? get clockDriftOffsetMs => null;
 
   @override
+  Future<Map<String, int>?> getStorageStatus() async => null;
+
+  @override
   Map<String, Object?>? extractFramesWithSessionInfo() {
     if (_extractIdx >= pages.length) return null;
-    return pages[_extractIdx++];
+    final page = pages[_extractIdx++];
+    return page == null ? null : {'first_index': page['max_index'], ...page};
   }
 
   @override
@@ -1112,6 +1116,65 @@ void main() {
       if (!timed) expect(persisted.filePath, contains('_clke${persisted.clockRun}_'));
       expect(card.acks.last, 1);
       expect(wal.timerStart, raw);
+    });
+  }
+
+  for (final complete in [false, true]) {
+    test('Limitless keeps the saved prefix and resumes from the first outstanding page (complete=$complete)', () async {
+      final card = _FakeLimitless(pages: [
+        for (final index in [10, if (complete) 11, 12])
+          {
+            'max_index': index,
+            'timestamp_ms': 1794740000000,
+            'opus_frames': <List<int>>[
+              if (index != 11) [index]
+            ],
+          },
+      ]);
+      final wal = Wal(
+        timerStart: 1794740000,
+        codec: BleAudioCodec.opus,
+        seconds: 5,
+        status: WalStatus.miss,
+        storage: WalStorage.flashPage,
+        device: 'limitless-1',
+        fileNum: 0,
+        storageOffset: 10,
+        storageTotalBytes: 12,
+      );
+      final local = _FakeLocalSync();
+      final sync = FlashPageWalSyncImpl(_Listener())
+        ..testDevice = BtDevice(id: 'limitless-1', name: 'Limitless', type: DeviceType.limitless, rssi: -40)
+        ..testConnection = card
+        ..testWals = [wal]
+        ..setLocalSync(local);
+      addTearDown(sync.stop);
+      if (complete) {
+        await sync.syncWal(wal: wal);
+        expect(wal.status, WalStatus.synced);
+        expect(card.acks.last, 12);
+      } else {
+        await expectLater(sync.syncWal(wal: wal), throwsException);
+        expect(wal.status, WalStatus.miss);
+        expect(wal.storageOffset, 11);
+        expect(card.acks, isNotEmpty);
+        expect(card.acks, everyElement(10));
+        expect(local.added.single.totalFrames, 1);
+        card.pages.addAll([
+          for (final index in [11, 12])
+            {
+              'max_index': index,
+              'timestamp_ms': 1794740000000,
+              'opus_frames': <List<int>>[
+                [index]
+              ],
+            },
+        ]);
+        await sync.syncWal(wal: wal);
+        expect(wal.status, WalStatus.synced);
+        expect(card.acks.last, 12);
+      }
+      expect(local.added.last.totalFrames, 2);
     });
   }
 

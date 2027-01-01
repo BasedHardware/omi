@@ -652,6 +652,16 @@ void main() {
     expect(pagesC[0]['opus_frames'], isEmpty);
     expect(pagesC[0]['timestamp_ms'], timestampMs + 3200);
 
+    final complete = connection.extractFramesWithSessionInfo()!;
+    expect(complete['max_index'], 102);
+    expect(complete['opus_frames'], [...framesA, ...framesB]);
+
+    await drive([...packetsA, packetsB.first, ...packetsC]);
+    final prefix = connection.extractFramesWithSessionInfo()!;
+    expect(prefix['max_index'], 100);
+    expect(prefix['opus_frames'], framesA);
+    connection.clearBuffer();
+
     final pagesD = await drive(packetsD);
     expect(pagesD.length, 1);
     expect(pagesD[0]['opus_frames'], equals([directFrameD, ...nestedFramesD]));

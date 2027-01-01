@@ -153,6 +153,15 @@ void _runBatchRecordingInfoFromFileNameTests() {
       expect(opus.estimateSeconds(0), 1); // clamped to >= 1
     });
 
+    test('keeps the format and capture time for a distinct batch cut', () {
+      final info = BatchRecordingInfo.fromFileName(
+        'audio_omibatchoverflow_pcm8_8000_1_fs160_531effe710a64c7d875031b5391a0701_1735689600.bin',
+      )!;
+      expect(info.isOverflow, isTrue);
+      expect(info.sampleRate, 8000);
+      expect(info.timerStart, 1735689600);
+    });
+
     test('parses sample rate', () {
       expect(
         BatchRecordingInfo.fromFileName(

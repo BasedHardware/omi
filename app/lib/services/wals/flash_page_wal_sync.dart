@@ -406,6 +406,11 @@ class FlashPageWalSyncImpl implements FlashPageWalSync {
         int? pendingMaxIndex;
 
         if (pageData != null) {
+          // The connector validates each range internally. Join it only to the
+          // previous range (or the advertised start), before any save or ACK.
+          final expected = lastProcessedIndex == null ? startPage : lastProcessedIndex + 1;
+          if (pageData['first_index'] != expected) break;
+          if (pageData['page_gap'] == true) syncComplete = true;
           emptyExtractions = 0;
 
           final opusFrames = pageData['opus_frames'] as List<List<int>>? ?? [];
@@ -478,10 +483,13 @@ class FlashPageWalSyncImpl implements FlashPageWalSync {
                 batchMinTimestamp = timestampMs;
               }
               accumulatedFrames.addAll(opusFrames);
-              if (maxIndex != null && (batchMaxIndex == null || maxIndex > batchMaxIndex)) {
-                batchMaxIndex = maxIndex;
-              }
+              batchMaxIndex = maxIndex;
             }
+          } else if (accumulatedFrames.isEmpty) {
+            // Diagnostic pages have no audio. Never advance past buffered audio.
+            lastDurablePageIndex = maxIndex;
+          } else {
+            batchMaxIndex = maxIndex;
           }
         } else {
           emptyExtractions++;
@@ -656,10 +664,7 @@ class FlashPageWalSyncImpl implements FlashPageWalSync {
         }
       }
 
-      final bool reachedEnd = lastProcessedIndex != null &&
-          lastProcessedIndex >= endPage &&
-          (lastDurablePageIndex == null ||
-              (lastAcknowledgedIndex != null && lastAcknowledgedIndex >= lastDurablePageIndex));
+      final bool reachedEnd = lastAcknowledgedIndex != null && lastAcknowledgedIndex >= endPage;
 
       // On a stall, classify it while still in batch mode (device-status
       // requests are answered in any mode — the RX handler parses them on
