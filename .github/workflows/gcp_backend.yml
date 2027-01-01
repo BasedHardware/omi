@@ -2080,7 +2080,8 @@ jobs:
           values=(-f "$CHART/values-prod.yaml")
           CHART_SOURCE_COMMIT="$(git rev-parse --verify HEAD)"
           # SERVING_REVISION picks what a later install restores, so a worker revision is deployed only once it is ready.
-          [[ "$RELEASE" != prod-omi-workerd ]] || values+=(--wait --timeout 5m)
+          # SCA-10741: the deployer may create the producer-pods Role but not patch it, and server-side apply always patches.
+          [[ "$RELEASE" != prod-omi-workerd ]] || values+=(--wait --timeout 5m --server-side=false)
           [[ -z "$RELEASE_VALUES" ]] || values+=(-f "$RELEASE_VALUES")
           helm upgrade --install "$RELEASE" "$CHART" --namespace "$NAMESPACE" \
             --set-string "chartSourceCommit=$CHART_SOURCE_COMMIT" \
