@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import io
+import json
 import logging
 import re
+import sys
 import threading
 from pathlib import Path
 from types import SimpleNamespace
@@ -120,26 +123,65 @@ async def test_worker_loop_lag_probe_skips_other_services_and_is_idempotent_on_s
         monkeypatch.setattr(sync_loop, '_active', None)
 
 
+def test_integration_stall_is_a_single_structured_warning_on_stdout(capsys, caplog):
+    wd = sync_loop._LoopWatchdog(main_tid=42, now=100, role='integration')
+    frame = _make_frame('/usr/lib/python3.11/threading.py', 'wait', 330, module='threading')
+    assert sync_loop._watchdog_step(wd, clock=lambda: 101.5, frames_fn=lambda: {42: frame})
+    assert not sync_loop._watchdog_step(wd, clock=lambda: 102, frames_fn=lambda: {42: frame})
+    captured = capsys.readouterr()
+    assert captured.err == ''
+    assert captured.out.count('\n') == 1
+    assert json.loads(captured.out) == {
+        'severity': 'WARNING',
+        'event': 'integration_event_loop_stall',
+        'lag_s': 1.5,
+        'frames': 'threading:wait:330',
+    }
+    assert 'integration_event_loop_stall' not in caplog.text
+
+
+def test_integration_stall_retains_backend_caller_below_deep_library_frames(capsys):
+    wd = sync_loop._LoopWatchdog(main_tid=42, now=0, role='integration')
+    frame = _make_frame(f'{sync_loop._BACKEND_ROOT}/routers/example.py', 'load', 45)
+    for i in range(12):
+        frame = _make_frame('/usr/lib/client.py', 'read', i, module='client', back=frame)
+    assert sync_loop._watchdog_step(wd, clock=lambda: 2, frames_fn=lambda: {42: frame})
+    frames = json.loads(capsys.readouterr().out)['frames'].split(' <- ')
+    assert len(frames) == sync_loop.MAX_LOGGED_FRAMES
+    assert frames[0] == 'client:read:11'
+    assert frames[-1] == '... routers/example.py:load:45'
+
+
+def test_integration_stall_counter_survives_closed_stream(monkeypatch):
+    wd = sync_loop._LoopWatchdog(main_tid=42, now=0, role='integration')
+    stream = io.StringIO()
+    stream.close()
+    monkeypatch.setattr(sync_loop, 'sys', SimpleNamespace(stdout=stream))
+    before = wd.stalls_total._value.get()
+    assert sync_loop._watchdog_step(wd, clock=lambda: 2)
+    assert wd.stalls_total._value.get() == before + 1
+
+
 @pytest.mark.asyncio
-async def test_integration_stall_samples_blocked_loop_and_observes_lag(monkeypatch, caplog):
+async def test_integration_stall_samples_blocked_loop_and_observes_lag(monkeypatch):
     monkeypatch.setattr(sync_loop, '_active', None)
     monkeypatch.setenv('K_SERVICE', 'backend-integration')
     before = sync_loop.INTEGRATION_EVENT_LOOP_LAG_SECONDS._sum.get()
     stalls = sync_loop.INTEGRATION_EVENT_LOOP_STALLS_TOTAL._value.get()
     sync_stalls = sync_loop.SYNC_EVENT_LOOP_STALLS_TOTAL._value.get()
     sampled = threading.Event()
-    warning = sync_loop.logger.warning
 
-    def log_sample(*args):
-        warning(*args)
-        sampled.set()
+    class StallStream(io.StringIO):
+        def flush(self):
+            super().flush()
+            sampled.set()
 
     def block_loop(private_payload):
         # Only the watchdog thread can wake the blocked event loop.
         assert sampled.wait(2)
 
-    monkeypatch.setattr(sync_loop.logger, 'warning', log_sample)
-    caplog.set_level(logging.WARNING, logger=sync_loop.__name__)
+    stream = StallStream()
+    monkeypatch.setattr(sync_loop, 'sys', SimpleNamespace(stdout=stream, _current_frames=sys._current_frames))
     handlers = []
     app = SimpleNamespace(router=SimpleNamespace(add_event_handler=lambda ev, fn: handlers.append(fn)))
     task = sync_loop.start_worker_loop_lag_probe(app, interval=0.005, threshold=0.05, poll_interval=0.01)
@@ -154,11 +196,11 @@ async def test_integration_stall_samples_blocked_loop_and_observes_lag(monkeypat
     assert sync_loop.INTEGRATION_EVENT_LOOP_LAG_SECONDS._sum.get() - before >= 0.04
     assert sync_loop.INTEGRATION_EVENT_LOOP_STALLS_TOTAL._value.get() == stalls + 1
     assert sync_loop.SYNC_EVENT_LOOP_STALLS_TOTAL._value.get() == sync_stalls
-    logs = [r.getMessage() for r in caplog.records if 'event=integration_event_loop_stall' in r.getMessage()]
-    assert len(logs) == 1
-    assert ':block_loop:' in logs[0]
-    assert 'private-should-never-appear' not in logs[0]
-    assert len(logs[0].split(' <- ')) <= sync_loop.MAX_LOGGED_FRAMES
+    sample = json.loads(stream.getvalue())
+    assert sample['event'] == 'integration_event_loop_stall'
+    assert ':block_loop:' in sample['frames']
+    assert 'private-should-never-appear' not in stream.getvalue()
+    assert len(sample['frames'].split(' <- ')) <= sync_loop.MAX_LOGGED_FRAMES
 
 
 @pytest.mark.parametrize(

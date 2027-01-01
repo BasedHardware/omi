@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import json
 import logging
 import math
 import os
@@ -28,6 +29,7 @@ STALL_POLL_INTERVAL_SECONDS = 0.5
 STALL_LOG_THRESHOLD_SECONDS = 1.0
 STALL_LOG_COOLDOWN_SECONDS = 10.0
 MAX_LOGGED_FRAMES = 8
+MAX_CALLER_DEPTH = 64
 
 _BACKEND_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -70,7 +72,9 @@ def _current_frames() -> dict[int, Any]:
     return frames if isinstance(frames, dict) else {}
 
 
-def format_stack_frames(frame: Any, *, root: str = _BACKEND_ROOT, max_frames: int = MAX_LOGGED_FRAMES) -> str:
+def format_stack_frames(
+    frame: Any, *, root: str = _BACKEND_ROOT, max_frames: int = MAX_LOGGED_FRAMES, include_caller: bool = False
+) -> str:
     """Format innermost frame locations as ``path:func:line`` without reading locals or arguments."""
     if frame is None or max_frames <= 0:
         return 'none'
@@ -82,12 +86,24 @@ def format_stack_frames(frame: Any, *, root: str = _BACKEND_ROOT, max_frames: in
         filename = code.co_filename or ''
         if filename.startswith(root_prefix):
             location = filename[len(root_prefix) :]
+            include_caller = False
         else:
             raw_globals: Any = getattr(current, 'f_globals', None)
             module: Any = raw_globals.get('__name__') if isinstance(raw_globals, dict) else None
             location = module if isinstance(module, str) and module else os.path.basename(filename) or '<unknown>'
         parts.append(f'{location}:{code.co_name}:{current.f_lineno}')
         current = current.f_back
+    # A client library can fill the sample before we reach the application.
+    # Keep the blocking leaf and use the last slot for the nearest backend caller.
+    if include_caller and len(parts) > 1:
+        for _ in range(MAX_CALLER_DEPTH - len(parts)):
+            if current is None:
+                break
+            code = current.f_code
+            if code.co_filename.startswith(root_prefix):
+                parts[-1] = f'... {code.co_filename[len(root_prefix):]}:{code.co_name}:{current.f_lineno}'
+                break
+            current = current.f_back
     return ' <- '.join(parts) if parts else 'none'
 
 
@@ -149,10 +165,25 @@ def _watchdog_step(
         pass
     try:
         frame = frames_fn().get(watchdog.main_tid)
-        frames = format_stack_frames(frame)
+        frames = format_stack_frames(frame, include_caller=watchdog.role == 'integration')
     except Exception:
         frames = 'unavailable'
-    logger.warning('event=%s_event_loop_stall lag_s=%.2f frames=%s', watchdog.role, lag, frames)
+    if watchdog.role == 'integration':
+        # Cloud Run text mode sends warnings to filtered stderr. Emit a single
+        # structured WARNING like conversation_list_failures, off the loop.
+        event = {
+            'severity': 'WARNING',
+            'event': 'integration_event_loop_stall',
+            'lag_s': round(lag, 2),
+            'frames': frames,
+        }
+        try:
+            sys.stdout.write(json.dumps(event, separators=(',', ':')) + '\n')
+            sys.stdout.flush()
+        except (OSError, ValueError):
+            pass  # A closed stream must not stop the watchdog or counter.
+    else:
+        logger.warning('event=sync_event_loop_stall lag_s=%.2f frames=%s', lag, frames)
     return True
 
 
