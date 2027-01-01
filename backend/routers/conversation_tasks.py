@@ -1,5 +1,6 @@
 """Read-only task presence and cursor-paged task-bearing conversations."""
 
+from database.conversation_markers import ConversationMarkersUnavailable
 from fastapi import APIRouter, Depends, HTTPException, Request
 from google.api_core.exceptions import GoogleAPICallError
 
@@ -12,7 +13,7 @@ from models.conversation_tasks import (
     TaskConversationPageResponse,
 )
 from routers.conversations import search_task_conversation_candidates
-from utils.conversations import paid_lock_recovery, transcribing_hold
+from utils.conversations import history_gate, paid_lock_recovery, transcribing_hold
 from utils.conversations.render import redact_conversations_for_list
 from utils.conversations.task_filter import TaskFilterCursorError, TaskFilterUnavailable, task_conversation_page
 from utils.executors import db_executor, run_blocking
@@ -51,12 +52,18 @@ async def conversations_with_tasks(
     budget = list_read_budget_for_request(request, route='conversations-with-tasks')
 
     recovery = paid_lock_recovery.PaidLockRecovery(uid)
+    history = history_gate.HistoryGate(uid)
+
+    def readable_page(after, scope):
+        rows, more = conversation_task_links.browse_candidate_page(uid, data, after=after, scope=scope, budget=budget)
+        for index, (_, row) in enumerate(rows):
+            if history.hides(row):
+                # Newest first: every later row is older, so the readable list ends here.
+                return rows[:index], False
+        return rows, more
 
     async def browse(after, scope):
-        return await run_blocking(
-            db_executor,
-            lambda: conversation_task_links.browse_candidate_page(uid, data, after=after, scope=scope, budget=budget),
-        )
+        return await run_blocking(db_executor, readable_page, after, scope)
 
     async def search(page):
         return await search_task_conversation_candidates(
@@ -92,6 +99,7 @@ async def conversations_with_tasks(
         raise HTTPException(status_code=400, detail='Invalid task-filter cursor. Refresh this list.') from error
     except (
         TaskFilterUnavailable,
+        ConversationMarkersUnavailable,
         ListReadBudgetExhausted,
         GoogleAPICallError,
         paid_lock_recovery.RecoveryUnavailable,
@@ -99,6 +107,8 @@ async def conversations_with_tasks(
         raise HTTPException(
             status_code=503, detail='Conversations with tasks are temporarily unavailable. Please retry.'
         ) from error
+    if budget.visibility_incomplete:
+        result['incomplete'] = True
     result['items'] = [transcribing_hold.project(row) for row in result['items']]
     redact_conversations_for_list(result['items'])
     budget.observe('truncated' if result['partial'] else 'complete')

@@ -55,54 +55,100 @@ const cache = new Map<string, CacheEntry<unknown>>();
 // Keys that should persist to sessionStorage for instant loads
 const PERSISTENT_KEYS = ['memories:', 'conversations:', 'actionItems', 'folders'];
 
-// Try to hydrate cache from sessionStorage on module load
-if (typeof window !== 'undefined') {
+interface StoredCache {
+  owner: string;
+  entries: Record<string, CacheEntry<unknown>>;
+}
+
+// The signed-in account the cache belongs to; undefined until auth first answers.
+let cacheOwner: string | null | undefined;
+let cacheEpoch = 0;
+const clearListeners = new Set<() => void>();
+
+/**
+ * Bind the cache to the signed-in account. The auth provider calls this on every
+ * auth change, before anything renders for the new account.
+ */
+export function setCacheOwner(ownerId: string | null): void {
+  if (ownerId === cacheOwner) return;
+  if (cacheOwner) clearAllCache();
+  cacheOwner = ownerId;
+  restoreCache();
+}
+
+export function getCacheOwner(): string | null {
+  return cacheOwner ?? null;
+}
+
+/**
+ * Capture the current sign-in before async work. The returned check is false once
+ * that sign-in has ended, and what the work produced must then not be stored.
+ */
+export function cacheSession(): () => boolean {
+  const epoch = cacheEpoch;
+  return () => epoch === cacheEpoch;
+}
+
+/** For module-level copies of account data kept outside this cache. */
+export function onCacheClear(listener: () => void): () => void {
+  clearListeners.add(listener);
+  return () => clearListeners.delete(listener);
+}
+
+function removeStoredCache(): void {
+  if (typeof window === 'undefined') return;
   try {
-    // Check if this is a page reload - if so, clear cache for fresh data
-    // This ensures refreshing the page always fetches fresh data from server
+    sessionStorage.removeItem('omi_cache');
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+// Restore this account's entries from sessionStorage, or drop another account's.
+function restoreCache(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    // A page reload starts from the server, not from the stored copy
     const navEntry = performance.getEntriesByType('navigation')[0] as
       | PerformanceNavigationTiming
       | undefined;
-    const isReload = navEntry?.type === 'reload';
-
-    if (isReload) {
+    const raw = sessionStorage.getItem('omi_cache');
+    if (!raw) return;
+    const stored = JSON.parse(raw) as Partial<StoredCache>;
+    if (navEntry?.type === 'reload' || !cacheOwner || stored.owner !== cacheOwner) {
       sessionStorage.removeItem('omi_cache');
-    } else {
-      const stored = sessionStorage.getItem('omi_cache');
-      if (stored) {
-        const parsed = JSON.parse(stored) as Record<string, CacheEntry<unknown>>;
-        for (const [key, entry] of Object.entries(parsed)) {
-          // Memory entries are user-owned. They are hydrated lazily by
-          // getCache after the authenticated owner scope is known.
-          if (key.startsWith('memories:')) continue;
-          // Only restore if not expired (check against original TTL)
-          if (Date.now() - entry.timestamp < entry.ttl) {
-            cache.set(key, entry);
-          }
-        }
+      return;
+    }
+    for (const [key, entry] of Object.entries(stored.entries ?? {})) {
+      // Only restore if not expired (check against original TTL)
+      if (!cache.has(key) && Date.now() - entry.timestamp < entry.ttl) {
+        cache.set(key, entry);
       }
     }
   } catch {
-    // Ignore parse errors
+    // Unreadable or unavailable storage: start empty
+    removeStoredCache();
   }
 }
 
 // Persist cache to sessionStorage (debounced)
 let persistTimeout: ReturnType<typeof setTimeout> | null = null;
 function persistCache(): void {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined' || !cacheOwner) return;
   if (persistTimeout) clearTimeout(persistTimeout);
+  const owner = cacheOwner;
 
   persistTimeout = setTimeout(() => {
     try {
-      const toStore: Record<string, CacheEntry<unknown>> = {};
+      const entries: StoredCache['entries'] = {};
       for (const [key, entry] of cache.entries()) {
         // Only persist certain keys to avoid bloating storage
         if (PERSISTENT_KEYS.some((pattern) => key.includes(pattern))) {
-          toStore[key] = entry;
+          entries[key] = entry;
         }
       }
-      sessionStorage.setItem('omi_cache', JSON.stringify(toStore));
+      const stored: StoredCache = { owner, entries };
+      sessionStorage.setItem('omi_cache', JSON.stringify(stored));
     } catch {
       // Ignore storage errors (quota exceeded, etc.)
     }
@@ -118,20 +164,6 @@ const invalidationListeners = new Set<InvalidationListener>();
  * @returns { data, isStale } or null if not in cache
  */
 export function getCache<T>(key: string): { data: T; isStale: boolean } | null {
-  const isScopedMemoryKey =
-    key.startsWith('memories:owner=') && key.includes('&backend=');
-  if (!cache.has(key) && isScopedMemoryKey && typeof window !== 'undefined') {
-    try {
-      const stored = sessionStorage.getItem('omi_cache');
-      if (stored) {
-        const parsed = JSON.parse(stored) as Record<string, CacheEntry<unknown>>;
-        const entry = parsed[key];
-        if (entry && Date.now() - entry.timestamp < entry.ttl) cache.set(key, entry);
-      }
-    } catch {
-      // Ignore malformed or unavailable session storage.
-    }
-  }
   const entry = cache.get(key) as CacheEntry<T> | undefined;
   if (!entry) return null;
 
@@ -252,7 +284,7 @@ export async function deduplicatedFetch<T>(
 
   // Start new request
   const promise = fetcher().finally(() => {
-    pendingRequests.delete(key);
+    if (pendingRequests.get(key) === promise) pendingRequests.delete(key);
   });
 
   pendingRequests.set(key, promise);
@@ -273,6 +305,7 @@ export async function fetchWithCache<T>(
   } = {},
 ): Promise<T> {
   const { ttl = CACHE_TTL.MEDIUM, forceRefresh = false, onStaleData } = options;
+  const isCurrent = cacheSession();
 
   // Check cache first
   if (!forceRefresh) {
@@ -287,7 +320,7 @@ export async function fetchWithCache<T>(
         // Background revalidation
         deduplicatedFetch(key, fetcher)
           .then((freshData) => {
-            setCache(key, freshData, ttl);
+            if (isCurrent()) setCache(key, freshData, ttl);
           })
           .catch(console.error);
         return cached.data;
@@ -297,23 +330,22 @@ export async function fetchWithCache<T>(
 
   // Fetch fresh data
   const data = await deduplicatedFetch(key, fetcher);
-  setCache(key, data, ttl);
+  if (isCurrent()) setCache(key, data, ttl);
   return data;
 }
 
 /**
- * Clear all cache entries (useful for logout)
+ * Clear everything cached for the account and end its session, so work still in
+ * flight cannot store its result.
  */
 export function clearAllCache(): void {
+  cacheEpoch += 1;
   cache.clear();
   pendingRequests.clear();
-  if (typeof window !== 'undefined') {
-    try {
-      sessionStorage.removeItem('omi_cache');
-    } catch {
-      // Ignore storage errors
-    }
-  }
+  if (persistTimeout) clearTimeout(persistTimeout);
+  persistTimeout = null;
+  clearListeners.forEach((listener) => listener());
+  removeStoredCache();
 }
 
 // Cache key generators for consistency

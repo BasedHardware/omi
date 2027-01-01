@@ -1,0 +1,55 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave11n-registry-update-policy",
+  "normalize": [],
+  "python": {
+    "commit": "7cd8cbbfd132fb773bf517bd97ee5f9ae199f7fb",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave11n-registry.update-policy"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "active": false,
+      "can_dismiss": true,
+      "cta_text": "Download latest",
+      "download_url": "https://api.omi.me/v2/desktop/download/latest?channel=stable",
+      "id": "current",
+      "latest_build_number": null,
+      "maximum_build_number": null,
+      "message": null,
+      "platforms": null,
+      "severity": "none",
+      "title": null
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 1,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "wave11n-registry",
+  "when": {
+    "headers": [],
+    "method": "GET",
+    "path": "/v2/desktop/update-policy",
+    "query": []
+  }
+}

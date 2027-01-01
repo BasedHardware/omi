@@ -109,6 +109,8 @@ def router():
         return dependency
 
     endpoints.get_current_user_uid = _fake_get_current_user_uid
+
+    endpoints.get_current_user_uid_readonly = endpoints.get_current_user_uid
     endpoints.with_rate_limit = _fake_with_rate_limit
     endpoints.get_user = MagicMock()
 
@@ -152,12 +154,19 @@ def router():
     deletion_marker = ModuleType("database.account_deletion_marker")
     deletion_marker.account_deletion_blocks_user_work = lambda _uid: False
 
+    conversation_markers = _pkg("database.conversation_markers")
+    conversation_markers.ConversationMarkersUnavailable = type("ConversationMarkersUnavailable", (RuntimeError,), {})
+
     v3_fence = ModuleType("database.conversations_v3_fence")
     v3_fence.ProcessingPersistenceFenced = type("ProcessingPersistenceFenced", (RuntimeError,), {})
 
     gateway_error_contract = ModuleType("utils.llm.gateway_error_contract")
     gateway_error_contract.BYOK_INVALID_KEY_ERROR_DETAIL = {"code": "byok_invalid_key"}
     gateway_error_contract.BYOK_QUOTA_ERROR_DETAIL = {"code": "byok_quota"}
+    gateway_error_contract.RETRYABLE_CONVERSATION_PROCESSING_ERROR_DETAIL = {
+        "code": "conversation_processing_retryable"
+    }
+    gateway_error_contract.RETRYABLE_CONVERSATION_PROCESSING_RETRY_AFTER_SECONDS = "2"
     gateway_error_contract.reprocess_not_completed_http_exception = lambda _error: HTTPException(status_code=503)
     gateway_error_contract.reprocess_request_budget_http_exception = lambda **kwargs: HTTPException(status_code=503)
 
@@ -182,7 +191,10 @@ def router():
         "database.legal_holds": legal_holds,
         "database.conversations": _pkg("database.conversations"),
         "database.conversation_scan": _pkg("database.conversation_scan"),
+        "database.conversation_markers": conversation_markers,
+        "database.conversation_merge_policy": _pkg("database.conversation_merge_policy"),
         "database.conversation_disclosure": _pkg("database.conversation_disclosure"),
+        "utils.speech_profile_deletion": _pkg("utils.speech_profile_deletion"),
         "database.hidden_noise_counts": _pkg("database.hidden_noise_counts"),
         "database.screen_frames": _pkg("database.screen_frames"),
         "database.action_items": _pkg("database.action_items"),
@@ -372,7 +384,7 @@ def _segment_assign_handler(conv):
 def manual_command_seam(router, monkeypatch):
     """Route contract uses real selection policy; transaction coverage is separate."""
 
-    def assign(uid, cid, **kwargs):
+    def assign(uid, cid, *, live_capture, **kwargs):
         convo = router.conv.deserialize_conversation({})
         raw = dict(
             status=getattr(convo, 'status', None),

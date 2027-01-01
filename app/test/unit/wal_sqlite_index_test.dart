@@ -1,3 +1,4 @@
+import '../support/android_batch_journal_fixtures.dart';
 import '../support/wal_audio_proof.dart';
 import 'dart:convert';
 import 'dart:io';
@@ -22,6 +23,7 @@ import 'package:omi/services/wals/wal_sqlite_store.dart';
 import 'package:omi/utils/wal_file_manager.dart';
 import 'package:omi/utils/wal_index_journal.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sqlite3/sqlite3.dart' show sqlite3;
 
 class _Listener implements IWalSyncListener {
   @override
@@ -99,6 +101,33 @@ void main() {
       expect(await WalSqliteStoreGate.sqliteStoreAllowed(readFlag: (_) async => true), isFalse);
     });
   });
+
+  for (final reclaim in [false, true]) {
+    test('SQLite rejects retention queued before the clock went back, reclaim=$reclaim', () async {
+      writeIndex('wals.json', []);
+      await boot();
+      const name = 'audio_queued.bin';
+      final audio = file(name)..writeAsBytesSync([1]);
+      final submitted = DateTime.now().add(const Duration(hours: 1)).microsecondsSinceEpoch;
+      final result = runWalCleanup(
+          sqlite(),
+          store((s) => s.generation),
+          [
+            [
+              audio.path,
+              name,
+              null,
+              if (!reclaim) true,
+              confirmedDigest([1]),
+              submitted
+            ]
+          ],
+          {name: 1},
+          reclaim);
+      expect(result?.removed, isEmpty);
+      expect(audio.existsSync(), isTrue);
+    });
+  }
 
   test('SQLite cleanup forgets a missing row without unlinking its replacement', () async {
     writeIndex('wals.json', []);
@@ -196,7 +225,7 @@ void main() {
         file(row.filePath!).writeAsBytesSync([7]);
       }
       var enabled = false;
-      SharedPreferencesUtil().autoRemoveSyncedCopies = false;
+      SharedPreferencesUtil().autoRemoveSyncedCopies = true;
       final sync = LocalWalSyncImpl(_Listener(),
           existingRetentionOff: () async => !enabled, now: () => DateTime.fromMillisecondsSinceEpoch(now * 1000));
       sync.start();
@@ -648,6 +677,39 @@ void main() {
       receiptBytes = await receipt.readAsBytes();
     }
 
+    test('keyed projections preserve order and never grant release from a partial scan', () async {
+      await seedReceiptRow();
+      final rows = [wal, _row(42), _row(3, owner: 'other')];
+      writeIndex('wals.json', rows);
+      await boot();
+      custodyLookupOverride = true;
+      final db = sqlite3.open(sqlite());
+      addTearDown(db.dispose);
+      final stored = db.select('SELECT row_key, payload_json FROM wals ORDER BY seq');
+      final keys = stored.map((r) => r['row_key']).toList();
+      expect(keys, hasLength(3));
+      final snapshot = walSqliteProjectionsSync(sqlite());
+      expect(snapshot.keys, keys);
+      expect(snapshot.rows.map((r) => r.custody?.custodyPath), rows.map((w) => w.filePath));
+
+      void replaceMiddle(String payload) =>
+          db.execute('UPDATE wals SET payload_json=? WHERE row_key=?', [payload, keys[1]]);
+      replaceMiddle('{');
+      final seen = <String>[];
+      expect(() => store((s) => s.visitKeyedRows((key, _) => seen.add(key))), throwsFormatException);
+      expect(seen, [keys.first], reason: 'the first row is consumed before the second is decoded');
+      expect(() => walSqliteProjectionsSync(sqlite()), throwsFormatException);
+      final custody = PendantRingCustody();
+      final incomplete = await custody.createReadValidator();
+      expect(await incomplete(ref), isFalse, reason: 'even the valid first file must stay on the pendant');
+      expect(await receipt.readAsBytes(), receiptBytes);
+
+      replaceMiddle(stored[1]['payload_json'] as String);
+      final complete = await custody.createReadValidator();
+      expect(await complete(ref), isTrue, reason: 'the same proof passes after a complete scan');
+      expect(await incomplete(ref), isFalse);
+    });
+
     test('receipt retirement and pendant custody read SQLite, never the stale JSON', () async {
       await seedReceiptRow();
       writeIndex('wals.json', [wal]);
@@ -711,8 +773,8 @@ void main() {
         return census.dryRun!['offline_sync_coverage'];
       }
 
-      const ambiguous = {'proven_unsent': 0, 'ambiguous': 1, 'unknown_owner': 0};
-      const unknown = {'proven_unsent': 0, 'ambiguous': 0, 'unknown_owner': 1};
+      const ambiguous = {'proven_unsent': 0, 'ambiguous': 1, 'unknown_owner': 0, 'sqlite_rows': 0};
+      const unknown = {'proven_unsent': 0, 'ambiguous': 0, 'unknown_owner': 1, 'sqlite_rows': 0};
       expect(await coverage(_owner), ambiguous);
       expect(await coverage('other'), unknown);
       writeIndex('wals_backup.json', [_row(21, owner: 'other', file: wal.filePath)]);
@@ -749,13 +811,15 @@ void main() {
       }
       final report = await scan();
       expect(report[field], 2700);
-      expect(report['offline_sync_coverage'], {'proven_unsent': 0, 'ambiguous': 2700, 'unknown_owner': 0});
+      expect(report['offline_sync_coverage'],
+          {'proven_unsent': 0, 'ambiguous': 2700, 'unknown_owner': 0, 'sqlite_rows': 1});
       expect(report['snapshot_candidate_files'], 0);
       expect(jsonEncode(report), isNot(contains('audio_legacy')));
       expect(store((s) => s.rowCount), 1);
       file('audio_unknown_5.wav').writeAsBytesSync([1]);
       writeIndex('wals.json', [_row(101, owner: 'different', file: 'audio_legacy_1.bin')]);
-      expect((await scan())['offline_sync_coverage'], {'proven_unsent': 0, 'ambiguous': 2699, 'unknown_owner': 2});
+      expect((await scan())['offline_sync_coverage'],
+          {'proven_unsent': 0, 'ambiguous': 2699, 'unknown_owner': 2, 'sqlite_rows': 1});
       file('wals_backup.json').writeAsStringSync('{');
       expect((await scan())[field], isNull);
       expect(file('audio_legacy_2699.bin').readAsBytesSync(), [1]);
@@ -854,5 +918,155 @@ void main() {
         reason: 'unreadable authority check must fail closed on SQLite rather than writing to stale JSON',
       );
     });
+  });
+
+  group('Android background batch journal writer-to-reader SQLite handover', () {
+    test(
+      'recovers both Opus formats into SQLite, survives two restarts and owner switch, and blocks stale sidecar replay over warm terminal and cold rows',
+      () async {
+        final fixtures = loadAndroidHandoverFixtures();
+        final fs160Torn = fixtures['opus_fs160_checkpoint_tail_torn']!;
+        final fs320Torn = fixtures['opus_fs320_checkpoint_tail_torn']!;
+        final fs160Job = fixtures['opus_fs160_persisted_job']!;
+        final fs320Job = fixtures['opus_fs320_persisted_job']!;
+        final allFixtures = [fs160Torn, fs320Torn, fs160Job, fs320Job];
+
+        SharedPreferences.setMockInitialValues({'uid': 'owner-a'});
+        await SharedPreferencesUtil.init();
+        final previousWarmTerminal = WalFileManager.warmTerminalRows;
+        addTearDown(() => WalFileManager.warmTerminalRows = previousWarmTerminal);
+
+        // 1. Materialize genuine frozen Android writer artifacts into Documents and boot SQLite index.
+        await boot();
+        for (final fixture in allFixtures) {
+          await fixture.writeTo(dir);
+        }
+
+        // 2. First real Flutter recovery via WalFileManager.loadWals() -> commit to SQLite.
+        final recovered = await WalFileManager.loadWals();
+        expect(recovered, hasLength(4));
+        final byFile = {for (final wal in recovered) wal.filePath!: wal};
+        expect(byFile[fs160Torn.audioFilename]!.status, WalStatus.miss);
+        expect(byFile[fs160Torn.audioFilename]!.codec, BleAudioCodec.opus);
+        expect(byFile[fs160Torn.audioFilename]!.frameSize, 160);
+        expect(byFile[fs160Torn.audioFilename]!.totalFrames, fs160Torn.expectedCompleteFrames);
+        expect(byFile[fs160Torn.audioFilename]!.audioEvidence, isNull);
+        expect(file(fs160Torn.audioFilename).readAsBytesSync(), fs160Torn.expectedCompleteAudioBytes);
+        expect(file('${fs160Torn.audioFilename}.torn').readAsBytesSync(), fs160Torn.rawAudioBytes);
+
+        expect(byFile[fs320Torn.audioFilename]!.status, WalStatus.miss);
+        expect(byFile[fs320Torn.audioFilename]!.codec, BleAudioCodec.opusFS320);
+        expect(byFile[fs320Torn.audioFilename]!.frameSize, 320);
+        expect(byFile[fs320Torn.audioFilename]!.totalFrames, fs320Torn.expectedCompleteFrames);
+        expect(byFile[fs320Torn.audioFilename]!.audioEvidence, isNull);
+        expect(file(fs320Torn.audioFilename).readAsBytesSync(), fs320Torn.expectedCompleteAudioBytes);
+        expect(file('${fs320Torn.audioFilename}.torn').readAsBytesSync(), fs320Torn.rawAudioBytes);
+
+        expect(byFile[fs160Job.audioFilename]!.status, WalStatus.uploaded);
+        expect(byFile[fs160Job.audioFilename]!.jobId, fs160Job.jobId);
+        expect(byFile[fs160Job.audioFilename]!.uploadedAt, fs160Job.uploadedAt);
+        expect(byFile[fs160Job.audioFilename]!.audioEvidence, isNull);
+        expect(byFile[fs320Job.audioFilename]!.status, WalStatus.uploaded);
+        expect(byFile[fs320Job.audioFilename]!.jobId, fs320Job.jobId);
+        expect(byFile[fs320Job.audioFilename]!.uploadedAt, fs320Job.uploadedAt);
+        expect(byFile[fs320Job.audioFilename]!.audioEvidence, isNull);
+
+        await WalFileManager.saveWals(recovered);
+        expect(store((s) => s.rowCount), 4);
+
+        // 3. Restart #1 with sidecars still present: exact 1 row per file, no duplicate upload or inferred receipt.
+        await boot(follow: true);
+        final afterRestart1 = await WalFileManager.loadWals();
+        expect(afterRestart1, hasLength(4));
+        expect(store((s) => s.rowCount), 4);
+        final restart1ByFile = {for (final wal in afterRestart1) wal.filePath!: wal};
+        for (final fixture in allFixtures) {
+          final wal = restart1ByFile[fixture.audioFilename]!;
+          expect(wal.ownerUid, 'owner-a');
+          expect(file(fixture.audioFilename).readAsBytesSync(), fixture.expectedCompleteAudioBytes);
+          expect(wal.audioEvidence, isNull);
+        }
+        expect(restart1ByFile[fs160Job.audioFilename]!.jobId, fs160Job.jobId);
+        expect(restart1ByFile[fs320Job.audioFilename]!.jobId, fs320Job.jobId);
+
+        // 4. Finalize fs320Job (older) and fs160Job (newer) as terminal synced rows with distinct evidence,
+        //    plus a newer terminal row so warmTerminalRows=2 keeps fs160Job warm and pushes fs320Job cold.
+        final warmSynced = restart1ByFile[fs160Job.audioFilename]!
+          ..timerStart = 1766850200
+          ..status = WalStatus.synced
+          ..syncedAt = 1766850210
+          ..conversationId = 'conv-warm-fs160'
+          ..audioEvidence = WalAudioEvidence.transcriptOnly;
+        final coldSynced = restart1ByFile[fs320Job.audioFilename]!
+          ..timerStart = 1766850030
+          ..status = WalStatus.synced
+          ..syncedAt = 1766850060
+          ..conversationId = 'conv-cold-fs320'
+          ..audioEvidence = WalAudioEvidence.serverAudio;
+        final newestTerminal = _row(
+          900,
+          owner: 'owner-a',
+          status: WalStatus.synced,
+          file: 'audio_device_opus_16000_1_fs160_newest.bin',
+        )
+          ..timerStart = 1766850300
+          ..syncedAt = 1766850310
+          ..audioEvidence = WalAudioEvidence.serverAudio;
+        await WalFileManager.saveWals([...afterRestart1, newestTerminal]);
+        expect(store((s) => s.rowCount), 5);
+
+        // 5. Replay stale persisted-job sidecars over BOTH the warm terminal row and the cold row, then Restart #2.
+        WalFileManager.warmTerminalRows = 2;
+        await fs160Job.writeSidecarOnly(dir);
+        await fs320Job.writeSidecarOnly(dir);
+        await boot(follow: true);
+        final afterRestart2 = await WalFileManager.loadWals();
+        expect(store((s) => s.rowCount), 5, reason: 'stale sidecar replay must never create duplicate rows');
+
+        final restart2ByFile = {for (final wal in afterRestart2) wal.filePath!: wal};
+        // Warm terminal row stayed synced with transcriptOnly evidence intact.
+        final warmReloaded = restart2ByFile[warmSynced.filePath!]!;
+        expect(warmReloaded.status, WalStatus.synced);
+        expect(warmReloaded.audioEvidence, WalAudioEvidence.transcriptOnly);
+        expect(warmReloaded.jobId, fs160Job.jobId);
+        expect(warmReloaded.conversationId, 'conv-warm-fs160');
+        expect(warmReloaded.ownerUid, 'owner-a');
+        // Cold terminal row stayed cold (not resurrected into working set) and intact in SQLite.
+        expect(restart2ByFile.containsKey(coldSynced.filePath!), isFalse);
+        final allSqliteRows = store((s) => [for (final r in s.allRows()) Wal.fromJson(r)]);
+        expect(allSqliteRows.where((w) => w.filePath == coldSynced.filePath), hasLength(1));
+        final coldReloaded = allSqliteRows.singleWhere((w) => w.filePath == coldSynced.filePath);
+        expect(coldReloaded.status, WalStatus.synced);
+        expect(coldReloaded.audioEvidence, WalAudioEvidence.serverAudio);
+        expect(coldReloaded.jobId, fs320Job.jobId);
+        expect(coldReloaded.conversationId, 'conv-cold-fs320');
+        expect(coldReloaded.ownerUid, 'owner-a');
+
+        // 6. Switch owner to owner-b and replay a cross-owner stale sidecar over an owner-a file.
+        await WalFileManager.stampOwnerlessCold('owner-a', signOut: true);
+        SharedPreferencesUtil().uid = 'owner-b';
+        await fs160Torn.writeSidecarOnly(dir, journalOverrides: {
+          'owner_uid': 'owner-b',
+          'job_id': 'bp_wrong_owner_job',
+          'syncJobId': 'bp_wrong_owner_job',
+          'status': 'uploaded',
+          'uploaded_at': 1766850999,
+        });
+        await boot(follow: true);
+        final afterOwnerSwitch = await WalFileManager.loadWals();
+        final finalSqliteRows = store((s) => [for (final r in s.allRows()) Wal.fromJson(r)]);
+        expect(finalSqliteRows, hasLength(5), reason: 'owner switch + cross-owner sidecar must not duplicate rows');
+        for (final fixture in allFixtures) {
+          final matching = finalSqliteRows.where((w) => w.filePath == fixture.audioFilename).toList();
+          expect(matching, hasLength(1));
+          expect(matching.single.ownerUid, 'owner-a', reason: 'owner-b must never adopt owner-a custody');
+        }
+        final tornAfterSwitch = afterOwnerSwitch.singleWhere((w) => w.filePath == fs160Torn.audioFilename);
+        expect(tornAfterSwitch.ownerUid, 'owner-a');
+        expect(tornAfterSwitch.status, WalStatus.miss);
+        expect(tornAfterSwitch.jobId, isNull);
+        expect(file(fs160Torn.audioFilename).readAsBytesSync(), fs160Torn.expectedCompleteAudioBytes);
+      },
+    );
   });
 }

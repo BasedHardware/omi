@@ -7,6 +7,7 @@ import pytest
 
 from database import transcript_search as store
 from tests.unit.test_fsr_wq4_cursor import CountingQuery
+from utils.conversations import media_disclosure
 from utils.other.list_budget import ListReadBudget
 from utils.retrieval.tool_services import transcript_search as service
 
@@ -34,7 +35,7 @@ def row(index, **extra):
 def data(monkeypatch):
     rows = [row(i) for i in range(65)]
     query = CountingQuery(rows)
-    monkeypatch.setattr(store, 'deleted_ids', lambda uid, ids, **kwargs: set())
+    monkeypatch.setattr(media_disclosure, 'deleted_ids', lambda uid, ids, **kwargs: set())
     monkeypatch.setattr(store, 'get_firestore_client', lambda: query)
     monkeypatch.setattr(store, 'prepare_conversation_for_read', lambda value, *a, **k: value)
     monkeypatch.setenv('ENCRYPTION_SECRET', 'test-transcript-search-cursor-secret')
@@ -99,6 +100,15 @@ def test_continuation_keeps_exact_subsecond_date_bounds(data):
         limit=1,
     )
     assert '48 dollars' in second and not second.startswith('Error:')
+
+
+def test_a_moving_read_floor_limits_the_page_without_breaking_its_cursor(data):
+    page = store.read_transcript_search_page('u1', 'invoice', not_before=NOW - timedelta(days=1), budget=budget())
+    assert [entry.conversation['id'] for entry in page.rows] == ['c000', 'c001']
+    later = store.read_transcript_search_page(
+        'u1', 'invoice', cursor=page.rows[0].cursor, not_before=NOW - timedelta(days=2), budget=budget()
+    )
+    assert [entry.conversation['id'] for entry in later.rows] == ['c001', 'c002']
 
 
 @pytest.mark.parametrize('change', ['owner', 'query', 'dates', 'signature'])
@@ -322,7 +332,7 @@ def test_matching_deadline_resumes_before_unreturned_match(data, monkeypatch):
 
 def test_marker_hides_speech_and_preserves_the_cursor(data, monkeypatch):
     rows, _ = data
-    monkeypatch.setattr(store, 'deleted_ids', lambda uid, ids, **kwargs: {rows[0]['id']})
+    monkeypatch.setattr(media_disclosure, 'deleted_ids', lambda uid, ids, **kwargs: {rows[0]['id']})
     page = store.read_transcript_search_page('u1', 'invoice', budget=budget())
     assert page.rows[0].conversation is None and page.rows[0].cursor
     sources = []

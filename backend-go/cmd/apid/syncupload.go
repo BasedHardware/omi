@@ -18,6 +18,7 @@ import (
 	"google.golang.org/api/transport"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchobjects"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/homemode"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/opusdec"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
@@ -45,6 +46,9 @@ func (b *batch) openUploads(ctx context.Context) error {
 			return err
 		}
 	}
+	if err := b.openDeletions(ctx); err != nil {
+		return err
+	}
 	// Privacy holds a shared transaction across storage and SQL admission.
 	// Use a separate pool, as workerd does, to avoid circular pool waits.
 	pool, err := pgxpool.NewWithConfig(ctx, b.audioPool.Config())
@@ -58,6 +62,29 @@ func (b *batch) openUploads(ctx context.Context) error {
 	// openQueue verified the session schema and openStaging checked the
 	// shared worker namespace, object lifecycle and decoder.
 	b.uploadReady = true
+	return nil
+}
+
+// openDeletions reads marks from the database docs is on.
+func (b *batch) openDeletions(ctx context.Context) error {
+	if b.docs == nil {
+		return nil
+	}
+	reader, err := docstore.OpenDeletionReader(ctx, b.primary)
+	if err != nil {
+		return errors.New("cannot open the deletion reader")
+	}
+	b.deletions = reader
+	return nil
+}
+
+func (b *batch) closeUploads() error {
+	if b.uploadPool != nil {
+		b.uploadPool.Close()
+	}
+	if b.deletions != nil {
+		return b.deletions.Close()
+	}
 	return nil
 }
 
@@ -117,6 +144,9 @@ func (b *batch) uploadParts(received clock.Clock) (*syncintake.Store, synchttp.P
 		}
 	}
 	store.Plans = &sessionstore.PlanReader{Docs: b.docs, Clock: clock.System{}}
+	if b.deletions != nil {
+		store.ReadDeletion = b.deletions.Deleted
+	}
 	protected := strings.TrimSpace(os.Getenv("GO_BATCH_SESSION_UID_ALLOWLIST"))
 	if protected == "" || strings.ContainsAny(protected, ",/") || len(protected) > 256 {
 		return nil, synchttp.Ports{}, errors.New("sync upload requires one protected session owner")
@@ -141,6 +171,7 @@ func (b *batch) uploadParts(received clock.Clock) (*syncintake.Store, synchttp.P
 		Opus:    func() (syncintake.PacketDecoder, error) { return opusdec.NewOpus(16000) },
 		Usage:   b.syncSpeech,
 	}
+	intake.AdmitsV3 = b.admitsV3(homeEnv(os.LookupEnv), homemode.NewCaches())
 	if objects, ok := b.uploadObjects.(batchobjects.SessionObjects); ok {
 		private := os.Getenv("BUCKET_PRIVATE_CLOUD_SYNC")
 		if private == "" {
@@ -271,6 +302,29 @@ return total`
 		return syncintake.Speech{}, errors.New("sync speech meter unavailable")
 	}
 	return syncintake.Speech{Day: v.Items[0].Int, ThreeDays: v.Items[1].Int, Week: v.Items[2].Int}, nil
+}
+
+// admitsV3 is the verdict Python's edge sends workerd with an upload. As there, an
+// unreadable marker keeps the capture legacy and an unknown holdout admits it.
+func (b *batch) admitsV3(env func(string) (string, bool), caches *homemode.Caches) func(context.Context, docstore.Live) bool {
+	return func(ctx context.Context, a docstore.Live) bool {
+		exists := func(key string) (bool, error) { return homemode.RedisExists(b.redis)(ctx, key) }
+		cohorts := func() (map[string]any, bool, error) {
+			var fields map[string]any
+			var found bool
+			err := b.docs.ReadTenant(ctx, a, func(tx docstore.TenantReadTx) (e error) {
+				fields = nil
+				found, e = tx.RolloutCohorts(&fields)
+				return e
+			})
+			return fields, found, err
+		}
+		admitted, faults := homemode.AdmitsNew(a.Tenant(), time.Now(), env, caches, exists, cohorts)
+		for _, fault := range faults {
+			slog.WarnContext(ctx, "sync upload v3 admission degraded", "reason", string(fault))
+		}
+		return admitted
+	}
 }
 
 type uploadReceipts struct{ *sessionstore.Store }

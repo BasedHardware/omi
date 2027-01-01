@@ -37,7 +37,8 @@ def _run_scripts(workflow: dict) -> str:
 NO_SYNC = " && inputs.scope == 'all' && inputs.sync_mode == 'preflight' && inputs.sync_sha == '' && inputs.sync_revision == ''"
 MAIN_DEPLOY_CONDITION = (
     "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'"
-    " && inputs.environment == 'prod' && (inputs.scope == 'sync-exporter' || (inputs.pager_only != true"
+    " && inputs.environment == 'prod' && (inputs.scope == 'sync-exporter' || (inputs.scope == 'all'"
+    " && inputs.pager_only != true"
     " && inputs.adapter_only != true && inputs.adapter_rollback_revision == ''))"
 )
 ALERT_CONDITION = (
@@ -183,7 +184,8 @@ def test_grafana_writers_share_environment_lock_and_prod_checks_query_path():
         s for s in writer['steps'] if s.get('name') == 'Apply production alert definitions and check drift'
     )
     assert alert_step['if'] == (
-        "github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' " "&& inputs.alert_scope == 'all'"
+        "github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' "
+        "&& inputs.alert_scope == 'all' && inputs.scope != 'cleanup'"
     )
     assert '--backup-file' in alert_step['run']
 
@@ -242,7 +244,13 @@ def test_pager_dispatch_can_only_run_the_protected_read_job() -> None:
     assert pager_input['default'] == 'false'
 
     jobs = workflow['jobs']
-    assert set(jobs) == {'deploy', 'provision-live-alerts', 'batch-pager-receipt', 'prometheus-adapter'}
+    assert set(jobs) == {
+        'deploy',
+        'provision-live-alerts',
+        'batch-pager-receipt',
+        'prometheus-adapter',
+        'recording-rules',
+    }
     assert jobs['deploy']['if'] == MAIN_DEPLOY_CONDITION
     assert jobs['provision-live-alerts']['if'] == ALERT_CONDITION
     pager = jobs['batch-pager-receipt']
@@ -808,10 +816,10 @@ def test_sync_scope_excludes_every_other_reconciliation():
     workflow = _workflow()
     inputs = workflow['on']['workflow_dispatch']['inputs']
     assert inputs['scope']['default'] == 'all'
-    assert inputs['scope']['options'] == ['all', 'sync-exporter']
+    assert inputs['scope']['options'] == ['all', 'sync-exporter', 'recording-rules']
     assert inputs['sync_mode']['default'] == 'preflight'
     jobs = workflow['jobs']
-    assert all(job['if'].endswith(NO_SYNC) for name, job in jobs.items() if name != 'deploy')
+    assert all(job['if'].endswith(NO_SYNC) for name, job in jobs.items() if name not in ('deploy', 'recording-rules'))
     steps = jobs['deploy']['steps']
     assert [s['name'] for s in steps if "inputs.scope == 'all'" not in s.get('if', '')] == [
         'Checkout reviewed monitoring configuration',
@@ -1168,3 +1176,62 @@ def test_adapter_rollback_verify_skips_the_listend_value_check(tmp_path) -> None
     script = _adapter_steps()['Verify adapter readiness and live HPA metrics']['run']
     result = subprocess.run(['bash', '-c', script], env=env, capture_output=True, text=True, cwd=ROOT)
     assert result.returncode == 0, result.stderr
+
+
+RULE_NAMES = [
+    'globalrules.monitoring.googleapis.com/omi-queue-flow',
+    'globalrules.monitoring.googleapis.com/omi-batch-firestore-cost',
+]
+
+
+def test_recording_rules_job_runs_alone_on_the_reviewed_main_sha() -> None:
+    job = _workflow()['jobs']['recording-rules']
+    assert job['if'] == (
+        "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'"
+        " && inputs.environment == 'prod' && inputs.scope == 'recording-rules'"
+        " && inputs.pager_only != true && inputs.adapter_only != true && inputs.adapter_rollback_revision == ''"
+        " && inputs.sync_sha == github.sha && inputs.sync_revision == ''"
+    )
+    assert job['environment'] == 'prod'
+    for path, name in zip(('queue-flow/recording-rules.json', 'batch-cost/recording-rules.yaml'), RULE_NAMES):
+        manifest = yaml.safe_load((ROOT / 'backend/charts/monitoring' / path).read_text())
+        assert (manifest['kind'], manifest['metadata']['name']) == ('GlobalRules', name.split('/')[1])
+
+
+@pytest.mark.parametrize(
+    'mode,found,diff_exit,ok,write',
+    [
+        ('preflight', RULE_NAMES, 0, True, None),
+        ('preflight', RULE_NAMES, 1, True, None),
+        ('preflight', RULE_NAMES, 2, False, None),
+        ('apply', RULE_NAMES, 0, True, 'apply'),
+        ('rollback', RULE_NAMES, 0, True, 'delete'),
+        ('apply', RULE_NAMES + ['clusterrole.rbac.authorization.k8s.io/extra'], 0, False, None),
+        ('apply', RULE_NAMES[:1], 0, False, None),
+        ('apply', [RULE_NAMES[0], 'globalrules.monitoring.googleapis.com/other'], 0, False, None),
+        ('other', RULE_NAMES, 0, False, None),
+    ],
+)
+def test_recording_rules_writes_only_the_two_named_objects(tmp_path, mode, found, diff_exit, ok, write) -> None:
+    (tmp_path / 'found').write_text('\n'.join(found) + '\n')
+    kubectl = tmp_path / 'kubectl'
+    kubectl.write_text(
+        '#!/usr/bin/env bash\n'
+        'echo "$*" >> "$TMP/log"\n'
+        'case "$3" in create) cat "$TMP/found" ;; diff) exit "$DIFF_EXIT" ;; esac\n'
+    )
+    kubectl.chmod(0o755)
+    job = _workflow()['jobs']['recording-rules']
+    env = {
+        'PATH': f"{tmp_path}:{os.environ['PATH']}",
+        'TMP': str(tmp_path),
+        'DIFF_EXIT': str(diff_exit),
+        'MODE': mode,
+        'PROD_CONTEXT': job['env']['PROD_CONTEXT'],
+    }
+    result = subprocess.run(['bash', '-c', job['steps'][-1]['run']], env=env, cwd=ROOT, capture_output=True, text=True)
+    assert (result.returncode == 0) is ok, result.stderr
+    writes = [line for line in (tmp_path / 'log').read_text().splitlines() if line.split()[2] in ('apply', 'delete')]
+    assert [line.split()[2] for line in writes] == ([write] if write else [])
+    if write == 'delete':
+        assert writes[0].split()[3:] == ['--ignore-not-found', *RULE_NAMES]

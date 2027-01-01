@@ -1,0 +1,283 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-w1/workstreams/a": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "0"
+          },
+          "created_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          },
+          "latest_event_sequence": {
+            "integerValue": "3"
+          },
+          "objective": {
+            "stringValue": "Write report"
+          },
+          "status": {
+            "stringValue": "open"
+          },
+          "title": {
+            "stringValue": "Draft a"
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          },
+          "workstream_id": {
+            "stringValue": "a"
+          }
+        }
+      },
+      "users/uid-test-w1/workstreams/b": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "0"
+          },
+          "created_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          },
+          "latest_event_sequence": {
+            "integerValue": "3"
+          },
+          "objective": {
+            "stringValue": "Write report"
+          },
+          "status": {
+            "stringValue": "open"
+          },
+          "title": {
+            "stringValue": "Draft b"
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          },
+          "workstream_id": {
+            "stringValue": "b"
+          }
+        }
+      },
+      "users/uid-test-w1/workstreams/b/continuation_checkpoints/a": {
+        "fields": {
+          "checkpoint_id": {
+            "stringValue": "a"
+          },
+          "context_summary": {
+            "stringValue": "Checkpoint a"
+          },
+          "last_event_sequence": {
+            "integerValue": "1"
+          },
+          "runtime_id": {
+            "stringValue": "runtime-a"
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          },
+          "workstream_id": {
+            "stringValue": "b"
+          }
+        }
+      },
+      "users/uid-test-w1/workstreams/b/continuation_checkpoints/b": {
+        "fields": {
+          "checkpoint_id": {
+            "stringValue": "b"
+          },
+          "context_summary": {
+            "stringValue": "Checkpoint b"
+          },
+          "last_event_sequence": {
+            "integerValue": "2"
+          },
+          "runtime_id": {
+            "stringValue": "runtime-b"
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-30T02:00:00Z"
+          },
+          "workstream_id": {
+            "stringValue": "b"
+          }
+        }
+      },
+      "users/uid-test-w1/workstreams/b/continuation_checkpoints/c": {
+        "fields": {
+          "checkpoint_id": {
+            "stringValue": "c"
+          },
+          "context_summary": {
+            "stringValue": "Checkpoint c"
+          },
+          "last_event_sequence": {
+            "integerValue": "3"
+          },
+          "runtime_id": {
+            "stringValue": "runtime-c"
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-30T03:00:00Z"
+          },
+          "workstream_id": {
+            "stringValue": "b"
+          }
+        }
+      },
+      "users/uid-test-w1/workstreams/c": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "0"
+          },
+          "created_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          },
+          "latest_event_sequence": {
+            "integerValue": "3"
+          },
+          "objective": {
+            "stringValue": "Write report"
+          },
+          "status": {
+            "stringValue": "open"
+          },
+          "title": {
+            "stringValue": "Draft c"
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          },
+          "workstream_id": {
+            "stringValue": "c"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave9-awi-workstreams-checkpoint",
+  "normalize": [],
+  "python": {
+    "commit": "b2fed48c3d57e724085f7ae548f3e86da67d535c",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave9-awi-workstreams.checkpoint"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "checkpoint_id": "checkpoint_447a2ba505715ac58b07762332182469",
+      "context_summary": "Two decisions",
+      "evidence_refs": [],
+      "last_event_sequence": 2,
+      "runtime_id": "runtime-new",
+      "updated_at": "2026-01-02T03:04:05Z",
+      "workstream_id": "b"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 7,
+      "firestore_writes": 2,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-w1/workflow_mutation_receipts/mutation_a15e0b77177213b7af8c1c247275fc98": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "request_hash": {
+            "stringValue": "f08569d5582ae7d7f1c727881754c1c8459a704d945addbd4c01b7da2e38f2d3"
+          },
+          "result": {
+            "mapValue": {
+              "fields": {
+                "checkpoint_id": {
+                  "stringValue": "checkpoint_447a2ba505715ac58b07762332182469"
+                },
+                "context_summary": {
+                  "stringValue": "Two decisions"
+                },
+                "evidence_refs": {
+                  "arrayValue": {}
+                },
+                "last_event_sequence": {
+                  "integerValue": "2"
+                },
+                "runtime_id": {
+                  "stringValue": "runtime-new"
+                },
+                "updated_at": {
+                  "timestampValue": "2026-01-02T03:04:05Z"
+                },
+                "workstream_id": {
+                  "stringValue": "b"
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-w1/workstreams/b/continuation_checkpoints/checkpoint_447a2ba505715ac58b07762332182469": {
+        "fields": {
+          "checkpoint_id": {
+            "stringValue": "checkpoint_447a2ba505715ac58b07762332182469"
+          },
+          "context_summary": {
+            "stringValue": "Two decisions"
+          },
+          "evidence_refs": {
+            "arrayValue": {}
+          },
+          "last_event_sequence": {
+            "integerValue": "2"
+          },
+          "runtime_id": {
+            "stringValue": "runtime-new"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "workstream_id": {
+            "stringValue": "b"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "wave9-awi-workstreams",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ],
+      [
+        "Idempotency-Key",
+        "synthetic-checkpoint"
+      ],
+      [
+        "X-Account-Generation",
+        "0"
+      ]
+    ],
+    "json": {
+      "context_summary": "Two decisions",
+      "last_event_sequence": 2,
+      "runtime_id": "runtime-new"
+    },
+    "method": "PUT",
+    "path": "/v1/workstreams/b/checkpoints/runtime-new",
+    "query": []
+  }
+}

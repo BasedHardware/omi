@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import logging
 from datetime import datetime, tzinfo
 from typing import Any, Dict, List, Optional, Sequence, Set, cast
@@ -90,7 +91,11 @@ def populate_speaker_names(
     Mutates conversation dicts in-place. Works with both single conversations
     (pass as [conv]) and lists. A list budget bounds person batch reads.
     """
-    user_name = get_user_name(uid, use_default=False) or ('User' if preserve_api_values else 'You')
+    user_name = (
+        get_user_name(uid, use_default=False, budget=budget)
+        if budget is not None
+        else get_user_name(uid, use_default=False)
+    ) or ('User' if preserve_api_values else 'You')
 
     all_person_ids: Set[str] = set()
     for conv in conversations:
@@ -120,7 +125,9 @@ def populate_speaker_names(
             seg['speaker_name'] = display.label(seg)
 
 
-def populate_folder_names(uid: str, conversations: List[Dict[str, Any]]) -> None:
+def populate_folder_names(
+    uid: str, conversations: List[Dict[str, Any]], *, budget: Optional[ListReadBudget] = None
+) -> None:
     """Add folder_name to conversations based on folder_id mappings.
 
     Mutates conversation dicts in-place. Batch-loads all folder IDs in one query.
@@ -135,7 +142,8 @@ def populate_folder_names(uid: str, conversations: List[Dict[str, Any]]) -> None
             conv['folder_name'] = None
         return
 
-    all_folders = folders_db.get_folders(uid)
+    folder_options = {'budget': budget} if budget is not None else {}
+    all_folders = folders_db.get_folders(uid, **folder_options)
     folder_map: Dict[str, str] = {str(f.id): str(f.name) for f in all_folders}
 
     for conv in conversations:
@@ -171,6 +179,19 @@ def _strip_match_scores(conv: Dict[str, Any]) -> Dict[str, Any]:
     return conv
 
 
+# A parenthesis of nothing but UUIDs, and not the address of a Markdown link.
+_UUID = r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}'
+_ID_PARENTHESIS_RE = re.compile(rf'(?<!\])[ \t]?\((?P<ids>{_UUID}(?:[ \t,;]+{_UUID})*)\)', re.I)
+
+
+def _transcript_ids(conversation: dict[str, Any]) -> set[str]:
+    return {
+        segment['id']
+        for segment in conversation.get('transcript_segments') or []
+        if isinstance(segment, dict) and isinstance(segment.get('id'), str) and segment['id']
+    }
+
+
 def present_generated_note_sections(conversation: dict[str, Any]) -> dict[str, Any]:
     """Clean stored V3 note citations for detail reads without updating the record."""
     if conversation.get('v3_derived') is not True or conversation.get('v3_notes_written') is not True:
@@ -185,11 +206,7 @@ def present_generated_note_sections(conversation: dict[str, Any]) -> dict[str, A
     # Generic renderers are also imported by callers outside the notes pipeline.
     from utils.llm.meeting_notes_validation import repair_note_citations
 
-    transcript_ids = {
-        segment['id']
-        for segment in conversation.get('transcript_segments') or []
-        if isinstance(segment, dict) and isinstance(segment.get('id'), str) and segment['id']
-    }
+    transcript_ids = _transcript_ids(conversation)
     projected_sections = []
     changed = False
     for section in sections:
@@ -217,6 +234,27 @@ def present_generated_note_sections(conversation: dict[str, Any]) -> dict[str, A
         projected['overview'] = render_sections_markdown(projected_sections)
     logger.info('event=conversation_note_uuid_citation_repaired surface=detail')
     return {**conversation, 'structured': projected}
+
+
+def present_shared_note(conversation: dict[str, Any]) -> dict[str, Any]:
+    """The note as other people read it: the detail view, and an edited overview without citations.
+
+    An edited overview is the owner's own text, so only a parenthesis that holds nothing but
+    transcript IDs of this conversation is taken out. `source_segment_ids` keeps its references.
+    """
+    conversation = present_generated_note_sections(conversation)
+    structured = conversation.get('structured')
+    overview = structured.get('overview') if isinstance(structured, dict) else None
+    if not isinstance(structured, dict) or not isinstance(overview, str):
+        return conversation
+
+    known = _transcript_ids(conversation)
+    clean = _ID_PARENTHESIS_RE.sub(
+        lambda match: '' if known.issuperset(re.split(r'[ \t,;]+', match['ids'])) else match[0], overview
+    )
+    if clean == overview:
+        return conversation
+    return {**conversation, 'structured': {**structured, 'overview': clean}}
 
 
 def redact_legacy_live_recap_sections(conv: Dict[str, Any]) -> None:
@@ -249,6 +287,7 @@ def redact_conversation_for_list(conv: Dict[str, Any]) -> Dict[str, Any]:
     # The authenticated detail route owns the live preview and its encrypted cache receipt.
     conv.pop('live_summary', None)
     conv.pop('v3_live_summary', None)
+    conv.pop('v3_early_name', None)
     redact_legacy_live_recap_sections(conv)
     _strip_match_scores(conv)
     if not conv.get('is_locked', False):
@@ -290,6 +329,7 @@ def redact_conversation_for_integration(conv: Dict[str, Any]) -> Dict[str, Any]:
     # The authenticated detail route owns the live preview and its encrypted cache receipt.
     conv.pop('live_summary', None)
     conv.pop('v3_live_summary', None)
+    conv.pop('v3_early_name', None)
     redact_legacy_live_recap_sections(conv)
     _strip_match_scores(conv)
     conv.pop('geolocation', None)
@@ -495,7 +535,12 @@ def serialize_datetimes(obj: Any) -> Any:
 
 def conversation_to_dict(conversation: Conversation) -> Dict[str, Any]:
     """Convert a Conversation to a JSON-safe dict with ISO datetime strings."""
-    return _strip_match_scores(serialize_datetimes(conversation.model_dump()))
+    payload = conversation.model_dump()
+    # Storage-mode dumps omit incomplete lists. Preserve the reason at both integration sinks.
+    if conversation.audio_status is not None:
+        payload['audio_status'] = conversation.audio_status
+        payload['audio_files'] = [file.model_dump() for file in conversation.audio_files]
+    return _strip_match_scores(serialize_datetimes(payload))
 
 
 # Allowlisted citation-card fields. A denylist cannot protect a field added

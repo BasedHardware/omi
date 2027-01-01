@@ -10,6 +10,7 @@ from config.go_routing import Decision, Intake, admits, decide
 from config.rollout_cohorts import go_intake_open, runtime_percent, valid_uid
 
 GO_BATCH_BUCKET_PERCENT = 'go-batch-bucket-percent'
+MAX_ID_BYTES = 256
 
 logger = logging.getLogger(__name__)
 
@@ -20,6 +21,15 @@ def workerd_url() -> str:
 
 def workerd_endpoint() -> tuple[str, str]:
     return workerd_url().rstrip('/'), os.getenv('GO_BATCH_WORKERD_AUDIENCE', '').strip()
+
+
+def go_refuses_id(conversation_id) -> bool:
+    """Go holds nothing under such an ID and never answers for it."""
+    return (
+        conversation_id != conversation_id.strip()
+        or len(conversation_id.encode()) > MAX_ID_BYTES
+        or any(character in conversation_id for character in '/\x00\r\n')
+    )
 
 
 def session_edge_key() -> str:
@@ -191,8 +201,16 @@ def compute_endpoint() -> tuple[str, str] | None:
     return url, audience
 
 
+def compute_route() -> str:
+    """The Go queue this GPU worker serves: Parakeet's, or the Cohere lane (SCA-11819). Never both."""
+    route = os.getenv('BATCH_PIPELINE_GO_COMPUTE_ROUTE', '').strip() or 'parakeet'
+    if route not in {'parakeet', 'cohere'}:
+        raise ValueError('BATCH_PIPELINE_GO_COMPUTE_ROUTE must be parakeet or cohere')
+    return route
+
+
 def backfill_route_enabled() -> bool:
-    """Only explicit opt-in may enroll a new held or journal upload."""
+    """Only explicit opt-in may enroll a new held upload."""
     return os.getenv('GO_BATCH_BACKFILL_ROUTE') == 'on'
 
 

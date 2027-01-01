@@ -1,6 +1,7 @@
 package workstreamstore
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -57,7 +58,7 @@ func (s *Store) TransitionArtifact(ctx context.Context, call apix.Call, in works
 	}
 	now := s.clock.Now().UTC().Truncate(time.Microsecond)
 	return s.mutateArtifact(ctx, call, in.Mutation, in.ArtifactID, "artifact-status:"+in.WorkstreamID+":"+in.ArtifactID, hash, now,
-		func(a artifactTxn) (workstreams.Artifact, error) { return a.transition(in.Status) })
+		func(a artifactTxn) (workstreams.Artifact, error) { return a.transition(in) })
 }
 
 func (s *Store) mutateArtifact(ctx context.Context, call apix.Call, in workstreams.Mutation, id, operation, hash string, now time.Time,
@@ -188,7 +189,8 @@ func (a artifactTxn) checkEvidence(base workstreams.Artifact) error {
 	return nil
 }
 
-func (a artifactTxn) transition(status string) (workstreams.Artifact, error) {
+func (a artifactTxn) transition(in workstreams.ArtifactTransition) (workstreams.Artifact, error) {
+	status := in.Status
 	row, found, err := readArtifact(a.tx, a.artifact)
 	if err != nil {
 		return workstreams.Artifact{}, err
@@ -207,9 +209,13 @@ func (a artifactTxn) transition(status string) (workstreams.Artifact, error) {
 		return workstreams.Artifact{}, err
 	}
 	row.Status = status
-	id := stableDocumentID("wse", a.owner, row.WorkstreamID, "artifact-status", row.ID, status)
+	id := stableDocumentID("wse", a.owner, in.WorkstreamID, "artifact-status", in.ArtifactID, status)
 	summary := fmt.Sprintf("Artifact %s version %d moved to %s", row.LogicalKey, row.Version, status)
-	return row, a.appendJournal(row, id, "system", summary)
+	// The stored descriptor is returned as-is. Its embedded IDs must never
+	// redirect a journal write away from the requested workstream.
+	journal := row
+	journal.WorkstreamID = in.WorkstreamID
+	return row, a.appendJournal(journal, id, "system", summary)
 }
 
 func (a artifactTxn) appendJournal(row workstreams.Artifact, id, kind, summary string) error {
@@ -257,29 +263,36 @@ func artifactHash(p workstreams.ArtifactProposal) (string, error) {
 func (s *Store) ListArtifacts(ctx context.Context, call apix.Call, page workstreams.ArtifactPage) ([]workstreams.Artifact, error) {
 	var artifacts []workstreams.Artifact
 	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
-		artifacts = []workstreams.Artifact{}
-		rows, scanErr := tx.ScanChildren([]string{workstreamCollection, page.WorkstreamID}, docstore.GroupScan{
-			Collection: artifactCollection, Orders: []docstore.ScanOrder{{Field: "created_at", Descending: true}},
-			DocumentIDDescending: true, Limit: page.Limit,
-			Fields: []string{"logical_key", "version", "supersedes_artifact_id", "kind", "uri", "content_hash", "source_run_id",
-				"evidence_event_ids", "evidence_refs", "artifact_id", "workstream_id", "status", "created_at"},
-		})
-		if scanErr != nil {
-			return scanErr
-		}
-		for _, row := range rows {
-			raw, rowErr := json.Marshal(row.Fields)
-			if rowErr != nil {
-				continue
-			}
-			artifact := newArtifact()
-			if rowErr := json.Unmarshal(raw, &artifact); rowErr == nil && artifact.Valid() {
-				artifacts = append(artifacts, artifact)
-			}
-		}
-		return nil
+		var err error
+		artifacts, err = listArtifacts(tx, page)
+		return err
 	})
 	return artifacts, err
+}
+
+func listArtifacts(tx docstore.TenantReadTx, page workstreams.ArtifactPage) ([]workstreams.Artifact, error) {
+	var artifacts = []workstreams.Artifact{}
+	rows, scanErr := tx.ScanChildren([]string{workstreamCollection, page.WorkstreamID}, docstore.GroupScan{
+		Collection: artifactCollection, Orders: []docstore.ScanOrder{{Field: "created_at", Descending: true}},
+		DocumentIDDescending: true, Limit: page.Limit,
+		FullDocument: true, // Extra fields invalidate a stored model.
+	})
+	if scanErr != nil {
+		return nil, scanErr
+	}
+	for _, row := range rows {
+		raw, rowErr := json.Marshal(row.Fields)
+		if rowErr != nil {
+			continue
+		}
+		artifact := newArtifact()
+		decoder := json.NewDecoder(bytes.NewReader(raw))
+		decoder.DisallowUnknownFields()
+		if rowErr := decoder.Decode(&artifact); rowErr == nil && artifact.Valid() {
+			artifacts = append(artifacts, artifact)
+		}
+	}
+	return artifacts, nil
 }
 
 func normalizeArtifact(artifact *workstreams.Artifact) {

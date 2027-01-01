@@ -66,12 +66,12 @@ def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-# HorizontalPodAutoscalers own .spec.replicas on exactly these Deployments (chart-defined), so
-# identity hashes exclude that one field for them only, and only while the same read proves a live
-# HPA (minReplicas >= 1) targets each of them; the HPA objects are bound by UID and spec hash.
-# Every other workload, including the operator-scaled T4 fallback, keeps its replica count bound;
-# image, UID and any other spec change still refuses.
+# For these Deployments the same read must prove a live HPA (minReplicas >= 1) owns
+# .spec.replicas. The HPA objects are bound by UID and spec hash.
 HPA_DEPLOYMENTS = frozenset({TARGET, "record-seal-worker"})
+# Operators hand-scale the saver under an approved stop limit. Scaling it during a batch
+# roll changes neither the image nor the rest of the spec. T4 and the canary stay bound.
+PLAYBACK_SAVER = "go-playback-saver"
 # Fields the Job controller and API defaulting add to a CronJob-created Job, with their defaults.
 JOB_DEFAULTED = {
     "completionMode": "NonIndexed",
@@ -88,8 +88,10 @@ JOB_GENERATED_LABELS = frozenset(
 
 def identity_spec(obj):
     spec = copy.deepcopy(obj["spec"])
-    if obj["kind"] == "Deployment" and obj["metadata"].get("name") in HPA_DEPLOYMENTS:
-        spec.pop("replicas", None)
+    if obj["kind"] == "Deployment":
+        name = obj["metadata"].get("name")
+        if name in HPA_DEPLOYMENTS or name == PLAYBACK_SAVER:
+            spec.pop("replicas", None)
     return spec
 
 
@@ -614,9 +616,58 @@ def worker_matches(pod, image):
     return image_id.split("://")[-1].split("@")[-1] == image.split("@")[1]
 
 
-def verify(receipt, run=kubectl, *, rollback_digest=None):
+def require_gpu_hold(receipt, run=kubectl):
+    """Only a stalled, observed rollout with a fully accounted GPU deficit qualifies."""
+    dep = run("get", "deployment", TARGET, "-o", "json")
+    status = dep["status"]
+    require(status["observedGeneration"] == dep["metadata"]["generation"], "unobserved deployment")
+    require(
+        any(c["type"] == "Progressing" and c["status"] == "False" and c.get("reason") == "ProgressDeadlineExceeded"
+            for c in status["conditions"]),
+        "no rollout deadline failure",
+    )
+    selector = dep["spec"]["selector"]
+    require(selector.get("matchLabels") and not selector.get("matchExpressions"), "unsupported worker selector")
+    labels = ",".join(f"{k}={v}" for k, v in sorted(selector["matchLabels"].items()))
+    pods = run("get", "pods", "-l", labels, "-o", "json")["items"]
+    allowed = {receipt[key]["image"] for key in ("before", "after")}
+    ready = waiting = 0
+    for pod in pods:
+        spec, state = pod["spec"], pod["status"]
+        if pod["metadata"].get("deletionTimestamp") or state["phase"] in ("Succeeded", "Failed"):
+            continue
+        image = next((c["image"] for c in spec["containers"] if c["name"] == "worker"), None)
+        require(image in allowed, "unexpected worker image")
+        conditions = state.get("conditions", [])
+        if not spec.get("nodeName"):
+            require(
+                state["phase"] == "Pending" and any(
+                    c["type"] == "PodScheduled" and c["status"] == "False" and c.get("reason") == "Unschedulable"
+                    and "Insufficient nvidia.com/gpu" in c.get("message", "") for c in conditions
+                ),
+                "pending worker without GPU exhaustion",
+            )
+            waiting += 1
+            continue
+        worker = next((c for c in state["containerStatuses"] if c["name"] == "worker"), {})
+        require(
+            state["phase"] == "Running" and worker.get("ready") and worker.get("restartCount") == 0
+            and worker_matches(pod, image)
+            and pod_ready(pod),
+            "scheduled worker unhealthy or image unproven",
+        )
+        ready += 1
+    require(ready and waiting and ready + waiting == dep["spec"]["replicas"]
+            and status["availableReplicas"] == ready, "GPU shortage does not explain availability")
+
+
+def verify(receipt, run=kubectl, *, rollback_digest=None, gpu_hold=False):
     run = guarded(run)
-    if rollback_digest:
+    if gpu_hold:
+        if rollback_digest:
+            require(receipt["after"]["image"] == f"{REPOSITORY}@{rollback_digest}", "rollback receipt digest mismatch")
+        require_gpu_hold(receipt, run)
+    elif rollback_digest:
         wait_for_rollback(receipt["after"], rollback_digest, run)
     _, actual, items = snapshot_items(run)
     expected = {"target": receipt["after"], "consumers": receipt["consumers"]}
@@ -712,7 +763,7 @@ def verify_t4(receipt, run=kubectl):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["inventory", "deploy", "dry-run", "verify", "repin-t4", "dry-run-t4", "verify-t4"])
+    parser.add_argument("command", choices=["gpu-hold", "inventory", "deploy", "dry-run", "verify", "repin-t4", "dry-run-t4", "verify-t4"])
     parser.add_argument("--baseline")
     parser.add_argument("--image")
     parser.add_argument("--receipt")
@@ -749,7 +800,7 @@ def main():
         if args.command == "verify-t4":
             verify_t4(receipt)
         else:
-            verify(receipt, rollback_digest=args.rollback_digest)
+            verify(receipt, rollback_digest=args.rollback_digest, gpu_hold=args.command == "gpu-hold")
 
 
 if __name__ == "__main__":

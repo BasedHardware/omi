@@ -24,6 +24,7 @@ from config.audio_custody import framed_pack
 from config.audio_outbox import enabled as audio_outbox_enabled
 from utils.pusher_audio_projection import PusherAudioProjection
 from utils.batch_pipeline.record_projection_rebuild import projection_owner_gone
+from utils.pusher_merge_writer import PusherMergeWriter
 from utils.pusher_record_barrier import PusherRecordBarrier
 from utils.pusher_storage_budget import RetainedPcmWindow, StoragePcmBudget, storage_pcm_budget_bytes
 from utils.observability.reasons import (
@@ -1444,6 +1445,7 @@ async def _run_websocket_util_trigger(
         private_cloud_sync_buffer = bytearray()
         private_cloud_chunk_start_time: Optional[float] = None
         current_conversation_id: Optional[str] = None
+        merge_writer = PusherMergeWriter(uid)
         # Durable custody window: per-frame checkpoints for the PCM currently
         # buffered in private_cloud_sync_buffer, pinned verbatim into one
         # manifest when the window commits at a flush boundary.
@@ -1532,12 +1534,10 @@ async def _run_websocket_util_trigger(
                 raise
 
         async def _queue_private_cloud_chunk(*, skip_if_silent: bool = False, tail: bool = False) -> None:
-            nonlocal durable_window_frames, pcm_admission_wait_active, pcm_admission_cancelled, discarded
+            nonlocal durable_window_frames, pcm_admission_wait_active, pcm_admission_cancelled
             if current_conversation_id in deleted_conversations:
-                if durable_audio and private_cloud_sync_buffer:
-                    discarded = LiveAudioWindow(reason='deletion_gate')
-                # A gone-owner result is terminal for both encoded projection
-                # and future raw custody windows in this socket.
+                # This is a terminal gone-owner discard, not a refused write.
+                # Leave any earlier admission failure on this socket intact.
                 audio_budget.release(len(private_cloud_sync_buffer))
                 _reset_private_cloud_buffer()
                 durable_window_frames.clear()
@@ -1567,8 +1567,6 @@ async def _run_websocket_util_trigger(
                     if window.conversation_id in deleted_conversations:
                         # Apply the existing gone-owner disposition to each
                         # retained owner, even after the socket switches owner.
-                        if window.payload and not window.observation.stored:
-                            discarded = LiveAudioWindow(reason='deletion_gate')
                         audio_budget.release(len(window.payload))
                         refused_windows.popleft()
                         window.payload.clear()
@@ -1658,6 +1656,14 @@ async def _run_websocket_util_trigger(
         async def finish_receive() -> None:
             nonlocal inline_finish_conversation, websocket_active, websocket_close_code
             nonlocal application_failed, durable_tail_has_receipt
+            # The end of the recording is shorter than a full interval; send it before the consumer drains.
+            leftovers: List[AudioBytesQueueItem] = [
+                {'type': 'app', 'sample_rate': sample_rate, 'data': trigger_audiobuffer.copy()},
+                {'type': 'webhook', 'sample_rate': sample_rate, 'data': audiobuffer.copy()},
+            ]
+            for leftover in leftovers:
+                if leftover['data']:
+                    await enqueue_audio_bytes(leftover)
             # Shutdown is the final commit opportunity. The client can replay an unacknowledged tail.
             if len(private_cloud_sync_buffer) > 0:
                 logger.info(f"Flushed final private cloud buffer: {len(private_cloud_sync_buffer)} bytes {uid}")
@@ -1702,7 +1708,7 @@ async def _run_websocket_util_trigger(
                 if durable_audio:
                     # Count one outstanding window per socket, even when a different
                     # window has a receipt but failed during projection or ACK.
-                    missing = next((w.observation for w in refused_windows if not w.observation.stored), discarded)
+                    missing = next((w.observation for w in refused_windows if w.observation.missing), discarded)
                     if missing is not None:
                         missing.record_unreceipted()
                     elif private_cloud_sync_buffer:
@@ -1715,6 +1721,10 @@ async def _run_websocket_util_trigger(
                     if private_cloud_sync_buffer and current_conversation_id:
                         tail_committed = False
                         record_barrier.hold_recording(current_conversation_id)
+            # A cancelled storage await may still have a running thread. Only the
+            # receipt callback retires its window, even on ACK or projection failure.
+            if not refused_windows and not private_cloud_sync_buffer and not durable_commit_unresolved:
+                await merge_writer.finish()
             if private_cloud_sync_enabled and current_conversation_id and len(record_close_requests) < 128:
                 record_close_requests.add(current_conversation_id)
             uncommitted_closes = (
@@ -1796,6 +1806,7 @@ async def _run_websocket_util_trigger(
                     )
                     await _queue_private_cloud_chunk()
                     _reset_private_cloud_buffer()
+                    await merge_writer.finish()
                     if current_conversation_id and private_cloud_sync_enabled and len(record_close_requests) < 128:
                         record_close_requests.add(current_conversation_id)
                 current_conversation_id = new_conversation_id
@@ -1878,7 +1889,7 @@ async def _run_websocket_util_trigger(
                                 status, base = close_protocol.prepare(
                                     conversation_id, request_id, record_close_requests
                                 )
-                                if status == 'prepared':
+                                if status == 'prepared' and conversation_id not in close_protocol.committed:
                                     await record_barrier.begin_recording(conversation_id)
                                     if conversation_id not in record_barrier.registered_sessions:
                                         status = 'producer_unavailable'
@@ -2060,6 +2071,13 @@ async def _run_websocket_util_trigger(
                         _reset_private_cloud_buffer()
                     if current_conversation_id:
                         with observe_work('record_begin'):
+                            if durable_audio:
+                                try:
+                                    await merge_writer.begin(current_conversation_id)
+                                except BaseException:
+                                    record_barrier.hold_recording(current_conversation_id)
+                                    discarded = discarded or LiveAudioWindow()
+                                    raise
                             await record_barrier.begin_recording(current_conversation_id)
                             await record_barrier.renew_recording(current_conversation_id)
                     previous_frame = durable_window_frames[-1] if durable_window_frames else None

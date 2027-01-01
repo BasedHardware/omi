@@ -14,11 +14,20 @@ import (
 
 func storedInt(value any) (int64, bool) {
 	switch v := value.(type) {
+	case int:
+		return int64(v), true
 	case int64:
 		return v, true
 	case string:
-		n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
-		return n, err == nil
+		whole, issue := stagedtasks.IntegerText(v)
+		if issue != "" {
+			return 0, false
+		}
+		n, err := strconv.ParseInt(whole, 10, 64)
+		if err != nil {
+			return 0, false
+		}
+		return n, true
 	case float64:
 		if v >= -0x1p63 && v < 0x1p63 && math.Trunc(v) == v {
 			return int64(v), true
@@ -51,7 +60,7 @@ func validID(value any) bool {
 func instant(value any) (time.Time, bool) {
 	switch stamp := value.(type) {
 	case time.Time:
-		return stamp.UTC(), true
+		return stamp, true
 	case string:
 		t, err := time.Parse(time.RFC3339Nano, stamp)
 		return t, err == nil

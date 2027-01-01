@@ -44,9 +44,6 @@ enum SettingsDestination {
   importData,
   creatorPayouts,
   developer,
-
-  /// Opens the web developer home (agent setup prompts, MCP and Developer API keys).
-  connectAgent,
   getOmiForMac,
 
   /// Opens the Intercom messenger: a support conversation that carries the signed-in user.
@@ -209,10 +206,16 @@ final List<SettingsSearchEntry> settingsSearchEntries = [
     _drawer,
   ),
 
-  // Integrations (opens the Integrations page directly)
-  SettingsSearchEntry('integrations', (l) => l.integrations, SettingsDestination.integrations, _drawer),
+  // Integrations (opens the Integrations page directly; agents live there)
+  SettingsSearchEntry(
+    'integrations',
+    (l) => l.integrations,
+    SettingsDestination.integrations,
+    _drawer,
+    aliases: (l) => [l.connectAnAgent, 'ChatGPT', l.claudeCode, 'Muse', l.mcp, l.mcpServer, l.developerApi],
+  ),
   SettingsSearchEntry('taskIntegrations', (l) => l.taskIntegrations, SettingsDestination.taskIntegrations,
-      'lib/pages/settings/integrations_page.dart'),
+      'lib/pages/settings/more_apps_page.dart'),
 
   // Data & Privacy group
   SettingsSearchEntry('dataProtection', (l) => l.dataProtection, SettingsDestination.dataPrivacy, _groups),
@@ -255,14 +258,6 @@ final List<SettingsSearchEntry> settingsSearchEntries = [
   // Developer Settings (opens the page directly)
   SettingsSearchEntry('developerSettings', (l) => l.developerSettings, SettingsDestination.developer, _drawer),
 
-  // Connect an Agent (opens the web developer home)
-  SettingsSearchEntry(
-    'connectAnAgent',
-    (l) => l.connectAnAgent,
-    SettingsDestination.connectAgent,
-    _drawer,
-    aliases: (l) => [l.mcp, l.mcpServer, l.developerApi, l.claudeCode],
-  ),
   SettingsSearchEntry('getOmiForMac', (l) => l.getOmiForMac, SettingsDestination.getOmiForMac, _drawer),
 
   // Notifications

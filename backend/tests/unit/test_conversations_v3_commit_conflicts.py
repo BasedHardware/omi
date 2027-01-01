@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from database import conversations_v3 as store, conversations_v3_leases as leases
-from utils.conversations.v3 import Conflict, adoption, service
+from utils.conversations.v3 import Conflict, adoption, metrics, service
 from tests.unit.test_conversations_v3_review import AT, MemoryQuery, builder, source  # noqa: F401
 from tests.unit.test_conversations_v3_transactions import L, R, strict  # noqa: F401
 
@@ -331,6 +331,46 @@ def test_backoff_is_fenced_doubles_to_an_hour_and_a_commit_clears_it(strict):
     assert strict.rows[L]['v3_backoff_until'] is None and strict.rows[L]['v3_blocked_count'] == 0
 
 
+def test_queued_go_chase_respects_seal_switch(strict, monkeypatch):
+    strict.rows[R] = {'go_record_chase': True}
+    monkeypatch.setenv('GO_RECORD_SEAL', 'false')
+    assert not leases.go_chase_allowed('synthetic', 'r')
+    monkeypatch.setenv('GO_RECORD_SEAL', 'true')
+    assert leases.go_chase_allowed('synthetic', 'r')
+    strict.rows[R]['deleted'] = True
+    assert not leases.go_chase_allowed('synthetic', 'r')
+
+
+def test_go_chase_can_retire_expired_park_but_not_explicit_holds(strict):
+    token = leases.acquire('synthetic', 'builder', firestore_client=strict)
+    assert store.record_blocked('synthetic', token, 'target_exists', firestore_client=strict)
+    strict.rows[R] = {'recording': True, 'v3_pending': True, 'go_record_chase': True}
+
+    def commit():
+        store.commit_projection(
+            'synthetic',
+            token,
+            {'r': {'id': 'r', 'recording': True, '_v3_revision': 1}},
+            {},
+            [],
+            [],
+            firestore_client=strict,
+        )
+
+    with pytest.raises(Conflict, match='source_changed'):
+        commit()
+    strict.rows[L]['v3_backoff_until'] = datetime.now(timezone.utc) - timedelta(seconds=1)
+    for key in ('paused', 'guarded'):
+        strict.rows[L][key] = True
+        with pytest.raises(Conflict, match='source_changed'):
+            commit()
+        del strict.rows[L][key]
+    assert strict.rows[L]['v3_blocked_count'] == 1
+    commit()
+    assert strict.rows[L]['v3_blocked_count'] == 0
+    assert strict.rows[L]['v3_backoff_until'] is None
+
+
 def test_stale_pass_cannot_park_a_successor(strict):
     old = leases.acquire(
         'synthetic', 'builder', now=datetime.now(timezone.utc) - timedelta(hours=1), firestore_client=strict
@@ -508,6 +548,29 @@ async def test_oversized_document_parks_the_owner_instead_of_retrying(builder, m
     monkeypatch.setattr(store, 'record_blocked', lambda uid, token, why, **kw: blocked.append(why))
     assert await service.reconcile('u') == 'blocked'
     assert blocked == ['document_too_large']
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'hours, on_open, stopped',
+    [(0, False, 'under_a_day'), (23.9, False, 'under_a_day'), (24, False, 'over_a_day'), (48, True, 'under_a_day')],
+)
+async def test_a_park_counts_whether_the_builder_has_stood_still_for_a_day(
+    builder, monkeypatch, hours, on_open, stopped
+):
+    def refuse(*a, **kw):
+        raise Conflict('v3_derived_budget')
+
+    def counted():
+        labels = ('under_a_day', 'over_a_day')
+        return {label: metrics.BLOCKED.labels('v3_derived_budget', label)._value.get() for label in labels}
+
+    monkeypatch.setattr(store, 'load', lambda *a, **kw: ({'r': source()}, {}, []))
+    monkeypatch.setattr(service, '_commit', refuse)
+    monkeypatch.setattr(store, 'record_blocked', lambda *a, **kw: datetime.now(timezone.utc) - timedelta(hours=hours))
+    before = counted()
+    assert await service.reconcile('u', on_open=on_open) == 'blocked'
+    assert counted() == {**before, stopped: before[stopped] + 1}
 
 
 def test_other_invalid_arguments_still_raise(monkeypatch):

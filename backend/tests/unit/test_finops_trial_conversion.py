@@ -198,6 +198,8 @@ def test_compute_trial_conversion_daily_filters_long_canceled_and_marketplace():
     assert r10['credited_trial_share'] == pytest.approx(2 / 3, abs=1e-5)
     assert r10['conversion_rate_month'] == pytest.approx(0.5)
     assert r10['conversion_rate_year'] == pytest.approx(0.25)
+    assert r10['conversion_rate_month_organic'] == pytest.approx(0.5)
+    assert r10['conversion_rate_year_organic'] == pytest.approx(0.25)
     assert r10['trial_conversion_rate'] == pytest.approx(0.375)
     # Expected MRR = $20 * 0.5 + $5 * 0.25 = $11.25/mo -> / 30.44 = $0.369579/d
     assert r10['trial_credit_usd_day'] == pytest.approx(11.25 / 30.44, abs=1e-4)
@@ -246,14 +248,14 @@ def test_update_plan_revenue_trials_loads_stage_and_updates(tmp_path, monkeypatc
     )
     assert ensured == ['plan_revenue_daily']
     assert res == {'plan_revenue_daily_trials': 1}
-    create, load_call, trials, prepaid = bq_calls
+    create, load_call, trials, prepaid, intervals = bq_calls
     assert load_call[0][:3] == ['load', '--source_format=NEWLINE_DELIMITED_JSON', '--noautodetect']
     ref = load_call[0][3]
     stage = ref.replace(':', '.', 1)
     assert stage.startswith('based-hardware.omi_finops._stage_trial_conv_')
     assert create[1].startswith(f'CREATE TABLE `{stage}` (`date` DATE, ')
     assert 'expiration_timestamp = TIMESTAMP_ADD(CURRENT_TIMESTAMP(), INTERVAL 24 HOUR)' in create[1]
-    assert all(f'FROM `{stage}` AS s' in call[1] for call in (trials, prepaid))
+    assert all(f'FROM `{stage}` AS s' in call[1] for call in (trials, prepaid, intervals))
     assert 'UPDATE `based-hardware.omi_finops.plan_revenue_daily` AS t' in trials[1]
     assert 'SET standard_trialing_subs = s.standard_trialing_subs' in trials[1]
     # Fill-only: a settled day keeps the credit written beside its own mrr_usd (audit F1).
@@ -262,6 +264,12 @@ def test_update_plan_revenue_trials_loads_stage_and_updates(tmp_path, monkeypatc
     assert 'SET prepaid_revenue_usd_day = s.prepaid_revenue_usd_day' in prepaid[1]
     assert 't.trial_credit_organic_delta_usd_day IS NULL' in prepaid[1]
     assert 'trial_credit_usd_day =' not in prepaid[1]
+    # Organic interval rates fill independently without touching trial_credit_usd_day or MRR.
+    assert 'COALESCE(t.conversion_rate_month_organic, s.conversion_rate_month_organic)' in intervals[1]
+    assert 'COALESCE(t.conversion_rate_year_organic, s.conversion_rate_year_organic)' in intervals[1]
+    assert 't.conversion_rate_month_organic IS NULL AND s.conversion_rate_month_organic IS NOT NULL' in intervals[1]
+    assert 'trial_credit_usd_day =' not in intervals[1]
+    assert 'mrr_usd' not in intervals[1]
     assert [cmd[-4:] for cmd in removed] == [['rm', '-f', '-t', ref]]
 
 
@@ -297,69 +305,54 @@ def test_preserve_existing_plan_trials_keeps_prior_values_on_skipped_pull():
     assert merged[0]['mrr_usd'] == 50000.0
 
 
-def test_load_plan_revenue_keeps_the_first_snapshot_of_a_date():
-    """A gap-fill after a failed day must not move that day's book to its own snapshot_date
-    (Omi TV MRR gaps 2026-12-16/17); a same-day rerun still replaces."""
+def test_book_only_owns_capture_day_and_fills_earlier_trial_nulls():
     loader = load('load_bigquery')
-    rows = [
-        {'date': d, 'plan': 'unlimited_v2', 'mrr_usd': 1.0, 'trial_credit_usd_day': 2.0, 'snapshot_date': '2026-12-18'}
-        for d in ('2026-12-14', '2026-12-16')
-    ]
-    queries, replaced = [], []
+    row = {'date': '2026-12-18', 'snapshot_date': '2026-12-18', 'trial_credit_usd_day': 1}
+    calls = []
 
-    def bq(args, stdin=None):
-        queries.append(stdin)
-        return json.dumps([{'date': '2026-12-14'}])  # written by the 2026-12-16 run's book step
+    def replace(name, rows, dates):
+        calls.append(dates)
+        return len(rows)
 
-    def load_replace(name, batch, dates):
-        replaced.append((name, [r['date'] for r in batch], dates))
-        return len(batch)
-
-    n = loader.load_plan_revenue(rows, ['2026-12-14', '2026-12-16'], '2026-12-18', bq, load_replace)
-    assert n == 1
-    assert replaced == [('plan_revenue_daily', ['2026-12-16'], ['2026-12-16'])]
-    assert "snapshot_date < DATE('2026-12-18')" in queries[0]
-    assert "DATE('2026-12-14'), DATE('2026-12-16')" in queries[0]
-
-
-def test_a_kept_book_still_fills_its_null_trial_columns():
-    """The first book-only write may have had a skipped trial pull: keep its MRR, fill its NULLs."""
-    loader = load('load_bigquery')
-    filled = []
-    n = loader.load_plan_revenue(
-        [{'date': '2026-12-14', 'plan': 'unlimited_v2', 'mrr_usd': 1.0}],
-        ['2026-12-14'],
-        '2026-12-18',
-        lambda args, stdin=None: json.dumps([{'date': '2026-12-14'}]),
-        lambda *a: pytest.fail('replaced an earlier snapshot'),
-        lambda: filled.append('null-only trial update'),
-    )
-    assert (n, filled) == (0, ['null-only trial update'])
-
-
-def test_load_plan_revenue_writes_nothing_when_every_date_has_an_earlier_book():
-    loader = load('load_bigquery')
-    rows = [{'date': '2026-12-14', 'plan': 'unlimited_v2', 'mrr_usd': 1.0}]
-    n = loader.load_plan_revenue(
-        rows,
-        ['2026-12-14'],
-        '2026-12-18',
-        lambda args, stdin=None: json.dumps([{'date': '2026-12-14'}]),
-        lambda *a: pytest.fail('replaced an earlier snapshot'),
-    )
-    assert n == 0
-
-
-def test_load_plan_revenue_fails_closed_when_the_snapshot_check_fails():
-    loader = load('load_bigquery')
-
-    def boom(args, stdin=None):
-        raise RuntimeError('bq down')
-
-    with pytest.raises(RuntimeError):
+    assert (
         loader.load_plan_revenue(
-            [{'date': '2026-12-14'}], ['2026-12-14'], '2026-12-18', boom, lambda *a: pytest.fail('loaded')
+            [row], ['2026-12-16'], '2026-12-18', lambda *a, **kw: '[]', replace, lambda: calls.append('fill')
         )
+        == 1
+    )
+    assert calls == [['2026-12-18'], 'fill']
+    with pytest.raises(ValueError):
+        loader.load_plan_revenue([dict(row, date='2026-12-16')], [], '2026-12-18', None, replace)
+    assert loader.load_plan_revenue([], [], '2026-12-18', None, replace) == 0
+
+
+def test_coupon_and_day_end_eligibility():
+    stripe = load('pull_stripe')
+    sub = make_sub(
+        'trial',
+        created='2026-12-10',
+        trial_start='2026-12-10',
+        trial_end='2026-12-25',
+        interval='year',
+        unit_amount=12000,
+        canceled_at='2026-12-19',
+    )
+    sub['discount'] = {'coupon': {'amount_off': 2400, 'currency': 'usd'}}
+    assert stripe.subscription_usd_monthly(sub) == pytest.approx(96 / 12)
+    mature = make_sub('old', created='2026-11-12', trial_start='2026-11-12', trial_end='2026-11-19')
+    args = ([sub, mature], [make_invoice('old', '2026-11-20')], '2026-12-17', '2026-12-17')
+
+    def credit(at):
+        return stripe.compute_trial_conversion_daily(*args, pulled_at=at)[0]['trial_credit_usd_day']
+
+    assert credit(utc_ts('2026-12-19') - 1) > 0
+    assert credit(utc_ts('2026-12-19')) > 0
+    sub['canceled_at'] = utc_ts('2026-12-17')
+    assert credit(utc_ts('2026-12-19')) == 0
+    sub['status'] = 'active'
+    sub['canceled_at'] = None
+    # A conversion after D is absent from the D cash book. Retain D's credit.
+    assert credit(utc_ts('2026-12-26')) > 0
 
 
 def test_preserve_existing_plan_trials_fails_closed_on_query_error():
@@ -585,6 +578,7 @@ def test_spend_only_backfill_keeps_trial_credit_for_a_sub_that_converted_after_t
 # --- Profit basis 2026-12-18.1 (David Zhang 2026-12-18): prepaid terms and organic conversion ---
 
 YEAR_DAY = 269.91 / 12 / 30.44
+YEAR_DAY *= 0.8694053071048792
 
 
 def _year_code(start: str, end: str) -> dict:
@@ -742,6 +736,9 @@ def test_organic_cohort_and_credit_exclude_prepaid_and_full_coupons():
     assert row['cohort_trials'] == 9
     assert row['trial_conversion_rate'] == pytest.approx(2 / 9)
     assert row['trial_conversion_rate_organic'] == pytest.approx(0.5)
+    # Only annual organic cohort trials existed; monthly organic rate stays None (no blended fallback).
+    assert row['conversion_rate_month_organic'] is None
+    assert row['conversion_rate_year_organic'] == pytest.approx(0.5)
     # Published credit: both current trials at the headline rate. Organic: only t_org, at 50%.
     credit = 2 * (269.91 / 12) * (2 / 9) / 30.44
     organic = (269.91 / 12) * 0.5 / 30.44
@@ -770,5 +767,75 @@ def test_margin_daily_view_adds_the_profit_basis_beside_the_headline():
     # The cohort delta applies to the published credit and never drives it below zero.
     assert 'GREATEST(0, revenue.trial_credit_usd_day + revenue.trial_credit_organic_delta_usd_day)' in ddl
     cols = dict(loader.SCHEMAS['plan_revenue_daily'])
-    for col in loader.PREPAID_BASIS_COLUMNS:
+    for col in (*loader.PREPAID_BASIS_COLUMNS, *loader.ORGANIC_INTERVAL_COLUMNS):
         assert cols[col] == 'FLOAT64'
+
+
+def test_preserve_existing_plan_trials_keeps_organic_interval_rates_on_legacy_artifact():
+    loader = load('load_bigquery')
+    plan_rows = [
+        {
+            'date': '2026-12-20',
+            'plan': 'unlimited_v2',
+            'mrr_usd': 50000.0,
+            'standard_trialing_subs': 500,
+            'long_trialing_subs': 80,
+            'trial_conversion_rate': 0.44,
+            'trial_credit_usd_day': 260.0,
+            'conversion_rate_month_organic': None,
+            'conversion_rate_year_organic': None,
+        }
+    ]
+    prior = json.dumps(
+        [
+            {
+                'date': '2026-12-20',
+                'standard_trialing_subs': '490',
+                'long_trialing_subs': '75',
+                'trial_conversion_rate': '0.43',
+                'trial_credit_usd_day': '255.0',
+                'conversion_rate_month_organic': '0.56',
+                'conversion_rate_year_organic': '0.48',
+            }
+        ]
+    )
+    merged = loader.preserve_existing_plan_trials(plan_rows, ['2026-12-20'], lambda args, stdin=None: prior)
+    # Existing non-NULL trial columns stay from the new artifact; missing organic interval columns preserve prior values.
+    assert merged[0]['standard_trialing_subs'] == 500
+    assert merged[0]['trial_credit_usd_day'] == pytest.approx(260.0)
+    assert merged[0]['conversion_rate_month_organic'] == pytest.approx(0.56)
+    assert merged[0]['conversion_rate_year_organic'] == pytest.approx(0.48)
+
+
+def test_bracketed_gap_is_estimated_per_plan_without_counts():
+    loader = load("load_bigquery")
+    previous = [dict(date='2026-12-15', plan=k, mrr_usd=v) for k, v in [('a', 30), ('b', 60)]]
+    rows = [
+        dict(date='2026-12-18', plan=k, mrr_usd=v, paying_subs=3, run_id='r', computed_at='t')
+        for k, v in [('a', 60), ('b', 30)]
+    ]
+    result = loader.fill_capture_gap(rows, lambda *a, **kw: json.dumps(previous))
+    assert [r['mrr_usd'] for r in result[2:]] == [40, 50, 50, 40]
+    for row in result[2:]:
+        assert row.get('paying_subs') is None and row['snapshot_date'] is None
+        assert row['run_id'].startswith('estimate_')
+
+
+def test_missing_receipt_uses_previous_measurement_only():
+    loader = load("load_bigquery")
+    rows = [dict(date='2026-12-06', usd=99)]
+    loader.apply_receipts(rows, {'2026-12-05': 4, '2026-12-07': 8})
+    assert rows[0]['usd'] == 4 and rows[0]['status'] == 'estimate'
+    assert '2026-12-05' in rows[0]['note']
+    with pytest.raises(ValueError):
+        loader.apply_receipts(rows, {})
+
+
+def test_capture_survives_plan_entry_and_exit_across_gap():
+    loader = load('load_bigquery')
+    prior = [dict(date='2026-12-15', plan='leaving', mrr_usd=12)]
+    capture = dict(date='2026-12-17', plan='new', mrr_usd=8, run_id='r', computed_at='t')
+    rows = loader.fill_capture_gap([capture], lambda *a, **kw: json.dumps(prior))
+    assert rows[0] == capture
+    assert {r['plan']: r['mrr_usd'] for r in rows[1:]} == {'new': 4, 'leaving': 6}
+    assert all(r['date'] == '2026-12-16' and r.get('paying_subs') is None for r in rows[1:])

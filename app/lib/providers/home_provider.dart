@@ -12,6 +12,7 @@ import 'package:omi/app_globals.dart';
 import 'package:omi/pages/settings/language_selection_dialog.dart';
 import 'package:omi/providers/user_provider.dart';
 import 'package:omi/utils/logger.dart';
+import 'package:omi/utils/primary_language.dart';
 import 'package:omi/utils/analytics/lag_recorder.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 
@@ -321,10 +322,12 @@ class HomeProvider extends ChangeNotifier {
 
         // Show language dialog after a short delay to ensure UI is ready. Not during onboarding:
         // it has its own language step, and the required sheet would cover whichever step a
-        // relaunch resumed on, consent included (#20788).
+        // relaunch resumed on, consent included (#20788). A returning person on a new install is
+        // past onboarding but still has to agree first.
         Future.delayed(const Duration(milliseconds: 500), () {
           if (generation == _sessionGeneration &&
               SharedPreferencesUtil().onboardingCompleted &&
+              SharedPreferencesUtil().aiConsentGiven &&
               globalNavigatorKey.currentContext != null) {
             showLanguageDialogIfNeeded(globalNavigatorKey.currentContext!);
           }
@@ -459,13 +462,7 @@ class HomeProvider extends ChangeNotifier {
 
   String getLanguageName(String code) {
     // A stored code can outlive the list that offered it.
-    for (final entry in availableLanguages.entries) {
-      if (entry.value == code) return entry.key;
-    }
-    for (final entry in _bundledLanguages.entries) {
-      if (entry.value == code) return entry.key;
-    }
-    return code;
+    return primaryLanguageOption(availableLanguages, code, fallback: _bundledLanguages)?.key ?? code;
   }
 
   Future setUserPeople() async {

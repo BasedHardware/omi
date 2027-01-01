@@ -63,9 +63,12 @@ def kept_end(stripe_sub: Mapping) -> Optional[int]:
 def cancel_end(stripe_sub: Mapping, now: int) -> Optional[int]:
     """Where a cancel must end this subscription: the prepaid year's end, while a cancel at the period end would end
     the year early. None: cancel at the period end as usual (no prepaid year, the year is over, the period already
-    reaches the year's end, or a cancel already ends it there)."""
+    reaches the year's end, or a cancel already ends it there), or a fixed earlier end (a refund) must stay."""
     end = year_end(stripe_sub)
     if end is None or end <= now or stripe_sub.get('status') not in _RUNNING or kept_end(stripe_sub) is not None:
+        return None
+    fixed_end = _timestamp(stripe_sub.get('cancel_at'))
+    if fixed_end is not None and fixed_end < end and stripe_sub.get('cancel_at_period_end') is not True:
         return None
     period_end = _timestamp(stripe_sub.get('current_period_end'))
     if period_end is not None and period_end >= end - REACHES_YEAR_END_SECONDS:

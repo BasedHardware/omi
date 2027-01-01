@@ -43,6 +43,7 @@ from feature_flag_registry import (
     relevant_code,
     render_admission_baseline,
     render_settlements,
+    experiment_expiry,
     render_shadow_expiry,
     settlement_dates,
     shadow_expiry,
@@ -59,22 +60,18 @@ ACCOUNT_OWNERS = {"dazheng"}
 OWNER_BACKLOG_EXCEPTIONS: dict[str, dict[str, str]] = {
     # Only new keys need admission. SCA-2520 stays off pending serving and rollback reader proof.
     "goal: pipeline": {
-        "expires": "2026-12-21",
+        "expires": "2027-01-06",
         "reason": (
-            "SCA-9157 Parakeet phrase-boosting switch and owner cohort (ramp due 2027-01-31), "
-            "SCA-2520 default-off conversation writes and empty extension list (David T3 593dd317)"
+            "SCA-6569 playback-index read derive (ruling:R-20261230-02); Goal: Pipeline remains "
+            "over the unramped-flag cap until existing rollouts ramp or retire"
         ),
-        "keys": (
-            "BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED,batch_parakeet_phrase_boost,"
-            "CONVERSATION_HEADROOM_WRITES,CONVERSATION_BINARY_EXTENSIONS"
-        ),
+        "keys": "PLAYBACK_INDEX_READ_DERIVE",
     },
-    # Needed only while CR-1 #28956 adds its receipt-lookup switch; the Margin lead ramps or retires the
-    # stale Goal: Margin rows separately.
+    # The previous receipt-lookup exception expired on 2026-12-26.
     "goal: margin": {
-        "expires": "2026-12-26",
-        "reason": "David GO event:ev-2e80166a56f033ca6228 (CR-1 #28956)",
-        "keys": "GO_BATCH_SESSION_RECEIPT_LOOKUP",
+        "expires": "2027-01-14",
+        "reason": "SCA-11819 David Zhang GO 2026-12-31 for the dedicated Cohere batch lane",
+        "keys": "batch_cohere_lane",
     },
 }
 
@@ -293,6 +290,14 @@ def check_settlements(registry, today, errors, *, base=None):
         errors.append(f"{key}: promote or delete by {due} UTC (owner {row['owner']})")
 
 
+def row_changed(row, previous):
+    """Whether a PR changed the flag itself. Shortening its notes, to take a private
+    figure out of this public file, does not reopen an overdue deadline."""
+    if previous is None or len(row.get("notes", "")) >= len(previous.get("notes", "")):
+        return row != previous
+    return {**row, "notes": ""} != {**previous, "notes": ""}
+
+
 def check_expiry(base, registry, today, errors, *, rulings=None, base_rulings=None):
     check_settlements(registry, today, errors, base=base)
 
@@ -325,7 +330,7 @@ def check_expiry(base, registry, today, errors, *, rulings=None, base_rulings=No
     overdue = expired(current.values(), rulings)
     # Diff-scoped ratchet: fail only when this PR adds or modifies an expired row (never fail
     # unrelated PRs on untouched grandfathered rows rolling past midnight UTC).
-    changed = sorted(key for key in overdue if key not in old_overdue or current[key] != old.get(key))
+    changed = sorted(key for key in overdue if key not in old_overdue or row_changed(current[key], old.get(key)))
     if changed:
         errors.append(
             f"{REGISTRY_PATH}: {len(overdue)} expired ({len(changed)} added or modified), retire {', '.join(changed)}. "
@@ -635,9 +640,9 @@ def check(root: Path, *, check_render: bool = True, as_of: date | None = None) -
         if not mirror.is_file() or mirror.read_text(encoding="utf-8") != render_settlements(registry):
             errors.append(f"{SETTLEMENT_PATH}: settlement drift; run python3 scripts/render_shadow_expiry.py")
     expiry_path = root / SHADOW_EXPIRY_PATH
-    if expiry_path.is_file() or shadow_expiry(registry):
+    if expiry_path.is_file() or shadow_expiry(registry) or experiment_expiry(registry, root):
         current = expiry_path.read_text(encoding="utf-8") if expiry_path.is_file() else ""
-        if current != render_shadow_expiry(registry):
+        if current != render_shadow_expiry(registry, root):
             errors.append(f"{SHADOW_EXPIRY_PATH}: shadow expiry table drift; regenerate with python3 scripts/render_shadow_expiry.py")
     flags = {entry["key"]: entry for entry in registry["flags"]}
     for key, expected in parser_defaults(root).items():
@@ -701,7 +706,7 @@ def check(root: Path, *, check_render: bool = True, as_of: date | None = None) -
         touched = {
             key
             for key, entry in flags.items()
-            if entry != base_flags.get(key) or rulings.get(key) != old_rulings.get(key)
+            if row_changed(entry, base_flags.get(key)) or rulings.get(key) != old_rulings.get(key)
         }
         touched.update(alias_to_key.get(key, key) for key in added_read_keys(root, base_sha, reads, known))
         # Retain the prior deadlines in the report when a still-read baseline row is removed.

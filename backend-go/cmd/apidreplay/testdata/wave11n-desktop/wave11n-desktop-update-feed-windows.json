@@ -1,0 +1,56 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {
+      "cache:Z2l0aHViX3JlbGVhc2VzX2Rlc2t0b3A=": "[{\"assets\":[{\"browser_download_url\":\"https://github.com/BasedHardware/omi/releases/download/v1.2.0-windows/omi-setup.exe\",\"name\":\"omi-setup.exe\"},{\"browser_download_url\":\"https://github.com/BasedHardware/omi/releases/download/v1.2.0-windows/latest.yml\",\"name\":\"latest.yml\"}],\"body\":\"\",\"draft\":false,\"prerelease\":false,\"published_at\":\"2026-12-01T00:00:00Z\",\"tag_name\":\"v1.2.0-windows\"}]"
+    }
+  },
+  "id": "wave11n-desktop-update-feed-windows",
+  "normalize": [],
+  "python": {
+    "commit": "4afc02c2643f6c461f1ede43641ec5d1fc8242e6",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave11n-desktop.update-feed-windows"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "feed_url": "https://github.com/BasedHardware/omi/releases/download/v1.2.0-windows/",
+      "requested_channel": "stable",
+      "served_channel": "stable",
+      "version": "1.2.0"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 0,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "cache-control": "no-store",
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "wave11n-desktop",
+  "when": {
+    "headers": [],
+    "method": "GET",
+    "path": "/v2/desktop/update-feed/windows",
+    "query": [
+      [
+        "channel",
+        "stable"
+      ]
+    ]
+  }
+}

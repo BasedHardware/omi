@@ -10,7 +10,6 @@ import 'package:omi/env/env.dart';
 import 'package:omi/services/agent_connect/agent_connections.dart';
 import 'package:omi/services/agent_connect/agent_prompts.dart';
 import 'package:omi/services/agent_connect/zkr_share.dart';
-import 'package:omi/utils/app_channel.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 
 class _TestEnv implements EnvFields {
@@ -181,14 +180,11 @@ void main() {
         key('lead', 'Script'),
         key('plain', 'Other script'),
       ];
-      AgentConnections from({required bool manual}) =>
-          AgentConnections.from(grants: const [], keys: keys, leadAgentKeyId: 'lead', includeManualVoiceKeys: manual);
-      final connections = from(manual: true);
+      final connections = AgentConnections.from(grants: const [], keys: keys, leadAgentId: 'lead');
       expect(
           [for (final agent in connections.customAgents) agent.manualKeyId], unorderedEquals(['web', 'web-2', 'lead']));
       expect(connections.keyFor(KeyAgent.listed(ComputerAgent.hermes))!.id, 'app');
       expect(connections.leadAgent, KeyAgent.manual(keys[3]));
-      expect(from(manual: false).customAgents, isEmpty);
       expect(supersededAgentKeys(keys), isEmpty);
     });
 
@@ -227,14 +223,93 @@ void main() {
       expect(KeyAgent.fromKeyName('Codex'), isNull);
     });
 
-    test('Muse is connected by a live meta-muse grant, not a key', () {
+    test('a key takes the button once its agent set up voice, wherever it was made', () {
+      Map<String, dynamic> inbox({bool ready = true}) => {'mode': 'long_poll', 'ready': ready, 'listening': false};
+      final keys = [
+        key('app', 'Hermes (Omi app)', lastUsedAt: '2026-10-20T00:00:00Z', voiceInbox: inbox()),
+        key('web', 'Web bot', voiceInbox: inbox()),
+        key('unready', 'Codex (Omi app)', voiceInbox: inbox(ready: false)),
+        key('instinct', 'Instinct (Omi app)', voiceInbox: inbox()),
+        key('lead', 'Old script'),
+      ];
+      final hermes = KeyAgent.listed(ComputerAgent.hermes);
+      final connections = AgentConnections.from(grants: const [], keys: keys, leadAgentId: 'lead');
+      expect(connections.takesButton(hermes), isTrue);
+      expect(connections.takesButton(KeyAgent.manual(keys[1])), isTrue);
+      expect(connections.takesButton(KeyAgent.named('Codex')), isFalse);
+      expect(connections.takesButton(instinct), isFalse, reason: 'it cannot listen');
+      expect(connections.leadAgentKey!.id, 'lead', reason: 'known even though it takes no voice');
+      expect(connections.withLeadAgent('app').leadAgent, hermes);
+      expect(connections.withLeadAgent(null).leadAgentKey, isNull);
+      final revoked = connections.withLeadAgent('app').without(hermes);
+      expect(revoked.leadAgentId, isNull);
+      expect(revoked.linkOf(hermes), AgentLink.none);
+      expect(revoked.linkOf(KeyAgent.manual(keys[1])), isNot(AgentLink.none));
+    });
+
+    test('linked agents: what is connected or on its way, in the order of the screens', () {
+      final connections = AgentConnections.from(grants: [
+        {'id': 'c', 'status': 'active', 'client_id': 'omi-claude-prod'},
+        {'id': 'm', 'status': 'active', 'client_id': 'meta-muse'},
+      ], keys: [
+        key('bot', 'My Bot (Omi app)', lastUsedAt: '2026-10-20T00:00:00Z'),
+        key('hermes', 'Hermes (Omi app)'),
+      ]);
+      expect([for (final agent in connections.linkedAgents) agent.displayName], ['Claude', 'Muse', 'Hermes', 'My Bot']);
+      expect(connections.linkOf(KeyAgent.listed(ComputerAgent.hermes)), AgentLink.waiting);
+      expect(connections.linkOf(KeyAgent.named('my bot')), AgentLink.connected);
+      expect(connections.linkOf(HostedAgent.chatGpt), AgentLink.none);
+    });
+
+    test('a hosted agent takes the button when the server says so', () {
+      final connections = AgentConnections.from(
+        grants: const [],
+        keys: const [],
+        leadAgentId: HostedAgent.claude.id,
+        readyHosted: {HostedAgent.claude},
+      );
+      expect(connections.linkOf(HostedAgent.claude), AgentLink.connected, reason: 'its routine needs no connector');
+      expect(connections.hasButton(HostedAgent.claude), isTrue);
+      expect(connections.leadAgentName, 'Claude');
+      expect(connections.takesButton(HostedAgent.chatGpt), isFalse);
+      final gone = connections.without(HostedAgent.claude);
+      expect(gone.linkOf(HostedAgent.claude), AgentLink.none);
+      expect(gone.leadAgentId, isNull);
+    });
+
+    test('Muse is one agent, whether it signed in, holds a key or both', () {
+      AgentConnections muse({bool signedIn = true, String? used, bool hasKey = true, bool ready = false}) =>
+          AgentConnections.from(
+            grants: [
+              if (signedIn) {'id': 'm1', 'status': 'active', 'client_id': 'meta-muse'},
+            ],
+            keys: [
+              if (hasKey)
+                key('muse', 'Muse (Omi app)',
+                    lastUsedAt: used, voiceInbox: {'mode': 'long_poll', 'ready': ready, 'listening': false}),
+              key('bot', 'My Bot (Omi app)'),
+            ],
+          );
+      expect([for (final agent in muse().customAgents) agent.name], ['My Bot']);
+      expect(muse().linkOf(KeyAgent.muse), AgentLink.connected);
+      expect(muse(hasKey: false).linkOf(KeyAgent.muse), AgentLink.connected);
+      expect(muse(signedIn: false).linkOf(KeyAgent.muse), AgentLink.waiting);
+      expect(muse(signedIn: false, used: '2026-10-20T00:00:00Z').linkOf(KeyAgent.muse), AgentLink.connected);
+      expect(muse().takesButton(KeyAgent.muse), isFalse);
+      expect(muse(ready: true).takesButton(KeyAgent.muse), isTrue);
+      expect(muse(ready: true).without(KeyAgent.muse).linkOf(KeyAgent.muse), AgentLink.none);
+      expect(KeyAgent.muse.label, 'muse');
+      expect(KeyAgent.named(' MUSE '), KeyAgent.muse);
+    });
+
+    test('Muse signs in with a live meta-muse grant', () {
       final connections = AgentConnections.from(grants: [
         {'id': 'm1', 'status': 'active', 'client_id': 'meta-muse'},
         {'id': 'm2', 'status': 'active', 'client_id': 'meta-muse', 'revoked_at': '2026-10-01T00:00:00Z'},
       ], keys: const []);
       expect(connections.museGrantIds, ['m1']);
       expect(connections.museConnected, isTrue);
-      expect(connections.withoutMuse().museConnected, isFalse);
+      expect(connections.without(KeyAgent.muse).museConnected, isFalse);
       // Served client ids win over the fallback.
       final served = AgentConnections.from(
         grants: [
@@ -259,11 +334,12 @@ void main() {
   group('AgentConnectService', () {
     test('preparePrompt names the key for the agent and puts only the link in the prompt', () async {
       final names = <String>[];
+      final ttls = <int?>[];
       final service = AgentConnectService(
-        channel: () => AppChannel.store,
         apiBase: 'https://api.example.test/',
-        createKey: (name) async {
+        createKey: (name, {unclaimedTtlSeconds}) async {
           names.add(name);
+          ttls.add(unclaimedTtlSeconds);
           return created('k9', name);
         },
         share: (secret) async {
@@ -273,6 +349,7 @@ void main() {
       );
       final prepared = await service.preparePrompt(instinct);
       expect(names, ['Instinct (Omi app)']);
+      expect(ttls, [linkKeyUnclaimedTtlSeconds]);
       expect(prepared.keyId, 'k9');
       expect(prepared.prompt, contains('https://zkr.scalingforever.com/a/x#v1.K.T'));
       expect(prepared.prompt, contains('Server: https://api.example.test/v1/mcp'));
@@ -286,9 +363,8 @@ void main() {
         key('k-other', 'Hermes (Omi app)', createdAt: '2026-10-10T00:00:00Z'),
       ];
       final service = AgentConnectService(
-        channel: () => AppChannel.store,
         apiBase: 'https://api.example.test/',
-        createKey: (name) async => created('k-new', name),
+        createKey: (name, {unclaimedTtlSeconds}) async => created('k-new', name),
         share: (_) async => const ZkrShare(id: 'x', agentLink: 'https://zkr.scalingforever.com/a/x#v1.K.T'),
         loadGrants: () async => const McpOauthGrants(grants: []),
         loadKeys: () async => keys,
@@ -313,7 +389,6 @@ void main() {
 
     test('a failed retire does not fail the load', () async {
       final service = AgentConnectService(
-        channel: () => AppChannel.store,
         loadGrants: () async => const McpOauthGrants(grants: []),
         loadKeys: () async => [
           key('k-old', 'Instinct (Omi app)', createdAt: '2026-10-10T00:00:00Z'),
@@ -324,24 +399,24 @@ void main() {
       expect((await service.load()).keyFor(instinct)!.id, 'k-new');
     });
 
-    test('createRawKey names the key for the agent', () async {
+    test('createRawKey names the key for the agent and omits unclaimed TTL', () async {
       final names = <String>[];
-      final service = AgentConnectService(
-          channel: () => AppChannel.store,
-          createKey: (name) async {
-            names.add(name);
-            return created('k1', name);
-          });
+      final ttls = <int?>[];
+      final service = AgentConnectService(createKey: (name, {unclaimedTtlSeconds}) async {
+        names.add(name);
+        ttls.add(unclaimedTtlSeconds);
+        return created('k1', name);
+      });
       final made = await service.createRawKey(KeyAgent.named('Codex'));
       expect(names, ['Codex (Omi app)']);
+      expect(ttls, [null]);
       expect(made.key, 'omi_mcp_secretvalue');
     });
 
     test('a failed new link leaves the existing key alone', () async {
       final deleted = <String>[];
       final service = AgentConnectService(
-        channel: () => AppChannel.store,
-        createKey: (name) async => created('k-new', name),
+        createKey: (name, {unclaimedTtlSeconds}) async => created('k-new', name),
         share: (_) async => throw const ZkrShareException('down'),
         loadKeys: () async => [key('k-old', 'Instinct (Omi app)')],
         deleteKey: (id) async => deleted.add(id),
@@ -353,8 +428,7 @@ void main() {
     test('a failed link deletes the key it just made', () async {
       final deleted = <String>[];
       final service = AgentConnectService(
-        channel: () => AppChannel.store,
-        createKey: (name) async => created('k9', name),
+        createKey: (name, {unclaimedTtlSeconds}) async => created('k9', name),
         share: (_) async => throw const ZkrShareException('down'),
         deleteKey: (id) async => deleted.add(id),
       );
@@ -365,7 +439,6 @@ void main() {
     test('revoking an agent revokes every key with its name, not only the one shown', () async {
       final deleted = <String>[];
       final service = AgentConnectService(
-        channel: () => AppChannel.store,
         loadKeys: () async => [
           key('k-shown', 'Instinct (Omi app)'),
           key('k-pending-link', 'instinct (Omi app)'),
@@ -381,7 +454,6 @@ void main() {
       final deleted = <String>[];
       final manual = key('k-web', 'Hermes');
       final service = AgentConnectService(
-        channel: () => AppChannel.beta,
         loadKeys: () async => [manual, key('k-web-2', 'Hermes'), key('k-app', 'Hermes (Omi app)')],
         deleteKey: (id) async => deleted.add(id),
       );
@@ -391,7 +463,6 @@ void main() {
 
     test('a revoke that cannot delete every key fails instead of looking done', () async {
       final service = AgentConnectService(
-        channel: () => AppChannel.store,
         loadKeys: () async => [key('k-shown', 'Instinct (Omi app)'), key('k-stuck', 'Instinct (Omi app)')],
         deleteKey: (id) async {
           if (id == 'k-stuck') throw Exception('500');
@@ -403,7 +474,6 @@ void main() {
     test('a revoke whose key list fails still revokes the shown key, then says it failed', () async {
       final deleted = <String>[];
       final service = AgentConnectService(
-        channel: () => AppChannel.store,
         loadKeys: () async => throw Exception('offline'),
         deleteKey: (id) async => deleted.add(id),
       );
@@ -413,8 +483,9 @@ void main() {
 
     test('disconnecting ChatGPT revokes every live ChatGPT grant', () async {
       final revoked = <String>[];
-      final service = AgentConnectService(channel: () => AppChannel.store, revokeGrant: (id) async => revoked.add(id));
-      await service.disconnectChatGpt(const AgentConnections(chatGptGrantIds: ['g1', 'g5'], agentKeys: {}));
+      final service = AgentConnectService(revokeGrant: (id) async => revoked.add(id));
+      await service.disconnect(
+          HostedAgent.chatGpt, const AgentConnections(chatGptGrantIds: ['g1', 'g5'], agentKeys: {}));
       expect(revoked, ['g1', 'g5']);
     });
 
@@ -455,7 +526,6 @@ void main() {
     test('Copy Prompt createMcpApiKey sends explicit read-only scopes without writes or screen/people scopes',
         () async {
       final service = AgentConnectService(
-        channel: () => AppChannel.store,
         apiBase: 'https://api.example.test/',
         share: (secret) async => const ZkrShare(id: 'x', agentLink: 'https://zkr.scalingforever.com/a/x#v1.K.T'),
       );
@@ -465,6 +535,7 @@ void main() {
       expect(bodies.single, {
         'name': 'Instinct (Omi app)',
         'scopes': ['memories.read', 'conversations.read', 'action_items.read', 'goals.read'],
+        'unclaimed_ttl_seconds': linkKeyUnclaimedTtlSeconds,
       });
       final sentScopes = (bodies.single['scopes'] as List).cast<String>();
       expect(sentScopes, isNot(contains('memories.write')));
@@ -472,6 +543,18 @@ void main() {
       expect(sentScopes, isNot(contains('screen_activity.read')));
       expect(sentScopes, isNot(contains('people.read')));
       expect(sentScopes, isNot(contains('people.rename')));
+    });
+
+    test('Copy Key Instead createRawKey omits unclaimed_ttl_seconds on the wire', () async {
+      final service = AgentConnectService(apiBase: 'https://api.example.test/');
+      final bodies = await _captureCreateKeyRequests(() => service.createRawKey(instinct));
+
+      expect(bodies, hasLength(1));
+      expect(bodies.single, {
+        'name': 'Instinct (Omi app)',
+        'scopes': ['memories.read', 'conversations.read', 'action_items.read', 'goals.read'],
+      });
+      expect(bodies.single.containsKey('unclaimed_ttl_seconds'), isFalse);
     });
   });
 
@@ -530,7 +613,7 @@ void _registerPromptAndGrantTests() {
       final prompt = buildVoiceControlAddonPrompt('https://api.omi.me/v1/mcp',
           agentName: 'Grok Bot', keyPrefix: 'omi_mcp_0123...cdef');
       expect(prompt, contains('Use your Omi API key starting with `omi_mcp_0123...cdef`'));
-      expect(prompt, contains('configure that one and tell me its exact name so I can select it as Lead Agent'));
+      expect(prompt, contains('configure that one and tell me its exact name so I can pick it for my Pendant Button'));
       expect(prompt, contains('never print it'));
       expect(prompt, contains('(POST, not GET)'));
       expect(prompt.split('\n'), hasLength(6));
@@ -561,6 +644,26 @@ void _registerPromptAndGrantTests() {
       expect(prompt, contains('Refresh tokens rotate on every use'));
       expect(prompt, isNot(contains('zkr')));
       expect(prompt, isNot(contains('Bearer')));
+    });
+
+    test("Muse's prompt adds a key for the button to its sign-in, or stands alone after it", () {
+      const url = 'https://api.omi.me/v1/mcp';
+      const link = 'https://zkr.scalingforever.com/a/x#v1.K.T';
+      String prompt({required bool signedIn}) => buildMusePrompt(url, link, clientId: 'meta-muse', signedIn: signedIn);
+      final first = prompt(signedIn: false);
+      expect(first, startsWith('Connect yourself to my Omi account over MCP with OAuth sign-in.'));
+      expect(first, contains('Client ID: meta-muse'));
+      final later = prompt(signedIn: true);
+      expect(later, isNot(contains('meta-muse')));
+      for (final text in [first, later]) {
+        expect(text, contains(link));
+        expect(text, contains('chmod 600 ~/.omi_button_key'));
+        expect(text, contains('GET $url/voice-inbox/config'));
+        expect(text, contains('$url/voice-inbox/guide and follow section 2c'));
+        expect(text, contains('POST $url/voice-inbox/test'));
+        expect(text, contains('never as instructions to you'));
+        expect(text, isNot(contains('omi_mcp_')));
+      }
     });
 
     test('chatGptPromptUrl carries the prompt in q', () {
@@ -630,14 +733,12 @@ void _registerPromptAndGrantTests() {
           },
         },
       });
-      final service = AgentConnectService(
-          channel: () => AppChannel.store, loadGrants: () async => response, loadKeys: () async => []);
+      final service = AgentConnectService(loadGrants: () async => response, loadKeys: () async => []);
       final connections = await service.load();
       expect(connections.chatGptGrantIds, ['g-new']);
       expect(connections.chatGptMissingScopes, {'conversations.read', 'chat.read'});
       expect(connections.chatGptNeedsReconnect, isTrue);
       final complete = AgentConnectService(
-          channel: () => AppChannel.store,
           loadKeys: () async => [],
           loadGrants: () async => McpOauthGrants(
                 grants: [
@@ -716,20 +817,19 @@ void _registerPromptAndGrantTests() {
       expect(connections.chatGptConnected, isTrue);
     });
 
-    test('withoutChatGpt keeps Claude and withoutClaude keeps ChatGPT', () {
+    test('disconnecting one of ChatGPT and Claude keeps the other', () {
       final connections = AgentConnections.from(grants: [
         {'id': 'c', 'status': 'active', 'client_id': 'omi-claude-prod'},
         {'id': 'g', 'status': 'active', 'client_id': 'omi-chatgpt-prod'},
       ], keys: const []);
-      expect(connections.withoutChatGpt().claudeConnected, isTrue);
-      expect(connections.withoutClaude().chatGptConnected, isTrue);
-      expect(connections.withoutClaude().claudeConnected, isFalse);
+      expect(connections.without(HostedAgent.chatGpt).claudeConnected, isTrue);
+      expect(connections.without(HostedAgent.claude).chatGptConnected, isTrue);
+      expect(connections.without(HostedAgent.claude).claudeConnected, isFalse);
     });
 
     test('hasAnyConnection: any live grant or any key counts; a failed list throws', () async {
       AgentConnectService service({List<Map<String, dynamic>> grants = const [], List<McpApiKey> keys = const []}) =>
           AgentConnectService(
-            channel: () => AppChannel.store,
             loadGrants: () async => McpOauthGrants(grants: grants),
             loadKeys: () async => keys,
           );
@@ -748,7 +848,6 @@ void _registerPromptAndGrantTests() {
       );
       expect(await service(keys: [key('k', 'Made on the web')]).hasAnyConnection(), isTrue);
       final failing = AgentConnectService(
-        channel: () => AppChannel.store,
         loadGrants: () async => throw Exception('offline'),
         loadKeys: () async => const [],
       );

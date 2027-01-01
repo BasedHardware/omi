@@ -137,6 +137,11 @@ func TestCalendar(t *testing.T) {
 	const root = "users/" + uid
 	f.seed(t, root, map[string]any{"name": "test"})
 	f.seed(t, root+"/conversations/kept", map[string]any{"started_at": epoch(), "finished_at": epoch().Add(10 * time.Second)})
+	// Rows the owner cannot open do not count as recorded time.
+	for id, hidden := range map[string]map[string]any{"flag": {"pre_pairing_quarantined": true}, "reason": {"home_hidden_reason": "pre_account_untrusted_capture"}, "deleted": {"deleted": true}} {
+		hidden["started_at"], hidden["finished_at"] = epoch().Add(time.Hour), epoch().Add(2*time.Hour)
+		f.seed(t, root+"/conversations/"+id, hidden)
+	}
 	first := f.send(t, "POST", "calendar/meetings", meeting, 200, "Meeting stored")
 	var stored map[string]string
 	if err := json.Unmarshal([]byte(first), &stored); err != nil {
@@ -183,7 +188,7 @@ func TestImports(t *testing.T) {
 	const path = "import_jobs/job"
 	f.seed(t, path, map[string]any{"uid": "someone", "status": "processing"})
 	f.send(t, "POST", "import/jobs/job/cancel", "", 403, "authorized")
-	f.seed(t, path, map[string]any{"uid": uid, "status": "processing", "processed_files": 5})
+	f.seed(t, path, map[string]any{"id": "job", "uid": uid, "status": "processing", "processed_files": 5})
 	f.send(t, "DELETE", "import/jobs/job", "", 409, "Cancel")
 	f.send(t, "POST", "import/jobs/job/cancel", "", 200, `"processed_files":5`)
 	if f.read(t, path)["status"] != "cancelled" {
@@ -337,4 +342,40 @@ func TestBoundaries(t *testing.T) {
 	f.send(t, "PUT", "calendar/google/calendars", `{"account_id":"other","selected_ids":["new"]}`, 409, "changed")
 	f.send(t, "POST", "messaging/link-proofs", `{"channel":"invalid!","provider":"demo","kind":"token"}`, 422, "detail")
 	f.send(t, "PATCH", "messaging/links/"+strings.Repeat("b", 64), `{"insights":true}`, 404, "Link not found")
+}
+
+func TestCalendarOnboarding(t *testing.T) {
+	f := open(t, false)
+	u := tail.CalendarOnboarding(f.s, clock.Fixed{T: epoch()})
+	f.h = apitest.Open(t, u, apitest.Deps{
+		Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}, ActivityHook: apitest.IgnoreActivity,
+	}).Handler()
+	const doc = "users/" + uid + "/integrations/google_calendar"
+	const prefix = "calendar/onboarding/"
+	f.send(t, "POST", prefix+"skip", "", 200, `{"skipped":true}`)
+	row := f.read(t, doc)
+	if row["onboarding_skipped"] != true || row["created_at"] != epoch() || row["updated_at"] != epoch() {
+		t.Fatal("incorrect initial skip")
+	}
+	created := epoch().Add(-time.Hour)
+	f.seed(t, doc, map[string]any{
+		"created_at": created, "access_token": "keep", "connected": true,
+		"reauth_required": true, "reauth_reason": "expired",
+	})
+	f.send(t, "POST", prefix+"skip", "", 200, `{"skipped":true}`)
+	row = f.read(t, doc)
+	if row["reauth_required"] != true || row["reauth_reason"] != "expired" {
+		t.Fatal("skip cleared reconnect state")
+	}
+	f.send(t, "POST", prefix+"reset", "", 200, `{"reset":true}`)
+	row = f.read(t, doc)
+	reason, present := row["reauth_reason"]
+	if row["onboarding_skipped"] != false || row["reauth_required"] != false || !present || reason != nil ||
+		row["created_at"] != created || row["updated_at"] != epoch() || row["access_token"] != "keep" || row["connected"] != true {
+		t.Fatal("reset must merge only the prompt and reconnect fields")
+	}
+	f.bench.Mark(t, uid, map[string]any{"wipe_status": "pending"})
+	if f.s.Onboard(t.Context(), apitest.CallForTest(t, uid), true, epoch()) == nil || f.read(t, doc)["onboarding_skipped"] != false {
+		t.Fatal("skip crossed deletion fence")
+	}
 }

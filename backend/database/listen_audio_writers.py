@@ -1,4 +1,4 @@
-"""Merge exclusion for Listen originals. One independent token per socket and source.
+"""Merge exclusion for Listen and Pusher originals. One independent token per socket and source.
 
 The source document serializes attachment with manual merge admission. Tokens have
 no expiry. The socket can finish after its recording session, including in another
@@ -12,7 +12,10 @@ from uuid import uuid4
 
 from google.cloud import firestore
 
-from database._client import get_firestore_client
+from database import record_projection_rebuild
+from database._client import get_firestore_client, run_transactional
+from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed
+from database.legal_holds import DestructiveOperationInProgress, LegalHoldAuthorityUnavailable, external_write_fence
 
 WRITERS = 'listen_audio_writers'
 REVISION = 'listen_audio_revision'
@@ -38,8 +41,8 @@ def _source(client, uid, cid):
     return client.collection('users').document(uid).collection('conversations').document(cid)
 
 
-def register(uid, cid, token, *, firestore_client=None) -> bool:
-    """Register a reconnect. A lost race selects a fresh recording generation."""
+def register(uid, cid, token, *, pusher=False, firestore_client=None) -> bool:
+    """Listen resumes only a live recording. Pusher can still be draining its relay after Finish."""
     client = firestore_client if firestore_client is not None else get_firestore_client()
     ref = _source(client, uid, cid)
     process = _process(os.getpid())
@@ -48,7 +51,9 @@ def register(uid, cid, token, *, firestore_client=None) -> bool:
     def commit(tx):
         row = ref.get(transaction=tx).to_dict() or {}
         if (
-            row.get('status') != 'in_progress'
+            not row
+            or (not pusher and row.get('status') != 'in_progress')
+            or row.get('status') == 'merging'
             or row.get('merge_job_id')
             or row.get('deleted')
             or row.get('record_audio_removal_pending')
@@ -61,10 +66,42 @@ def register(uid, cid, token, *, firestore_client=None) -> bool:
         tx.update(ref, {WRITERS: {**writers, token: process}, REVISION: row.get(REVISION, 0) + 1})
         return True
 
-    return commit(client.transaction())
+    return run_transactional(client, commit)
 
 
-def settle(uid, cid, token, *, firestore_client=None):
+def _restore_projection(client, tx, uid, cid, row):
+    if row.get('private_cloud_sync_enabled') is not True or any(
+        row.get(field)
+        for field in (
+            'deleted',
+            'discarded',
+            'deleted_spans',
+            'send_blocked_spans',
+            'v3_audio_purge_pending',
+            'v3_audio_erased',
+            'record_audio_removal_pending',
+            'merge_job_id',
+            'sync_merged_into',
+            'transcript_corrections_moved_to',
+            'uses_custom_stt',
+        )
+    ):
+        return False
+    snapshots = {}
+    try:
+        with external_write_fence(uid, firestore_client=client, transaction=tx):
+            assert_batch_write_allowed(
+                client, tx, uid, conversation_ids=(cid,), snapshots=snapshots, live=True, allow_token_mint=False
+            )
+            if snapshots.get('user', {}).get('private_cloud_sync_enabled') is not True:
+                return False
+            record_projection_rebuild.mark_due(uid, cid, firestore_client=client, transaction=tx)
+    except (BatchPrivacyBlocked, DestructiveOperationInProgress, LegalHoldAuthorityUnavailable):
+        return False
+    return True
+
+
+def settle(uid, cid, token, *, retry_projection=False, firestore_client=None) -> bool:
     """Only the owning process can attest its own drained writer."""
     client = firestore_client if firestore_client is not None else get_firestore_client()
     ref = _source(client, uid, cid)
@@ -74,10 +111,13 @@ def settle(uid, cid, token, *, firestore_client=None):
     def commit(tx):
         row = ref.get(transaction=tx).to_dict() or {}
         writers = row.get(WRITERS, {})
-        if writers.get(token) == process:
-            tx.update(ref, {WRITERS: {key: value for key, value in writers.items() if key != token}})
+        if writers.get(token) != process:
+            return False
+        restored = retry_projection and _restore_projection(client, tx, uid, cid, row)
+        tx.update(ref, {WRITERS: {key: value for key, value in writers.items() if key != token}})
+        return restored
 
-    commit(client.transaction())
+    return run_transactional(client, commit)
 
 
 def unchanged(job, cid, row):

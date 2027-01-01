@@ -19,14 +19,15 @@ type PublicationTarget struct {
 	UID, ID string
 }
 
-const noActiveChunks = `NOT EXISTS(SELECT 1 FROM session_chunks c WHERE c.uid=s.uid AND c.session_id=s.session_id
-    AND c.state IN ('pending','reserved'))`
-
 const publicationTargetsSQL = `SELECT uid, session_id FROM session_publication_targets($1, $2)`
 
 // PublicationTargets lists sessions due for publication.
 func (s *Store) PublicationTargets(ctx context.Context, now time.Time, limit int) ([]PublicationTarget, error) {
-	rows, err := s.pool.Query(ctx, publicationTargetsSQL, now, limit)
+	query := publicationTargetsSQL
+	if s.RecordingReads {
+		query = recordingTargets
+	}
+	rows, err := s.pool.Query(ctx, query, now, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -42,7 +43,8 @@ type InitRecovery interface {
 
 const sessionColumns = `uid,session_id,COALESCE(conversation_id,''),live,capture_start_s,capture_end_s,last_chunk_at,
 dirty_since,last_result_at,revision,flushed,deleted_at,summary_at,initialize_started_at,COALESCE(protection_level,''),first_flush_started_at,conversation_version,empty_at IS NOT NULL,revision=0 AND ` + noActiveChunks + `,
-kind,record_ranges,finish,finished_at,journal_generation,target_conversation_id,` + noActiveChunks
+kind,record_ranges,finish,finished_at,journal_generation,target_conversation_id,COALESCE(summary_disposition,'')='reopened',
+ ` + noActiveChunks + `,` + incompleteRecord
 
 func readSession(ctx context.Context, db database, uid, id string, lock bool) (session.Session, bool, error) {
 	var row session.Session
@@ -55,7 +57,7 @@ func readSession(ctx context.Context, db database, uid, id string, lock bool) (s
 	err := db.QueryRow(ctx, q, uid, id).Scan(&row.UID, &row.ID, &row.ConversationID, &row.Live,
 		&row.CaptureStart, &row.CaptureEnd, &row.LastChunkAt, &dirty, &latest, &row.Revision, &row.Flushed,
 		&deleted, &summary, &init, &row.Protection, &firstFlush, &version, &row.Empty, &row.DrainedEmpty,
-		&row.Kind, &ranges, &finish, &finished, &row.Metadata.JournalGeneration, &row.Metadata.ConversationID, &row.Drained)
+		&row.Kind, &ranges, &finish, &finished, &row.Metadata.JournalGeneration, &row.Metadata.ConversationID, &row.SummaryReopened, &row.Drained, &row.IncompleteRecord)
 	if err == nil && (json.Unmarshal(ranges, &row.RecordRanges) != nil ||
 		(finish != nil && json.Unmarshal(finish, &row.Finish) != nil)) {
 		err = session.ErrInvalid
@@ -68,12 +70,6 @@ func readSession(ctx context.Context, db database, uid, id string, lock bool) (s
 		err = session.ErrAbsent
 	}
 	return row, init != nil, err
-}
-
-// publishDue applies the debounce, except that a finished recording whose
-// compute drained publishes at once.
-func publishDue(now time.Time, row session.Session) bool {
-	return rules.Publish(now, row.DirtySince, row.LastResultAt, row.Finish != nil, row.Drained).Due
 }
 
 // RecordFinished marks the session's current Finish as published. It is a
@@ -118,6 +114,15 @@ func (s *Store) Publish(ctx context.Context, a queue.Admitting, id string, now t
 	}
 	// An unacknowledged placeholder still needs recovery before empty cleanup.
 	recoverEmpty := row.Kind == session.ExternalUpload && attempted && row.ConversationID == ""
+	if s.RecordingReads && row.DrainedEmpty && row.ConversationID == "" && !attempted {
+		var failed bool
+		if err = s.pool.QueryRow(ctx, "SELECT EXISTS(SELECT FROM session_chunks WHERE uid=$1 AND session_id=$2 AND state='failed')", row.UID, id).Scan(&failed); err != nil {
+			return err
+		}
+		if failed {
+			return s.initialize(ctx, a, row, attempted, writer)
+		}
+	}
 	if row.DrainedEmpty && !recoverEmpty {
 		return s.discardEmpty(ctx, a, id, writer)
 	}
@@ -202,6 +207,11 @@ func (s *Store) attemptInitialization(ctx context.Context, a queue.Admitting, ro
 		}
 		current.Metadata, current.DeviceTarget, current.DeviceUnsavedSince = row.Metadata, row.DeviceTarget, row.DeviceUnsavedSince
 		row = current
+	}
+	if s.RecordingReads {
+		if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM session_chunks c JOIN queue_tenants t ON t.uid=c.uid COLLATE "default" WHERE c.uid=$1 AND c.session_id=$2 AND `+heldChunk+`)`, row.UID, row.ID).Scan(&row.AllowanceHeld); err != nil {
+			return err
+		}
 	}
 	err = initializeTarget(ctx, tx, a, row, attempted, writer)
 	if err == nil {
@@ -333,11 +343,15 @@ func lockPublication(ctx context.Context, tx pgx.Tx, prior session.Session) erro
 // publishable reads the session's transcribed chunks and the upload handles they answer.
 // The session interval also includes admitted chunks without a transcript result.
 func publishable(ctx context.Context, tx pgx.Tx, row *session.Session) ([]rules.Captured[session.Chunk], []string, error) {
+	filter, err := publicationFilter(ctx, tx, row)
+	if err != nil {
+		return nil, nil, err
+	}
 	results, err := tx.Query(ctx, `SELECT `+chunkColumns+`,c.upload_ids,COALESCE(c.result_revision,0),
 		EXISTS (SELECT 1 FROM session_chunks
 		    WHERE uid=$1 AND session_id=$2 AND metadata @> '{"untrusted_capture": true}')
 		FROM session_chunks c
-		WHERE c.uid=$1 AND c.session_id=$2 AND `+transcribed, row.UID, row.ID)
+		WHERE c.uid=$1 AND c.session_id=$2 AND `+filter, row.UID, row.ID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -400,7 +414,7 @@ func (s *Store) flush(ctx context.Context, a queue.Admitting, prior session.Sess
 		return tx.Commit(ctx)
 	}
 	if errors.Is(err, session.ErrDeleted) {
-		if err = markSessionDeleted(ctx, tx, a.Tenant(), id); err != nil {
+		if err = endLost(ctx, tx, row, err); err != nil {
 			return err
 		}
 		return tx.Commit(ctx)
@@ -413,6 +427,9 @@ func (s *Store) flush(ctx context.Context, a queue.Admitting, prior session.Sess
 	if err != nil {
 		return err
 	}
+	if err = reopenSummary(ctx, tx, row, chunks, now); err != nil {
+		return err
+	}
 	offer, err := s.oweAudio(ctx, tx, row, now)
 	if err != nil {
 		return err
@@ -421,6 +438,7 @@ func (s *Store) flush(ctx context.Context, a queue.Admitting, prior session.Sess
 		return err
 	}
 	s.afterFlush(ctx, a, row, handles, offer, now)
+	s.observeFlush(ctx, a, row, now, chunks)
 	return nil
 }
 
@@ -432,50 +450,6 @@ func (s *Store) afterFlush(ctx context.Context, a queue.Admitting, row session.S
 	if offer {
 		s.Audio.OfferAudio(ctx, a, AudioTarget{UID: row.UID, ID: row.ID, Revision: row.Revision, Published: now})
 	}
-}
-
-type emptyDiscarder interface {
-	DiscardEmpty(context.Context, queue.Admitting, session.Session) error
-}
-
-// discardEmpty removes a processing placeholder after all chunks finish
-// without text. A real deletion remains a separate admission tombstone.
-func (s *Store) discardEmpty(ctx context.Context, a queue.Admitting, id string, writer session.ConversationWriter) (err error) {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer rollbackSession(ctx, tx, &err)
-	// Lock before reading. A read that waited for a joining chunk would still see
-	// the chunks from before it, and close the session over that chunk.
-	if _, err = tx.Exec(ctx, "SELECT FROM sessions WHERE uid=$1 AND session_id=$2 FOR NO KEY UPDATE", a.Tenant(), id); err != nil {
-		return err
-	}
-	row, _, err := readSession(ctx, tx, a.Tenant(), id, true)
-	if err != nil || !row.DrainedEmpty || !row.DeletedAt.IsZero() || row.Empty {
-		return err
-	}
-	if row.ConversationID != "" {
-		discard, ok := writer.(emptyDiscarder)
-		if !ok {
-			return session.ErrInvalid
-		}
-		err = discard.DiscardEmpty(ctx, a, row)
-		if errors.Is(err, session.ErrDeleted) {
-			if err = markSessionDeleted(ctx, tx, row.UID, id); err != nil {
-				return err
-			}
-			return tx.Commit(ctx)
-		}
-		if err != nil {
-			return err
-		}
-	}
-	_, err = tx.Exec(ctx, "UPDATE sessions SET empty_at=clock_timestamp(),conversation_id=NULL WHERE uid=$1 AND session_id=$2", row.UID, id)
-	if err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
 }
 
 func markSessionDeleted(ctx context.Context, tx pgx.Tx, uid, id string) error {

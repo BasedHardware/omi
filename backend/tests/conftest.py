@@ -11,6 +11,7 @@ from threading import local
 import time
 import pytest
 from types import ModuleType
+from typing import Any
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
@@ -37,16 +38,39 @@ os.environ.setdefault('OPENROUTER_API_KEY', 'fake-key-for-hermetic-tests')
 # Some unit tests exercise token counting. Stub tiktoken before any test
 # triggers an encoding lookup, avoiding a download in hermetic CI.
 if 'tiktoken' not in sys.modules:
-    _tiktoken_stub = ModuleType('tiktoken')
-    _Encoding = type('Encoding', (), {'encode': lambda self, text: list(text)})
+    _tiktoken_stub: Any = ModuleType('tiktoken')
+    _Encoding: Any = type('Encoding', (), {'encode': lambda self, text: list(text)})
     _Encoding.encode_ordinary = _Encoding.encode  # Match tiktoken's token-counting API without downloads.
     _tiktoken_stub.encoding_for_model = lambda model: _Encoding()
     _tiktoken_stub.get_encoding = lambda name: _Encoding()
     sys.modules['tiktoken'] = _tiktoken_stub
 
-from testing.fast_collect import pytest_collect_directory  # noqa: F401
+from testing.fast_collect import pytest_collect_directory as pytest_collect_directory
 from testing.hermetic_network import block_local_redis, block_outbound_network
 from testing.import_isolation import same_module_entries
+
+
+@pytest.fixture(autouse=True)
+def empty_correction_history(request):
+    """These unit stores model deletion jobs and markers, without Review documents or a read meter."""
+    if (
+        request.path.name
+        not in {
+            'test_conversation_delete_accept.py',
+            'test_conversation_delete_gate_wait.py',
+            'test_conversation_delete_wire_contract.py',
+            'test_dev_api_conversation_delete_cascade.py',
+            'test_interrupted_delete.py',
+        }
+        or request.path.parent != BACKEND_DIR / 'tests' / 'unit'
+    ):
+        return
+    from database import _client, review_history
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+
+    monkeypatch = request.getfixturevalue('monkeypatch')
+    monkeypatch.setattr(_client, '_firestore_client', StrictFirestore())
+    monkeypatch.setattr(review_history, 'clear', lambda *args, **kwargs: 0)
 
 
 @pytest.fixture
@@ -81,6 +105,8 @@ _FAST_UNIT_ALLOWLIST = BACKEND_DIR / 'tests' / 'fast_unit_duration_allowlist.txt
 _ACCOUNT_DELETION_AUTHORITY_TESTS = {
     'tests/unit/test_account_deletion_auth_fence.py',
     'tests/unit/test_account_deletion_marker_memo.py',
+    'tests/unit/test_api_credentials_account_deletion.py',
+    'tests/unit/test_app_keys_account_deletion.py',
     'tests/unit/test_conversation_quiet_finalization.py',
     'tests/unit/test_firestore_read_site_attribution.py',
     'tests/unit/test_fsr_s4_caches.py',
@@ -212,7 +238,7 @@ class _ImportTimingFinder:
             and getattr(_import_call, 'entries', None) is not None
             and hasattr(spec.loader, 'exec_module')
         ):
-            spec.loader = _ImportTimingLoader(spec.loader)
+            setattr(spec, 'loader', _ImportTimingLoader(spec.loader))
         return spec
 
 
@@ -314,7 +340,7 @@ def pytest_runtest_call(item):
     imports = []
     if measure:
         _import_call.entries = imports
-        started = _cpu_time()
+    started = _cpu_time() if measure else 0.0
     try:
         yield
     finally:
@@ -415,7 +441,7 @@ def _publish_timing_recheck(session, original_status, failures):
 
 
 try:  # pragma: no cover - depends on whether pytest-xdist is installed
-    import xdist  # noqa: F401
+    import xdist as xdist
 except ImportError:  # pytest rejects unknown ``pytest_*`` hook names, so only define it
     pass  # when the plugin that owns the hook is actually present.
 else:
@@ -573,7 +599,7 @@ def isolated_git_env(monkeypatch):
 
 
 @pytest.fixture(scope='module', autouse=True)
-def _warm_backend_unit_selector_graph(request):
+def warm_backend_unit_selector_graph(request):
     """Parse the backend import graph in setup for modules that drive the selector.
 
     The changed-file selector builds a static import graph of ~6,200 modules

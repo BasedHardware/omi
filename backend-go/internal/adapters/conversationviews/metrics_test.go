@@ -96,6 +96,25 @@ func TestReadMetricsExportEverySeries(t *testing.T) {
 			t.Errorf("%s not exported", name)
 		}
 	}
+	families, err := reg.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, family := range families {
+		if family.GetName() != "omi_apid_conversation_detail_fallback_total" {
+			continue
+		}
+		for _, m := range family.GetMetric() {
+			if m.GetCounter().GetValue() != 0 || !slices.Contains(forwardedReasons(), label(m, "reason")) {
+				t.Errorf("handoff series %v", m)
+			}
+		}
+		if n := len(family.GetMetric()); n != len(forwardedReasons()) {
+			t.Errorf("%d handoff series exported", n)
+		}
+		return
+	}
+	t.Error("no handoff series exported")
 }
 
 // Each reason increments exactly one series of exactly one counter: only the shapes a route
@@ -184,10 +203,11 @@ func TestRefusalSitesListed(t *testing.T) {
 		}
 	}
 	kinds := map[string]error{
-		"conversations.ErrPendingAudio": conversations.ErrPendingAudio,
-		"conversations.ErrUnsupported":  conversations.ErrUnsupported,
-		"conversations.ErrRefused":      conversations.ErrRefused,
-		"conversations.ErrPythonRaises": conversations.ErrPythonRaises,
+		"conversations.TranscriptUnavailableError": conversations.TranscriptUnavailableError{},
+		"conversations.ErrPendingAudio":            conversations.ErrPendingAudio,
+		"conversations.ErrUnsupported":             conversations.ErrUnsupported,
+		"conversations.ErrRefused":                 conversations.ErrRefused,
+		"conversations.ErrPythonRaises":            conversations.ErrPythonRaises,
 	}
 	for _, f := range files {
 		ast.Inspect(f, func(n ast.Node) bool {
@@ -222,6 +242,9 @@ func TestRefusalSitesListed(t *testing.T) {
 }
 
 func exprName(e ast.Expr) string {
+	if lit, ok := e.(*ast.CompositeLit); ok {
+		return exprName(lit.Type)
+	}
 	if id, ok := e.(*ast.Ident); ok {
 		return id.Name
 	}

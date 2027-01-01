@@ -30,7 +30,7 @@ export function AttentionItemsSection({
       </h2>
       {loadError && (
         <p role="alert" className="mb-3 text-sm text-text-secondary">
-          Attention items couldn’t load. Try again.
+          Couldn’t load this list
         </p>
       )}
       {items.map((item) => (

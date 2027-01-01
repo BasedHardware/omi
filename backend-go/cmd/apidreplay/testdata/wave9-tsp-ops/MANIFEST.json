@@ -1,0 +1,28 @@
+{
+  "cases": [
+    {
+      "id": "wave9-tsp-ops-aggregates",
+      "sha256": "e5c82c5a626ded13377aea5dc07a2384c8378dcb53ed15f7691cfdc49d41de18"
+    },
+    {
+      "id": "wave9-tsp-ops-enroll",
+      "sha256": "a0335c15fad29217769615b046868ffa1009d961bb7639ff78f96ddf01ee043c"
+    },
+    {
+      "id": "wave9-tsp-ops-purge",
+      "sha256": "fe106c5ceb6485bf8f1dc18e3bdd3142bacefe9f8f2bf09f2474e7ca508bd2eb"
+    }
+  ],
+  "python": {
+    "commit": "06d1bfd6774067591ade4a7a0cbef2fd478454bd",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/config/client_telemetry.py": "226dc9181f9be2ee08d8ee5f0ae87a0170b3aaee0ca9b82e2941f9ff414dddfa",
+    "backend/database/client_telemetry.py": "f39084675bc9a4eb3833a6e841d39097d713e4dada25899215658203a5047275",
+    "backend/database/client_telemetry_ops.py": "0eef54363a29fc78d2ef6681fce39f7a884fabbae0857a4ded095c56dbdd899e",
+    "backend/routers/client_telemetry.py": "3eda33247ec296173d898607b5330dcc6b66a6a2453d508f10864ccd3899c67b"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave9-tsp-ops"
+}

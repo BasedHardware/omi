@@ -202,6 +202,43 @@ func (c *cardBench) redisDo(t *testing.T, args ...string) redisx.Value {
 	return res
 }
 
+// A conversation the owner deleted is not listed when its row outlives the delete, and takes no
+// slot from the live one behind it.
+func TestDeveloperCardsHideMarkedRows(t *testing.T) {
+	c, _ := openCards(t, false)
+	mark := func() {
+		for _, id := range []string{"w", "u"} {
+			if _, err := c.fs.Raw.Doc("users/"+c.owner+"/deleted_conversations/"+id).Set(t.Context(), map[string]any{"deleted_at": time.Now()}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	listed := func(query string) (string, map[string]int) {
+		w, rpc := c.request(t, query, c.token, 200)
+		var rows []struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &rows); err != nil {
+			t.Fatal(err)
+		}
+		ids := ""
+		for _, row := range rows {
+			ids += row.ID
+		}
+		return ids, rpc
+	}
+	before, _ := listed("")
+	mark()
+	// The recorded page lists z, w, v, u and r. y is locked: it takes a slot and is dropped.
+	ids, rpc := listed("")
+	if before != "zwvur" || ids != "zvr" || rpc["users/"+c.owner+"/deleted_conversations"] != 6 || rpc["RunQuery"] != 1 {
+		t.Errorf("%q, marked %q, RPC %v", before, ids, rpc)
+	}
+	if ids, _ := listed("?limit=3"); ids != "zv" {
+		t.Errorf("limit 3: %q, want the live v in the place of w", ids)
+	}
+}
+
 func TestDeveloperCardBudget(t *testing.T) {
 	c, _ := openCards(t, false)
 	// Six raw query hits after the lower date bound. Cold credentials add one query, the transaction's

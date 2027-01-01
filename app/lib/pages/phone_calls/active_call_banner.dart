@@ -31,7 +31,7 @@ class ActiveCallBanner extends StatelessWidget {
         return GestureDetector(
           onTap: () {
             PlatformManager.instance.analytics.track('Phone Call Banner Tapped');
-            routeToPage(context, const ActiveCallPage());
+            routeToPage(context, const ActiveCallPage(), fullWindow: true);
           },
           child: Container(
             margin: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.sm, OmiSpacing.md, OmiSpacing.xxs),
@@ -337,7 +337,7 @@ class ActiveCallTopBar extends StatelessWidget {
         return GestureDetector(
           onTap: () {
             PlatformManager.instance.analytics.track('Phone Call Top Bar Tapped');
-            routeToPage(context, const ActiveCallPage());
+            routeToPage(context, const ActiveCallPage(), fullWindow: true);
           },
           child: Container(
             width: double.infinity,

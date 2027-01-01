@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"hash/fnv"
 	"slices"
 	"sync"
 	"time"
@@ -35,6 +36,18 @@ func publicationDelay(err error, waited time.Duration, failures int) time.Durati
 		return min(max(waited, publicationRetry), publicationRetryMax)
 	}
 	return min(rules.Backoff(publicationRetry, failures), publicationRetryMax)
+}
+
+// publicationSpread shortens the longest wait by up to a third, by a different
+// share for each session. A restart retries every held session at once, and the
+// large ones among them would otherwise meet again every 15 minutes.
+func publicationSpread(row sessionprivacy.PublicationTarget, delay time.Duration) time.Duration {
+	if delay < publicationRetryMax {
+		return delay
+	}
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(row.UID + "/" + row.ID))
+	return delay - time.Duration(h.Sum32()%uint32(publicationRetryMax/3/time.Second))*time.Second
 }
 
 // One publish loop owns the cursors and holds. Losing them can repeat a
@@ -242,6 +255,8 @@ func (s *sessionRuntime) publish(ctx context.Context) error {
 }
 
 func (s *sessionRuntime) publishOne(ctx context.Context, target sessionprivacy.PublicationTarget, now time.Time) error {
+	// Publish records words_saved only after commit. Its ordinary v3 wake
+	// stays on the fast path even when the independent due loop is disabled.
 	// A shutdown stops new attempts but lets this one finish. Its four seconds
 	// fit in the pod's grace period, and serve waits for it before closing the stores.
 	work, cancel := context.WithTimeout(context.WithoutCancel(ctx), 4*time.Second)

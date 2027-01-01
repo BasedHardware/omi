@@ -110,3 +110,15 @@ it('returns the combined timeline and reports the separate originals only to the
   expect(await getConversationAudioUrls('next', undefined, report)).toEqual([legacy]);
   expect(report).toHaveBeenLastCalledWith([]);
 });
+
+it('tells an unreadable answer apart from an empty one', async () => {
+  respond({ audio_files: [] });
+  expect(await getConversationAudioUrlsWithPoll('none')).toEqual({
+    files: [],
+    pollAfterMs: null,
+  });
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('offline')));
+  expect((await getConversationAudioUrlsWithPoll('offline')).failed).toBe(true);
+  log.mockRestore();
+});

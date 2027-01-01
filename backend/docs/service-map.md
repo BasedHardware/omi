@@ -81,6 +81,8 @@ backend (main.py)
   ├── ──────► modulate / soniox (managed API)
   ├── ──────► workerd GET /internal/batch/session-backfill/{content} (owner HMAC, committed journal or hold receipt)
   ├── ──────► workerd POST /internal/batch/session-paid-release (owner HMAC; after a paid plan is stored)
+  ├── ──────► workerd POST /internal/batch/session-summary-delivery (owner HMAC, after first usable Firestore commit, default on for intake)
+  ├── ──────► workerd POST /internal/batch/session-repeats (owner HMAC; once per unbound upload for its receipt, and per unit of one that may be trimmed, before staging)
   └── ──────► llm-gateway (llm_gateway/main.py)
 
 pusher
@@ -91,7 +93,11 @@ pushd (Go, dark; chart replicas=0)
   ├── ──────► backend-sync POST /internal/pushd/realtime-integrations (dedicated OIDC; route disabled)
   └── ──────► backend-sync POST /internal/pushd/realtime-audio-bytes (same OIDC and gate; route disabled)
 
+Cloud Scheduler (paused by default)
+  └── OIDC ──► backend-sync POST /v1/conversations-v3/sweep-transcript-parts (transcript cleanup only)
+
 backend-sync (main.py, Cloud Run)
+  ├── ──────► Cloud Tasks queue `conversations-v3` ──► POST /v1/conversations-v3/early-name (OIDC) ──► LLM gateway
   ├── ──────► Cloud Tasks queue `sync-jobs` ──► POST /v2/sync-jobs/run (OIDC, same service; fresh lane)
   ├── ──────► Cloud Tasks queue `sync-backfill` ──► backend-sync-backfill POST /v2/sync-jobs/run (OIDC; historical lane)
   ├── ──────► Cloud Tasks queue `audio-merge` ──► POST /v2/audio-merge-jobs/run (OIDC, same service)
@@ -119,6 +125,7 @@ STT policy: `config/stt_provider_policy.py`. Windowed live rollout: `docs/operat
 - Meeting identity reaches the summarization prompt through `utils/conversations/meeting_context.resolve_meeting_context`, called before `_get_structured`. Sources, best first: stored calendar-backed meeting (exact `redis_db` conversation→meeting mapping, else a time-overlap query over `users/{uid}/meetings`) → `calendar_meeting_context` on the create request → overlapping Google Calendar event (read-only) → stored on-device screen-derived identity → server-side conferencing-window OCR. Every layer degrades to no context; none may fail the conversation. Defaults on: `CONVERSATION_STORED_MEETING_CONTEXT_ENABLED`, `WAKE_WORD_ADJUDICATION_ENABLED`.
 - `users/{uid}/meetings` is populated only through `POST /v1/calendar/meetings`. The macOS client writes flag-gated EventKit identity as `system_calendar` and minimum on-device OCR-derived identity as `screen_activity` before conversation processing; the resolver always ranks a real calendar event above `screen_activity`.
 - Calendar capture (SCA-381): overlap retains scraps; `GET /v1/calendar/capture-gaps` surfaces gaps. See `.github/agent-docs/calendar-capture.md`.
+- **batch-pipeline-worker-cohere** pulls only the Go workerd Cohere queue. Its three PyAnnote processes share one L4 with a BF16 vLLM server on pod loopback. Only workerd can send failed work to the original vendor. See the [cutover runbook](runbooks/batch-vendor-routing-capacity.md#cohere-gpu-lane).
 - **pusher** (`pusher/main.py`) — Receives audio via binary WebSocket protocol. Internal opcode 104 may mark a [background rollover](listen_pusher_pipeline/conversation-lifecycle.md#21-durable-finalization-ownership) for notes routing. Calls diarizer and the configured Parakeet/Modulate STT provider for speaker sample extraction (`utils/speaker_identification.py` → `utils/speaker_sample.py`).
 - **pushd** (`backend-go/cmd/pushd`) — Go listen/pusher replacement candidate, held at zero replicas and dark. Its realtime app integration adapter delegates to backend-sync's dedicated OIDC route; Python retains app ownership, webhook delivery and user-visible effects. Authorization and measured backend-sync headroom remain activation gates.
 - **diarizer** (`diarizer/main.py`) — `/v2/embedding`, `/v2/diarization`. Batch seam: `utils/stt/diarization.py`; naming: `utils/stt/speaker_match.py`. Backend/pusher use `HOSTED_SPEAKER_EMBEDDING_API_URL`.

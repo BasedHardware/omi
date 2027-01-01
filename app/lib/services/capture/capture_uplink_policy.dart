@@ -216,13 +216,8 @@ extension _CaptureUplinkPolicy on CaptureController {
 
   Future<void> _pauseDeviceTailBody() async {
     var revision = _preferences.capturePolicy.revision;
-    await BatteryWidgetService().updateMuteState(true);
-    if (_preferences.capturePolicy.revision != revision) {
-      updateRecordingState(RecordingState.pause);
-      _publishCaptureChange();
-      return;
-    }
     await _cancelUplinkAudio().timeout(const Duration(milliseconds: 500), onTimeout: () => null);
+    await _showMuteOnWidget();
     if (_preferences.capturePolicy.revision != revision) {
       updateRecordingState(RecordingState.pause);
       _publishCaptureChange();
@@ -232,7 +227,8 @@ extension _CaptureUplinkPolicy on CaptureController {
     await _preferences.saveBool('nativeBleStreamingEnabled', false);
     _keepAliveTimer?.cancel();
     _keepAliveTimer = null;
-    await _abandonTranscriptionSocket(reason: 'device capture paused').timeout(
+    await _abandonTranscriptionSocket(reason: silencePaused ? 'automatic capture pause' : 'device capture paused')
+        .timeout(
       const Duration(milliseconds: 500),
       onTimeout: () => null,
     );
@@ -257,6 +253,8 @@ extension _CaptureUplinkPolicy on CaptureController {
   }
 
   Future<void> _abandonTranscriptionSocket({required String reason, bool userStop = false}) async {
+    _liveRecovery.listenWatch?.cancel();
+    liveWordsRoute.begin();
     final previousSocket = _socket;
     _releaseEndBarrier();
     _socket = null;
@@ -283,7 +281,7 @@ extension _CaptureUplinkPolicy on CaptureController {
     final onProgress = _queueRingCustodyCheck;
     void onLiveChanged(String deviceId) {
       // A silent reconnect can restore custody without a mark. Only proof progress can retry native handoff.
-      if (!_lockedPark.parked && LockedParkV2.enabled) onProgress(deviceId);
+      if (!_lockedPark.parked) onProgress(deviceId);
     }
 
     custody.addProgressListener(onProgress);
@@ -310,6 +308,12 @@ extension _CaptureUplinkPolicy on CaptureController {
       wake: () => RecordingTransferCoordinator.instance.wake(WakeTrigger.mobileBatchReady),
       burstWake: () {
         _markLockedUplinkPark('burst');
+        // No native writer took over. Keep the handoff tail on the live
+        // recording, then let later safety WALs bind by capture time.
+        final phone = _wal.getSyncs().phone;
+        if (phone is LocalWalSyncImpl && _parkedRecording != null && _parkedRecording?.id == activeRecordingId) {
+          phone.changeParkRecordingSession(null);
+        }
         return RecordingTransferCoordinator.instance.wake(WakeTrigger.parkedUplinkBurst);
       },
     );
@@ -371,11 +375,10 @@ extension _CaptureUplinkPolicy on CaptureController {
     bool current() =>
         _captureSessionIsCurrent(token) &&
         _lockedPark.parked &&
-        (!LockedParkV2.enabled ||
-            (_lockedPark.interval == interval &&
-                _recordingDevice?.id == device.id &&
-                eligible() &&
-                !PhoneFirst.knownOutOfMinutes(_now())));
+        _lockedPark.interval == interval &&
+        _recordingDevice?.id == device.id &&
+        eligible() &&
+        !PhoneFirst.knownOutOfMinutes(_now());
     bool refusedForNow(String stage, {Duration spacing = LockedUplinkPark.nativeRetrySpacing}) => _nativeParkRefused(
         stage,
         (uid: uid, recording: recording, device: device.id, token: token, stage: stage, after: _now().add(spacing)));
@@ -401,12 +404,13 @@ extension _CaptureUplinkPolicy on CaptureController {
       await phone.sealForRouteChange();
       if (!current()) return _nativeParkRefused('session');
       await custody.flush();
-      if (!current() || (!LockedParkV2.enabled && !eligible())) {
+      if (!current()) {
         return _nativeParkRefused('session');
       }
       if (!custody.canHandLiveToNativePark(device.id, provedThrough: cut)) return refusedForNow('proof');
       final codec = _localPreview.pendantCodec;
       final config = buildNativeBleStreamConfig(
+        uid: uid,
         deviceId: device.id,
         codec: codec.toString(),
         sampleRate: mapCodecToSampleRate(codec),
@@ -445,7 +449,7 @@ extension _CaptureUplinkPolicy on CaptureController {
               const ApiFallbackEvent(reason: ApiFallbackReason.error, outcome: ApiFallbackOutcome.recovered));
           return refusedForNow('error');
         }
-        if (!current() || (!LockedParkV2.enabled && !eligible())) {
+        if (!current()) {
           try {
             await _exitNativePark();
           } catch (_) {}
@@ -498,7 +502,7 @@ extension _CaptureUplinkPolicy on CaptureController {
   }
 
   LockedUplinkParkInputs _lockedUplinkParkInputs() {
-    final experiment = ReliabilityExperiments.enabled(LockedUplinkPark.experiment);
+    final experiment = LockedUplinkParkGate.enabled();
     LocalWalSyncImpl? phone;
     if (experiment) {
       final sync = _wal.getSyncs().phone;
@@ -532,6 +536,10 @@ extension _CaptureUplinkPolicy on CaptureController {
   /// subscription remains live through native handoff and on Dart fallback.
   void _parkLockedUplink() {
     _markLockedUplinkPark('parked');
+    final recording = activeRecordingId;
+    if (recording != null && _parkedRecording?.id != recording) {
+      _parkedRecording = (id: recording, at: _now());
+    }
     final coordinator = RecordingTransferCoordinator.instance;
     // A request already sent finishes; the upload gate holds the pass's next one (SCA-9445).
     coordinator.holdsBacklogForParkedUplink = _parkedUplinkBacklogHold;
@@ -560,8 +568,46 @@ extension _CaptureUplinkPolicy on CaptureController {
     }
   }
 
+  Future<void> _bindUnparkedRecording(String previousId) async {
+    final phone = _wal.getSyncs().phone;
+    if (phone is LocalWalSyncImpl) phone.changeParkRecordingSession(activeRecordingId);
+    _captureEvidenceIdentity.reset();
+    if (!_usesNativeIngress || _ingressPort?.supportsIngressHealth == false) _markCaptureStarted();
+    onMobileBatchCaptureEnded?.call(previousId);
+    // Refresh just the saved identity. Reconfiguring BLE would briefly
+    // give native streaming ownership while Dart still has the subscription.
+    if (!Platform.isAndroid) return;
+    final raw = _preferences.getString('nativeBleStreamConfig');
+    if (raw.isEmpty) return;
+    try {
+      final config = jsonDecode(raw) as Map<String, dynamic>;
+      if (config['uid'] != _preferences.uid ||
+          config['deviceId'] != _recordingDevice?.id ||
+          config['recordingSessionId'] != previousId) {
+        return;
+      }
+      config['recordingSessionId'] = activeRecordingId;
+      await _preferences.saveString('nativeBleStreamConfig', jsonEncode(config));
+    } catch (error) {
+      Logger.debug('[Capture] native park identity update failed: ${error.runtimeType}');
+    }
+  }
+
   void _resumeUnparkedUplink() {
     if (_captureControllerDisposed) return;
+    final parked = _parkedRecording;
+    _parkedRecording = null;
+    if (parked != null && parked.id == activeRecordingId && _committedUplinkAdmitted) {
+      final timeout = UplinkSilenceTimer.fromPreference(_preferences.conversationSilenceDuration);
+      if (_now().difference(parked.at) >= timeout) {
+        // FIFO with KeepAliveTick. Roll correlation and WAL ownership together
+        // without replacing the physical session or its BLE subscription.
+        unawaited(_dispatchLogged(ParkedRecordingExpired(parked.id)));
+      } else {
+        final phone = _wal.getSyncs().phone;
+        if (phone is LocalWalSyncImpl) phone.changeParkRecordingSession(parked.id);
+      }
+    }
     _startKeepAliveServices();
     _kickLiveRecovery('locked_uplink_unpark');
   }

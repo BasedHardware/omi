@@ -49,7 +49,7 @@ func TestRecordedTaps(t *testing.T) {
 		switch tap.Oracle {
 		case oracleValid:
 			src := storeFor(t, stores, tap.Case)
-			got, err := Resolve(src, of[string](t, in["uid"]), readmodel.DetailQuery{ID: of[string](t, in["conversation_id"]), StatusPoll: true}, tapNow, noBlobAbsent)
+			got, err := Resolve(src, of[string](t, in["uid"]), readmodel.DetailQuery{ID: of[string](t, in["conversation_id"]), StatusPoll: true}, tapNow, noBlobAbsent, allAllowed)
 			checkResolve(t, tap, got, err)
 		case oracleRedirected:
 			src := storeFor(t, stores, tap.Case)
@@ -165,7 +165,7 @@ func checkResolve(t *testing.T, tap readmodeltest.Tap, got readmodel.Stored, err
 			return
 		}
 		readmodeltest.Equal(t, tap, refusalText(refusal), tap.Error)
-	case tap.Error == "TranscriptPointerFetchError":
+	case tap.Error == "MultipartTranscriptUnreadable":
 		// Python raises while preparing the row (a transcript part is missing), after it found the
 		// row. Resolve finds the same row; the raise is storedcodec's, replayed by its own tap
 		// decode_stored_transcript of this case.

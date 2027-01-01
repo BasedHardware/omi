@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 
 import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/backend/schema/conversation_v3.dart';
 import 'package:omi/pages/conversation_detail/widgets/conversation_scrolling_header.dart';
 import 'package:omi/pages/conversation_detail/page.dart';
 import 'package:omi/pages/episodes/episode_moments_section.dart';
@@ -184,6 +185,7 @@ class _SummaryTabState extends State<SummaryTab> with AutomaticKeepAliveClientMi
                             retryRead: () => provider.refreshConversation(trackLoad: true),
                             isSummaryVisible: widget.isLiveSummaryVisible,
                             ending: widget.liveSummaryEnding,
+                            onTitle: provider.reportLiveSummaryTitle,
                             refresh: provider.refreshConversation,
                             onActiveChanged: (active) {
                               if (mounted && active != _liveSummaryActive) {
@@ -273,7 +275,11 @@ class _SummaryTabState extends State<SummaryTab> with AutomaticKeepAliveClientMi
                             recordingId: conversation.id,
                           ),
                         const SliverToBoxAdapter(child: GetGeolocationWidgets()),
-                        const SliverToBoxAdapter(child: SizedBox(height: 150)),
+                        SliverToBoxAdapter(
+                            child: SizedBox(
+                                height: conversation?.v3?.tileState == ConversationTileState.live
+                                    ? 150
+                                    : OmiPanes.scrollEnd(context, 150))),
                       ]),
                     ),
                   ],

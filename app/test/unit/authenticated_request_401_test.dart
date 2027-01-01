@@ -43,6 +43,7 @@ void main() {
 
     final response = await refreshAndReplayAfter401(
       firstResponse: http.Response('', 401),
+      sentAuthorization: null,
       statusCode: (value) => value.statusCode,
       replay: () async {
         replayCalls++;
@@ -75,6 +76,7 @@ void main() {
 
     final response = await refreshAndReplayAfter401(
       firstResponse: http.Response('', 401),
+      sentAuthorization: null,
       statusCode: (value) => value.statusCode,
       replay: () async {
         replayCalls++;
@@ -98,6 +100,7 @@ void main() {
 
     final response = await refreshAndReplayAfter401(
       firstResponse: http.Response('', 401),
+      sentAuthorization: null,
       statusCode: (value) => value.statusCode,
       replay: () async => http.Response('', 200),
       expireTerminalSession: true,
@@ -120,6 +123,7 @@ void main() {
 
     final response = await refreshAndReplayAfter401(
       firstResponse: http.Response('', 401),
+      sentAuthorization: null,
       statusCode: (value) => value.statusCode,
       replay: () async => http.Response('', 401),
       expireTerminalSession: true,
@@ -145,6 +149,7 @@ void main() {
 
     final response = await refreshAndReplayAfter401(
       firstResponse: http.StreamedResponse(Stream.value(<int>[1, 2]), 401),
+      sentAuthorization: null,
       statusCode: (value) => value.statusCode,
       disposeUnauthorizedResponse: (value) async {
         await value.stream.drain<void>();
@@ -168,6 +173,7 @@ void main() {
 
     final response = await refreshAndReplayAfter401(
       firstResponse: http.Response('', 401),
+      sentAuthorization: null,
       statusCode: (value) => value.statusCode,
       replay: () async {
         replayCalls++;
@@ -192,6 +198,7 @@ void main() {
     await expectLater(
       refreshAndReplayAfter401(
         firstResponse: http.Response('', 401),
+        sentAuthorization: null,
         statusCode: (value) => value.statusCode,
         replay: () async => throw TimeoutException('offline'),
         expireTerminalSession: true,
@@ -211,6 +218,7 @@ void main() {
 
     final response = await refreshAndReplayAfter401(
       firstResponse: http.Response('', 401),
+      sentAuthorization: null,
       statusCode: (value) => value.statusCode,
       replay: () async => http.Response('', 401),
       expireTerminalSession: false,
@@ -228,6 +236,7 @@ void main() {
 
     Future<http.Response> execute() => refreshAndReplayAfter401(
           firstResponse: http.Response('', 401),
+          sentAuthorization: null,
           statusCode: (value) => value.statusCode,
           replay: () async => http.Response('', 401),
           expireTerminalSession: true,

@@ -8,6 +8,9 @@ import pytest
 
 from testing.import_isolation import load_module_fresh, stub_modules
 
+# Loaded once here: a fresh recap_window would otherwise load the Firestore SDK a second time.
+import utils.action_item_visibility  # noqa: F401
+
 NOW = datetime(2026, 12, 4, 3, 0, tzinfo=timezone.utc)
 DAY_START = datetime(2026, 12, 3, 5, 0, tzinfo=timezone.utc)
 
@@ -45,7 +48,14 @@ def rw(store):
     summaries.get_daily_summaries = lambda uid, limit, start_date: [
         r for r in sorted(store.recaps, key=lambda r: r['date'], reverse=True) if r['date'] >= start_date
     ][:limit]
-    with stub_modules({'database.conversations': conversations, 'database.daily_summaries': summaries}):
+    cards = ModuleType('utils.conversations.recap_cards')
+    cards.app_cards, cards.whole_ids = lambda _uid, rows: rows, None
+    fakes = {
+        'database.conversations': conversations,
+        'database.daily_summaries': summaries,
+        'utils.conversations.recap_cards': cards,
+    }
+    with stub_modules(fakes):
         yield load_module_fresh('utils.other.recap_window', 'utils/other/recap_window.py')
 
 
@@ -158,11 +168,6 @@ def test_regenerate_rereads_exactly_the_recorded_inputs(rw, store):
 
 def test_regenerate_of_an_old_calendar_day_recap_reads_its_day(rw):
     assert rw.recorded_rows('u', {'date': '2026-12-02', 'conversation_refs': [{'id': 'a'}]}) is None
-
-
-def test_public_projection_drops_screen_hours(rw):
-    public = rw.public_projection({'stats': {'watching_by_hour': [1], 'x': 1}, 'secret': 1}, {'stats'})
-    assert public == {'stats': {'x': 1}}
 
 
 def test_regenerate_drops_a_recorded_row_that_was_quietly_repaired(rw, store):

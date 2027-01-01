@@ -6,11 +6,13 @@ from typing import Any, Optional
 import stripe
 
 from database import redis_db
+from database.redis_claims import claim_key
 
 STAY_CLAIM = 'omi_retention_offer_subscription'
 STAY_APPLIED = 'omi_retention_offer_applied'
 CANCEL_CLAIM = 'omi_cancel_offer_subscription'
 CANCEL_APPLIED = 'omi_cancel_offer_applied'
+PAID_RENEWAL_CLAIM = 'omi_paid_renewal_quote'
 LOCK_TTL_SECONDS = 120
 
 _RELEASE_IF_OWNER = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end"
@@ -19,7 +21,7 @@ _RENEW_IF_OWNER = (
 )
 
 
-def _retrieve_customer(customer_id: object):
+def _retrieve_customer(customer_id: object) -> dict[str, Any]:
     """Both offers need the live customer's claim metadata, including during reconciliation."""
     if not isinstance(customer_id, str) or not customer_id or customer_id.strip() != customer_id:
         raise ValueError('no_customer')
@@ -54,7 +56,7 @@ def hold_lock(customer_id: str, token: str) -> None:
 def acquire_lock(customer_id: str) -> Optional[str]:
     """Per-customer lease; returns the owner token, or None when another worker holds it."""
     token = uuid.uuid4().hex
-    return token if redis_db.r.set(f'retention_offer:{customer_id}', token, ex=LOCK_TTL_SECONDS, nx=True) else None
+    return token if claim_key(redis_db.r, f'retention_offer:{customer_id}', LOCK_TTL_SECONDS, value=token) else None
 
 
 def release_lock(customer_id: str, token: str) -> None:
@@ -62,25 +64,29 @@ def release_lock(customer_id: str, token: str) -> None:
     redis_db.r.eval(_RELEASE_IF_OWNER, 1, f'retention_offer:{customer_id}', token)
 
 
-def claim(customer_id: str, subscription_id: str, metadata_key: str) -> None:
+def claim(customer_id: str, subscription_id: str, metadata_key: str, *, paid_quote_id: Optional[str] = None) -> None:
     """Record this subscription as the customer's one redemption.
 
     Both offers use the live stay-offer key. Different metadata keys or subscription IDs
     conflict at Stripe even if a worker stalls inside the claim and loses its lease.
     Stripe caches failures for 24h, so re-read the customer to resolve an uncertain write.
     """
+    metadata = {metadata_key: subscription_id}
+    if paid_quote_id:
+        metadata[PAID_RENEWAL_CLAIM] = paid_quote_id
     try:
         stripe.Customer.modify(
             customer_id,
-            metadata={metadata_key: subscription_id},
+            metadata=metadata,
             idempotency_key=f'retention-claim-{customer_id}',
         )
         return
     except stripe.IdempotencyError:
         raise ValueError('already_used')
     except stripe.StripeError:
-        claimed_by = _retrieve_customer(customer_id)['metadata'].get(metadata_key)
-    if claimed_by == subscription_id:
+        current = _retrieve_customer(customer_id)['metadata']
+    claimed_by = current.get(metadata_key)
+    if claimed_by == subscription_id and current.get(PAID_RENEWAL_CLAIM) == paid_quote_id:
         return  # the write landed even though the response failed
     if claimed_by:
         raise ValueError('already_used')

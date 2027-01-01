@@ -1,5 +1,7 @@
 # Quiet-Omi Home row for every owner and pendant wear time
 
+**Closed 2026-12-25 by Nik: successful, goes to everyone.** The outcome is in the [ended tests](README.md#ended-tests); the text below is the plan as registered.
+
 Home's quiet row ("No recordings in 5 days", "Check your Omi.", a chevron, tap opens the device
 page; `QuietPayerRow`) shows today only to paying monthly readers. This test shows the same row to
 half of every other owner in the same situation. No new card, copy, dismiss control, push or email.
@@ -65,8 +67,8 @@ hour in the 7 days after exposure (same readout).
 (Crashlytics against the previous build, with no new crash in `quiet_payer_row.dart`).
 Taps by audience come from `subscription-quiet-row-by-audience.sql` and are descriptive only.
 
-**Why this audience:** of about 5,700 owners whose app sent a health report Dec 7-11, 1,713 wore
-the pendant 0 hours; 901 of those wore it in Oct-Nov.
+**Why this audience:** many owners whose app sends a health report wore the pendant 0 hours that week,
+and most of those wore it in the two months before. The counts are private.
 
 **Production hold:** the production rule stays off until Nik confirms the 50/50 split for this
 test (Chief of staff for Nik, 2026-12-13). Development, QA-only rules and readout preparation

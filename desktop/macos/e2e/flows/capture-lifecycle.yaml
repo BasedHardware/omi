@@ -8,6 +8,8 @@ covers:
   - desktop/macos/Desktop/Sources/AppState/AppState+FinishedRecordingLifecycle.swift
   - desktop/macos/Desktop/Sources/AppState/AppState+Transcription.swift
   - desktop/macos/Desktop/Sources/AppState/AppState+MicrophoneCaptureArming.swift
+  - desktop/macos/Desktop/Sources/AppState/AppState+MaxDurationRotation.swift
+  - desktop/macos/Desktop/Sources/Services/RecordingOwnerScope.swift
   - desktop/macos/Desktop/Sources/AppState/ListenClientState.swift
   - desktop/macos/Desktop/Sources/AppState/AppState+CaptureDeviceManagement.swift
   - desktop/macos/Desktop/Sources/Audio/PreferredMicrophoneReconnect.swift
@@ -62,6 +64,7 @@ covers:
   - desktop/macos/Desktop/Sources/WAL/StorageSyncView.swift
   - desktop/macos/Desktop/Sources/WAL/WifiSyncService.swift
   - desktop/macos/Desktop/Sources/WAL/WALCloudSyncLogic.swift
+  - desktop/macos/Desktop/Sources/WAL/WALOwnerStores.swift
   - desktop/macos/Desktop/Sources/WAL/WALService.swift
   - desktop/macos/Desktop/Sources/WAL/WALSyncReconciler.swift
   - desktop/macos/Desktop/Sources/TranscriptionService.swift

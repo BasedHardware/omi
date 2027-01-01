@@ -37,7 +37,7 @@ func HostedRouter(vector, searchForward bool) (func([]byte) Routing, error) {
 
 func (r registry) routeMessage(m object, vector, searchForward bool) Routing {
 	switch method := str(m, "method"); method {
-	case "initialize", "server/discover", "tools/list", "ping", "notifications/initialized":
+	case "initialize", "server/discover", "events/list", "tools/list", "ping", "notifications/initialized":
 		return Routing{Tool: method, Reason: "protocol"}
 	case "tools/call":
 		name := str(valueOrZero[object](m["params"]), "name")

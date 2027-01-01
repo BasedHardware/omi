@@ -13,7 +13,6 @@ from models.structured import Structured
 from utils.llm import notes_short_clip
 from utils.llm.notes_refactor_metrics import RESULTS
 from utils.conversations.minimum_derived import is_server_minimum
-from utils.conversations import demand_processing
 from utils.sync import reprocess
 from tests.unit.test_process_conversation_free_tier_branch import (
     pc,
@@ -233,12 +232,9 @@ def test_summary_app_boundary_honors_explicit_selection_on_minimum_rows(pc, monk
 
 
 @pytest.mark.parametrize('deferred', [False, True])
-@pytest.mark.parametrize('lazy', [False, True])
-def test_minimum_creation_preserves_webhook_and_audio_without_llm_derived_work(pc, monkeypatch, deferred, lazy):
-    assert sys.modules['utils.conversations.demand_processing'] is demand_processing
+def test_minimum_creation_preserves_webhook_and_audio_without_llm_derived_work(pc, monkeypatch, deferred):
     assert sys.modules['utils.sync.reprocess'] is reprocess
 
-    monkeypatch.setattr(demand_processing, 'lazy_enrichment_enabled', lambda _uid: lazy)
     mark_effects = MagicMock(side_effect=AssertionError('minimum queued lazy enrichment'))
     monkeypatch.setattr(reprocess, 'mark_effects', mark_effects)
     structure_boundary = pc._get_structured
@@ -263,13 +259,13 @@ def test_minimum_creation_preserves_webhook_and_audio_without_llm_derived_work(p
     monkeypatch.setattr(pc, 'conversation_created_webhook', webhook)
     submitted = []
 
-    def inline(_executor, fn, *args):
+    def inline(_executor, fn, *args, **kwargs):
         submitted.append(fn.__name__)
         if fn.__name__ in ('_run_webhook', 'update_goal_progress'):
-            fn(*args)
+            fn(*args, **kwargs)
 
     monkeypatch.setattr(pc, 'submit_with_context', inline)
-    pc.conversations_db.create_audio_files_from_chunks.return_value = []
+    pc.conversations_db.rebuild_playback_list.return_value = []
     effects, dispositions = [], []
     pc.process_conversation(
         'synthetic-account',
@@ -286,7 +282,8 @@ def test_minimum_creation_preserves_webhook_and_audio_without_llm_derived_work(p
     assert 'save_structured_vector' not in submitted
     assert dispositions == [pc.DerivedEffectsDisposition.RUN]
     spies['assign_folder'].assert_not_called()
-    pc.conversations_db.create_audio_files_from_chunks.assert_called()
+    pc.conversations_db.rebuild_playback_list.assert_called()
+    assert pc.conversations_db.rebuild_playback_list.call_args.kwargs.get('caller') == 'process_conversation'
     webhook.assert_awaited_once()
     paid.assert_not_called()
     mark_effects.assert_not_called()

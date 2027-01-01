@@ -9,15 +9,22 @@ from typing import Any, Optional
 from prometheus_client import Counter
 
 from utils.chat_followup import split_followup_tail
+from utils.executors import db_executor, run_blocking
+from utils.retrieval.tools import conversation_tools
 from utils.messaging.projection import surface_runtime
+from utils.observability.fallback import record_fallback
 from utils.observability.reasons import ChatBudgetSynthesisReason, ReasonFamily, reason_label
 from utils.llm.shaped_agent import Turn
-from utils.llm.prompt_cache import chat_cache_options, model_supports_explicit_cache
+from utils.llm.prompt_cache import chat_cache_options, has_cacheable_prefix, model_supports_explicit_cache
 from utils.retrieval.chat_mount import chat_request_messages
-from utils.retrieval.turn_refs import initialize_turn_refs
+from utils.retrieval.turn_refs import initialize_turn_refs, register_record_ref
 from utils.retrieval.transcript_recall import (
+    SOURCE_CONVERSATIONS,
     UNVERIFIED_TRANSCRIPT_ANSWER,
     begin_transcript_recall,
+    count_answer_after_miss,
+    literal_miss,
+    not_found_answer,
     transcript_recall_unverified,
 )
 
@@ -40,6 +47,39 @@ SHAPED_CHAT_BUDGET_SYNTHESIS_TOTAL = Counter(
 
 class _ShapedToolsStopped(Exception):
     pass
+
+
+async def hydrate_attachment(configurable: dict) -> str:
+    """Resolve once per turn, before any tools can use the private search permission."""
+    target = (configurable.get('chat_scope') or {}).get('conversation_id')
+    if not target:
+        return ''
+    refs = configurable.get('turn_refs') or initialize_turn_refs(configurable)
+    refs.seen.discard(('conversations', target))
+    refs.seen.discard((SOURCE_CONVERSATIONS, target))
+    configurable['verified_attachment'] = None
+    runtime = surface_runtime.get()
+    if configurable.get('public_shared_conversation_chat') or (runtime and runtime.surface != 'app'):
+        return ''
+    try:
+        attachment = await run_blocking(db_executor, conversation_tools.load_attached_conversation, configurable)
+    except Exception as error:
+        record_fallback(
+            component='agent_tools',
+            from_mode='attached_conversation',
+            to_mode='attachment_unavailable',
+            reason='timeout' if isinstance(error, TimeoutError) else 'other',
+            outcome='degraded',
+            log=logger,
+        )
+        return ''
+    if attachment:
+        configurable['verified_attachment'] = (configurable['user_id'], target)
+        register_record_ref(configurable, 'conversations', target)
+        # The attachment ref alone identifies a target. A successful read also supplies evidence
+        # subject to the same removed-text checks as other sources after a literal search miss.
+        register_record_ref(configurable, SOURCE_CONVERSATIONS, target)
+    return attachment
 
 
 async def run_shaped_chat_stream(
@@ -67,6 +107,9 @@ async def run_shaped_chat_stream(
     cache_enabled = a.gpt56_explicit_cache_enabled() and model_supports_explicit_cache(base_model)
     options = chat_cache_options() if cache_enabled else None
     cache_enabled = cache_enabled and options is not None
+    attachment = await hydrate_attachment(configurable)
+    # Keep two markers at most: the shared mount, then either history or the attachment.
+    cache_attachment = cache_enabled and has_cacheable_prefix(attachment)
     context = {'summary': '', 'digest': ''}
     if not shadow:
         try:
@@ -80,19 +123,32 @@ async def run_shaped_chat_stream(
             context = prepared
         except Exception as error:
             degraded(error)
-    evidence = assemble(
-        messages,
-        runtime=runtime,
-        timezone_name=configurable.get('user_timezone'),
-        request_context={
-            'selected_app': configurable.get('shaped_selected_app'),
-        },
-        summary=context['summary'],
-        digest=context['digest'],
-        explicit_cache=cache_enabled,
-        stable_prefix=mount.prefix() + json.dumps(list(mount.tools), default=str),
-    )
-    evidence = chat_request_messages(evidence, configurable)
+
+    def request_messages(rows, summary, digest):
+        assembled = assemble(
+            rows,
+            runtime=runtime,
+            timezone_name=configurable.get('user_timezone'),
+            request_context={
+                'selected_app': configurable.get('shaped_selected_app'),
+            },
+            summary=summary,
+            digest=digest,
+            explicit_cache=cache_enabled and not cache_attachment,
+            stable_prefix=mount.prefix() + json.dumps(list(mount.tools), default=str),
+        )
+        return chat_request_messages(assembled, configurable, attachment=attachment, cache_attachment=cache_attachment)
+
+    evidence = request_messages(messages, context['summary'], context['digest'])
+    current_turn = len(mount.messages(evidence, explicit_cache=cache_enabled))
+
+    def live_history(history):
+        """After a literal miss, drop earlier answers and their summaries: they can quote deleted records."""
+        if not literal_miss(configurable):
+            return history
+        questions = request_messages([m for m in messages if m.get('role') != 'assistant'], '', '')
+        return [*mount.messages(questions, explicit_cache=cache_enabled), *history[current_turn:]]
+
     surface = runtime.channel if runtime is not None and runtime.channel else 'app'
     usage_token = a.set_usage_context(
         configurable['user_id'],
@@ -110,6 +166,7 @@ async def run_shaped_chat_stream(
         async def model_turn(shape, history):
             nonlocal last_history
             last_history = list(history)
+            history = live_history(history)
             chunks, text_parts = [], []
             # A later chunk can request transcript evidence even if text arrived first.
             # run_loop may stop before execute_tools, so guard both output paths here.
@@ -124,8 +181,15 @@ async def run_shaped_chat_stream(
                 for call in calls
             ):
                 begin_transcript_recall(configurable)
-            if transcript_recall_unverified(configurable):
-                text_parts = [] if calls else [UNVERIFIED_TRANSCRIPT_ANSWER]
+            if await transcript_recall_unverified(configurable):
+                if calls:
+                    text_parts = []
+                elif shadow:
+                    text_parts = [UNVERIFIED_TRANSCRIPT_ANSWER]
+                else:
+                    text_parts = [await not_found_answer(base_model, configurable, a.openai_content_text)]
+            elif text_parts and not calls and not shadow:
+                count_answer_after_miss(configurable)
             if text_parts and full_response:
                 await a.put_answer_text(callback, full_response, '\n\n')
             for text in text_parts:
@@ -187,8 +251,11 @@ async def run_shaped_chat_stream(
             if cache_enabled:
                 synth_params['extra_body'] = {'prompt_cache_options': options}
             synth_model = base_model.bind(**synth_params)
-            synthesis_history = [*last_history, {'role': 'system', 'content': BUDGET_SYNTHESIS_INSTRUCTION}]
-            hold_unverified_recall = transcript_recall_unverified(configurable)
+            synthesis_history = [
+                *live_history(last_history),
+                {'role': 'system', 'content': BUDGET_SYNTHESIS_INSTRUCTION},
+            ]
+            hold_unverified_recall = await transcript_recall_unverified(configurable)
             synth_parts: list[str] = []
             try:
                 async with asyncio.timeout(timeout):
@@ -226,9 +293,12 @@ async def run_shaped_chat_stream(
                 prior_answer, prior_followup = split_followup_tail(''.join(full_response))
                 if prior_followup is not None:
                     full_response[:] = [prior_answer] if prior_answer else []
-            final_text = UNVERIFIED_TRANSCRIPT_ANSWER if hold_unverified_recall else synthesized
+            if hold_unverified_recall:
+                synthesized = await not_found_answer(base_model, configurable, a.openai_content_text)
+            else:
+                count_answer_after_miss(configurable)
             prefix = '\n\n' if full_response else ''
-            await a.put_answer_text(callback, full_response, prefix + final_text)
+            await a.put_answer_text(callback, full_response, prefix + synthesized)
             SHAPED_CHAT_BUDGET_SYNTHESIS_TOTAL.labels(
                 reason=reason_label(ReasonFamily.CHAT_BUDGET_SYNTHESIS, reason, ChatBudgetSynthesisReason),
                 outcome='synthesized',

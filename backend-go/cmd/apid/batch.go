@@ -20,16 +20,20 @@ import (
 	"golang.org/x/oauth2"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/actionitemstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/adminopstailstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/appsstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/deletionmarkercache"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/edgestore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/firebaseauth"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/githubreleases"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/memorystore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/privacywindow"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/synchttp"
 	"github.com/BasedHardware/omi/backend-go/internal/api/userstail"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/audiospans"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -40,10 +44,15 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
-const registrySeriesBudget = 10_000
+// registrySeriesBudget bounds every registered route together. A series exists only after a request makes it.
+const registrySeriesBudget = 30_000
 
 // batch owns the shared clients for one server lifetime, including partial boot.
 type batch struct {
+	audioClients
+	appCatalog    *appsstore.Store
+	diagnostics   adminopstailstore.DeviceStorage
+	memoryReader  *memorystore.Product
 	jobs          *queue.Store
 	audioPool     *pgxpool.Pool
 	uploadReady   bool
@@ -59,13 +68,17 @@ type batch struct {
 	conversationReads *conversationviews.ReadMetrics
 	unsubscribe       []byte
 	docs, flagDocs    *docstore.Store
+	deletions         *docstore.DeletionReader   // delete marks and cuts, for replays of partly purged uploads
 	primary           docstore.Config            // the plane docs reads, for the marker cache's key
 	markers           *deletionmarkercache.Cache // the shell gate's reads of docs' deletion marker
-	redis             *redisx.Client
-	voiceRedis        *redisx.Client
+	redis, voiceRedis *redisx.Client
 	mcpIndex          *httpx.Client
+	experimentClient  *httpx.Client
+	addMCPUnreadable  func(float64)
 	redisRequired     bool
 	metrics           *prometheus.Registry
+	observeDamage     func()
+	sampleSkipped     prometheus.Counter
 	flags             *edgestore.Flags
 	github            *githubreleases.Client
 	githubConfig      githubreleases.Config
@@ -80,14 +93,15 @@ type batch struct {
 }
 
 func (b *batch) close() error {
-	if b.uploadPool != nil {
-		b.uploadPool.Close()
-	}
+	err := b.closeUploads()
 	if b.audioPool != nil {
 		b.audioPool.Close()
 	}
 	if b.jobs != nil {
 		b.jobs.Close()
+	}
+	if b.experimentClient != nil {
+		b.experimentClient.Close()
 	}
 	if b.mcpIndex != nil {
 		b.mcpIndex.Close()
@@ -95,9 +109,8 @@ func (b *batch) close() error {
 	if b.github != nil {
 		b.github.Close()
 	}
-	var err error
 	if b.flagDocs != nil {
-		err = b.flagDocs.Close()
+		err = errors.Join(err, b.flagDocs.Close())
 	}
 	if b.docs != nil {
 		err = errors.Join(err, b.docs.Close())
@@ -141,10 +154,14 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 	startup, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	auth := make(apix.Authenticators)
+	damaged := audiospans.NewDamageCounter()
+	b.observeDamage = damaged.Inc
 	if err = b.openSelected(startup, opt, selected, auth); err != nil {
 		return nil, err
 	}
 	b.metrics = prometheus.NewRegistry()
+	b.metrics.MustRegister(damaged)
+	b.registerSampleCounter()
 	var records func(method, pattern string) bool
 	if readOnlyRecordingOn(opt.mode, os.Getenv) {
 		if records, err = b.readOnlyRecording(); err != nil {
@@ -159,26 +176,17 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 	if err != nil {
 		return nil, err
 	}
-	if b.docs != nil {
-		// APID_DELETION_MARKER_CACHE=off is the rollback: one Firestore read per gated request.
-		markerRedis := b.redis
-		if os.Getenv("APID_DELETION_MARKER_CACHE") == "off" {
-			markerRedis = nil
-		}
-		// The same TTL pin as Python's: an apid entry never outlives Python's own.
-		ttl := deletionmarkercache.TTLSeconds(os.LookupEnv("FSR_DELETION_NEGATIVE_TTL_SECONDS"))
-		if b.markers, err = deletionmarkercache.New(b.docs, markerRedis, b.primary.Project, b.primary.Database, ttl, clock.System{}, b.metrics); err != nil {
-			return nil, err
-		}
+	if err = b.openMarkers(); err != nil {
+		return nil, err
 	}
-	cfg := apix.Config{UploadProxy: syncProxy(opt.mode), ActivityHook: b.activityHook(opt.mode, records != nil), RecordsActivity: records, RequestScope: mcpScope(meter.Scope), Addr: opt.addr, OpsAddr: opt.ops, Timeouts: apix.DefaultTimeouts(), MaxSeries: registrySeriesBudget,
+	cfg := apix.Config{UploadProxy: syncProxy(opt.mode), ActivityHook: b.activityHook(opt.mode, records != nil), RecordsActivity: records, RequestScope: captureScope(appScope(mcpScope(meter.Scope))), Addr: opt.addr, OpsAddr: opt.ops, Timeouts: apix.DefaultTimeouts(), MaxSeries: registrySeriesBudget,
 		LogSalt: make([]byte, 32), QuietSuccess: quietSuccess(os.Getenv), ShutdownTimeout: shutdown}
 	// crypto/rand.Read always fills its buffer or terminates the process.
 	_, _ = rand.Read(cfg.LogSalt)
 	if err = b.configureProxies(&cfg, opt); err != nil {
 		return nil, err
 	}
-	server, err := apix.New(cfg, auth, b, b, b.metrics, clock.System{}, slog.Default())
+	server, err := apix.New(cfg, auth, appsstore.AppGate{Gate: b}, synchttp.InlineCoverage{Limiter: b}, b.metrics, clock.System{}, slog.Default())
 	if err != nil {
 		return nil, err
 	}
@@ -201,13 +209,7 @@ func (b *batch) configureProxies(cfg *apix.Config, opt options) error {
 	if err := configureMCPProxy(cfg, opt, b.metrics, transport); err != nil {
 		return err
 	}
-	return configureDetailProxy(cfg, opt, b.primary, b.metrics, transport)
-}
-
-// quietSuccess drops successful request lines (SCA-3664). Counts and latency
-// remain in metrics. Errors and undeclared reasons still log.
-func quietSuccess(getenv func(string) string) bool {
-	return getenv("APID_LOG_SUCCESS_REQUESTS") != "on"
+	return configureDetailProxy(cfg, opt, b.primary, transport)
 }
 
 // admitted is an admitted request's liveness for the activity hook, which runs before
@@ -222,8 +224,12 @@ func (a admitted) Tenant() string { return a.tenant }
 
 func (b *batch) configure(opts options) error {
 	for _, name := range opts.names {
+		// These read-only selections do not decode protected transcripts or profiles.
+		if opts.mode == ModeReadOnly && (name == "user-content" || name == "speakers") {
+			continue
+		}
 		switch name {
-		case synchttp.UploadName, userstail.MigrationName, "review", "chat-sessions", "conversations", "folders", "phone-calls", "screen-frames":
+		case synchttp.UploadName, userstail.MigrationName, "conversation-entities", "entity-pages", "review", "chat-data", "chat-sessions", "conversations", "convwrite", "folders", "phone-calls", "screen-frames", "user-content", "speakers", "speakerstail":
 			b.secret = os.Getenv("ENCRYPTION_SECRET")
 			if err := crypt.Check(b.secret); err != nil {
 				return err
@@ -301,6 +307,10 @@ func (b *batch) openQueue(startup context.Context, audio bool) error {
 		return errors.New("APID_DATABASE_URL does not parse")
 	}
 	pool.BeforeConnect = login
+	// Finished runs under the poller's lifetime context. Match the queue's
+	// limit so a stuck read releases its snapshot before the next retry.
+	// The upload privacy pool copies this per-statement limit too.
+	pool.ConnConfig.RuntimeParams["statement_timeout"] = "15000"
 	b.audioPool, err = pgxpool.NewWithConfig(startup, pool)
 	if err != nil {
 		return err
@@ -357,38 +367,19 @@ func (b *batch) openDocs(ctx context.Context, auth apix.Authenticators, names []
 	}
 	docs.OnPrivacyCommits(privacyCommits(b.redis, project, primary.Database))
 	b.docs, b.primary = docs, primary
-	receipts := slices.Contains(names, synchttp.ReceiptsWaitName)
-	if slices.Contains(names, "edge") || slices.Contains(names, "updates") || slices.Contains(names, "conversations") || receipts {
-		cfg := edgestore.FlagsConfig{Redis: b.redis, VersionKey: edgestore.FlagsVersionKey}
-		fp := os.Getenv("OMI_FLAGS_FIRESTORE_PROJECT")
-		// receipt_long_poll is decided per account by the flag store; without one every account
-		// would silently read off.
-		if receipts && fp == "" {
-			return errors.New("OMI_FLAGS_FIRESTORE_PROJECT required for synchttp-receipts-wait")
-		}
-		if fp != "" {
-			if emulator != "" && !demoProject.MatchString(fp) {
-				return errors.New("require demo flag project for emulation")
-			}
-			b.flagDocs, err = docstore.Open(ctx, docstore.Config{Project: fp, Database: os.Getenv("OMI_FLAGS_FIRESTORE_DATABASE"), Emulator: emulator})
-			if err != nil {
-				return errors.New("cannot open flag store")
-			}
-			cfg.Docs = b.flagDocs
-		}
-		b.flags = edgestore.NewFlags(cfg, clock.System{}, slog.Default())
+	syncFlags, err := b.openAudioClients(ctx, names)
+	if err != nil {
+		return err
 	}
-	return b.configureRegistryAuth(auth, names, project)
-}
-
-func (b *batch) configureRegistryAuth(auth apix.Authenticators, names []string, project string) error {
-	if slices.Contains(names, "developer-cards") {
-		if err := b.configureDeveloperAuth(auth); err != nil {
+	receipts := slices.Contains(names, synchttp.ReceiptsWaitName)
+	if slices.Contains(names, "edge") || slices.Contains(names, "updates") || slices.Contains(names, "conversations") || slices.Contains(names, "conversation-entities") || slices.Contains(names, "entity-pages") || slices.Contains(names, "speakers") || slices.Contains(names, "speakerstail") || slices.Contains(names, "convwrite") || slices.Contains(names, "chat-data") ||
+		slices.Contains(names, "flag-experiments") || slices.Contains(names, "budget-choice") || syncFlags || receipts {
+		if err = b.openFlags(ctx, emulator, receipts); err != nil {
 			return err
 		}
 	}
-	b.configureMCPAuth(auth, names)
-	return b.configureAuth(auth, project)
+	b.configurePlaybackHistory()
+	return b.configureRegistryAuth(ctx, auth, names, project)
 }
 
 // privacyCommits invalidates Python's batch privacy decision cache after every commit that
@@ -406,7 +397,7 @@ func (b *batch) configureAuth(auth apix.Authenticators, project string) error {
 	if err != nil {
 		return err
 	}
-	auth[apix.AuthFirebaseUser] = firebaseVerifier{verifier}
+	auth[apix.AuthFirebaseUser] = supportUserAuth(firebaseVerifier{verifier})
 	var admin apix.Authenticator = denyAdmin{}
 	if key := os.Getenv("ADMIN_KEY"); key != "" {
 		admin, err = apix.NewAdminKey(key, os.Getenv("ADMIN_KEY_AUTH_ENABLED") == "true")
@@ -414,12 +405,11 @@ func (b *batch) configureAuth(auth apix.Authenticators, project string) error {
 			return err
 		}
 	}
-	auth[apix.AuthAdminKey], auth[apix.AuthAdminKeyUID] = registryAdmin{admin}, admin
+	auth[apix.AuthAdminKey], auth[apix.AuthAdminKeyUID] = appsstore.AdminAuth{Admin: registryAdmin{admin}}, admin
 	return nil
 }
 
-// The desktop release endpoint declares secret-key as a required FastAPI header.
-type registryAdmin struct{ apix.Authenticator }
+type registryAdmin struct{ apix.Authenticator } // Desktop releases require the secret-key header.
 
 func (a registryAdmin) Authenticate(ctx context.Context, class apix.AuthClass, in apix.Input) (apix.Principal, *apix.Error) {
 	if in.Path("release_id") != "" && len(in.HeaderValues("Secret-Key")) == 0 {
@@ -432,26 +422,6 @@ type denyAdmin struct{}
 
 func (denyAdmin) Authenticate(context.Context, apix.AuthClass, apix.Input) (apix.Principal, *apix.Error) {
 	return apix.Principal{}, &apix.Error{Status: 401, Reason: apix.ReasonUnauthenticated, Detail: "Unauthorized"}
-}
-
-type firebaseVerifier struct{ v *firebaseauth.Verifier }
-
-func (f firebaseVerifier) Authenticate(ctx context.Context, _ apix.AuthClass, in apix.Input) (apix.Principal, *apix.Error) {
-	authorization := in.Header("Authorization")
-	if authorization == "" {
-		return apix.Principal{}, &apix.Error{Status: http.StatusUnauthorized, Reason: apix.ReasonUnauthenticated, Detail: "Authorization header not found"}
-	}
-	scheme, token, ok := strings.Cut(authorization, " ")
-	if len(in.HeaderValues("Authorization")) == 1 && ok && strings.EqualFold(scheme, "Bearer") && token != "" {
-		uid, err := f.v.Verify(ctx, token)
-		if err == nil {
-			return apix.Principal{Tenant: uid}, nil
-		}
-		if errors.Is(err, firebaseauth.ErrKeysUnavailable) {
-			return apix.Principal{}, &apix.Error{Status: 503, Reason: apix.ReasonAuthUnavailable, Detail: "Authorization temporarily unavailable"}
-		}
-	}
-	return apix.Principal{}, &apix.Error{Status: 401, Reason: apix.ReasonUnauthenticated, Detail: "Invalid authorization token"}
 }
 
 func (b *batch) Status(ctx context.Context, tenant string) (apix.Marker, error) {

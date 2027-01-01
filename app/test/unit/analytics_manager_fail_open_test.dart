@@ -1,9 +1,13 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/pages/settings/sign_out.dart';
+import 'package:omi/utils/analytics/adapters/posthog_adapter.dart';
 import 'package:omi/utils/analytics/analytics_adapter.dart';
+import 'package:omi/utils/analytics/analytics_choice.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/analytics/firmware_update_telemetry.dart';
 import 'package:omi/utils/analytics/product_telemetry.dart';
@@ -28,6 +32,36 @@ void main() {
   });
 
   tearDown(AnalyticsManager.resetForTesting);
+
+  test('a cached legacy email backfills email once per account', () async {
+    const channel = MethodChannel('posthog_flutter');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final updates = <Map>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'identify' && call.arguments['userProperties'] != null) {
+        updates.add(call.arguments['userProperties'] as Map);
+      }
+      return call.method == 'distinctId' ? SharedPreferencesUtil().uid : null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    const email = 'a@example.org';
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(r'_ph_lastset_a:$email', 's:$email');
+    final adapter = PostHogAnalyticsAdapter(apiKey: 'test');
+    AnalyticsManager.configure(adapter);
+    await AnalyticsManager.init();
+    for (final uid in ['a', 'b']) {
+      SharedPreferencesUtil().uid = uid;
+      AnalyticsManager().bindIdentity(uid);
+      AnalyticsManager().setUserProperty(r'$email', email);
+      AnalyticsManager().setUserProperty(r'$email', email);
+      await adapter.deliver(eventName: 'Test', properties: {});
+    }
+    expect(updates, [
+      {'email': email},
+      {r'$email': email, 'email': email},
+    ]);
+  });
 
   test('init returns when the analytics SDK hangs', () async {
     final adapter = _FakeAnalyticsAdapter(hangInit: true);
@@ -176,6 +210,52 @@ void main() {
     expect(AnalyticsManager.trackingEnabled, false);
   });
 
+  // Account deletion passes the same full reset as Use a Different Account.
+  for (final (name, leave) in [
+    ('sign out', clearPreferencesForSignOut),
+    ('use a different account', () => SharedPreferencesUtil().clear()),
+  ]) {
+    test('analytics stays off after $name and a restart, until someone turns it on', () async {
+      var adapter = _FakeAnalyticsAdapter();
+      Future<void> restart() async {
+        AnalyticsManager.resetForTesting();
+        await SharedPreferencesUtil.rawPreferences!.reload();
+        AnalyticsManager.configure(adapter = _FakeAnalyticsAdapter());
+      }
+
+      Future<List<String>> sent(String event) async {
+        AnalyticsManager().track(event);
+        await AnalyticsManager.flushPending(force: true);
+        return [for (final event in adapter.events) event.eventName];
+      }
+
+      await restart();
+      await AnalyticsManager.init();
+      SharedPreferencesUtil().uid = 'first';
+      AnalyticsManager().bindIdentity('first');
+      await AnalyticsManager().optOutTracking();
+
+      await leave();
+      AnalyticsManager().bindIdentity(null);
+      expect(SharedPreferencesUtil().uid, isEmpty);
+      expect(await sent('signed out'), isEmpty);
+
+      await restart();
+      AnalyticsManager().track('before the choice is loaded');
+      await AnalyticsManager.init();
+      AnalyticsManager().bindIdentity('second');
+      expect(await sent('next account'), isEmpty);
+      expect(AnalyticsManager.trackingEnabled, isFalse);
+
+      AnalyticsManager().optInTracking();
+      await pumpEventQueue();
+      expect(await sent('turned on'), ['turned on']);
+      await leave();
+      await restart();
+      expect(SharedPreferencesUtil().getBool(AnalyticsChoice.key), isTrue);
+    });
+  }
+
   test('cold boot waits for auth truth and resets persisted identified SDK state', () async {
     final adapter = _IdentityAdapter();
     AnalyticsManager.configure(adapter);
@@ -233,6 +313,23 @@ void main() {
     await AnalyticsManager.flushPending(force: true);
     expect(ready, ['account-a']);
     expect(adapter.events.map((event) => event.eventName), ['current-a']);
+  });
+
+  test('sign-in batches new person properties and subsequent calls send only changed fields', () async {
+    final adapter = _IdentityAdapter();
+    AnalyticsManager.configure(adapter);
+    await AnalyticsManager.init();
+    SharedPreferencesUtil().uid = 'account-a';
+    AnalyticsManager().bindIdentity('account-a');
+    adapter.transitions.single.result.complete('account-a');
+    await Future<void>.delayed(Duration.zero);
+    AnalyticsManager().identify(authMethod: 'email');
+    AnalyticsManager().identify(authMethod: 'email');
+    expect(adapter.profiles.single, containsPair('auth_method', 'email'));
+    expect(adapter.profiles.single, contains('Notifications Enabled'));
+    AnalyticsManager().identify(authMethod: 'google');
+    expect(adapter.profiles.last, {'auth_method': 'google'});
+    expect(adapter.profiles, hasLength(2));
   });
 
   test('stale preference identity and withdrawn consent cannot enqueue identify', () async {
@@ -672,6 +769,7 @@ class _IdentityTransition {
 class _IdentityAdapter extends _FakeAnalyticsAdapter implements AnalyticsIdentityAdapter {
   final transitions = <_IdentityTransition>[];
   final identifies = <String>[];
+  final profiles = <Map<String, Object>>[];
   @override
   Future<String> settleIdentity(String? identity, {required bool reset}) {
     final transition = _IdentityTransition(identity, reset);
@@ -682,5 +780,6 @@ class _IdentityAdapter extends _FakeAnalyticsAdapter implements AnalyticsIdentit
   @override
   void identify({required String userId, Map<String, Object>? userProperties}) {
     identifies.add(userId);
+    if (userProperties != null) profiles.add(userProperties);
   }
 }

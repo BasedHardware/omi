@@ -26,6 +26,7 @@ import 'package:omi/l10n/app_localizations.dart';
 import '../journeys/support/fixture_backend.dart';
 import '../journeys/support/hermetic_boot.dart';
 import 'image_precache.dart';
+import 'layout_checks.dart';
 
 /// The scenarios for one family of app revisions, with the theme and default providers they pump
 /// into. `registry.dart` is the suite for current main; `compat/<name>/registry.dart` holds the
@@ -84,6 +85,19 @@ class AuditScenario {
   final Future<void> Function(AuditRun audit) run;
 }
 
+/// How a phone is set up while a scenario runs: its size, text size, reading direction and theme.
+class AuditVariant {
+  const AuditVariant(this.name, {this.size = auditViewport, this.textScale = 1, this.rtl = false, this.light = false});
+
+  final String name;
+  final Size size;
+  final double textScale;
+
+  /// Lays the page out right to left with its English strings, so a scenario still finds its labels.
+  final bool rtl;
+  final bool light;
+}
+
 /// Blocks every connection that is not to the loopback fixture backend.
 class LoopbackOnly extends HttpOverrides {
   @override
@@ -139,12 +153,15 @@ Future<void> _loadFonts() async {
   }
   final dir = _materialFontsDir();
   if (dir == null) return;
-  final loader = FontLoader('Roboto');
-  for (final weight in ['Regular', 'Medium', 'Bold']) {
-    final bytes = File('${dir.path}/Roboto-$weight.ttf').readAsBytesSync();
-    loader.addFont(Future.value(ByteData.sublistView(bytes)));
+  // The app names these without shipping them; a phone draws its own font.
+  for (final family in ['Roboto', 'Manrope', 'Ubuntu Mono', 'monospace']) {
+    final loader = FontLoader(family);
+    for (final weight in ['Regular', 'Medium', 'Bold']) {
+      final bytes = File('${dir.path}/Roboto-$weight.ttf').readAsBytesSync();
+      loader.addFont(Future.value(ByteData.sublistView(bytes)));
+    }
+    await loader.load();
   }
-  await loader.load();
 }
 
 /// OMI_AUDIT_FONTS, else `<flutter>/bin/cache/artifacts/material_fonts` found above flutter_tester.
@@ -162,7 +179,8 @@ Directory? _materialFontsDir() {
 
 /// The per-scenario handle a scenario's [AuditScenario.run] drives.
 class AuditRun {
-  AuditRun._(this.tester, this.scenario, this.server, this._suite, this._shots, this._write);
+  AuditRun._(this.tester, this.scenario, this.server, this._suite, this._shots, this._write,
+      {this.variant, this.onShot});
 
   final WidgetTester tester;
   final AuditScenario scenario;
@@ -173,15 +191,23 @@ class AuditRun {
   final AuditSuite _suite;
   final bool _write;
 
+  /// Null for the plain 390x844 capture.
+  final AuditVariant? variant;
+
+  /// Called for each captured step instead of failing on the first layout error.
+  final Future<void> Function(String name, RenderRepaintBoundary surface)? onShot;
+
+  bool get _light => variant?.light ?? _auditLight;
+
   /// Pumps [page] inside the production theme and localizations, with a broad inert provider
   /// roster. [providers] come last, so they win the lookup for the types they seed.
   Future<void> pump(Widget page, {List<SingleChildWidget> providers = const [], bool scaffold = true}) async {
-    OmiColors.active = OmiColors.forBrightness(_auditLight ? Brightness.light : Brightness.dark);
+    OmiColors.active = OmiColors.forBrightness(_light ? Brightness.light : Brightness.dark);
     if (auditWalkMode) {
       await _walkPump(page, providers: providers, scaffold: scaffold);
       return;
     }
-    tester.view.physicalSize = auditViewport;
+    tester.view.physicalSize = variant?.size ?? auditViewport;
     tester.view.devicePixelRatio = 1;
     await tester.pumpWidget(
       MultiProvider(
@@ -194,7 +220,8 @@ class AuditRun {
             localizationsDelegates: AppLocalizations.localizationsDelegates,
             supportedLocales: const [Locale('en')],
             // The app's own theme at this revision; Android font metrics (Roboto).
-            theme: _auditLight ? buildOmiTheme(brightness: Brightness.light) : _suite.theme(),
+            theme: _light ? buildOmiTheme(brightness: Brightness.light) : _suite.theme(),
+            builder: variant == null ? null : _applyVariant,
             home: scaffold ? Scaffold(backgroundColor: _suite.hostBackground, body: page) : page,
           ),
         ),
@@ -202,6 +229,11 @@ class AuditRun {
     );
     await settle();
   }
+
+  Widget _applyVariant(BuildContext context, Widget? child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(variant!.textScale)),
+        child: Directionality(textDirection: variant!.rtl ? TextDirection.rtl : TextDirection.ltr, child: child!),
+      );
 
   /// Pushes [page] so the route animation plays. The suite's providers wrap the navigator once;
   /// [providers] wrap only this page, so they win for the page and a sheet still sees the suite.
@@ -278,12 +310,21 @@ class AuditRun {
     }
   }
 
+  /// Larger text or a smaller phone can push a control below the fold; a person would scroll to it.
+  Future<void> _reveal(Finder finder) async {
+    if (variant == null || finder.evaluate().length != 1 || finder.hitTestable().evaluate().isNotEmpty) return;
+    await tester.ensureVisible(finder);
+    await tester.pump();
+  }
+
   Future<void> tap(Finder finder) async {
+    await _reveal(finder);
     await tester.tap(finder);
     await settle();
   }
 
   Future<void> longPress(Finder finder) async {
+    await _reveal(finder);
     await tester.longPress(finder);
     await settle();
   }
@@ -296,6 +337,11 @@ class AuditRun {
   /// Captures the surface as `<id>.png`, or `<id>-<step>.png` when [step] is given.
   Future<void> shot(String action, {String? step}) async {
     await tester.pump();
+    final name = step == null ? scenario.id : '${scenario.id}-$step';
+    if (onShot != null) {
+      await onShot!(name, tester.renderObject<RenderRepaintBoundary>(find.byKey(_surface)));
+      return;
+    }
     expect(tester.takeException(), isNull, reason: 'Capture must not hide layout or runtime errors');
     if (auditWalkMode) {
       if (!_walkReadyAnnounced) {
@@ -311,7 +357,6 @@ class AuditRun {
         await tester.pump();
         expect(tester.takeException(), isNull, reason: 'Walk hold surfaced $action');
       }
-      final name = step == null ? scenario.id : '${scenario.id}-$step';
       _shots.add({
         'scenario': scenario.id,
         'file': '$name.png',
@@ -320,7 +365,6 @@ class AuditRun {
       });
       return;
     }
-    final name = step == null ? scenario.id : '${scenario.id}-$step';
     expect(_shots.any((s) => s['file'] == '$name.png'), isFalse, reason: 'duplicate capture name $name');
     if (_write) {
       await precacheRenderImages(tester);
@@ -377,6 +421,86 @@ Future<void> driveWalkScenario(WidgetTester tester, AuditSuite suite, AuditScena
   final server = JourneyHermeticBoot.backend;
   if (server == null) throw StateError('Demo walk requires JourneyHermeticBoot.start');
   await scenario.run(AuditRun._(tester, scenario, server, suite, <Map<String, Object?>>[], false));
+}
+
+/// What one scenario did under one [AuditVariant].
+class AuditVariantResult {
+  AuditVariantResult(this.scenario, this.variant);
+
+  final AuditScenario scenario;
+  final AuditVariant variant;
+
+  /// Names of the captured steps, in order.
+  final List<String> steps = [];
+
+  /// Layout problems, as `step: problem`, without repeats.
+  final Set<String> problems = {};
+
+  /// Why the scenario's script could not finish under this variant, or null when it did.
+  String? stopped;
+}
+
+/// Runs [scenario] under [variant] on the already loaded fonts. Framework errors become
+/// [AuditVariantResult.problems]; [inspect] adds what it finds on each captured step.
+Future<AuditVariantResult> runAuditVariant(
+  WidgetTester tester,
+  AuditSuite suite,
+  AuditScenario scenario,
+  AuditVariant variant, {
+  required Future<List<String>> Function(String step, RenderRepaintBoundary surface) inspect,
+}) async {
+  final result = AuditVariantResult(scenario, variant);
+  final server = await tester.runAsync(() => JourneyHermeticBoot.start(extraPrefs: scenario.prefs));
+  addTearDown(tester.view.reset);
+  final errors = <FlutterErrorDetails>[];
+  final previousOnError = FlutterError.onError;
+  FlutterError.onError = errors.add;
+  // flutter_test draws shadows as solid blocks, which would hide what is really under a soft one.
+  debugDisableShadows = false;
+  void drain(String step) {
+    for (final error in errors) {
+      // Measured with the test font at first layout; overflowProblems looks again with the real one.
+      if (!'${error.exception}'.contains(' overflowed by ')) result.problems.add('$step: ${_describe(error)}');
+    }
+    errors.clear();
+  }
+
+  final run = AuditRun._(tester, scenario, server!, suite, [], false, variant: variant, onShot: (step, surface) async {
+    result.steps.add(step);
+    useSystemFont(surface);
+    await tester.pump(const Duration(milliseconds: 1));
+    drain(step);
+    result.problems.addAll(overflowProblems(surface).map((problem) => '$step: $problem'));
+    for (final problem in await inspect(step, surface)) {
+      result.problems.add('$step: $problem');
+    }
+  });
+  try {
+    await scenario.run(run);
+  } catch (error) {
+    result.stopped = '$error'.split('\n').take(6).join(' ');
+    // A script written for the standard phone stops when its next row is off this screen. What the
+    // screen shows there still counts.
+    if (result.steps.isEmpty) await run.shot('Where the script stopped', step: 'stopped');
+  }
+  drain(result.steps.isEmpty ? scenario.id : result.steps.last);
+  await tester.pumpWidget(const SizedBox.shrink());
+  await tester.pump(const Duration(seconds: 16));
+  drain('${scenario.id} (closing)');
+  FlutterError.onError = previousOnError;
+  debugDisableShadows = true;
+  await tester.runAsync(server.stop);
+  // A request that ended as the server stopped leaves its connection's 15 s idle timer.
+  await tester.pump(const Duration(seconds: 16));
+  JourneyHermeticBoot.stop();
+  return result;
+}
+
+/// The error's first line and, for a layout error, the app widget that caused it.
+String _describe(FlutterErrorDetails error) {
+  final cause = RegExp(r'(\w+):\S*?/(lib/[^\s:]+:\d+)').firstMatch(error.toString());
+  final summary = error.exceptionAsString().split('\n').first;
+  return cause == null ? summary : '$summary [${cause[1]} ${cause[2]}]';
 }
 
 Directory? _outputDir;

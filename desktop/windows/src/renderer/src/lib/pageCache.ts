@@ -1,4 +1,5 @@
-import type { Conversation } from './omiApi.generated'
+import type { Conversation, MergeConversationsResponse } from './omiApi.generated'
+import type { NextPage } from './conversations/cloudPages'
 import { readPersistedCache, writePersistedCache } from './persistentCache'
 
 export type ConversationRow = {
@@ -16,7 +17,8 @@ export type ConversationRow = {
   // For local recording rows in the sync outbox: 'pending' (queued/in-flight/
   // unconfirmed) or 'failed'. Undefined for chats, cloud rows, and legacy
   // local-only rows (those show the "Not synced" badge instead).
-  sync?: 'pending' | 'failed'
+  // 'done' is a copy whose cloud conversation is not loaded.
+  sync?: 'pending' | 'failed' | 'done'
   // True for optimistic placeholder rows shown immediately on finalize (titled
   // client-side, dropped once the backend's real conversation arrives).
   pending?: boolean
@@ -29,10 +31,26 @@ export type ConversationRow = {
   sortAt: number
 }
 
+// Keep the admission across list/detail navigation, never across sign-out.
+// The list owns the timer. No copy of the source rows is needed.
+export type ConversationMerge = {
+  uid: string | null
+  ids: string[]
+  through: number
+  admission: Promise<MergeConversationsResponse | null>
+  settled: boolean
+}
+
 export const conversationsCache = {
+  merge: null as ConversationMerge | null,
+  // A subsequent refresh can undo a completed merge even on an older page.
+  mergeThrough: undefined as number | undefined,
   rows: null as ConversationRow[] | null,
   error: null as string | null,
-  loaded: false
+  loaded: false,
+  // Where the next older cloud page starts: null when `rows` holds every one of them,
+  // undefined when that is unknown (a cold-start snapshot).
+  next: undefined as NextPage | null | undefined
 }
 
 // Persist at most this many rows to the per-uid cold-start snapshot — enough to
@@ -162,9 +180,40 @@ export function invalidateConversationsCache(): void {
   clearCompletedUploads()
   conversationsCache.loaded = false
   conversationsCache.rows = null
+  conversationsCache.next = undefined
   conversationsCache.error = null
   hydratedConversations = false
   subscribers.forEach((cb) => cb())
+}
+
+// A change made to one conversation. It goes into the stored rows, because the list is not
+// mounted while a conversation's own page is open, and to the list if it is mounted. The
+// loaded older pages stay. null means deleted.
+type RowChange = Partial<ConversationRow> | null
+const rowChangeSubscribers = new Set<(id: string, change: RowChange) => void>()
+
+export function subscribeConversationRowChange(
+  cb: (id: string, change: RowChange) => void
+): () => void {
+  rowChangeSubscribers.add(cb)
+  return () => {
+    rowChangeSubscribers.delete(cb)
+  }
+}
+
+export function notifyConversationRowChange(id: string, change: RowChange): void {
+  // A deleted cloud copy no longer proves that the local one can go.
+  if (change === null) completedUploads.delete(id)
+  const { rows, loaded } = conversationsCache
+  if (rows) {
+    publishConversationsCache(
+      change === null
+        ? rows.filter((r) => r.id !== id)
+        : rows.map((r) => (r.id === id ? { ...r, ...change } : r))
+    )
+    conversationsCache.loaded = loaded // a changed row is not a fresh read
+  }
+  rowChangeSubscribers.forEach((cb) => cb(id, change))
 }
 
 // Separate channel for forcing a CLOUD re-fetch (e.g. the continuous-recording
@@ -235,6 +284,8 @@ export function addPendingConversation(transcript: string): string {
 // Drop all optimistic pending rows (sign-out teardown — they belong to the
 // outgoing user). Notifies mounted lists so they re-render without the rows.
 export function clearPendingConversations(): void {
+  conversationsCache.merge = null
+  conversationsCache.mergeThrough = undefined
   pending = []
   subscribers.forEach((cb) => cb())
 }

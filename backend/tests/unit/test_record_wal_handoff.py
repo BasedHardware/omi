@@ -925,7 +925,8 @@ async def test_deletion_during_frame_overlap_recovery_never_accepts_original(wor
     world.client.rows[(f'{NS}_intakes', 'bp_' + canonical)] = {'segment_ids': ['segment']}
     world.client.rows[(f'{NS}_jobs', 'segment')] = {'state': 'committed'}
     monkeypatch.setattr(live_upload, 'packet_diff_mode', lambda _: 'enforce')
-    monkeypatch.setattr(live_upload.record_wal_packet_diff, 'evaluate', AsyncMock(return_value='frame_overlap'))
+    packets = live_upload.record_wal_packet_diff
+    monkeypatch.setattr(packets, 'evaluate', AsyncMock(return_value=packets.PacketDiff('frame_overlap')))
     monkeypatch.setattr(live_upload, 'coverage_wait_memo_enabled', lambda: False)
     monkeypatch.setattr(record_lease_append, 'retain_upload', AsyncMock())
     monkeypatch.setattr(live_upload, 'artifacts_for', lambda _: object())
@@ -987,6 +988,7 @@ async def test_recovery_handoff_settles_closed_committed_record_immediately(worl
     assert response.status_code == 200
     body = json.loads(response.body)
     assert body == {
+        'audio_disposition': 'covered',
         'new_memories': [],
         'updated_memories': [],
         'failed_segments': 0,

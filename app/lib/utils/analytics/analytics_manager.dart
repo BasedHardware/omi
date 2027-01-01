@@ -25,9 +25,11 @@ import 'package:omi/env/env.dart';
 import 'package:omi/env/physical_qualification.dart';
 import 'package:omi/utils/analytics/adapters/posthog_adapter.dart';
 import 'package:omi/utils/analytics/analytics_adapter.dart';
+import 'package:omi/utils/analytics/analytics_choice.dart';
 import 'package:omi/utils/analytics/device_health_telemetry.dart';
 import 'package:omi/utils/analytics/intercom.dart';
 import 'package:omi/services/capture/empty_recording_notice.dart';
+import 'package:omi/services/experiments/locked_uplink_park_gate.dart';
 import 'package:omi/services/experiments/reliability_flags.dart';
 import 'package:omi/services/retention_tuning.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
@@ -284,7 +286,7 @@ class AnalyticsManager {
           // Failed refreshes keep this account's last Omi answers; missing keys use caller defaults.
           ApiFailure() => null,
         },
-        exposedFlags: {...ReliabilityFlags.keys.values, RetentionTuning.flag},
+        exposedFlags: {...ReliabilityFlags.keys.values, LockedUplinkParkGate.enabledFlag, RetentionTuning.flag},
       );
     }
     final adapter = _adapter;
@@ -301,11 +303,16 @@ class AnalyticsManager {
     final operation = () async {
       try {
         final consentRevision = _consentRevision;
-        final consent = await SharedPreferences.getInstance();
+        final on = await AnalyticsChoice.load(await SharedPreferences.getInstance());
         if (consentRevision == _consentRevision) {
-          _trackingEnabled = consent.getBool('product_analytics_enabled') ?? _trackingEnabled;
-          _trackingConsent.value = _trackingEnabled;
-          if (!_trackingEnabled) await DeviceHealthTelemetry.syncPolicy(enabled: false, retire: true);
+          _trackingEnabled = on;
+          _trackingConsent.value = on;
+          if (!on) await DeviceHealthTelemetry.syncPolicy(enabled: false, retire: true);
+        }
+        // Off never starts the SDK: a started one also sends what it saved before the choice.
+        if (!_trackingEnabled) {
+          _queuedEvents.clear();
+          return;
         }
         await PlatformService.executeIfSupportedAsync(PlatformService.isAnalyticsSupported, adapter.init);
         if (!identical(_adapter, adapter)) return;
@@ -446,20 +453,20 @@ class AnalyticsManager {
         } catch (_) {}
       });
 
-  setPeopleValues() {
-    _setUserPropertiesBatch({
-      'Notifications Enabled': _preferences.notificationsEnabled,
-      'Location Enabled': _preferences.locationEnabled,
-      'Apps Enabled Count': _preferences.enabledAppsCount,
-      'Apps Integrations Enabled Count': _preferences.enabledAppsIntegrationsCount,
-      'Speaker Profile': _preferences.hasSpeakerProfile,
-      'Calendar Enabled': _preferences.calendarEnabled,
-      'Primary Language': _preferences.userPrimaryLanguage,
-      'Authorized Storing Recordings': _preferences.permissionStoreRecordingsEnabled,
-      if (PlatformService.isIOS || PlatformService.isAndroid)
-        'auto_sync_offline_recordings': _preferences.autoSyncOfflineRecordings,
-    });
-  }
+  void setPeopleValues() => _setUserPropertiesBatch(_peopleValues());
+
+  Map<String, dynamic> _peopleValues() => {
+        'Notifications Enabled': _preferences.notificationsEnabled,
+        'Location Enabled': _preferences.locationEnabled,
+        'Apps Enabled Count': _preferences.enabledAppsCount,
+        'Apps Integrations Enabled Count': _preferences.enabledAppsIntegrationsCount,
+        'Speaker Profile': _preferences.hasSpeakerProfile,
+        'Calendar Enabled': _preferences.calendarEnabled,
+        'Primary Language': _preferences.userPrimaryLanguage,
+        'Authorized Storing Recordings': _preferences.permissionStoreRecordingsEnabled,
+        if (PlatformService.isIOS || PlatformService.isAndroid)
+          'auto_sync_offline_recordings': _preferences.autoSyncOfflineRecordings,
+      };
 
   void setSubscriptionTier(String tier) => setUserProperty('Subscription Tier', tier);
 
@@ -468,21 +475,18 @@ class AnalyticsManager {
   void _setUserPropertiesBatch(Map<String, dynamic> properties) =>
       PlatformService.executeIfSupported(PlatformService.isAnalyticsSupported, () {
         final adapter = _adapter;
-        if (adapter == null) return;
-        // If the SDK silently drops the identify call we must not cache it as
-        // sent — that would suppress every retry once the SDK is ready.
-        if (!adapter.isInitialized) return;
+        // Only cache properties once the SDK can accept identify calls.
+        if (adapter == null || !adapter.isInitialized) return;
         final uid = _preferences.uid;
         if (!_trackingEnabled || !_identityKnown || uid.isEmpty || uid != _boundIdentity) return;
-        final coerced = <String, Object>{};
-        properties.forEach((k, v) {
-          final c = _coerceProperty(v);
-          if (c != null) coerced[k] = c;
-        });
-        if (coerced.isEmpty) return;
+        var normalized = <String, Object>{
+          for (final e in properties.entries)
+            if (_coerceProperty(e.value) case final value?) e.key: value,
+        };
         final fresh = <String, Object>{};
         final pending = <String, String>{};
-        coerced.forEach((k, v) {
+        if (adapter is PostHogAnalyticsAdapter) normalized = PostHogAnalyticsAdapter.personProperties(normalized);
+        normalized.forEach((k, v) {
           final cacheKey = '$uid:$k';
           final serialized = _serializePersonPropertyValue(v);
           if (_lastSentPersonProperty[cacheKey] == serialized) return;
@@ -490,12 +494,14 @@ class AnalyticsManager {
           pending[cacheKey] = serialized;
         });
         if (fresh.isEmpty) return;
+        // Keep this batch’s explicit email alongside a fresh $email even if the cache filtered it out.
+        if (adapter is PostHogAnalyticsAdapter && fresh.containsKey(r'$email') && normalized['email'] != null) {
+          fresh['email'] = normalized['email']!;
+        }
         try {
           adapter.identify(userId: uid, userProperties: fresh);
-          pending.forEach((cacheKey, serialized) {
-            _lastSentPersonProperty[cacheKey] = serialized;
-            _persistPersonPropertyCacheEntry(cacheKey, serialized);
-          });
+          _lastSentPersonProperty.addAll(pending);
+          pending.forEach(_persistPersonPropertyCacheEntry);
         } catch (_) {}
       });
 
@@ -547,7 +553,7 @@ class AnalyticsManager {
   static Future<void> _persistTrackingPreference(bool enabled) async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool('product_analytics_enabled', enabled);
+      await prefs.setBool(AnalyticsChoice.key, enabled);
       if (!enabled) await PreferencesBackgroundCheckpointStore().clear();
     } catch (_) {}
   }
@@ -559,16 +565,24 @@ class AnalyticsManager {
     _trackingEnabled = true;
     unawaited(DeviceHealthTelemetry.syncPolicy(enabled: !_identityKnown || _boundIdentity != null, retire: false));
     _trackingConsent.value = true;
-    unawaited(_persistTrackingPreference(true));
+    final saved = _persistTrackingPreference(true);
     _notifyIdentity(null, false);
     PlatformService.executeIfSupported(PlatformService.isAnalyticsSupported, () {
       final adapter = _adapter;
       if (adapter == null) return;
-      try {
-        adapter.enable();
-      } catch (_) {}
-      identify();
-      unawaited(_settleIdentity());
+      void enable() {
+        try {
+          adapter.enable();
+        } catch (_) {}
+        identify();
+        unawaited(_settleIdentity());
+      }
+
+      if (adapter.isInitialized) return enable();
+      // Off kept the SDK from starting.
+      unawaited(saved.then((_) => init()).then((_) {
+        if (_trackingEnabled && adapter.isInitialized) enable();
+      }));
     });
   }
 
@@ -613,13 +627,13 @@ class AnalyticsManager {
       } catch (_) {
         return;
       }
-      _instance.setPeopleValues();
       _setUserPropertiesBatch({
+        ..._peopleValues(),
+        ..._nameAndEmail(),
         if (authMethod != null) 'auth_method': authMethod,
         if (userCreatedAt != null) 'user_created_at': userCreatedAt.toUtc().toIso8601String(),
         'user_role': userRole,
       });
-      setNameAndEmail();
     });
   }
 
@@ -636,9 +650,9 @@ class AnalyticsManager {
     unawaited(_clearPersonPropertyCache());
   }
 
-  void setNameAndEmail() {
-    _setUserPropertiesBatch({'\$name': _preferences.fullName, '\$email': _preferences.email});
-  }
+  void setNameAndEmail() => _setUserPropertiesBatch(_nameAndEmail());
+
+  Map<String, dynamic> _nameAndEmail() => {'\$name': _preferences.fullName, '\$email': _preferences.email};
 
   /// Off-path refresh updates the account's Omi flag snapshot.
   /// Set [requireSuccessfulReload] when a cached answer cannot authorize the operation.
@@ -1251,9 +1265,7 @@ class AnalyticsManager {
     );
   }
 
-  /// Maps native disconnect reason strings onto the closed registry enum.
-  /// `gatt_error_<code>` collapses to [DeviceDisconnectedDetailedReason.gattError];
-  /// the code itself travels in `reason_code`.
+  /// Maps native reasons to the registry, grouping `gatt_error_<code>` as `gatt_error` with a separate `reason_code`.
   @visibleForTesting
   static DeviceDisconnectedDetailedReason disconnectReasonFromNative(String? reason) {
     switch (reason) {
@@ -1261,6 +1273,8 @@ class AnalyticsManager {
         return DeviceDisconnectedDetailedReason.cleanDisconnect;
       case 'connection_timeout':
         return DeviceDisconnectedDetailedReason.connectionTimeout;
+      case 'discovery_timeout':
+        return DeviceDisconnectedDetailedReason.discoveryTimeout;
       case 'remote_device_terminated':
         return DeviceDisconnectedDetailedReason.remoteDeviceTerminated;
       case 'connection_failed_instant_passed':
@@ -1755,6 +1769,43 @@ class AnalyticsManager {
           ),
         ),
       );
+
+  /// `Paywall Opened` for a Pro moment, with whether the reader has an Omi and whether it was
+  /// recording. Sent by name: an over-the-air patch runs on builds whose generated event has neither
+  /// these properties nor the Pro moments' sources.
+  void proMomentPaywallOpened(
+    String source, {
+    required String currentPlan,
+    required bool hasOmi,
+    required bool omiRecording,
+  }) =>
+      track('Paywall Opened', properties: {
+        'source': source,
+        'current_plan': _planWire(currentPlan),
+        'has_omi': hasOmi,
+        'omi_recording': omiRecording,
+      });
+
+  /// The account reached a Pro moment while in [arm] of [experiment]: PostHog's own exposure event, kept
+  /// at 100%, with the moment as `source` (the copies PostHog makes of `$feature_flag_called` have none).
+  /// Queued until the identity settles. False with analytics off: then nothing is sent.
+  bool proMomentReached(
+    String experiment,
+    String arm, {
+    required String source,
+    required bool hasOmi,
+    required bool omiRecording,
+  }) {
+    if (!_trackingEnabled) return false;
+    track(r'$experiment_exposure', properties: {
+      r'$feature_flag': experiment,
+      r'$feature_flag_response': arm,
+      'source': source,
+      'has_omi': hasOmi,
+      'omi_recording': omiRecording,
+    });
+    return true;
+  }
 
   /// [plan] is the tier id. [billingInterval] is `month` or `year`, not the
   /// sheet's yearly/monthly toggle. [source] is the surface that opened the sheet.
@@ -3047,8 +3098,8 @@ class AnalyticsManager {
   }
 
   void connectDevicePageOpened() => const TypedEvents().emit(const ConnectDevicePageOpened());
-
-  void getOmiDeviceClicked() => const TypedEvents().emit(const GetOmiDeviceClicked());
+  void getOmiDeviceClicked({required GetOmiDeviceClickedSource source}) =>
+      const TypedEvents().emit(GetOmiDeviceClicked(source: source));
 
   void connectionGuideOpened() => const TypedEvents().emit(const ConnectionGuideOpened());
 

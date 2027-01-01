@@ -1,20 +1,24 @@
 # App review visibility lifecycle
 
-`app_review_config.hidden_versions` remains the serving contract. Successful
-manual promotion and daily-train submissions emit receipts; the lifecycle sweep
-reconciles iOS App Store Connect and Android Play production state and gives
-each active hide a 14-day lease. A recorded receipt adopts an already-hidden
-version. TTL expiry removes that version's hide and leaves a tombstone, so a
-sweep cannot silently re-arm an expired lease. A fresh, authenticated receipt
-starts a fresh lease when it races an already-past deadline.
+`app_review_config.hidden_versions` remains the serving contract. Nothing adds a
+version to it automatically: store reviewers see the same subscription screens as
+customers. Do not hide a build by hand because it is in review.
 
-For Android, only a production release with `status == "completed"` counts as
-live. A first-seen production code on a draft, in-progress, or halted release
-creates a bounded hide even if its receipt was lost. Existing active entries
-are repaired without extending their deadline; expired tombstones prevent
-first-sight recreation. The lease starts when the held submission is recorded,
-not when an operator later presses Send for review. If the receipt is missing,
-it starts when the sweep first observes the non-completed production release.
+Successful manual promotion and daily-train submissions still emit receipts. A
+receipt records the submission with a 14-day deadline and leaves `hidden_versions`
+unchanged. The sweep never adds a hide either. It only clears hides that are already
+listed:
+
+- iOS: when App Store Connect reports the version live, approved or rejected.
+- Android: when a recorded version code is in a production release with
+  `status == "completed"`. A completed code without a record clears nothing. The hide
+  stays while another recorded code of the same version is still pending.
+- Both: past the 14-day deadline, even if a newer build of the same version is still
+  pending. The record stays as `expired`.
+
+A listed hide without a record gets one, with a fresh deadline, when the sweep sees
+that iOS version in review or that Android release not yet completed. A Play release
+whose name is not a version is skipped.
 
 ## Submission freeze before activation
 
@@ -26,11 +30,7 @@ Codemagic receipt path are only partially active.
 If a submission already happened, stop further submissions and inspect its
 production status and version code. Before the first tick, snapshot both
 `app_review_config/ios` and `app_review_config/android`. A held, non-completed
-Android release without an expired tombstone should be hidden by first-sight
-reconciliation; verify the resulting active entry and expiry after the tick.
-If a tombstone already exists, do not remove it automatically: the operator
-must decide whether a fresh bounded manual hide is warranted and record that
-decision through the approved Firestore change process.
+Android release keeps its record. It is visible unless someone already listed it.
 
 ## Pre-merge Codemagic prerequisite
 
@@ -134,9 +134,9 @@ activation. Before any separately authorized activation, parent PR #25123 must
 land before child PR #25131, and the child's final repaired code must be merged
 and deployed. Confirm the deployed child code preserves all of these behaviors:
 held Android submissions write `draft`; a fresh receipt renews an expired
-lease; first-sight reconciliation repairs a missing receipt without reviving an
-expired tombstone; unavailable and rejected submission tokens reach the real
-paging rule; and the rollout brake can read the app-review job as `PAUSED`.
+lease; neither a receipt nor the sweep adds to `hidden_versions`; unavailable
+and rejected submission tokens reach the real paging rule; and the rollout brake
+can read the app-review job as `PAUSED`.
 The brake's scheduler check does not prove full writer quiescence. Before
 invoking the brake, separately deploy the still-planned job in `PAUSED` state
 by explicitly selecting `app-review-config-sweep-hourly` with the reconciler's
@@ -214,28 +214,22 @@ following this order:
    `mobile-daily-train`, then release the submission freeze.
 
 The Codemagic hook treats a missing token or failed receipt as best effort so a
-successful store submission does not become a failed build. First-sight Android
-reconciliation repairs a missing receipt but does not replace the activation
-gates.
+successful store submission does not become a failed build.
 
 ## A released version still hides the paywall
 
 `omi-app-review-hidden-live-version` fires when 8 new accounts on one platform
 got no paywall within 3 hours because `hidden_versions` lists their app version.
-It needs no store credentials and no sweep. A version in review has almost no
-sign-ups, so it stays quiet. A staged Android release does have them: decide
-whether that release should still be hidden.
+It needs no store credentials and no sweep.
 
 1. Search backend logs for `hidden paywall signup` to get the platform and version.
-2. Check that the version is live in the store. If it is still in review, leave it.
-3. If it is live, a release owner removes it from `hidden_versions` and removes its
+2. Find who added the version. Submissions no longer do.
+3. A release owner removes it from `hidden_versions` and removes its
    `review_submission_entries` row. The backend serves the change within a minute.
 
 From 2026-12-19 to 2026-12-21 this happened to iOS 1.0.615, 1.0.616 and 1.0.617.
 The daily train had the submission token, so its submissions were hidden, but the
 sweep that clears live versions was paused, and so was the silent-sweep alert.
-Until the sweep runs, each submission that sends a receipt repeats this. Do not
-attach the token before the sweep is active (see the activation order above).
 
 The count comes from the Python `GET /v1/users/me/subscription`. If that route
 moves to Go, move the counter with it, or this alert goes quiet.
@@ -248,7 +242,7 @@ The sweep retries Play edit conflicts five times with exponential backoff; the
 Grafana paging rule requires three lifecycle failures within three hours, so a
 single collision remains visible in logs and metrics without paging. It covers
 `credentials_unavailable`, `store_api_error`, `submission_token_unavailable`,
-and `submission_token_rejected`. Routine repairs and live clears do not page.
+and `submission_token_rejected`. Live clears do not page.
 
 During token rotation, freeze manual and daily-train submissions first. Update
 the Secret Manager value, wait at least 60 seconds for backend token caches to
@@ -277,15 +271,12 @@ successful sweep before enabling the silent-sweep alert.
 The Play API requires an edit ID to read a track. Each poll opens a temporary
 uncommitted edit, reads only the `production` track, and deletes the edit in a
 `finally` path. It never commits an edit. Only completed production codes
-clear Android hides; drafts, in-progress releases, and held releases remain
-hidden. The 14-day TTL remains the backstop for long reviews. Internal and
-alpha tracks are not queried.
+clear Android hides. Internal and alpha tracks are not queried.
 
 ## Existing entries and manual cleanup
 
-The iOS lifecycle adopts a matching pre-existing hide when that version enters
-review and clears it when App Store Connect reports the semantic version live
-or terminal. It uses the same semantic/build comparison as the app reader, so
+The iOS lifecycle clears a matching pre-existing hide when App Store Connect
+reports the semantic version live or terminal. It uses the same semantic/build comparison as the app reader, so
 an iOS entry such as `1.0.547+20` is cleared when App Store Connect reports
 `1.0.547`. The current poller does not query the `macos` document; its existing
 entry (`1.0.80+501`) remains a separate manual cleanup decision after checking

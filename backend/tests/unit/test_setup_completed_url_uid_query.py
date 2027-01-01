@@ -4,7 +4,10 @@ from unittest.mock import patch
 
 import httpx
 import pytest
+from fastapi import HTTPException
 from starlette.requests import Request
+
+from utils import webhook_delivery
 
 import routers.apps as apps_router
 from tests.unit.test_oauth_token_async_boundaries import _loaded_oauth_router
@@ -46,7 +49,9 @@ def _external_app(setup_completed_url: str) -> dict:
 def _enable(setup_completed_url: str) -> list[str]:
     client = _RecordingClient()
     with (
-        patch.object(apps_router, 'get_available_app_by_id', lambda _app_id, _uid: _external_app(setup_completed_url)),
+        patch.object(
+            apps_router, 'get_available_app_by_id', lambda _app_id, _uid, **kw: _external_app(setup_completed_url)
+        ),
         # safe_request_targets does real DNS resolution; hermetic tests must pin without network.
         patch.object(
             apps_router,
@@ -55,8 +60,7 @@ def _enable(setup_completed_url: str) -> list[str]:
         ),
         patch.object(apps_router, 'get_pinned_delivery_client', lambda: client),
         patch.object(apps_router, 'is_tester', lambda _uid: False),
-        patch.object(apps_router, 'enable_app', lambda _uid, _app_id: None),
-        patch.object(apps_router, 'increase_app_installs_count', lambda _app_id: None),
+        patch.object(apps_router, 'enable_app', lambda _uid, _app_id, counted, access, renew: None),
     ):
         # Minimal ASGI-scope Request double: record_product_event only reads
         # request.headers (fail-open otherwise), matching
@@ -135,3 +139,17 @@ def test_setup_url_replaces_every_stale_uid_before_dispatch(check, registered, m
     if registered:
         claims = PluginTransport('app-1', 'https://app.test').decode(params['omi_token'], 'status')
         assert claims['query_sha256'] == launch_digest(params.multi_items())
+
+
+@pytest.mark.parametrize('check', [_enable, _exchange_token])
+@pytest.mark.parametrize('decision', [True, TimeoutError()])
+def test_setup_delivery_decision(check, decision):
+    with (
+        patch.object(webhook_delivery, 'account_deletion_blocks_user_work', side_effect=[decision]) as read,
+        patch.object(_RecordingClient, 'get') as send,
+        pytest.raises(HTTPException) as error,
+    ):
+        check('https://provider.test/status')
+    assert error.value.status_code == 503
+    read.assert_called_once_with('user-1', fresh=True)
+    send.assert_not_awaited()

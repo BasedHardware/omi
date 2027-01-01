@@ -1,0 +1,119 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-w1/folders/a": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          },
+          "id": {
+            "stringValue": "a"
+          },
+          "name": {
+            "stringValue": "name a"
+          },
+          "order": {
+            "integerValue": "0"
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-w1/folders/b": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          },
+          "id": {
+            "stringValue": "b"
+          },
+          "name": {
+            "stringValue": "name b"
+          },
+          "order": {
+            "integerValue": "1"
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-w1/folders/c": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          },
+          "id": {
+            "stringValue": "c"
+          },
+          "name": {
+            "stringValue": "name c"
+          },
+          "order": {
+            "integerValue": "2"
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave11c-folder-a",
+  "normalize": [],
+  "python": {
+    "commit": "de7371d0bc76bfb7f24f7bfe4f3e0a66a4ed92da",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave11c-folder.a"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "category_mapping": null,
+      "color": "#6B7280",
+      "conversation_count": 0,
+      "created_at": "2025-12-30T01:00:00Z",
+      "description": null,
+      "icon": "folder",
+      "id": "a",
+      "is_default": false,
+      "is_system": false,
+      "name": "name a",
+      "order": 0,
+      "updated_at": "2025-12-30T01:00:00Z"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "wave11c-folder",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/folders/a",
+    "query": []
+  }
+}

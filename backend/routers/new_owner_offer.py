@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, Header
 from pydantic import BaseModel
 
 from config import play_billing as play_billing_config
-from utils import local_currency, new_owner_offer, omi_flags
+from utils import local_currency, mass_sends, new_owner_offer, omi_flags
 from utils import paywall_decline_offer as decline_offer
 from utils.cloud_tasks import verify_cloud_tasks_oidc
 from utils.notification_dispatch import NotificationIntent, NotificationKind, dispatch_notification
@@ -207,6 +207,7 @@ def new_owner_offer_last_call_sweep(_retry_count: int = Depends(verify_cloud_tas
                 data={'type': 'new_owner_offer'},
             )
         ),
+        skip=mass_sends.skips(),
     )
     logger.info(f'new-owner last-call sweep sent={sent} failed={failed}')
     return {'sent': sent, 'failed': failed}

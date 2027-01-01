@@ -17,6 +17,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 // Store binds caller-supplied clients, time, encryption and domain hooks.
@@ -66,7 +67,7 @@ func (s *Store) Available(ctx context.Context, c apix.Call, kind, id string) (bo
 	if kind == "task" {
 		return true, nil
 	}
-	if data["discarded"] == true {
+	if data["discarded"] == true || playback.Quarantined(data) {
 		return false, nil
 	}
 	if kind == "capture" {
@@ -76,13 +77,13 @@ func (s *Store) Available(ctx context.Context, c apix.Call, kind, id string) (bo
 	return data["source"] == "desktop" && ext["conversation_role"] == "meeting" && data["status"] == "completed", nil
 }
 
-// Hit spends even denied attempts, setting expiry only at the window edge.
+// Hit spends even denied attempts, repairing counters without expiry.
 func (s *Store) Hit(ctx context.Context, c apix.Call, key string, seconds int) (int64, int64, error) {
 	if err := c.Err(); err != nil {
 		return 0, 0, err
 	}
 	const script = `local n=redis.call('INCR',KEYS[1])
- if n==1 then redis.call('EXPIRE',KEYS[1],ARGV[1]) end
+ if n==1 or redis.call('TTL',KEYS[1])<0 then redis.call('EXPIRE',KEYS[1],ARGV[1]) end
  return {n,redis.call('TTL',KEYS[1])}`
 	value, err := s.Redis.Do(ctx, "EVAL", script, "1", "rl:"+key+":"+c.Tenant(), strconv.Itoa(seconds))
 	if err != nil {
@@ -138,35 +139,29 @@ func add(m row, k string, n int64) {
 	m[k] = v + n
 }
 
-func telemetry(m row, u chatextras.Usage, plan bool) {
-	for k, n := range map[string]int64{"input_tokens": u.Input, "output_tokens": u.Output, "cache_read_tokens": u.Cached, "cache_write_tokens": 0, "total_tokens": u.Input + u.Output + u.Cached, "call_count": 1} {
+func telemetry(u chatextras.Usage, plan bool) row {
+	m := row{"cost_usd": docstore.CounterDelta(u.Cost), "call_count": docstore.CounterDelta(int64(1))}
+	for k, n := range map[string]int64{"input_tokens": u.Input, "output_tokens": u.Output, "cache_read_tokens": u.Cached, "cache_write_tokens": 0, "total_tokens": u.Input + u.Output + u.Cached} {
 		if !plan || n != 0 {
-			add(m, k, n)
+			m[k] = docstore.CounterDelta(n)
 		}
 	}
 	if u.TurnID == "" {
-		add(m, "quota_questions", 1)
+		m["quota_questions"] = docstore.CounterDelta(int64(1))
 	}
-	cost := number(m["cost_usd"])
-	m["cost_usd"] = cost + u.Cost
+	return m
 }
 
-func accumulate(m row, u chatextras.Usage, plan string) {
-	m["date"] = u.At.Format("2006-01-02")
-	m["last_updated"] = u.At
-	bucket := child(child(m, "plan_usage"), plan)
-	meta := child(bucket, "_metadata")
-	meta["last_cost_status"] = "complete"
-	add(child(meta, "cost_status_counts"), "complete", 1)
-	telemetry(child(m, "desktop_chat"), u, false)
-	telemetry(child(m, "desktop_chat_desktop_chat_realtime"), u, false)
-	telemetry(child(bucket, "desktop_chat"), u, true)
+func usageFields(u chatextras.Usage, plan string) row {
+	one := docstore.CounterDelta(int64(1))
+	bucket := row{"desktop_chat": telemetry(u, true), "_metadata": row{"last_cost_status": "complete", "cost_status_counts": row{"complete": one}}}
+	m := row{"date": u.At.Format("2006-01-02"), "last_updated": u.At, "plan_usage": row{plan: bucket},
+		"desktop_chat": telemetry(u, false), "desktop_chat_desktop_chat_realtime": telemetry(u, false)}
 	if u.TurnID != "" {
-		add(child(m, "backend_chat"), "quota_questions", 1)
-		backend := child(bucket, "backend_chat")
-		add(backend, "quota_questions", 1)
-		add(backend, "call_count", 1)
+		m["backend_chat"] = row{"quota_questions": one}
+		bucket["backend_chat"] = row{"quota_questions": one, "call_count": one}
 	}
+	return m
 }
 
 // Record commits the event and all telemetry together. Empty turn IDs never deduplicate.
@@ -195,18 +190,11 @@ func (s *Store) Record(ctx context.Context, c apix.Call, u chatextras.Usage) err
 			if exists, e := tx.Get(event, &previous); e != nil || exists {
 				return e
 			}
-		}
-		m := row{}
-		if _, e := tx.Get(usage, &m); e != nil {
-			return e
-		}
-		accumulate(m, u, plan)
-		if u.TurnID != "" {
 			if e := tx.Create(event, data); e != nil {
 				return e
 			}
 		}
-		return tx.Set(usage, m)
+		return tx.Merge(usage, usageFields(u, plan))
 	})
 }
 

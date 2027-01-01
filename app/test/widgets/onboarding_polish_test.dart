@@ -16,6 +16,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/l10n/app_localizations_en.dart';
 import 'package:omi/pages/capture/connect.dart';
+import 'package:omi/pages/onboarding/device_gate/device_gate.dart';
 import 'package:omi/pages/onboarding/find_device/pairing_failure_card.dart';
 import 'package:omi/pages/onboarding/found_omi/found_omi_widget.dart';
 import 'package:omi/pages/onboarding/widgets/onboarding_step_layout.dart';
@@ -70,6 +71,8 @@ class PairingProvider extends BaseProvider with MessageNotifierMixin implements 
   @override
   bool isConnected = false;
   @override
+  bool isClicked = false;
+  @override
   bool hasBluetoothPermission = true;
   @override
   String deviceName = '';
@@ -93,13 +96,21 @@ class PairingProvider extends BaseProvider with MessageNotifierMixin implements 
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 
   @override
-  Future<void> scanDevices({required VoidCallback onShowDialog, VoidCallback? onShowLocationDialog}) async {}
+  Future<void> scanDevices({required VoidCallback onShowDialog}) async {}
   @override
   void cancelActiveScan() {}
   @override
   bool get pairingBlockNeedsSettings => false;
   @override
-  Future<bool> recheckPermissionBlock() async => false;
+  Future<bool> recheckPairingBlock() async => false;
+  @override
+  PairingPermission? get pairingPermissionPrompt => null;
+  @override
+  BluetoothAdapterState? get pairingAdapterState => null;
+  @override
+  bool get canRequestPairingPermission => false;
+  @override
+  bool get foundNothing => deviceList.isEmpty && enableInstructions && pairingFailureReason == null;
 }
 
 class PairingHomeProvider extends HomeProvider {
@@ -107,14 +118,14 @@ class PairingHomeProvider extends HomeProvider {
   Future<void> setupHasSpeakerProfile() async {}
 }
 
-Widget connect(OnboardingProvider pairing, {DeviceProvider? device}) => MultiProvider(providers: [
+Widget connect(OnboardingProvider pairing, {DeviceProvider? device, DeviceGate? gate}) => MultiProvider(providers: [
       ChangeNotifierProvider<OnboardingProvider>.value(value: pairing),
       if (device == null)
         ChangeNotifierProvider<DeviceProvider>(create: (_) => AuditDeviceProvider())
       else
         ChangeNotifierProvider<DeviceProvider>.value(value: device),
       ChangeNotifierProvider<HomeProvider>(create: (_) => PairingHomeProvider()),
-    ], child: const ConnectDevicePage());
+    ], child: ConnectDevicePage(gate: gate));
 
 void main() {
   setUp(() async {
@@ -165,9 +176,8 @@ void main() {
     final copies = {
       Reason.bluetoothOff: 'Turn on Bluetooth on your phone, then try again.',
       Reason.bluetoothPermissionDenied: 'Allow Bluetooth access for Omi in Settings, then try again.',
-      Reason.nearbyDevicesDenied: 'Allow Nearby devices access for Omi in Settings, then try again.',
-      Reason.locationPermissionMissing:
-          'Allow location access for Omi in Settings so this phone can find your device, then try again.',
+      Reason.nearbyDevicesDenied: 'Omi needs this permission to find and connect to your wearable.',
+      Reason.locationPermissionMissing: 'This version of Android needs Location access to find your Omi.',
       Reason.notFoundOrDropped:
           "Couldn't reach your Omi. Make sure it's charged, close to your phone, and its light is blinking, then try again.",
       Reason.staleBond: 'Forget Omi in your phone’s Bluetooth settings, then try pairing again.',
@@ -205,8 +215,7 @@ void main() {
     }
   });
 
-  testWidgets('a Bluetooth permission block leads with Open Settings; Try Again and the guide stay under it',
-      (tester) async {
+  testWidgets('a permission block leads with Open Settings; Try Again and the guide stay under it', (tester) async {
     viewport(tester);
     for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
       for (final reason in Reason.values) {
@@ -225,7 +234,11 @@ void main() {
             platform: platform));
         // MaterialApp animates the theme (and its platform) between iterations.
         await tester.pump(const Duration(milliseconds: 300));
-        final permission = reason == Reason.bluetoothPermissionDenied || reason == Reason.nearbyDevicesDenied;
+        final permission = const {
+          Reason.bluetoothPermissionDenied,
+          Reason.nearbyDevicesDenied,
+          Reason.locationPermissionMissing, // Android 11 and older search only with it
+        }.contains(reason);
         final openSettings = find.byKey(const Key('pairing_failure_open_settings'));
         final retry = tester.widget<OmiButton>(find.byKey(const Key('pairing_failure_retry')));
         expect(tester.widget<OmiButton>(find.byKey(const Key('pairing_failure_guide'))).variant,

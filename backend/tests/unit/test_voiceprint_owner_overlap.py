@@ -9,6 +9,7 @@ import pytest
 from database import conversations, speaker_learning_jobs, voice_profiles
 from models.speaker_tag_prompts import SpeakerTagPromptAnswerRequest
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+from utils.conversations import recording_intervals
 from utils.owner_voice_evidence import authorized_owner_segments
 from utils.speaker_assignment_teaching import commit_manual_assignment
 from utils.speaker_learning_policy import winning_receipt_decision
@@ -95,6 +96,8 @@ def world(monkeypatch):
         ],
     }
     store = StrictFirestore({USER: {}, CONV: raw})
+    # This fixture has one recording. The transaction fake does not implement cross-copy range queries.
+    monkeypatch.setattr(recording_intervals, 'evidence', lambda *a, **kw: {})
     original_assign = conversations.assign_conversation_speaker
     original_pool = voice_profiles.add_owner_voice_confirmation
     monkeypatch.setattr(conversations, 'record_speaker_review', lambda *a: None)

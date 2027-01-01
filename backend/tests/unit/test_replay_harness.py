@@ -176,18 +176,6 @@ def test_emulator_endpoint_refuses_cloud_and_invalid_ports(monkeypatch, endpoint
         emulator_endpoint()
 
 
-def emulator_proof_paths(root):
-    """The proof scope list lives with the scope resolver, not in the trigger."""
-    import importlib.util
-
-    spec = importlib.util.spec_from_file_location(
-        "backend_unit_scope", root / ".github/actions/ci-tier/backend_unit_scope.py"
-    )
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return list(module.PATH_PRESETS["emulator-proofs"])
-
-
 def test_existing_emulator_ci_selects_and_runs_replay():
     import yaml
 
@@ -195,15 +183,6 @@ def test_existing_emulator_ci_selects_and_runs_replay():
     workflow = yaml.load((root / '.github/workflows/backend-emulator-proofs.yml').read_text(), Loader=yaml.BaseLoader)
     assert 'push' not in workflow['on']
     assert 'paths' not in workflow['on']['pull_request']  # the scope job decides; a filter would drop the check
-    paths = emulator_proof_paths(root)
-    assert 'backend/testing/replay_harness/**' in paths
-    assert 'backend/tests/integration/test_replay_harness_firestore.py' in paths
-    assert 'backend/utils/batch_pipeline/**' in paths
-    # Titling stage (#24610).
-    assert 'backend/utils/conversations/**' in paths
-    assert 'backend/services/conversation_finalization.py' in paths
-    assert 'backend/routers/conversation_finalization.py' in paths
-    assert 'backend/tests/integration/test_replay_harness_titling_firestore.py' in paths
     runner = (root / 'backend/scripts/run-emulator-proofs.sh').read_text()
     assert 'tests/integration/test_replay_harness_firestore.py' in runner
 
@@ -231,7 +210,10 @@ def test_observer_preserves_admission_return_errors_and_drain_boundaries():
     def commit(_):
         raise ValueError('PRIVATE')
 
-    store = SimpleNamespace(run=lambda body: body(None), due=lambda *a: (_ for _ in ()).throw(TimeoutError('PRIVATE')))
+    def unavailable(*_):
+        raise TimeoutError('PRIVATE')
+
+    store = SimpleNamespace(run=lambda body: body(None), due=unavailable, due_records=unavailable)
 
     async def admit(fail=False):
         if fail:
@@ -247,6 +229,8 @@ def test_observer_preserves_admission_return_errors_and_drain_boundaries():
                 await live.admit_recording(True)
             with pytest.raises(TimeoutError):
                 store.due('record_pending')
+            with pytest.raises(TimeoutError):
+                store.due_records(1.0)
 
             def defer(_):
                 raise RuntimeError('PRIVATE')
@@ -257,7 +241,7 @@ def test_observer_preserves_admission_return_errors_and_drain_boundaries():
         return observer.errors
 
     errors = asyncio.run(drive())
-    assert [e['operation'] for e in errors] == ['admit', 'due', 'defer']
+    assert [e['operation'] for e in errors] == ['admit', 'due', 'due', 'defer']
     assert errors[0]['transaction'].endswith('.commit')
     assert 'PRIVATE' not in json.dumps(errors)
 

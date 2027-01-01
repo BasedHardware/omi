@@ -25,7 +25,7 @@ from utils.live_owner_continuity import OwnerContinuity, FRESH_SECONDS
 from utils.live_speaker_suggestions import reconcile_pinned_suggestion
 from utils.log_sanitizer import sanitize
 from utils.executors import storage_executor, sync_executor, run_blocking
-from utils.other.storage import get_profile_audio_if_exists
+from utils.other.storage import get_profile_audio_bytes
 from utils.speaker_permissions import named_speaker_prompts_allowed
 from utils.speaker_sample import download_sample_audio
 from utils.speaker_sample_migration import maybe_migrate_person_samples
@@ -126,11 +126,6 @@ class FinalSpeakerAuthority:
     @property
     def owner_reserved(self) -> bool:
         return manual_owner_reserved(self.receipt)
-
-
-def _read_file(path: str) -> bytes:
-    with open(path, 'rb') as audio_file:
-        return audio_file.read()
 
 
 class SpeakerMatcher:
@@ -518,8 +513,7 @@ class SpeakerMatcher:
                     users=user_db,
                     stored_embedding=stored_embedding,
                     allow_audio_repair=repair,
-                    audio_loader=get_profile_audio_if_exists,
-                    read_file=_read_file,
+                    audio_loader=get_profile_audio_bytes,
                     extractor=extract_embedding_from_bytes,
                 )
                 if vector is not None:

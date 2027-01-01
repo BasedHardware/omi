@@ -5,8 +5,8 @@ Their words were saved, but finalization asked for a live audio registration tha
 dead-lettered. v3 then closed every card built from the recording as a failed transcription. The
 finalization job stays dead-lettered as history: a finished recording row owes nothing a rerun would do.
 
-One transaction per recording clears the row's failure, resolves its attention item, and hands each card that
-lacks notes covering its end to the ordinary v3 sweep. The sweep writes full notes, makes a short task
+One transaction per recording clears the row's failure, resolves its attention item, and marks cards quiet. After commit,
+each card still owed notes gets a background summary task. The worker writes full notes, makes a short task
 call, or no model call under the task word minimum. It writes no transcript, title, audio, sync or privacy field, makes
 no tasks, and leaves the tasks a card has as they are: these conversations are past the app's three-day task limit.
 
@@ -14,7 +14,9 @@ A recording is left whole, and counted by reason, if finishing any of its cards 
 the notes. Deploy the quiet readers before running this script. A missing mark on readback stops the run.
 With ``--max-cards``, skip recordings larger than the entire batch and stop before crossing its remaining capacity.
 
-A recording with no card to release is left alone, with its failure and its Retry: no v3 sweep would write its notes.
+A card is left as it is, and counted, if its owner deleted part of one of its recordings between its start and end.
+
+A recording with no card to release is left alone, with its failure and its Retry: no summary task would write its notes.
 
 Firestore cannot prove that Go finished an upload, so ``--go-done`` lists the settled ones from SQL, one
 ``uid,conversation_id,session_id,revision`` line each. A row whose published revision differs is left.
@@ -25,7 +27,8 @@ whose estimate would pass it; the estimate pays for every pass a card may take, 
 ``--apply`` needs it, and a private log outside any repository, written before each commit; ``--undo LOG`` puts back
 every field that nothing changed since, and nothing on a conversation deleted since. Create the ``--stop-file`` to stop
 a run before its next recording. A run also stops when it cannot tell whether a logged change was committed. Repaired
-rows no longer match, so a run can be repeated.
+rows no longer match. After an interrupted or failed handoff, use --resume LOG --stop-file PATH --apply to
+retry only unchanged pending cards from that batch. It writes no Firestore fields. Named tasks deduplicate retries.
 """
 
 import argparse
@@ -37,6 +40,7 @@ import sys
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -60,12 +64,14 @@ from database.firestore_index_registry import FINALIZATION_BYOK_ABANDONED_WINDOW
 from database.conversations_v3_processing import MEMORY_MAX_ATTEMPTS
 from database.conversations_v3_row_codec import decode_row
 from database.go_conversation_purge import GO_SESSION_BINDING
+from database.recording_cuts import SEND_BLOCKED
 from models.finalization_owner import python_owns_finalization
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
+from utils import cloud_tasks
 from utils.conversations.finalizer import _go_holds_only_audio  # pyright: ignore[reportPrivateUsage] -- the fix's rule
 from utils.conversations.lifecycle_clocks import utc
 from utils.conversations.task_export_age import conversation_ended_at, too_old_to_auto_export
-from utils.conversations.v3 import backfill, policy
+from utils.conversations.v3 import backfill, handoff, policy, triggers
 from utils.conversations.v3.word_floor import MIN_HOME_WORDS, MIN_TASK_WORDS, text_word_count
 
 FAILURE_CODE = 'processing_failed'
@@ -117,6 +123,16 @@ def recording_skip(row, job_id, job):
     if row.get('v3_pending'):
         return 'words_landing'
     return None
+
+
+def deleted_part_inside(card, recordings):
+    """The owner deleted or send-blocked part of one of the card's recordings during the card (unknown times count)."""
+    start, end = utc(card.get('started_at')), utc(card.get('finished_at'))
+    for span in [span for row in recordings for key in ('deleted_spans', SEND_BLOCKED) for span in row.get(key) or []]:
+        a, b = utc(span.get('start')), utc(span.get('end'))
+        if None in (start, end, a, b) or (a < end and b > start):
+            return True
+    return False
 
 
 def releasable(row):
@@ -220,6 +236,8 @@ def repair_in_transaction(
         ]
         if reason := 'deleted' if cid in deleted else protected(card):
             totals['cards_left_' + reason] += 1
+        elif deleted_part_inside(card, [row, *(sources[r] for r in card.get('v3_recording_ids') or [] if r != rid)]):
+            totals['cards_left_deleted_part'] += 1
         elif still_failed:
             totals['cards_left_other_recording_failed'] += 1
             if all(map(releasable, still_failed)):
@@ -298,7 +316,11 @@ def outside(cards, now, committed=False):
             reasons.add('unknown_time')
         elif not (creation_age_guard_enabled() and auto_export_age_guard_enabled()):
             reasons.add('age_guard_disabled')
-        elif not too_old_to_auto_export(end, now):
+        elif not too_old_to_auto_export(end, now) and not (
+            committed
+            and card.get('v3_quiet_repair') is True
+            and card.get('live_archive_repair') == {'state': 'completed'}
+        ):
             reasons.add('too_recent')
     return reasons
 
@@ -344,6 +366,50 @@ def tokens_usd(tokens_in, tokens_out):
     return (tokens_in * backfill.INPUT_USD_PER_MILLION + tokens_out * backfill.OUTPUT_USD_PER_MILLION) / 1e6
 
 
+def check_summary_queues():
+    """Check both possible background destinations before the recording can change."""
+    target = urlsplit(triggers.task_base())
+    project = os.getenv('SYNC_TASKS_PROJECT', '')
+    location = os.getenv('SYNC_TASKS_LOCATION', '')
+    if (
+        target.scheme != 'https'
+        or not target.hostname
+        or not all(
+            value.strip()
+            for value in (
+                project,
+                location,
+                triggers.queue(),
+                os.getenv('SYNC_TASKS_INVOKER_SA', ''),
+                os.getenv('SYNC_TASKS_OIDC_AUDIENCE') or os.getenv('SYNC_TASKS_HANDLER_URL', ''),
+            )
+        )
+    ):
+        raise ValueError('incomplete summary task binding')
+    client = cloud_tasks._get_tasks_client()  # pyright: ignore[reportPrivateUsage] -- same client as enqueue_named_task
+    for rewrite in (False, True):
+        queue = triggers.queue(handoff.summary_queue(user_ended=False, rewrite=rewrite))
+        name = client.queue_path(project, location, queue)
+        if client.get_queue(name=name, timeout=5, retry=None).state != cloud_tasks.tasks_v2.Queue.State.RUNNING:
+            raise ValueError('summary queue is not running')
+
+
+def dispatch_summaries(uid, committed, totals):
+    found = outside(committed, datetime.now(timezone.utc), True)
+    totals.update({'outside_' + reason: 1 for reason in found})
+    if not found:
+        for cid, card in committed.items():
+            if card.get('v3_process_pending') is not True or card.get('v3_quiet_repair') is not True:
+                continue
+            try:
+                created = triggers.enqueue_summary(uid, {**card, 'id': cid}, source='summary_handoff', user_ended=False)
+            except Exception:
+                # Finish this committed recording's siblings, then stop before the next write.
+                totals['summary_tasks_failed'] += 1
+            else:
+                totals['summary_tasks_created' if created else 'summary_tasks_deduped'] += 1
+
+
 def repair(client, job_snapshot, *, apply, proof=None, record=None, budget=None, plan=None, max_cards=None, released=0):
     job = job_snapshot.to_dict() or {}
 
@@ -357,13 +423,17 @@ def repair(client, job_snapshot, *, apply, proof=None, record=None, budget=None,
     if not apply:
         outcome, totals, cards = commit(client.transaction(read_only=True))
     else:
+        try:
+            check_summary_queues()
+        except Exception:
+            return 'error_summary_preflight', Counter()
         epochs = [job.get('conversation_id')]
         with bump_conversation_epochs(job.get('uid'), epochs, writer=EpochWriter.TERMINAL_REPAIR):
             outcome, totals, cards = commit(client.transaction())
     if cards and apply:
         rows = user_conversations(client, job['uid'])
-        found = outside({cid: _data(rows.document(cid).get()) for cid in cards}, datetime.now(timezone.utc), True)
-        totals.update({'outside_' + reason: 1 for reason in found})
+        committed = {cid: _data(rows.document(cid).get()) for cid in cards}
+        dispatch_summaries(job['uid'], committed, totals)
     return outcome, totals
 
 
@@ -436,6 +506,9 @@ def _run(client, *, since, until, limit, apply, max_usd=None, proof=None, record
         totals.update(counts)
         if outcome == done:
             people.add((snapshot.to_dict() or {}).get('uid'))
+        if outcome == 'error_summary_preflight' or counts['summary_tasks_failed']:
+            stopped = 'summary_preflight' if outcome == 'error_summary_preflight' else 'summary_enqueue'
+            break
         if any(counts['outside_' + reason] for reason in OUTSIDE):
             stopped = 'outside_message'
             break
@@ -480,6 +553,7 @@ def recorder(log):
         docs = [
             {
                 'path': path,
+                'revision': before.get('sync_content_revision'),
                 'before': {field: _stored(before[field]) if field in before else None for field in patch},
                 'after': {field: _stored(value) for field, value in patch.items()},
             }
@@ -496,6 +570,65 @@ def logged_conversations(uid, docs):
     """The recording and its cards by document path; the attention item is the recording's."""
     prefix = f'users/{uid}/conversations/'
     return {doc['path']: doc['path'].removeprefix(prefix) for doc in docs if doc['path'].startswith(prefix)}
+
+
+@firestore.transactional
+def resumable_cards(tx, client, uid, docs):
+    """The write log precedes commit. Never dispatch a plan that did not land or was since replaced."""
+    ids = logged_conversations(uid, docs)
+    rid = next(ids[d['path']] for d in docs if d['after'].get('finalization_status') == _stored('completed'))
+    hold = client.collection(legal_holds.LEGAL_HOLDS_COLLECTION).document(uid).get(transaction=tx)
+    if (legal_holds.validate_legal_hold_snapshot(hold) or {}).get('active'):
+        raise ValueError('legal hold')
+    rows = user_conversations(client, uid)
+    cards = {}
+    for doc in docs:
+        if doc['after'].get('v3_process_pending') != _stored(True):
+            continue
+        cid = ids[doc['path']]
+        card = _data(rows.document(cid).get(transaction=tx))
+        if not card.get('v3_process_pending'):
+            continue
+        sources = card.get('v3_recording_ids') or []
+        if (
+            protected(card)
+            or rid not in sources
+            or card.get('sync_content_revision') != doc['revision']
+            or any(card.get(k) != _loaded(v) for k, v in doc['after'].items())
+            or privacy_refusal(tx, client, uid, [cid, *sources])
+        ):
+            raise ValueError('card changed or blocked')
+        recordings = [_data(rows.document(rid).get(transaction=tx)) for rid in sources]
+        if (
+            recordings[sources.index(rid)].get('finalization_status') != 'completed'
+            or any(protected(r) or policy.transcription_failed(r) for r in recordings)
+            or deleted_part_inside(card, recordings)
+        ):
+            raise ValueError('recording changed or blocked')
+        cards[cid] = card
+    return cards
+
+
+def resume(client, lines, *, apply, stop_file):
+    totals = Counter()
+    try:
+        if apply:
+            check_summary_queues()
+        for line in lines:
+            if stop_file and Path(stop_file).exists():
+                totals['error_stop_file'] += 1
+                break
+            entry = json.loads(line)
+            cards = resumable_cards(client.transaction(read_only=True), client, entry['uid'], entry['docs'])
+            totals['pending_cards'] += len(cards)
+            if apply:
+                dispatch_summaries(entry['uid'], cards, totals)
+                if totals['summary_tasks_failed'] or any(totals['outside_' + reason] for reason in OUTSIDE):
+                    totals['error_summary_resume'] += 1
+                    break
+    except Exception:
+        totals['error_summary_resume'] += 1
+    return {'resume': True, 'apply': apply, **totals}
 
 
 def undo_in_transaction(tx, client, uid, docs):
@@ -562,19 +695,32 @@ def main(argv=None):
     parser.add_argument('--max-usd', type=float, help='stop before the estimate passes this; required with --apply')
     parser.add_argument('--log', help='new private file for the write log; required with --apply')
     parser.add_argument('--stop-file', help='stop while this file exists; required with --apply')
-    parser.add_argument('--undo', metavar='LOG', help='put back what this log recorded')
+    recovery = parser.add_mutually_exclusive_group()
+    recovery.add_argument('--resume', metavar='LOG', help='retry pending summary tasks from a private write log')
+    recovery.add_argument('--undo', metavar='LOG', help='put back what this log recorded')
     parser.add_argument('--apply', action='store_true')
     args = parser.parse_args(argv)
-    if not args.undo and (args.since is None or args.limit is None or args.limit < 1):
+    if not (args.undo or args.resume) and (args.since is None or args.limit is None or args.limit < 1):
         parser.error('--since and a positive --limit are required')
     if args.max_cards is not None and args.max_cards < 1:
         parser.error('--max-cards must be positive')
     if args.max_usd is not None and not 0 < args.max_usd < float('inf'):
         parser.error('--max-usd must be a positive amount')
-    if args.apply and not args.undo and not (args.go_done and args.log and args.stop_file and args.max_usd):
+    if args.apply and args.resume and not args.stop_file:
+        parser.error('--resume --apply needs --stop-file')
+    if (
+        args.apply
+        and not (args.undo or args.resume)
+        and not (args.go_done and args.log and args.stop_file and args.max_usd)
+    ):
         parser.error('--apply needs --go-done, --max-usd, --log and --stop-file')
     logging.disable(logging.CRITICAL)  # Library logs can carry identifiers; only totals are printed.
     client = get_firestore_client()
+    if args.resume:
+        with open(args.resume) as log:
+            report = resume(client, log, apply=args.apply, stop_file=args.stop_file)
+        print(json.dumps(report, sort_keys=True))
+        return int('error_' in json.dumps(report))
     if args.undo:
         report = undo(client, Path(args.undo).read_text().splitlines(), apply=args.apply)
         print(json.dumps(report, sort_keys=True))
@@ -595,7 +741,8 @@ def main(argv=None):
     else:
         report = run(client, **options)
     print(json.dumps(report, sort_keys=True))
-    return 1 if 'error_' in json.dumps(report) or report['stopped_by'] in {'outside_message', 'unknown_outcome'} else 0
+    failed = report['stopped_by'] in {'outside_message', 'unknown_outcome', 'summary_enqueue', 'summary_preflight'}
+    return 1 if failed or 'error_' in json.dumps(report) else 0
 
 
 if __name__ == '__main__':

@@ -1,4 +1,5 @@
 import UIKit
+import CoreLocation
 import Flutter
 import UserNotifications
 import app_links
@@ -251,9 +252,41 @@ final class QuickActionsIconPatcher: NSObject {
     return launched
   }
 
+  private static func processStartMicros() -> Int64? {
+    var mib = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
+    var info = kinfo_proc()
+    var size = MemoryLayout<kinfo_proc>.size
+    guard sysctl(&mib, 4, &info, &size, nil, 0) == 0, size == MemoryLayout<kinfo_proc>.size else { return nil }
+    let start = info.kp_proc.p_un.__p_starttime
+    guard start.tv_sec > 0 else { return nil }
+    return Int64(start.tv_sec) * 1_000_000 + Int64(start.tv_usec)
+  }
+
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     let messenger = engineBridge.applicationRegistrar.messenger()
+    FlutterMethodChannel(name: "com.omi/launch", binaryMessenger: messenger).setMethodCallHandler { call, result in
+      switch call.method {
+      case "processStartMicros":
+        result(AppDelegate.processStartMicros())
+      case "clearLaunchBadge":
+        // iOS 15 only has a synchronous setter. Leave the existing badge alone there.
+        guard #available(iOS 16.0, *) else { return result(nil) }
+        DispatchQueue.global(qos: .utility).async {
+          UNUserNotificationCenter.current().setBadgeCount(0) { error in
+            DispatchQueue.main.async {
+              if error != nil {
+                result(FlutterError(code: "badge_clear_failed", message: nil, details: nil))
+              } else {
+                result(nil)
+              }
+            }
+          }
+        }
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
     FlutterMethodChannel(name: "com.omi/bee_clipboard", binaryMessenger: messenger).setMethodCallHandler { call, result in
       guard call.method == "copy", let key = call.arguments as? String else { return result(FlutterMethodNotImplemented) }
       UIPasteboard.general.setItems([["public.utf8-plain-text": key]],
@@ -268,10 +301,11 @@ final class QuickActionsIconPatcher: NSObject {
         DispatchQueue.main.async { result(bytes) }
       }
     }
-    FlutterMethodChannel(name: "com.omi/pendant_journal", binaryMessenger: messenger).setMethodCallHandler { call, result in
+    FlutterMethodChannel(name: "com.omi/held_replay", binaryMessenger: messenger).setMethodCallHandler { call, result in
       guard call.method == "directory" else { result(FlutterMethodNotImplemented); return }
       do {
         let files = FileManager.default
+        // Preserve the existing held replay queue location across upgrades.
         var dir = try files.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                 appropriateFor: nil, create: true).appendingPathComponent("pendant-journal", isDirectory: true)
         try files.createDirectory(at: dir, withIntermediateDirectories: true,
@@ -281,10 +315,11 @@ final class QuickActionsIconPatcher: NSObject {
         try dir.setResourceValues(values)
         result(dir.path)
       } catch {
-        result(FlutterError(code: "journal_directory", message: nil, details: nil))
+        result(FlutterError(code: "replay_directory", message: nil, details: nil))
       }
     }
     OmiPostHogSetup.register(messenger: messenger)
+    OmiHapticsPlugin.register(messenger: messenger)
     FlutterMethodChannel(name: "com.omi/live_wal_receipt_durability", binaryMessenger: messenger)
       .setMethodCallHandler { call, result in
         guard call.method == "syncDirectory" else {
@@ -697,6 +732,38 @@ final class QuickActionsIconPatcher: NSObject {
       }
 
     // TestFlight environment detection
+    let geocoderChannel = FlutterMethodChannel(name: "com.omi/geocoder", binaryMessenger: messenger)
+    geocoderChannel.setMethodCallHandler { call, result in
+      guard call.method == "reverseGeocode" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      guard let args = call.arguments as? [String: Any],
+            let lat = (args["latitude"] as? NSNumber)?.doubleValue,
+            let lon = (args["longitude"] as? NSNumber)?.doubleValue else {
+        result(nil)
+        return
+      }
+      let location = CLLocation(latitude: lat, longitude: lon)
+      CLGeocoder().reverseGeocodeLocation(location) { placemarks, _ in
+        guard let placemark = placemarks?.first else {
+          result(nil)
+          return
+        }
+        let primary = placemark.locality ?? placemark.subLocality ?? placemark.subAdministrativeArea
+        let rawParts = [primary, placemark.administrativeArea, placemark.isoCountryCode ?? placemark.country]
+        var seen = Set<String>()
+        var parts: [String] = []
+        for item in rawParts {
+          guard let trimmed = item?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { continue }
+          if seen.insert(trimmed).inserted {
+            parts.append(trimmed)
+          }
+        }
+        result(parts.isEmpty ? nil : parts.joined(separator: ", "))
+      }
+    }
+
     let envChannel = FlutterMethodChannel(name: "com.omi/environment", binaryMessenger: messenger)
     envChannel.setMethodCallHandler { (call, result) in
         if call.method == "isTestFlight" {
@@ -886,6 +953,11 @@ final class QuickActionsIconPatcher: NSObject {
       return
     }
     OmiLockedParkUploader.shared.reconnect(completionHandler)
+  }
+
+  override func application(_ application: UIApplication,
+                            supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+    OmiOrientationRule.mask(for: window?.windowScene)
   }
 
   override func applicationDidEnterBackground(_ application: UIApplication) {
@@ -1810,8 +1882,8 @@ enum OmiBluetoothLaunchDiagnostics {
   }
 
   /// Dart's SharedPreferences key ("flutter." prefix). A background relaunch has no Flutter scene; a
-  /// question native could not keep (no audio, or the file write failed) is counted here and Dart
-  /// reports the count once its engine runs.
+  /// question native could not keep (nobody signed in, no audio, or the file write failed) is counted
+  /// here and Dart reports the count once its engine runs.
   static let buttonTapsBeforeFlutterKey = "flutter.pendantButtonTapsBeforeFlutter"
 
   static func recordButtonTapBeforeFlutter() {

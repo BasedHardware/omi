@@ -18,6 +18,7 @@ from models.transcript_segment import TranscriptSegment
 from routers.listen import transcripts
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_live_oversized_persist_recovery import _processor, _raw_segments, _run_until
+from utils.conversations.v3 import triggers
 from utils.sync import late_audio
 
 T0 = datetime(2026, 10, 30, 20, tzinfo=timezone.utc)
@@ -32,11 +33,11 @@ def intake(monkeypatch):
     monkeypatch.setattr(late_audio.outbox, 'mark', lambda *a, **k: None)
     calls = []
 
-    def assign(uid, incoming):
+    real_assign = conversations_db.assign_sync_conversation
+
+    def assign(uid, incoming, **kwargs):
         # A stable candidate exercises create first, then its idempotent update.
-        result = conversations_db.assign_sync_conversation(
-            uid, incoming, target_id=calls[0][0]['id'] if calls else None, firestore_client=store
-        )
+        result = real_assign(uid, incoming, target_id=calls[0][0]['id'] if calls else None, firestore_client=store)
         calls.append(result)
         # StrictFirestore deliberately does not model server transforms. Apply
         # the delete transform generically, without a protected-field allowlist.
@@ -48,9 +49,12 @@ def intake(monkeypatch):
                     assert value.description == 'Value used to delete a field in a document.'
                     row.pop(key)
             row['has_photos'] = False
+        assert 'late_audio_reason' not in incoming
         return result
 
-    monkeypatch.setattr(late_audio.lifecycle, 'ingest_sync_conversation', assign)
+    monkeypatch.setattr(triggers, 'mark_new', lambda *a: None)
+    monkeypatch.setattr(late_audio.lifecycle, 'observe_completed_conversation_shape', lambda *a: None)
+    monkeypatch.setattr(conversations_db, 'assign_sync_conversation', assign)
     return store, calls
 
 
@@ -154,7 +158,7 @@ async def test_loop_only_requeues_write_failures(monkeypatch, committed):
 
     p, _, clock = _processor(monkeypatch, segments=_raw_segments(1), update=update, rollover=AsyncMock())
     await _run_until(p, clock, lambda: len(attempts) >= (1 if committed else 2))
-    assert len(p.segment_buffer) == (0 if committed else 1)
+    assert len([*p.unsaved_segments, *p.segment_buffer]) == (0 if committed else 1)
     assert len(attempts) == (1 if committed else 2)
 
 
@@ -184,3 +188,30 @@ async def test_v2_drain_does_not_reroute_committed_reply_failure(intake, monkeyp
     assert p._v2_committed_ids == {'late-word'}
     p._reroute_unplaced.assert_not_called()
     p._deliver_live_updates.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'custom, sync, expected',
+    [
+        (True, False, 'session_sync_off'),
+        (True, True, 'custom_transcription'),
+        (False, True, 'listen_wal_custody'),
+        (None, None, 'unknown'),
+    ],
+)
+async def test_new_late_row_logs_only_bounded_session_reason(intake, caplog, custom, sync, expected):
+    _, calls = intake
+    p = processor()
+    p.host.use_custom_stt = custom
+    p.host.private_cloud_sync_enabled = sync
+    with caplog.at_level('INFO', logger='utils.observability.transcription'):
+        for _ in range(2):
+            await p._update_live_conversation(live(), speech(), [], T0 + timedelta(hours=2), T0)
+    assert len(calls) == 2
+    lines = [r.message for r in caplog.records if r.message.startswith('omi_sync_intake')]
+    assert len(lines) == 2
+    assert lines[0].startswith('omi_sync_intake outcome=created ')
+    assert lines[0].endswith(f' late_audio_reason={expected}')
+    assert lines[1].startswith('omi_sync_intake outcome=merged')
+    assert 'late_audio_reason' not in lines[1]

@@ -1,0 +1,59 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-w1/task_intelligence_control/state": {
+        "fields": {
+          "account_generation": {
+            "stringValue": "12.0"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave-control-get-control",
+  "normalize": [],
+  "python": {
+    "commit": "5b15a34bae0bfcd089991df7bc67efab8d97262e",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave-control.get"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "account_generation": 12,
+      "workflow_mode": "read"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "wave-control",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/candidates/control",
+    "query": []
+  }
+}

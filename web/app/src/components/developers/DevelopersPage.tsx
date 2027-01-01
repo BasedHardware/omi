@@ -74,6 +74,8 @@ export function DevelopersPage() {
                   onRetryMcpKeys={developer.loadMcpKeys}
                   mcpKeys={developer.mcpKeys}
                   webhooks={developer.webhooks}
+                  webhooksError={developer.webhooksError}
+                  onRetryWebhooks={developer.loadWebhooks}
                   onCreateApiKey={developer.handleCreateApiKey}
                   onDeleteApiKey={developer.handleDeleteApiKey}
                   onCreateMcpKey={developer.handleCreateMcpKey}

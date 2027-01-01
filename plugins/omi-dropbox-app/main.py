@@ -607,14 +607,12 @@ async def on_conversation_created(
     Saves summary and transcript to Dropbox.
     """
     print(f"[WEBHOOK] Received conversation for uid={uid}")
-    print(f"[WEBHOOK] Title: {conversation.structured.title}")
-    print(f"[WEBHOOK] Overview: {conversation.structured.overview[:100]}...")
     print(f"[WEBHOOK] Discarded: {conversation.discarded}")
     print(f"[WEBHOOK] Segments count: {len(conversation.transcript_segments)}")
     print(f"[WEBHOOK] Action items count: {len(conversation.structured.action_items)}")
     print(f"[WEBHOOK] Plugins results count: {len(conversation.plugins_results)}")
     for i, pr in enumerate(conversation.plugins_results):
-        print(f"[WEBHOOK] Plugin {i}: {pr.plugin_id} -> {pr.content[:100] if pr.content else 'empty'}...")
+        print(f"[WEBHOOK] Plugin {i}: {pr.plugin_id} -> {len(pr.content or '')} chars")
 
     # Check if user is connected
     access_token = get_valid_access_token(uid)
@@ -652,7 +650,6 @@ async def on_conversation_created(
     conv_folder_name = create_folder_name(conversation.structured.title, finished_at)
     root_path = f"/{folder_name}"
     conv_path = f"{root_path}/{conv_folder_name}"
-    print(f"[WEBHOOK] Folder path: {conv_path}")
 
     # Ensure root folder exists
     success, error = client.ensure_folder_exists(root_path)

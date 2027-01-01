@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"maps"
 	"math"
 	"mime/multipart"
 	"net/http"
@@ -384,4 +385,55 @@ func TestRecordDuplicateReplay(t *testing.T) {
 	f.target["record_upload_revision"] = 5
 	f.put(t, recordTarget, f.target)
 	f.check(t, f.Raw, "receipt_status_missing", "receipt_status_missing")
+}
+
+// A receipt can outlive its unit rows. The answer must match an expired receipt.
+func TestRecordExpiredUnits(t *testing.T) {
+	const second = "second"
+	for _, tc := range []struct {
+		name, reason string
+		ids          []string
+		patch        row
+		gone         bool
+		receipt      row
+	}{
+		{name: "all gone", ids: []string{"", second}, gone: true, reason: "record_jobs_missing"},
+		{name: "some gone", ids: []string{"", second}, reason: "record_jobs_missing"},
+		{name: "new receipt", ids: []string{""}, patch: row{"state": "ready"}, reason: "receipt_status_missing"},
+		{name: "other owner", ids: []string{""}, patch: row{"owner_id": "other"}},
+		{name: "other generation", ids: []string{""}, patch: row{"privacy_generation": 2}},
+		{name: "erased beside gone", ids: []string{"", second}, patch: row{"audio_erased_at": 1234}},
+		{name: "lost early", ids: []string{"", second}, receipt: row{"accepted_at": float64(1800000100 - 45*24*3600 + 60)}},
+		{name: "cancelled", ids: []string{""}, gone: true, receipt: row{"owner_cancelled_at": 1234.5}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := openRecord(t)
+			f.store.Waits.conversation = true
+			f.store.Waits.coverage = false
+			clearRecordMemo(t, f)
+			maps.Copy(f.job, tc.patch)
+			f.seedJobs(t)
+			tc.ids[0] = f.Segment
+			receipt := row{"owner_id": recordOwner, "conversation_id": "target", "content_id": f.Record, "segment_ids": tc.ids, "total_files": 1, "lane": "fresh", "accepted_at": float64(1800000100 - 45*24*3600 - 60)}
+			maps.Copy(receipt, tc.receipt)
+			f.put(t, intakes+"/bp_"+f.Record, receipt)
+			if tc.gone {
+				if _, err := f.db.Raw.Doc("batch_pipeline_prod_jobs/" + f.Segment).Delete(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.reason != "" {
+				f.check(t, f.Raw, tc.reason, tc.reason)
+			} else if out := f.send(t, f.Raw); out.Code != 503 || strings.Contains(strings.Join(f.logs, " "), "class=designed") {
+				t.Fatalf("got %d %s %v", out.Code, out.Body, f.logs)
+			}
+			if tc.reason != "receipt_status_missing" && f.reads.Load() != 0 {
+				t.Fatal("read audio without a complete record")
+			}
+			alias, err := f.db.Raw.Doc("users/" + recordOwner + "/sync_content_ledger/" + f.Content).Get(t.Context())
+			if alias.Exists() {
+				t.Fatal("acknowledged without proof", err)
+			}
+		})
+	}
 }

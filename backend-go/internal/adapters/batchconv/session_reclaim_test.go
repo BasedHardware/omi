@@ -27,7 +27,8 @@ func TestLateWordsReturnToTheConversationClosedAsEmpty(t *testing.T) {
 		{name: "link cleared"},
 		{name: "linked to another session", change: map[string]any{sessionBinding: "other"}, want: session.ErrInitializeAbsent},
 		{name: "deleted", change: map[string]any{"deleted": true}, want: session.ErrInitializeAbsent},
-		{name: "cloud sync turned off", owner: map[string]any{"data_protection_level": "standard", "private_cloud_sync_enabled": false}, want: ErrPrivacy},
+		{name: "cloud sync turned off", owner: map[string]any{"data_protection_level": "standard", "private_cloud_sync_enabled": false}},
+		{name: "end-to-end encryption", owner: map[string]any{"data_protection_level": "e2ee"}, want: ErrPrivacy},
 		{name: "may belong to a deleted recording", unsaved: true, want: session.ErrInitializeRefused},
 	} {
 		t.Run(c.name, func(t *testing.T) {

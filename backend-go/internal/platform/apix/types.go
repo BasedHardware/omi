@@ -71,12 +71,18 @@ type Route struct {
 	Pattern string
 	// Policy is required in full; a zero or partial Policy does not mount.
 	Policy Policy
+	// APIKeySubject can refuse a grant or select its counter after the deletion
+	// gate and before the shell charges a SubjectAPIKey limit.
+	APIKeySubject func(context.Context, Call, Input) (string, *Error)
 	// Handle is produced by Typed.
 	Handle HandlerFunc
 	// Verify checks a signed request with the unit's own pure rule. It is required exactly
 	// when Policy.Auth contains AuthSignedToken. It receives all headers and the bounded
 	// request body.
 	Verify SignedVerifier
+	// ValidateSecretKeyRequest combines required header and body validation
+	// before AuthAdminKey. It cannot grant access. Only Secret-Key is accepted.
+	ValidateSecretKeyRequest func(Input) *Error
 	// Refused, when set on an upload route, gives a 503 its final headers and body. It sees
 	// every 503 the handler or the shell answers and a failed UploadProxy hop, never an
 	// incumbent's own response. A nil body keeps the original one.
@@ -125,7 +131,7 @@ func Typed[Req, Resp any](
 
 // Input is the read-only view of a request. It carries no net/http type.
 type Input struct {
-	// CanForwardDetail is set only on a gated, effect-free, bare detail GET.
+	// CanForwardDetail is set only on a gated, effect-free detail GET whose query a handoff may carry.
 	CanForwardDetail bool
 	// Path returns a path value by its name in the pattern.
 	Path func(name string) string

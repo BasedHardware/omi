@@ -1,0 +1,20 @@
+{
+  "cases": [
+    {
+      "id": "mutation-item-batch",
+      "sha256": "92c01422649e6488b782bea54197f437c7059a33e19851e407670bf942a47a27"
+    }
+  ],
+  "python": {
+    "commit": "5b15a34bae0bfcd089991df7bc67efab8d97262e",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/action_items.py": "79446ec81a4d6ddb0fcf771926746fb809f670f3ef02b5a6557775ea488abc5e",
+    "backend/database/action_items_cache.py": "414cd504ca46677afaeed735e31768dde61ae7e4a1f34bc4609e1ca118b137a9",
+    "backend/models/action_item.py": "c0c9c7ee2e79982af9094012b9afc56b67b1a0b33c767283f6cac1e015d2001a",
+    "backend/routers/action_items.py": "9edebf4cb198f2b43e580b286cc7548beaced014992f17b1d751f3c7f7496ab3"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "mutation-item"
+}

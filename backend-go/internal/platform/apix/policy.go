@@ -26,9 +26,11 @@ type Policy struct {
 	// StreamUpload authenticates before allowing the handler to consume multipart audio.
 	StreamUpload bool
 	// JSONBody checks JSON syntax before dependencies for FastAPI body models.
-	JSONBody   bool
-	Surface    Surface
-	DataDomain DataDomain
+	JSONBody bool
+	// StrictContentType limits JSONBody to declared JSON media, as in FastAPI 0.135.
+	StrictContentType bool
+	Surface           Surface
+	DataDomain        DataDomain
 	// Deprecated mirrors the manifest's deprecation state.
 	Deprecated bool
 	// Headers lists the request headers the handler may read through Input.Header.
@@ -147,6 +149,9 @@ func DeletionGates() []DeletionGate { return []DeletionGate{GateEnforced, GateOp
 // RateLimit names the shared counter a route spends from and states its limit. Two routes
 // that name one policy share one counter, so Mount refuses them when their numbers differ.
 type RateLimit struct {
+	// InHandler preserves the UID subject when the handler must charge the
+	// limiter itself, after a dependency or with a route-specific refusal.
+	InHandler bool
 	// Name is the Python policy_name, the middle part of the Redis key rl:{name}:{key}.
 	Name string
 	// Subject says what the counter is keyed by.

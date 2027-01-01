@@ -13,6 +13,7 @@ process, both modules are loaded fresh inside a module-scoped fixture via the sa
 inside the ``with`` block is evicted on teardown so no stub-fed module leaks to other files.
 """
 
+import sys
 import re
 import threading
 from contextlib import contextmanager
@@ -62,6 +63,8 @@ def _build_fakes() -> dict[str, ModuleType]:
     # --- database package + submodules -------------------------------------
     refresh = ModuleType('utils.conversations.action_item_refresh')
     refresh.preserve = lambda *a, **k: False
+    refresh.count_left_alone = lambda *a, **k: None
+    refresh.drop_known = lambda *a, **k: None
     add('utils.conversations.action_item_refresh', refresh)
 
     vector_db = add("database.vector_db", AutoMockModule("database.vector_db"))
@@ -376,6 +379,7 @@ def _load_modules(request):
         )
         conv_stub = fakes["utils.llm.conversation_processing"]
         request.module.usage_tracker = ut
+        patch.setattr(pc.search_disclosure.conversations, 'get_conversation_raw_snapshot', lambda *a, **k: {})
         request.module.process_conversation = pc
         request.module.llm_conv = conv_stub
         yield
@@ -414,6 +418,7 @@ def test_fenced_completion_submits_nothing(monkeypatch, discarded, structured, d
     submit = MagicMock()
     trigger_apps = MagicMock()
     create_audio_files = MagicMock()
+    rebuild_playback_list = MagicMock()
     update_conversation = MagicMock()
     observed_persistence: list[bool] = []
     monkeypatch.setattr(process_conversation, "_get_structured", lambda *args, **kwargs: (MagicMock(), discarded))
@@ -422,6 +427,7 @@ def test_fenced_completion_submits_nothing(monkeypatch, discarded, structured, d
     monkeypatch.setattr(process_conversation, "submit_with_context", submit)
     monkeypatch.setattr(process_conversation, "trigger_conversation_apps", trigger_apps)
     monkeypatch.setattr(process_conversation.conversations_db, "create_audio_files_from_chunks", create_audio_files)
+    monkeypatch.setattr(process_conversation.conversations_db, "rebuild_playback_list", rebuild_playback_list)
     monkeypatch.setattr(process_conversation.conversations_db, "update_conversation", update_conversation)
 
     result = process_conversation.process_conversation(
@@ -436,6 +442,7 @@ def test_fenced_completion_submits_nothing(monkeypatch, discarded, structured, d
     submit.assert_not_called()
     trigger_apps.assert_not_called()
     create_audio_files.assert_not_called()
+    rebuild_playback_list.assert_not_called()
     update_conversation.assert_not_called()
     assert observed_persistence == [False]
 
@@ -465,6 +472,7 @@ def test_deferred_derived_effects_emit_nothing_until_runner_invoked(monkeypatch)
     submit = MagicMock()
     trigger_apps = MagicMock()
     create_audio_files = MagicMock()
+    rebuild_playback_list = MagicMock()
     update_conversation = MagicMock()
     extract_memories = MagicMock()
     captured: list = []
@@ -474,6 +482,7 @@ def test_deferred_derived_effects_emit_nothing_until_runner_invoked(monkeypatch)
     monkeypatch.setattr(process_conversation, "submit_with_context", submit)
     monkeypatch.setattr(process_conversation, "trigger_conversation_apps", trigger_apps)
     monkeypatch.setattr(process_conversation.conversations_db, "create_audio_files_from_chunks", create_audio_files)
+    monkeypatch.setattr(process_conversation.conversations_db, "rebuild_playback_list", rebuild_playback_list)
     monkeypatch.setattr(process_conversation.conversations_db, "update_conversation", update_conversation)
     monkeypatch.setattr(process_conversation, "_extract_memories", extract_memories)
 
@@ -491,6 +500,7 @@ def test_deferred_derived_effects_emit_nothing_until_runner_invoked(monkeypatch)
     submit.assert_not_called()
     trigger_apps.assert_not_called()
     create_audio_files.assert_not_called()
+    rebuild_playback_list.assert_not_called()
     update_conversation.assert_not_called()
     extract_memories.assert_not_called()
     assert len(captured) == 1, "exactly one derived-effects runner must be captured"
@@ -557,17 +567,46 @@ def test_created_webhook_is_sent_during_processing_without_an_observer(monkeypat
     assert delivered == [("uid", result)]
 
 
-def test_created_webhook_observer_holds_the_webhook_until_the_caller_sends_it(monkeypatch):
-    """A merge can still delete its target after processing: a transfer conflict rolls
-    it back. Its created webhook must wait for the caller instead of going out here."""
+def test_agents_hear_about_a_new_conversation_once_its_record_is_permanent(monkeypatch):
+    announce = MagicMock()
+    monkeypatch.setattr(process_conversation, "announce_conversation_ready", announce)
+    held: list = []
+    result, _ = _run_merge_created_webhook_flow(monkeypatch, when_permanent=held.append)
+    announce.assert_not_called()
+    for start in held:
+        start()
+    announce.assert_called_once_with("uid", result)
+
+
+def test_a_v3_conversation_is_not_announced_before_its_notes_are_settled(monkeypatch):
+    announce = MagicMock()
+    monkeypatch.setattr(process_conversation, "announce_conversation_ready", announce)
+    flag = process_conversation.v3_policy.flag
+
+    def finished_is_v3(row, name):
+        return flag(row, name) or (name == "v3_derived" and getattr(row, "id", None) == "conversation-merged")
+
+    monkeypatch.setattr(process_conversation.v3_policy, "flag", finished_is_v3)
+    _run_merge_created_webhook_flow(monkeypatch)
+    announce.assert_not_called()
+
+
+def test_a_merge_holds_its_tasks_goals_and_webhook_until_the_record_is_permanent(monkeypatch):
+    """A merge can still delete its target after processing: a failed step or a transfer conflict
+    rolls it back. Nothing that outlives the record may start before the caller says it stays."""
     held: list = []
 
-    result, delivered = _run_merge_created_webhook_flow(monkeypatch, created_webhook_observer=held.append)
+    result, delivered = _run_merge_created_webhook_flow(monkeypatch, when_permanent=held.append)
 
+    save_tasks, count_goals = process_conversation._save_action_items, process_conversation.update_goal_progress
     assert delivered == []
-    assert len(held) == 1, "exactly one created-webhook send must be handed to the caller"
-    held[0]()
+    save_tasks.assert_not_called()
+    count_goals.assert_not_called()
+    for start in held:
+        start()
     assert delivered == [("uid", result)]
+    save_tasks.assert_called_once()
+    count_goals.assert_called_once()
 
 
 def _explicit_selection_flow_conversation():
@@ -590,7 +629,11 @@ def _run_explicit_selection_flow(monkeypatch, trigger_apps, update_calls, **proc
     input_conversation.get_person_ids.return_value = []
     completed = _explicit_selection_flow_conversation()
 
-    monkeypatch.setattr(process_conversation, "_get_structured", lambda *args, **kwargs: (MagicMock(), False))
+    def structured(*args, output_language_observer, **kwargs):
+        output_language_observer('es-mx')
+        return MagicMock(), False
+
+    monkeypatch.setattr(process_conversation, "_get_structured", structured)
     monkeypatch.setattr(process_conversation, "_get_conversation_obj", lambda *args, **kwargs: completed)
     monkeypatch.setattr(
         process_conversation.lifecycle_service, "persist_processed_conversation", MagicMock(return_value=True)
@@ -618,6 +661,7 @@ def test_explicit_selection_success_persists_that_apps_result(monkeypatch):
     """SCA-359: opt-in + explicit app_id persists the selected app's non-empty result."""
 
     def _successful_trigger_apps(uid, conversation, **kwargs):
+        assert kwargs['output_language_code'] == 'es-mx'
         conversation.apps_results.append(process_conversation.AppResult(app_id='selected-app', content='APP SUMMARY'))
 
     update_calls: list = []
@@ -953,11 +997,15 @@ def test_conversation_action_items_never_fall_back_to_a_task_writer(monkeypatch)
     monkeypatch.setattr(
         process_conversation.conversation_capture, 'process_conversation_before_legacy', lambda *args: False
     )
-    for writer in ('create_action_item', 'create_action_items_batch'):
+    for store, writer in (
+        (process_conversation.action_items_db, 'create_action_item'),
+        (process_conversation.action_items_db, 'create_action_items_batch'),
+        (process_conversation.action_item_refresh_db, 'replace'),
+    ):
         # Bind `writer` per iteration; a late-bound closure would name the wrong
         # function in the failure message for the test that pins the invariant.
         monkeypatch.setattr(
-            process_conversation.action_items_db,
+            store,
             writer,
             lambda *args, _writer=writer, **kwargs: pytest.fail(f'{_writer} must never be called by extraction'),
         )
@@ -1096,6 +1144,24 @@ def test_trigger_apps_uses_preferred_app():
     app_result_mock.assert_called_once()
     # The app result should be stored on the conversation
     assert len(conv.apps_results) == 1
+
+
+@pytest.mark.parametrize('started', [None, datetime(2026, 12, 28, tzinfo=timezone.utc)])
+def test_selected_summary_uses_notes_language_without_relabeling_capture(started):
+    app = _make_mock_app("selected")
+    _setup_trigger_apps_mocks()
+    conv = _make_trigger_conversation()
+    conv.language = 'en'
+    conv.started_at = started
+    result, apps, call, usage, available = _trigger_apps_context()
+    with apps, call, usage, available, patch.object(process_conversation, 'build_conversation_prompt_prefix') as prefix:
+        process_conversation.trigger_conversation_apps(
+            'owner', conv, app_id=app.id, explicit_app=app, output_language_code='es-MX'
+        )
+    assert result.call_args.kwargs['language_code'] == 'es-mx'
+    if started:
+        assert prefix.call_args.kwargs['language_code'] == 'en'
+    assert conv.language == 'en'
 
 
 def test_trigger_apps_without_preferred_app_runs_nothing(monkeypatch):
@@ -1376,6 +1442,31 @@ def test_user_reprocess_preserves_results_and_returns_generic_app_failure(monkey
     # Keep-until-replaced is the default for every user reprocess.
     assert seen_kwargs[0]['replace_selected_result'] is True
     assert exc_info.value.status_code == 500
+
+
+@pytest.mark.parametrize(
+    'preferred,answer,expected',
+    [
+        # No default template: an automatic refresh asked for nothing, so nothing is cleared.
+        (False, 'unused', [('other-app', 'OTHER TEMPLATE'), ('selected-app', 'OLD SELECTED')]),
+        (True, RuntimeError('synthetic outage'), [('other-app', 'OTHER TEMPLATE'), ('selected-app', 'OLD SELECTED')]),
+        (True, '  ', [('other-app', 'OTHER TEMPLATE'), ('selected-app', 'OLD SELECTED')]),
+        (True, 'NEW SELECTED', [('selected-app', 'NEW SELECTED'), ('other-app', 'OTHER TEMPLATE')]),
+    ],
+)
+def test_automatic_refresh_keeps_template_summaries_until_new_text_replaces_them(preferred, answer, expected):
+    selected = _make_mock_app('selected-app', 'SelectedApp')
+    _setup_trigger_apps_mocks(preferred_app_id=selected.id if preferred else None, available_apps=[selected])
+    conv = _make_trigger_conversation()
+    conv.apps_results = _prior_results()
+
+    app_result_mock, p2, p4, p5, p6 = _trigger_apps_context()
+    app_result_mock.side_effect = answer if isinstance(answer, Exception) else [answer]
+    p2 = patch.object(process_conversation, 'get_available_apps', return_value=[selected])
+    with p2, p4, p5, p6:
+        process_conversation.trigger_conversation_apps('user-automatic', conv, is_reprocess=True)
+
+    assert [(r.app_id, r.content) for r in conv.apps_results] == expected
 
 
 def test_first_party_only_never_runs_or_reads_the_preferred_app():
@@ -1979,6 +2070,8 @@ def test_summary_vector_outcomes(monkeypatch, discarded, structured, outcome):
     from utils.metrics import OMI_CONVERSATION_SUMMARY_VECTOR_UPSERTS_TOTAL as metric
 
     conversation = MagicMock(discarded=discarded, structured=MagicMock() if structured else None)
+    monkeypatch.setattr(process_conversation.search_disclosure, 'vector_source', lambda uid, cid: {'id': cid})
+    monkeypatch.setattr(process_conversation, 'Conversation', lambda **kwargs: conversation)
     embed = MagicMock(return_value=[0.1])
     upsert = MagicMock(return_value=True)
     monkeypatch.setattr(process_conversation, 'generate_embedding', embed)
@@ -1992,6 +2085,8 @@ def test_summary_vector_outcomes(monkeypatch, discarded, structured, outcome):
 @pytest.mark.parametrize('discarded, structured', [(False, True), (True, True), (False, False)])
 def test_summary_vector_update_only_keeps_metadata_semantics(monkeypatch, discarded, structured):
     conversation = MagicMock(discarded=discarded, structured=MagicMock() if structured else None)
+    monkeypatch.setattr(process_conversation.search_disclosure, 'vector_source', lambda uid, cid: {'id': cid})
+    monkeypatch.setattr(process_conversation, 'Conversation', lambda **kwargs: conversation)
     embed = MagicMock()
     upsert = MagicMock()
     update = MagicMock()
@@ -2004,41 +2099,6 @@ def test_summary_vector_update_only_keeps_metadata_semantics(monkeypatch, discar
     update.assert_called_once()
 
 
-def test_demand_visible_completion_leaves_invisible_work_in_existing_outbox(monkeypatch):
-    """Visible notes persist while memory, vector and task writers wait for settlement."""
-    from utils.sync import reprocess
-
-    monkeypatch.setenv('DEMAND_PROCESSING_ENABLED', 'true')
-    monkeypatch.setenv('DEMAND_PROCESSING_PERCENT', '100')
-    monkeypatch.setenv('DEMAND_PROCESSING_LAZY_ENABLED', 'true')
-    incoming = MagicMock()
-    incoming.source = 'omi'
-    incoming.get_person_ids.return_value = []
-    completed = _explicit_selection_flow_conversation()
-    completed.discarded = False
-    completed.structured = None
-    notes = MagicMock(return_value=(MagicMock(), False))
-    persisted = MagicMock(return_value=True)
-    debt = MagicMock()
-    memory = MagicMock()
-    submit = MagicMock()
-    monkeypatch.setattr(process_conversation, '_get_structured', notes)
-    monkeypatch.setattr(process_conversation, '_get_conversation_obj', lambda *a, **kw: completed)
-    monkeypatch.setattr(process_conversation.lifecycle_service, 'persist_processed_conversation', persisted)
-    monkeypatch.setattr(reprocess, 'mark_effects', debt)
-    monkeypatch.setattr(process_conversation, '_extract_memories', memory)
-    monkeypatch.setattr(process_conversation, 'submit_with_context', submit)
-    monkeypatch.setattr(process_conversation, 'trigger_conversation_apps', MagicMock())
-    result = process_conversation.process_conversation('uid', 'en', incoming)
-    assert result is completed
-    notes.assert_called_once()
-    persisted.assert_called_once()
-    debt.assert_called_once_with('uid', completed.id, 'en', immediate=False)
-    memory.assert_not_called()
-    deferred = {process_conversation.save_structured_vector, process_conversation._save_action_items}
-    assert all(call.args[1] not in deferred for call in submit.call_args_list)
-
-
 def test_lazy_worker_uses_settled_notes_without_regenerating_them(monkeypatch):
     from utils.conversations import lazy_enrichment
 
@@ -2048,6 +2108,7 @@ def test_lazy_worker_uses_settled_notes_without_regenerating_them(monkeypatch):
     row = {'id': 'c', 'status': 'completed'}
     monkeypatch.setattr(lazy_enrichment, 'deserialize_conversation', lambda _: completed)
     monkeypatch.setattr(lazy_enrichment.conversations_db, 'get_conversation', lambda *a: row)
+    monkeypatch.setattr(lazy_enrichment, 'deleted_ids', lambda uid, ids: set())
     memory, tasks, vectors, notes = MagicMock(), MagicMock(), MagicMock(return_value=True), MagicMock()
     monkeypatch.setattr(process_conversation, 'extract_memories', memory)
     monkeypatch.setattr(process_conversation, '_save_action_items', tasks)
@@ -2060,7 +2121,9 @@ def test_lazy_worker_uses_settled_notes_without_regenerating_them(monkeypatch):
     )
     lazy_enrichment.enrich_settled('uid', 'c', 'en')
     lazy_enrichment.enrich_settled('uid', 'c', 'en')
-    memory.assert_called_once_with('uid', completed)
+    memory.assert_called_once()
+    assert memory.call_args.args == ('uid', completed)
+    assert memory.call_args.kwargs['effect_source'] == process_conversation.UndeletedConversation(completed.id)
     tasks.assert_called_once()
     vectors.assert_called_once()
     notes.assert_not_called()

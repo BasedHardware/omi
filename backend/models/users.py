@@ -1,9 +1,9 @@
 from models.storefront import ChatAtCap
-from datetime import datetime, timezone
+from datetime import datetime
 from enum import Enum
 from typing import Optional, List, Literal
 
-from pydantic import BaseModel, Field, model_serializer
+from pydantic import BaseModel, field_validator, model_serializer
 
 from config.plan_catalog import PlanType
 
@@ -30,57 +30,6 @@ def webhook_url_from_setting(wtype: WebhookType | str, value: Optional[str]) -> 
     if wtype == WebhookType.audio_bytes:
         value = value.split(',')[0]
     return value.strip()
-
-
-LOCATION_CONTEXT_PURPOSE = 'chat_city_context'
-LOCATION_CONTEXT_DISCLOSED_PROVIDERS = ('Google Maps', 'the configured AI chat provider')
-
-
-class LocationContextConsentStatus(str, Enum):
-    granted = 'granted'
-    revoked = 'revoked'
-
-
-class LocationContextConsent(BaseModel):
-    """Server-owned authorization for city-only context in interactive chat."""
-
-    status: LocationContextConsentStatus
-    purpose: str
-    disclosed_providers: tuple[str, str]
-    granted_at: datetime
-    expires_at: datetime
-    revoked_at: Optional[datetime] = None
-
-    def is_active(self, now: Optional[datetime] = None) -> bool:
-        current_time = now or datetime.now(timezone.utc)
-        if current_time.tzinfo is None or self.granted_at.tzinfo is None or self.expires_at.tzinfo is None:
-            return False
-        return (
-            self.status is LocationContextConsentStatus.granted
-            and self.revoked_at is None
-            and self.purpose == LOCATION_CONTEXT_PURPOSE
-            and self.disclosed_providers == LOCATION_CONTEXT_DISCLOSED_PROVIDERS
-            and self.granted_at <= current_time
-            and self.expires_at > current_time
-        )
-
-
-class LocationContextConsentUpdate(BaseModel):
-    enabled: bool
-    disclosure_accepted: bool = Field(
-        default=False,
-        description=(
-            'Required to enable city context: Google Maps reverse-geocodes the device location and the configured '
-            'AI chat provider receives city, region, and country only.'
-        ),
-    )
-
-
-class LocationContextConsentResponse(BaseModel):
-    enabled: bool
-    purpose: str = LOCATION_CONTEXT_PURPOSE
-    disclosed_providers: tuple[str, str] = LOCATION_CONTEXT_DISCLOSED_PROVIDERS
-    expires_at: Optional[datetime] = None
 
 
 class SubscriptionStatus(str, Enum):
@@ -444,3 +393,17 @@ class UserSubscriptionResponse(BaseModel):
         if data.get('free_minutes_warning') is None:
             data.pop('free_minutes_warning', None)
         return data
+
+
+class AIUserProfileResponse(BaseModel):
+    profile_text: str | None = None
+    generated_at: Optional[str] = None
+    data_sources_used: int | None = None
+    source: Optional[str] = None
+    refreshed_at: Optional[str] = None
+
+    @field_validator('generated_at', mode='before')
+    @classmethod
+    def legacy_generated_at(cls, value: object) -> object:
+        # Older desktop profiles stored a Firestore Timestamp instead of an ISO string.
+        return value.isoformat() if isinstance(value, datetime) else value

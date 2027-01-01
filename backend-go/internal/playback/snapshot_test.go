@@ -2,6 +2,7 @@ package playback
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"slices"
 	"testing"
@@ -17,13 +18,13 @@ func TestWindows(t *testing.T) {
 		t.Fatal("fully deleted")
 	}
 	owner := Doc{"id": "c", "started_at": "2026-01-01T00:00:00Z", "recording_pieces": []any{}, "audio_files": []any{Doc{"id": "f", "chunk_timestamps": []any{1.0}}}}
-	p, err := Snapshot("c", owner, nil)
+	p, err := Snapshot("c", owner, nil, nil)
 	if err != nil || len(p.Parts) != 0 {
 		t.Fatal(p, err)
 	}
 	piece := Doc{"recording_id": "c", "audio_file_id": "f", "start": 0.125, "end": 0.25}
 	owner["recording_pieces"] = []any{piece}
-	p, err = Snapshot("c", owner, nil)
+	p, err = Snapshot("c", owner, nil, nil)
 	if err != nil || len(p.Parts) != 1 {
 		t.Fatal(p, err)
 	}
@@ -35,8 +36,28 @@ func TestWindows(t *testing.T) {
 		t.Fatal(e)
 	}
 	piece["start"] = -1.0
-	if _, e := Snapshot("c", owner, nil); !errors.Is(e, ErrInvalid) {
+	if _, e := Snapshot("c", owner, nil, nil); !errors.Is(e, ErrInvalid) {
 		t.Fatal(e)
+	}
+}
+
+func TestAWindowEndsInAFileJoinedWithoutATinyGap(t *testing.T) {
+	first, second := make([]byte, 8000), make([]byte, 8000)
+	pcm, cursor, err := Join(nil, first, 1, 1, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pcm, _, err = Join(pcm, second, cursor, cursor+0.0006, true)
+	if err != nil || len(pcm) != 16000 {
+		t.Fatal(len(pcm), err)
+	}
+	file := Doc{"id": "f", "chunk_timestamps": []any{1.0, 1.2506}}
+	for right, want := range map[float64]error{0.5006: nil, 0.5026: ErrPending} {
+		var out Timeline
+		part := Part{File: file, Windows: []Interval{{0, right}}}
+		if err := out.Append(part, pcm); !errors.Is(err, want) || (want == nil && len(out.PCM) != len(pcm)) {
+			t.Fatal(right, len(out.PCM), err)
+		}
 	}
 }
 
@@ -88,7 +109,7 @@ func TestClockAndOverlap(t *testing.T) {
 func TestQuarantineSnapshot(t *testing.T) {
 	for key, value := range map[string]any{"pre_pairing_quarantined": true, "home_hidden_reason": "pre_account_untrusted_capture"} {
 		owner := Doc{"started_at": "2026-01-01T00:00:00Z", key: value}
-		if p, err := Snapshot("c", owner, nil); !errors.Is(err, ErrDeleted) || len(p.Parts) != 0 {
+		if p, err := Snapshot("c", owner, nil, nil); !errors.Is(err, ErrDeleted) || len(p.Parts) != 0 {
 			t.Errorf("%s: %v %v", key, p, err)
 		}
 		alias := Doc{"id": "f", "recording_id": "r"}
@@ -101,5 +122,36 @@ func TestQuarantineSnapshot(t *testing.T) {
 		if file, source := Resolve("c", Doc{}, alias, recordings); file != nil || source != nil {
 			t.Errorf("%s: nested recording resolved", key)
 		}
+	}
+}
+
+func TestMixedTargetWindows(t *testing.T) {
+	base := time.Unix(1000, 0).UTC()
+	file := Doc{"id": "copy", "started_at": base, "chunk_timestamps": []any{1000.}}
+	recFile := Doc{"id": "voice", "started_at": base, "chunk_timestamps": []any{1000.}}
+	rec := Doc{"claims": []any{Doc{"conversation_id": "c"}}, "audio_files": []any{recFile}}
+	owner := Doc{"id": "c", "started_at": base, "v3_recording_ids": []any{"r"},
+		"external_data":    Doc{"merge_metadata": Doc{"source_details": []any{Doc{"speech": "ordinary"}}}},
+		"audio_files":      []any{file, Doc{"id": "voice", "recording_id": "r"}},
+		"deleted_spans":    []any{Doc{"start": base.Add(2 * time.Second), "end": base.Add(3 * time.Second)}},
+		"recording_pieces": []any{Doc{"recording_id": "c", "audio_file_id": "copy", "start": int64(0), "end": int64(10)}, Doc{"recording_id": "r", "audio_file_id": "voice", "start": 5., "end": 10.}}}
+	granted := [][2]time.Time{{base.Add(time.Second), base.Add(4 * time.Second)}}
+	plan, err := Snapshot("c", owner, map[string]Doc{"r": rec}, granted)
+	if err != nil || len(plan.Parts) != 2 || !slices.Equal(plan.Parts[0].Windows, []Interval{{1, 2}, {3, 4}}) || !slices.Equal(plan.Parts[1].Windows, []Interval{{5, 10}}) {
+		t.Fatal(plan, err)
+	}
+	denied, err := Snapshot("c", owner, map[string]Doc{"r": rec}, nil)
+	if err != nil || len(denied.Parts) != 1 || denied.Parts[0].Recording != "r" {
+		t.Fatal(denied, err)
+	}
+	encode := func(value any) string {
+		data, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	if encode(plan.Scope) != encode(denied.Scope) || encode(plan.Material) == encode(denied.Material) {
+		t.Fatal("clipping must affect the artifact, not readiness")
 	}
 }

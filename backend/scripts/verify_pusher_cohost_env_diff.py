@@ -80,7 +80,6 @@ _REVIEW_SURFACE_LISTEN_ONLY = frozenset({'REVIEW_SURFACE_MODE'})
 _DEMAND_LISTEN_ONLY = frozenset(
     {
         'STT_LIVE_DEMAND_ENABLED',
-        'STT_LIVE_DEMAND_PERCENT',
         'STT_LIVE_DEMAND_UID_ALLOWLIST',
         'STT_LIVE_DEMAND_MIN_DWELL_SECONDS',
         'LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT',
@@ -184,6 +183,7 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
         {
             # Listen mounts sync upload admission; pusher never accepts sync filenames.
             "SYNC_FUTURE_CAPTURE_CLAMP_ENABLED",
+            "SYNC_BACKFILL_MAX_AGE_SECONDS",
             # SCA-3881: only backend-listen builds the 860-child STT zero baseline;
             # pusher drops ~30k zero omi_fallback_total series.
             "OMI_FALLBACK_STT_ZERO_BASELINE",
@@ -197,8 +197,6 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             "PARAKEET_BATCH_PRESSURE_MIN_REPLICAS",
             "PARAKEET_BATCH_PRESSURE_POOL_HOST",
             "PARAKEET_WINDOW_ALLOCATION_PERCENT",
-            # Pusher never creates a window decoder or owns its delivery deadline.
-            "PARAKEET_WINDOW_DEADLINE_CUT_POST_LATENCY_SECONDS",
             "PARAKEET_WINDOW_MAX_SESSIONS",
             "PARAKEET_WINDOW_MAX_CONTEXT_SECONDS",
             "PARAKEET_WINDOW_PACE_SECONDS",
@@ -210,7 +208,6 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             "STT_SHED_CONNECT_FAILURES",
             "STT_FAILOVER_RECOVERY_ENABLED",
             "STT_LEARNED_LANGUAGE_PROFILE",
-            "STT_NON_EN_MULTI_PREFER_HINTABLE_PERCENT",
             # Fleet live routing and runway polling run on backend-listen only.
             "STT_NO_TEXT_SECONDS",
             "STT_ROUTING_MODE",
@@ -222,8 +219,6 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             "SYNC_FINALIZE_TARGET_RECOVERY_ENABLED",
             "SYNC_BRIDGE_CONTAINED_DONOR_MERGE_ENABLED",
             "ACCOUNT_CUTOVER_ENFORCEMENT",
-            "DESKTOP_UPDATE_POINTERS_MODE",
-            "DESKTOP_UPDATE_RECONCILE_SAMPLE_RATE",
             # Legacy mobile HTTP TTS rollback; pusher mounts no TTS router.
             "ELEVENLABS_API_KEY",
             "FAIR_USE_3DAY_SPEECH_MS",
@@ -265,7 +260,6 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             "PUBLIC_SHARED_CONVERSATION_CHAT_FRONTEND_INVOKER_SA",
             "PUBLIC_SHARED_CONVERSATION_CHAT_MODE",
             "RAPID_API_KEY",
-            "REFERRAL_PUBLIC_BASE_URL",
             "TRANSLATION_SERVICE_MODELS",
             # HTTP read-aloud routers mount only on backend-listen, not pusher.
             "TTS_PROVIDER",
@@ -325,6 +319,7 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             "BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED",
             # Listen mounts sync upload admission; pusher never accepts sync filenames.
             "SYNC_FUTURE_CAPTURE_CLAMP_ENABLED",
+            "SYNC_BACKFILL_MAX_AGE_SECONDS",
             # SCA-3881: only backend-listen builds the 860-child STT zero baseline;
             # pusher drops ~30k zero omi_fallback_total series.
             "OMI_FALLBACK_STT_ZERO_BASELINE",
@@ -345,8 +340,6 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             "PARAKEET_BATCH_PRESSURE_MIN_REPLICAS",
             "PARAKEET_BATCH_PRESSURE_POOL_HOST",
             "PARAKEET_WINDOW_ALLOCATION_PERCENT",
-            # Pusher never creates a window decoder or owns its delivery deadline.
-            "PARAKEET_WINDOW_DEADLINE_CUT_POST_LATENCY_SECONDS",
             "PARAKEET_WINDOW_MAX_SESSIONS",
             "PARAKEET_WINDOW_FIRST_TEXT_DEADLINE_SECONDS",
             "PARAKEET_WINDOW_MAX_EMPTY_STREAK",
@@ -365,7 +358,6 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             "STT_FAILOVER_RECOVERY_ENABLED",
             "STT_NO_TEXT_RESCUE_ENABLED",
             "STT_LEARNED_LANGUAGE_PROFILE",
-            "STT_NON_EN_MULTI_PREFER_HINTABLE_PERCENT",
             # Staged sync-lineage rollout: the live revision fence runs in listen
             # transcript writes; pusher reaches no sync intake or live-write site.
             "SYNC_LINEAGE_RESOLVE_UID_ALLOWLIST",
@@ -386,8 +378,6 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             "BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS",
             "CONVERSATION_ERASURE_TASKS_QUEUE",
             "BETA_PROMOTION_TOKEN",
-            "DESKTOP_UPDATE_POINTERS_MODE",
-            "DESKTOP_UPDATE_RECONCILE_SAMPLE_RATE",
             # Legacy mobile HTTP TTS rollback; pusher mounts no TTS router.
             "ELEVENLABS_API_KEY",
             "FAIR_USE_3DAY_SPEECH_MS",
@@ -412,6 +402,8 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             "LISTEN_FINALIZATION_ORPHAN_STALE_SECONDS",
             # Reconnect admission is local to the /v4/listen runtime; pusher does not open client listen sockets.
             "LISTEN_RECONNECT_BUDGET_PER_MIN",
+            # Only prod Listen budgets its close window against the HTTP preStop timeout.
+            "LISTEN_DRAIN_JITTER_SECONDS",
             # The mobile batch reconnect protocol is local to the /v4/listen runtime and the
             # backend-sync quiet-check reconciler; pusher never opens client listen sockets.
             "LISTEN_BATCH_RECONNECT_ENABLED",
@@ -425,7 +417,6 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             "PUBLIC_SHARED_CONVERSATION_CHAT_FRONTEND_AUDIENCE",
             "PUBLIC_SHARED_CONVERSATION_CHAT_FRONTEND_INVOKER_SA",
             "PUBLIC_SHARED_CONVERSATION_CHAT_MODE",
-            "REFERRAL_PUBLIC_BASE_URL",
             "TRANSLATION_SERVICE_MODELS",
             # HTTP read-aloud routers mount only on backend-listen, not pusher.
             "TTS_PROVIDER",
@@ -477,6 +468,8 @@ PUSHER_ONLY_ALLOWED: dict[str, frozenset[str]] = {
     # Pusher retains its cloud/BYOK credential; listen has no managed cloud key.
     "prod": frozenset(
         {
+            # Pusher verifies incoming trigger streams. Listen only sends the header.
+            "PUSHER_SHARED_SECRET_REQUIRED",
             # Only pusher owns the drained recording worker's producer-pending retry bound.
             "PUSHER_RECORD_SEAL_PENDING_RETRY_BOUND_ENABLED",
             "PUSHER_RECORD_SEAL_WAKE_ENABLED",

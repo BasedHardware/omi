@@ -10,14 +10,18 @@ part of 'local_wal_sync.dart';
 /// keep waiting on the job while the cancel is unanswered (their job is not polled), and return
 /// to local custody to re-upload on their own only once the server confirms nothing will be
 /// transcribed. If the job was already processed they are acknowledged by the normal poll.
-const walServerCancelTombstonesKey = 'walServerCancelTombstones';
+const walServerCancelTombstonesKey = SharedPreferencesUtil.walServerCancelTombstonesKey;
 const _serverCancelsPerPass = 5;
 const _serverCancelRetryDelays = [Duration(minutes: 5), Duration(minutes: 30), Duration(hours: 6)];
 
 class WalServerCancelTombstone {
   final String jobId;
   final String? ownerUid;
+  // Old tombstones only name an id. Even the last row with that id may be an
+  // unselected sibling: the original file is removed before the server call.
   final Set<String> targetWalIds;
+  final Set<String> targetWalKeys;
+  final bool waitingForSelection;
   final int createdAt;
   final int attempts;
   final int nextAttemptAt;
@@ -30,18 +34,22 @@ class WalServerCancelTombstone {
     required this.ownerUid,
     required this.createdAt,
     this.targetWalIds = const {},
+    this.targetWalKeys = const {},
+    this.waitingForSelection = false,
     this.attempts = 0,
     this.nextAttemptAt = 0,
     this.fenced = false,
   });
 
-  WalServerCancelTombstone retried(int nowSecs, {required bool fenced}) {
+  WalServerCancelTombstone retried(int nowSecs, {required bool fenced, bool waitingForSelection = false}) {
     final delay = _serverCancelRetryDelays[min(attempts, _serverCancelRetryDelays.length - 1)];
     return WalServerCancelTombstone(
       jobId: jobId,
       ownerUid: ownerUid,
       createdAt: createdAt,
       targetWalIds: targetWalIds,
+      targetWalKeys: targetWalKeys,
+      waitingForSelection: waitingForSelection,
       attempts: attempts + 1,
       nextAttemptAt: nowSecs + delay.inSeconds,
       fenced: fenced || this.fenced,
@@ -53,6 +61,8 @@ class WalServerCancelTombstone {
         'owner_uid': ownerUid,
         'created_at': createdAt,
         'target_wal_ids': targetWalIds.toList(),
+        'target_wal_keys': targetWalKeys.toList(),
+        if (waitingForSelection) 'waiting_for_selection': true,
         'attempts': attempts,
         'next_attempt_at': nextAttemptAt,
         'fenced': fenced,
@@ -64,12 +74,15 @@ class WalServerCancelTombstone {
     if (jobId is! String || jobId.isEmpty) return null;
     final owner = value['owner_uid'];
     final targets = value['target_wal_ids'];
+    final keys = value['target_wal_keys'];
     int number(Object? v) => v is int ? v : 0;
     return WalServerCancelTombstone(
       jobId: jobId,
       ownerUid: owner is String ? owner : null,
       createdAt: number(value['created_at']),
       targetWalIds: targets is List ? targets.whereType<String>().toSet() : const {},
+      targetWalKeys: keys is List ? keys.whereType<String>().toSet() : const {},
+      waitingForSelection: value['waiting_for_selection'] == true,
       attempts: number(value['attempts']),
       nextAttemptAt: number(value['next_attempt_at']),
       fenced: value['fenced'] == true,
@@ -140,6 +153,28 @@ extension _WalServerCancel on LocalWalSyncImpl {
     }
   }
 
+  // A file-backed SQLite row key encodes both the owner and the complete stored path.
+  // Do not choose between duplicate rows, even if one happens to come first.
+  Map<String, Wal?> _cancelFiles(String jobId) {
+    final files = <String, Wal?>{};
+    for (final wal in _wals) {
+      if (wal.status != WalStatus.uploaded || wal.jobId != jobId || wal.filePath?.isNotEmpty != true) continue;
+      if (!_walAdmittedAtLoad(wal)) continue;
+      final key = walRowKey(wal);
+      files[key] = files.containsKey(key) ? null : wal;
+    }
+    return files;
+  }
+
+  bool _matchesDeleteTarget(Wal row, Wal wal) =>
+      wal.filePath?.isNotEmpty == true &&
+      row.filePath == wal.filePath &&
+      row.ownerUid == wal.ownerUid &&
+      row.id == wal.id &&
+      row.storage == wal.storage &&
+      row.codec == wal.codec &&
+      row.recordingSessionId == wal.recordingSessionId;
+
   /// Keep the drain from sending a new tombstone while its local delete can still fail.
   Future<bool> _deleteWalWithServerCancel(Wal target, String jobId, int generation) =>
       _deleteWalsWithServerCancel([target], jobId, generation);
@@ -147,38 +182,46 @@ extension _WalServerCancel on LocalWalSyncImpl {
   /// Records all confirmed targets for [jobId] in one tombstone before any local delete or server
   /// cancel runs, so a fenced reply never restores a selected sibling to `miss` for re-upload.
   Future<bool> _deleteWalsWithServerCancel(List<Wal> targets, String jobId, int generation) =>
+      _cancelSelection({for (final wal in targets) wal: walRowKey(wal)}, jobId, generation);
+
+  Future<bool> _cancelSelection(Map<Wal, String> selected, String jobId, int generation) =>
       _serverCancelLocked(() async {
-        if (!_isCurrent(generation)) return false;
-        final eligible = [
-          for (final target in targets)
-            if (_isTrackedWal(target) && !target.isSyncing) target,
-        ];
-        if (eligible.isEmpty) return false;
+        bool unchanged() {
+          if (!_isCurrent(generation)) return false;
+          final files = _cancelFiles(jobId);
+          return selected.entries.every((e) => !e.key.isSyncing && identical(files[e.value], e.key));
+        }
+
+        if (selected.isEmpty || !_isCurrent(generation)) return false;
         final tombstones = await _serverCancelStore.load();
+        if (!unchanged()) return false;
         final prior = tombstones.where((t) => t.jobId == jobId).firstOrNull;
-        final targetWalIds = {...?prior?.targetWalIds, ...eligible.map((w) => w.id)};
-        final firstOwner = eligible.first.ownerUid;
-        final ownerUid = firstOwner == 'legacy' ? _currentWalOwnerUid() : firstOwner;
+        final ownerUid = _currentWalOwnerUid();
+        if (prior?.ownerUid != null && prior!.ownerUid != 'legacy' && prior.ownerUid != ownerUid) return false;
         if (!await _serverCancelStore.save([
           ...tombstones.where((t) => t.jobId != jobId),
           WalServerCancelTombstone(
             jobId: jobId,
-            ownerUid: prior?.ownerUid ?? ownerUid,
+            ownerUid: ownerUid,
             createdAt: prior?.createdAt ?? _now().millisecondsSinceEpoch ~/ 1000,
             attempts: prior?.attempts ?? 0,
             nextAttemptAt: prior?.nextAttemptAt ?? 0,
             fenced: prior?.fenced ?? false,
-            targetWalIds: targetWalIds,
+            targetWalIds: prior?.targetWalIds ?? const {},
+            targetWalKeys: {...?prior?.targetWalKeys, ...selected.values},
           ),
         ])) {
           return false;
         }
         var anyDeleted = false;
-        for (final target in eligible) {
-          if (await _deleteWal(target, generation: generation)) anyDeleted = true;
+        if (unchanged()) {
+          for (final target in selected.keys) {
+            if (target.jobId != jobId || walRowKey(target) != selected[target]) continue;
+            if (await _deleteWal(target, generation: generation)) anyDeleted = true;
+          }
         }
         if (!anyDeleted) {
-          if (prior == null) await _serverCancelStore.save(tombstones);
+          await _serverCancelStore.save(tombstones);
           return false;
         }
         await _saveWalsToFile(generation);
@@ -199,7 +242,8 @@ extension _WalServerCancel on LocalWalSyncImpl {
         for (final tombstone in tombstones) {
           final mine = tombstone.ownerUid == null || tombstone.ownerUid == owner || tombstone.ownerUid == 'legacy';
           final due = only == null ? tombstone.nextAttemptAt <= nowSecs : only == tombstone.jobId;
-          if (!mine ||
+          if (tombstone.waitingForSelection ||
+              !mine ||
               !due ||
               asked >= _serverCancelsPerPass ||
               SyncRateLimiter.instance.isLimited ||
@@ -219,29 +263,41 @@ extension _WalServerCancel on LocalWalSyncImpl {
           if (result.fenced && !tombstone.fenced) await _returnCancelledSiblings(tombstone, generation);
           final fenced = result.fenced || tombstone.fenced;
           var localDeletePending = false;
+          var ambiguous = false;
           if (fenced && _isCurrent(generation)) {
-            final targets =
-                _wals.where((wal) => wal.jobId == tombstone.jobId && tombstone.targetWalIds.contains(wal.id)).toList();
+            final files = _cancelFiles(tombstone.jobId);
             var removed = false;
-            for (final target in targets) {
+            for (final key in tombstone.targetWalKeys) {
+              if (!files.containsKey(key)) continue;
+              final target = files[key];
+              if (target == null) {
+                ambiguous = true;
+                continue;
+              }
               if (await _deleteWal(target, generation: generation)) {
                 removed = true;
               } else {
                 localDeletePending = true;
               }
             }
+            if (tombstone.targetWalIds.isNotEmpty) {
+              ambiguous |= _wals.any((w) => w.jobId == tombstone.jobId && tombstone.targetWalIds.contains(w.id));
+            }
             if (removed) {
               await _saveWalsToFile(generation);
               _notifyUpdated(generation);
             }
           }
-          if (result.settled && !localDeletePending && _isCurrent(generation)) {
+          if (result.settled && !localDeletePending && !ambiguous && _isCurrent(generation)) {
             changed = true;
             continue;
           }
-          kept.add(tombstone.retried(nowSecs, fenced: fenced));
+          // Keep unresolved files local. A fresh, explicit selection can name
+          // the file. Neither another server call nor a status poll can resolve it.
+          kept.add(tombstone.retried(nowSecs,
+              fenced: fenced, waitingForSelection: result.settled && ambiguous && !localDeletePending));
           changed = true;
-          if (!fenced || localDeletePending) pending.add(tombstone.jobId);
+          if (!fenced || localDeletePending || ambiguous) pending.add(tombstone.jobId);
         }
         if (changed) await _serverCancelStore.save(kept);
         return _ServerCancelPass(pending, answered);
@@ -249,7 +305,7 @@ extension _WalServerCancel on LocalWalSyncImpl {
 
   /// Cancels server `allowance_held` jobs whose reclaimed local WALs all have confirmed on-device
   /// transcripts. Preserves server bytes while any sibling WAL of the same `jobId` is still
-  /// untranscribed; never deletes local files (empty [targetWalIds]).
+  /// untranscribed; never selects local files for deletion.
   Future<void> _enqueueServerCancelAfterLocalConfirm(List<Wal> confirmedMembers, int generation) async {
     if (!_isCurrent(generation)) return;
     final candidateJobIds = <String>{
@@ -288,7 +344,6 @@ extension _WalServerCancel on LocalWalSyncImpl {
               jobId: jobId,
               ownerUid: ownerUid,
               createdAt: nowSecs,
-              targetWalIds: const {},
             ),
           );
         }
@@ -319,7 +374,13 @@ extension _WalServerCancel on LocalWalSyncImpl {
     final nowSecs = _now().millisecondsSinceEpoch ~/ 1000;
     var changed = false;
     for (final wal in _wals) {
-      if (wal.status != WalStatus.uploaded || wal.jobId != jobId || tombstone.targetWalIds.contains(wal.id)) continue;
+      if (wal.status != WalStatus.uploaded ||
+          wal.jobId != jobId ||
+          !_walAdmittedAtLoad(wal) ||
+          tombstone.targetWalIds.contains(wal.id) ||
+          tombstone.targetWalKeys.contains(walRowKey(wal))) {
+        continue;
+      }
       wal.status = WalStatus.miss;
       wal.jobId = null;
       wal.lastRetryAt = nowSecs;
@@ -347,20 +408,7 @@ extension WalBatchServerCancel on LocalWalSyncImpl {
           break;
         }
       }
-      target ??= _wals
-          .where(
-            (w) =>
-                w.id == wal.id &&
-                w.storage == wal.storage &&
-                w.codec == wal.codec &&
-                w.ownerUid == wal.ownerUid &&
-                w.recordingSessionId == wal.recordingSessionId &&
-                (wal.filePath == null ||
-                    wal.filePath!.isEmpty ||
-                    ((w.filePath != null && w.filePath!.isNotEmpty) ? w.filePath!.split('/').last : w.getFileName()) ==
-                        wal.filePath!.split('/').last),
-          )
-          .singleOrNull;
+      target ??= _wals.where((w) => _matchesDeleteTarget(w, wal)).singleOrNull;
       if (target != null &&
           !target.isSyncing &&
           target.status == WalStatus.uploaded &&

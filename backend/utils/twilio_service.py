@@ -1,6 +1,6 @@
 import logging
 import os
-from typing import Any, Dict, List, Optional, cast
+from typing import Any, Dict, Optional, cast
 
 from twilio.rest import Client
 
@@ -220,25 +220,6 @@ def delete_user_caller_ids_strict(uid: str) -> int:
     retried with the phone-number documents still present.
     """
     return _delete_user_caller_ids(uid, strict=True)
-
-
-def list_caller_ids() -> List[Dict[str, Any]]:
-    """
-    List all verified outgoing caller IDs for the account.
-
-    Returns:
-        List of caller ID records
-    """
-    client = _get_client()
-    caller_ids = client.outgoing_caller_ids.list()
-    return [
-        {
-            'sid': cid.sid,
-            'phone_number': cid.phone_number,
-            'friendly_name': cid.friendly_name,
-        }
-        for cid in caller_ids
-    ]
 
 
 def validate_twilio_signature(url: str, params: Dict[str, Any], signature: str) -> bool:

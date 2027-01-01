@@ -10,7 +10,8 @@ import 'package:permission_handler/permission_handler.dart';
 
 import 'package:omi/pages/episodes/live_preview_setup_row.dart' show openLivePreviewSettings;
 import 'package:omi/pages/onboarding/permissions/onboarding_permission_decision.dart'
-    show requestNearbyDevicesPermission;
+    show requestNearbyDevicesPermission, requestPermissions;
+import 'package:omi/services/chat_location_service.dart';
 import 'package:omi/services/devices/accessory_setup.dart';
 import 'package:omi/services/live_preview/live_preview_setup.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -27,6 +28,7 @@ class _PermissionsPageState extends State<PermissionsPage> with WidgetsBindingOb
   bool _isLoading = true;
   bool _notificationsGranted = false;
   bool _locationGranted = false;
+  bool _chatLocationEnabled = true;
   bool _microphoneGranted = false;
   LivePreviewPermission _speechPermission = LivePreviewPermission.unknown;
   final _speechSetup = LivePreviewSetup.instance;
@@ -78,6 +80,7 @@ class _PermissionsPageState extends State<PermissionsPage> with WidgetsBindingOb
         _speechPermission = speech;
         _notificationsGranted = notifications;
         _locationGranted = location;
+        _chatLocationEnabled = ChatLocationService.instance.isEnabled;
         _microphoneGranted = microphone;
         _bluetoothGranted = bluetooth;
         _backgroundGranted = background;
@@ -90,12 +93,12 @@ class _PermissionsPageState extends State<PermissionsPage> with WidgetsBindingOb
     if (isGranted) {
       await openAppSettings();
     } else {
-      final status = await permission.request();
-      if (status.isPermanentlyDenied) {
+      final answer = await requestPermissions([permission]);
+      if (answer.needsSettings) {
         await openAppSettings();
       }
       await _checkPermissions();
-      PlatformManager.instance.analytics.permissionChanged(permission: name, granted: status.isGranted);
+      PlatformManager.instance.analytics.permissionChanged(permission: name, granted: answer.granted);
     }
   }
 
@@ -146,22 +149,30 @@ class _PermissionsPageState extends State<PermissionsPage> with WidgetsBindingOb
         PlatformManager.instance.analytics.permissionChanged(permission: 'location', granted: _locationGranted);
         return;
       }
-      final status = await Permission.locationWhenInUse.request();
-      if (status.isGranted && Platform.isIOS) {
+      final answer = await requestPermissions(const [Permission.locationWhenInUse]);
+      if (answer.granted && Platform.isIOS) {
         // iOS-only: chain Always so background location updates work.
         await Permission.locationAlways.request();
-      } else if (status.isPermanentlyDenied) {
+      } else if (answer.needsSettings) {
         await openAppSettings();
       }
       await _checkPermissions();
+      if (_locationGranted) {
+        unawaited(ChatLocationService.instance.refreshIfNeeded(force: true));
+      }
       PlatformManager.instance.analytics.permissionChanged(permission: 'location', granted: _locationGranted);
     }
+  }
+
+  Future<void> _setChatLocationEnabled(bool enabled) async {
+    setState(() => _chatLocationEnabled = enabled);
+    await ChatLocationService.instance.setEnabled(enabled);
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(leading: const OmiBackButton(), title: Text(context.l10n.permissions)),
+      appBar: OmiPageBar(leading: const OmiBackButton(), title: Text(context.l10n.permissions)),
       body: _isLoading
           ? const OmiLoadingState()
           : ListView(
@@ -214,6 +225,20 @@ class _PermissionsPageState extends State<PermissionsPage> with WidgetsBindingOb
                       ),
                   ],
                 ),
+                if (_locationGranted) ...[
+                  const SizedBox(height: OmiSpacing.lg),
+                  OmiSettingsGroup(
+                    children: [
+                      OmiSettingsRow.toggle(
+                        key: const ValueKey('permissions_use_location_in_chat'),
+                        title: context.l10n.useLocationInChat,
+                        subtitle: context.l10n.useLocationInChatDesc,
+                        value: _chatLocationEnabled,
+                        onChanged: _setChatLocationEnabled,
+                      ),
+                    ],
+                  ),
+                ],
               ],
             ),
     );

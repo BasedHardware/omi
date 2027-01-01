@@ -16,20 +16,28 @@ def _prefix(artifacts, item):
     return f'batch-pipeline/{artifacts.namespace}/session-staging/owners/{owner}/{item.segment_id}/'
 
 
+def _audio_path(artifacts, item):
+    prefix = _prefix(artifacts, item)
+    held = prefix.replace('/session-staging/owners/', '/session-held/owners/', 1)
+    if item.audio_uri.startswith(f'gs://{artifacts.bucket_name}/{held}audio#'):
+        return held + 'audio'
+    return prefix + 'audio'
+
+
 def is_session_item(artifacts, item):
     if not hasattr(item, 'engine_epoch') or not re.fullmatch(r'[0-9a-f]{64}', item.segment_id):
         return False
-    return item.audio_uri.startswith(f'gs://{artifacts.bucket_name}/{_prefix(artifacts, item)}audio#')
+    return item.audio_uri.startswith(f'gs://{artifacts.bucket_name}/{_audio_path(artifacts, item)}#')
 
 
-def fetch_session_audio(artifacts, item):
+def fetch_session_audio(artifacts, item, *, timeout=30):
     if not is_session_item(artifacts, item):
         return artifacts.fetch_audio(item)
     _, _, generation = item.audio_uri.partition('#')
     if not generation.isascii() or not generation.isdecimal() or int(generation) <= 0:
         raise ValueError('session audio requires an immutable generation')
-    blob = artifacts.bucket.blob(_prefix(artifacts, item) + 'audio', generation=int(generation))
-    sealed = blob.download_as_bytes(end=_MAX_AUDIO, if_generation_match=int(generation), timeout=30, retry=None)
+    blob = artifacts.bucket.blob(_audio_path(artifacts, item), generation=int(generation))
+    sealed = blob.download_as_bytes(end=_MAX_AUDIO, if_generation_match=int(generation), timeout=timeout, retry=None)
     if len(sealed) > _MAX_AUDIO:
         raise ValueError('session audio exceeds the size limit')
     raw = base64.b64decode(sealed, validate=True)

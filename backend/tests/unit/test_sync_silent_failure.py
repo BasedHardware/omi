@@ -695,6 +695,7 @@ _STUB_MODULES = [
     'pydub',
     'utils.other.endpoints',
     'utils.other.storage',
+    'utils.audio_index',
     'utils.log_sanitizer',
     'utils.encryption',
     'utils.stt.pre_recorded',
@@ -804,6 +805,8 @@ class TestProcessSegmentReal:
         fakes['utils.other.storage'].upload_conversation_playback_artifact = MagicMock()
         fakes['utils.other.storage'].mark_conversation_playback_unavailable = MagicMock()
         fakes['utils.other.storage'].get_conversation_playback_unavailable_fingerprint = MagicMock(return_value=None)
+        fakes['utils.audio_index'].warm_or_rebuild_sync = MagicMock()
+        fakes['utils.audio_index'].check_open = MagicMock()
         fakes['utils.cloud_tasks'].enqueue_sync_job = MagicMock()
         fakes['utils.cloud_tasks'].get_sync_tasks_max_attempts = MagicMock(return_value=5)
         fakes['utils.cloud_tasks'].is_cloud_tasks_dispatch_enabled = MagicMock(return_value=False)
@@ -1524,6 +1527,7 @@ class TestVoiceMessageRuntimeErrorHandling:
     def isolated_imports(cls):
         fakes = {name: ModuleType(name) for name in _CHAT_STUB_MODULES}
         fakes['utils.chat'] = None
+        fakes['utils.agent_handoff'] = MagicMock()
         fakes['deepgram'].DeepgramClient = MagicMock()
         fakes['deepgram'].DeepgramClientOptions = MagicMock()
         fakes['utils.other.endpoints'].timeit = lambda f: f
@@ -1552,10 +1556,10 @@ class TestVoiceMessageRuntimeErrorHandling:
         fakes['utils.notifications'].send_notification_async = AsyncMock()
         fakes['utils.notifications'].send_client_displayed_notification = MagicMock()
         fakes['utils.notifications'].send_client_displayed_notification_async = AsyncMock()
-        fakes['utils.retrieval.graph'].execute_graph_chat = MagicMock()
         fakes['utils.retrieval.graph'].execute_graph_chat_stream = MagicMock()
         fakes['utils.log_sanitizer'].sanitize = lambda v: v
         fakes['database.redis_db'].r = MagicMock()
+        fakes['database.redis_db'].get_async_redis_client = MagicMock()
         fakes['database.chat'].add_message = MagicMock()
         fakes['database.chat'].get_messages = MagicMock(return_value=[])
         fakes['database.chat'].get_chat_session = MagicMock(return_value=None)
@@ -1594,6 +1598,8 @@ class TestVoiceMessageRuntimeErrorHandling:
         fakes['utils.stt.vad'].VADProcessingError = type('VADProcessingError', (RuntimeError,), {})
         fakes['utils.stt.vad'].linear16_pcm_is_silent = MagicMock(return_value=False)
         fakes['utils.stt.vad'].vad_is_empty_strict = MagicMock(return_value=False)
+        fakes['utils.stt.vad'].linear16_speech_seconds = MagicMock(return_value=1.0)
+        fakes['utils.stt.vad'].strict_speech_seconds = MagicMock(return_value=1.0)
 
         # Usage tracker stub
         fakes['utils.llm.usage_tracker'].track_usage = MagicMock()
@@ -1605,7 +1611,6 @@ class TestVoiceMessageRuntimeErrorHandling:
             patch.setattr(firestore_client, '_firestore_client', MagicMock())
             chat = import_module('utils.chat')
             cls._transcribe_fn = staticmethod(chat.transcribe_voice_message_segment)
-            cls._process_fn = staticmethod(chat.process_voice_message_segment)
             cls._process_stream_fn = staticmethod(chat.process_voice_message_segment_stream)
             yield
 
@@ -1620,17 +1625,6 @@ class TestVoiceMessageRuntimeErrorHandling:
             with pytest.raises(TranscriptionFailure) as exc_info:
                 self._transcribe_fn('/tmp/test.wav', 'uid', language='en')
         assert exc_info.value.outcome == TranscriptionOutcome.UPSTREAM_ERROR
-
-    def test_process_voice_message_propagates_typed_failure(self):
-        """The chat-producing wrapper does not swallow provider failures."""
-        from utils.stt.outcomes import TranscriptionFailure
-
-        with patch(
-            'utils.chat.prerecorded',
-            side_effect=RuntimeError('Deepgram transcription failed after 2 attempts: timeout'),
-        ):
-            with pytest.raises(TranscriptionFailure):
-                self._process_fn('/tmp/test.wav', 'uid', language='en')
 
     def test_process_voice_message_stream_propagates_typed_failure(self):
         """The SSE utility propagates; the router converts this to a typed error frame."""

@@ -1,0 +1,27 @@
+{
+  "cases": [
+    {
+      "id": "wave-preferences-delete-app",
+      "sha256": "8696320f85ae8ed7e364ad65dd3d173f3ce0e3347ba70e159b97c26e041771ab"
+    },
+    {
+      "id": "wave-preferences-patch-assistant-settings",
+      "sha256": "d31010aec152ec829a9735aff00fbe8dbda006f47dce96638ab090e011ec556b"
+    },
+    {
+      "id": "wave-preferences-patch-transcription-preferences",
+      "sha256": "77031ab8c02568f544b72e351cea025dcaa680ffac6b82c3fab79f25e9cdb8f5"
+    }
+  ],
+  "python": {
+    "commit": "a27b176a4c5ddafddbb0b1fad3e4fe752139f668",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/redis_db.py": "91ae5cb28c4ea3d91ef76e32ff8963bb1d7c8227c44040371ce6959b02c1c4f4",
+    "backend/database/users.py": "95cab966903b7e264640227aadd7447711b4fb10defdea87ce3553dc948258b4",
+    "backend/routers/users.py": "142017b70e77bdd12ac30d890e52535f4baa5259db03f366efab0c2b6101ba7e"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave-preferences"
+}

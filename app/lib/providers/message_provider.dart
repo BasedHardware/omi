@@ -28,8 +28,10 @@ import 'package:omi/backend/http/api/messages.dart';
 import 'package:omi/backend/http/api/users.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/http/streaming_error.dart';
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/services/agent_connect/lead_agent_state.dart';
 import 'package:omi/services/app_review_service.dart';
+import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/chat_video_sampler.dart';
 import 'package:omi/services/voice_playback/chat_reply_read_aloud.dart';
 import 'package:omi/services/voice_playback/omi_voice_playback_service.dart';
@@ -40,6 +42,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/gen/apps_wire.g.dart' as wire;
 import 'package:omi/backend/schema/message.dart';
 import 'package:omi/providers/app_provider.dart';
+import 'package:omi/providers/agent_handoff_state.dart';
 import 'package:omi/providers/chat_history_state.dart';
 import 'package:omi/backend/http/api/chat_sessions.dart';
 import 'package:omi/app_globals.dart';
@@ -90,7 +93,7 @@ class _FailedReply {
   bool get canRetry => text != null;
 }
 
-class MessageProvider extends ChangeNotifier with ChatHistoryState {
+class MessageProvider extends ChangeNotifier with ChatHistoryState, AgentHandoffState {
   MessageProvider({
     ChatFilesUploader? filesUploader,
     ChatSessionsApi? sessionsApi,
@@ -104,6 +107,10 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
         _voiceAudioFileSaver = voiceAudioFileSaver ?? FileUtils.saveAudioBytesToTempFile,
         _voiceReplyTimeout = voiceReplyTimeout,
         _readAloud = readAloud ?? ChatReplyReadAloud.instance;
+
+  /// A sheet owns its transcript, uploads and reply lifecycle. It deliberately
+  /// has no AppProvider: a Home app selection must never supersede this id.
+  MessageProvider forConversation(String sessionId) => _ConversationMessages(this, sessionId);
 
   @override
   final ChatSessionsApi chatSessionsApi;
@@ -558,6 +565,8 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
     _chatAtCap = null;
     _chatQuotaExceeded = false;
     _readAloud.revoke();
+    forgetSelectedSession();
+    _failedReplies.clear();
     messages = [];
     chatApps = [];
     selectedFiles = [];
@@ -722,6 +731,7 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
     _readAloud.newQuery();
     final readAloudGeneration = _readAloud.generation;
     var readAloudDelivered = false;
+    final owner = SharedPreferencesUtil().uid;
     var currentAppId = appProvider?.selectedChatAppId;
     if (currentAppId == 'no_selected') {
       currentAppId = null;
@@ -763,6 +773,13 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
     // selected app's persona even when one is picked. Reporting it as persona
     // chat would overcount; only the typed path honors the selection today.
     const bool isPersonaChat = false;
+
+    // The question is sent only for the account that asked it.
+    if (SharedPreferencesUtil().uid != owner || (AuthService.instance.signingUid ?? owner) != owner) {
+      _voiceSendInFlight = false;
+      chatAttempt.complete(ProductOutcome.cancelled);
+      return const VoiceQuestionResult.failed(VoiceQuestionFailure.unavailable);
+    }
 
     PlatformManager.instance.analytics.chatVoiceInputUsed(chatTargetId: chatTargetId, isPersonaChat: isPersonaChat);
 
@@ -864,8 +881,15 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
         }
 
         if (chunk.type == MessageChunkType.routedToAgent) {
-          // The agent replies in its own chat: take back the row held for Omi's answer.
-          voiceMessages.remove(message);
+          // The agent replies in its own chat. The row held for Omi's answer becomes Omi's line about it.
+          final line = chunk.message;
+          if (line != null && !voiceMessages.any((shown) => shown.id == line.id)) {
+            voiceMessages[aiIndex] = line;
+          } else {
+            voiceMessages.remove(message);
+          }
+          recordDelivery(chunk.messageId, chunk.delivery);
+          if (line == null) followHandoff(chunk.messageId);
           stopPlayback(VoiceReplyPlaybackInterruptSource.none);
           // Complete it here: no answer will ever be laid out to do so.
           chatAttemptCompleted = true;
@@ -1207,6 +1231,12 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
     return false;
   }
 
+  /// Greets in a chat that has no messages. A history that could not be read is not an empty one:
+  /// the server would add the greeting to a conversation that is already there.
+  Future<void> greetIfEmpty(App? app) async {
+    if (messages.isEmpty && historyProblem == null) await sendInitialAppMessage(app);
+  }
+
   Future sendInitialAppMessage(App? app) async {
     setSendingMessage(true);
     try {
@@ -1233,5 +1263,50 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
     }
     _chatTelemetryAttempts.clear();
     super.dispose();
+  }
+}
+
+class _ConversationMessages extends MessageProvider {
+  _ConversationMessages(MessageProvider home, String sessionId)
+      : super(sessionsApi: _ConversationHistory(home.chatSessionsApi), filesUploader: home._filesUploader) {
+    chatSessionId = sessionId;
+    replyStreamOverride = home.replyStreamOverride;
+    applyChatAtCap(home.chatAtCap);
+  }
+
+  // A conversation already has a title and never goes in the Home session list.
+  @override
+  void nameChatSession() {}
+
+  bool _closed = false;
+
+  @override
+  void notifyListeners() {
+    // Uploads and the stream's finally block can finish after the sheet closes.
+    if (!_closed) super.notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _closed = true;
+    unawaited(stopReply());
+    super.dispose();
+  }
+}
+
+/// ChatHistoryState recovers thrown reads from the unkeyed Home cache. Keep
+/// exceptional reads on its explicit-session failure path instead.
+class _ConversationHistory extends ChatSessionsApi {
+  _ConversationHistory(this.api);
+  final ChatSessionsApi api;
+
+  @override
+  Future<ApiResult<List<ServerMessage>>> messages(String id, {int offset = 0, int limit = 100}) async {
+    try {
+      return await api.messages(id, offset: offset, limit: limit);
+    } catch (error) {
+      Logger.debug('Conversation history unavailable: ${error.runtimeType}');
+      return const ApiFailure(ApiProblem(ApiProblemKind.decode));
+    }
   }
 }

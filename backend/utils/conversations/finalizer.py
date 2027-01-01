@@ -16,7 +16,6 @@ from fastapi import HTTPException
 from config import historical_tier, listen_reconnect
 from utils.llm import structure_flex
 from config.batch_pipeline import RecordOwnerContention
-from config.capture_retention import RETAINED_AT
 from config.merge_before_processing import enabled as merge_before_processing_enabled
 from utils.llm.background_flex import MEMORY_FEATURES, background_flex
 from utils.enrichment.admission import ConversationAbsorbed
@@ -24,16 +23,19 @@ from config.server_batch import owned as server_batch_owned
 from config.server_batch import has_audio as server_batch_has_audio
 from config.server_batch import has_retained_audio as server_batch_has_retained_audio
 from config.server_batch import live_audio_uncommitted as server_batch_live_audio_uncommitted
+from config.server_batch import no_live_audio_evidence
 from config.server_batch import proven_empty as server_batch_proven_empty
 from config.rollout_cohorts import warm_rollout_cohorts
 
+from utils.conversations import recording_state
 from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL
 from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_finalization
 from utils.sync.processing_hold import ProcessingDeferred
 from database.firestore_workload import Workload, firestore_workload
 from database import conversations as conversations_db
 from database import conversation_tombstones
-from database import finalization_tasks
+from database import finalization_tasks, server_batch_audio
+from database.conversation_effect_fence import ConversationEffectFenced, UndeletedConversation
 from database.conversation_finalization_values import parse_timestamp
 from database import conversation_finalization_jobs as finalization_jobs_db
 from database.firestore_read_metrics import FirestoreReadSite
@@ -164,23 +166,9 @@ def _go_holds_only_audio(row: dict[str, Any]) -> bool:
     """
     return bool(
         row.get(GO_SESSION_BINDING)
-        and server_batch_owned(row)
         and listen_reconnect.producer(row)
-        and row.get('status') in {'processing', 'completed'}
         and row.get('record_audio_closed') is True
-        and not row.get('server_batch_audio_received')
-        and not server_batch_has_retained_audio(row)
-        and RETAINED_AT not in row
-        and not any(
-            row.get(key)
-            for key in (
-                'record_upload_revision',  # Opening an upload session alone can advance it.
-                'record_wal_handoff_present',
-                'record_upload_failed',
-                'record_upload_sessions',
-                'record_audio_partial',
-            )
-        )
+        and no_live_audio_evidence(row)
     )
 
 
@@ -192,6 +180,11 @@ def _record_registration_required(row: dict[str, Any]) -> bool:
         and not row.get('discarded')
         and not server_batch_proven_empty(row)
         and not _go_holds_only_audio(row)
+        and not (
+            isinstance(row.get('live_archive_repair'), dict)
+            and row['live_archive_repair'].get('state') == 'completed'
+            and row.get('has_content') is True
+        )
     )
 
 
@@ -256,34 +249,50 @@ async def _registration_window(
 ) -> Literal['ready', 'wait', 'expired']:
     """Wait before processing words. Audio-only captures keep their separate recovery path."""
 
-    async def wait_over():
-        return _live_wait_over(await run_blocking(db_executor, finalization_jobs_db.get_finalization_job, job_id))
-
-    if (
-        not row.get('record_audio_closed')
-        and row.get('transcript_segments')
-        and _record_registration_required(row)
-        and not _record_registration_required({**row, 'record_audio_closed': True})
-    ):
-        # Only the close is missing. The listen session writes it about a second after it asks for this finish.
-        return 'ready' if await wait_over() else 'wait'
     if not (
         _record_registration_required(row)
         and server_batch_owned(row)
-        and row.get('server_batch_audio_received') is True
-        and not server_batch_has_retained_audio(row)
-        and (not row.get('server_batch_audio_closed') or row.get('transcript_segments'))
         and row.get('private_cloud_sync_enabled')
         and not row.get('deleted')
         and not row.get('is_locked')
     ):
         return 'ready'
-    if not await wait_over():
-        return 'wait'
-    from database.server_batch_audio import close_missing_window
 
-    if not await run_blocking(db_executor, close_missing_window, uid, conversation_id, job_id, generation, epoch):
+    go_session_id = None
+    if row.get('server_batch_audio_received') is True:
+        if server_batch_has_retained_audio(row) or (
+            row.get('server_batch_audio_closed') and not row.get('transcript_segments')
+        ):
+            return 'ready'
+    elif row.get('transcript_segments') and row.get(GO_SESSION_BINDING) and no_live_audio_evidence(row):
+        # The normal close may still arrive. Without a reconnect producer even
+        # a closed recording needs the archive fence before we can skip registration.
+        go_session_id = row[GO_SESSION_BINDING]
+    else:
+        return 'ready'
+
+    if not _live_wait_over(await run_blocking(db_executor, finalization_jobs_db.get_finalization_job, job_id)):
         return 'wait'
+    if not await run_blocking(
+        db_executor,
+        server_batch_audio.close_missing_window,
+        uid,
+        conversation_id,
+        job_id,
+        generation,
+        epoch,
+        go_session_id=go_session_id,
+    ):
+        return 'wait'
+    if go_session_id:
+        record_fallback(
+            component='conversation_finalization',
+            from_mode='none',
+            to_mode='none',
+            reason='timeout',
+            outcome='recovered',
+            log=logger,
+        )
     RECORD_LIVE_AUDIO_MISSING.inc()
     logger.warning('event=server_batch_finalization outcome=missing_first_window')
     return 'expired'
@@ -355,6 +364,10 @@ async def finalize_persisted_conversation(
             conversation_data,
             conversation,
         )
+
+
+def _extract_memories_until_deleted(uid: str, conversation, conversation_id: str) -> None:
+    extract_memories(uid, conversation, effect_source=UndeletedConversation(conversation_id))
 
 
 async def _finalize_admitted_conversation(
@@ -764,30 +777,10 @@ async def _finalize_admitted_conversation(
         # receipt, keyframes, and arrival intent are not derived intelligence
         # (§1.7) and must still run so a free-tier desktop meeting wakes Chat.
         skip_derived_effects = (
-            bool(conversation_data.get('recording'))
+            bool(conversation_data.get('recording') or conversation_data.get('v3_quiet_repair'))
             or derived_disposition[0] == DerivedEffectsDisposition.TERMINAL_NO_DERIVED_EFFECTS
         )
         stage = 'derived_effects'
-        from utils.conversations.demand_processing import lazy_enrichment_enabled
-
-        # Keep this job on the eager path even after capture commits and a
-        # downstream failure forces another replay under a different rollout.
-        owns_capture = (
-            conversation_data.get(finalization_tasks.PENDING_JOB) == finalization_job_id
-            or conversation_data.get(finalization_tasks.CAPTURE_OWNER) == finalization_job_id
-            or getattr(conversation, '_pending_task_capture', None) == finalization_job_id
-        )
-        lazy_effects = (
-            not owns_capture
-            and lazy_enrichment_enabled(uid)
-            and not skip_derived_effects
-            and not conversation.discarded
-            and not is_server_minimum(conversation)
-        )
-        if lazy_effects:
-            from utils.sync.reprocess import mark_effects
-
-            await run_blocking(db_executor, mark_effects, uid, conversation_id, resolved_language)
         # Index enriched notes behind the winning claim, independently of apps.
         # Await fail-soft so worker exit cannot strand an embedding request.
         try:
@@ -808,7 +801,7 @@ async def _finalize_admitted_conversation(
                     'smart_merge'
                 ) != conversation_data.get('smart_merge'):
                     OMI_CONVERSATION_SUMMARY_VECTOR_UPSERTS_TOTAL.labels(outcome='skipped_stale').inc()
-                elif not lazy_effects:
+                else:
                     await run_blocking(lifecycle_executor(uid), _save_summary_vector_fail_soft, uid, latest)
         except Exception as error:
             OMI_CONVERSATION_SUMMARY_VECTOR_UPSERTS_TOTAL.labels(outcome='error').inc()
@@ -834,7 +827,7 @@ async def _finalize_admitted_conversation(
                 after_deadline=True,
             ):
                 await run_blocking(lifecycle_executor(uid), derived_effects[0])
-        elif not lazy_effects and not getattr(conversation, 'discarded', False):
+        elif not getattr(conversation, 'discarded', False):
             # A finalization job owns a durable lease. Keep canonical memory
             # extraction inside that lease so a temporary fail-closed gate
             # leaves the job retryable instead of dropping the source.
@@ -844,7 +837,16 @@ async def _finalize_admitted_conversation(
                 features=MEMORY_FEATURES,
                 after_deadline=True,
             ):
-                await run_blocking(lifecycle_executor(uid), extract_memories, uid, conversation)
+                try:
+                    await run_blocking(
+                        lifecycle_executor(uid),
+                        _extract_memories_until_deleted,
+                        uid,
+                        conversation,
+                        conversation_id,
+                    )
+                except ConversationEffectFenced:
+                    return ConversationFinalizationDisposition.fenced  # Deleted: nothing is owed any more.
             if conversation_data.get(finalization_tasks.PENDING_JOB) == finalization_job_id:
                 stage = 'task_capture'
                 await run_blocking(
@@ -1038,7 +1040,7 @@ async def _load_admitted_conversation(
         logger.info('persisted conversation finalization fenced because row is missing')
         return ConversationFinalizationDisposition.fenced, None, None
 
-    if not python_owns_finalization(conversation_data):
+    if recording_state.owns_audio(conversation_data) or not python_owns_finalization(conversation_data):
         return ConversationFinalizationDisposition.fenced, None, None
 
     if trigger is ProcessingTrigger.SILENT_BACKFILL and conversation_data.get('record_lane_owner'):

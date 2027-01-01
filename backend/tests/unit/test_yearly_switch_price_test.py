@@ -59,6 +59,13 @@ def test_an_enrolled_reader_keeps_their_arm():
     assert all(pt.arm(f'u{i}', resolve=resolve) == pt.arm_for(f'u{i}') for i in range(50))
 
 
+def test_a_closed_tests_winner_goes_to_every_enrolled_reader():
+    won = _resolver({pt.TEST_FLAG_KEY: omi_flags.Resolved(True, variant=pt.FIRST_YEAR)})
+    assert {pt.arm(f'u{i}', resolve=won) for i in range(50)} == {pt.FIRST_YEAR}
+    typo = _resolver({pt.TEST_FLAG_KEY: omi_flags.Resolved(True, variant='first_year')})
+    assert all(pt.arm(f'u{i}', resolve=typo) == pt.arm_for(f'u{i}') for i in range(50))
+
+
 def test_a_reader_another_listed_experiment_enrolls_is_left_out():
     rule = omi_flags.Resolved(True, payload='{"exclusive_with": ["cancel-flow-offer"]}')
     assert pt.arm('u1', resolve=_resolver({pt.TEST_FLAG_KEY: rule, 'cancel-flow-offer': ON})) is None

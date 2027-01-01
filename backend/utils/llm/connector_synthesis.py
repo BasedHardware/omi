@@ -14,7 +14,12 @@ from pydantic import BaseModel, Field
 from utils.llm.temporal import current_date_for_uid
 from utils.llm.usage_tracker import Features, track_usage
 from .clients import get_llm
-from .gateway_error_contract import is_byok_quota_error, is_byok_rate_limit_gateway_error
+from .gateway_error_contract import (
+    BYOK_QUOTA_ERROR_DETAIL,
+    BYOK_RATE_LIMIT_ERROR_DETAIL,
+    BYOK_ROUTE_UNAVAILABLE_ERROR_DETAIL,
+    classify_byok_provider_failure,
+)
 import logging
 
 logger = logging.getLogger(__name__)
@@ -24,6 +29,17 @@ ConnectorSource = Literal['calendar', 'gmail', 'notes']
 MAX_ITEMS = 200
 MAX_ITEM_CHARS = 1_000
 MAX_EXISTING = 200
+MAX_EXISTING_CHARS = 4_000
+
+_BYOK_DETAILS = {
+    detail['code']: detail
+    for detail in (BYOK_QUOTA_ERROR_DETAIL, BYOK_RATE_LIMIT_ERROR_DETAIL, BYOK_ROUTE_UNAVAILABLE_ERROR_DETAIL)
+}
+
+
+def byok_error_detail(error: BaseException) -> dict[str, str] | None:
+    failure = classify_byok_provider_failure(error)
+    return _BYOK_DETAILS.get(failure.failure_class) if failure else None
 
 
 class SynthesizedTask(BaseModel):
@@ -113,7 +129,7 @@ def synthesize_connector_items(
     if not cleaned:
         return ConnectorSynthesis(memories=[], tasks=[], profile="")
 
-    existing = [m.strip() for m in (existing_memories or []) if m.strip()][:MAX_EXISTING]
+    existing = [m.strip()[:MAX_EXISTING_CHARS] for m in (existing_memories or []) if m.strip()][:MAX_EXISTING]
     existing_block = "\n".join(f"- {m}" for m in existing) if existing else "(none)"
 
     try:
@@ -136,7 +152,7 @@ def synthesize_connector_items(
             logger.error("Error parsing connector synthesis: source=%s error=%s", source, type(e).__name__)
             return None
     except Exception as e:
-        if is_byok_quota_error(e) or is_byok_rate_limit_gateway_error(e):
+        if byok_error_detail(e) is not None:
             raise
         logger.exception("Error synthesizing connector items for uid=%s source=%s", uid, source)
         return None

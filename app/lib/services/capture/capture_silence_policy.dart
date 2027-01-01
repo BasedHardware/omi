@@ -93,11 +93,14 @@ CaptureTransition _reduceDevicePause(CaptureCoordinatorState state, CaptureEnvir
   // An unowned pendant control only records suspended intent; the legacy
   // idle mute persists admission without opening any capture source.
   if (state.pendantSuspension != null) {
-    return CaptureTransition(state.copyWith(suspended: _withPendantWasPaused(state.suspended, true)), const []);
+    return CaptureTransition(state.copyWith(suspended: _withPendantWasPaused(state.suspended, true)),
+        const [RunStage(AskPendantMuteStage(true)), RunStage(DeliverPendantPauseStage())]);
   }
   if (state.phase == CapturePhase.idle && !state.callActive) {
     return CaptureTransition(state, [
-      if (state.connectedDevice != null) const RunStage(PersistDeviceMuteStage(true)),
+      state.connectedDevice != null
+          ? const RunStage(PersistDeviceMuteStage(true))
+          : const RunStage(AskPendantMuteStage(true)),
       const PolicyWrite(true),
       const RunStage(PauseDeviceTailStage()),
     ]);

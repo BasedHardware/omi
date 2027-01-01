@@ -217,13 +217,12 @@ func stringsOnly(v any) ([]string, bool) {
 	return out, ok
 }
 
+var rawKey = regexp.MustCompile("omi_(mcp|dev)_[0-9a-f]{32}")
+
 func keyFields(d Document) (Document, *apix.Error) {
 	name := strings.TrimSpace(str(d["name"]))
 	if name == "" {
 		return nil, Refuse(422, "Key name cannot be empty")
-	}
-	if regexp.MustCompile("omi_(mcp|dev)_[0-9a-f]{32}").MatchString(name) {
-		return nil, Refuse(422, "API key name must not contain a raw API key")
 	}
 	scopes := strings.Fields("conversations:read memories:read action_items:read goals:read")
 	if d["scopes"] != nil {
@@ -239,6 +238,9 @@ func keyFields(d Document) (Document, *apix.Error) {
 			}
 		}
 		scopes = slices.DeleteFunc(allowed, func(k string) bool { return !slices.Contains(scopes, k) })
+	}
+	if rawKey.MatchString(name) {
+		return nil, Refuse(422, "API key name must not contain a raw API key")
 	}
 	return Document{"name": name, "scopes": scopes}, nil
 }
@@ -270,4 +272,92 @@ func parseDate(raw string) (time.Time, error) {
 		}
 	}
 	return time.Parse(time.DateOnly, raw)
+}
+
+func creationFields(d Document, mcp bool, defaults, supported []string) (Document, *apix.Error) {
+	var issues []apix.Issue
+	if name, ok := d["name"]; !ok {
+		issues = append(issues, apix.Issue{Type: "missing", Loc: []any{"body", "name"}, Msg: "Field required", Input: d})
+	} else if _, valid := name.(string); !valid {
+		issues = append(issues, apix.Issue{Type: "string_type", Loc: []any{"body", "name"}, Msg: "Input should be a valid string", Input: name})
+	}
+	if d["scopes"] != nil {
+		list, ok := d["scopes"].([]any)
+		if !ok {
+			issues = append(issues, apix.Issue{Type: "list_type", Loc: []any{"body", "scopes"}, Msg: "Input should be a valid list", Input: d["scopes"]})
+		}
+		for i, v := range list {
+			if _, valid := v.(string); !valid {
+				issues = append(issues, apix.Issue{Type: "string_type", Loc: []any{"body", "scopes", i}, Msg: "Input should be a valid string", Input: v})
+			}
+		}
+	}
+	var ttl int64
+	if mcp && d["unclaimed_ttl_seconds"] != nil {
+		var issue *apix.Issue
+		ttl, issue = keyTTL(d["unclaimed_ttl_seconds"])
+		if issue != nil {
+			issues = append(issues, *issue)
+		}
+	}
+	if len(issues) > 0 {
+		return nil, apix.Invalid(issues...)
+	}
+	if !mcp {
+		return keyFields(d)
+	}
+	return mcpFields(d, defaults, supported, ttl)
+}
+
+func keyTTL(v any) (int64, *apix.Issue) {
+	issue := &apix.Issue{Type: "int_type", Loc: []any{"body", "unclaimed_ttl_seconds"}, Msg: "Input should be a valid integer", Input: v}
+	switch n := v.(type) {
+	case bool:
+		if n {
+			return 1, nil
+		}
+		return 0, nil
+	case json.Number:
+		f, err := n.Float64()
+		if err == nil && math.Trunc(f) == f {
+			return int64(f), nil
+		}
+		issue.Type, issue.Msg = "int_from_float", "Input should be a valid integer, got a number with a fractional part"
+	case string:
+		i, err := strconv.ParseInt(regexp.MustCompile(`[.]0+$`).ReplaceAllString(strings.TrimSpace(n), ""), 10, 64)
+		if err == nil {
+			return i, nil
+		}
+		issue.Type, issue.Msg = "int_parsing", "Input should be a valid integer, unable to parse string as an integer"
+	}
+	return 0, issue
+}
+
+func mcpFields(d Document, defaults, supported []string, ttl int64) (Document, *apix.Error) {
+	name := strings.TrimSpace(str(d["name"]))
+	if name == "" {
+		return nil, Refuse(422, "Key name cannot be empty")
+	}
+	fields := Document{"name": name}
+	scopes := slices.Clone(defaults)
+	if d["scopes"] != nil {
+		requested, _ := stringsOnly(d["scopes"])
+		scopes = slices.DeleteFunc(slices.Clone(supported), func(k string) bool { return !slices.Contains(requested, k) })
+		if len(requested) == 0 || slices.ContainsFunc(requested, func(k string) bool { return !slices.Contains(supported, k) }) {
+			return nil, Refuse(400, "Invalid scopes. Available: ['"+strings.Join(supported, "', '")+"']")
+		}
+		fields["explicit_scopes"] = true
+	}
+	if rawKey.MatchString(name) {
+		return nil, Refuse(422, "API key name must not contain a raw API key")
+	}
+	if d["unclaimed_ttl_seconds"] != nil {
+		if ttl < 300 || ttl > 86400 {
+			return nil, Refuse(422, "unclaimed_ttl_seconds must be between 300 and 86400")
+		}
+		fields["unclaimed_ttl_seconds"] = ttl
+	}
+	slices.Sort(scopes)
+	fields["scopes"] = scopes
+	return fields, nil
 }

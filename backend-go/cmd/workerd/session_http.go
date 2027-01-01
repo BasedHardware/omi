@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/recordaudio"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
@@ -27,15 +28,21 @@ const (
 	sessionStatusPath    = "/internal/batch/session-status/"
 	sessionPaidRelease   = "/internal/batch/session-paid-release"
 	sessionUsagePath     = "/internal/batch/session-usage"
+	sessionWaitingPath   = "/internal/batch/session-waiting"
 	sessionUploadLimit   = 160 << 20
 )
 
 type sessionHTTP struct {
-	journalBucket  string
+	retryEnabled   bool
+	retrySeconds   float64
+	retryWriter    sessionstore.RetryWriter
+	recordingSeal  bool
 	intake         session.Intake
 	store          *sessionstore.Store
 	queue          *queue.Store
 	secret         []byte
+	saverKey       []byte
+	pullAudio      bool
 	clock          session.Clock
 	vendor         map[session.Route]sessionVendor
 	observeIntake  func(outcome string)
@@ -51,6 +58,10 @@ type sessionHTTP struct {
 	byok bool
 	// nativeRecord admits the native_record and wal kinds (GO_BATCH_SESSION_NATIVE_RECORD).
 	nativeRecord bool
+	walkRecord   recordaudio.Walk
+	recordSlots  chan struct{}
+	// cohere is nil until its migration is installed.
+	cohere *cohereLane
 }
 
 // sessionOwnerProof is the signed edge claim. Funding is only present on an
@@ -88,9 +99,7 @@ func (s sessionHTTP) owner(r *http.Request) sessionOwnerProof {
 	if err != nil {
 		return sessionOwnerProof{}
 	}
-	expected := hmac.New(sha256.New, s.secret)
-	expected.Write([]byte(r.Method + "\n" + r.URL.Path + "\n" + encoded))
-	if !hmac.Equal(proof, expected.Sum(nil)) {
+	if !signedSessionRequest(r, encoded, proof, s.secret) && !s.audioOwner(r, encoded, proof) {
 		return sessionOwnerProof{}
 	}
 	uid, err := base64.RawURLEncoding.DecodeString(subject)
@@ -108,23 +117,32 @@ func (s sessionHTTP) owner(r *http.Request) sessionOwnerProof {
 }
 
 // mount registers every route that takes the session owner proof.
-func (s sessionHTTP) mount(mux *http.ServeMux) {
+func (s sessionHTTP) mount(mux interface{ Handle(string, http.Handler) }) {
+	mux.Handle("POST "+sessionAudioClaimPath, http.HandlerFunc(s.claimAudio))
+	mux.Handle("POST /internal/batch/recording-offer", s.auth(s.recordingOffer))
 	mux.Handle("POST "+sessionAdmissionPath, s.authFunded(s.admit))
 	mux.Handle("POST /internal/batch/session-receipt", s.auth(s.receipt))
 	mux.Handle("POST /internal/batch/session-seal", s.auth(s.seal))
 	mux.Handle("GET /internal/batch/session-backfill/{content}", s.auth(s.backfill))
 	mux.Handle("GET "+sessionStatusPath+"{handle}", s.auth(s.status))
+	mux.Handle("POST "+summaryDeliveryPath, s.auth(s.summaryDelivery))
 	mux.Handle("POST "+sessionPaidRelease, s.authFunded(s.paidRelease))
 	mux.Handle("POST "+sessionAudioPath, s.auth(s.audio))
 	mux.Handle("POST "+sessionAudioSavedPath, s.auth(s.audioSaved))
 	mux.Handle("POST "+sessionAudioOwnedPath, s.auth(s.audioOwned))
+	s.mountRetry(mux)
+	mux.Handle("POST "+sessionPiecesPath, s.auth(s.pieces))
+	mux.Handle("POST "+sessionEvidencePath, s.auth(s.evidence))
 	mux.Handle("GET "+sessionUsagePath, s.auth(s.usage))
+	mux.Handle("GET "+sessionWaitingPath, s.auth(s.waiting))
+	mux.Handle("POST "+sessionRepeatsPath, s.auth(s.repeats))
 	// An ordinary session-ready response does not prove Record admission is enabled.
 	mux.Handle("GET /internal/batch/session-native-ready", s.auth(func(w http.ResponseWriter, _ *http.Request, _ string) {
 		writeBatchCompute(w, http.StatusOK, map[string]any{
 			"version":               1,
 			"native_record":         s.nativeRecord,
 			"declared_server_batch": s.nativeRecord,
+			"retained_record":       s.nativeRecord && s.walkRecord != nil,
 		})
 	}))
 	mux.Handle("GET /internal/batch/session-ready", s.auth(func(w http.ResponseWriter, _ *http.Request, _ string) {
@@ -186,8 +204,12 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof session
 		s.rejectSession(w, r, http.StatusUnprocessableEntity, "wire", "")
 		return
 	}
-	if wire.Version != 1 || len(wire.Chunks) == 0 || len(wire.Chunks) > 128 || len(wire.Keys) > 128 || wire.Files < 1 ||
-		(wire.Lane != "fresh" && wire.Lane != "backfill") || !s.validBackfill(wire) {
+	if wire.Source != nil {
+		s.admitSource(w, r, proof, wire)
+		return
+	}
+	if wire.Version != 1 || !wire.validRepeat() || len(wire.Chunks) > 128 || len(wire.Keys) > 128 || wire.Files < 1 ||
+		(wire.Lane != "fresh" && wire.Lane != "backfill") || len(wire.Chunks) > 0 && !s.validBackfill(wire) {
 		s.rejectSession(w, r, http.StatusUnprocessableEntity, "envelope", "")
 		return
 	}
@@ -202,7 +224,7 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof session
 	}
 	details.AcceptBy = proof.expires
 	details.Allowance = proof.allowance
-	input, spans, reason, detail := s.admissionChunks(uid, details.Kind, wire.Chunks, proof.funding)
+	input, spans, reason, detail := s.admissionChunks(r.Context(), uid, details.Kind, wire.Chunks, proof.funding)
 	if reason != "" {
 		s.rejectSession(w, r, http.StatusUnprocessableEntity, reason, detail)
 		return
@@ -257,17 +279,6 @@ func admissionFailure(err error) (int, string) {
 	}
 }
 
-// admissionLimit bounds acceptance by the proof, not only the request's start:
-// a body that arrives after the proof expires is refused, and admission stops by then.
-func (s sessionHTTP) admissionLimit(proof sessionOwnerProof) (time.Duration, bool) {
-	limit := 25 * time.Second
-	if proof.expires.IsZero() {
-		return limit, true
-	}
-	remaining := proof.expires.Sub(s.clock.Now())
-	return min(limit, remaining), remaining > 0
-}
-
 func (s sessionHTTP) recordCustody(kind session.Kind, err error) {
 	if s.observeCustody == nil || kind != session.ExternalUpload {
 		return
@@ -299,7 +310,7 @@ func (s sessionHTTP) recordIntake(err error) {
 // admissionChunks stamps every chunk with the proof's funding. Funding in the
 // unsigned body is refused, so a caller cannot widen an exemption it was not
 // signed for. A retry of an admitted chunk keeps its first funding decision.
-func (s sessionHTTP) admissionChunks(uid string, kind session.Kind, chunks []sessionAudioWire, funding session.Funding) ([]session.Audio, []sessionprivacy.Capture, string, string) {
+func (s sessionHTTP) admissionChunks(ctx context.Context, uid string, kind session.Kind, chunks []sessionAudioWire, funding session.Funding) ([]session.Audio, []sessionprivacy.Capture, string, string) {
 	input := make([]session.Audio, len(chunks))
 	spans := make([]sessionprivacy.Capture, len(chunks))
 	for i, c := range chunks {
@@ -322,11 +333,10 @@ func (s sessionHTTP) admissionChunks(uid string, kind session.Kind, chunks []ses
 		}
 		c.Meta.Funding = funding
 		if c.Route != session.GPU {
-			measured, vadErr := session.SpeechLength(c.Meta.VendorSpans, duration)
-			if vadErr != nil || !c.Meta.VendorSkip && measured <= 0 {
+			var measured bool
+			if silent, measured = s.vendorChunk(ctx, uid, kind, &c, duration); !measured {
 				return nil, nil, "vendor_spans", ""
 			}
-			silent = c.Meta.VendorSkip
 		}
 		meta, err := json.Marshal(c.Meta)
 		if err != nil {

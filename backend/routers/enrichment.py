@@ -14,6 +14,7 @@ import os
 import re
 import threading
 import time
+from functools import partial
 
 from fastapi import APIRouter, Depends, Request
 from prometheus_client import Counter
@@ -28,7 +29,7 @@ from config.batch_pipeline_vendor_failover import held_redrive_enabled
 from database import outbox_firestore
 from database.firestore_transaction_retry import transaction_retry_deadline_scope
 from database.outbox_firestore import provider_stt_outbox
-from utils.enrichment import fresh_demotion
+from utils.enrichment import fresh_demotion, tail_repair
 from utils.db_preflight import DbPreflightExpired, db_preflight_budget
 from utils.executors import db_executor, postprocess_executor, run_blocking
 from utils.observability import enrichment_route, recovery
@@ -147,11 +148,16 @@ def _go_session_audio(payload: object) -> tuple[str, str] | None:
     return uid, session
 
 
-async def _save_go_session_audio(uid: str, session: str) -> JSONResponse:
+# A playback list that still cannot be written on this retry is given up and counted, not asked for again for ever.
+LAST_AUDIO_RETRY = 9
+
+
+async def _save_go_session_audio(uid: str, session: str, retry_count: int) -> JSONResponse:
     from utils.batch_pipeline import go_session_audio
 
     try:
-        await run_blocking(postprocess_executor, go_session_audio.save, uid, session)
+        last_try = retry_count >= LAST_AUDIO_RETRY
+        await run_blocking(postprocess_executor, partial(go_session_audio.save, uid, session, last_try=last_try))
     except Exception as error:
         if not go_session_audio.transient(error):
             raise
@@ -160,20 +166,20 @@ async def _save_go_session_audio(uid: str, session: str) -> JSONResponse:
 
 
 @router.post('/v2/enrichment/run', include_in_schema=False)
-async def run_enrichment_task(request: Request, _retry_count: int = Depends(verify_enrichment_task)):
+async def run_enrichment_task(request: Request, retry_count: int = Depends(verify_enrichment_task)):
     with enrichment_route.attempt() as observation:
-        return await _run_enrichment(request, observation)
+        return await _run_enrichment(request, observation, retry_count)
 
 
-async def _run_enrichment(request, observation):
+async def _run_enrichment(request, observation, retry_count=0):
     try:
         payload = await request.json()
     except ValueError:
         payload = None
     if (owned := _go_session_audio(payload)) is not None:
         observation.path = 'go_session_audio'
-        return await _save_go_session_audio(*owned)
-    if isinstance(payload, dict) and payload.get('kind') == 'v3_wake':
+        return await _save_go_session_audio(*owned, retry_count)
+    if isinstance(payload, dict) and payload.get('kind') in ('v3_wake', 'v3_chase'):
         return await _wake_v3(payload)
     task = _task(payload)
     if payload is None or task is None:
@@ -210,6 +216,10 @@ async def _wake_v3(payload: dict) -> JSONResponse:
         return JSONResponse(status_code=400, content={'status': 'invalid_enrichment_task'})
     if not reprocess.owns_runtime():
         return JSONResponse(status_code=200, content={'status': 'foreign_runtime'})
+    if payload.get('kind') == 'v3_chase':
+        from routers.conversations_v3_tasks import chase_recording
+
+        return await chase_recording(uid, conversation_id)
     recording = {'id': conversation_id, 'recording': True}
     await run_blocking(db_executor, triggers.committed_sync_assignment, uid, recording)
     # A v3 upload gets no summary delivery, where every other Go upload settles its owner's usage.
@@ -296,6 +306,10 @@ def maintain(now: float) -> dict[str, int]:
         logger.warning(
             'event=owner_identity_availability outcome=refresh_unavailable exception_type=%s', type(error).__name__
         )
+    try:
+        tail_repair.sweep(now=now)
+    except Exception as error:
+        logger.error('event=live_tail_repair outcome=sweep_failed exception_type=%s', type(error).__name__)
     try:
         swept = outbox_firestore.ENRICHMENT_OUTBOX.sweep(now=now)
         rewoken, discarded, errors = swept.rewoken, swept.discarded, swept.errors

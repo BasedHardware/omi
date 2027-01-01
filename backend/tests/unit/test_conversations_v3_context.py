@@ -212,6 +212,9 @@ def test_outline_title_read_is_owner_scoped_bounded_and_hides_capture_rows(monke
         )
     db.queue_results(docs)
     monkeypatch.setattr(sources.conversations, 'prepare_conversation_for_read', lambda row, *a, **k: row)
+    from database import conversation_markers
+
+    monkeypatch.setattr(conversation_markers, 'deleted_ids', lambda *a, **kw: set())
     rows = sources.earlier_titles(
         'u',
         AT - timedelta(hours=1),

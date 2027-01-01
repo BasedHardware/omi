@@ -22,6 +22,8 @@ type policy struct {
 	job                    bool
 	native                 string
 	skipStartup            string
+	// inherited is the metric prefix of the Python service this binary replaces. Its alerts read those names.
+	inherited string
 }
 
 var policies = map[string]policy{
@@ -31,7 +33,7 @@ var policies = map[string]policy{
 	"jobd":         {args: []string{"serve"}},
 	"apiddiff":     {configExits: []int{2}},
 	"batchreplayd": {configExits: []int{2}},
-	"pushd":        {skipStartup: "empty environment and --help both start the shadow server"},
+	"pushd":        {skipStartup: "empty environment and --help both start the shadow server", inherited: "pusher_"},
 }
 
 type check struct {

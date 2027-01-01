@@ -60,9 +60,20 @@ func readRoute[T any](p Ports, path string, policy routePolicy, decode func(apix
 	if len(policy.buckets) > 0 {
 		limit = policy.buckets[0]
 	}
+	var subject func(context.Context, apix.Call, apix.Input) (string, *apix.Error)
+	if p.shellRate {
+		limit.Subject = apix.SubjectAPIKey
+		policy.buckets = nil
+		subject = func(ctx context.Context, call apix.Call, in apix.Input) (string, *apix.Error) {
+			if _, refused := admit(ctx, call, p, policy, in); refused != nil {
+				return "", refused
+			}
+			return rateKey(call.Principal(), limit)
+		}
+	}
 	handler := apix.Typed(decode, read, func(out apix.Output) apix.Output { return out })
 	return apix.Route{
-		Method: "GET", Pattern: path,
+		Method: "GET", Pattern: path, APIKeySubject: subject,
 		Policy: apix.Policy{
 			Effect: policy.effect, Auth: []apix.AuthClass{policy.auth}, Deletion: apix.GateEnforced, Timeout: apix.TimeoutDefault,
 			RateLimit: limit, MaxBodyBytes: apix.BodyNone, Surface: policy.surface, DataDomain: policy.domain,
@@ -71,22 +82,15 @@ func readRoute[T any](p Ports, path string, policy routePolicy, decode func(apix
 			if path == userPath+"conversations/{conversation_id}" && in.Path("conversation_id") == "search" {
 				return apix.Output{}, &apix.Error{Status: 404, Reason: apix.ReasonNoRoute, Detail: "Not Found"}
 			}
-			headers, refused := admit(ctx, call, p, policy, in)
-			if refused != nil {
-				return apix.Output{}, withHeaders(refused, headers)
-			}
-			var names []string
-			if p.QueryNames != nil {
-				names = p.QueryNames(in)
-			} else {
-				var err error
-				names, err = in.QueryNames()
-				if err != nil {
-					// net/url drops malformed fields, which could hide a full-reader query.
-					return apix.Output{}, withHeaders(badRequest("Invalid query parameters"), headers)
+			headers := make(map[string]string)
+			if !p.shellRate {
+				var refused *apix.Error
+				headers, refused = admit(ctx, call, p, policy, in)
+				if refused != nil {
+					return apix.Output{}, withHeaders(refused, headers)
 				}
 			}
-			ignored, refused := checkQueryNames(path, names)
+			ignored, refused := validateQuery(p, path, in)
 			if refused != nil {
 				return apix.Output{}, withHeaders(refused, headers)
 			}
@@ -121,23 +125,44 @@ func noArgs[T any](read func(context.Context, apix.Call) (T, error)) func(contex
 	}
 }
 
+// Reads exposes only the calling credential and scoped, non-search user reads.
+func Reads(store interface {
+	Keys
+	Content
+}, fences Fences) apix.Unit {
+	p := Ports{Keys: store, Content: store, Fences: fences, shellRate: true}
+	return apix.Unit{Name: "developer-reads", Reasons: Reasons(), Routes: append([]apix.Route{callingKey(p)}, profileRoutes(p)...)}
+}
+
+func callingKey(p Ports) apix.Route {
+	return readRoute(p, "/v1/dev/key", keyPolicy(apix.DomainCredentials, "", bucket("key_read", 120)), empty, noArgs(p.Keys.CallingKey))
+}
+
 func credentialRoutes(p Ports) []apix.Route {
-	return []apix.Route{
-		readRoute(p, "/v1/dev/key", keyPolicy(apix.DomainCredentials, "", bucket("key_read", 120)), empty, noArgs(p.Keys.CallingKey)),
+	key := callingKey(p)
+	inventory := Inventory(p.Keys.ListKeys, []string{"memories.read", "conversations.read", "action_items.read", "goals.read"}, p.Fences)
+	return append([]apix.Route{key}, inventory.Routes...)
+}
+
+// Inventory declares only the Firebase-authenticated management reads.
+func Inventory(list func(context.Context, apix.Call, bool) ([]Document, error), defaults []string, fences Fences) apix.Unit {
+	p := Ports{Fences: fences}
+	routes := []apix.Route{
 		readRoute(p, "/v1/dev/keys", firebasePolicy(apix.SurfaceDeveloperAPI), empty,
 			func(ctx context.Context, call apix.Call, _ struct{}) (apix.Output, error) {
-				return fromRead(p.Keys.ListKeys(ctx, call, false))
+				return fromRead(list(ctx, call, false))
 			}),
 		readRoute(p, "/v1/mcp/keys", firebasePolicy(apix.SurfaceMCP), empty,
 			func(ctx context.Context, call apix.Call, _ struct{}) (apix.Output, error) {
-				return fromRead(p.Keys.ListKeys(ctx, call, true))
+				return fromRead(list(ctx, call, true))
 			}),
-		readRoute(p, "/v1/mcp/keys/scopes", firebasePolicy(apix.SurfaceMCP), empty,
+		readRoute(p, "/v1/mcp/keys/scopes", firebasePolicy(apix.SurfaceFirstPartyApp), empty,
 			func(context.Context, apix.Call, struct{}) (apix.Output, error) {
 				return apix.Output{Body: Document{
 					"client_ids": []string{}, "required_scopes": []string{},
-					"default_scopes": []string{"memories.read", "conversations.read", "action_items.read", "goals.read"},
+					"default_scopes": defaults,
 				}}, nil
 			}),
 	}
+	return apix.Unit{Name: "developer-keys", Reasons: Reasons(), Routes: routes}
 }

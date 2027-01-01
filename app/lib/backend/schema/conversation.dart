@@ -434,6 +434,12 @@ class ServerConversation {
   bool get isMergedDonor => syncMergedInto != null && syncMergedInto!.isNotEmpty;
   bool get isHiddenFromDefaultList => discarded || deleted || isMergedDonor;
   final bool isLocked;
+
+  /// Why the server answered this row as locked; null for the plan's recording limit.
+  final String? lockReason;
+
+  /// Hidden only because the free plan shows recent notes. Nothing waits to be processed.
+  bool get isOlderThanPlan => isLocked && lockReason == 'history';
   bool starred;
   String? folderId;
   ConversationVisibility visibility;
@@ -521,6 +527,7 @@ class ServerConversation {
     this.calendarEvent,
     this.status = ConversationStatus.completed,
     this.isLocked = false,
+    this.lockReason,
     this.starred = false,
     this.folderId,
     this.visibility = ConversationVisibility.private_,
@@ -588,6 +595,7 @@ class ServerConversation {
         calendarEvent: calendarEvent,
         status: status,
         isLocked: isLocked,
+        lockReason: lockReason,
         starred: starred,
         folderId: folderId,
         visibility: visibility,
@@ -647,6 +655,7 @@ class ServerConversation {
       transcriptSegmentsLoaded: json['transcript_segments'] is List,
       homeListTranscriptEvidence: HomeListTranscriptEvidence.fromJson(json['home_list_transcript_evidence']),
       homeStep: json['home_step'] is String ? json['home_step'] as String : null,
+      lockReason: json['lock_reason'] is String ? json['lock_reason'] as String : null,
       transcriptionWait: json['transcription_wait'] is String ? json['transcription_wait'] as String : null,
       transcriptionAdmission:
           json['transcription_admission'] is String ? json['transcription_admission'] as String : null,
@@ -671,6 +680,7 @@ class ServerConversation {
     Map<String, dynamic>? onDeviceProvenance,
     Map<String, dynamic>? clientProcessing,
     String? homeStep,
+    String? lockReason,
     String? transcriptionWait,
     String? transcriptionAdmission,
     ConversationV3Fields? v3,
@@ -712,6 +722,7 @@ class ServerConversation {
           ? ConversationStatus.values.asNameMap()[generated.status] ?? ConversationStatus.completed
           : ConversationStatus.completed,
       isLocked: generated.isLocked,
+      lockReason: lockReason,
       starred: generated.starred,
       folderId: generated.folderId,
       visibility: ConversationVisibility.fromString(generated.visibility),
@@ -762,6 +773,7 @@ class ServerConversation {
       'calendar_event': calendarEvent?.toJson(),
       'status': status.toString().split('.').last,
       'is_locked': isLocked,
+      if (lockReason != null) 'lock_reason': lockReason,
       'starred': starred,
       'folder_id': folderId,
       'visibility': visibility.value,
@@ -927,7 +939,27 @@ class ServerConversation {
   AudioFile? getPrimaryAudioFile() => audioFiles.isNotEmpty ? audioFiles.first : null;
 }
 
+bool _knownDisposition(String? value) =>
+    const {null, 'stored', 'covered', 'silence_proved', 'unproved'}.contains(value);
+
+// Only an absent field can identify a legacy server. Explicit null is not a receipt.
+Map<String, dynamic> normalizeAudioDisposition(Map<String, dynamic> json) =>
+    json.containsKey('audio_disposition') && json['audio_disposition'] == null
+        ? {...json, 'audio_disposition': 'unproved'}
+        : json;
+
 class SyncLocalFilesResponse {
+  final String? reasonCode;
+  bool get conversationDeleted => reasonCode == 'conversation_deleted';
+  final String? audioDisposition;
+  bool get audioProved => !conversationDeleted && audioDisposition == 'stored';
+  bool get hasConversations => [...newConversationIds, ...updatedConversationIds].any((id) => id.trim().isNotEmpty);
+  bool get canAcknowledge =>
+      !heldAudio &&
+      failedSegments == 0 &&
+      errors.isEmpty &&
+      (conversationDeleted || _knownDisposition(audioDisposition));
+
   final bool heldAudio;
   final List<wire.GeneratedFrameProcessingRange>? frameOutcomes;
   final bool speechDetectedNoText;
@@ -950,6 +982,8 @@ class SyncLocalFilesResponse {
   bool localUploadHeldOnly;
 
   SyncLocalFilesResponse({
+    this.reasonCode,
+    this.audioDisposition,
     this.heldAudio = false,
     this.frameOutcomes,
     this.speechDetectedNoText = false,
@@ -967,11 +1001,14 @@ class SyncLocalFilesResponse {
   bool get hasPartialFailure => failedSegments > 0;
 
   factory SyncLocalFilesResponse.fromJson(Map<String, dynamic> json) {
-    return SyncLocalFilesResponse.fromGenerated(wire.GeneratedSyncLocalFilesResultResponse.fromJson(json));
+    return SyncLocalFilesResponse.fromGenerated(
+        wire.GeneratedSyncLocalFilesResultResponse.fromJson(normalizeAudioDisposition(json)));
   }
 
   factory SyncLocalFilesResponse.fromGenerated(wire.GeneratedSyncLocalFilesResultResponse generated) {
     return SyncLocalFilesResponse(
+      reasonCode: generated.reasonCode,
+      audioDisposition: generated.audioDisposition,
       heldAudio: generated.heldAudio == true,
       frameOutcomes: generated.frameOutcomesV1,
       speechDetectedNoText: generated.speechDetectedNoText == true,
@@ -1015,6 +1052,28 @@ class SyncJobStartResponse {
 }
 
 class SyncJobStatusResponse {
+  final String? audioDisposition;
+
+  String? get receiptDisposition {
+    final nested = result?.audioDisposition;
+    if (audioDisposition != null && nested != null && audioDisposition != nested) return 'conflict';
+    return audioDisposition ?? nested;
+  }
+
+  bool get audioProved => !conversationDeleted && receiptDisposition == 'stored';
+
+  bool get conversationDeleted =>
+      isSuccess && (reasonCode == 'conversation_deleted' || result?.conversationDeleted == true);
+
+  bool get canAcknowledgeAudio =>
+      isSuccess &&
+      failedSegments == 0 &&
+      error == null &&
+      result?.heldAudio != true &&
+      (result?.failedSegments ?? 0) == 0 &&
+      result?.errors.isNotEmpty != true &&
+      (conversationDeleted || _knownDisposition(receiptDisposition));
+
   final String jobId;
   final String status;
   final int totalFiles;
@@ -1030,6 +1089,7 @@ class SyncJobStatusResponse {
   final int? pollAfterMs;
 
   SyncJobStatusResponse({
+    this.audioDisposition,
     required this.jobId,
     required this.status,
     this.totalFiles = 0,
@@ -1060,10 +1120,14 @@ class SyncJobStatusResponse {
   bool get isPartialFailure => status == 'partial_failure';
 
   factory SyncJobStatusResponse.fromJson(Map<String, dynamic> json) =>
-      SyncJobStatusResponse.fromGenerated(wire.GeneratedSyncJobStatusResponse.fromJson(json));
+      SyncJobStatusResponse.fromGenerated(wire.GeneratedSyncJobStatusResponse.fromJson({
+        ...normalizeAudioDisposition(json),
+        if (json['result'] is Map<String, dynamic>) 'result': normalizeAudioDisposition(json['result']),
+      }));
 
   factory SyncJobStatusResponse.fromGenerated(wire.GeneratedSyncJobStatusResponse generated) {
     return SyncJobStatusResponse(
+      audioDisposition: generated.audioDisposition,
       jobId: generated.jobId,
       status: generated.status,
       totalFiles: generated.totalFiles,

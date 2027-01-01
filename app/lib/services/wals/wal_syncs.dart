@@ -5,7 +5,6 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/models/sync_state.dart';
 import 'package:omi/services/devices/ring_protocol.dart';
-import 'package:omi/services/experiments/locked_park_v2.dart';
 import 'package:omi/services/wals/flash_page_wal_sync.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/ring_storage_sync.dart';
@@ -46,7 +45,7 @@ class WalSyncs implements IWalSync {
   Future<bool>? _ringPass;
   Timer? _ringProbe;
   bool _waitingForRingChange = false;
-  bool get _coveredInBackground => _ringForegroundState?.value == false && LockedParkV2.enabled && ring.liveTailOnly;
+  bool get _coveredInBackground => _ringForegroundState?.value == false && ring.liveTailOnly;
   int _ringGeneration = 0;
   int? _ringPassGeneration;
   bool Function()? _shouldDrainRing;
@@ -229,7 +228,7 @@ class WalSyncs implements IWalSync {
     }
     // Live marks/INFO can arrive several times per second, including in response
     // to our own commands. Let the scheduled probe cover those notifications.
-    if (fromBle && _waitingForRingChange && _ringForegroundState?.value == false && LockedParkV2.enabled) {
+    if (fromBle && _waitingForRingChange && _ringForegroundState?.value == false) {
       // INFO normally precedes its mark. A matching mark cancels the pending
       // read. A real gap keeps one deadline even if more INFO arrives.
       if (ring.liveTailOnly) {
@@ -337,7 +336,7 @@ class WalSyncs implements IWalSync {
 
   bool get hasLegacySdReadRejection => _usesLegacySdcard && _sdcardSync.hasReadRejection;
 
-  /// A user retry: the next [syncAll] reads the ring as a manual sync.
+  /// A user retry: the next [syncAll] reads the pendant as a manual sync.
   void prepareManualRetry() {
     _manualRetry = true;
     if (_usesLegacySdcard) _sdcardSync.prepareManualRetry();
@@ -733,7 +732,7 @@ class WalSyncs implements IWalSync {
         Logger.debug("WalSyncs: Phase 0 - Downloading ${storageMissing.length} multi-file storage files to phone");
         DebugLogManager.logInfo('Sync Phase 0: Multi-file storage sync', {'fw': fwVersion ?? ''});
         progress?.onWalSyncedProgress(0.0, phase: SyncPhase.downloadingFromDevice);
-        await _storageSync.syncAll(progress: progress);
+        await _storageSync.syncAll(progress: progress, manual: manual);
       }
     }
 

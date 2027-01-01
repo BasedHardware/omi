@@ -57,13 +57,14 @@ arch: deps
 # when set and otherwise starts a private one for the run. A run with no Postgres fails: it is
 # never reported as a pass with the database tests skipped. Firestore tests skip with a notice
 # on a machine without the emulator; CI always runs them. The first command covers the packages
-# that use no service, so it starts none.
+# that use no service, so it starts none. cmd/workerd alone takes 5 to 9 minutes on a CI runner,
+# too near to go test's own limit of 10.
 test: deps
 	packages=$$(python3 scripts/package_sets.py cached) && \
 		$(GO) test -race $(GO_TEST_COUNT) $$packages
 	packages=$$(python3 scripts/package_sets.py fresh) && \
 		./scripts/with-postgres.sh ./scripts/with-firestore.sh ./scripts/with-redis.sh \
-			$(GO) test -race -count=1 $$packages
+			$(GO) test -race -count=1 -timeout=20m $$packages
 
 # The tests that need no database, for a fast loop while editing pure code. Not a
 # substitute for `make check`.
@@ -88,10 +89,12 @@ test-transcript-parity:
 	cd ../backend && bash test.sh tests/unit/test_enrichment_route.py::test_wrong_key_transcript_keeps_ciphertext_and_retries
 	TEST_FIRESTORE_REQUIRED=1 ./scripts/with-postgres.sh ./scripts/with-firestore.sh $(GO) test -race -count=1 ./cmd/workerd
 
-# Needs the pinned libopus and ONNX Runtime used by Dockerfile.listend.
+# Needs the pinned libopus and ONNX Runtime used by Dockerfile.listend, on amd64:
+# the PCM comparison with Python's libopus is not byte-exact on arm64.
+# The nightly run of backend-go-checks.yml runs it inside that image's build stage.
 .PHONY: test-listend-native
 test-listend-native:
-	CGO_ENABLED=1 $(GO) test -race -count=1 -tags libopus,silero ./cmd/listend ./internal/stream/listen/... ./internal/adapters/opusdec ./internal/adapters/silero
+	CGO_ENABLED=1 $(GO) test -race -count=1 -tags libopus,silero ./cmd/listend ./cmd/audiomerged ./internal/stream/listen/... ./internal/adapters/opusdec ./internal/adapters/silero
 
 .PHONY: verify-rollout-contracts rolloutcheck check-dockerignore apiddiff
 verify-rollout-contracts: rolloutcheck

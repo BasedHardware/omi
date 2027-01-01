@@ -57,6 +57,8 @@ class _Device extends ChangeNotifier implements DeviceProvider {
   @override
   bool get batteryReadingStuck => false;
   @override
+  bool get awaitingFirstBatteryReading => false;
+  @override
   int get settingsBatteryLevel => batteryLevel;
   @override
   bool get isCharging => charging;
@@ -92,6 +94,8 @@ class _Capture extends ChangeNotifier implements CaptureProvider {
   String? get liveCaptureSource => streaming ? 'omi' : null;
   @override
   bool get isPaused => paused;
+  @override
+  bool get pausePending => false;
   @override
   bool get havingRecordingDevice => streaming;
   @override

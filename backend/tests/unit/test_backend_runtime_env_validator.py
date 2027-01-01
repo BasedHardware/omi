@@ -269,6 +269,7 @@ def with_memory_env(payload: str) -> str:
         {"name": "BATCH_PIPELINE_WORKER_AUDIENCE", "value": ""},
         {"name": "BATCH_PIPELINE_WORKER_SERVICE_ACCOUNT", "value": ""},
         {"name": "BUCKET_BATCH_PIPELINE", "value": ""},
+        {"name": "BUCKET_PRIVATE_CLOUD_SYNC", "value": "omi-private-cloud-sync"},
         {"name": "BATCH_PIPELINE_UNIT_SECONDS", "value": "3600"},
         {"name": "PLAYBACK_ON_DEMAND_ENABLED", "value": "true"},
         {"name": "REPEAT_WORK_LLM_VERSION", "value": "2026-10-16-v1"},
@@ -288,8 +289,6 @@ def with_memory_env(payload: str) -> str:
         {"name": "BUCKET_AUDIO_DERIVED", "value": ""},
         {"name": "REDIS_DB_PORT", "value": "13151"},
         {"name": "CLIENT_SUMMARIES_AT_CAP_ENABLED", "value": "true"},
-        {"name": "DESKTOP_UPDATE_POINTERS_MODE", "value": "primary"},
-        {"name": "DESKTOP_UPDATE_RECONCILE_SAMPLE_RATE", "value": "0.01"},
         {"name": "OMI_ENV_STAGE", "value": "dev"},
         {"name": "HOSTED_PARAKEET_API_URL", "value": "http://parakeet.omiapi.com"},
         {"name": "HOSTED_SPEAKER_EMBEDDING_API_URL", "value": "http://diarizer.omiapi.com:80"},
@@ -306,7 +305,6 @@ def with_memory_env(payload: str) -> str:
         {"name": "GOOGLE_CLIENT_SECRET", "valueFrom": {"secretKeyRef": {"name": "GOOGLE_CLIENT_SECRET", "key": "latest"}}},
         {"name": "POSTHOG_PROJECT_API_KEY", "valueFrom": {"secretKeyRef": {"name": "POSTHOG_PROJECT_API_KEY", "key": "latest"}}},
         {"name": "MEMORY_ENABLED", "value": "on"},
-        {"name": "MEMORY_V3_CURSOR_SECRET_VERSION", "value": "dev-v1"},
 '''
     return payload.replace(
         '        {"name": "GOOGLE_CLOUD_PROJECT", "value": "based-hardware"},',
@@ -673,6 +671,12 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
         r'\n        {"name": "BATCH_PARKED_JOB_SWEEPER_ENABLED", "value": "true"},'
         r'\n        {"name": "DELETION_MARKER_FOUND_CACHE", "value": "false"},'
         r'\n        {"name": "BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED", "value": "true"},'
+        r'\n        {"name": "GO_RECORDING_STATE_READS", "value": "false"},'
+        r'\n        {"name": "GO_OWNER_RETRY", "value": "false"},'
+        r'\n        {"name": "GO_RECORDING_SHADOW", "value": "false"},'
+        r'\n        {"name": "SYNC_PART_CUSTODY", "value": "false"},'
+        r'\n        {"name": "SYNC_PART_TRANSCRIBE", "value": "false"},'
+        r'\n        {"name": "GO_RECORD_SEAL", "value": "false"},'
         r'\n        {"name": "BPP_FENCE_PRECONDITION_EXEMPT", "value": "true"},'
         r'\n        {"name": "LISTEN_LIFECYCLE_EPOCH", "value": "on"},'
         r'\n        {"name": "PUSHER_CREATOR_FILTER_FIRST", "value": "true"},'
@@ -778,10 +782,8 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
                 'DREAM_AGENT_ELIGIBILITY',
                 'DREAM_ON_DEMAND_ENABLED',
                 'DEMAND_PROCESSING_ENABLED',
-                'DEMAND_PROCESSING_LAZY_ENABLED',
                 'DEMAND_PROCESSING_TOOL_ENABLED',
                 'DEMAND_PROCESSING_SURFACE_REPORTING_ENABLED',
-                'DEMAND_PROCESSING_PERCENT',
                 'CONVERSATION_RELEVANCE_JEV_PERCENT',
             )
         )
@@ -805,9 +807,7 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
     )
     payload = re.sub(
         r'("backend(?:-sync|-sync-backfill|-integration)?":\s*\{.*?"env":\s*\[)',
-        r'\1\n        {"name": "BATCH_PIPELINE_SHADOW_PERCENT", "value": "0"},'
-        r'\n        {"name": "BATCH_PIPELINE_SHADOW_PAID_RECOVERY_PER_HOUR", "value": "200"},'
-        r'\n        {"name": "BATCH_CONTROL_CANDIDATE_FANOUT", "value": "16"},'
+        r'\1\n        {"name": "BATCH_CONTROL_CANDIDATE_FANOUT", "value": "16"},'
         r'\n        {"name": "BATCH_ADMISSION_PARALLEL_CALLS", "value": "true"},'
         r'\n        {"name": "BATCH_PIPELINE_IDLE_POLL_MAX_SECONDS", "value": "10"},',
         payload,
@@ -2075,7 +2075,6 @@ _MISSING_GATEWAY_CLOUD_RUN_STATE = '''
         {"name": "CONVERSATION_SMART_MERGE_FLATTEN_ENABLED", "value": "true"},
         {"name": "SYNC_BRIDGE_CONTAINED_DONOR_MERGE_ENABLED", "value": "off"},
         {"name": "OMI_SHAPED_AGENT_MODE", "value": "on"},
-        {"name": "FIREBASE_SIGNER_SERVICE_ACCOUNT", "value": "dev-auth-token-signer@based-hardware.iam.gserviceaccount.com"},
         {"name": "CONVERSATION_REPROCESS_RESULT_CONTRACT_ENABLED", "value": "false"},
         {"name": "PROMETHEUS_SIDECAR_PORT", "value": "9090"},
         {"name": "PUBLIC_SHARED_CONVERSATION_CHAT_MODE", "value": "gateway"},
@@ -2094,6 +2093,7 @@ _MISSING_GATEWAY_CLOUD_RUN_STATE = '''
         {"name": "GOOGLE_CLOUD_PROJECT", "value": "based-hardware"},
         {"name": "OMI_CUSTOMER_DATA_PROJECT", "value": "based-hardware"},
         {"name": "OMI_FIRESTORE_DATA_PLANE_DATABASE_ID", "value": "omi-uc1"},
+        {"name": "STT_GPU_FLEET_OFF", "value": "true"},
         {"name": "TRANSLATION_CACHE_TTL", "value": "86400"},
         {"name": "TRANSLATION_NEGATIVE_CACHE_TTL", "value": "21600"},
         {"name": "VAD_CACHE_TTL_SECONDS", "value": "86400"},
@@ -2115,6 +2115,7 @@ _MISSING_GATEWAY_CLOUD_RUN_STATE = '''
         {"name": "GOOGLE_CLOUD_PROJECT", "value": "based-hardware"},
         {"name": "OMI_CUSTOMER_DATA_PROJECT", "value": "based-hardware"},
         {"name": "OMI_FIRESTORE_DATA_PLANE_DATABASE_ID", "value": "omi-uc1"},
+        {"name": "STT_GPU_FLEET_OFF", "value": "true"},
         {"name": "TRANSLATION_CACHE_TTL", "value": "86400"},
         {"name": "TRANSLATION_NEGATIVE_CACHE_TTL", "value": "21600"},
         {"name": "CONVERSATION_SMART_MERGE_FLATTEN_ENABLED", "value": "true"},
@@ -2405,7 +2406,6 @@ def test_cloud_run_workflow_validation_uses_custom_manifest_for_runtime_env_outp
         {"name": "CONVERSATION_SMART_MERGE_FLATTEN_ENABLED", "value": "true"},
         {"name": "SYNC_BRIDGE_CONTAINED_DONOR_MERGE_ENABLED", "value": "off"},
         {"name": "OMI_SHAPED_AGENT_MODE", "value": "on"},
-        {"name": "FIREBASE_SIGNER_SERVICE_ACCOUNT", "value": "dev-auth-token-signer@based-hardware.iam.gserviceaccount.com"},
         {"name": "CONVERSATION_REPROCESS_RESULT_CONTRACT_ENABLED", "value": "false"},
         {"name": "PROMETHEUS_SIDECAR_PORT", "value": "9090"},
         {"name": "OMI_LLM_GATEWAY_URL", "value": "http://172.16.63.232"},
@@ -2425,6 +2425,7 @@ def test_cloud_run_workflow_validation_uses_custom_manifest_for_runtime_env_outp
         {"name": "GOOGLE_CLOUD_PROJECT", "value": "based-hardware"},
         {"name": "OMI_CUSTOMER_DATA_PROJECT", "value": "based-hardware"},
         {"name": "OMI_FIRESTORE_DATA_PLANE_DATABASE_ID", "value": "omi-uc1"},
+        {"name": "STT_GPU_FLEET_OFF", "value": "true"},
         {"name": "TRANSLATION_CACHE_TTL", "value": "86400"},
         {"name": "TRANSLATION_NEGATIVE_CACHE_TTL", "value": "21600"},
         {"name": "VAD_CACHE_TTL_SECONDS", "value": "86400"},
@@ -2446,6 +2447,7 @@ def test_cloud_run_workflow_validation_uses_custom_manifest_for_runtime_env_outp
         {"name": "GOOGLE_CLOUD_PROJECT", "value": "based-hardware"},
         {"name": "OMI_CUSTOMER_DATA_PROJECT", "value": "based-hardware"},
         {"name": "OMI_FIRESTORE_DATA_PLANE_DATABASE_ID", "value": "omi-uc1"},
+        {"name": "STT_GPU_FLEET_OFF", "value": "true"},
         {"name": "TRANSLATION_CACHE_TTL", "value": "86400"},
         {"name": "TRANSLATION_NEGATIVE_CACHE_TTL", "value": "21600"},
         {"name": "CONVERSATION_SMART_MERGE_FLATTEN_ENABLED", "value": "true"},
@@ -2494,7 +2496,6 @@ def test_cloud_run_state_rejects_old_secret_versions(tmp_path):
         {"name": "CONVERSATION_SMART_MERGE_FLATTEN_ENABLED", "value": "true"},
         {"name": "SYNC_BRIDGE_CONTAINED_DONOR_MERGE_ENABLED", "value": "off"},
         {"name": "OMI_SHAPED_AGENT_MODE", "value": "on"},
-        {"name": "FIREBASE_SIGNER_SERVICE_ACCOUNT", "value": "dev-auth-token-signer@based-hardware.iam.gserviceaccount.com"},
         {"name": "CONVERSATION_REPROCESS_RESULT_CONTRACT_ENABLED", "value": "false"},
         {"name": "PROMETHEUS_SIDECAR_PORT", "value": "9090"},
         {"name": "OMI_LLM_GATEWAY_URL", "value": "http://172.16.63.232"},
@@ -2513,6 +2514,7 @@ def test_cloud_run_state_rejects_old_secret_versions(tmp_path):
         {"name": "GOOGLE_CLOUD_PROJECT", "value": "based-hardware"},
         {"name": "OMI_CUSTOMER_DATA_PROJECT", "value": "based-hardware"},
         {"name": "OMI_FIRESTORE_DATA_PLANE_DATABASE_ID", "value": "omi-uc1"},
+        {"name": "STT_GPU_FLEET_OFF", "value": "true"},
         {"name": "TRANSLATION_CACHE_TTL", "value": "86400"},
         {"name": "TRANSLATION_NEGATIVE_CACHE_TTL", "value": "21600"},
         {"name": "VAD_CACHE_TTL_SECONDS", "value": "86400"},
@@ -2533,6 +2535,7 @@ def test_cloud_run_state_rejects_old_secret_versions(tmp_path):
         {"name": "GOOGLE_CLOUD_PROJECT", "value": "based-hardware"},
         {"name": "OMI_CUSTOMER_DATA_PROJECT", "value": "based-hardware"},
         {"name": "OMI_FIRESTORE_DATA_PLANE_DATABASE_ID", "value": "omi-uc1"},
+        {"name": "STT_GPU_FLEET_OFF", "value": "true"},
         {"name": "TRANSLATION_CACHE_TTL", "value": "86400"},
         {"name": "TRANSLATION_NEGATIVE_CACHE_TTL", "value": "21600"},
         {"name": "CONVERSATION_SMART_MERGE_FLATTEN_ENABLED", "value": "true"},
@@ -4473,3 +4476,28 @@ def test_every_selector_checks_listen_drift(tmp_path, monkeypatch):
 
     assert any(e.scope == 'gke/backend-listen' for e in errors('all'))
     assert any(e.scope == 'gke/backend-listen' for e in errors('backend-integration'))
+
+
+def test_dev_backend_and_desktop_backend_forbid_firebase_signer_service_account():
+    """Dev OAuth routes through api.omi.me (prod); dev services must not declare or retain a prod custom-token signer."""
+    validator = load_validator()
+    manifest = validator._load_yaml(validator.DEFAULT_MANIFEST)
+    dev_backend = manifest['environments']['dev']['cloud_run']['services']['backend']
+    prod_backend = manifest['environments']['prod']['cloud_run']['services']['backend']
+
+    assert 'FIREBASE_SIGNER_SERVICE_ACCOUNT' not in (dev_backend.get('env') or {})
+    assert 'FIREBASE_SIGNER_SERVICE_ACCOUNT' in (dev_backend.get('forbidden_env') or [])
+    from scripts.runtime_env_validation.common import _remove_env_extra
+
+    assert ',FIREBASE_SIGNER_SERVICE_ACCOUNT' in _remove_env_extra('backend', dev_backend)
+    assert (
+        prod_backend['env']['FIREBASE_SIGNER_SERVICE_ACCOUNT']['value']
+        == 'backend-runtime@based-hardware.iam.gserviceaccount.com'
+    )
+
+    desktop_dev_workflow = (ROOT.parent / '.github/workflows/desktop_backend_auto_dev.yml').read_text(encoding='utf-8')
+    assert 'FIREBASE_SIGNER_SERVICE_ACCOUNT=dev-auth-token-signer@' not in desktop_dev_workflow
+    assert (
+        'FIREBASE_SIGNER_SERVICE_ACCOUNT,' in desktop_dev_workflow
+        or ',FIREBASE_SIGNER_SERVICE_ACCOUNT' in desktop_dev_workflow
+    )

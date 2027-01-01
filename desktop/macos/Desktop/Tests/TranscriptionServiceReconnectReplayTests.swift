@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+import os
 
 @testable import Omi_Computer
 
@@ -20,8 +21,10 @@ import XCTest
     private var services: [TranscriptionService] = []
 
     /// A PTT service whose socket is replaced by `log`, accepting every frame.
-    private func makeService(_ log: FrameLog) throws -> TranscriptionService {
-      let service = try TranscriptionService(language: "en", mode: .ptt)
+    private func makeService(
+      _ log: FrameLog, account: RuntimeOwnerAuthorizationSnapshot? = nil
+    ) throws -> TranscriptionService {
+      let service = try TranscriptionService(language: "en", mode: .ptt, account: account)
       service.audioFrameSinkForTesting = acceptAll(log)
       services.append(service)
       return service
@@ -68,6 +71,78 @@ import XCTest
       range.reduce(into: Data()) { $0.append(chunk($1)) }
     }
 
+    func testSilentSocketReconnectsAfterWallClockMovesBackAnHour() throws {
+      let service = try makeService(FrameLog())
+      service.connectHookForTesting = {}
+      service.start(onSegments: { _ in }, onEvent: { _ in }, onError: { _ in })
+      service.handleWebSocketOpen()
+      let opened = try XCTUnwrap(service.socketOpenedAt)
+
+      service.checkWatchdog(at: opened + .seconds(60))
+      XCTAssertTrue(service.isConnected)
+      // At the next tick 90 seconds have elapsed, even if the wall clock now reads
+      // 3,510 seconds before open. Only the suspending clock can drive this check.
+      service.checkWatchdog(at: opened + .seconds(90))
+      XCTAssertFalse(service.isConnected)
+      XCTAssertEqual(service.reconnectAttempts, 1)
+    }
+
+    func testWatchdogCountsSilenceFromLatestHeartbeat() throws {
+      let service = try makeService(FrameLog())
+      service.handleWebSocketOpen()
+      let opened = try XCTUnwrap(service.socketOpenedAt)
+      service.handleMessage(.string("ping"), at: opened + .seconds(30))
+      service.checkWatchdog(at: opened + .seconds(90))
+      XCTAssertTrue(service.isConnected)
+      service.checkWatchdog(at: opened + .seconds(120))
+      XCTAssertFalse(service.isConnected)
+    }
+
+    func testFailedHandshakesExhaustRetriesAndLeaveAudioForFallback() throws {
+      let service = try makeService(FrameLog())
+      service.connectHookForTesting = {}
+      var errors = 0
+      service.start(onSegments: { _ in }, onEvent: { _ in }, onError: { _ in errors += 1 })
+      service.reconnectAttempts = 5
+      service.handleWebSocketOpen()
+      XCTAssertEqual(service.reconnectAttempts, 5)
+      service.socketOpenedAt = .now - .seconds(120)
+      service.handleDisconnection()
+      XCTAssertEqual(service.reconnectAttempts, 1)
+      for _ in 1...service.maxReconnectAttempts {
+        service.cleanupAndReconnect()
+      }
+      XCTAssertEqual(service.reconnectAttempts, service.maxReconnectAttempts)
+      XCTAssertEqual(errors, 1)
+      service.sendAudio(chunk(1))
+      XCTAssertEqual(service.stop(), chunk(1))
+    }
+
+    func testDropsEveryNinetySecondsForTwoHoursKeepRecording() async throws {
+      let log = FrameLog()
+      let service = try makeService(log)
+      let calls = Calls()
+      service.reconnectDelayOverrideForTesting = 0
+      service.connectHookForTesting = { @Sendable in calls.connects += 1 }
+      service.start(onSegments: { _ in }, onEvent: { _ in }, onError: { @Sendable _ in calls.errors += 1 })
+      let drops = 2 * 60 * 60 / 90
+      for drop in 1...drops {
+        service.handleWebSocketOpen()
+        // Simulate a full interval on this socket, including its successful sends.
+        service.sendCompletionQueueForTesting.sync {}
+        service.socketOpenedAt = .now - .seconds(90)
+        service.handleDisconnection()
+        service.sendAudio(chunk(drop))
+        await service.reconnectTaskForTesting?.value
+        XCTAssertEqual(calls.connects, drop + 1)
+        XCTAssertEqual(service.reconnectAttempts, min(drop, service.maxReconnectAttempts))
+        XCTAssertTrue(service.shouldReconnect)
+        XCTAssertEqual(calls.errors, 0)
+      }
+      service.handleWebSocketOpen()
+      XCTAssertEqual(log.bytes, chunks(1..<(drops + 1)))
+    }
+
     func testAudioDuringDisconnectIsReplayedInOrderBeforeLiveAudio() throws {
       let log = FrameLog()
       let service = try makeService(log)
@@ -88,6 +163,152 @@ import XCTest
 
       XCTAssertEqual(log.bytes, chunks(0..<24), "deferred audio replays in order, then live audio")
       XCTAssertTrue(log.frames.allSatisfy { $0.count <= 32_000 })
+    }
+
+    // MARK: - The account changes during an outage
+
+    /// Written by the service's reconnect task, read after that task ends.
+    private final class Calls: @unchecked Sendable {
+      var connects = 0
+      var errors = 0
+    }
+
+    @MainActor
+    func testAudioHeldThroughAnOutageIsNeverSentOnceItsAccountLeft() async throws {
+      let owners = RuntimeOwnerAuthorityTestFixture()
+      await owners.establish(authOwnerID: "alice")
+      let log = FrameLog()
+      let service = try makeService(log, account: XCTUnwrap(RecordingOwnerScope.session))
+      service.reconnectDelayOverrideForTesting = 0.05
+      let calls = Calls()
+      service.connectHookForTesting = { @Sendable in calls.connects += 1 }
+      service.start(onSegments: { _ in }, onEvent: { _ in }, onError: { @Sendable _ in calls.errors += 1 })
+      XCTAssertEqual(calls.connects, 1)
+      service.handleWebSocketOpen()
+      service.sendAudio(chunk(0))
+      service.handleDisconnection()
+      let reconnect = service.reconnectTaskForTesting
+      for i in 1..<5 { service.sendAudio(chunk(i)) }
+
+      await owners.establish(authOwnerID: "bob")
+      await reconnect?.value
+
+      XCTAssertEqual(calls.connects, 1, "no reconnect as Bob")
+      XCTAssertFalse(service.shouldReconnect, "an account change is final")
+      XCTAssertEqual(calls.errors, 1)
+      service.shouldReconnect = true
+      service.handleWebSocketOpen()
+      XCTAssertEqual(log.bytes, chunk(0), "Bob gets none of what Alice said")
+      await owners.restore()
+    }
+
+    /// The socket was opening while the account changed.
+    @MainActor
+    func testASocketThatOpensAfterItsAccountLeftSendsNothing() async throws {
+      let owners = RuntimeOwnerAuthorityTestFixture()
+      await owners.establish(authOwnerID: "alice")
+      let log = FrameLog()
+      let service = try makeService(log, account: XCTUnwrap(RecordingOwnerScope.session))
+      service.shouldReconnect = true
+      for i in 0..<4 { service.sendAudio(chunk(i)) }
+
+      await owners.establish(authOwnerID: "bob")
+      service.handleWebSocketOpen()
+
+      XCTAssertFalse(service.isConnected)
+      XCTAssertEqual(log.frames, [])
+      XCTAssertEqual(service.stop(), Data(), "nothing is left to hand to another recording")
+      await owners.restore()
+    }
+
+    @MainActor
+    func testASocketFailureAfterTheAccountLeftUsesNoReconnectTries() async throws {
+      let owners = RuntimeOwnerAuthorityTestFixture()
+      await owners.establish(authOwnerID: "alice")
+      let account = try XCTUnwrap(RecordingOwnerScope.session)
+      let opening = try makeService(FrameLog(), account: account)
+      let connected = try makeService(FrameLog(), account: account)
+      opening.shouldReconnect = true
+      connected.shouldReconnect = true
+      connected.handleWebSocketOpen()
+      XCTAssertTrue(connected.isConnected)
+
+      await owners.establish(authOwnerID: "bob")
+      opening.cleanupAndReconnect()
+      connected.handleDisconnection()
+
+      for service in [opening, connected] {
+        XCTAssertEqual(service.reconnectAttempts, 0)
+        XCTAssertNil(service.reconnectTaskForTesting)
+        XCTAssertFalse(service.shouldReconnect)
+        XCTAssertFalse(service.isConnected)
+      }
+      await owners.restore()
+    }
+
+    /// An offline refresh is tried again, but not once the account it was for has left.
+    @MainActor
+    func testATokenRefreshThatFailsWhileTheAccountChangesIsNotTriedAgain() async throws {
+      let owners = RuntimeOwnerAuthorityTestFixture()
+      await owners.establish(authOwnerID: "alice")
+      let service = try makeService(FrameLog(), account: XCTUnwrap(RecordingOwnerScope.session))
+      service.reconnectDelayOverrideForTesting = 0
+      service.authHeaderForTesting = {
+        await owners.establish(authOwnerID: "bob")
+        throw URLError(.notConnectedToInternet)
+      }
+      let ended = expectation(description: "the recording's connection ends for good")
+      service.start(
+        onSegments: { _ in }, onEvent: { _ in },
+        onError: { error in
+          guard case AuthError.userChangedDuringRequest = error else { return XCTFail("\(error)") }
+          ended.fulfill()
+        })
+      service.sendAudio(chunk(0))
+      await fulfillment(of: [ended], timeout: 10)
+
+      XCTAssertEqual(service.reconnectAttempts, 0, "none of the reconnect tries is used")
+      XCTAssertFalse(service.shouldReconnect)
+      XCTAssertEqual(service.stop(), Data(), "nothing is left to hand to another recording")
+      await owners.restore()
+    }
+
+    @MainActor
+    func testExpiredSignInHandsHeldAudioToTheOnDeviceFallback() async throws {
+      try await checkHeldAudio(after: .notSignedIn, expected: chunk(1))
+    }
+
+    @MainActor
+    func testChangedUserDiscardsHeldAudioBeforeTheFallback() async throws {
+      try await checkHeldAudio(after: .userChangedDuringRequest, expected: Data())
+    }
+
+    @MainActor
+    private func checkHeldAudio(after refusal: AuthError, expected: Data) async throws {
+      let owners = RuntimeOwnerAuthorityTestFixture()
+      await owners.establish(authOwnerID: "alice")
+      let log = FrameLog()
+      let service = try makeService(log, account: XCTUnwrap(RecordingOwnerScope.session))
+      service.authHeaderForTesting = { throw refusal }
+      let ended = expectation(description: "the connection failed")
+      let unsent = OSAllocatedUnfairLock(initialState: Data())
+      service.start(
+        onSegments: { _ in }, onEvent: { _ in },
+        onError: { _ in
+          // The same handoff used by handleCloudSTTReconnectFailure.
+          let audio = service.stop()
+          unsent.withLock { $0 = audio }
+          ended.fulfill()
+        })
+      service.sendAudio(chunk(1))
+      await fulfillment(of: [ended], timeout: 10)
+      XCTAssertEqual(unsent.withLock { $0 }, expected)
+
+      await owners.establish(authOwnerID: "bob")
+      service.handleWebSocketOpen()
+      XCTAssertTrue(log.bytes.isEmpty)
+      XCTAssertTrue(service.stop().isEmpty)
+      await owners.restore()
     }
 
     func testOutageLongerThanCapDropsOnlyTheOldestAudio() throws {
@@ -153,6 +374,31 @@ import XCTest
       XCTAssertEqual(log.bytes, partial)
     }
 
+    func testFullRotationPrefixLosesOnlyOldestChunkDuringReconnect() throws {
+      let log = FrameLog()
+      let service = try makeService(log)
+      let count = TranscriptionService.maxPendingAudioBytes / 3200
+      service.enqueueReplayPrefix(chunks(0..<count))
+      service.shouldReconnect = true
+      service.sendAudio(chunk(count))
+      service.handleWebSocketOpen()
+
+      XCTAssertEqual(log.bytes, chunks(1..<(count + 1)))
+    }
+
+    func testRotationPrefixReplaysInBoundedFrames() throws {
+      let log = FrameLog()
+      let service = try makeService(log)
+      let prefix = chunks(0..<25)
+      service.enqueueReplayPrefix(prefix)
+      service.shouldReconnect = true
+      service.sendAudio(chunks(25..<46))  // mixer catching up after a source stall
+      service.handleWebSocketOpen()
+
+      XCTAssertEqual(log.bytes, chunks(0..<46))
+      XCTAssertTrue(log.frames.allSatisfy { $0.count <= 32_000 })
+    }
+
     func testEnqueueReplayPrefixIsSentFirstOnOpen() throws {
       let log = FrameLog()
       let service = try makeService(log)
@@ -205,6 +451,49 @@ import XCTest
       service.handleWebSocketOpen()
 
       XCTAssertEqual(log.bytes, chunks(0..<2))
+    }
+
+    func testOfflineTokenRefreshKeepsReconnectingInsteadOfEndingTheRecording() async throws {
+      let service = try makeService(FrameLog())
+      service.reconnectDelayOverrideForTesting = 0
+      let retried = expectation(description: "connect is tried again after an offline token refresh")
+      let ended = expectation(description: "the last attempt has ended")
+      let (thirdAttempt, release) = AsyncStream<Void>.makeStream()
+      let attempts = OSAllocatedUnfairLock(initialState: 0)
+      service.authHeaderForTesting = {
+        let attempt = attempts.withLock { count in
+          count += 1
+          return count
+        }
+        if attempt == 3 {
+          retried.fulfill()
+          for await _ in thirdAttempt {}
+          ended.fulfill()
+        }
+        throw URLError(.notConnectedToInternet)
+      }
+      service.start(
+        onSegments: { _ in }, onEvent: { _ in },
+        onError: { XCTFail("an outage inside the reconnect budget ended the recording: \($0)") })
+      await fulfillment(of: [retried], timeout: 10)
+      XCTAssertEqual(service.reconnectAttempts, 2)
+
+      // Stop before the held attempt fails: a stopped service schedules no other one. With no delay
+      // the loop would otherwise use up its budget and report the error here or in the next test.
+      service.stop(discardBufferedAudio: true)
+      release.finish()
+      await fulfillment(of: [ended], timeout: 10)
+    }
+
+    func testSignedOutOrChangedAccountFailsAtOnce() async throws {
+      for refusal in [AuthError.notSignedIn, .userChangedDuringRequest] {
+        let service = try makeService(FrameLog())
+        let failed = expectation(description: "\(refusal) is surfaced")
+        service.authHeaderForTesting = { throw refusal }
+        service.start(onSegments: { _ in }, onEvent: { _ in }, onError: { _ in failed.fulfill() })
+        await fulfillment(of: [failed], timeout: 10)
+        XCTAssertEqual(service.reconnectAttempts, 0)
+      }
     }
 
     func testReplayFramesThatFailToSendAreKeptForTheNextOpen() throws {

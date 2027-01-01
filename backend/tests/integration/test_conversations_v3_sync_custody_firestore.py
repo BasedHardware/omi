@@ -28,6 +28,7 @@ from utils.conversations import process_conversation
 from utils.conversations.v3 import Conflict, created, metrics, service
 from utils.other import object_lake
 from utils.sync.assignment import assign_in_transaction
+from tests.unit.fixtures.card_cut import cut_card
 
 
 @pytest.fixture
@@ -111,10 +112,50 @@ def test_stale_reconcile_cannot_put_claims_back_after_sync_redirect(owner):
     assert coll.document('card').get().to_dict()['v3_recording_ids'] == ['bridge']
 
     user.collection('deleted_conversations').document('card').set({'conversation_id': 'card'})
-    v3.release_claims(user.id, stale_card, firestore_client=client)
+    cut_card(user.id, stale_card, cid='card', firestore_client=client)
     bridge = coll.document('bridge').get().to_dict()
     assert bridge['claims'] == []
     assert bridge['deleted_spans'] == claims
+
+
+@pytest.mark.parametrize('field', ['deleted_spans', 'send_blocked_spans'])
+@pytest.mark.parametrize('holder', ['late', 'early'])
+def test_a_recording_that_shows_a_deletion_keeps_its_claims(owner, field, holder):
+    """A redirect would carry the deleted speech away from the mark that keeps it back."""
+    client, user, coll = owner
+    _, claims = seed(owner)
+    coll.document('late').update({'deleted': True, 'discarded': True, 'sync_merged_into': 'early'})
+    coll.document('early').update({'sync_merged_from': ['late']})
+    coll.document(holder).update({field: [{**claims[0], 'conversation_id': 'gone'}]})
+    result = repair(client, user.id, 'late', mode='preview')
+    assert result['outcome'] == 'skipped' and result['reason'] in ('deletion_custody', 'audio_or_deletion_custody')
+    assert coll.document('late').get().to_dict()['claims'] == claims
+
+
+@pytest.mark.parametrize('field', ['deleted_spans', 'send_blocked_spans'])
+def test_an_upload_does_not_absorb_a_recording_that_shows_a_deletion(owner, field):
+    client, user, coll = owner
+    begin, claims = seed(owner)
+    # The deleted card listed this recording but held no claim on it.
+    coll.document('late').update({'claims': [], field: [{**claims[0], 'conversation_id': 'gone'}]})
+    coll.document('bridge').set(source('bridge', begin, 'Unrelated synthetic speech about the weather.'))
+
+    @firestore.transactional
+    def merge(tx):
+        return assign_in_transaction(
+            tx,
+            user,
+            source('bridge', begin + timedelta(seconds=90), 'Unrelated synthetic speech about the weather.'),
+            candidate_id='late',
+            decode=deepcopy,
+            encode=deepcopy,
+            invalidate=lambda payload: None,
+        )
+
+    result, _, _ = merge(client.transaction())
+    assert result['id'] == 'bridge'
+    assert 'navigation' not in ' '.join(line['text'] for line in result['transcript_segments'])
+    assert not coll.document('late').get().to_dict().get('sync_merged_into')
 
 
 def test_historical_repair_preview_retry_rollback_and_races(owner):
@@ -340,7 +381,7 @@ async def test_reconcile_route_uses_real_processing_persistence_outcome(processi
         monkeypatch.setattr(db.pipeline_ledger, 'record_summary', lambda *a, **kw: None)
         monkeypatch.setattr(db, 'invalidate_people_stats_cache', lambda *_: None)
     monkeypatch.setattr(v3, 'backoff_state', lambda *_: (None, None))
-    monkeypatch.setattr(v3, 'load', lambda _uid, *, lease_token: ({}, {}, []))
+    monkeypatch.setattr(v3, 'load', lambda _uid, *, lease_token, **kwargs: ({}, {}, []))
     monkeypatch.setattr(service.context, 'outline_sources', lambda *_: ({}, [], []))
     monkeypatch.setattr(service, '_commit', lambda *a, **kw: set())
     original_pending_processing = service.pending_processing
@@ -396,9 +437,9 @@ async def test_reconcile_route_uses_real_processing_persistence_outcome(processi
         if outcome == 'transient':
             assert after_row['v3_process_retry_after'] > datetime.now(timezone.utc)
         enqueued = []
-        monkeypatch.setattr(service, 'enqueue', enqueued.append)
+        monkeypatch.setattr(service, 'enqueue', lambda uid, *, source: enqueued.append((uid, source)))
         await service.sweep()
-        assert user.id not in enqueued
+        assert not enqueued
         if outcome == 'transient':
             token = leases.acquire(user.id, 'summary-capture')
             assert token is not None
@@ -406,7 +447,7 @@ async def test_reconcile_route_uses_real_processing_persistence_outcome(processi
             leases.release(user.id, 'summary-capture', token)
             coll.document(row['id']).update({'v3_process_retry_after': now - timedelta(seconds=1)})
             await service.sweep()
-            assert enqueued == [user.id]
+            assert enqueued == [(user.id, 'sweep')]
     assert counter._value.get() == before + (outcome == 'stale_revision')
     assert skipped._value.get() == skipped_before + (outcome in {'deleted', 'capture_group'})
     assert not leases.held(user.id, 'summary-capture')

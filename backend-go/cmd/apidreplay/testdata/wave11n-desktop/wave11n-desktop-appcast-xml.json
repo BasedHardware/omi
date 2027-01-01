@@ -1,0 +1,57 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {
+      "cache:Z2l0aHViX3JlbGVhc2VzX2Rlc2t0b3A=": "[{\"assets\":[{\"browser_download_url\":\"https://github.com/BasedHardware/omi/releases/download/v0.11.300+11300-macos/Omi.zip\",\"name\":\"Omi.zip\"},{\"browser_download_url\":\"https://github.com/BasedHardware/omi/releases/download/v0.11.300+11300-macos/omi.dmg\",\"name\":\"omi.dmg\"},{\"browser_download_url\":\"https://github.com/BasedHardware/omi/releases/download/v0.11.300+11300-macos/Omi.Beta.zip\",\"name\":\"Omi.Beta.zip\"},{\"browser_download_url\":\"https://github.com/BasedHardware/omi/releases/download/v0.11.300+11300-macos/omi-beta.dmg\",\"name\":\"omi-beta.dmg\"}],\"body\":\"notes\\n<!-- KEY_VALUE_START\\nisLive: true\\nchannel: beta\\nedSignature: betasig==\\nbetaEdSignature: betaidsig==\\nchangelog: Fixed sync|Improve speed|New \\\"thing\\\" <b>&</b>\\nmandatory: true\\nKEY_VALUE_END -->\",\"draft\":false,\"prerelease\":false,\"published_at\":\"2026-12-05T00:00:00Z\",\"tag_name\":\"v0.11.300+11300-macos\"}]"
+    }
+  },
+  "id": "wave11n-desktop-appcast-xml",
+  "normalize": [],
+  "python": {
+    "commit": "4afc02c2643f6c461f1ede43641ec5d1fc8242e6",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave11n-desktop.appcast-xml"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "$text": "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<rss version=\"2.0\" xmlns:sparkle=\"http://www.andymatuschak.org/xml-namespaces/sparkle\">\n  <channel>\n    <title>Omi Desktop Updates</title>\n    <description>Omi AI Desktop Application</description>\n    <language>en</language>\n  </channel>\n</rss>"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 2,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "cache-control": "max-age=300",
+      "content-type": "application/xml"
+    },
+    "status": 200
+  },
+  "unit": "wave11n-desktop",
+  "when": {
+    "headers": [],
+    "method": "GET",
+    "path": "/v2/desktop/appcast.xml",
+    "query": [
+      [
+        "identity",
+        "stable"
+      ],
+      [
+        "platform",
+        "macos"
+      ]
+    ]
+  }
+}

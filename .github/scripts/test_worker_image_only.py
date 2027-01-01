@@ -164,6 +164,63 @@ class Cluster:
         return copy.deepcopy(candidate)
 
 
+class CapacityTests(unittest.TestCase):
+    def setUp(self):
+        self.dep = deployment()
+        self.dep["metadata"]["generation"] = 7
+        self.dep["spec"]["replicas"] = 10
+        self.dep["status"] = {
+            "observedGeneration": 7, "availableReplicas": 6,
+            "conditions": [{"type": "Progressing", "status": "False", "reason": "ProgressDeadlineExceeded"}],
+        }
+        ready = {
+            "metadata": {},
+            "spec": {"nodeName": "gpu", "containers": [{"name": "worker", "image": OLD}]},
+            "status": {"phase": "Running", "conditions": [{"type": "Ready", "status": "True"}],
+                       "containerStatuses": [{"name": "worker", "ready": True, "restartCount": 0, "imageID": OLD}]},
+        }
+        pending = {
+            "metadata": {},
+            "spec": {"containers": [{"name": "worker", "image": OLD}]},
+            "status": {"phase": "Pending", "conditions": [
+                {"type": "PodScheduled", "status": "False", "reason": "Unschedulable",
+                 "message": "6 Insufficient nvidia.com/gpu"}]},
+        }
+        self.pods = [copy.deepcopy(p) for p in [ready] * 6 + [pending] * 4]
+        self.pods[-1]["spec"]["containers"][0]["image"] = NEW
+
+    def check_hold(self):
+        cluster = Cluster()
+        cluster.target, cluster.pods = self.dep, self.pods
+        baseline = worker.snapshot(cluster)[1]
+        receipt = {"before": {"image": NEW}, "after": baseline["target"], "consumers": baseline["consumers"]}
+        worker.verify(receipt, cluster, rollback_digest=OLD.split("@")[1], gpu_hold=True)
+        self.assertEqual(cluster.writes, 0)
+
+    def test_previous_replica_set_pending_does_not_mask_gpu_hold(self):
+        self.check_hold()
+
+    def test_unready_scheduled_pod_fails(self):
+        self.pods[0]["status"]["containerStatuses"][0]["ready"] = False
+        with self.assertRaisesRegex(ValueError, "scheduled worker"):
+            self.check_hold()
+
+    def test_wrong_running_digest_fails(self):
+        self.pods[0]["status"]["containerStatuses"][0]["imageID"] = NEW
+        with self.assertRaisesRegex(ValueError, "scheduled worker"):
+            self.check_hold()
+
+    def test_unrelated_pending_reason_fails(self):
+        self.pods[-1]["status"]["conditions"][0]["message"] = "untolerated taint"
+        with self.assertRaisesRegex(ValueError, "without GPU"):
+            self.check_hold()
+
+    def test_unrelated_rollout_error_fails(self):
+        self.dep["status"]["conditions"] = []
+        with self.assertRaisesRegex(ValueError, "no rollout deadline"):
+            self.check_hold()
+
+
 class PreservationTests(unittest.TestCase):
     def setUp(self):
         self.cluster = Cluster()
@@ -592,6 +649,46 @@ class PreservationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "active T4"):
             self.deploy()
         self.assertEqual(self.cluster.writes, 0)
+
+    def add_saver(self):
+        saver = deployment("go-playback-saver")
+        saver["spec"]["replicas"] = 2
+        self.cluster.siblings.append(saver)
+        self.baseline = worker.snapshot(self.cluster)[1]
+        return saver
+
+    def test_saver_scale_during_roll_is_allowed(self):
+        saver = self.add_saver()
+        receipt = self.deploy()
+        for replicas in (0, 5):
+            with self.subTest(replicas=replicas):
+                saver["spec"]["replicas"] = replicas
+                items = self.cluster("get", worker.RESOURCES, "-o", "json")["items"]
+                worker.require_consumers(self.baseline["consumers"], items, "consumer drift")
+                worker.verify(receipt, self.cluster)
+
+    def test_saver_spec_and_identity_stay_bound(self):
+        saver = self.add_saver()
+        receipt = self.deploy()
+        changes = {key: copy.deepcopy(saver) for key in ("env", "image", "minReadySeconds", "uid")}
+        worker.pod_spec(changes["env"])["containers"][0]["env"][0]["value"] = "changed"
+        worker.pod_spec(changes["image"])["containers"][0]["image"] = NEW
+        changes["minReadySeconds"]["spec"]["minReadySeconds"] = 10
+        changes["uid"]["metadata"]["uid"] = "recreated"
+        for change, live in changes.items():
+            with self.subTest(change=change):
+                self.cluster.siblings[-1] = live
+                with self.assertRaisesRegex(ValueError, "consumer drift"):
+                    worker.verify(receipt, self.cluster)
+        self.cluster.siblings.pop()
+        with self.assertRaisesRegex(ValueError, "consumer drift"):
+            worker.verify(receipt, self.cluster)
+
+    def test_saver_created_during_roll_is_refused(self):
+        receipt = self.deploy()
+        self.cluster.siblings.append(deployment("go-playback-saver"))
+        with self.assertRaisesRegex(ValueError, "consumer drift"):
+            worker.verify(receipt, self.cluster)
 
     def test_unlisted_deployment_and_statefulset_replicas_stay_bound(self):
         other = deployment("other-consumer")
@@ -1384,7 +1481,7 @@ class WorkflowTests(unittest.TestCase):
     def step(self, name):
         return next(s for s in self.steps if s.get("name") == name)
 
-    def replay_rollout(self, *, revoke_credentials=False, ready_at=4800, report_unauthorized=False, pending_t4=False):
+    def replay_rollout(self, *, revoke_credentials=False, ready_at=4800, report_unauthorized=False, pending_t4=False, deadline=False):
         step = self.step("Verify rollout")
         # Run the workflow shell with a virtual clock and a Kubernetes client fixture.
         fixture = r"""
@@ -1420,6 +1517,10 @@ kubectl() {
   case "$4 $5" in
     'rollout status')
       [[ "$7" == --watch=false ]] || return 2
+      if [[ "$DEADLINE" == true && "$6" == "deploy/$TARGET_RELEASE" ]]; then
+        echo "error: deployment exceeded its progress deadline" >&2
+        return 1
+      fi
       if (( SECONDS >= READY_AT )) && [[ "$6" != "deploy/$TARGET_RELEASE-t4" ]]; then
         echo "deployment ${6#deploy/} successfully rolled out"
       else
@@ -1440,11 +1541,24 @@ kubectl() {
                 env=dict(os.environ, SERVICE="batch-pipeline-worker", DEPLOY_ENV="prod",
                          DEPLOY_NAMESPACE=worker.NAMESPACE, TARGET_RELEASE=worker.TARGET,
                          EXPECTED_DIGEST=NEW.split("@")[1], PRESERVE_LIVE="true", auth_mode="static",
-                         REVOKE=str(revoke_credentials).lower(), READY_AT=str(ready_at), GITHUB_OUTPUT=str(output),
+                         DEADLINE=str(deadline).lower(), REVOKE=str(revoke_credentials).lower(), READY_AT=str(ready_at), GITHUB_OUTPUT=str(output),
                          REPORT_UNAUTHORIZED=str(report_unauthorized).lower(), T4_REPLICAS=str(int(pending_t4))),
                 capture_output=True, text=True, timeout=10,
             )
             return result, output.read_text()
+
+    def test_deadline_requires_receipt_verification_before_capacity_failure(self):
+        result, output = self.replay_rollout(deadline=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(output, "gpu_hold=true\n")
+        verify = self.step("Verify preserved worker runtime and sibling bindings")
+        marker = self.step("Batch rollout held for GPU capacity")
+        self.assertIn("worker_image_only.py gpu-hold", verify["run"])
+        self.assertLess(self.steps.index(verify), self.steps.index(marker))
+        self.assertIn("steps.rollout.outputs.gpu_hold == 'true'", marker["if"])
+        self.assertEqual(subprocess.run(["bash", "-ec", marker["run"]]).returncode, 1)
+        result, _ = self.replay_rollout(deadline=True, pending_t4=True)
+        self.assertNotEqual(result.returncode, 0)
 
     def test_rollout_reads_and_diagnostics_survive_the_first_credential(self):
         result, output = self.replay_rollout()
@@ -1502,6 +1616,169 @@ kubectl() {
         self.assertIn("bash .github/deploy-inputs/.github/scripts/validate_deploy_inputs.sh", step["run"])
         return "bash " + shlex.quote(str(Path(__file__).resolve().parent / "validate_deploy_inputs.sh"))
 
+    def test_rollback_checks_running_images_before_accepting_gpu_wait(self):
+        rollout = self.step("Verify rollout")
+        verify = self.step("Verify preserved worker runtime and sibling bindings")
+        report = self.step("Verify worker rollback pod images and health")
+        self.assertLess(self.steps.index(rollout), self.steps.index(verify))
+        self.assertLess(self.steps.index(verify), self.steps.index(report))
+        self.assertIn("worker_image_only.py verify", verify["run"])
+        self.assertIn("inputs.worker_rollback_receipt != ''", rollout["env"]["WORKER_ROLLBACK"])
+        self.assertIn("inputs.worker_rollback_receipt != ''", report["if"])
+        self.assertIn("inputs.worker_dry_run != true", report["if"])
+        self.assertEqual(report["env"]["IMAGE_DIGEST"], "${{ steps.promote.outputs.image_digest }}")
+
+        labels = {"app": worker.TARGET}
+        digest = OLD.split("@")[1]
+        primary = deployment()
+        primary["spec"]["replicas"] = 3
+        primary["metadata"]["generation"] = 7
+        primary["status"] = {"observedGeneration": 7, "replicas": 3, "updatedReplicas": 3, "readyReplicas": 2,
+                             "availableReplicas": 2, "unavailableReplicas": 1}
+        running = {"metadata": {"name": "one", "labels": labels}, "status": {
+            "phase": "Running", "containerStatuses": [{"name": "worker", "ready": True, "imageID": OLD}]}}
+        second = copy.deepcopy(running)
+        second["metadata"]["name"] = "two"
+        pending = {"metadata": {"name": "three", "labels": labels},
+                   "spec": {"containers": [{"name": "worker", "image": OLD}]},
+                   "status": {"phase": "Pending", "conditions": [
+                       {"type": "PodScheduled", "status": "False", "reason": "Unschedulable",
+                        "message": "0/5 nodes are available: 1 Insufficient nvidia.com/gpu"}]}}
+        state = {"deployments": [primary], "pods": [running, second, pending]}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".github").mkdir()
+            (root / ".github/firestore-workflow").symlink_to(Path(__file__).resolve().parents[2])
+            kubectl = root / "kubectl"
+            kubectl.write_text("""#!/bin/bash
+case "$1 $2" in
+  'config set-credentials'|'config set-context') exit 0 ;;
+esac
+case "$4 $5 $7" in
+  "get deploy/$TARGET_RELEASE json") cat primary.json ;;
+  "get deploy/$TARGET_RELEASE jsonpath="*) echo "$PIN" ;;
+  "get deploy/$TARGET_RELEASE-t4 -o") echo 0 ;;
+  *) exit 1 ;;  # rollout status cannot succeed during the GPU wait
+esac
+""")
+            (root / "primary.json").write_text(json.dumps(primary))
+            kubectl.chmod(0o755)
+            env = dict(os.environ, PATH=tmp + ":" + os.environ["PATH"], SERVICE="batch-pipeline-worker",
+                       TARGET_RELEASE=worker.TARGET, DEPLOY_NAMESPACE=worker.NAMESPACE, DEPLOY_ENV="prod",
+                       WORKER_ROLLBACK="true", PRESERVE_LIVE="true", IMAGE_DIGEST=digest, EXPECTED_DIGEST=digest, PIN=OLD)
+            # A premature report or a blocking rollout status fails this command.
+            subprocess.run(["bash", "-ec", rollout["run"]], cwd=root, env=env, check=True)
+
+            output = root / "rollback-output"
+            env["GITHUB_OUTPUT"] = str(output)
+
+            def inspect(rollback=True):
+                output.write_text("")
+                (root / "state.json").write_text(json.dumps(state))
+                script = report["run"].strip() + " --k8s-state state.json"
+                if not rollback:
+                    script = script.replace(' --worker-rollback-digest "${IMAGE_DIGEST:?}"', '')
+                return subprocess.run(["bash", "-ec", script], cwd=root, env=env, capture_output=True, text=True)
+
+            result = inspect()
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("waiting for GPU", result.stdout)
+            self.assertEqual(output.read_text(), "gpu_hold=true\n")
+            marker = self.step("Batch rollout held for GPU capacity")
+            restored = self.step("restored_capacity_held")
+            self.assertLess(self.steps.index(report), self.steps.index(restored))
+            self.assertLess(self.steps.index(restored), self.steps.index(marker))
+            self.assertEqual(restored["if"], f"steps.{report['id']}.outputs.gpu_hold == 'true' && inputs.worker_dry_run != true")
+            summary = root / "summary"
+            subprocess.run(["bash", "-ec", restored["run"]], check=True,
+                           env=dict(env, GITHUB_STEP_SUMMARY=str(summary)))
+            self.assertIn("Rollback restored", summary.read_text())
+            self.assertIn("GPU capacity", summary.read_text())
+            self.assertIn("steps.rollout.outputs.gpu_hold != 'true'", report["if"])
+            self.assertEqual(marker["if"], "(steps.rollout.outputs.gpu_hold == 'true' || "
+                             f"steps.{report['id']}.outputs.gpu_hold == 'true') && inputs.worker_dry_run != true")
+            self.assertEqual(inspect(rollback=False).returncode, 1)
+            self.assertEqual(output.read_text(), "")
+
+            with mock.patch.dict(second["status"]["containerStatuses"][0], ready=False):
+                unready = inspect()
+                self.assertEqual(unready.returncode, 1)
+                self.assertIn("rollback worker not ready", unready.stdout)
+                self.assertEqual(output.read_text(), "")
+
+            # HPA adds the pending pod between the first deployment and pod reads.
+            before = copy.deepcopy(primary)
+            before["spec"]["replicas"] = 2
+            before["status"].update(updatedReplicas=2, unavailableReplicas=0)
+            kubectl.write_text("""#!/usr/bin/env python3
+import json, sys
+from pathlib import Path
+resource = sys.argv[4]
+calls = Path("calls")
+with calls.open("a") as log:
+    print(resource, file=log)
+snapshots = json.loads(Path("snapshots.json").read_text())
+index = calls.read_text().splitlines().count(resource) - 1
+print(json.dumps({"items": snapshots[index].get(resource, [])}))
+""")
+
+            def live_report(snapshots):
+                output.write_text("")
+                (root / "calls").write_text("")
+                (root / "snapshots.json").write_text(json.dumps(snapshots))
+                result = subprocess.run(["bash", "-ec", report["run"]], cwd=root, env=env,
+                                        capture_output=True, text=True)
+                calls = (root / "calls").read_text().splitlines()
+                self.assertEqual(calls.count("deployments"), len(snapshots))
+                self.assertEqual(calls.count("pods"), len(snapshots))
+                return result
+
+            scheduled = copy.deepcopy(pending)
+            scheduled["spec"]["nodeName"] = "gpu-node"
+            scheduled["status"] = {"phase": "Pending"}
+            warming = copy.deepcopy(running)
+            warming["metadata"]["name"] = "three"
+            warming["status"]["containerStatuses"][0]["ready"] = False
+            ready = copy.deepcopy(warming)
+            ready["status"]["containerStatuses"][0]["ready"] = True
+            complete = copy.deepcopy(primary)
+            complete["status"].update(readyReplicas=3, availableReplicas=3, unavailableReplicas=0)
+            started = live_report([
+                dict(state, pods=[running, second, scheduled]),
+                dict(state, pods=[running, second, warming]),
+                dict(state, deployments=[complete], pods=[running, second, ready]),
+            ])
+            self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+
+            self.assertEqual(output.read_text(), "")
+
+            skew = dict(state, deployments=[before])
+            recovered = live_report([skew, state])
+            self.assertEqual(recovered.returncode, 0, recovered.stdout + recovered.stderr)
+            self.assertIn("waiting for GPU", recovered.stdout)
+            self.assertEqual(output.read_text(), "gpu_hold=true\n")
+            # Scale-down removes the pending pod before the deployment read catches up.
+            fewer = dict(state, pods=[running, second])
+            scaled_down = live_report([fewer, dict(fewer, deployments=[before])])
+            self.assertEqual(scaled_down.returncode, 0, scaled_down.stdout + scaled_down.stderr)
+            self.assertNotIn("waiting for GPU", scaled_down.stdout)
+            exhausted = live_report([skew] * 3)
+            self.assertEqual(exhausted.returncode, 1)
+            self.assertIn("inconsistent with deployment counts", exhausted.stdout)
+            with mock.patch.dict(second["status"]["containerStatuses"][0], imageID=NEW):
+                self.assertEqual(live_report([skew]).returncode, 1)
+                self.assertEqual(output.read_text(), "")
+
+            for image_id in (NEW, ""):
+                with mock.patch.dict(second["status"]["containerStatuses"][0], imageID=image_id):
+                    self.assertIn("FAIL [two]", inspect().stdout)
+            with mock.patch.dict(primary["status"], observedGeneration=6):
+                self.assertEqual(inspect().returncode, 1)
+            with mock.patch.dict(pending["spec"]["containers"][0], image=NEW):
+                self.assertEqual(inspect().returncode, 1)
+            pending["status"]["conditions"][0]["message"] = "Insufficient cpu"
+            self.assertEqual(inspect().returncode, 1)
+
     def test_default_helm_path_and_success_only_writer_keep_existing_controls(self):
         helm = self.step("Deploy Diarizer to GKE cluster using Helm")
         writer = self.step("Deploy worker image preserving live runtime")
@@ -1528,13 +1805,13 @@ kubectl() {
         # No always(), continue-on-error, or second job can route around a failed gate.
         self.assertNotIn("continue-on-error", writer)
         self.assertEqual(set(self.workflow["jobs"]), {
-            "deploy", "worker-env-rehearsal", "batch-worker-provenance", "record-seal-image-only",
+            "deploy", "worker-env-rehearsal", "batch-worker-provenance", "record-seal-image-only", "record-seal-cronjob-plan",
         })
         self.assertEqual(self.workflow["jobs"]["record-seal-image-only"]["if"],
                          "inputs.mode == 'record-seal-image-only' && inputs.worker_dry_run != true")
         self.assertEqual(
             self.workflow["jobs"]["deploy"]["if"],
-            "inputs.mode != 'record-seal-image-only' && !cancelled() && inputs.mode != 'worker-env-only' && inputs.mode != 'worker-env-fixture-inverse' "
+            "inputs.mode != 'record-seal-image-only' && inputs.mode != 'record-seal-cronjob-plan' && !cancelled() && inputs.mode != 'worker-env-only' && inputs.mode != 'worker-env-fixture-inverse' "
             "&& (needs.batch-worker-provenance.result == 'success' "
             "|| needs.batch-worker-provenance.result == 'skipped')",
         )
@@ -1906,19 +2183,22 @@ kubectl() {
     # sha256 of its exact script. A new or moved step, or any edit to one of these scripts, fails here until it
     # is reviewed for writes (fail closed), whatever it calls.
     DRY_RUN_REACHABLE_RUN_STEPS = {
+        ('record-seal-cronjob-plan', 6, 'Verify pinned build and rehearse three templates'): "060ee195bfd884b0833725c3e15d9c05e249bd013946fe3eced2df579f65fa61",
+        ('record-seal-cronjob-plan', 4, None): "b914bbfd98dbac5efb026d300ac824e7487aa56f30746335509e00c330da7fef",
+        ('record-seal-cronjob-plan', 1, 'Require reviewed plan and live Release controls'): "5da95176c8b9cf6fa6aef70f7ca2caa1c59177b037673becd8c9aefcaa0d5a66",
         ('worker-env-rehearsal', 0, 'Validate production rehearsal inputs'): "4d08f5a323522624a1df7a77d9888b0d4767fba19fd02762962790d53129cbf2",
         ('worker-env-rehearsal', 4, 'Rehearse forward and round-trip env patches'): "33459ca849b925ab24d10ada83a624bbdf0b6108de3f4b3a6da819318254539a",
         ('worker-env-rehearsal', 5, 'Rehearse standalone inverse on isolated fixtures'): "e993745d9cc2eec7292be9c8d8b5aa433dce51f576f7a76896daad23da7b54f4",
-        ('deploy', 1, 'Validate Environment Input'): "3b0271d1daa8fed0f05999b9560c20f54d2ab832ba4b542c20af44a6fa8126d8",
+        ('deploy', 1, 'Validate Environment Input'): "fa45787ed6356de73613d11ec62d26419bb4d64a00a43bd2b85056c0107c6c87",
         ('deploy', 2, 'Delete huge unnecessary tools folder'): "496e7aba08a76c8e0b34f81ecc69e45598d04711050ebe106ba8402639048374",
         ('deploy', 4, "Fetch main's commit history"): "a54be3cdb8e99a486639a452ed3a535f807c2b0d24b18d711c791d621f01efed",
         ('deploy', 5, 'Select merged production source and image tag'): "8b198e9602520496adc3871e8fbfa5a9b8ef90388e6a822c529b4c6a5c4c89f8",
-        ('deploy', 10, 'Resolve deployment target'): "5460bf242c4355f8202f1d417c30f06a2d4fbf9a4b87630d3a3845b5f541388c",
+        ('deploy', 10, 'Resolve deployment target'): "97edc7b30cf7c7a1f7b45efa34ac4a703f27be9f513e07d0f14d710e6918b34a",
         ('deploy', 14, None): "b88016e0f07aaff9db04763b6caccc3cb422b2b2254e850c736b7b4ed6399131",
-        ('deploy', 16, 'Verify promoted worker digest'): "056e49857ac17eed185f56054b279491c8b1179a2add910494721987d3eca406",
-        ('deploy', 17, 'Admit producer-proof contract'): "3aeb57679efe41d3fee284916d1c1679e9f48bacaf5311c805b1fadafee9e8e4",
-        ('deploy', 24, 'Dry-run worker image preserving live runtime'): "69e8633b819c9b41d41bdca246ae545afb064f73e4d14ab9f0b33e8129080c94",
-        ('deploy', 29, 'Dry-run the dormant T4 image repin'): "79e2c18c35b95cc5bfc964c60df03c62bea7d69c2e014bb695ea7e74524490de",
+        ('deploy', 17, 'Verify promoted worker digest'): "056e49857ac17eed185f56054b279491c8b1179a2add910494721987d3eca406",
+        ('deploy', 18, 'Admit producer-proof contract'): "3aeb57679efe41d3fee284916d1c1679e9f48bacaf5311c805b1fadafee9e8e4",
+        ('deploy', 25, 'Dry-run worker image preserving live runtime'): "69e8633b819c9b41d41bdca246ae545afb064f73e4d14ab9f0b33e8129080c94",
+        ('deploy', 33, 'Dry-run the dormant T4 image repin'): "79e2c18c35b95cc5bfc964c60df03c62bea7d69c2e014bb695ea7e74524490de",
     }
 
     @staticmethod
@@ -1930,7 +2210,7 @@ kubectl() {
 
     # Workflow- and job-level execution context (env, defaults, permissions, container, environment) that
     # applies to every dry-run-reachable step; any edit fails here until reviewed.
-    DRY_RUN_CONTEXT_DIGEST = "58deb7a363c4c5eac5915acbf6ef48f21c16af7b4328cbb5cbfcfc2df946be3a"
+    DRY_RUN_CONTEXT_DIGEST = "df985a3f656c6c73e86fade73436c8164d35dd9e77e6a7d49a554f8961fcb466"
 
     def context_digest(self):
         context = {
@@ -1953,6 +2233,10 @@ kubectl() {
     # Every uses: step reachable in dry-run mode, pinned by position and the sha256 of its uses, with, env, if
     # and id, so an input edit (a checkout ref, credentials target) fails here until reviewed.
     DRY_RUN_REACHABLE_USES_STEPS = {
+        ('record-seal-cronjob-plan', 5, 'google-github-actions/get-gke-credentials@v3'): "c1dc1460c63d046f396131565e5bed86793d6ebd77cdd0e0c60dc5ec979b4eb7",
+        ('record-seal-cronjob-plan', 3, 'google-github-actions/setup-gcloud@v3'): "81788bbf5c63a19208a6c40180026073562ec37f254843f07dfeae9348f616c9",
+        ('record-seal-cronjob-plan', 2, 'google-github-actions/auth@v3'): "fdb0ab63e80305f3db43f54439d92eaeb648463deee32dc76e4e759e228c40c2",
+        ('record-seal-cronjob-plan', 0, 'actions/checkout@v7'): "dc2dbdc2f35d60c780cdf66f1d2154b83dd3a0ebf0f2c561045568bd569e8006",
         ('worker-env-rehearsal', 1, 'actions/checkout@v7'): "72df2f15d2faa3a06324fbf3f4ef95390dc42b3b30f0677c28a46f8e60daa0b5",
         ('worker-env-rehearsal', 2, 'google-github-actions/auth@v3'): "fdb0ab63e80305f3db43f54439d92eaeb648463deee32dc76e4e759e228c40c2",
         ('worker-env-rehearsal', 3, 'google-github-actions/get-gke-credentials@v3'): "c1dc1460c63d046f396131565e5bed86793d6ebd77cdd0e0c60dc5ec979b4eb7",
@@ -1965,9 +2249,9 @@ kubectl() {
         ('deploy', 11, 'google-github-actions/auth@v3'): "3286efbdc0d1bd5adf1bf9c3afe2c88d539cd036e9aa5a42b0edb88fd9a62f40",
         ('deploy', 12, 'google-github-actions/auth@v3'): "6fc980f3f5bfc28ac2316bf7d0b0a8d3742dcb06f095984d3b19f5db6849f6b4",
         ('deploy', 13, 'google-github-actions/setup-gcloud@v3'): "e3fd7e6baeab8ee7db74e6663c5ab2aa64e920cda51244892d565afbf67e34dd",
-        ('deploy', 18, 'google-github-actions/get-gke-credentials@v3'): "8a9d8e3f7f225df5a89848df7a79275196ee00d189e97b336b808e67fc9968d1",
-        ('deploy', 31, 'BasedHardware/omi/.github/actions/deployment-summary@979b573718fd74b31edab3530adf2ed6082622dc'): "498ffc07e6298380cd1f1d525e80e4ced421b55f61d1dcd7c8e6a85f1545bdd4",
-        ('deploy', 32, 'BasedHardware/omi/.github/actions/deployment-notifier@979b573718fd74b31edab3530adf2ed6082622dc'): "3e4f1023d7be669b318d1bbbbecafdd9f63aa8f8b64f80af6eda38a5c49449ed",
+        ('deploy', 19, 'google-github-actions/get-gke-credentials@v3'): "8a9d8e3f7f225df5a89848df7a79275196ee00d189e97b336b808e67fc9968d1",
+        ('deploy', 35, 'BasedHardware/omi/.github/actions/deployment-summary@979b573718fd74b31edab3530adf2ed6082622dc'): "498ffc07e6298380cd1f1d525e80e4ced421b55f61d1dcd7c8e6a85f1545bdd4",
+        ('deploy', 36, 'BasedHardware/omi/.github/actions/deployment-notifier@979b573718fd74b31edab3530adf2ed6082622dc'): "3e4f1023d7be669b318d1bbbbecafdd9f63aa8f8b64f80af6eda38a5c49449ed",
     }
 
     @staticmethod
@@ -2075,7 +2359,7 @@ kubectl() {
             self.assertLess(names.index(gate), names.index(step["name"]))
         self.assertNotIn("continue-on-error", step)
 
-    INPUTS_DIGEST = "b1bc8186e733d97f7777cc0b34159ecc918c3ec8323e6c7f83245ad6ccd98019"
+    INPUTS_DIGEST = "fec04ce059141d8a9d4fc97ada52471d10d72022bf7ffdb3d43a9eb1f633a83f"
 
     def test_registry_read_reachable_in_dry_run_is_time_bounded(self):
         # The mode holds prod-train; a hung registry read must not hold it for the whole job cap.

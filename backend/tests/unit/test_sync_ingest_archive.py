@@ -611,7 +611,7 @@ def test_regional_route_is_explicit_and_purge_covers_both_buckets(monkeypatch, b
     monkeypatch.setattr(storage, 'chat_files_bucket', None)
     monkeypatch.setenv('OMI_ENV_STAGE', 'test')
     monkeypatch.delenv('PROVIDER_MODE', raising=False)
-    assert storage.delete_all_user_storage_objects('owner') == 7
+    assert storage.delete_all_user_storage_objects('owner', before_page=lambda: None) == 7
     assert not buckets['canonical'].blobs
     assert set(buckets['regional'].blobs) == {'playback/other/keep'}
 
@@ -706,6 +706,9 @@ def test_merged_into_links_owner_packs_before_raw_and_derived_cleanup(monkeypatc
     forward = object()
     monkeypatch.setattr(storage, 'get_canonical_audio_bucket', lambda: forward)
     monkeypatch.setattr(storage, 'destructive_operation_gate', lambda *args, **kwargs: nullcontext())
+    monkeypatch.setattr(storage, 'audio_purge_gate', lambda *args, **kwargs: nullcontext())
+    monkeypatch.setattr(storage.kept_originals, 'leave', lambda *args, **kwargs: None)
+    monkeypatch.setattr(storage.kept_originals, 'check_cleanup', lambda *args, **kwargs: None)
     raw = buckets['canonical'].blob('raw-live/owner/source/a')
     raw.data = b'original'
     cache = buckets['regional'].blob('playback/owner/source/a')

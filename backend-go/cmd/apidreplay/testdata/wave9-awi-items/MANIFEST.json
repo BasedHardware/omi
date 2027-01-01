@@ -1,0 +1,33 @@
+{
+  "cases": [
+    {
+      "id": "wave9-awi-items-conversation",
+      "sha256": "79ceeb444ac269b447f1b73664cd9babfb0b535d81b75d535f8c60892d174894"
+    },
+    {
+      "id": "wave9-awi-items-count",
+      "sha256": "6ec7a34c1e66fab2246f0a752572f2e1a9e8632b48aba67e32cbf3355435b130"
+    },
+    {
+      "id": "wave9-awi-items-ids",
+      "sha256": "df87a6da474e4ad7a73dea36e61eff8ebfb23c8db521585653ca908792cb309f"
+    },
+    {
+      "id": "wave9-awi-items-pending",
+      "sha256": "9946decd49ba91f0d244f83163ec83d161e92f96189bab07ec203e9543080fae"
+    }
+  ],
+  "python": {
+    "commit": "6e2f484dad9b4eb4f868817b277a6d10835eb081",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/action_items.py": "79446ec81a4d6ddb0fcf771926746fb809f670f3ef02b5a6557775ea488abc5e",
+    "backend/database/conversations.py": "559d03d5bd879010e442eaaf53d89ff2b2beb8da584c374737ff30183c7e8848",
+    "backend/models/action_item.py": "c0c9c7ee2e79982af9094012b9afc56b67b1a0b33c767283f6cac1e015d2001a",
+    "backend/routers/action_items.py": "9edebf4cb198f2b43e580b286cc7548beaced014992f17b1d751f3c7f7496ab3",
+    "backend/utils/action_item_visibility.py": "e02c1a18f8a1553c07c4d1970be13922c8f0d6adcde495b3c8b8b733a955b768"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave9-awi-items"
+}

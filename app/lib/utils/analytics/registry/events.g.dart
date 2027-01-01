@@ -496,6 +496,27 @@ final class OnboardingPermissionResult extends RegisteredEvent {
   Map<String, Object> get properties => {"permission": permission.wireName, "granted": granted, "permanently_denied": permanentlyDenied, "services_disabled": servicesDisabled};
 }
 
+enum OnboardingWaitingRoomAction {
+  shown("shown"),
+  getOmi("get_omi"),
+  ordered("ordered"),
+  notOrdered("not_ordered"),
+  trackOrder("track_order"),
+  haveOmi("have_omi"),
+  connected("connected");
+  const OnboardingWaitingRoomAction(this.wireName);
+  final String wireName;
+}
+
+final class OnboardingWaitingRoom extends RegisteredEvent {
+  const OnboardingWaitingRoom({required this.action});
+  final OnboardingWaitingRoomAction action;
+  @override
+  String get wireName => "Onboarding Waiting Room";
+  @override
+  Map<String, Object> get properties => {"action": action.wireName};
+}
+
 enum DevicePairingBlockedReason {
   bluetoothPermissionDenied("bluetooth_permission_denied"),
   locationPermissionMissing("location_permission_missing"),
@@ -532,7 +553,8 @@ enum DeviceScanEmptyDiagnosisScanOutcome {
   unfinished("unfinished"),
   blocked("blocked"),
   failed("failed"),
-  completed("completed");
+  completed("completed"),
+  scanFailed("scan_failed");
   const DeviceScanEmptyDiagnosisScanOutcome(this.wireName);
   final String wireName;
 }
@@ -579,7 +601,8 @@ final class DeviceConnectFailureShown extends RegisteredEvent {
 
 enum DevicePairingSettingsOpenedFailureReason {
   bluetoothPermissionDenied("bluetooth_permission_denied"),
-  nearbyDevicesDenied("nearby_devices_denied");
+  nearbyDevicesDenied("nearby_devices_denied"),
+  locationPermissionMissing("location_permission_missing");
   const DevicePairingSettingsOpenedFailureReason(this.wireName);
   final String wireName;
 }
@@ -1024,7 +1047,8 @@ enum DeviceDisconnectedDetailedReason {
   appClosed("app_closed"),
   manual("manual"),
   gattError("gatt_error"),
-  unknown("unknown");
+  unknown("unknown"),
+  discoveryTimeout("discovery_timeout");
   const DeviceDisconnectedDetailedReason(this.wireName);
   final String wireName;
 }
@@ -1674,12 +1698,21 @@ final class ConnectDevicePageOpened extends RegisteredEvent {
   Map<String, Object> get properties => {};
 }
 
+enum GetOmiDeviceClickedSource {
+  authScreen("auth_screen"),
+  connectDevice("connect_device"),
+  onboardingWaitingRoom("onboarding_waiting_room");
+  const GetOmiDeviceClickedSource(this.wireName);
+  final String wireName;
+}
+
 final class GetOmiDeviceClicked extends RegisteredEvent {
-  const GetOmiDeviceClicked();
+  const GetOmiDeviceClicked({this.source});
+  final GetOmiDeviceClickedSource? source;
   @override
   String get wireName => "Get Omi Device Clicked";
   @override
-  Map<String, Object> get properties => {};
+  Map<String, Object> get properties => {if (source != null) "source": source!.wireName};
 }
 
 final class ConnectionGuideOpened extends RegisteredEvent {
@@ -2849,7 +2882,17 @@ enum PaywallOpenedSource {
   heldRecordingDetail("held_recording_detail"),
   freeMinutesWarning("free_minutes_warning"),
   heldAudio("held_audio"),
-  homeNextLaunch("home_next_launch");
+  homeNextLaunch("home_next_launch"),
+  speakerNaming("speaker_naming"),
+  phoneCalls("phone_calls"),
+  summaryTemplate("summary_template"),
+  regenerateSummary("regenerate_summary"),
+  export("export"),
+  chatAttachment("chat_attachment"),
+  taskIntegration("task_integration"),
+  calendar("calendar"),
+  dailyRecap("daily_recap"),
+  transcriptTab("transcript_tab");
   const PaywallOpenedSource(this.wireName);
   final String wireName;
 }
@@ -2867,13 +2910,15 @@ enum PaywallOpenedCurrentPlan {
 }
 
 final class PaywallOpened extends RegisteredEvent {
-  const PaywallOpened({required this.source, required this.currentPlan});
+  const PaywallOpened({required this.source, required this.currentPlan, this.hasOmi, this.omiRecording});
   final PaywallOpenedSource source;
   final PaywallOpenedCurrentPlan currentPlan;
+  final bool? hasOmi;
+  final bool? omiRecording;
   @override
   String get wireName => "Paywall Opened";
   @override
-  Map<String, Object> get properties => {"source": source.wireName, "current_plan": currentPlan.wireName};
+  Map<String, Object> get properties => {"source": source.wireName, "current_plan": currentPlan.wireName, if (hasOmi != null) "has_omi": hasOmi!, if (omiRecording != null) "omi_recording": omiRecording!};
 }
 
 enum FreeCapSheetChoiceChoice {
@@ -2943,7 +2988,17 @@ enum UpgradePlanSelectedSource {
   heldRecording("held_recording"),
   heldRecordingDetail("held_recording_detail"),
   freeMinutesWarning("free_minutes_warning"),
-  heldAudio("held_audio");
+  heldAudio("held_audio"),
+  speakerNaming("speaker_naming"),
+  phoneCalls("phone_calls"),
+  summaryTemplate("summary_template"),
+  regenerateSummary("regenerate_summary"),
+  export("export"),
+  chatAttachment("chat_attachment"),
+  taskIntegration("task_integration"),
+  calendar("calendar"),
+  dailyRecap("daily_recap"),
+  transcriptTab("transcript_tab");
   const UpgradePlanSelectedSource(this.wireName);
   final String wireName;
 }
@@ -3015,7 +3070,17 @@ enum CheckoutOpenedSource {
   freeMinutesWarning("free_minutes_warning"),
   settings("settings"),
   mobileChat("mobile_chat"),
-  onDeviceOverflow("on_device_overflow");
+  onDeviceOverflow("on_device_overflow"),
+  speakerNaming("speaker_naming"),
+  phoneCalls("phone_calls"),
+  summaryTemplate("summary_template"),
+  regenerateSummary("regenerate_summary"),
+  export("export"),
+  chatAttachment("chat_attachment"),
+  taskIntegration("task_integration"),
+  calendar("calendar"),
+  dailyRecap("daily_recap"),
+  transcriptTab("transcript_tab");
   const CheckoutOpenedSource(this.wireName);
   final String wireName;
 }
@@ -3589,7 +3654,17 @@ enum PaywallVariantShownSource {
   heldRecordingDetail("held_recording_detail"),
   freeMinutesWarning("free_minutes_warning"),
   heldAudio("held_audio"),
-  homeNextLaunch("home_next_launch");
+  homeNextLaunch("home_next_launch"),
+  speakerNaming("speaker_naming"),
+  phoneCalls("phone_calls"),
+  summaryTemplate("summary_template"),
+  regenerateSummary("regenerate_summary"),
+  export("export"),
+  chatAttachment("chat_attachment"),
+  taskIntegration("task_integration"),
+  calendar("calendar"),
+  dailyRecap("daily_recap"),
+  transcriptTab("transcript_tab");
   const PaywallVariantShownSource(this.wireName);
   final String wireName;
 }
@@ -3680,7 +3755,10 @@ enum SuperwallPaywallActionAction {
   buyYearly("buy_yearly"),
   buyMonthly("buy_monthly"),
   restore("restore"),
-  close("close");
+  close("close"),
+  accountOpened("account_opened"),
+  accountSignOut("account_sign_out"),
+  accountDelete("account_delete");
   const SuperwallPaywallActionAction(this.wireName);
   final String wireName;
 }
@@ -3870,6 +3948,25 @@ final class WalLocalFailuresDaily extends RegisteredEvent {
   String get wireName => "WAL Local Failures Daily";
   @override
   Map<String, Object> get properties => {"unsupported_audio_count": unsupportedAudioCount, "retry_exhausted_count": retryExhaustedCount, "audio_minutes": audioMinutes, if (oldestAgeDays != null) "oldest_age_days": oldestAgeDays!, "age_0_7_count": age0To7Count, "age_8_30_count": age8To30Count, "age_31_45_count": age31To45Count, "age_46_60_count": age46To60Count, "age_over_60_count": ageOver60Count};
+}
+
+final class WalRefusalRecoveryDaily extends RegisteredEvent {
+  const WalRefusalRecoveryDaily({required this.recoveredCount, required this.recordingWaitCount, required this.waitUnder10mCount, required this.wait10To60mCount, required this.wait1To6hCount, required this.wait6To24hCount, required this.wait1To3dCount, required this.waitOver3dCount, this.longestWaitMinutes, required this.stillWaitingCount, this.oldestWaitingHours});
+  final int recoveredCount;
+  final int recordingWaitCount;
+  final int waitUnder10mCount;
+  final int wait10To60mCount;
+  final int wait1To6hCount;
+  final int wait6To24hCount;
+  final int wait1To3dCount;
+  final int waitOver3dCount;
+  final int? longestWaitMinutes;
+  final int stillWaitingCount;
+  final int? oldestWaitingHours;
+  @override
+  String get wireName => "WAL Refusal Recovery Daily";
+  @override
+  Map<String, Object> get properties => {"recovered_count": recoveredCount, "recording_wait_count": recordingWaitCount, "wait_under_10m_count": waitUnder10mCount, "wait_10_60m_count": wait10To60mCount, "wait_1_6h_count": wait1To6hCount, "wait_6_24h_count": wait6To24hCount, "wait_1_3d_count": wait1To3dCount, "wait_over_3d_count": waitOver3dCount, if (longestWaitMinutes != null) "longest_wait_minutes": longestWaitMinutes!, "still_waiting_count": stillWaitingCount, if (oldestWaitingHours != null) "oldest_waiting_hours": oldestWaitingHours!};
 }
 
 final class WalReconcilePollSummary extends RegisteredEvent {
@@ -4252,6 +4349,19 @@ final class MobileDeviceHealthDailyRingRead extends RegisteredEvent {
   Map<String, Object> get properties => {"disconnects_during_ring_read": disconnectsDuringRingRead, "disconnects_with_ring_read_state": disconnectsWithRingReadState, "ring_read_disconnect_rssi_below_minus90": rssiBelowMinus90, "ring_read_disconnect_rssi_minus90_to_minus80": rssiMinus90ToMinus80, "ring_read_disconnect_rssi_minus80_to_minus60": rssiMinus80ToMinus60, "ring_read_disconnect_rssi_at_least_minus60": rssiAtLeastMinus60, "ring_read_disconnect_rssi_unknown": rssiUnknown};
 }
 
+final class MobileCv1ChargingHealthDaily extends RegisteredEvent {
+  const MobileCv1ChargingHealthDaily({required this.chargingSocDropCount, required this.rapidSocDropCount, required this.stuckLowWhileChargingCount, required this.disconnectSoonAfterUndockCount, required this.legacyWifiCharPresent});
+  final int chargingSocDropCount;
+  final int rapidSocDropCount;
+  final int stuckLowWhileChargingCount;
+  final int disconnectSoonAfterUndockCount;
+  final bool legacyWifiCharPresent;
+  @override
+  String get wireName => "Mobile CV1 Charging Health Daily";
+  @override
+  Map<String, Object> get properties => {"charging_soc_drop_count": chargingSocDropCount, "rapid_soc_drop_count": rapidSocDropCount, "stuck_low_while_charging_count": stuckLowWhileChargingCount, "disconnect_soon_after_undock_count": disconnectSoonAfterUndockCount, "legacy_wifi_char_present": legacyWifiCharPresent};
+}
+
 enum WalStopDrainResult {
   drained("drained"),
   pending("pending"),
@@ -4386,14 +4496,15 @@ final class OrphanAudioReceiptless extends RegisteredEvent {
 }
 
 final class OfflineSyncCoverage extends RegisteredEvent {
-  const OfflineSyncCoverage({required this.provenUnsent, required this.ambiguous, required this.unknownOwner});
+  const OfflineSyncCoverage({required this.provenUnsent, required this.ambiguous, required this.unknownOwner, this.sqliteRows});
   final int provenUnsent;
   final int ambiguous;
   final int unknownOwner;
+  final int? sqliteRows;
   @override
   String get wireName => "Offline Sync Coverage";
   @override
-  Map<String, Object> get properties => {"proven_unsent": provenUnsent, "ambiguous": ambiguous, "unknown_owner": unknownOwner};
+  Map<String, Object> get properties => {"proven_unsent": provenUnsent, "ambiguous": ambiguous, "unknown_owner": unknownOwner, if (sqliteRows != null) "sqlite_rows": sqliteRows!};
 }
 
 final class OrphanReclaimDryRun extends RegisteredEvent {
@@ -4601,6 +4712,24 @@ final class AppForegroundEnded extends RegisteredEvent {
   Map<String, Object> get properties => {"foreground_seconds": foregroundSeconds, "capturing_seconds": capturingSeconds};
 }
 
+enum AccountCheckErrorShownReason {
+  network("network"),
+  session("session"),
+  server("server"),
+  other("other");
+  const AccountCheckErrorShownReason(this.wireName);
+  final String wireName;
+}
+
+final class AccountCheckErrorShown extends RegisteredEvent {
+  const AccountCheckErrorShown({required this.reason});
+  final AccountCheckErrorShownReason reason;
+  @override
+  String get wireName => "Account Check Error Shown";
+  @override
+  Map<String, Object> get properties => {"reason": reason.wireName};
+}
+
 enum BatteryReadingHiddenReason {
   chargingLow("charging_low"),
   firstPairing("first_pairing"),
@@ -4618,6 +4747,38 @@ final class BatteryReadingHidden extends RegisteredEvent {
   String get wireName => "Battery Reading Hidden";
   @override
   Map<String, Object> get properties => {"reason": reason.wireName};
+}
+
+enum BatteryReadingRevealedReason {
+  chargingLow("charging_low"),
+  firstPairing("first_pairing"),
+  longCharge("long_charge"),
+  flat("flat"),
+  unconfirmed("unconfirmed");
+  const BatteryReadingRevealedReason(this.wireName);
+  final String wireName;
+}
+
+enum BatteryReadingRevealedFirmwareFamily {
+  legacy3021OrOlder("legacy_3_0_21_or_older"),
+  frozen3024Or26("frozen_3_0_24_or_26"),
+  newer3027Plus("newer_3_0_27_plus"),
+  unknown("unknown");
+  const BatteryReadingRevealedFirmwareFamily(this.wireName);
+  final String wireName;
+}
+
+final class BatteryReadingRevealed extends RegisteredEvent {
+  const BatteryReadingRevealed({required this.reason, required this.elapsedSeconds, required this.firstCharge, required this.wasCharging, required this.firmwareFamily});
+  final BatteryReadingRevealedReason reason;
+  final int elapsedSeconds;
+  final bool firstCharge;
+  final bool wasCharging;
+  final BatteryReadingRevealedFirmwareFamily firmwareFamily;
+  @override
+  String get wireName => "Battery Reading Revealed";
+  @override
+  Map<String, Object> get properties => {"reason": reason.wireName, "elapsed_seconds": elapsedSeconds, "first_charge": firstCharge, "was_charging": wasCharging, "firmware_family": firmwareFamily.wireName};
 }
 
 enum ConversationAudioReadySource {
@@ -4685,7 +4846,11 @@ enum SubscriptionCancelOfferShownOffer {
   none("none"),
   trialExtension("trial_extension"),
   firstYear199("first_year_199"),
-  yearlyFirstYear199("yearly_first_year_199");
+  yearlyFirstYear199("yearly_first_year_199"),
+  trialTo30("trial_to_30"),
+  trialTo45("trial_to_45"),
+  paidMonth1("paid_month_1"),
+  paidYearHalf("paid_year_half");
   const SubscriptionCancelOfferShownOffer(this.wireName);
   final String wireName;
 }
@@ -4718,7 +4883,11 @@ final class SubscriptionCancelOfferShown extends RegisteredEvent {
 enum SubscriptionCancelOfferAcceptedOffer {
   trialExtension("trial_extension"),
   firstYear199("first_year_199"),
-  yearlyFirstYear199("yearly_first_year_199");
+  yearlyFirstYear199("yearly_first_year_199"),
+  trialTo30("trial_to_30"),
+  trialTo45("trial_to_45"),
+  paidMonth1("paid_month_1"),
+  paidYearHalf("paid_year_half");
   const SubscriptionCancelOfferAcceptedOffer(this.wireName);
   final String wireName;
 }
@@ -5066,6 +5235,47 @@ final class OnboardingAiToolsAnswered extends RegisteredEvent {
   String get wireName => "Onboarding AI Tools Answered";
   @override
   Map<String, Object> get properties => {"chatgpt": chatgpt, "claude": claude, "coding_agents": codingAgents, "personal_agents": personalAgents, "other": other, "none": none};
+}
+
+enum OnboardingAboutYouAnsweredWork {
+  founder("founder"),
+  sales("sales"),
+  manager("manager"),
+  engineer("engineer"),
+  student("student"),
+  other("other"),
+  unanswered("unanswered");
+  const OnboardingAboutYouAnsweredWork(this.wireName);
+  final String wireName;
+}
+
+final class OnboardingAboutYouAnswered extends RegisteredEvent {
+  const OnboardingAboutYouAnswered({required this.work, required this.meetings, required this.memory, required this.tasks, required this.studying});
+  final OnboardingAboutYouAnsweredWork work;
+  final bool meetings;
+  final bool memory;
+  final bool tasks;
+  final bool studying;
+  @override
+  String get wireName => "Onboarding About You Answered";
+  @override
+  Map<String, Object> get properties => {"work": work.wireName, "meetings": meetings, "memory": memory, "tasks": tasks, "studying": studying};
+}
+
+enum OnboardingOrderShownOrder {
+  connectFirst("connect_first"),
+  previous("previous");
+  const OnboardingOrderShownOrder(this.wireName);
+  final String wireName;
+}
+
+final class OnboardingOrderShown extends RegisteredEvent {
+  const OnboardingOrderShown({required this.order});
+  final OnboardingOrderShownOrder order;
+  @override
+  String get wireName => "Onboarding Order Shown";
+  @override
+  Map<String, Object> get properties => {"order": order.wireName};
 }
 
 final class HomeAgentCardShown extends RegisteredEvent {
@@ -5506,4 +5716,73 @@ final class OnDeviceCapabilityObserved extends RegisteredEvent {
   String get wireName => "On Device Capability Observed";
   @override
   Map<String, Object> get properties => {"capable": capable, "monthly_cloud_minutes": monthlyCloudMinutes, "engine": engine.wireName, "blocked_reason": blockedReason.wireName, "model_state": modelState.wireName, "speech_permission": speechPermission.wireName, if (osVersion != null) "os_version": osVersion!};
+}
+
+enum PausedOmiReminderEnrolledArm {
+  control("control"),
+  test("test");
+  const PausedOmiReminderEnrolledArm(this.wireName);
+  final String wireName;
+}
+
+final class PausedOmiReminderEnrolled extends RegisteredEvent {
+  const PausedOmiReminderEnrolled({required this.arm, required this.hoursPaused, required this.notificationsAllowed});
+  final PausedOmiReminderEnrolledArm arm;
+  final int hoursPaused;
+  final bool notificationsAllowed;
+  @override
+  String get wireName => "Paused Omi Reminder Enrolled";
+  @override
+  Map<String, Object> get properties => {"arm": arm.wireName, "hours_paused": hoursPaused, "notifications_allowed": notificationsAllowed};
+}
+
+final class PausedOmiReminderNotified extends RegisteredEvent {
+  const PausedOmiReminderNotified();
+  @override
+  String get wireName => "Paused Omi Reminder Notified";
+  @override
+  Map<String, Object> get properties => {};
+}
+
+final class PausedOmiReminderTapped extends RegisteredEvent {
+  const PausedOmiReminderTapped();
+  @override
+  String get wireName => "Paused Omi Reminder Tapped";
+  @override
+  Map<String, Object> get properties => {};
+}
+
+enum PausedOmiReminderResumedArm {
+  control("control"),
+  test("test");
+  const PausedOmiReminderResumedArm(this.wireName);
+  final String wireName;
+}
+
+final class PausedOmiReminderResumed extends RegisteredEvent {
+  const PausedOmiReminderResumed({required this.arm, required this.notified, required this.onHome});
+  final PausedOmiReminderResumedArm arm;
+  final bool notified;
+  final bool onHome;
+  @override
+  String get wireName => "Paused Omi Reminder Resumed";
+  @override
+  Map<String, Object> get properties => {"arm": arm.wireName, "notified": notified, "on_home": onHome};
+}
+
+enum PausedOmiReminderRecordedArm {
+  control("control"),
+  test("test");
+  const PausedOmiReminderRecordedArm(this.wireName);
+  final String wireName;
+}
+
+final class PausedOmiReminderRecorded extends RegisteredEvent {
+  const PausedOmiReminderRecorded({required this.arm, required this.hoursSinceEnrolled});
+  final PausedOmiReminderRecordedArm arm;
+  final int hoursSinceEnrolled;
+  @override
+  String get wireName => "Paused Omi Reminder Recorded";
+  @override
+  Map<String, Object> get properties => {"arm": arm.wireName, "hours_since_enrolled": hoursSinceEnrolled};
 }

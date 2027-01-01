@@ -250,9 +250,9 @@ def test_account_storage_purge_covers_held_orphans_and_preserves_neighbour(monke
 
     bucket = SimpleNamespace(list_blobs=listing)
     monkeypatch.setattr(storage, '_get_storage_client', lambda: SimpleNamespace(bucket=lambda name: bucket))
-    assert storage.delete_all_user_storage_objects('synthetic') == 3
+    assert storage.delete_all_user_storage_objects('synthetic', before_page=lambda: None) == 3
     assert objects == {'chunks/synthetic-other/cap-held/keep.enc'}
-    assert storage.delete_all_user_storage_objects('synthetic') == 0
+    assert storage.delete_all_user_storage_objects('synthetic', before_page=lambda: None) == 0
 
 
 @pytest.mark.parametrize('root_exists', [False, True])
@@ -265,7 +265,7 @@ def test_account_wipe_enumerates_custody_and_choice_subcollections_even_without_
     user = Mock()
     user.get.return_value.exists = root_exists
     user.collections.return_value = subcollections
-    user.collection.return_value.list_documents.side_effect = lambda: iter(())
+    user.collection.side_effect = lambda name: Mock(id=name, list_documents=lambda: iter(()))
     client = Mock()
     client.collection.return_value.document.return_value = user
     monkeypatch.setattr(batch_pipeline_purge, 'purge_batch_owner', lambda uid: None)
@@ -273,6 +273,7 @@ def test_account_wipe_enumerates_custody_and_choice_subcollections_even_without_
     monkeypatch.setattr(user_data_deletion, 'read_preserved_plugin_app_ids', lambda *_a, **_kw: frozenset())
     monkeypatch.setattr(user_data_deletion, 'purge_plugin_user_state', lambda *_a: None)
     monkeypatch.setattr(user_data_deletion, '_creator_owned_apps', lambda _uid, _client: [])
+    monkeypatch.setattr(user_data_deletion, '_creator_drafts', lambda _uid, _client: [])
     monkeypatch.setattr(user_data_deletion, 'reviewed_app_ids_by_uid', lambda _uid, _client: [])
     monkeypatch.setattr(user_data_deletion, 'delete_generic_cache', lambda _key: None)
     recursive = Mock()
@@ -284,7 +285,7 @@ def test_account_wipe_enumerates_custody_and_choice_subcollections_even_without_
     )
     assert user_data_deletion.purge_user_subtree('synthetic', client, recursive)['status'] == 'ok'
     assert retirements == [('synthetic', client)]
-    assert [call.args[0].id for call in recursive.call_args_list] == names
+    assert [call.args[0].id for call in recursive.call_args_list] == [*names, 'recording_facts']
     assert all(call.kwargs == {'client': client} for call in recursive.call_args_list)
     assert user.delete.call_count == int(root_exists)
 

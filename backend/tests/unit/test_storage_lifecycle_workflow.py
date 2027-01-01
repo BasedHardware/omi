@@ -1,6 +1,6 @@
 """Structural contract for the storage lifecycle workflow.
 
-Pins the guards that keep the automatic development run honest: the bucket is
+Pins the guards that keep each dispatched run honest: the bucket is
 asserted per environment before any gcloud command runs, live-state describes
 use the raw API representation, and rollback removal is scoped to the rules the
 apply variant declared. Static tripwire by design: it mirrors the workflow YAML,
@@ -24,6 +24,10 @@ def _workflow() -> dict:
 def _step_text(workflow: dict) -> str:
     steps = workflow['jobs']['apply']['steps']
     return '\n'.join(str(step.get('run', '')) for step in steps)
+
+
+def test_workflow_runs_only_on_dispatch() -> None:
+    assert set(_workflow()['on']) == {'workflow_dispatch'}
 
 
 def test_environment_select_step_asserts_the_expected_bucket_per_environment() -> None:

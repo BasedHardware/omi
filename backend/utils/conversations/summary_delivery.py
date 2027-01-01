@@ -13,6 +13,7 @@ from copy import deepcopy
 from contextvars import ContextVar
 from datetime import datetime, timezone
 from typing import Any, Callable, Mapping, cast
+from utils.batch_pipeline import go_session
 from utils.conversations import phase_shadow
 
 from utils.observability.delivery import record_delivery
@@ -84,6 +85,30 @@ PROCESS_CONTEXT: ContextVar[Row | None] = ContextVar('summary_process', default=
 ACCEPT_CONTEXT: ContextVar[float | None] = ContextVar('summary_accept', default=None)
 LANE_CONTEXT: ContextVar[str | None] = ContextVar('summary_lane', default=None)
 REPAIR_CONTEXT: ContextVar[Row | None] = ContextVar('summary_repair', default=None)
+LATE_CONTEXT: ContextVar[Row | None] = ContextVar('summary_late_words', default=None)
+
+
+def late_rebuild(conversation_id: str) -> Row:
+    """The rules of a rebuild that Go's late words asked for (utils.enrichment.late_words), else empty."""
+    late = LATE_CONTEXT.get()
+    return late if late and late['conversation_id'] == conversation_id else {}
+
+
+def unmarked_owner_overview(existing: Row) -> str | None:
+    """A summary the owner rewrote before the edit route stored ``user_overview``.
+
+    That route drops the notes' ``sections`` key, and every writer of generated notes stores it.
+    """
+    structured = existing.get('structured')
+    if existing.get('user_overview') or not isinstance(structured, dict) or 'sections' in structured:
+        return None
+    overview = structured.get('overview')
+    return overview if isinstance(overview, str) and overview.strip() else None
+
+
+def late_reminder_passed(conversation_id: str, due_at: Any) -> bool:
+    """Words that landed over a day after the conversation ended never remind about a time already passed."""
+    return bool(due_at and late_rebuild(conversation_id).get('quiet') and due_at <= datetime.now(timezone.utc))
 
 
 def processing_fenced(existing: Row) -> bool:
@@ -791,6 +816,23 @@ def lane(row: Row) -> str:
     if service == 'backend-sync':
         return 'fresh'
     return 'live' if not service or service == 'backend' else 'unknown'
+
+
+def report_go_commit(uid: str, conversation_id: str, receipt: Row | None, transaction: Any) -> None:
+    """Only the successful transaction knows the server commit time. A lost observation leaves a gap."""
+    session_id = batch_rollout.SUMMARY_COHORT.get()
+    if not session_id or not receipt or not receipt.get('present'):
+        return
+    committed = getattr(transaction, 'commit_time', None)
+    outcome = 'unmatched'
+    if isinstance(committed, datetime) and committed.tzinfo is not None:
+        try:
+            if go_session.record_summary_delivery(uid, session_id, conversation_id, committed):
+                outcome = 'recorded'
+        except Exception:
+            # Never retry provider work or fail a successful conversation commit for telemetry.
+            outcome = 'error'
+    batch_rollout.observe_summary_callback(outcome)
 
 
 def emit(receipt: Row | None) -> None:

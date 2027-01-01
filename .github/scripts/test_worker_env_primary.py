@@ -327,7 +327,7 @@ class WorkerEnvPrimaryTest(unittest.TestCase):
             {"uid": "wrong"},
             {"version": ""},
             {"change": {"key": "BUCKET_AUDIO_DERIVED_X", "from": "", "to": BUCKET}},
-            {"change": {"key": "BATCH_PIPELINE_SHADOW_PERCENT", "from": "25", "to": "0"}},
+            {"change": {"key": "BATCH_PIPELINE_ENABLED", "from": "true", "to": "false"}},
             {"change": {"key": KEY, "from": "", "to": "attacker-bucket"}},
             {"change": {"key": KEY, "from": "", "to": ""}},
             {"change": {"key": KEY, "from": None, "to": None}},
@@ -405,6 +405,33 @@ class WorkerEnvPrimaryTest(unittest.TestCase):
                 else:
                     with self.assertRaises(ValueError):
                         env.reviewed_change(change, read)
+
+    def test_cloud_admission_gate_moves_between_false_and_true(self):
+        # SCA-10944 / R-20261223-01: the prod chart and the live primary hold literal "false" when off.
+        key = "CLOUD_ADMISSION_GATE_ENABLED"
+        for change in (
+            {"key": key, "from": "false", "to": "true"},
+            {"key": key, "from": "true", "to": "false"},
+            {"key": key, "from": "", "to": "true"},
+            {"key": key, "from": None, "to": "true"},
+        ):
+            self.assertEqual(env.reviewed_change(change, reviewed), (key, change["from"], change["to"]))
+        for bad in (
+            {"key": key, "from": "false", "to": "True"},
+            {"key": key, "from": "false", "to": "1"},
+            {"key": key, "from": "0", "to": "true"},
+            {"key": key, "from": "true", "to": "True"},
+            {"key": key, "from": "", "to": "false"},
+        ):
+            with self.assertRaises(ValueError):
+                env.reviewed_change(bad, reviewed)
+
+    def test_private_archive_bucket_moves_only_between_unset_and_the_reviewed_value(self):
+        key, value = "BUCKET_PRIVATE_CLOUD_SYNC", "omi-private-cloud-sync"
+        change = {"key": key, "from": None, "to": value}
+        self.assertEqual(env.reviewed_change(change, reviewed), (key, None, value))
+        with self.assertRaises(ValueError):
+            env.reviewed_change({"key": key, "from": None, "to": "other-bucket"}, reviewed)
 
     def test_value_comes_only_from_the_reviewed_chart(self):
         def chart(**files):

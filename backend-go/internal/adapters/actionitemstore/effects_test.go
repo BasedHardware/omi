@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"slices"
 	"strconv"
 	"testing"
@@ -17,6 +18,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apixtest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
@@ -302,6 +304,9 @@ func TestAChunkedDeleteRecordsOneJobPerTransaction(t *testing.T) {
 	if err := b.store.Delete(t.Context(), b.call, rules.MutationDelete, ids, nil); err != nil {
 		t.Fatal(err)
 	}
+	if got := b.cache(t); got.listVersion != 1 || got.writers != 0 {
+		t.Fatalf("chunked deletion: %+v", got)
+	}
 	for part, chunk := range [][]string{ids[:499], ids[499:]} {
 		job, meta, found := b.job(t, actionitemstore.EffectsKey(b.call, chunk, part))
 		if !found || job.Initializing || len(meta.IDs) != len(chunk) {
@@ -355,7 +360,7 @@ func TestShareTokensRoundTripAndAnAcceptIsFirstOnlyOnce(t *testing.T) {
 		t.Errorf("changed grant: %v", err)
 	}
 	b.docs.Mark(t, b.uid, map[string]any{"wipe_status": "wipe_in_progress"})
-	if _, err := b.store.ReadGranted(t.Context(), b.call, token, share); !errors.Is(err, actionitemstore.ErrGrantReadUnavailable) {
+	if _, err := b.store.ReadGranted(t.Context(), b.call, token, share); !errors.Is(err, actionitems.ErrSharerDeleting) {
 		t.Errorf("deleting owner: %v", err)
 	}
 }
@@ -428,5 +433,66 @@ func TestAnUnchangedDescriptionStillQueuesAVectorRefresh(t *testing.T) {
 	if !found || job.Initializing || !slices.Equal(meta.VectorIDs, []string{"a"}) ||
 		!slices.Contains(meta.Effects, string(rules.EffectVector)) {
 		t.Errorf("expected a ready vector refresh, job=%+v meta=%+v", job, meta)
+	}
+}
+
+func TestAnAcceptedShareWhoseReplyWasLostIsStillTheFirst(t *testing.T) {
+	b := open(t)
+	client, lost := redistest.Lossy(t, os.Getenv, b.uid)
+	store := actionitemstore.New(b.docs.Store, client, b.queue.Store, clock.Fixed{T: b.now}, actionitemstore.Config{})
+	for _, want := range []bool{true, false} {
+		if first, err := store.AcceptShare(t.Context(), b.call, b.uid); err != nil || first != want {
+			t.Fatalf("accept = %t, %v; want %t", first, err, want)
+		}
+	}
+	if lost() != 1 {
+		t.Fatalf("%d lost replies", lost())
+	}
+}
+
+func TestTaskCacheRetriesAndMissingBatchDeletes(t *testing.T) {
+	t.Parallel()
+	a := serve(t, options{})
+	a.create(t, "retry", "one")
+	before := a.cache(t)
+	a.create(t, "retry", "one")
+	retry := a.cache(t)
+	if retry.listVersion != before.listVersion+1 || retry.pageVersion == before.pageVersion {
+		t.Fatalf("retry: %+v", retry)
+	}
+	a.seed(t, "locked", map[string]any{"is_locked": true})
+	a.ok(t, "PATCH /v1/action-items/sync-batch", request{body: `{"items":[{"id":"locked","completed":true}]}`})
+	if a.cache(t) != retry {
+		t.Fatal("skipped sync rotated ticket")
+	}
+	a.seed(t, "retired", map[string]any{"deleted": true, "is_locked": true})
+	for _, id := range []string{"retired", "absent"} {
+		before = a.cache(t)
+		a.ok(t, "POST /v1/action-items/batch-delete", request{body: `{"ids":["` + id + `"]}`})
+		if after := a.cache(t); after.listVersion != before.listVersion+1 || after.pageVersion == before.pageVersion || a.stored(t, id) != nil || a.stored(t, "locked") == nil {
+			t.Fatalf("delete %s: %+v", id, after)
+		}
+	}
+}
+
+func TestSeparateSyncCommitsShareOneListInvalidation(t *testing.T) {
+	t.Parallel()
+	a := serve(t, options{})
+	for _, id := range []string{"a", "z", "locked"} {
+		a.seed(t, id, map[string]any{"description": "old", "is_locked": id == "locked"})
+	}
+	before := a.cache(t)
+	a.ok(t, "PATCH /v1/action-items/sync-batch", request{body: `{"items":[{"id":"a","description":"first"},{"id":"locked","description":"skip"},{"id":"z","description":"last"}]}`})
+	if after := a.cache(t); after.listVersion != before.listVersion+1 || after.pageVersion == before.pageVersion {
+		t.Fatalf("cache after sync: %+v", after)
+	}
+	for i, id := range []string{"a", "locked", "z"} {
+		_, _, found := a.job(t, actionitemstore.EffectsKey(a.call, []string{id}, i))
+		if found != (id != "locked") {
+			t.Errorf("%s effects job present: %v", id, found)
+		}
+	}
+	if a.stored(t, "locked")["description"] != "old" {
+		t.Fatal("locked sibling changed")
 	}
 }

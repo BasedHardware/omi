@@ -57,6 +57,19 @@ func open(t *testing.T) bench {
 
 func numberPath(uid, id string) string { return "users/" + uid + "/phone_numbers/" + id }
 
+func TestRemoveLookupTreatsEmptyRecordAsAbsent(t *testing.T) {
+	t.Parallel()
+	b := open(t)
+	b.put(t, numberPath(owner, "empty"), map[string]any{})
+	b.number(t, "sibling", phone, true, nil)
+	if _, err := b.store.Get(t.Context(), b.call, "empty"); !errors.Is(err, phonecalls.ErrNumberNotFound) {
+		t.Fatalf("empty lookup: %v", err)
+	}
+	if !b.Exists(t, numberPath(owner, "sibling")) {
+		t.Fatal("lost sibling")
+	}
+}
+
 func pendingPath() string { return "pending_verifications/" + phoneHash }
 
 func (b bench) put(t *testing.T, path string, fields map[string]any) {

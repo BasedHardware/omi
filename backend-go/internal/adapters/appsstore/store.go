@@ -36,8 +36,6 @@ const (
 	popularCacheTTL = 30 * time.Minute
 	// scanPage is the most documents one Firestore page returns.
 	scanPage = 500
-	// idsPerQuery is the most ids one Firestore "in" filter takes.
-	idsPerQuery = 30
 	// keysPerRead is the most keys one MGET names.
 	keysPerRead = 500
 )

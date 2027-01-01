@@ -34,6 +34,56 @@ class DockerContextTest(unittest.TestCase):
         self.ignore.write_text("**\n!go.mod\n!cmd/\n!cmd/pushd/\n!cmd/pushd/*.go\n")
         self.assertEqual(check(self.root), 0)
 
+    def test_uncopied_import(self):
+        self.ignore.write_text("**\n!go.mod\n!cmd/**\n")
+        (self.root / "go.mod").write_text("module example.invalid/go\n")
+        (self.root / "cmd/internal/wire").mkdir(parents=True)
+        (self.root / "cmd/internal/wire/wire.go").write_text("package wire\n")
+        (self.root / "cmd/pushd/main.go").write_text(
+            'package main\n\nimport (\n\t"example.invalid/go/cmd/internal/wire"\n)\n'
+        )
+        with redirect_stderr(StringIO()) as output:
+            self.assertEqual(check(self.root), 1)
+        self.assertIn("imports cmd/internal/wire, which no COPY provides", output.getvalue())
+        with (self.root / "Dockerfile").open("a") as dockerfile:
+            dockerfile.write("COPY cmd/internal ./cmd/internal\n")
+        self.assertEqual(check(self.root), 0)
+
+    def test_import_copied_after_go_build_fails(self):
+        self.ignore.write_text("**\n!go.mod\n!cmd/**\n")
+        (self.root / "go.mod").write_text("module example.invalid/go\n")
+        (self.root / "cmd/workerd").mkdir(parents=True)
+        (self.root / "cmd/internal/captureconfig").mkdir(parents=True)
+        (self.root / "cmd/internal/captureconfig/config.go").write_text("package captureconfig\n")
+        (self.root / "cmd/workerd/config.go").write_text(
+            'package main\n\nimport "example.invalid/go/cmd/internal/captureconfig"\n'
+        )
+        (self.root / "Dockerfile").write_text(
+            "FROM golang:1.27 AS build\n"
+            "COPY go.mod ./\n"
+            "COPY cmd/workerd ./cmd/workerd\n"
+            "RUN go build -o /workerd ./cmd/workerd\n"
+            "COPY cmd/pushd ./cmd/pushd\n"
+            "COPY cmd/internal ./cmd/internal\n"
+            "RUN go build -o /pushd ./cmd/pushd\n"
+        )
+        with redirect_stderr(StringIO()) as output:
+            self.assertEqual(check(self.root), 1)
+        self.assertIn(
+            "imports cmd/internal/captureconfig, which is not copied before go build",
+            output.getvalue(),
+        )
+        (self.root / "Dockerfile").write_text(
+            "FROM golang:1.27 AS build\n"
+            "COPY go.mod ./\n"
+            "COPY cmd/workerd ./cmd/workerd\n"
+            "COPY cmd/internal ./cmd/internal\n"
+            "RUN go build -o /workerd ./cmd/workerd\n"
+            "COPY cmd/pushd ./cmd/pushd\n"
+            "RUN go build -o /pushd ./cmd/pushd\n"
+        )
+        self.assertEqual(check(self.root), 0)
+
     def test_excluded_contents(self):
         self.ignore.write_text("**\n!go.mod\n!cmd/\n!cmd/pushd/\n")
         with redirect_stderr(StringIO()) as output:

@@ -33,22 +33,7 @@
   "editable": true,
   "fiscalYearStartMonth": 0,
   "graphTooltip": 1,
-  "links": [
-    {
-      "icon": "external link",
-      "title": "GKE Pod Resources",
-      "tooltip": "Kubernetes compute resources for parakeet pod",
-      "type": "link",
-      "url": "/d/6581e46e4e5c7ba40a07646395ef7b23/kubernetes-compute-resources-pod?var-namespace=prod-omi-backend&var-pod=prod-omi-parakeet"
-    },
-    {
-      "icon": "external link",
-      "title": "Node Exporter",
-      "tooltip": "Node-level metrics for parakeet-pool GPU nodes",
-      "type": "link",
-      "url": "/d/7d57716318ee0dddbac5a7f451fb7753/node-exporter-nodes"
-    }
-  ],
+  "links": [],
   "panels": [
     {
       "collapsed": false,
@@ -3711,7 +3696,7 @@
     }
   ],
   "preload": false,
-  "refresh": "30s",
+  "refresh": "",
   "schemaVersion": 41,
   "tags": [
     "parakeet",

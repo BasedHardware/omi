@@ -212,29 +212,22 @@ void main() {
     expect(debugQuietSpinnerClockSpinners, 0);
   });
 
-  testWidgets('home-row spinner settles to a slow pulse after its timeout and spins again on return', (
+  testWidgets('home-row spinner keeps turning while visible without freezing into an opacity flicker', (
     tester,
   ) async {
     await tester.pumpWidget(const MaterialApp(home: Center(child: QuietSpinner())));
-    await tester.pump(kQuietSpinnerTimeout - kQuietSpinnerFrame);
-    expect(_spinnerTransform, findsOneWidget);
-
-    await tester.pump(kQuietSpinnerFrame);
-    expect(_spinnerTransform, findsNothing);
-    expect(debugQuietSpinnerClockSpinners, 0);
-    expect(find.byType(OmiSpinnerArc), findsOneWidget);
-    expect(_opacity(tester, QuietSpinner), 1);
-    await tester.pump(kAmbientMotionStep);
-    expect(_opacity(tester, QuietSpinner), 0.45);
-    expect(tester.binding.transientCallbackCount, 0);
-
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
-    await tester.pump();
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-    await tester.pump();
+    await tester.pump(const Duration(seconds: 60));
     expect(_spinnerTransform, findsOneWidget);
     expect(debugQuietSpinnerClockSpinners, 1);
+    expect(find.descendant(of: find.byType(QuietSpinner), matching: find.byType(Opacity)), findsNothing);
+    expect(tester.binding.transientCallbackCount, 0);
+
+    final before = _spinnerTurns(tester);
+    await tester.pump(kQuietSpinnerFrame);
+    expect(_spinnerTurns(tester), isNot(before));
+
     await tester.pumpWidget(const SizedBox.shrink());
+    expect(debugQuietSpinnerClockSpinners, 0);
   });
 
   testWidgets('home-row spinner holds a still arc under reduce motion, a muted ticker, or in the background', (
@@ -551,6 +544,8 @@ class _FakeCapture extends ChangeNotifier implements CaptureProvider {
 
   @override
   bool get isPaused => paused;
+  @override
+  bool get pausePending => false;
 
   @override
   bool get isCallActive => false;

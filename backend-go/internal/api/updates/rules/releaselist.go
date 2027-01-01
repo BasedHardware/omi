@@ -54,8 +54,7 @@ const (
 	CauseRateLimited FetchCause = "rate_limited"
 	// CauseStatus: GitHub answered another status that is not 200.
 	CauseStatus FetchCause = "status"
-	// CauseNotJSON: GitHub answered 200 with a body that is not JSON. (JSON that is not a list
-	// ends the list, as in Python.)
+	// CauseNotJSON: GitHub answered 200 without a JSON array of releases.
 	CauseNotJSON FetchCause = "not_json"
 	// CauseCancelled: the request the refresh was for ended first.
 	CauseCancelled FetchCause = "cancelled"

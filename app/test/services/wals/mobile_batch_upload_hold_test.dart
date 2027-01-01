@@ -9,7 +9,6 @@ import 'package:omi/services/wals/silence_arm.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/experiments/mobile_batch_upload_hold_gate.dart';
-import 'package:omi/services/experiments/locked_park_v2.dart';
 import 'package:omi/services/wals/mobile_batch_buffer.dart';
 import 'package:omi/services/wals/mobile_batch_upload_hold.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
@@ -430,34 +429,30 @@ void main() {
     });
   });
 
-  for (final rollback in [false, true]) {
-    test('battery-RC4 background holds wait for release or resume, rollback=$rollback', () {
-      LockedParkV2.disabledForTesting = rollback;
-      addTearDown(() => LockedParkV2.disabledForTesting = null);
-      fakeAsync((time) {
-        var checks = 0, wakes = 0;
-        final hold = MobileBatchUploadHold(
-          enabled: () {
-            checks++;
-            return true;
-          },
-          wake: () => wakes++,
-          foreground: false,
-          now: () => _start.add(time.elapsed),
-        );
-        _publish(hold, _wal(1, 7));
-        checks = 0;
-        time.elapse(const Duration(seconds: 59));
-        expect(checks, rollback ? 3 : 0);
-        expect(wakes, 0);
-        hold.setForeground(true);
-        hold.setForeground(true);
-        time.elapse(const Duration(minutes: 6));
-        expect(wakes, 1);
-        expect(time.nonPeriodicTimerCount, 0);
-      });
+  test('battery-RC4 background holds wait for release or resume', () {
+    fakeAsync((time) {
+      var checks = 0, wakes = 0;
+      final hold = MobileBatchUploadHold(
+        enabled: () {
+          checks++;
+          return true;
+        },
+        wake: () => wakes++,
+        foreground: false,
+        now: () => _start.add(time.elapsed),
+      );
+      _publish(hold, _wal(1, 7));
+      checks = 0;
+      time.elapse(const Duration(seconds: 59));
+      expect(checks, 0);
+      expect(wakes, 0);
+      hold.setForeground(true);
+      hold.setForeground(true);
+      time.elapse(const Duration(minutes: 6));
+      expect(wakes, 1);
+      expect(time.nonPeriodicTimerCount, 0);
     });
-  }
+  });
 
   test('in the background held files never fetch flags and still release at the cap', () {
     fakeAsync((time) {
@@ -756,6 +751,46 @@ void main() {
       final headers = UploadTrace(now: () => now).holdHeadersAtSend(traces.single, holdEnabled: false);
       expect(headers['X-Omi-Upload-Hold'], 'none');
       expect(headers['X-Omi-Upload-Wal-Seal-Age-Ms'], hasSeal ? '30000' : null);
+    });
+  }
+
+  for (final single in [true, false]) {
+    test('${single ? 'a single upload' : 'a drain'} names the files that had been lost from the list', () async {
+      final directory = await custodyDirectory();
+      addTearDown(() => directory.delete(recursive: true));
+      final traces = <String>[];
+      final now = _start.add(const Duration(days: 3));
+      final gate = SyncUploadGate(
+        limiter: SyncRateLimiter.instance,
+        fairUseStatusLoader: () async => {'stage': 'none'},
+        uploader: (files,
+            {onUploadProgress,
+            conversationId,
+            captureEvidence,
+            recordingSessionId,
+            audioStartSeconds,
+            audioEndSeconds,
+            claimLiveCapture = false,
+            geolocation}) async {
+          traces.add(UploadTrace.instance.take(files.first.path)!.trace);
+          return UploadFilesResult.queued('synthetic-job');
+        },
+      );
+      final ledger = await custodyLedger(gate: gate, now: () => now);
+      final wals = [
+        for (final (id, lost) in [
+          (1, true),
+          if (!single) ...[(31, true), (61, false)]
+        ])
+          Wal.fromJson({..._wal(id, 30).toJson(), if (lost) 'recovered_orphan': true}),
+      ];
+      for (final wal in wals) {
+        await File('${directory.path}/${wal.filePath}').writeAsBytes([1, 0, 0, 0, 1]);
+        await ledger.addExternalWal(wal, admittedGeneration: ledger.sessionGeneration);
+      }
+      single ? await ledger.syncWal(wal: (await ledger.getAllWals()).single) : await ledger.syncAll();
+      final returned = [for (final trace in traces) RegExp(r';returned=(\d+)$').firstMatch(trace)?.group(1)];
+      expect(returned.map((n) => int.parse(n!)).fold(0, (sum, n) => sum + n), single ? 1 : 2, reason: '$traces');
     });
   }
 

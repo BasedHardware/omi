@@ -155,6 +155,24 @@ def test_network_flags_still_required(monkeypatch):
         _MODULE['_render_flags']({'--network': {'env_var': 'CLOUD_RUN_VPC_NETWORK'}})
 
 
+def test_manual_merge_pause_only_closes_the_three_production_http_services():
+    from config.refactor_modes import default_on
+
+    key = 'MANUAL_CONVERSATION_MERGE_ENABLED'
+    endpoints = {'backend', 'backend-sync', 'backend-integration'}
+    for stage in ('dev', 'prod'):
+        services = _MANIFEST['environments'][stage]['cloud_run']['services']
+        assert endpoints <= services.keys()
+        for name, service in services.items():
+            env = service['env']
+            paused = stage == 'prod' and name in endpoints
+            assert (key in env) == paused
+            binding = {key: env[key]} if key in env else {}
+            rendered = dict(_MODULE['_parse_deploy_cloud_run_env_vars'](_MODULE['_render_env_vars'](binding)))
+            assert rendered == ({key: 'false'} if paused else {})
+            assert default_on(key, environ=rendered) is (not paused)
+
+
 def test_prod_record_token_lease_shadow_is_scoped_and_reversible(monkeypatch):
     mode = 'RECORD_TOKEN_LEASE_MODE'
     epoch = 'RECORD_TOKEN_LEASE_DEPLOYED_AT'
@@ -240,7 +258,7 @@ def test_prod_notifications_job_renders_recap_bindings(monkeypatch):
         'REDIS_DB_PORT=13151',
         'LANGCHAIN_ENDPOINT=https://api.smith.langchain.com',
         'LANGCHAIN_PROJECT=production',
-        'LANGCHAIN_TRACING_V2=true',
+        'LANGCHAIN_TRACING_V2=false',
     } <= set(env_lines)
 
 
@@ -951,6 +969,11 @@ def test_prod_cloud_run_secret_refs_match_approved_bindings():
         'MODULATE_API_KEY',
         'OMI_LLM_GATEWAY_SERVICE_TOKEN',
         'SONIOX_API_KEY',
+        # Task export renews Google Tasks and Asana sign-ins on every role that can export a task.
+        'GOOGLE_TASKS_CLIENT_ID',
+        'GOOGLE_TASKS_CLIENT_SECRET',
+        'ASANA_CLIENT_ID',
+        'ASANA_CLIENT_SECRET',
     }
     # Plugin Transport v2 backend issuer secrets (David, 2026-12-07: wire v2 Ed25519 keys + registry).
     plugin_transport = {
@@ -1059,6 +1082,8 @@ def test_prod_cloud_run_secret_refs_match_approved_bindings():
             recovery_dsn,
             ('RECORD_WAL_RETAIN_ORIGINAL_OWNER_KEY', 'RECORD_WAL_ROLLOVER_S1_OWNER_KEY', '2'),
             ('RECORD_WAL_ROLLOVER_S1_OWNER_KEY', 'RECORD_WAL_ROLLOVER_S1_OWNER_KEY', '2'),
+            # Erases deleted accounts from PostHog; only the service that runs the wipe holds it.
+            ('POSTHOG_PERSON_ERASE_API_KEY', 'POSTHOG_PERSON_ERASE_API_KEY', '1'),
         }
         | batch_step0,
         ('services', 'backend-sync-backfill'): {settle_older, locked_owners, recovery_dsn} | batch_step0,
@@ -1981,3 +2006,15 @@ def test_prod_import_jobs_tasks_queue_binds_on_backend_and_integration(monkeypat
                 assert service['env'][key] == {'value': value, 'category': 'reliability'}, (name, key)
         else:
             assert actual == {}, name
+
+
+@pytest.mark.parametrize('stage', ['dev', 'prod'])
+@pytest.mark.parametrize('service', ['backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration'])
+def test_cloud_run_services_name_the_private_archive_bucket(stage, service):
+    """Recordings are saved, read and erased here, so no service may depend on a code default."""
+    env = _MANIFEST['environments'][stage]['cloud_run']['services'][service]['env']
+    live_only = Path(__file__).resolve().parents[2] / 'deploy/ops/live_only.yaml'
+    carried = yaml.safe_load(live_only.read_text())['prod']['manifest']
+    if stage == 'prod' and service in carried['BUCKET_PRIVATE_CLOUD_SYNC']:
+        return  # omi-deployer carries the serving revision's value.
+    assert env['BUCKET_PRIVATE_CLOUD_SYNC']['value'] == 'omi-private-cloud-sync'

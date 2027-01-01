@@ -30,7 +30,7 @@ async def test_only_matched_expired_upload_after_archival(stalled, monkeypatch, 
     monkeypatch.setenv(FLAG, KEY)
     order = []
 
-    async def archive():
+    async def archive(*, hint_cid=None):
         order.append('archived')
 
     async def schedule(store, uid, cid, sid, source, device, content, paths, *, continuation):

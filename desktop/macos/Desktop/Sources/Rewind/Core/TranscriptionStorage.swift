@@ -39,6 +39,8 @@ actor TranscriptionStorage {
     guard let databasePool = try await repository.databasePool() else {
       throw TranscriptionStorageError.databaseNotInitialized
     }
+    // Checked after the pool is resolved: it has to be the scoped account's pool.
+    try RecordingOwnerScope.requireCurrentOwner()
     return databasePool
   }
 
@@ -125,7 +127,7 @@ actor TranscriptionStorage {
         case .local:
           guard record.finalizationStrategy == .localSegments else { return false }
         case .cloud(let clientId, let backendId):
-          guard reason == .systemSleep, record.finalizationStrategy == .cloudReconcile,
+          guard reason == .systemSleep || reason == .sessionEnded, record.finalizationStrategy == .cloudReconcile,
             record.clientConversationId == clientId
           else { return false }
           if let backendId {
@@ -877,20 +879,16 @@ actor TranscriptionStorage {
   }
 
   /// Get failed cloud-reconciliation sessions that exhausted normal retries but still have saved
-  /// local transcript segments. These can be recovered by uploading those segments directly.
-  func getExhaustedCloudSessionsWithLocalSegments(
-    maxRetries: Int = 5,
-    maxLocalFallbackRetries: Int = 3
-  ) async throws -> [TranscriptionSessionRecord] {
+  /// local transcript segments. These can be recovered by uploading those segments directly, and
+  /// include rows an older build gave up on.
+  func getExhaustedCloudSessionsWithLocalSegments(maxRetries: Int = 5) async throws -> [TranscriptionSessionRecord] {
     let db = try await ensureInitialized()
-    let retryLimit = maxRetries + maxLocalFallbackRetries
 
     return try await db.read { database in
       try TranscriptionSessionRecord
         .filter(Column("backendSynced") == false)
         .filter(Column("status") == TranscriptionSessionStatus.failed.rawValue)
         .filter(Column("retryCount") >= maxRetries)
-        .filter(Column("retryCount") < retryLimit)
         .filter(
           sql: """
             finalizationStrategy = ?
