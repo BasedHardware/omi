@@ -516,9 +516,7 @@ SHARED_VALUE_DIFF_ALLOWED: dict[str, frozenset[str]] = {
     # The 1% windowed-TDT canary is listen-only. Pusher retains its streaming
     # and prerecorded policy while allocated listen sessions may lead with TDT.
     # Backend-listen also owns the queue-age publisher; pusher remains disabled.
-    # GO_RECORDING_SHADOW is off on listen only until prod-jobs is resized (SCA-10741);
-    # drop it from this set when that pin is removed.
-    "prod": frozenset({"DD_SERVICE", "STT_SERVICE_MODELS", "FSR_QUEUE_AGE_PUBLISHER", "GO_RECORDING_SHADOW"}),
+    "prod": frozenset({"DD_SERVICE", "STT_SERVICE_MODELS", "FSR_QUEUE_AGE_PUBLISHER"}),
 }
 
 
