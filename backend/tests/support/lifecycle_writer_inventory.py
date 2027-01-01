@@ -79,7 +79,7 @@ FIELD_SITES = {
             ),
         ),
     ],
-    # A per-frame verdict (text or empty) in an upload's status result (flag batch_frame_outcomes). Not a
+    # A per-frame verdict (text or empty) in an upload's status result. Not a
     # lifecycle state: the key is a range's own label.
     'utils/batch_pipeline/frame_outcomes.py': [
         ('completed_ranges', 'status', 'status', ('capture_root', 'clock_epoch', 'end', 'start', 'status')),

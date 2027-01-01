@@ -34,7 +34,6 @@ ENV = 'OMI_RELIABILITY_EXPERIMENTS'
 
 # Flag store keys. The names double as the experiment names used at call sites.
 RECEIPT_LONG_POLL_FLAG_KEY = 'receipt_long_poll'
-BATCH_FRAME_OUTCOMES_FLAG_KEY = 'batch_frame_outcomes'
 END_OPEN_CONVERSATION_FLAG_KEY = 'end_open_conversation'
 FAST_END_FEEDBACK_FLAG_KEY = 'fast_end_feedback'
 END_BUTTON_BY_DEVICE_FLAG_KEY = 'end_button_by_device'
@@ -77,11 +76,6 @@ EXPERIMENTS = {
         'gets the finished ones together. Finished legacy and batch jobs leave a one-hour Redis note before '
         'publishing a wake. Only named jobs are read; the mobile app polls older jobs as a backstop. '
         'Off, the path returns 404 and neither notes nor wakes are written.'
-    ),
-    BATCH_FRAME_OUTCOMES_FLAG_KEY: (
-        'A completed batch upload that carried capture-evidence claims reports frame_outcomes_v1 in its status '
-        'result: text or empty per source-frame range, no verdict for a held, failed or unattributable unit. '
-        'Intake and projection record the two small inputs on the intake row. Off, nothing is written or added.'
     ),
     END_OPEN_CONVERSATION_FLAG_KEY: (
         'POST /v1/conversations (every way of ending) also stores an owner-level cut for a v3 owner, at the End '

@@ -39,7 +39,6 @@ from config.batch_pipeline_providers import provider_config
 from config.firestore_read_levers import lever_enabled
 from config.go_batch import byok_held_on_python, byok_sync_route_contains, session_log_configured
 from config.prerecorded_language import language_guard_enabled, language_class
-from config.reliability_experiments import enabled as experiment
 from config.policy.kill_switches import cloud_admission_enabled
 from config.request_clock import context_fields
 from config.stt_cap_dispatch import offline_enforcement_enabled
@@ -505,7 +504,7 @@ def durable_status(store, uid: str, job_id: str, *, poll: bool = False) -> dict 
                 )
             )
         )
-        if status == 'completed' and experiment('batch_frame_outcomes', uid):
+        if status == 'completed':
             # Use the already-read units to mark text or empty frames on a copy.
             # Held, failed or unattributable units get no verdict.
             result = frame_outcomes.attach(result, intake, jobs)
@@ -531,13 +530,11 @@ def durable_status(store, uid: str, job_id: str, *, poll: bool = False) -> dict 
 
     status = store.run(read)
     if status is not None and '_coalescing_intake' in status:
-        if experiment('batch_frame_outcomes', uid):
-            # Experiment batch_frame_outcomes: a coalesced member stores its target's result as
-            # its own receipt. The target's verdicts span every member, so they stay out of it.
-            return member_status(
-                store, uid, status['_coalescing_intake'], partial(_status_without_frame_outcomes, poll=poll)
-            )
-        return member_status(store, uid, status['_coalescing_intake'], partial(durable_status, poll=poll))
+        # A coalesced member stores its target's result as its own receipt. The target's frame
+        # verdicts span every member, so they stay out of it.
+        return member_status(
+            store, uid, status['_coalescing_intake'], partial(_status_without_frame_outcomes, poll=poll)
+        )
     if spent_redrives:
         # Class 6 counter: same signal as the nightly scan, once per committed poll re-drive.
         from utils.backlog_metrics import record_transition
@@ -1402,7 +1399,7 @@ async def accept_upload(
             )
             per_file = source_reuse_eligible(decode_paths, decode_context)
             iterator = overlap.prepare(iterator)
-        # Experiment batch_frame_outcomes: the source frames each unit holds, kept for the status read.
+        # The source frames each unit holds, kept for the status read.
         frame_runs: dict[str, tuple] = {}
         receipt_group = upload_run(content_id, client_device_id, paths, intake_context)
 
@@ -1693,9 +1690,9 @@ async def accept_upload(
                     **({'release': release} if release else {}),
                     # When the server accepted this held file: its card is quiet if the words land over a day later.
                     **({'held_accepted_at': backfill.accepted_at} if backfill and backfill.accepted_at else {}),
-                    # Experiment batch_frame_outcomes: that mapping otherwise exists only inside the
-                    # encrypted staged audio, which the status route cannot read. Off, nothing is added.
-                    **frame_outcomes.intake_fields(uid, frame_runs),
+                    # Which source frames each unit holds: otherwise only inside the encrypted staged
+                    # audio, which the status route cannot read.
+                    **frame_outcomes.intake_runs(frame_runs),
                 },
                 enqueue=provider_enqueue(route, outbox, wakes) if enqueue_provider else None,
                 silent_results=silent_results,
